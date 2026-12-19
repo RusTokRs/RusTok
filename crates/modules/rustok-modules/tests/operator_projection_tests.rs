@@ -568,3 +568,151 @@ async fn test_operator_status_reads_and_support_bundle_generation() {
     assert!(!bundle.retired);
     assert!(!bundle.diagnostics.is_empty());
 }
+
+#[tokio::test]
+async fn operator_retention_uses_the_serving_installation_and_exact_targets() {
+    use chrono::{Duration, Utc};
+    use rustok_modules::{
+        RetentionHoldKind, RetentionHoldRecord, RetentionHoldStore, RetentionTarget,
+    };
+    use std::collections::BTreeSet;
+
+    let db = setup_test_db().await;
+    let operator = ModuleOperatorService::new(db.clone());
+    let scope = ModuleInstallationScope::Tenant {
+        tenant_id: Uuid::new_v4(),
+    };
+    let slug = "inventory_sync";
+    let serving_script = b"fn main() { 1 }";
+    let serving = admit_test_release(&db, slug, "1.0.0", serving_script, "inventory-corp").await;
+    let serving_installation = insert_inactive_installation(&db, &serving, &scope).await;
+    // Keep chain order explicit rather than depending on SQLite timestamp ties.
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE module_artifact_installations SET installed_at = '2026-01-01T00:00:00+00:00' \
+         WHERE installation_id = ?1",
+        [serving_installation.to_string().into()],
+    ))
+    .await
+    .expect("set serving fixture order");
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE module_artifact_admissions SET status = 'active' WHERE installation_id = ?1",
+        [serving_installation.to_string().into()],
+    ))
+    .await
+    .expect("mark serving fixture active");
+    let candidate =
+        admit_test_release(&db, slug, "2.0.0", b"fn main() { 2 }", "inventory-corp").await;
+    let candidate_installation = insert_inactive_installation(&db, &candidate, &scope).await;
+
+    let now = Utc::now();
+    let serving_payload = sha256_digest(serving_script);
+    let expired = RetentionHoldKind::ActiveRolloutWindow {
+        operation_id: Uuid::new_v4(),
+        expires_at: now - Duration::minutes(1),
+    };
+    let indefinite = RetentionHoldKind::LegalHold {
+        reference: "fixture protection".into(),
+    };
+    let ids = (0..6).map(|_| Uuid::new_v4()).collect::<Vec<_>>();
+    for (hold_id, target, kind) in [
+        (
+            ids[0],
+            RetentionTarget::OciManifest {
+                digest: serving.clone(),
+            },
+            indefinite.clone(),
+        ),
+        (
+            ids[1],
+            RetentionTarget::AdmittedPayloadCas {
+                digest: serving_payload.clone(),
+            },
+            indefinite.clone(),
+        ),
+        (
+            ids[2],
+            RetentionTarget::AdmittedPayloadCas {
+                digest: serving_payload.clone(),
+            },
+            expired,
+        ),
+        (
+            ids[3],
+            RetentionTarget::OciManifest {
+                digest: candidate.clone(),
+            },
+            indefinite.clone(),
+        ),
+        (
+            ids[4],
+            RetentionTarget::SourceCasBlob {
+                digest: serving_payload,
+            },
+            indefinite.clone(),
+        ),
+        (
+            ids[5],
+            RetentionTarget::RecoveryPoint {
+                snapshot_id: Uuid::new_v4(),
+            },
+            indefinite,
+        ),
+    ] {
+        RetentionHoldStore::insert_hold(
+            &db,
+            &RetentionHoldRecord {
+                hold_id,
+                target,
+                kind,
+                created_at: now,
+            },
+        )
+        .await
+        .expect("seed exact, expired and unrelated holds");
+    }
+    db.execute_unprepared(
+        "UPDATE module_retention_holds SET kind = 'unreadable fixture' WHERE target_type = 'recovery_point'",
+    ).await.expect("corrupt only the unrelated fixture");
+    assert!(RetentionHoldStore::list_active_holds(&db).await.is_err());
+
+    let status = operator
+        .get_status(slug, &scope)
+        .await
+        .expect("read scoped status");
+    assert_eq!(status.installation_id, Some(candidate_installation));
+    assert!(matches!(status.current_identity,
+        Some(ModuleReleaseCoordinate::Dynamic { release_digest, .. }) if release_digest == serving));
+    assert_eq!(status.active_retention_holds_count, 2);
+
+    let bundle = operator
+        .generate_support_bundle(slug, &scope)
+        .await
+        .expect("read scoped bundle");
+    assert_eq!(
+        bundle.active_retention_holds.len(),
+        status.active_retention_holds_count
+    );
+    assert_eq!(
+        bundle
+            .active_retention_holds
+            .into_iter()
+            .map(|hold| hold.hold_id)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([ids[0], ids[1]]),
+    );
+
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE module_retention_holds SET target_identity = ?1 \
+         WHERE target_type = 'oci_manifest' AND target_identity = ?2",
+        [serving.into(), candidate.into()],
+    ))
+    .await
+    .expect("simulate a mismatched indexed target");
+    assert!(matches!(
+        operator.generate_support_bundle(slug, &scope).await,
+        Err(ModuleOperatorError::Database(message)) if message.contains("stored target key")
+    ));
+}

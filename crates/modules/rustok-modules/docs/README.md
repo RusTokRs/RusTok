@@ -2259,6 +2259,20 @@ restart returns to the start. Insertion behind the cursor is picked up on a
 later cycle. This maintenance does not delete the underlying artifact bytes
 or change which holds are active during an owner collection check.
 
+### Operator retention projection
+
+The internal operator status and support bundle use the same retention basis:
+the serving installation, or the newest installation when nothing serves.
+The hold store selects only its exact manifest and admitted-payload keys.
+Unrelated rows are not decoded; an unreadable or mismatched selected row
+still fails the projection. These read models are not wired into a transport
+and do not authorize callers.
+
+The GraphQL retention lookup instead follows the caller's unresolved transition
+operations. Modules reads those checkpoint IDs and their active rollout holds in
+one database snapshot, using only the indexed operation keys. Shared CAS
+digests do not grant access to another tenant's rollout holds.
+
 ## Verification
 
 - `cargo xtask module validate modules`
