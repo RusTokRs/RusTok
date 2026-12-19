@@ -64,12 +64,8 @@ pub(crate) async fn render_forum_category_route_response(
 
     match forum_category_host_action(requested_path.as_str(), &resolution) {
         ForumCategoryHostAction::Redirect(location) => {
-            let location = forum_storefront_tag_href(
-                &location,
-                query_params
-                    .get("tag")
-                    .and_then(|tag| forum_query_uuid(tag)),
-            );
+            let tag_id = query_params.get("tag").and_then(|tag| forum_query_uuid(tag));
+            let location = forum_storefront_tag_href(&location, tag_id);
             private_permanent_redirect(crate::locale_urls::presentation_location(
                 &location,
                 &effective_locale,
