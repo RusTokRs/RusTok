@@ -65,6 +65,25 @@ def test_forbidden_test_deletion():
     assert "forbids deleting tests" in violations[0]
 
 
+def test_duplicate_test_header_repair_keeps_the_test():
+    diff = file_diff(
+        "tests/categories.rs",
+        " #[tokio::test]\n-async fn keeps_placement() {#[tokio::test]\n async fn keeps_placement() {",
+    )
+    assert gate.check_diff_invariants(diff) == []
+
+
+def test_forbidden_configured_tokio_test_deletion():
+    diff = file_diff(
+        "tests/categories.rs",
+        '-#[cfg(feature = "categories")] #[tokio::test(flavor = "current_thread")]\n'
+        '-async fn keeps_placement() {}',
+    )
+    violations = gate.check_diff_invariants(diff)
+    assert len(violations) == 1
+    assert "forbids deleting tests" in violations[0]
+
+
 def test_forbidden_include_macro():
     diff = file_diff("src/lib.rs", '+ include!("category_helper.rs");')
     violations = gate.check_diff_invariants(diff)
@@ -92,6 +111,8 @@ if __name__ == "__main__":
     test_forbidden_ts_ignore()
     test_forbidden_todo()
     test_forbidden_test_deletion()
+    test_duplicate_test_header_repair_keeps_the_test()
+    test_forbidden_configured_tokio_test_deletion()
     test_forbidden_include_macro()
     test_examples_are_not_source_changes_in_a_mixed_diff()
     print("[OK] All verify-remediation-gate invariant tests passed successfully!")

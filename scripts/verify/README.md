@@ -125,7 +125,9 @@ potential impact from confidence. Only high-confidence findings can fail
 
 The remediation gate applies Rust and JavaScript/TypeScript diff rules to source
 files of the corresponding language. Documentation and Python fixtures can
-quote the patterns they describe or test.
+quote the patterns they describe or test. The test-deletion guard counts Rust
+test attributes at the start of an item, including configured Tokio tests, not
+markers pasted into function headers.
 
 ### `verify:ffa:ui:migration` / `verify-ffa-ui-boundary-sweep.mjs`
 **FFA UI migration gate** — large source-level gate for module-owned UI migration to `core/transport/ui`.

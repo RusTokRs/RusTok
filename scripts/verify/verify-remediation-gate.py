@@ -36,6 +36,9 @@ SCRIPT_ADDITIONS = [
     (r"^\+.*@ts-expect-error", "Added @ts-expect-error is prohibited by AGENTS.md §14"),
 ]
 SCRIPT_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".mdx"}
+RUST_TEST_ATTRIBUTE = re.compile(
+    r"^\s*(?:#\[[^\n]*?\]\s*)*#\[(?:test\]|tokio::test(?:\]|\s*\())"
+)
 
 
 def get_git_diff(staged_only: bool = False) -> str:
@@ -91,13 +94,11 @@ def check_diff_invariants(diff_text: str) -> list[str]:
             if re.search(pattern, line):
                 violations.append(f"Forbidden diff line: '{line.strip()}' -> {reason}")
 
-        # Guard against deleted tests
-        if old_suffix == ".rs" and line.startswith("-"):
-            if "#[test]" in line or "#[tokio::test]" in line:
-                deleted_tests += 1
-        if new_suffix == ".rs" and line.startswith("+"):
-            if "#[test]" in line or "#[tokio::test]" in line:
-                added_tests += 1
+        # A pasted marker after a function header is not a test entry.
+        if old_suffix == ".rs" and line.startswith("-") and RUST_TEST_ATTRIBUTE.match(line[1:]):
+            deleted_tests += 1
+        if new_suffix == ".rs" and line.startswith("+") and RUST_TEST_ATTRIBUTE.match(line[1:]):
+            added_tests += 1
 
     if deleted_tests > added_tests:
         violations.append(

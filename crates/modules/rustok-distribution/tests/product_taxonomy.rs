@@ -269,7 +269,9 @@ async fn product_category_schema_and_service_use_canonical_same_id_taxonomy() ->
     // SQLite has no supported localized SEO owner writer. A nonblank SEO
     // request must fail atomically, not silently lose the supplied text.
     assert!(matches!(
-        service.create_category(tenant_id, actor_id, parent_input.clone()).await,
+        service
+            .create_category(tenant_id, actor_id, parent_input.clone())
+            .await,
         Err(CommerceError::Validation(_))
     ));
     assert!(service.list_categories(tenant_id, "en").await?.is_empty());
@@ -413,8 +415,12 @@ async fn category_child_creation_is_independent_of_directory_limit() -> TestResu
             meta_description: None,
         }],
     };
-    let root = service.create_category(tenant_id, actor_id, input("root", None)).await?;
-    let middle = service.create_category(tenant_id, actor_id, input("middle", Some(root.id))).await?;
+    let root = service
+        .create_category(tenant_id, actor_id, input("root", None))
+        .await?;
+    let middle = service
+        .create_category(tenant_id, actor_id, input("middle", Some(root.id)))
+        .await?;
 
     // Unrelated Product directory fixtures intentionally have no Taxonomy owners.
     // The selected ancestry is complete; neither the list cap nor unrelated
@@ -425,23 +431,37 @@ async fn category_child_creation_is_independent_of_directory_limit() -> TestResu
         txn.execute_raw(Statement::from_sql_and_values(
             txn.get_database_backend(),
             "INSERT INTO catalog_categories (id, tenant_id, code, path) VALUES ($1, $2, $3, $4)",
-            vec![Uuid::new_v4().into(), tenant_id.into(), code.clone().into(), code.into()],
-        )).await?;
+            vec![
+                Uuid::new_v4().into(),
+                tenant_id.into(),
+                code.clone().into(),
+                code.into(),
+            ],
+        ))
+        .await?;
     }
     txn.commit().await?;
-    assert!(matches!(service.list_categories(tenant_id, "en").await, Err(CommerceError::Validation(_))));
+    assert!(matches!(
+        service.list_categories(tenant_id, "en").await,
+        Err(CommerceError::Validation(_))
+    ));
 
-    let child = service.create_category(tenant_id, actor_id, input("child", Some(middle.id))).await?;
+    let child = service
+        .create_category(tenant_id, actor_id, input("child", Some(middle.id)))
+        .await?;
     assert_eq!(child.path, "root/middle/child");
     assert!(matches!(
-        service.create_category(tenant_id, actor_id, input("missing", Some(Uuid::new_v4()))).await,
+        service
+            .create_category(tenant_id, actor_id, input("missing", Some(Uuid::new_v4())))
+            .await,
         Err(CommerceError::Validation(_))
     ));
     Ok(())
 }
 
 #[tokio::test]
-async fn product_category_move_uses_owner_revision_and_destination_sibling_snapshot() -> TestResult<()> {
+async fn product_category_move_uses_owner_revision_and_destination_sibling_snapshot()
+-> TestResult<()> {
     use rustok_product::services::MoveCatalogCategoryInput;
     let db = setup_database().await?;
     let tenant_id = Uuid::new_v4();
@@ -457,24 +477,44 @@ async fn product_category_move_uses_owner_revision_and_destination_sibling_snaps
         rule_config: serde_json::json!({}),
         metadata: serde_json::json!({}),
         translations: vec![CategoryTranslationInput {
-            locale: "en".to_owned(), name: slug.to_owned(), description: None,
-            meta_title: None, meta_description: None,
+            locale: "en".to_owned(),
+            name: slug.to_owned(),
+            description: None,
+            meta_title: None,
+            meta_description: None,
         }],
     };
-    let first = service.create_category(tenant_id, actor_id, input("first", None, 0)).await?;
-    let second = service.create_category(tenant_id, actor_id, input("second", None, 1)).await?;
-    let child = service.create_category(tenant_id, actor_id, input("child", Some(first.id), 0)).await?;
-    let destination_first = service.create_category(
-        tenant_id, actor_id, input("destination-first", Some(second.id), 0),
-    ).await?;
+    let first = service
+        .create_category(tenant_id, actor_id, input("first", None, 0))
+        .await?;
+    let second = service
+        .create_category(tenant_id, actor_id, input("second", None, 1))
+        .await?;
+    let child = service
+        .create_category(tenant_id, actor_id, input("child", Some(first.id), 0))
+        .await?;
+    let destination_first = service
+        .create_category(
+            tenant_id,
+            actor_id,
+            input("destination-first", Some(second.id), 0),
+        )
+        .await?;
 
-    let stale_snapshot = service.category_move_snapshot(
-        tenant_id, child.id, Some(Some(second.id)),
-    ).await?;
-    assert_eq!(stale_snapshot.destination_sibling_ids, vec![destination_first.id]);
-    let destination_second = service.create_category(
-        tenant_id, actor_id, input("destination-second", Some(second.id), 1),
-    ).await?;
+    let stale_snapshot = service
+        .category_move_snapshot(tenant_id, child.id, Some(Some(second.id)))
+        .await?;
+    assert_eq!(
+        stale_snapshot.destination_sibling_ids,
+        vec![destination_first.id]
+    );
+    let destination_second = service
+        .create_category(
+            tenant_id,
+            actor_id,
+            input("destination-second", Some(second.id), 1),
+        )
+        .await?;
     let stale_request = MoveCatalogCategoryInput {
         category_id: child.id,
         expected_parent_id: Some(first.id),
@@ -485,18 +525,26 @@ async fn product_category_move_uses_owner_revision_and_destination_sibling_snaps
         parent_id: Some(second.id),
         position: 1,
     };
-    assert!(matches!(
-        service.move_category(tenant_id, actor_id, stale_request.clone()).await,
-        Err(CommerceError::Conflict(_)),
-    ), "a changed destination sibling set must invalidate the old snapshot");
+    assert!(
+        matches!(
+            service
+                .move_category(tenant_id, actor_id, stale_request.clone())
+                .await,
+            Err(CommerceError::Conflict(_)),
+        ),
+        "a changed destination sibling set must invalidate the old snapshot"
+    );
 
-    let snapshot = service.category_move_snapshot(
-        tenant_id, child.id, Some(Some(second.id)),
-    ).await?;
-    assert_eq!(snapshot.destination_sibling_ids, vec![destination_first.id, destination_second.id]);
-    let destination_second_before = service.category_copy(
-        tenant_id, destination_second.id, "en",
-    ).await?;
+    let snapshot = service
+        .category_move_snapshot(tenant_id, child.id, Some(Some(second.id)))
+        .await?;
+    assert_eq!(
+        snapshot.destination_sibling_ids,
+        vec![destination_first.id, destination_second.id]
+    );
+    let destination_second_before = service
+        .category_copy(tenant_id, destination_second.id, "en")
+        .await?;
     let request = MoveCatalogCategoryInput {
         category_id: child.id,
         expected_parent_id: snapshot.parent_id,
@@ -507,17 +555,22 @@ async fn product_category_move_uses_owner_revision_and_destination_sibling_snaps
         parent_id: Some(second.id),
         position: 1,
     };
-    let moved = service.move_category(tenant_id, actor_id, request.clone()).await?;
+    let moved = service
+        .move_category(tenant_id, actor_id, request.clone())
+        .await?;
     assert_eq!(moved.parent_id, Some(second.id));
     assert_eq!(moved.position, 1);
-    let after_move = service.category_move_snapshot(
-        tenant_id, child.id, Some(Some(second.id)),
-    ).await?;
+    let after_move = service
+        .category_move_snapshot(tenant_id, child.id, Some(Some(second.id)))
+        .await?;
     assert_eq!(after_move.owner_revision, snapshot.owner_revision + 1);
-    assert_eq!(after_move.destination_sibling_ids, vec![destination_first.id, destination_second.id]);
-    let destination_second_after = service.category_copy(
-        tenant_id, destination_second.id, "en",
-    ).await?;
+    assert_eq!(
+        after_move.destination_sibling_ids,
+        vec![destination_first.id, destination_second.id]
+    );
+    let destination_second_after = service
+        .category_copy(tenant_id, destination_second.id, "en")
+        .await?;
     assert_eq!(
         destination_second_after.owner_revision,
         destination_second_before.owner_revision + 1,
@@ -526,9 +579,9 @@ async fn product_category_move_uses_owner_revision_and_destination_sibling_snaps
 
     // Move back to the original parent and position. The old placement now matches again,
     // but its original owner revision must remain stale (ABA protection).
-    let back_snapshot = service.category_move_snapshot(
-        tenant_id, child.id, Some(Some(first.id)),
-    ).await?;
+    let back_snapshot = service
+        .category_move_snapshot(tenant_id, child.id, Some(Some(first.id)))
+        .await?;
     let back_request = MoveCatalogCategoryInput {
         category_id: child.id,
         expected_parent_id: Some(second.id),
@@ -539,18 +592,23 @@ async fn product_category_move_uses_owner_revision_and_destination_sibling_snaps
         parent_id: Some(first.id),
         position: 0,
     };
-    let back = service.move_category(tenant_id, actor_id, back_request).await?;
+    let back = service
+        .move_category(tenant_id, actor_id, back_request)
+        .await?;
     assert_eq!(back.parent_id, Some(first.id));
     assert_eq!(back.position, 0);
     assert_eq!(service.category_placement(tenant_id, child.id).await?, back);
-    assert!(matches!(
-        service.move_category(tenant_id, actor_id, request).await,
-        Err(CommerceError::Conflict(_)),
-    ), "a move away and back must not validate an old owner revision");
+    assert!(
+        matches!(
+            service.move_category(tenant_id, actor_id, request).await,
+            Err(CommerceError::Conflict(_)),
+        ),
+        "a move away and back must not validate an old owner revision"
+    );
 
-    let cycle_snapshot = service.category_move_snapshot(
-        tenant_id, first.id, Some(Some(child.id)),
-    ).await?;
+    let cycle_snapshot = service
+        .category_move_snapshot(tenant_id, first.id, Some(Some(child.id)))
+        .await?;
     let cycle = MoveCatalogCategoryInput {
         category_id: first.id,
         expected_parent_id: None,
@@ -565,15 +623,24 @@ async fn product_category_move_uses_owner_revision_and_destination_sibling_snaps
         service.move_category(tenant_id, actor_id, cycle).await,
         Err(CommerceError::Validation(_)),
     ));
-    assert_eq!(service.category_placement(tenant_id, second.id).await?.parent_id, None);
+    assert_eq!(
+        service
+            .category_placement(tenant_id, second.id)
+            .await?
+            .parent_id,
+        None
+    );
     let listed = service.list_categories(tenant_id, "en").await?;
-    assert_eq!(listed.iter().find(|c| c.id == child.id).unwrap().path, "first/child");
+    assert_eq!(
+        listed.iter().find(|c| c.id == child.id).unwrap().path,
+        "first/child"
+    );
     Ok(())
 }
 
 #[tokio::test]
-async fn product_category_edit_uses_exact_locale_revision_and_preserves_placement() -> TestResult<()> {#[tokio::test]
-async fn product_category_edit_uses_exact_locale_revision_and_preserves_placement() -> TestResult<()> {
+async fn product_category_edit_uses_exact_locale_revision_and_preserves_placement() -> TestResult<()>
+{
     use rustok_product::services::UpdateCatalogCategoryCopyInput;
     let db = setup_database().await?;
     let tenant_id = Uuid::new_v4();
@@ -581,36 +648,86 @@ async fn product_category_edit_uses_exact_locale_revision_and_preserves_placemen
     let service = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus())
         .with_taxonomy_port(in_process_product_taxonomy_port(db.clone()));
     let input = |slug: &str, parent_id| CreateCatalogCategoryInput {
-        code: slug.to_owned(), slug: slug.to_owned(), kind: CatalogCategoryKind::Structural,
-        parent_id, position: 0, rule_config: serde_json::json!({}), metadata: serde_json::json!({}),
+        code: slug.to_owned(),
+        slug: slug.to_owned(),
+        kind: CatalogCategoryKind::Structural,
+        parent_id,
+        position: 0,
+        rule_config: serde_json::json!({}),
+        metadata: serde_json::json!({}),
         translations: vec![CategoryTranslationInput {
-            locale: "en".to_owned(), name: slug.to_owned(), description: Some("Original".to_owned()),
-            meta_title: None, meta_description: None,
+            locale: "en".to_owned(),
+            name: slug.to_owned(),
+            description: Some("Original".to_owned()),
+            meta_title: None,
+            meta_description: None,
         }],
     };
-    let root = service.create_category(tenant_id, actor_id, input("root", None)).await?;
-    let child = service.create_category(tenant_id, actor_id, input("shoes", Some(root.id))).await?;
+    let root = service
+        .create_category(tenant_id, actor_id, input("root", None))
+        .await?;
+    let child = service
+        .create_category(tenant_id, actor_id, input("shoes", Some(root.id)))
+        .await?;
     let before = service.category_copy(tenant_id, child.id, "en").await?;
     let absent = service.category_copy(tenant_id, child.id, "de").await?;
     assert!(absent.copy.is_none());
     let request = UpdateCatalogCategoryCopyInput {
-        category_id: child.id, locale: "en".into(), expected_owner_revision: before.owner_revision,
-        name: "Footwear".into(), slug: "footwear".into(), description: None,
+        category_id: child.id,
+        locale: "en".into(),
+        expected_owner_revision: before.owner_revision,
+        name: "Footwear".into(),
+        slug: "footwear".into(),
+        description: None,
     };
-    let saved = service.update_category_copy(tenant_id, actor_id, request.clone()).await?;
+    let saved = service
+        .update_category_copy(tenant_id, actor_id, request.clone())
+        .await?;
     assert!(saved.owner_revision > before.owner_revision);
     assert_eq!(saved.copy.as_ref().unwrap().description, None);
-    assert!(matches!(service.update_category_copy(tenant_id, actor_id, request).await, Err(CommerceError::Conflict(_))));
-    let german = service.update_category_copy(tenant_id, actor_id, UpdateCatalogCategoryCopyInput {
-        category_id: child.id, locale: "de".into(), expected_owner_revision: saved.owner_revision,
-        name: "Schuhe".into(), slug: "schuhe".into(), description: None,
-    }).await?;
+    assert!(matches!(
+        service
+            .update_category_copy(tenant_id, actor_id, request)
+            .await,
+        Err(CommerceError::Conflict(_))
+    ));
+    let german = service
+        .update_category_copy(
+            tenant_id,
+            actor_id,
+            UpdateCatalogCategoryCopyInput {
+                category_id: child.id,
+                locale: "de".into(),
+                expected_owner_revision: saved.owner_revision,
+                name: "Schuhe".into(),
+                slug: "schuhe".into(),
+                description: None,
+            },
+        )
+        .await?;
     assert_eq!(german.copy.unwrap().name, "Schuhe");
-    assert_eq!(service.category_copy(tenant_id, child.id, "en").await?.copy, saved.copy);
-    assert_eq!(service.category_placement(tenant_id, child.id).await?.parent_id, Some(root.id));
-    let route = TaxonomyService::new(db).resolve_term_route_for_module(
-        tenant_id, TaxonomyTermKind::Category, "product", "en", None, "shoes",
-    ).await?.expect("historical route");
+    assert_eq!(
+        service.category_copy(tenant_id, child.id, "en").await?.copy,
+        saved.copy
+    );
+    assert_eq!(
+        service
+            .category_placement(tenant_id, child.id)
+            .await?
+            .parent_id,
+        Some(root.id)
+    );
+    let route = TaxonomyService::new(db)
+        .resolve_term_route_for_module(
+            tenant_id,
+            TaxonomyTermKind::Category,
+            "product",
+            "en",
+            None,
+            "shoes",
+        )
+        .await?
+        .expect("historical route");
     assert_eq!(route.term_id, child.id);
     assert!(route.alias_id.is_some());
     Ok(())
@@ -737,23 +854,34 @@ async fn category_thumbnail_admin_needs_the_live_structural_product_row() -> Tes
         media: None,
     };
     let txn = db.begin().await?;
-    sync_module_category_in_tx(&txn, tenant_id, SyncModuleCategoryInput {
-        category_id,
-        module_scope: "product".into(),
-        canonical_key: format!("product-category-{category_id}"),
-        locale: "en".into(),
-        name: "Cameras".into(),
-        slug: "cameras".into(),
-        aliases: Vec::new(),
-        description: None,
-        parent_id: None,
-        position: 0,
-        icon_key: None,
-        color: None,
-    }).await?;
+    sync_module_category_in_tx(
+        &txn,
+        tenant_id,
+        SyncModuleCategoryInput {
+            category_id,
+            module_scope: "product".into(),
+            canonical_key: format!("product-category-{category_id}"),
+            locale: "en".into(),
+            name: "Cameras".into(),
+            slug: "cameras".into(),
+            aliases: Vec::new(),
+            description: None,
+            parent_id: None,
+            position: 0,
+            icon_key: None,
+            color: None,
+        },
+    )
+    .await?;
     txn.commit().await?;
 
-    assert_eq!(port.read_category_image(scope(), category_id).await.unwrap_err().kind, PortErrorKind::NotFound);
+    assert_eq!(
+        port.read_category_image(scope(), category_id)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::NotFound
+    );
 
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
@@ -764,17 +892,37 @@ async fn category_thumbnail_admin_needs_the_live_structural_product_row() -> Tes
     assert_eq!(loaded.category_id, category_id);
     assert_eq!(loaded.revision, 0);
 
-    let clear = CategoryImageWrite { expected_revision: loaded.revision, image_media_id: None };
-    let saved = port.write_category_image(scope(), category_id, clear).await?;
+    let clear = CategoryImageWrite {
+        expected_revision: loaded.revision,
+        image_media_id: None,
+    };
+    let saved = port
+        .write_category_image(scope(), category_id, clear)
+        .await?;
     assert_eq!(saved, loaded);
-    let stale = CategoryImageWrite { expected_revision: 1, ..clear };
-    assert_eq!(port.write_category_image(scope(), category_id, stale).await.unwrap_err().kind, PortErrorKind::Conflict);
+    let stale = CategoryImageWrite {
+        expected_revision: 1,
+        ..clear
+    };
+    assert_eq!(
+        port.write_category_image(scope(), category_id, stale)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
 
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
         "UPDATE catalog_categories SET deleted_at = CURRENT_TIMESTAMP WHERE tenant_id = $1 AND id = $2",
         vec![tenant_id.into(), category_id.into()],
     )).await?;
-    assert_eq!(port.write_category_image(scope(), category_id, clear).await.unwrap_err().kind, PortErrorKind::NotFound);
+    assert_eq!(
+        port.write_category_image(scope(), category_id, clear)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::NotFound
+    );
     Ok(())
 }
