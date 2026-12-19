@@ -693,7 +693,7 @@ impl ChannelService {
         Self::ensure_channel_for_tenant_on(&self.db, tenant_id, channel_id).await
     }
 
-    async fn ensure_channel_for_tenant_on(
+    pub(crate) async fn ensure_channel_for_tenant_on(
         db: &impl ConnectionTrait,
         tenant_id: Uuid,
         channel_id: Uuid,
@@ -3761,7 +3761,7 @@ fn map_unique_violation(error: DbErr, operation: &str) -> ChannelError {
 /// type (mobile app, API client, embedded, external) is free-form text that went
 /// straight into a `varchar(500)` column, so an over-long value surfaced as a
 /// database error instead of a rejected input.
-fn normalize_target_value(target_type: ChannelTargetType, raw: &str) -> Option<String> {
+pub(crate) fn normalize_target_value(target_type: ChannelTargetType, raw: &str) -> Option<String> {
     target_type
         .normalize_value(raw)
         .filter(|value| !value.contains('\0') && value.chars().count() <= CHANNEL_TARGET_VALUE_MAX_CHARS)

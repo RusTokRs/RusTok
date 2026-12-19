@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::{ChannelError, ChannelResult, ChannelService, ChannelTargetType};
 use crate::entities::{channel, channel_target};
 use crate::homepage_assignments::ChannelHomepages;
+use crate::services::channel_service::normalize_target_value;
 
 pub const DEFAULT_SHOP_SEGMENT: &str = "shop";
 pub const LEGACY_SHOP_URLS_SETTING: &str = "storefront_shop_urls";
@@ -163,37 +164,73 @@ impl ChannelHomepages {
     }
 }
 
+#[derive(Clone, Copy)]
+enum WebRoutingTargetPolicy {
+    InheritIfMissing,
+    RequireCurrentSelection,
+}
+
 impl ChannelService {
-    /// Only a verified Web target can override its channel's routing defaults.
-    /// Reads the current owner row rather than a cached settings snapshot.
+    /// Locale and section reads preserve their established inheritance behavior.
     pub(crate) async fn storefront_homepage_web_routing(
         &self, tenant_id: Uuid, selected: &ChannelContext,
     ) -> ChannelResult<HomepageWebRouting> {
+        self.read_web_routing_snapshot(tenant_id, selected, WebRoutingTargetPolicy::InheritIfMissing)
+            .await
+    }
+
+    async fn read_web_routing_snapshot(
+        &self,
+        tenant_id: Uuid,
+        selected: &ChannelContext,
+        policy: WebRoutingTargetPolicy,
+    ) -> ChannelResult<HomepageWebRouting> {
+        let missing = || ChannelError::NotFound(selected.id);
         if selected.tenant_id != tenant_id || !selected.is_active {
-            return Err(ChannelError::NotFound(selected.id));
+            return Err(missing());
         }
-        let row = self.ensure_channel_for_tenant(tenant_id, selected.id).await?;
+        let txn = self.begin_resolution_snapshot().await?;
+        let row = Self::ensure_channel_for_tenant_on(&txn, tenant_id, selected.id).await?;
         if !row.is_active || row.slug != selected.slug {
-            return Err(ChannelError::NotFound(selected.id));
+            return Err(missing());
         }
-        let profile = ChannelHomepages::from_channel_settings(&row.settings)?;
-        let target = if selected.target_type.as_deref() == Some("web_domain") {
-            if let Some(domain) = selected.target_value.as_deref()
-                .and_then(|value| ChannelTargetType::WebDomain.normalize_value(value))
-            {
-                channel_target::Entity::find()
-                    .filter(channel_target::Column::TenantId.eq(tenant_id))
-                    .filter(channel_target::Column::ChannelId.eq(selected.id))
-                    .filter(channel_target::Column::TargetType.eq("web_domain"))
-                    .filter(channel_target::Column::Value.eq(domain))
-                    .one(&self.db).await?.map(|row| row.id)
-            } else {
-                None
+        let require_current = matches!(policy, WebRoutingTargetPolicy::RequireCurrentSelection);
+        let selected_target = match (
+            selected.target_type.as_deref(),
+            selected.target_value.as_deref(),
+        ) {
+            (None, None) => None,
+            (Some(kind), Some(value)) if require_current => {
+                let kind = ChannelTargetType::parse(kind).ok_or_else(missing)?;
+                Some((kind, normalize_target_value(kind, value).ok_or_else(missing)?))
             }
+            (Some("web_domain"), Some(value)) => ChannelTargetType::WebDomain
+                .normalize_value(value)
+                .map(|value| (ChannelTargetType::WebDomain, value)),
+            _ if require_current => return Err(missing()),
+            _ => None,
+        };
+        let target = if let Some((kind, value)) = selected_target {
+            let attached = channel_target::Entity::find()
+                .filter(channel_target::Column::TenantId.eq(tenant_id))
+                .filter(channel_target::Column::ChannelId.eq(selected.id))
+                .filter(channel_target::Column::TargetType.eq(kind.as_str()))
+                .filter(channel_target::Column::Value.eq(value))
+                .one(&txn)
+                .await?;
+            if require_current && attached.is_none() {
+                return Err(missing());
+            }
+            attached
+                .filter(|_| kind == ChannelTargetType::WebDomain)
+                .map(|target| target.id)
         } else {
             None
         };
-        Ok(profile.effective_web_routing(target))
+        let profile = ChannelHomepages::from_channel_settings(&row.settings)?;
+        let routing = profile.effective_web_routing(target);
+        txn.commit().await?;
+        Ok(routing)
     }
 
     pub(crate) async fn read_shop_route_projection(
@@ -203,7 +240,13 @@ impl ChannelService {
         locales: &[String],
     ) -> ChannelResult<ChannelShopRoutes> {
         let routing = match selected {
-            Some(channel) => self.storefront_homepage_web_routing(tenant_id, channel).await?,
+            Some(channel) => self
+                .read_web_routing_snapshot(
+                    tenant_id,
+                    channel,
+                    WebRoutingTargetPolicy::RequireCurrentSelection,
+                )
+                .await?,
             None => {
                 let any = channel::Entity::find()
                     .filter(channel::Column::TenantId.eq(tenant_id))

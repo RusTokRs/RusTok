@@ -77,6 +77,10 @@ It does not grant module access or expose homepage assignments.
 
 `ChannelShopRoutesReadPort` returns effective Shop routes for the selected
 Channel, or default Shop routes for an unscoped request on a configured tenant.
+An identified target must still belong to the selected Channel in the same
+snapshot as its routing settings. A stale or incomplete target selection is
+an error; an attached non-Web target inherits the Channel settings and only
+an attached Web target can override them.
 Only an unscoped request with no Channel records can read legacy tenant routes.
 Inactive Channel records also prevent that fallback.
 
