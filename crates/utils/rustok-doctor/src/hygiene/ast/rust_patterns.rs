@@ -1584,6 +1584,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             {
                 self.report_intermediate_collect(inner.span().start().line);
             }
+            if joins_temporary_whitespace_tokens(item, inner) {
+                self.add(
+                    inner.method.span().start().line,
+                    RUST_INTERMEDIATE_COLLECT,
+                    "Temporary Vec Used Only to Normalize Whitespace",
+                    Severity::Medium,
+                    "Whitespace-delimited string slices are collected into a Vec only to join them with one space. The Vec retains every token before writing the output string.",
+                    "Consider appending tokens and separators directly to one String. Preserve split_whitespace's Unicode behavior and avoid unconditional large reservations for mostly-whitespace input.",
+                );
+            }
         }
 
         if self.loop_depth > 0 && method == "shrink_to_fit" && item.args.is_empty() {
@@ -2305,6 +2315,22 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 Severity::Medium,
                 "An explicit iterator count is compared with zero only to determine whether any element exists. Counting can traverse the entire iterator.",
                 "Consider a short-circuiting next().is_some()/is_none() or any() when equivalent. Preserve required iterator exhaustion, predicate side effects and error handling.",
+            );
+        }
+        if item.attrs.is_empty()
+            && match &item.op {
+                BinOp::Gt(_) => full_char_count_over_limit(&item.left, &item.right),
+                BinOp::Lt(_) => full_char_count_over_limit(&item.right, &item.left),
+                _ => false,
+            }
+        {
+            self.add(
+                item.span().start().line,
+                RUST_CHAR_COUNT_FOR_LIMIT,
+                "Full Character Count Used Only for a Maximum",
+                Severity::Medium,
+                "A direct chars().count() computes the entire Unicode scalar count only to test whether it exceeds a literal maximum.",
+                "Keep the same Unicode scalar limit. For long inputs, consider overflow-safe UTF-8 byte-length bounds or a bounded character scan, and measure near the limit before replacing count().",
             );
         }
         if matches!(&item.op, BinOp::AddAssign(_)) && is_borrowed_format_macro(&item.right) {
@@ -3112,6 +3138,26 @@ fn iterator_count(expression: &Expr) -> bool {
         || matches!(strip_parens(&count.receiver), Expr::MethodCall(filter)
             if filter.method == "filter" && filter.args.len() == 1
                 && filter.turbofish.is_none() && direct_iter(&filter.receiver))
+}
+
+fn full_char_count_over_limit(count: &Expr, limit: &Expr) -> bool {
+    if conditional_expression(count)
+        || !unsigned_literal(limit)
+            .is_some_and(|(value, suffix)| value > 0 && matches!(suffix, "" | "usize"))
+    {
+        return false;
+    }
+    matches!(strip_parens(count), Expr::MethodCall(count)
+        if count.attrs.is_empty()
+            && count.method == "count"
+            && count.args.is_empty()
+            && count.turbofish.is_none()
+            && !conditional_expression(&count.receiver)
+            && matches!(strip_parens(&count.receiver), Expr::MethodCall(chars)
+                if chars.attrs.is_empty()
+                    && chars.method == "chars"
+                    && chars.args.is_empty()
+                    && chars.turbofish.is_none()))
 }
 
 fn json_round_trip(path: &Path, argument: &Expr) -> bool {
@@ -4301,6 +4347,31 @@ fn packed_repr_line(attributes: &[syn::Attribute]) -> Option<usize> {
             })
             .then(|| attribute.span().start().line)
     })
+}
+
+fn joins_temporary_whitespace_tokens(join: &ExprMethodCall, collect: &ExprMethodCall) -> bool {
+    if join.method != "join"
+        || !join.attrs.is_empty()
+        || join.args.len() != 1
+        || join.turbofish.is_some()
+        || conditional_expression(&join.receiver)
+        || !collect.attrs.is_empty()
+        || !is_explicit_vec_collect(collect)
+    {
+        return false;
+    }
+    let Some(separator) = join.args.first().filter(|arg| !conditional_expression(arg)) else {
+        return false;
+    };
+    matches!(strip_parens(separator), Expr::Lit(literal)
+        if literal.attrs.is_empty()
+            && matches!(&literal.lit, Lit::Str(value) if value.value() == " "))
+        && !conditional_expression(&collect.receiver)
+        && matches!(strip_parens(&collect.receiver), Expr::MethodCall(split)
+            if split.attrs.is_empty()
+                && split.method == "split_whitespace"
+                && split.args.is_empty()
+                && split.turbofish.is_none())
 }
 
 fn is_explicit_vec_collect(call: &ExprMethodCall) -> bool {

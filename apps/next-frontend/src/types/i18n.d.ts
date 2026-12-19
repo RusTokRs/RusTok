@@ -843,6 +843,14 @@ export type AppMessageKey =
   | 'Forum-topicNotFound'
   | 'Forum.topicNotFound'
   | 'Forum-topicNotFoundHint'
+  | 'Forum-inReplyToPost'
+  | 'Forum.inReplyToPost'
+  | 'Forum-previewTopic'
+  | 'Forum.previewTopic'
+  | 'Forum-tags'
+  | 'Forum.tags'
+  | 'Forum-threadContents'
+  | 'Forum.threadContents'
   | 'Forum.topicNotFoundHint'
   | 'Forum-topicTitlePlaceholder'
   | 'Forum.topicTitlePlaceholder'
@@ -2139,6 +2147,14 @@ export interface AppMessageArgs {
   'Forum-topicNotFound'?: Record<string, never>;
   'Forum.topicNotFound'?: Record<string, never>;
   'Forum-topicNotFoundHint'?: Record<string, never>;
+  'Forum-inReplyToPost': { 'number': string | number | Date };
+  'Forum.inReplyToPost': { 'number': string | number | Date };
+  'Forum-previewTopic'?: Record<string, never>;
+  'Forum.previewTopic'?: Record<string, never>;
+  'Forum-tags'?: Record<string, never>;
+  'Forum.tags'?: Record<string, never>;
+  'Forum-threadContents'?: Record<string, never>;
+  'Forum.threadContents'?: Record<string, never>;
   'Forum.topicNotFoundHint'?: Record<string, never>;
   'Forum-topicTitlePlaceholder'?: Record<string, never>;
   'Forum.topicTitlePlaceholder'?: Record<string, never>;
@@ -3436,6 +3452,14 @@ export interface AppMessages {
   'Forum-topicNotFound': Record<string, never>;
   'Forum.topicNotFound': Record<string, never>;
   'Forum-topicNotFoundHint': Record<string, never>;
+  'Forum-inReplyToPost': { 'number': string | number | Date };
+  'Forum.inReplyToPost': { 'number': string | number | Date };
+  'Forum-previewTopic': Record<string, never>;
+  'Forum.previewTopic': Record<string, never>;
+  'Forum-tags': Record<string, never>;
+  'Forum.tags': Record<string, never>;
+  'Forum-threadContents': Record<string, never>;
+  'Forum.threadContents': Record<string, never>;
   'Forum.topicNotFoundHint': Record<string, never>;
   'Forum-topicTitlePlaceholder': Record<string, never>;
   'Forum.topicTitlePlaceholder': Record<string, never>;

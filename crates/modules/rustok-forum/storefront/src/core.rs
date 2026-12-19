@@ -169,6 +169,57 @@ pub fn category_href(locale: &str, slug: &str) -> Option<String> {
     Some(format!("/{locale}/forum/c/{slug}"))
 }
 
+/// Derive navigation only from categories already admitted for this viewer.
+pub(crate) fn category_context<'a>(
+    categories: &'a [crate::model::ForumCategoryListItem],
+    id: &str,
+) -> (
+    Vec<&'a crate::model::ForumCategoryListItem>,
+    Vec<&'a crate::model::ForumCategoryListItem>,
+) {
+    use std::collections::{HashMap, HashSet};
+    let by_id: HashMap<_, _> = categories
+        .iter()
+        .map(|item| (item.id.as_str(), item))
+        .collect();
+    let Some(current) = by_id.get(id) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut ancestors = Vec::new();
+    let mut seen = HashSet::from([id]);
+    let mut parent_id = current.parent_id.as_deref();
+    while let Some(parent) = parent_id {
+        let Some(&category) = by_id.get(parent) else {
+            break;
+        };
+        if !seen.insert(parent) {
+            break;
+        }
+        ancestors.push(category);
+        parent_id = category.parent_id.as_deref();
+    }
+    ancestors.reverse();
+    let children = categories
+        .iter()
+        .filter(|item| item.parent_id.as_deref() == Some(id) && !seen.contains(item.id.as_str()))
+        .collect();
+    (ancestors, children)
+}
+
+pub(crate) fn thread_reply_anchor(id: &str) -> String {
+    format!("forum-reply-{id}")
+}
+
+pub(crate) fn thread_post_numbers(
+    replies: &[crate::model::ForumReplyDetail],
+) -> std::collections::HashMap<&str, usize> {
+    replies
+        .iter()
+        .enumerate()
+        .map(|(index, reply)| (reply.id.as_str(), index + 2))
+        .collect()
+}
+
 pub fn topic_href(topic_id: &str, locale: &str, slug: &str) -> Option<String> {
     let topic_id = Uuid::parse_str(topic_id.trim()).ok()?;
     let locale = normalize_route_locale(locale)?;
@@ -366,6 +417,46 @@ mod tests {
         assert_eq!(forum_storefront_quote_revision(None), None);
         assert!(forum_storefront_composer_has_text(" a "));
         assert!(!forum_storefront_composer_has_text("   \n "));
+    }
+
+    #[test]
+    fn category_context_does_not_invent_unauthorized_breadcrumbs() {
+        let item = |id: &str, parent: Option<&str>| crate::model::ForumCategoryListItem {
+            id: id.into(),
+            effective_locale: "en".into(),
+            name: id.into(),
+            slug: id.into(),
+            description: None,
+            icon: None,
+            color: None,
+            parent_id: parent.map(str::to_owned),
+            topic_count: 0,
+            reply_count: 0,
+        };
+        let categories = [
+            item("leaf", Some("branch")),
+            item("root", Some("hidden")),
+            item("branch", Some("root")),
+        ];
+        let (ancestors, children) = category_context(&categories, "branch");
+        assert_eq!(
+            ancestors
+                .iter()
+                .map(|category| category.id.as_str())
+                .collect::<Vec<_>>(),
+            ["root"]
+        );
+        assert_eq!(
+            children
+                .iter()
+                .map(|category| category.id.as_str())
+                .collect::<Vec<_>>(),
+            ["leaf"]
+        );
+        assert!(category_context(&categories, "hidden").0.is_empty());
+        let cycle = [item("a", Some("b")), item("b", Some("a"))];
+        assert_eq!(category_context(&cycle, "a").0.len(), 1);
+        assert!(category_context(&cycle, "a").1.is_empty());
     }
 
     #[test]

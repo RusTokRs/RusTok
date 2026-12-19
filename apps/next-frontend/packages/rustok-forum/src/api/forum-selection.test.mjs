@@ -9,7 +9,7 @@ function gateway(name, constant, transport) {
   const start = source.indexOf(`export async function ${name}(`);
   const end = source.indexOf('\nexport async function ', start + 1);
   const body = source
-    .slice(start, end)
+    .slice(start, end === -1 ? undefined : end)
     .replace('export async function', 'async function');
   const query = source.match(
     new RegExp(`const ${constant} = \`([^\`]+)\`;`),
@@ -114,7 +114,7 @@ test('fetchStorefrontQuoteContent pins an exact target revision and locale', asy
   const selected = {
     targetKind: 'reply',
     targetId: 'reply',
-    revisionId: 7,
+    revisionId: '7',
     locale: 'en',
     title: null,
     contentPlainText: 'quoted',
@@ -133,7 +133,7 @@ test('fetchStorefrontQuoteContent pins an exact target revision and locale', asy
     token: 'signed',
     targetKind: 'REPLY',
     targetId: 'reply',
-    revisionId: 7,
+    revisionId: '7',
     locale: 'en',
   };
   assert.deepEqual(await load(options), selected);
@@ -143,12 +143,12 @@ test('fetchStorefrontQuoteContent pins an exact target revision and locale', asy
     tenantId: 'tenant',
     targetKind: 'REPLY',
     targetId: 'reply',
-    revisionId: 7,
+    revisionId: '7',
     locale: 'en',
   });
   assert.match(calls[0].query, /forumQuoteContent\(/);
   assert.match(calls[0].query, /\$targetKind: GqlForumQuoteTargetKind!/);
-  assert.match(calls[0].query, /\$revisionId: Int!/);
+  assert.match(calls[0].query, /\$revisionId: String!/);
   assert.match(calls[0].query, /revisionId: \$revisionId/);
   assert.match(calls[0].query, /locale: \$locale/);
 });
@@ -165,3 +165,22 @@ test('fetchStorefrontQuoteContent preserves GraphQL failures', async () => {
   );
 });
 
+
+test('the category route reads the owner decision in the current request scope', async () => {
+  const calls = [];
+  const canonical = { categoryId: 'category-id', locale: 'ru', slug: 'backend', path: '/ru/forum/c/backend' };
+  const decision = { disposition: 'REDIRECT', canonical };
+  const load = gateway('resolveStorefrontCategoryRoute', 'STOREFRONT_FORUM_CATEGORY_ROUTE_QUERY', async request => {
+    calls.push(request);
+    if (request.variables.slug === 'unavailable') return { error: true };
+    return { data: { forumStorefrontCategoryRoute: request.variables.slug === 'old-name' ? decision : null } };
+  });
+  const scope = { tenantId: 'tenant', tenantSlug: 'shop', token: 'signed', locale: 'ru' };
+  assert.deepEqual(await load({ ...scope, slug: 'old-name' }), decision);
+  assert.equal(await load({ ...scope, slug: 'hidden' }), null);
+  await assert.rejects(load({ ...scope, slug: 'unavailable' }), /forum category route/);
+  assert.deepEqual(calls[0].variables, { tenantId: 'tenant', locale: 'ru', slug: 'old-name' });
+  assert.equal(calls[0].token, 'signed');
+  assert.equal(calls[0].tenant, 'shop');
+  assert.match(calls[0].query, /forumStorefrontCategoryRoute\(tenantId: \$tenantId, locale: \$locale, slug: \$slug\)/);
+});

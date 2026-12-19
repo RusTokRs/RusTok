@@ -169,6 +169,7 @@ pub(crate) mod rule {
         RUST_AUTH_ERROR_AS_NOT_FOUND = "P-RUST-AUTH-ERROR-AS-NOT-FOUND" => Source, ContractReview,
         RUST_GRPC_ERROR_STATUS_MISMATCH = "P-RUST-GRPC-ERROR-STATUS-MISMATCH" => Source, ContractReview,
         RUST_COUNT_FOR_EXISTENCE = "P-RUST-COUNT-FOR-EXISTENCE" => Source, CodeQuality,
+        RUST_CHAR_COUNT_FOR_LIMIT = "P-RUST-CHAR-COUNT-FOR-LIMIT" => Source, CodeQuality,
         RUST_DISCARDED_RAW_OWNER = "P-RUST-DISCARDED-RAW-OWNER" => Source, CodeQuality,
         RUST_DROP_BLOCKING = "P-RUST-DROP-BLOCKING" => Source, CodeQuality,
         RUST_DROP_PANIC = "P-RUST-DROP-PANIC" => Source, CodeQuality,
@@ -281,6 +282,10 @@ pub(crate) mod rule {
         ZERO_INCLUDE = "P-ZERO-INCLUDE" => Source, CodeQuality,
         ZERO_PANIC_PROD = "P-ZERO-PANIC-PROD" => Source, CodeQuality,
     }
+}
+
+pub(crate) fn executable_rule(id: &str) -> bool {
+    rule::ACTIVE.iter().any(|rule| rule.id == id)
 }
 
 pub(crate) fn code_quality_rule(id: &str) -> bool {

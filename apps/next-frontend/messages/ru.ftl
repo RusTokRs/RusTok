@@ -708,3 +708,8 @@ Blog-editorial-rssHelp = Добавьте адрес ленты в прилож�
 Blog-editorial-rssOpen = Открыть RSS-ленту
 Blog-editorial-noPinned = Закреплённых статей пока нет.
 Blog-editorial-unavailable = Статьи блога временно недоступны.
+
+Forum-tags = Теги
+Forum-threadContents = В этом обсуждении
+Forum-inReplyToPost = Ответ на сообщение №{ $number }
+Forum-previewTopic = Предпросмотр темы

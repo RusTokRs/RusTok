@@ -28,7 +28,7 @@ pub fn TimelineScroller(
     let to_end_label = t(
         locale.as_deref(),
         "forum.timeline.toEnd",
-        "Jump to the newest post",
+        "Jump to the last loaded post",
     );
     let loaded_hint = count_message(
         locale.as_deref(),

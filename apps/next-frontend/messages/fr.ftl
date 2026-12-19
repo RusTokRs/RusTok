@@ -699,3 +699,8 @@ Blog-editorial-manualUnavailable = L’article sélectionné n’est pas disponi
 Blog-editorial-categoryArchive = Tous les articles de cette rubrique
 Blog-editorial-collectionArchive = Tous les articles de la sélection
 Blog-editorial-noPinned = Aucun article épinglé pour le moment.
+
+Forum-tags = Étiquettes
+Forum-threadContents = Dans cette discussion
+Forum-inReplyToPost = En réponse au message nº{ $number }
+Forum-previewTopic = Aperçu du sujet

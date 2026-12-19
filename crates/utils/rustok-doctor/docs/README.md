@@ -37,6 +37,22 @@ selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
 
+## Reviewing specific rules
+
+```text
+cargo xtask doctor hygiene --crate blog --rule P-RUST-CHAR-COUNT-FOR-LIMIT
+cargo xtask doctor hygiene --changed --only-new --rule P-RUST-CHAR-COUNT-FOR-LIMIT,P-ZERO-INCLUDE --json
+```
+
+`--rule` accepts a comma-separated list of exact executable IDs from
+`coverage`. It filters reports and both sides of any baseline comparison;
+it does not change file selection, AST coverage, or the default rule scope.
+A focused JSON report includes `rule_filter` with the selected IDs.
+Contract-dependent IDs still need `--include-contract-review`.
+`--rule` is for review, not for gating or patch output: it cannot be combined
+with `--strict`, `--fail-on`, `--patch`, `--github-annotations`, or
+`--ignore-rule`.
+
 ## Checking new findings
 
 ```text
@@ -53,8 +69,10 @@ also checks otherwise unchanged Rust files under the affected manifest.
 
 The scanner compares the two versions of each file in the same worker,
 rather than retaining every baseline finding until the current scan completes.
-Filtering happens after baseline matching, so excluded findings still count
-toward the baseline's existing-findings total. Patch source snapshots are kept
+Severity, confidence, and ignore filters happen after baseline matching, so
+those hidden findings still count toward the baseline's existing-findings total.
+The default code-quality scope and an explicit `--rule` selection apply before
+matching. Patch source snapshots are kept
 only for files with selected findings that have remediation suggestions.
 
 Each baseline occurrence offsets one finding with the same rule, diagnostic

@@ -4889,6 +4889,12 @@ runtime behavior. These patterns are not blanket bans.
 - **Canonical review:** use next or any where appropriate, preserving exhaustion and side effects.
 - **Evidence:** [Rust Iterator::any](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.any).
 
+### P-RUST-CHAR-COUNT-FOR-LIMIT — Avoid a full Unicode count just to test a maximum
+
+- **Category:** String traversal. **Failure:** `text.chars().count() > N` scans the full string even if it is already beyond the allowed scalar count.
+- **Canonical review:** preserve the scalar limit. A byte length at most `N` fits; more than `4 * N` bytes cannot fit. Use overflow-safe bounds and check ambiguous lengths with scalar counting or bounded traversal. Measure near-limit inputs before assuming a bounded traversal is faster.
+- **Evidence:** [Rust str::chars](https://doc.rust-lang.org/std/primitive.str.html#method.chars) and [char::len_utf8](https://doc.rust-lang.org/std/primitive.char.html#method.len_utf8).
+
 ### P-RUST-REPEATED-SORT — Avoid repeated sorting without an intervening need
 
 - **Category:** Collection processing. **Failure:** consecutive sorts can repeat comparisons and reorder equal elements unnecessarily.
@@ -4911,7 +4917,7 @@ runtime behavior. These patterns are not blanket bans.
 
 ### P-RUST-INTERMEDIATE-COLLECT — Avoid materializing an intermediate collection without a consumer need
 
-- **Category:** Allocation and iteration. **Failure:** collecting an iterator into a temporary Vec or map only to count, search, fold, or immediately iterate it again adds allocation and memory traffic.
+- **Category:** Allocation and iteration. **Failure:** collecting an iterator into a temporary Vec or map only to count, search, fold, join string slices, or immediately iterate it again adds allocation and memory traffic.
 - **Canonical review:** use iterator consumers such as `count`, `any`, `find`, `fold`, or a fused iterator chain when they preserve the intended semantics. Keep materialization when it is needed for reuse, stable ordering, ownership, mutation, or an API boundary.
 - **Evidence:** [Clippy `needless_collect`](https://rust-lang.github.io/rust-clippy/master/index.html#needless_collect).
 
@@ -5634,7 +5640,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-ZERO-COPY-OPPORTUNITY: detects returned generic types constrained by DeserializeOwned or an equivalent higher-ranked Deserialize bound when a typed function argument is immutable &str, &[u8], &String, or &Vec<u8>. Receiver types (self), aliases, the selected deserializer, and output lifetime requirements are not resolved.
 - P-RUST-LIFETIME-ESCAPE-HACK: detects Box::leak calls. It does not prove that the allocation is unbounded or unintended; deliberate process-lifetime storage can be valid when explicitly owned and bounded.
 - P-RUST-STRING-FORMAT-ALLOCATION: detects push_str(&format!(...)) and += &format!(...); other formatting and custom append abstractions are outside the check.
-- P-RUST-INTERMEDIATE-COLLECT: detects explicit conventional collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(), or directly used as a chain/zip argument. Custom-qualified Vec spellings are excluded. It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
+- P-RUST-INTERMEDIATE-COLLECT: detects explicit conventional collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(), or directly used as a chain/zip argument. Also detects a direct split_whitespace().collect::<Vec<_>>().join(" ") chain without a named token collection. Custom-qualified Vec spellings are excluded. It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
 - P-RUST-REPEATED-SHRINK-TO-FIT: detects argument-free shrink_to_fit() inside repeatedly evaluated loop regions. Receiver types, capacity changes, and workload are not resolved.
 - P-RUST-VEC-FRONT-REMOVE: detects .remove(0) in repeatedly evaluated loop regions. Receiver types and loop trip counts are not resolved. Both loop checks exclude the current for-loop iterable expression and reset inherited loop context for nested functions, closures, and async blocks; loops inside those bodies are checked independently.
 - P-RUST-HASHMAP-DOUBLE-LOOKUP: detects an if without else containing a negated contains_key and a sole immediate insert with matching simple path or literal keys (including a direct clone of a path key) on the same stable syntactic local/field receiver. Different keys, nested branches, intervening statements and method-derived receivers are excluded. It does not prove the receiver is a HashMap, Clone equivalence or that Entry preserves evaluation order.
@@ -5688,6 +5694,7 @@ borrow-checker facts, or interprocedural data flow.
 
 - P-RUST-CLONE-BEFORE-FILTER: detects direct iter().cloned().filter(...) chains. Does not flag copied() or infer Clone cost.
 - P-RUST-COUNT-FOR-EXISTENCE: detects iter().count() or iter().filter(...).count() in == 0, != 0, > 0 or reversed equivalent comparisons. Does not infer iterator purity or complexity.
+- P-RUST-CHAR-COUNT-FOR-LIMIT: detects direct chars().count() > N or N < chars().count() for positive unsuffixed or usize literals. It does not report already-bounded iterators, named limits, exact counts, or byte counts, and does not infer a runtime speedup.
 - P-RUST-REPEATED-SORT: detects adjacent same-name local receiver calls to the same argument-free sort/sort_unstable method. Does not resolve receiver types or comparator effects.
 - P-RUST-SORT-FOR-EXTREMUM: detects the last three block statements forming a mutable explicitly typed Vec binding, its direct sort, and a tail into_iter().next()/next_back() expression. Does not infer tie or drop behavior.
 - P-RUST-JSON-ROUND-TRIP: detects direct qualified serde_json from_value(to_value(...)?) and from_str/from_slice with borrowed matching serializer results using ?. Does not resolve schema or validation requirements.

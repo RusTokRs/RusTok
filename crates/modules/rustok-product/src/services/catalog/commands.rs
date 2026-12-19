@@ -3919,7 +3919,7 @@ mod tests {
             option_id: Uuid::from_u128(5),
         };
         let txn = db.begin().await.unwrap();
-        assign_variant_axis_value_rows_in_tx(&txn, tenant, variant, &[first.clone()])
+        assign_variant_axis_value_rows_in_tx(&txn, tenant, variant, std::slice::from_ref(&first))
             .await
             .unwrap();
         let read_id = || {
@@ -3930,9 +3930,14 @@ mod tests {
             ))
         };
         let original_id = read_id().one(&txn).await.unwrap().unwrap().id;
-        assign_variant_axis_value_rows_in_tx(&txn, tenant, variant, &[replacement.clone()])
-            .await
-            .unwrap();
+        assign_variant_axis_value_rows_in_tx(
+            &txn,
+            tenant,
+            variant,
+            std::slice::from_ref(&replacement),
+        )
+        .await
+        .unwrap();
         assert_eq!(read_id().one(&txn).await.unwrap().unwrap().id, original_id);
         txn.commit().await.unwrap();
 
@@ -3947,7 +3952,7 @@ mod tests {
             db.execute_unprepared(trigger).await.unwrap();
             let txn = db.begin().await.unwrap();
             assert!(matches!(
-                assign_variant_axis_value_rows_in_tx(&txn, tenant, variant, &[first.clone()]).await,
+                assign_variant_axis_value_rows_in_tx(&txn, tenant, variant, std::slice::from_ref(&first)).await,
                 Err(CommerceError::Database(_))
             ));
             txn.rollback().await.unwrap();

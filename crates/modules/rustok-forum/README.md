@@ -30,7 +30,7 @@ and Pages and does not change the website homepage.
   `requested_locale`, `effective_locale`, and `available_locales`.
 - Own stable localized topic routes and locale-aware category route identity with immutable historical slug reservations while keeping route resolution separate from visibility authorization.
 - Own immutable localized quote-content snapshots, relation-revision mappings and publication evidence. All quote reads use the same current-audience-aware Forum resolver; no current-body or locale fallback is permitted.
-- Expose visibility-safe category route resolution through additive GraphQL and native storefront transports without mounting a public category URL.
+- Expose visibility-safe category route resolution through GraphQL and native storefront transports for the public category route.
 - Own forum GraphQL and REST transport adapters alongside the domain services.
 - Authorize Search and suggestion candidates with the exact resource `Read`
   permission before current publication, category/topic audience and channel
@@ -55,7 +55,7 @@ and Pages and does not change the website homepage.
   `(tenant, locale, slug)` keys are permanently reserved and cannot be reclaimed
   by the original or another category. GraphQL and native storefront transports
   recheck the canonical category through the exact audience and channel boundary,
-  but no public category URL is mounted yet. Topic routes use
+  and both storefronts mount the category URL for categories and subcategories. Topic routes use
   `/{locale}/forum/t/{short_id}/{slug}` with immutable redirect/tombstone history
   and a Rust storefront mount; ID routes remain compatibility paths. The Next.js storefront serves the same prefix at
   `src/app/[locale]/forum/t/[...slug]`, so a link the owner authors resolves on both hosts.

@@ -19,7 +19,11 @@ export interface TocItem {
   level: number;
 }
 
+const DEFAULT_LEVELS = ['h2', 'h3'] as const;
+
 export interface TableOfContentsProps {
+  /** Explicit sections for surfaces whose navigation targets are not HTML headings. */
+  items?: readonly TocItem[];
   /**
    * CSS selector for the content container containing headings.
    * Defaults to targeting rich text containers and standard content ids
@@ -40,7 +44,7 @@ export interface TableOfContentsProps {
    * Heading tag levels to include in the table of contents.
    * Defaults to ['h2', 'h3'].
    */
-  levels?: ('h2' | 'h3' | 'h4')[];
+  levels?: readonly ('h2' | 'h3' | 'h4')[];
   /**
    * Whether to apply sticky positioning.
    * Defaults to true.
@@ -79,18 +83,21 @@ function generateSlug(text: string, index: number): string {
  * smooth scrolling with hash persistence.
  */
 export function TableOfContents({
+  items,
   contentSelector = '[data-richtext], #article-body, #product-description, #forum-post, main article',
   locale = 'en',
   minHeadings = 2,
-  levels = ['h2', 'h3'],
+  levels = DEFAULT_LEVELS,
   sticky = true,
   title,
   className = '',
 }: TableOfContentsProps): React.JSX.Element | null {
-  const [headings, setHeadings] = useState<TocItem[]>([]);
+  const [scannedHeadings, setScannedHeadings] = useState<TocItem[]>([]);
+  const headings = items ?? scannedHeadings;
   const [activeId, setActiveId] = useState<string>('');
 
   useEffect(() => {
+    if (items) return;
     // Try to find the container matching contentSelector
     const selectors = contentSelector.split(',').map((s) => s.trim());
     let container: Element | null = null;
@@ -102,11 +109,14 @@ export function TableOfContents({
       }
     }
 
-    if (!container) return;
+    if (!container) {
+      setScannedHeadings([]);
+      return;
+    }
 
     const queryTags = levels.join(', ');
     const elements = container.querySelectorAll<HTMLHeadingElement>(queryTags);
-    const items: TocItem[] = [];
+    const itemsFound: TocItem[] = [];
 
     elements.forEach((el, index) => {
       const text = el.textContent?.trim() || '';
@@ -116,7 +126,7 @@ export function TableOfContents({
       if (!id) {
         id = generateSlug(text, index);
         // Ensure uniqueness if same heading text repeats
-        if (items.some((item) => item.id === id)) {
+        if (itemsFound.some((item) => item.id === id)) {
           id = `${id}-${index + 1}`;
         }
         el.id = id;
@@ -124,12 +134,14 @@ export function TableOfContents({
 
       const tagName = el.tagName.toLowerCase();
       const level = tagName === 'h4' ? 4 : tagName === 'h3' ? 3 : 2;
-      items.push({ id, text, level });
+      itemsFound.push({ id, text, level });
     });
 
-    setHeadings(items);
+    setScannedHeadings(itemsFound);
+  }, [contentSelector, levels, items]);
 
-    if (items.length < minHeadings) return;
+  useEffect(() => {
+    if (headings.length < minHeadings || typeof IntersectionObserver === 'undefined') return;
 
     // IntersectionObserver to dynamically highlight current heading
     const observer = new IntersectionObserver(
@@ -146,12 +158,15 @@ export function TableOfContents({
       }
     );
 
-    elements.forEach((el) => observer.observe(el));
+    for (const { id } of headings) {
+      const target = document.getElementById(id);
+      if (target) observer.observe(target);
+    }
 
     return () => {
       observer.disconnect();
     };
-  }, [contentSelector, minHeadings, levels]);
+  }, [headings, minHeadings]);
 
   if (headings.length < minHeadings) {
     return null;
@@ -164,9 +179,12 @@ export function TableOfContents({
     e.preventDefault();
     const target = document.getElementById(id);
     if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      target.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'start' });
+      if (target.hasAttribute('tabindex')) target.focus({ preventScroll: true });
       setActiveId(id);
-      window.history.pushState(null, '', `#${id}`);
+      const hash = `#${encodeURIComponent(id)}`;
+      if (window.location.hash !== hash) window.history.pushState(null, '', hash);
     }
   };
 
@@ -193,7 +211,7 @@ export function TableOfContents({
           return (
             <li key={item.id} className={paddingClass}>
               <a
-                href={`#${item.id}`}
+                href={`#${encodeURIComponent(item.id)}`}
                 onClick={(e) => handleClick(e, item.id)}
                 aria-current={isActive ? 'location' : undefined}
                 className={`block py-1 text-xs transition-colors rounded-md px-2 ${

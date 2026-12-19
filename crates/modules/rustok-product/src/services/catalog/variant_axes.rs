@@ -574,10 +574,9 @@ fn verify_axis_settlement(
             {
                 if let Some(new_value) = after.allowed.iter().find(|value| {
                     value.axis_id == current.id && value.option_id == old_value.option_id
-                }) {
-                    if new_value.id != old_value.id {
-                        return Err(axis_settlement_failed());
-                    }
+                }) && new_value.id != old_value.id
+                {
+                    return Err(axis_settlement_failed());
                 }
             }
         }

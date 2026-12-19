@@ -7,6 +7,19 @@
 
 Leptos storefront UI package for the `rustok-forum` module.
 
+## Category and discussion pages
+
+The forum index may have a published Page Builder section home. Category and
+subcategory links go to the Forum owner's localized `/{locale}/forum/c/{slug}`
+route and share the same feed UI. A category page shows its visible ancestors,
+direct subcategories and topics. The topic page shows the topic's tags, a
+chronological discussion, parent-post links, and the shared Table of Contents.
+The outline covers the opening post and replies already returned by the
+authorized cursor; it never creates a link to a hidden or unloaded post.
+On the native storefront the end link targets the last loaded page, with a
+separate control for the next page. On Next.js the timeline can load forward
+to the end, bounded by the existing navigation limit.
+
 ## Responsibilities
 
 - Exposes the forum storefront root view used by `apps/storefront`.

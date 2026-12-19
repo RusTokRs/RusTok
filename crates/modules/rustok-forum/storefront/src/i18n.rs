@@ -44,6 +44,19 @@ pub fn slug_message<'a>(locale: Option<&str>, key: &str, fallback: &str, slug: &
     crate::core::forum_storefront_slug_label(resolved.as_str(), slug)
 }
 
+/// A post number is an identifier, not a pluralizable count.
+pub fn reply_parent_label(locale: Option<&str>, number: usize) -> String {
+    let number = number.to_string();
+    let mut args = rustok_ui_i18n::FluentArgs::new();
+    args.set("number", number.as_str());
+    format(
+        locale,
+        "forum.thread.inReplyToPost",
+        Some(&args),
+        &format!("In reply to post #{number}"),
+    )
+}
+
 /// Localized label for a raw topic or reply status token returned by the owner
 /// transports.
 ///

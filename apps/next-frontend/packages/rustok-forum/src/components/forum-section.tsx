@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import Link, { useStorefrontRouter } from '@/shared/locale/shopper-navigation';
+import { forumCategoryContext, forumCategoryLink } from './category-route';
 import {
   fetchAllStorefrontCategories,
   fetchStorefrontTopics,
@@ -34,6 +36,7 @@ interface ForumSectionProps {
   tenantId?: string | null;
   tenantSlug?: string | null;
   locale: string;
+  indexHref?: string;
   sectionHome?: React.ReactNode;
   initialCategoryId?: string | null;
   initialTopicId?: string | null;
@@ -46,6 +49,7 @@ export function ForumSection({
   tenantId,
   tenantSlug,
   locale,
+  indexHref = `/${locale}/modules/forum`,
   sectionHome,
   initialCategoryId = null,
   initialTopicId = null,
@@ -53,6 +57,7 @@ export function ForumSection({
   initialView = 'topics',
 }: ForumSectionProps) {
   const forum = useTranslations('Forum');
+  const router = useStorefrontRouter();
   const auth = useForumAuth(tenantSlug);
   const token = auth && (!tenantSlug || auth.tenant === tenantSlug) ? auth.token : '';
   // The key is kept in component memory only. It never becomes an HTML attribute or cache key.
@@ -61,7 +66,7 @@ export function ForumSection({
   const [activeTab, setActiveTab] = useState<TopicFilterTab>('latest');
   const [searchQuery, setSearchQuery] = useState('');
   const normalizedSearchQuery = searchQuery.trim();
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(initialCategoryId);
+  const selectedCategoryId = initialCategoryId;
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(initialTopicId);
   const feedKey = JSON.stringify([viewerKey, selectedCategoryId, activeTab, normalizedSearchQuery]);
   const detailKey = `${viewerKey}:${selectedTopicId ?? ''}`;
@@ -70,6 +75,7 @@ export function ForumSection({
     key: string; items: ForumCategoryListItem[]; total: number;
   } | null>(null);
   const categories = categoryPage?.key === viewerKey ? categoryPage.items : [];
+  const { current: category, ancestors, children } = forumCategoryContext(categories, selectedCategoryId);
   const categoriesTotal = categoryPage?.key === viewerKey ? categoryPage.total : 0;
   const [topicPage, setTopicPage] = useState<{
     key: string; items: ForumTopicListItem[]; nextCursor: string | null;
@@ -312,8 +318,8 @@ export function ForumSection({
   useEffect(() => {
     if (!selectedCategoryId || categoryPage?.key !== viewerKey) return;
     if (categoryPage.items.some((category) => category.id === selectedCategoryId)) return;
-    setSelectedCategoryId(null);
-  }, [categoryPage, viewerKey, selectedCategoryId]);
+    router.replace(indexHref);
+  }, [categoryPage, viewerKey, selectedCategoryId, indexHref, router]);
   useEffect(() => {
     if (!auth) return;
     setTopicsError(null);
@@ -366,13 +372,26 @@ export function ForumSection({
             <div className="max-w-3xl space-y-3">
               <span className="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
                 <span className="h-2 w-2 rounded-full bg-amber-500" />
-                {forum('forumIndex')}
+                <Link href={indexHref}>{forum('forumIndex')}</Link>
               </span>
-              <h2 className="text-3xl font-semibold text-card-foreground">
-                {forum('sectionSubtitle')}
-              </h2>
-              <p className="text-sm leading-6 text-muted-foreground">
-                {forum('sectionDescription')}
+              {category && ancestors.length > 0 && (
+                <nav aria-label={forum('categories')} className="flex flex-wrap gap-2 text-sm text-muted-foreground">
+                  {ancestors.map(parent => (
+                    <Link key={parent.id} href={forumCategoryLink(parent, indexHref)} className="hover:underline">
+                      {parent.name} <span aria-hidden="true">/</span>
+                    </Link>
+                  ))}
+                </nav>
+              )}
+              {category ? (
+                <h1 className="text-3xl font-semibold text-card-foreground" lang={category.effectiveLocale} dir="auto">
+                  {category.name}
+                </h1>
+              ) : (
+                <h2 className="text-3xl font-semibold text-card-foreground">{forum('sectionSubtitle')}</h2>
+              )}
+              <p className="text-sm leading-6 text-muted-foreground" lang={category?.effectiveLocale} dir="auto">
+                {category ? category.description : forum('sectionDescription')}
               </p>
             </div>
 
@@ -405,6 +424,21 @@ export function ForumSection({
             </div>
           </div>
 
+          {category && activeView === 'topics' && children.length > 0 && (
+            <section aria-labelledby="forum-subcategories" className="mt-6 space-y-3">
+              <h2 id="forum-subcategories" className="text-sm font-semibold text-foreground">{forum('subcategories')}</h2>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {children.map(child => (
+                  <Link key={child.id} href={forumCategoryLink(child, indexHref)} lang={child.effectiveLocale} dir="auto"
+                    className="rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
+                    <span className="text-sm font-semibold">{child.name}</span>
+                    {child.description && <p className="mt-1 text-xs text-muted-foreground">{child.description}</p>}
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Load failures stay visible instead of masquerading as an empty forum */}
           {loadError && (
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
@@ -425,11 +459,7 @@ export function ForumSection({
               <CategoryOverview
                 categories={categories}
                 total={categoriesTotal}
-                onSelectCategory={(cId) => {
-                  setSelectedCategoryId(cId);
-                  setSelectedTopicId(null);
-                  setActiveView('topics');
-                }}
+                indexHref={indexHref}
               />
             </div>
           ) : (
@@ -438,10 +468,7 @@ export function ForumSection({
                 categories={categories}
                 total={categoriesTotal}
                 selectedCategoryId={selectedCategoryId}
-                onSelectCategory={(cId) => {
-                  setSelectedCategoryId(cId);
-                  setSelectedTopicId(null);
-                }}
+                indexHref={indexHref}
                 onSwitchToOverview={() => setActiveView('categories')}
               />
 

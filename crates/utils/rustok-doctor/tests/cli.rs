@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 fn command(root: &Path, executable: &str, args: &[&str]) -> Output {
@@ -147,6 +147,7 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         "P-RUST-REPEATED-SORT",
         "P-RUST-SORT-FOR-EXTREMUM",
         "P-RUST-COUNT-FOR-EXISTENCE",
+        "P-RUST-CHAR-COUNT-FOR-LIMIT",
         "P-RUST-JSON-ROUND-TRIP",
         "P-RUST-STRING-REBUILD-IN-LOOP",
     ] {
@@ -1346,6 +1347,152 @@ fn only_new_filters_shifted_findings_and_reports_added_occurrences() {
     let patch = fs::read_to_string(root.join("doctor.patch")).unwrap();
     assert_eq!(patch.matches("REMEDIATION (P-ZERO-INCLUDE").count(), 2);
     git(root, &["apply", "--check", "doctor.patch"]);
+}
+
+#[test]
+fn rule_filter_constrains_report_and_baseline_counts() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let first = "include!(\"old.rs\");\nfn first(s: &str) -> bool { s.chars().count() > 5 }\n";
+    fs::write(root.join("lib.rs"), first).unwrap();
+    git(root, &["add", "--", "lib.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    fs::write(
+        root.join("lib.rs"),
+        format!(
+            "{first}include!(\"new.rs\");\nfn second(s: &str) -> bool {{ s.chars().count() > 10 }}\n"
+        ),
+    )
+    .unwrap();
+    let run = |selection: &[&str]| {
+        let mut args = vec!["hygiene", "--changed", "--only-new", "--json"];
+        args.extend_from_slice(selection);
+        let output = doctor(root, &args);
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let default = run(&[]);
+    assert_eq!(default["total_findings"], 2);
+    assert_eq!(default["baseline"]["existing_findings"], 2);
+    assert!(default.get("rule_filter").is_none());
+
+    let only = run(&["--rule", "P-RUST-CHAR-COUNT-FOR-LIMIT"]);
+    assert_eq!(only["total_findings"], 1);
+    assert_eq!(only["baseline"]["existing_findings"], 1);
+    assert_eq!(only["scope"], "code_quality");
+    assert_eq!(only["rule_filter"], json!(["P-RUST-CHAR-COUNT-FOR-LIMIT"]));
+    assert_eq!(
+        only["findings"][0]["pattern_id"],
+        "P-RUST-CHAR-COUNT-FOR-LIMIT"
+    );
+    assert_eq!(only["findings"][0]["line"], 4);
+
+    let multi = run(&[
+        "--rule",
+        "P-ZERO-INCLUDE, P-RUST-CHAR-COUNT-FOR-LIMIT, P-ZERO-INCLUDE",
+    ]);
+    assert_eq!(
+        multi["rule_filter"],
+        json!(["P-RUST-CHAR-COUNT-FOR-LIMIT", "P-ZERO-INCLUDE"])
+    );
+    assert_eq!(multi["findings"], default["findings"]);
+}
+
+#[test]
+fn rule_filter_requires_executable_ids_and_cannot_narrow_gates() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("lib.rs"),
+        "include!(\"old.rs\");\nfn f(v: i32) {\n    validate(v);\n}\n",
+    )
+    .unwrap();
+    for (args, reason) in [
+        (
+            &["--rule", "P-NOT-A-REAL-RULE"][..],
+            "no executable Doctor rule",
+        ),
+        (
+            &["--rule", "P-ZERO-INCLUDE,"][..],
+            "comma-separated pattern IDs",
+        ),
+        (
+            &["--rule", "P-RUST-IGNORED-VALIDATION-RESULT"][..],
+            "requires --include-contract-review",
+        ),
+        (
+            &["--rule", "P-ZERO-INCLUDE", "--strict"][..],
+            "focused reports",
+        ),
+        (
+            &["--rule", "P-ZERO-INCLUDE", "--fail-on", "P1"][..],
+            "focused reports",
+        ),
+        (
+            &["--rule", "P-ZERO-INCLUDE", "--patch", "doctor.patch"][..],
+            "focused reports",
+        ),
+        (
+            &["--rule", "P-ZERO-INCLUDE", "--github-annotations"][..],
+            "focused reports",
+        ),
+        (
+            &[
+                "--rule",
+                "P-ZERO-INCLUDE",
+                "--ignore-rule",
+                "P-ZERO-INCLUDE",
+            ][..],
+            "mutually exclusive",
+        ),
+        (
+            &["hotspots", "--rule", "P-ZERO-INCLUDE"][..],
+            "hotspots accepts",
+        ),
+    ] {
+        let mut command = vec!["--path", "lib.rs"];
+        command.extend_from_slice(args);
+        let output = doctor(root, &command);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
+            "{output:?}"
+        );
+    }
+    assert!(!root.join("doctor.patch").exists());
+
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "lib.rs",
+            "--rule",
+            "P-RUST-IGNORED-VALIDATION-RESULT",
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scope"], "including_contract_review");
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-RUST-IGNORED-VALIDATION-RESULT"
+    );
 }
 
 #[test]

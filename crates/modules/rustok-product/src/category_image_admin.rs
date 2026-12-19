@@ -46,10 +46,10 @@ pub fn category_image_unavailable() -> PortError {
 }
 
 pub fn parse_category_image_revision(value: &str) -> Result<i64, PortError> {
-    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        if let Ok(revision) = value.parse::<i64>() {
-            return Ok(revision);
-        }
+    if value.bytes().all(|byte| byte.is_ascii_digit())
+        && let Ok(revision) = value.parse::<i64>()
+    {
+        return Ok(revision);
     }
     Err(PortError::validation(
         "product.category_image_revision_invalid",
@@ -211,8 +211,25 @@ mod tests {
             parse_category_image_revision("9223372036854775807").unwrap(),
             i64::MAX
         );
-        for invalid in ["", "-1", " 1", "+1", "1.0", "9223372036854775808"] {
-            assert!(parse_category_image_revision(invalid).is_err(), "{invalid}");
+        assert_eq!(
+            parse_category_image_revision("9007199254740993").unwrap(),
+            9_007_199_254_740_993
+        );
+        for invalid in [
+            "",
+            "-1",
+            " 1",
+            "1 ",
+            "+1",
+            "1.0",
+            "١",
+            "9223372036854775808",
+        ] {
+            let error = parse_category_image_revision(invalid).unwrap_err();
+            assert_eq!(
+                error.code, "product.category_image_revision_invalid",
+                "{invalid:?}"
+            );
         }
     }
 }
