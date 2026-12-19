@@ -43,6 +43,13 @@
   binary serves this read profile.
 - `TaxonomyService`: Canonical dictionary service for managing shared and module-local terms.
 - `TaxonomyOwnerReader` & `TaxonomyOwnerCategoryReader`: Read ports for owner categories and term hierarchies.
+- `EmbeddedTaxonomyOwnerPort::ensure_module_tags_in_tx`: resolves existing
+  terms in the selected tenant's module scope, then in that tenant's global
+  scope, before creating a module-scoped term. Reusing an existing term
+  preserves its ID, and each resolved ID appears once per batch. New terms
+  and their localized copies are written in the supplied transaction. The
+  consuming owner must roll back on failure; Taxonomy does not commit
+  independently or promise a remote write equivalent.
 - `TaxonomyOwnerReader::load_scoped_terms_in` and `TaxonomyService::resolve_term_id_for_module_in` read scoped vocabulary in the consuming owner's transaction.
 - `sync_module_category_copy_in_tx` synchronizes localized copy and hierarchy while retaining presentation state and extending owner-managed route history.
 - `TaxonomyOwnerReader::load_terms_for_module_in` and `load_term_ids_for_module_in` read global and module terms on the caller's connection.

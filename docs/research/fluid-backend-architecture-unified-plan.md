@@ -68,6 +68,13 @@ The base ports dependency tree excludes the owner runtime, database drivers
 and gRPC. The server-selected factory and Product and Groups write cases
 remain open; this is not remote or scaffolding evidence.
 
+The same day, the [Distribution Product → Taxonomy suite](../../crates/modules/rustok-distribution/tests/product_taxonomy.rs)
+passed all 8 tests on a clean SQLite build. The native Product adapter returned
+the same term UUID across committed requests, and a failure in Product's
+tag-link insert after Taxonomy created a term preserved the predecessor
+Product revision and link while removing the new term. This closes those
+SQLite transaction cases, not server factory selection or the Groups path.
+
 | Consumer path | Existing boundary | Evidence still needed for this entry |
 | --- | --- | --- |
 | [Product](../../crates/modules/rustok-distribution/src/product_taxonomy_port.rs) | `read_term_names` uses a portable contract. `resolve_term_names_in_tx` and `ensure_product_tags_in_tx` share the caller transaction. | Compare the explicit factory with [server selection](../../apps/server/src/services/commerce_provider_runtime.rs). Check locale fallback and tenant scope. Force a rollback after tag creation and assert no partial write. |

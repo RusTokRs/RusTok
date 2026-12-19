@@ -89,6 +89,20 @@ write and route and presentation preservation. The Groups composition test
 passed with `mod-groups,mod-taxonomy`. It verified selected-provider resolution,
 foreign-tenant refusal, unavailable propagation, and command receipt replay.
 
+On 2026-12-19, the Distribution Product binding passed all 8 tests in a
+clean SQLite build:
+
+```bash
+cargo test --locked --offline -p rustok-distribution --no-default-features --features mod-product --test product_taxonomy
+```
+
+The Product adapter reused the same tag ID across committed requests and
+resolved its name through the locale fallback. A SQLite trigger refused
+the Product link insert only after the new Taxonomy term was visible in
+the same transaction. The real Product update returned the refusal, and
+its prior revision and link survived without an orphan term. Tests for
+the server factory, PostgreSQL and Groups have separate evidence.
+
 ## Category ownership contract
 
 Taxonomy-owned Category data includes:
