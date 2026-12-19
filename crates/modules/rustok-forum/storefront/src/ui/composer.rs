@@ -123,7 +123,7 @@ pub fn ForumComposer(
                 state.is_minimized,
                 state.mode.clone(),
                 state.topic_title.clone(),
-                if is_minimized {
+                if state.is_minimized {
                     state.title.clone()
                 } else {
                     String::new()
@@ -143,7 +143,7 @@ pub fn ForumComposer(
                 return view! { <div class="hidden"></div> }.into_any();
             }
 
-            if state.is_minimized {
+            if is_minimized {
                 let draft_title = match mode {
                     ComposerMode::Reply => topic_title
                         .unwrap_or_else(|| reply_label.clone()),
