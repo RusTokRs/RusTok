@@ -166,13 +166,8 @@ pub(super) fn Accounting(
         );
         busy.set(true);
         feedback.set(None);
-        selected.set(None);
-        values.set(FieldValues::new());
-        draft.set(BTreeMap::new());
-        current_filter.set(filter.clone());
-        cursors.set(history);
         spawn_local(async move {
-            let (number, document) = filter;
+            let (number, document) = filter.clone();
             let entries = transport::journal(scope.clone(), cursor, number, document).await;
             let definitions = if flex_enabled && is_current(request.clone()) {
                 Some(transport::fields(scope).await)
@@ -182,9 +177,17 @@ pub(super) fn Accounting(
             if is_current(request) {
                 busy.set(false);
                 match entries {
-                    Ok(entries) => page.set(Some(entries)),
+                    Ok(entries) => {
+                        // Only advance pagination after the requested page arrives.
+                        page.set(Some(entries));
+                        current_filter.set(filter);
+                        cursors.set(history);
+                        selected.set(None);
+                        values.set(FieldValues::new());
+                        draft.set(BTreeMap::new());
+                        editor.set(None);
+                    }
                     Err(_) => {
-                        page.set(None);
                         feedback.set(Some(Err(text(
                             "digital-keys-error",
                             "Could not load data.",
@@ -215,6 +218,9 @@ pub(super) fn Accounting(
         selected.set(None);
         values.set(FieldValues::new());
         draft.set(BTreeMap::new());
+        editor.set(None);
+        current_filter.set((None, None));
+        cursors.set(Vec::new());
         feedback.set(None);
         if credential.is_some() && tenant_slug.is_some() {
             load(Vec::new(), (None, None));

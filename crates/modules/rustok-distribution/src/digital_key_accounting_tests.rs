@@ -12,12 +12,12 @@ use axum::{
     http::{Request, StatusCode, header::AUTHORIZATION},
 };
 use rustok_accounting::{
-    AccountType, AccountingJournalService, AccountingModule, CreateAccountInput, JournalListQuery,
-    PostingDirection, PostingRule,
+    AccountType, AccountingDocumentPostingPort, AccountingJournalService, AccountingModule,
+    CreateAccountInput, JournalListQuery, PostingDirection, PostingRule, PostingRuleRequest,
 };
 use rustok_api::{
     HostRuntimeContext, ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
-    ModuleEffectivePolicyView, Permission, PortActor, PortContext,
+    ModuleEffectivePolicyView, Permission, PortActor, PortContext, PortError,
     context::{
         AuthContext, AuthContextExtension, AuthPrincipalContext, AuthPrincipalContextExtension,
         AuthPrincipalKind, TenantContext, TenantContextExtension,
@@ -27,12 +27,12 @@ use rustok_api::{
         SharedModuleEffectivePolicyReader,
     },
 };
-use rustok_core::{MigrationSource, ModuleRegistry};
+use rustok_core::{MigrationSource, ModuleRegistry, ModuleRuntimeExtensions, RusToKModule};
 use rustok_digital_key::{
     DigitalKeyModule, controllers::axum_router, integrations::DocumentPostingProvider,
 };
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, Statement, Value};
-use sea_orm_migration::SchemaManager;
+use sea_orm_migration::{MigrationTrait, SchemaManager};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -54,6 +54,55 @@ fn document_posting_provider_requires_both_selected_owners() {
     ] {
         let extensions = build_runtime_extensions(&registry).unwrap();
         assert_eq!(extensions.contains::<DocumentPostingProvider>(), expected);
+    }
+}
+
+const SELECTED_JOURNAL: Uuid = Uuid::from_u128(42);
+
+struct SelectedAccounting;
+
+impl MigrationSource for SelectedAccounting {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        Vec::new()
+    }
+}
+
+#[async_trait::async_trait]
+impl RusToKModule for SelectedAccounting {
+    fn slug(&self) -> &'static str {
+        "accounting"
+    }
+
+    fn name(&self) -> &'static str {
+        "Selected Accounting"
+    }
+
+    fn description(&self) -> &'static str {
+        "Explicit posting provider fixture"
+    }
+
+    fn version(&self) -> &'static str {
+        "0.1.0"
+    }
+
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        extensions.insert(DocumentPostingProvider(|_| Arc::new(Self)));
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl AccountingDocumentPostingPort for SelectedAccounting {
+    async fn post_document(
+        &self,
+        _context: PortContext,
+        _request: PostingRuleRequest,
+        _initiated_by: Option<Uuid>,
+    ) -> Result<Uuid, PortError> {
+        Ok(SELECTED_JOURNAL)
     }
 }
 
@@ -211,6 +260,21 @@ async fn posts_receipt_and_issue_through_tenant_rules_once() {
     db.execute_unprepared("PRAGMA foreign_keys = ON")
         .await
         .unwrap();
+    verify_posting(db).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an empty, disposable PostgreSQL database"]
+async fn postgres_posts_receipt_and_issue_through_tenant_rules_once() {
+    let url = std::env::var("RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL")
+        .expect("set RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL to an empty disposable database");
+    let db = Database::connect(url).await.unwrap();
+    assert_eq!(db.get_database_backend(), sea_orm::DbBackend::Postgres);
+    verify_posting(db).await;
+}
+
+async fn verify_posting(db: DatabaseConnection) {
+    let postgres = db.get_database_backend() == sea_orm::DbBackend::Postgres;
     db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY NOT NULL)")
         .await
         .unwrap();
@@ -288,6 +352,18 @@ async fn posts_receipt_and_issue_through_tenant_rules_once() {
         ]
     };
 
+    let explicitly_selected = ModuleRegistry::new()
+        .register(DigitalKeyModule)
+        .register(SelectedAccounting);
+    let selected = posting_router(&db, &explicitly_selected, true);
+    assert_eq!(
+        post_stock(&selected, tenant, operator, grants(), "receive", batch).await,
+        (
+            StatusCode::OK,
+            serde_json::json!({ "id": SELECTED_JOURNAL })
+        )
+    );
+
     let unavailable = posting_router(&db, &digital_key_only, false);
     let disabled = posting_router(&db, &both, false);
     assert_eq!(
@@ -328,6 +404,23 @@ async fn posts_receipt_and_issue_through_tenant_rules_once() {
         StatusCode::UNPROCESSABLE_ENTITY
     );
 
+    for (permissions, operation, document, expected) in [
+        (
+            vec![Permission::ACCOUNTING_UPDATE],
+            "receive",
+            batch,
+            StatusCode::FORBIDDEN,
+        ),
+        (grants(), "issue", invoice, StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(
+            post_stock(&app, tenant, operator, permissions, operation, document)
+                .await
+                .0,
+            expected,
+        );
+    }
+
     policy.accounting.store(false, Ordering::SeqCst);
     let inventory = || {
         send(
@@ -367,7 +460,7 @@ async fn posts_receipt_and_issue_through_tenant_rules_once() {
     policy.accounting.store(true, Ordering::SeqCst);
     assert_eq!(inventory().await.1, after);
 
-    let journal = AccountingJournalService::new(db);
+    let journal = AccountingJournalService::new(db.clone());
     let context = |key: &str| {
         PortContext::new(tenant.to_string(), PortActor::service("fixture"), "en", key)
             .with_idempotency_key(key)
@@ -413,6 +506,64 @@ async fn posts_receipt_and_issue_through_tenant_rules_once() {
             .await
             .unwrap();
     }
+    // Fail after the claim and journal sequence have been written. The
+    // service must leave stock untouched and roll back all Accounting state.
+    if postgres {
+        db.execute_unprepared(
+            "CREATE FUNCTION reject_digital_key_journal() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN
+                 RAISE EXCEPTION 'fixture journal write failure';
+             END;
+             $$;
+             CREATE TRIGGER reject_digital_key_journal
+             BEFORE INSERT ON accounting_journal_transactions
+             FOR EACH ROW EXECUTE FUNCTION reject_digital_key_journal()",
+        )
+        .await
+        .unwrap();
+    } else {
+        db.execute_unprepared(
+            "CREATE TRIGGER reject_digital_key_journal
+         BEFORE INSERT ON accounting_journal_transactions
+         WHEN EXISTS (SELECT 1 FROM accounting_journal_receipts
+             WHERE tenant_id = NEW.tenant_id AND journal_id = NEW.id)
+         BEGIN SELECT RAISE(ABORT, 'fixture journal write failure'); END",
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        post_stock(&app, tenant, operator, grants(), "receive", batch)
+            .await
+            .0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    for table in [
+        "accounting_journal_receipts",
+        "accounting_journal_sequences",
+        "accounting_journal_transactions",
+        "accounting_journal_postings",
+    ] {
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                db.get_database_backend(),
+                format!("SELECT COUNT(*) AS count FROM {table} WHERE tenant_id = $1"),
+                [tenant.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get_by::<i64, _>("count").unwrap(), 0, "{table}");
+    }
+    assert_eq!(inventory().await.1, after);
+    let drop_trigger = if postgres {
+        "DROP TRIGGER reject_digital_key_journal ON accounting_journal_transactions;
+         DROP FUNCTION reject_digital_key_journal()"
+    } else {
+        "DROP TRIGGER reject_digital_key_journal"
+    };
+    db.execute_unprepared(drop_trigger).await.unwrap();
+
     for (operation, document, actor, debit, credit) in [
         ("receive", batch, operator, "keys-stock", "vendor-payable"),
         (
@@ -423,8 +574,19 @@ async fn posts_receipt_and_issue_through_tenant_rules_once() {
             "keys-stock",
         ),
     ] {
-        let (status, receipt) =
-            post_stock(&app, tenant, actor, grants(), operation, document).await;
+        let (status, receipt) = if postgres {
+            let (first, parallel) = tokio::join!(
+                post_stock(&app, tenant, actor, grants(), operation, document),
+                post_stock(&app, tenant, actor, grants(), operation, document),
+            );
+            assert_eq!(
+                first, parallel,
+                "parallel posting must return one journal ID"
+            );
+            first
+        } else {
+            post_stock(&app, tenant, actor, grants(), operation, document).await
+        };
         assert_eq!(status, StatusCode::OK);
         policy.accounting.store(false, Ordering::SeqCst);
         let (_, offline) = workspace(manager()).await;
