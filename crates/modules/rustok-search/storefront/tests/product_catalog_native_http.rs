@@ -228,3 +228,30 @@ async fn mounted_catalog_server_function_uses_host_policy_and_shared_quota() {
         assert!(!body.contains("\"total\""));
     }
 }
+
+#[tokio::test]
+async fn mounted_catalog_rejects_invalid_input_without_reporting_an_outage() {
+    use rustok_search_storefront::transport::native_server_adapter::storefront_product_catalog_native;
+    let _linked = storefront_product_catalog_native;
+
+    let mut invalid_axis = request("lamp");
+    *invalid_axis.body_mut() = Body::from(
+        json!({"input": {
+            "query": "lamp",
+            "axisValues": [{"attributeId": "not-an-axis-id", "optionId": PRODUCT.to_string()}],
+            "facetAxes": [],
+            "inStockOnly": false
+        }})
+        .to_string(),
+    );
+
+    for invalid in [request("  "), invalid_axis] {
+        let response = app(true, true, Some(true)).oneshot(invalid).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+        let payload = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body = String::from_utf8_lossy(&payload);
+        assert!(body.contains("Invalid catalog search input"), "{body}");
+        assert!(!body.contains("temporarily unavailable"), "{body}");
+        assert!(!body.contains("\"total\""), "{body}");
+    }
+}

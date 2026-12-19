@@ -316,8 +316,13 @@ function withFixture(options = {}) {
   );
   writeFixtureFile(
     root,
-    "crates/modules/rustok-commerce/src/graphql/mutations/helpers.rs",
-    commerceAvailabilityCallerSource(options),
+    "crates/modules/rustok-commerce/src/graphql/mutations/cart.rs",
+    "StorefrontCartRuntime::new(in_process_inventory_reservation_port()); .prepare_add_line_item(); .prepare_line_item_quantity();",
+  );
+  writeFixtureFile(
+    root,
+    "crates/modules/rustok-commerce/src/storefront_cart_runtime.rs",
+    `InventoryReservationPort InventoryAvailabilityRequest { ${options.bypassCartInventory ? "check_variant_availability_for_public_channel(" : ".check_availability("}`,
   );
   writeFixtureFile(
     root,
@@ -447,6 +452,18 @@ test("inventory admin boundary verifier rejects direct commerce public-channel a
       result.stderr,
       /must not duplicate backorder policy branching/,
     );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("inventory boundary rejects bypassing the typed cart availability port", () => {
+  const root = withFixture({ bypassCartInventory: true });
+  try {
+    const result = runVerifier(root);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /cart availability must invoke InventoryReservationPort/);
+    assert.match(result.stderr, /typed cart path must not bypass InventoryReservationPort/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

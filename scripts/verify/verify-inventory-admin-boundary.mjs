@@ -347,7 +347,6 @@ function assertInventoryAdminTransportBoundary() {
 
 function assertCommercePublicChannelAvailabilityBoundary() {
   const facadeCallerPaths = [
-    "crates/modules/rustok-commerce/src/graphql/mutations/helpers.rs",
     "crates/modules/rustok-commerce/src/controllers/store/line_item_resolution.rs",
   ];
 
@@ -368,6 +367,35 @@ function assertCommercePublicChannelAvailabilityBoundary() {
       "inventory_policy_allows_backorder",
       `${relativePath}: must not duplicate backorder policy branching outside the inventory facade`,
     );
+  }
+
+  // GraphQL add/update resolve inventory through the cart runtime, not the
+  // legacy GraphQL helper used by the old projection path.
+  const graphqlCartPath = "crates/modules/rustok-commerce/src/graphql/mutations/cart.rs";
+  const graphqlCart = readRepo(graphqlCartPath);
+  for (const marker of [
+    "StorefrontCartRuntime::new(",
+    "in_process_inventory_reservation_port(",
+    ".prepare_add_line_item(",
+    ".prepare_line_item_quantity(",
+  ]) {
+    assertContains(graphqlCart, marker, `${graphqlCartPath}: cart mutations must compose the typed inventory path (${marker})`);
+  }
+
+  const cartRuntimePath = "crates/modules/rustok-commerce/src/storefront_cart_runtime.rs";
+  const cartRuntime = readRepo(cartRuntimePath);
+  for (const marker of ["InventoryReservationPort", "InventoryAvailabilityRequest {", ".check_availability("]) {
+    assertContains(cartRuntime, marker, `${cartRuntimePath}: cart availability must invoke InventoryReservationPort (${marker})`);
+  }
+  for (const [file, source] of [[graphqlCartPath, graphqlCart], [cartRuntimePath, cartRuntime]]) {
+    for (const marker of [
+      "check_variant_availability_for_public_channel",
+      "load_available_inventory_for_variant_in_public_channel",
+      "load_available_inventory_by_variant_for_public_channel",
+      "inventory_policy_allows_backorder",
+    ]) {
+      assertNotContains(source, marker, `${file}: typed cart path must not bypass InventoryReservationPort (${marker})`);
+    }
   }
 
   const checkoutPath =

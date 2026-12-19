@@ -9,7 +9,7 @@ mod realm;
 pub mod ssr;
 pub mod storage;
 
-pub use client::AuthorizedBrowserClient;
+pub use client::{AuthorizedBrowserClient, OptionalAuthorizedBrowserClient};
 pub use components::{GuestRoute, ProtectedRoute, RequireAuth};
 pub use context::{
     AUTH_SCOPE_CHANGE_EVENT, AUTH_SCOPE_CHANGE_STORAGE_KEY, AuthContext, AuthProvider,

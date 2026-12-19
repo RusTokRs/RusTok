@@ -64,6 +64,17 @@ pub trait StorefrontProductCatalogSearch: Send + Sync {
 
 pub type SharedStorefrontProductCatalogSearch = Arc<dyn StorefrontProductCatalogSearch>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidStorefrontProductCatalogQuery;
+
+impl std::fmt::Display for InvalidStorefrontProductCatalogQuery {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Invalid catalog search input")
+    }
+}
+
+impl std::error::Error for InvalidStorefrontProductCatalogQuery {}
+
 /// Shared input limits. Request scope is not part of the wire input.
 pub fn normalize_catalog_query(
     text: String,
@@ -72,7 +83,7 @@ pub fn normalize_catalog_query(
     axis_values: Vec<(String, String)>,
     facet_axes: Vec<String>,
     in_stock_only: bool,
-) -> Result<StorefrontProductCatalogQuery, StorefrontProductSearchUnavailable> {
+) -> Result<StorefrontProductCatalogQuery, InvalidStorefrontProductCatalogQuery> {
     let text = text.trim();
     let limit = limit.unwrap_or(12);
     let offset = offset.unwrap_or(0);
@@ -83,13 +94,13 @@ pub fn normalize_catalog_query(
         || axis_values.len() > 160
         || facet_axes.len() > MAX_PRODUCT_AXIS_FACETS
     {
-        return Err(StorefrontProductSearchUnavailable);
+        return Err(InvalidStorefrontProductCatalogQuery);
     }
     let parse_id = |value: String| {
         Uuid::parse_str(&value)
             .ok()
             .filter(|id| !id.is_nil())
-            .ok_or(StorefrontProductSearchUnavailable)
+            .ok_or(InvalidStorefrontProductCatalogQuery)
     };
     Ok(StorefrontProductCatalogQuery {
         text: text.to_owned(),

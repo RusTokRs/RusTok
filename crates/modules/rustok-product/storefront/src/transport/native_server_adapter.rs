@@ -990,7 +990,7 @@ async fn storefront_product_detail_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/storefront-buyer-quote", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+#[server(prefix = "/api/fn", endpoint = "product/storefront-buyer-quote", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::OptionalAuthorizedBrowserClient)]
 async fn storefront_buyer_quote_native(
     request: crate::core::buyer::BuyerQuoteRequest,
 ) -> Result<ProductPricingDetail, ServerFnError> {

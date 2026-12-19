@@ -499,14 +499,28 @@ accepted rule, update the owning contract and ADR under AGENTS.md §11. Implemen
 and verify the agreed design, or record why the existing behavior should remain.
 An unresolved decision leaves its step open.
 
-Delivery status (2026-12-16): **0 of 3 in-scope delivery steps fully accepted**.
-Step 1 is in progress: the owner and embedded neutral Search match real SKUs and
-compute scoped facets; the ranked path is not public. Remaining on step 1:
-named-channel documents and coverage, same-SKU price/stock qualification,
-deployed replay evidence, and mounted transport/UI parity. Steps 2–3 still
-need end-to-end feature acceptance. Flutter (step 4) is out of scope; steps
-5–7 are decisions, not commitments to build new features. Existing dictionary,
-editor and buyer code is reused.
+Delivery status (2026-12-19):
+
+- **Step 1:** Same-SKU selection and exact facets are verified in the explicitly
+  scoped Product Search pilot, including mounted Next, Leptos SSR and the
+  native and GraphQL routes against PostgreSQL. This does not switch ordinary
+  Search or prove replay on a deployed relay. Keep public cutover separate from
+  closed-pilot acceptance; the latter still needs a review of the remaining
+  transport and storefront criteria below.
+- **Step 2:** Owner acceptance covers create and publish, activation, schema and
+  category changes, and axis removal. The remaining feature acceptance is the
+  merchant's publish flow in both mounted web admins. No live scope migration
+  has been requested; audit existing bindings before proposing one.
+- **Step 3:** Mounted Next and Leptos editor checks cover sparse drafts,
+  localized labels, collisions, stale preview, lost replies and shared option
+  permissions. Reconcile the checkpoints below against the editor acceptance
+  checklist; do not treat recovery of a write that never reached the owner as
+  verified.
+- **Step 6:** The current 256-SKU limit passed owner, Index replay, quote HTTP
+  and buyer browser checks. No capacity increase is proposed.
+- **Steps 4, 5 and 7:** Flutter stays deferred. Use an allowed subset for a
+  product-specific selection; private option identity and numeric units need
+  concrete catalog requirements before changing the model.
 
 ### 1. Match filters and facets on one variant
 
@@ -860,7 +874,7 @@ itself. This check does not cover private discovery or order references.
 
 ### 6. Measure capacity before increasing limits
 
-- [ ] Distinguish the owner limits (32 axes, 256 choices per axis, 256 variants)
+- [x] Distinguish the owner limits (32 axes, 256 choices per axis, 256 variants)
       from the [editor limits](variant-combinations.md#bounds-and-local-filters).
       Test 255, 256 and 257 variants. Compare 20 colors × 10 sizes × 3 materials
       with a sparse selection and with demand for all 600 variants. Record read
@@ -953,12 +967,19 @@ removing only that binding restored the same 256 prices on both routes,
 without a tenant enablement override. This mounts both server transports,
 not Chromium or their full browser UIs.
 
-**Browser capacity checkpoint (2026-12-19).** Chromium against Next and
-the PostgreSQL fixture selected the last of 256 real SKUs at USD 37,
-switched to a compatible color at USD 19, then changed quantity to two
-and received the exact 256-SKU quote again. No Cart write was made.
-The native Leptos document returned HTTP 504 at the 30-second request budget
-before reaching the buyer UI. The combined browser test remains open.
+**Browser capacity checkpoint (2026-12-19).** Both Next and native Leptos
+passed the same guest scenario in Chromium against the real server and
+disposable PostgreSQL 16. The last of 256 real SKUs opened at USD 37;
+switching to a compatible color showed USD 19; changing quantity to two
+returned the exact 256-SKU quote again, with no Cart write. Leptos also
+rendered the last SKU and its initial price with JavaScript disabled.
+The Leptos document returned HTTP 200 in 347 ms in this local run, versus
+the earlier 30-second timeout. The initial quote is resolved before
+rendering the buyer island. The native quote client now permits this
+public read for guests without changing server-side access policy.
+These checks validate the existing limit, not a higher limit or production
+latency. The Next dev server logged a separate favicon HTTP 500 in this
+fixture; the Product document and quote checks passed.
 
 ### 7. Evaluate numeric choices and units
 

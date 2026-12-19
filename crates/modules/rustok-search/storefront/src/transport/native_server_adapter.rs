@@ -784,7 +784,13 @@ pub async fn storefront_product_catalog_native(
             input.query, input.limit, input.offset,
             input.axis_values.into_iter().map(|axis| (axis.attribute_id, axis.option_id)).collect(),
             input.facet_axes, input.in_stock_only,
-        ).map_err(unavailable)?;
+        )
+        .map_err(|error| -> ServerFnError {
+            if let Some(response) = use_context::<leptos_axum::ResponseOptions>() {
+                response.set_status(http::StatusCode::BAD_REQUEST);
+            }
+            ServerFnError::Args(error.to_string())
+        })?;
         let page = execute_native_catalog_search(&host, &tenant, &request, trusted_ip, query)
             .await.map_err(unavailable)?;
         Ok(ProductCatalogSearchPage {

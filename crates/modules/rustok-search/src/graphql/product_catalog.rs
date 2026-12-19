@@ -55,7 +55,7 @@ impl StorefrontProductCatalogSearchInput {
             self.facet_axes.unwrap_or_default(),
             self.in_stock_only.unwrap_or(false),
         )
-        .map_err(|_| <FieldError as GraphQLError>::bad_user_input("Invalid catalog search input"))
+        .map_err(|error| <FieldError as GraphQLError>::bad_user_input(&error.to_string()))
     }
 }
 
@@ -121,4 +121,31 @@ pub(super) async fn execute(
             })
             .collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_axis_selection_uses_bad_user_input() {
+        let result = StorefrontProductCatalogSearchInput {
+            query: "lamp".to_owned(),
+            limit: None,
+            offset: None,
+            axis_values: Some(vec![StorefrontProductCatalogAxisInput {
+                attribute_id: "not-an-axis-id".to_owned(),
+                option_id: uuid::Uuid::from_u128(1).to_string(),
+            }]),
+            facet_axes: None,
+            in_stock_only: None,
+        }
+        .normalize();
+        let error = result.unwrap_err();
+        assert_eq!(error.message, "Invalid catalog search input");
+        assert_eq!(
+            error.extensions.and_then(|extensions| extensions.get("code").cloned()),
+            Some(async_graphql::Value::from("BAD_USER_INPUT"))
+        );
+    }
 }

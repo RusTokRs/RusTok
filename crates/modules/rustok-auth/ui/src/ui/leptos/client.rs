@@ -26,10 +26,17 @@ pub enum AuthorizedBrowserClientError {
     TenantMetadataFailed,
 }
 
-pub struct AuthorizedBrowserClient;
+pub struct BrowserAuthClient<const REQUIRE_SESSION: bool>;
 
-impl<Error, InputStreamError, OutputStreamError> Client<Error, InputStreamError, OutputStreamError>
-    for AuthorizedBrowserClient
+/// Use for server functions that require an authenticated browser session.
+pub type AuthorizedBrowserClient = BrowserAuthClient<true>;
+
+/// Use only for public reads whose server contract explicitly admits guests.
+/// Verified buyers still send the same auth and tenant metadata.
+pub type OptionalAuthorizedBrowserClient = BrowserAuthClient<false>;
+
+impl<Error, InputStreamError, OutputStreamError, const REQUIRE_SESSION: bool>
+    Client<Error, InputStreamError, OutputStreamError> for BrowserAuthClient<REQUIRE_SESSION>
 where
     Error: FromServerFnError,
     InputStreamError: FromServerFnError,
@@ -42,7 +49,7 @@ where
         #[cfg(target_arch = "wasm32")]
         let expected_epoch = crate::transport::browser_epoch::read();
         #[cfg(target_arch = "wasm32")]
-        let prepared = (|| -> Result<crate::model::AuthSession, AuthorizedBrowserClientError> {
+        let prepared = (|| -> Result<Option<crate::model::AuthSession>, AuthorizedBrowserClientError> {
             let epoch = expected_epoch
                 .as_ref()
                 .map_err(|_| AuthorizedBrowserClientError::SessionUnavailable)?;
@@ -55,8 +62,14 @@ where
             let headers = request.headers().into_raw();
             // Never fall back to an ambient SSR cookie if the verified
             // memory projection was invalidated by another tab or transition.
-            let session = super::storage::request_session()
-                .ok_or(AuthorizedBrowserClientError::SessionUnavailable)?;
+            let Some(session) = super::storage::request_session() else {
+                if REQUIRE_SESSION || super::storage::load_identity().0.is_some() {
+                    return Err(AuthorizedBrowserClientError::SessionUnavailable);
+                }
+                // A public read can be anonymous. Do not copy tenant or
+                // authentication metadata from an unverified session.
+                return Ok(None);
+            };
             headers
                 .set(
                     "Authorization",
@@ -72,7 +85,7 @@ where
             if !crate::transport::browser_epoch::matches(epoch) {
                 return Err(AuthorizedBrowserClientError::SessionUnavailable);
             }
-            Ok(session)
+            Ok(Some(session))
         })();
         async move {
             #[cfg(target_arch = "wasm32")]
@@ -85,7 +98,7 @@ where
                 if !expected_epoch
                     .as_ref()
                     .is_ok_and(crate::transport::browser_epoch::matches)
-                    || super::storage::request_session().as_ref() != Some(&session)
+                    || super::storage::request_session() != session
                 {
                     return Err(Error::from_server_fn_error(ServerFnErrorErr::Request(
                         AuthorizedBrowserClientError::SessionUnavailable.to_string(),
@@ -118,7 +131,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::AuthorizedBrowserClient;
+    use super::{AuthorizedBrowserClient, OptionalAuthorizedBrowserClient};
     use leptos::server_fn::{
         client::Client, error::ServerFnError, request::browser::BrowserRequest,
         response::browser::BrowserResponse,
@@ -135,5 +148,6 @@ mod tests {
         }
 
         assert_client::<AuthorizedBrowserClient>();
+        assert_client::<OptionalAuthorizedBrowserClient>();
     }
 }
