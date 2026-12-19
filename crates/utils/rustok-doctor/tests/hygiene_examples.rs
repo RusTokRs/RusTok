@@ -2587,6 +2587,44 @@ fn run(value: &str, other: &str) {
 }
 
 #[test]
+fn literal_replace_chain_reports_once_at_first_replacement_and_avoids_clippy_overlap() {
+    let source = r#"
+fn run(value: &str, dynamic: &str) {
+    let long = value
+        .replace("first", "second") // report chain
+        .replace("second", "third")
+        .replace("accent", "é")
+        .replace("other", "last")
+        .replace("yet", "else");
+    let short = value.replace("a", "1").replace("b", "2").replace("c", "3");
+    let shared_output = value
+        .replace("a", "1").replace("b", "2").replace("c", "3").replace("d", "4")
+        .replace("e", "4");
+    let dynamic_pattern = value.replace("a", "1").replace("b", "2").replace(dynamic, "3").replace("d", "4");
+    let dynamic_output = value.replace("a", "1").replace("b", "2").replace("c", dynamic).replace("d", "4");
+    let characters = value.replace('a', "1").replace('b', "2").replace('c', "3").replace('d', "4");
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/replacement.rs"), source);
+    let at = source
+        .lines()
+        .position(|line| line.contains("// report chain"))
+        .unwrap()
+        + 1;
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-LITERAL-REPLACE-CHAIN")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, [at]);
+}
+
+#[test]
 fn ast_rust_engineering_reviews_iterator_and_conversion_candidates() {
     let source = r#"
 fn iterators() {

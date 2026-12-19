@@ -4928,6 +4928,12 @@ runtime behavior. These patterns are not blanket bans.
 - **Canonical review:** use iterator consumers such as `count`, `any`, `find`, `fold`, or a fused iterator chain when they preserve the intended semantics. Keep materialization when it is needed for reuse, stable ordering, ownership, mutation, or an API boundary.
 - **Evidence:** [Clippy `needless_collect`](https://rust-lang.github.io/rust-clippy/master/index.html#needless_collect).
 
+### P-RUST-LITERAL-REPLACE-CHAIN — Review repeated whole-string allocations
+
+- **Category:** String traversal and allocation. **Failure:** a chain of standard `str::replace` calls constructs a fresh owned string at each pass, even when a nonempty input has no matching pattern.
+- **Canonical review:** measure the cost on representative inputs. Keep the replacement order and cascading behavior. Distinct replacement strings alone do not prove that the passes can be merged.
+- **Evidence:** [Rust str::replace](https://doc.rust-lang.org/stable/std/primitive.str.html#method.replace). Clippy's [collapsible_str_replace](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#collapsible_str_replace) addresses a different same-replacement shape.
+
 ### P-RUST-STRING-FORMAT-ALLOCATION — Avoid allocating a temporary String just to append it
 
 - **Category:** Allocation and formatting. **Failure:** `push_str(&format!(...))` or `s += &format!(...)` creates a temporary String before appending its bytes to an existing String.
@@ -5702,6 +5708,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-COUNT-FOR-EXISTENCE: detects iter().count() or iter().filter(...).count() in == 0, != 0, > 0 or reversed equivalent comparisons. Does not infer iterator purity or complexity.
 - P-RUST-REDUNDANT-WHITESPACE-ADAPTER: detects a direct filter whose sole predicate is negated is_empty() on the bound token after split_whitespace()/split_ascii_whitespace(), or a direct map(str::trim) after the Unicode split only. It does not follow transformed tokens or resolve custom method types.
 - P-RUST-CHAR-COUNT-FOR-LIMIT: detects direct chars().count() > N or N < chars().count() for positive unsuffixed or usize literals. It does not report already-bounded iterators, named limits, exact counts, or byte counts, and does not infer a runtime speedup.
+- P-RUST-LITERAL-REPLACE-CHAIN: reports one candidate for a qualifying chain of four or more adjacent replace calls using distinct nonempty string patterns and distinct literal string replacements. The source check does not resolve receiver types or replay replacement order.
 - P-RUST-REPEATED-SORT: detects adjacent same-name local receiver calls to the same argument-free sort/sort_unstable method. Does not resolve receiver types or comparator effects.
 - P-RUST-SORT-FOR-EXTREMUM: detects the last three block statements forming a mutable explicitly typed Vec binding, its direct sort, and a tail into_iter().next()/next_back() expression. Does not infer tie or drop behavior.
 - P-RUST-JSON-ROUND-TRIP: detects direct qualified serde_json from_value(to_value(...)?) and from_str/from_slice with borrowed matching serializer results using ?. Does not resolve schema or validation requirements.

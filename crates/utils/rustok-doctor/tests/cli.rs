@@ -154,6 +154,7 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         "P-RUST-REDUNDANT-WHITESPACE-ADAPTER",
         "P-RUST-JSON-ROUND-TRIP",
         "P-RUST-STRING-REBUILD-IN-LOOP",
+        "P-RUST-LITERAL-REPLACE-CHAIN",
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }

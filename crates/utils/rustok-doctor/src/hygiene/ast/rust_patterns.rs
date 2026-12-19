@@ -50,6 +50,7 @@ struct RustPatternVisitor<'a> {
     findings: Vec<AstFinding>,
     observations: Vec<(usize, &'static str, Option<EvidenceSpans>)>,
     reported: BTreeSet<(usize, &'static str)>,
+    replacement_runs: BTreeSet<(usize, usize)>,
     source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
     async_context: bool,
@@ -1303,6 +1304,20 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 Severity::Medium,
                 "A clone().into_iter() chain is immediately searched or tested. For an owning collection, this may clone all elements even when the consumer stops early.",
                 "Review whether searching by reference and cloning only the selected value preserves ownership, predicate behavior and drop timing. Keep an independent snapshot if required.",
+            );
+        }
+        if method == "replace"
+            && let Some((start, distinct)) = literal_string_replacement_run(item)
+            && self.replacement_runs.insert((start.line, start.column))
+            && distinct
+        {
+            self.add(
+                start.line,
+                RUST_LITERAL_REPLACE_CHAIN,
+                "Repeated Whole-String Literal Replacements",
+                Severity::Medium,
+                "Several consecutive standard str::replace calls with distinct literals each build a fresh String, even on nonempty inputs with no matching patterns.",
+                "Measure this cost on representative input before changing the implementation. Preserve replacement order and cascading behavior; distinct literals do not establish that the replacements can be combined.",
             );
         }
         if matches!(method.as_str(), "sort_by_key" | "sort_unstable_by_key")
@@ -4268,6 +4283,50 @@ fn packed_repr_line(attributes: &[syn::Attribute]) -> Option<usize> {
             })
             .then(|| attribute.span().start().line)
     })
+}
+
+fn literal_string_replacement_run(
+    mut call: &ExprMethodCall,
+) -> Option<(proc_macro2::LineColumn, bool)> {
+    let mut patterns = BTreeSet::new();
+    let mut replacements = BTreeSet::new();
+    let mut distinct = true;
+    for count in 1..=16 {
+        if call.method != "replace"
+            || call.args.len() != 2
+            || call.turbofish.is_some()
+            || !call.attrs.is_empty()
+        {
+            return None;
+        }
+        let mut literals = call.args.iter().map(|arg| {
+            if conditional_expression(arg) {
+                return None;
+            }
+            match strip_parens(arg) {
+                Expr::Lit(literal) if literal.attrs.is_empty() => match &literal.lit {
+                    Lit::Str(value) => Some(value.value()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        });
+        let pattern = literals.next()??;
+        let replacement = literals.next()??;
+        if pattern.is_empty() {
+            return None;
+        }
+        distinct &= patterns.insert(pattern) & replacements.insert(replacement);
+        if !conditional_expression(&call.receiver)
+            && let Expr::MethodCall(previous) = strip_parens(&call.receiver)
+            && previous.method == "replace"
+        {
+            call = previous;
+            continue;
+        }
+        return (count >= 4).then(|| (call.method.span().start(), distinct));
+    }
+    None
 }
 
 fn redundant_whitespace_adapter(call: &ExprMethodCall) -> Option<&'static str> {

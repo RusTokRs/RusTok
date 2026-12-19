@@ -602,6 +602,27 @@ imported the five `or_fun_call` observations once each, while the four
 native findings on the uncovered expressions remained. No workspace lint
 level, CI workflow, or application source was changed.
 
+#### Code quality: repeated whole-string literal replacements
+
+Input main: `e576bc47982b9746833f4ca2d8d1894cf03f5665`. The heuristic
+`P-RUST-LITERAL-REPLACE-CHAIN` identifies repeated whole-string work at
+`crates/modules/rustok-pages/src/search_projection.rs:431` and
+`crates/ui/rustok-ui/src/contracts.rs:254`. These chains use six distinct
+literal rewrites. A standard-library-only optimized Rust probe using
+the same chain made six allocation calls on 66,000 unchanged bytes.
+That establishes extra work on the sampled input, not a workload speedup.
+
+Clippy 0.1.100 / Rust 1.100.1 did not flag the real replacement expression
+under default settings or with `clippy::all`, `clippy::pedantic`,
+`clippy::nursery` and `clippy::collapsible_str_replace` enabled. The
+positive control `value.replace('-', "_").replace(' ', "_")` drew
+`collapsible_str_replace` in both configurations and remains outside
+Doctor's rule. The Pages SEO chain with a shared output and the shorter
+Page Builder chain also stayed unmarked. Existing findings in the four
+scanned files were unchanged, with complete AST coverage. Both focused
+tests passed. The warning is about repeated allocations, never a proof
+that changing the order or combining the passes preserves the output.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.
@@ -1386,6 +1407,7 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-RUST-CONSTANT-DEDUP-KEY` | `F::check_logic_method` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts`; +1 named references |
 | `P-RUST-GRPC-ERROR-STATUS-MISMATCH` | `F::check_error_mapping` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts` |
 | `P-RUST-COUNT-FOR-EXISTENCE` | `R::visit_expr_binary` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LITERAL-REPLACE-CHAIN` | `R::visit_expr_method_call` | `examples::literal_replace_chain_reports_once_at_first_replacement_and_avoids_clippy_overlap`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-REDUNDANT-WHITESPACE-ADAPTER` | `R::visit_expr_method_call` | `examples::whitespace_adapters_only_match_locally_redundant_operations`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-CHAR-COUNT-FOR-LIMIT` | `R::visit_expr_binary` | `examples::char_count_for_limit_only_reports_unbounded_strict_maximum_checks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-DURATION-UNIT-MISMATCH` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
