@@ -347,9 +347,13 @@ run the layout lint and inspect the resolved base and `grpc-client` Cargo graphs
 separately with `cargo tree -p <owner-package>-ports --no-default-features -e normal,build`
 and the same command with `--features grpc-client` for an RPC provider. Verify
 that the graphs exclude owner runtimes, host runtimes and database drivers.
-Compile the embedded owner and `service` target separately. Run the same
-business contract cases through both modes. Product's current transport packages
-are migration inputs, not evidence for the new package layout.
+Compile the embedded owner and any claimed `service` target separately.
+Run the same business contract cases through both modes when supported.
+[Product](../../crates/modules/rustok-product/ports/Cargo.toml) and
+[Media](../../crates/modules/rustok-media/ports/Cargo.toml) package their
+gRPC adapters in `ports/`. Check the [owner layout and resolved client
+graphs](../research/fluid-backend-architecture-unified-plan.md#contract-package-layout-checks)
+separately. A feature excluded from the client can still affect layout lint.
 
 Use module-local verifier scripts for source consistency and list their actual results.
 The shared `verify:owner:fba-runtime-order` source check reads the provider

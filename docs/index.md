@@ -114,7 +114,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 
 - [Architecture Guide](./backend/module-backend-architecture.md) — backend ownership, FBA capability versus whole-module scope, composition, packaging and transaction boundaries
 - [FBA Concept](./research/fluid-backend-architecture.md) — portability target and supported-profile terminology
-- [Unified FBA Plan](./research/fluid-backend-architecture-unified-plan.md) — [public contract migration by module](./research/fluid-backend-architecture-unified-plan.md#public-contract-migration-by-module), [progress measures](./research/fluid-backend-architecture-unified-plan.md#how-to-measure-progress), embedded reference operation and gated remote roadmap
+- [Unified FBA Plan](./research/fluid-backend-architecture-unified-plan.md) — [next open binding](./research/fluid-backend-architecture-unified-plan.md#next-open-binding), [public contract migration by module](./research/fluid-backend-architecture-unified-plan.md#public-contract-migration-by-module), [layout checks](./research/fluid-backend-architecture-unified-plan.md#contract-package-layout-checks), [progress measures](./research/fluid-backend-architecture-unified-plan.md#how-to-measure-progress) and gated remote roadmap
 - [Implementation Guide](./backend/module-backend-implementation.md) — crate layout, runtime helpers, transport adapters, ports and forbidden patterns
 - [Verification Guide](./backend/module-backend-verification.md) — fast guardrails, targeted Rust checks and FBA evidence
 

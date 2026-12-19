@@ -137,6 +137,10 @@ and [unified plan](../docs/research/fluid-backend-architecture-unified-plan.md#c
 Prove both adding an unknown package and supplying an existing slot.
 Record the exact revision, build, selected profile, real consumer, denial,
 upgrade, failure and withdrawal results. Keep unsupported scenarios visible.
+Qualify each consumer path in its claimed profile. A shared provider
+test can support multiple consumers. Each binding still needs its own
+invocation evidence. Keep package inventory, layout checks and proven
+business outcomes separate in the [migration measures](../docs/research/fluid-backend-architecture-unified-plan.md#how-to-measure-progress).
 
 ## Consequences
 

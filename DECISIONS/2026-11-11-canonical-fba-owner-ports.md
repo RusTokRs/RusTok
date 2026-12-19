@@ -40,15 +40,15 @@ adapter. Platform libraries and host applications have their own composition rol
 ## Sources of truth and ownership
 
 Cross-owner calls use the provider's public ports. Publish owner facts through the
-canonical event/outbox contract. The consumer receives explicit provider bindings.
+[Events contract](../docs/architecture/event-flow-contract.md). The consumer receives explicit provider bindings.
 Composition roots can link implementations for the monolith. Owner runtimes consume
 contracts, while the standalone process assembles its owner and configured outgoing
 adapters without linking the monolith, module control plane or other owner runtimes.
 
-The platform's local Outbox storage library provides canonical event and
-owner-operation receipt persistence in the owner's database transaction.
-Outbox owns the schema, relay, retries and retention. The process hosting an
-owner configures delivery from the database where that owner writes its events.
+The host composes the selected transactional writer for the owner's database.
+Outbox owns SQL source records and the relay for Outbox delivery. Iggy
+delivery uses the PostgreSQL transactional journal for new publications.
+Owner-operation receipts retain their own lifecycle across profile changes.
 
 The owner of a schema, policy or extension rule owns its definition and lifecycle.
 An aggregate owner owns its attached values, writes and migrations. Commit those
@@ -94,8 +94,10 @@ the owner port. Carry deadlines and trace context across the transport boundary.
 
 ## Events and projections
 
-Owner mutations and their outbox records commit together. Delivery and derived
-projections have explicit replay, deduplication, recovery and lag semantics.
+Owner mutations and required event records commit together under the
+[selected delivery profile](./2026-12-03-separate-outbox-and-iggy-profiles.md).
+Delivery and derived projections have explicit replay, deduplication,
+recovery and lag semantics.
 
 ## Failure semantics
 
@@ -107,8 +109,11 @@ authoritative when it fails.
 
 The [unified FBA plan](../docs/research/fluid-backend-architecture-unified-plan.md)
 sequences migration by real capability. Preserve published wire identity and retained
-execution evidence while changing source placement. Product and Media's current
-transport packages and existing shared-storage workflows are migration states.
+execution evidence while changing source placement. At adoption, Product
+and Media had separate transport packages. Their adapters now live in
+the [Product](../crates/modules/rustok-product/ports/Cargo.toml) and
+[Media](../crates/modules/rustok-media/ports/Cargo.toml) contract packages.
+Shared-storage workflows retain their documented consistency constraints.
 
 ## Alternatives considered
 
@@ -121,8 +126,9 @@ boundary while keeping code, versioning and module ownership together.
 ## Verification
 
 Use `cargo xtask module lint <slug> --fba` for structural checks and inspect the
-resolved dependency graphs for contract, client, embedded and standalone builds.
-Run shared operation cases in-process and through real remote entrypoints, including
+resolved dependency graphs for each supported build. Establish the embedded
+baseline before starting an approved remote pilot. Before deploying a remote
+profile, run shared operation cases in-process and through real remote entrypoints, including
 consumer wiring, authorization, unavailable dependencies and write/event recovery
 where applicable. Readiness applies to the verified scope. The accepted target and
 a green layout check do not certify a module's deployment.
