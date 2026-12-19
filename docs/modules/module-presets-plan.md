@@ -1567,6 +1567,19 @@ explicitly render the [journal below inventory](../../crates/modules/rustok-digi
 The current journal query can filter by one document ID. Neither client
 discovers arbitrary columns from other modules.
 
+**Acceptance checkpoint (2026-12-19).** The embedded posting path passed
+the [SQLite and PostgreSQL regressions](../research/fluid-backend-architecture-unified-plan.md#first-command-through-the-selected-provider).
+The Next.js gateway, grid tests (7/7, including module and permission
+changes in the Digital Keys workspace) and typecheck passed. Leptos SSR
+compiled and all three admin tests passed. A failed Leptos journal request
+now preserves the displayed page, cursor and unsaved annotation draft.
+Accounting and Digital Keys passed 39 and 11 regular library tests,
+respectively. Four additional PostgreSQL scenarios passed: journal replay and
+reversal, Flex annotation persistence, stock imports and delivery, and
+competing allocations. The journal below inventory is distinct from the
+receipt and issue columns described here; those columns and the bounded
+lookup are not implemented.
+
 **Proposed change.** Keep the full journal and add the relevant document
 links directly to the existing inventory grid. Implement the following in
 order.
@@ -2048,7 +2061,7 @@ and replay plans.
 
 | Status and binding | Current evidence | Work and acceptance evidence |
 | --- | --- | --- |
-| [x] Digital Keys → Accounting | [Accounting publishes rule-based document posting](../../crates/modules/rustok-accounting/ports/README.md). [Digital Keys](../../crates/modules/rustok-digital-key/src/controllers/mod.rs) maps a tenant stock operation to the owner request and calls the selected port. [Distribution](../../crates/modules/rustok-distribution/src/lib.rs) only binds the provider. | The two [embedded tests](../../crates/modules/rustok-distribution/src/digital_key_accounting_tests.rs) passed on 2026-12-13 with `mod-digital_key,mod-accounting`. They covered both owners' selection, tenant and permission gates, missing rules, receipt and issue, and replay returning the original journal UUID and initiator. The [grid projection and disclosure rules](#84-digital-keys-and-accounting-in-one-table) have separate acceptance. |
+| [x] Digital Keys → Accounting (embedded posting pilot) | [Accounting publishes rule-based document posting](../../crates/modules/rustok-accounting/ports/README.md). [Digital Keys](../../crates/modules/rustok-digital-key/src/controllers/mod.rs) maps a tenant stock operation to the owner request and calls the selected port. [Distribution](../../crates/modules/rustok-distribution/src/lib.rs) only binds the provider. | [Reverified on SQLite and PostgreSQL](../research/fluid-backend-architecture-unified-plan.md#first-command-through-the-selected-provider): selected provider precedence, tenant and permission gates, receipt and issue, rollback and replay preserving the original journal UUID and initiator. Parallel posting passed on PostgreSQL. This is not full Digital Case acceptance: the [inventory-grid projection and disclosure](#84-digital-keys-and-accounting-in-one-table) are open. |
 | [ ] Product and Groups → Taxonomy | [Product](../../crates/modules/rustok-distribution/src/product_taxonomy_port.rs) and [Groups](../../crates/modules/rustok-distribution/src/groups_taxonomy_port.rs) call the [embedded Taxonomy owner contract](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs); [server composition](../../apps/server/src/services/commerce_provider_runtime.rs) honors the selected factory. Category scope and lock ordering remain owner decisions on the caller's transaction. | Partial: [Product evidence](../research/fluid-backend-architecture-unified-plan.md#next-open-binding) passed on SQLite (6/6 portable reads; 8/8 embedded binding tests, including tag reuse and caller rollback). Still open: Groups category scope, stable tag IDs and rollback; explicit server factory selection; cross-path lock ordering. Leave the binding unchecked and keep transaction-bound writes co-located. |
 | [ ] AI → Order | [Distribution](../../crates/modules/rustok-distribution/src/ai_order.rs) binds the [Order-owned tenant-wide status port](../../crates/modules/rustok-order/ports/src/tenant_status.rs) using the Modules policy/settings contracts. [Order](../../crates/modules/rustok-order/src/tenant_status.rs) rechecks the current RBAC grants and role before reading a tenant-scoped status. | Source cutover implemented. Verify a current tenant-wide grant, own-row-only grants, revocation, cross-tenant denial, opt-out, and disabled or unresolved integration. No new remote transport or live installation cutover. |
 | [ ] AI integration admission | [Blog, Product, and Media](../../crates/modules/rustok-distribution/src/ai_integration.rs) use Modules' active-composition projection and RBAC's current-grant reader. AI owns tenant intent and tool policy; the target owners retain operation admission. | Source cutover implemented. Verify inherited defaults, tenant opt-out, revoked grants and the target owner's narrower access rules in the mounted host. |

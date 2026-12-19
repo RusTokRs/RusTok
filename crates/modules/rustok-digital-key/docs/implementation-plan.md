@@ -141,9 +141,12 @@ and uses only generated credentials and synthetic stock.
   `PHP_BIN` and `PHP_ARGS` can select an alternate PHP executable and options.
   The probe supplies fixture OAuth claims. Magento checkout, cron and SMTP
   still require a configured staging store.
-- `cargo test -p rustok-distribution --lib --no-default-features --features mod-digital_key,mod-accounting digital_key_accounting_tests`
+- `cargo test --locked -p rustok-distribution --lib --no-default-features --features mod-digital_key,mod-accounting digital_key_accounting_tests`
   exercises the selected provider and the Digital Keys HTTP posting route,
-  including rule lookup, replay, absence, tenant enablement and permissions.
+  including rule lookup, rollback, replay, absence, tenant enablement and permissions.
+- `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<empty disposable PostgreSQL database> cargo test --locked -p rustok-distribution --lib --no-default-features --features mod-digital_key,mod-accounting postgres_posts_receipt_and_issue_through_tenant_rules_once -- --ignored`
+  repeats the HTTP fixture with PostgreSQL migrations and races two posting
+  requests for each operation. Each pair must return a single journal ID.
 - `cargo check -p rustok-server --lib --no-default-features --features mod-flex,mod-accounting,mod-digital_key`
   verifies combined host wiring.
 - Staging acceptance must exercise production authentication, migrations,

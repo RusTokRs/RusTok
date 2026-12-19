@@ -31,7 +31,9 @@ for affected surfaces. Neither depends on a new remote service or package catalo
 Digital Keys → Accounting is the embedded reference. The
 [consumer](../../crates/modules/rustok-digital-key/src/controllers/mod.rs)
 maps receipt and issue operations to [AccountingDocumentPostingPort](../../crates/modules/rustok-accounting/ports/src/lib.rs).
-[Distribution](../../crates/modules/rustok-distribution/src/lib.rs) binds the provider.
+[Distribution](../../crates/modules/rustok-distribution/src/lib.rs) preserves an
+explicitly registered provider and installs the embedded default only if
+both owners are selected and no provider is registered.
 [Accounting](../../crates/modules/rustok-accounting/src/services/journal.rs) applies the tenant rule
 and commits the journal and replay identity. This is one Accounting transaction.
 It makes no claim of atomicity with an earlier Digital Keys stock operation.
@@ -46,6 +48,21 @@ deployment and RPC require their own evidence.
 ```bash
 cargo test --locked -p rustok-distribution --lib --no-default-features --features mod-digital_key,mod-accounting digital_key_accounting_tests
 ```
+
+On 2026-12-19, CodeGraph and source review traced the Digital Keys HTTP
+posting route through its selected factory, stock amounts and Accounting
+transaction. The embedded regressions passed on SQLite (2 executed) and
+the explicit PostgreSQL 18.7 run passed (1 executed, including parallel
+receipt and issue requests). They cover a registered provider taking
+precedence over the default, the two permission gates, tenant and approval
+checks, replay, and a forced journal-write failure rolling back its receipt,
+sequence, header and postings without changing stock. The Digital Keys
+server feature resolves the Accounting ports package, not the owner runtime.
+
+The queue checkmark covers the embedded posting pilot only. Complete the
+[Digital Case and Accounting acceptance](../modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table)
+before using it as a reference for the next binding. The inventory grid and
+its journal disclosure are separate from the posting command.
 
 ### Next open binding
 
@@ -342,8 +359,9 @@ repair and record the next finding, if any, in the owner plan.
 #### How to measure progress
 
 The [Distribution queue](../modules/module-presets-plan.md#migration-queue)
-had **1 of 9** binding entries checked at this snapshot. Digital Keys and
-Accounting share that single result. One owner can participate in several
+had **1 of 9** binding entries checked at this snapshot. That check covers
+the Digital Keys → Accounting embedded posting pilot, not full Digital Case
+acceptance. One owner can participate in several
 bindings. Counting its row as complete would overstate migration progress.
 
 Use the [Stage A record](#31-required-record) in the linked owner plan for
