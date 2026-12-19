@@ -286,9 +286,10 @@ async fn read_recommendations(
     .map_err(|_| timeout_error())?
 }
 
-/// Price a bounded set of complete, already admitted cards at one unit, using
-/// Pricing's normal effective resolver. This is an observation, never a quote
-/// promise or a fallback to compatibility/base rows.
+/// Price a bounded set of already admitted cards at one unit, using Pricing's
+/// normal effective resolver. A card receives a minimum only when every one
+/// of its sellable SKUs has an effective price. This is an observation, never
+/// a quote promise or a fallback to compatibility/base rows.
 pub async fn attach_effective_recommendation_prices(
     recommendations: &mut ProductRecommendations,
     pricing: &dyn PricingReadPort,
@@ -401,11 +402,13 @@ fn recommendation_price_minima(
         return Err(inconsistent_recommendation_prices());
     }
     let mut best = HashMap::<Uuid, (Uuid, StorefrontProductListPrice)>::new();
+    let mut unpriced_products = HashSet::new();
     for item in snapshot.items {
         if expected.remove(&item.variant_id) != Some(item.product_id) {
             return Err(inconsistent_recommendation_prices());
         }
         let Some(price) = item.price else {
+            unpriced_products.insert(item.product_id);
             continue;
         };
         if price.currency_code != request_scope.currency_code || price.amount.is_sign_negative() {
@@ -428,6 +431,7 @@ fn recommendation_price_minima(
             best.insert(item.product_id, (item.variant_id, entry));
         }
     }
+    best.retain(|product_id, _| !unpriced_products.contains(product_id));
     Ok(best
         .into_iter()
         .map(|(id, (_, price))| (id, price))
@@ -570,6 +574,22 @@ mod tests {
         let price = &minima[&product];
         assert_eq!(price.amount.to_string(), "5.99");
         assert_eq!(price.compare_at_amount.unwrap().to_string(), "6.99");
+
+        // A complete response can still lack an effective price for one of a
+        // Product's sellable SKUs. The other SKU must not become its minimum.
+        let mut missing_price = snapshot.clone();
+        missing_price.items[1].price = None;
+        missing_price.items[2] = ProductPriceResolutionSnapshot {
+            product_id: unpriced_product,
+            ..effective(unpriced_sku, "3.00", "4.00")
+        };
+        let mut reversed = missing_price.clone();
+        reversed.items.reverse();
+        for response in [missing_price, reversed] {
+            let minima = recommendation_price_minima(response, &scope, expected.clone()).unwrap();
+            assert!(!minima.contains_key(&product));
+            assert_eq!(minima[&unpriced_product].amount.to_string(), "3.00");
+        }
 
         let mut mismatched = snapshot.clone();
         mismatched.items[0].price.as_mut().unwrap().currency_code = "USD".into();
