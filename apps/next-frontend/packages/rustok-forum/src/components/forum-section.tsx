@@ -84,7 +84,9 @@ export function ForumSection({
   } | null>(null);
   const categories = categoryPage?.key === viewerKey ? categoryPage.items : [];
   const { current: category, ancestors, children } = forumCategoryContext(categories, selectedCategoryId);
-  const categoryHref = category ? forumCategoryLink(category, indexHref) : indexHref;
+  const categoryHref = category
+    ? forumCategoryLink(category, indexHref)
+    : forumFeedReturnHref(indexHref, { category: selectedCategoryId }) ?? indexHref;
   const clearTagHref = tagId
     ? forumFeedTabHref(forumSearchHref(categoryHref, normalizedSearchQuery), activeTab)
     : undefined;
@@ -92,9 +94,7 @@ export function ForumSection({
     ? forumFeedTabHref(forumSearchHref(forumTagHref(categoryHref, tagId), normalizedSearchQuery), activeTab)
     : undefined;
   // If the route itself supplied filters, clearing them must also update the address.
-  const resetBase = !selectedCategoryId || category
-    ? forumTagHref(categoryHref, tagId)
-    : forumFeedReturnHref(indexHref, { category: selectedCategoryId, tag: tagId }) ?? indexHref;
+  const resetBase = forumTagHref(categoryHref, tagId);
   const clearSearchHref = normalizeForumSearch(initialSearch)
     ? forumFeedTabHref(resetBase, activeTab)
     : undefined;
@@ -519,6 +519,7 @@ export function ForumSection({
                 activeTab={activeTab}
                 searchQuery={searchQuery}
                 searchHref={searchHref}
+                feedHref={categoryHref}
                 clearSearchHref={clearSearchHref}
                 clearTagHref={clearTagHref}
                 resetFiltersHref={resetFiltersHref}

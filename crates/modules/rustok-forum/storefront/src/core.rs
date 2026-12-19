@@ -641,7 +641,10 @@ mod tests {
             forum_storefront_feed_href(path, None, Some(" release notes "), None),
             format!("{path}?search=release+notes")
         );
-        assert_eq!(forum_storefront_feed_href(path, None, None, Some("latest")), path);
+        assert_eq!(
+            forum_storefront_feed_href(path, None, None, Some("latest")),
+            path
+        );
     }
 
     #[test]
@@ -713,6 +716,29 @@ mod tests {
             format!("{href}?tag={id}&view=topics#feed")
         );
         assert!(forum_query_uuid(&format!("{id}&topic=other")).is_none());
+    }
+
+    #[test]
+    fn forum_tag_navigation_card_replaces_tag_without_leaving_feed_scope() {
+        let category = "550e8400-e29b-41d4-a716-446655440000";
+        let tag = forum_query_uuid("11111111-2222-7333-8444-555555555555").unwrap();
+        let base = forum_storefront_feed_return_href("/ru/forum", Some(category), None, None, None)
+            .unwrap();
+        assert_eq!(
+            forum_storefront_feed_href(&base, Some(tag), Some(" R&D #релиз "), Some("solved")),
+            format!(
+                "/ru/forum?category={category}&tag={tag}&search=R%26D+%23%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&tab=solved"
+            ),
+        );
+        assert_eq!(
+            forum_storefront_feed_href(
+                &format!("/ru/forum/c/releases?tag={category}"),
+                Some(tag),
+                Some(" R&D "),
+                Some("unread"),
+            ),
+            format!("/ru/forum/c/releases?tag={tag}&search=R%26D&tab=unread"),
+        );
     }
 
     #[test]

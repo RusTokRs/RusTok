@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
-import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
+import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadOutline, threadReplyAnchor } from './thread-outline.ts';
 
@@ -145,6 +145,20 @@ test('both read-only and personalized feeds request the card tag preview', () =>
   }
   const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
   assert.match(feed, /topic\.tagTerms\.map/);
+});
+
+test('card tag links replace the tag and preserve the applied feed scope without opening preview', () => {
+  const prior = '550e8400-e29b-41d4-a716-446655440000';
+  const tag = '11111111-2222-7333-8444-555555555555';
+  const url = new URL(forumFeedHref(`/ru/forum/c/releases?tag=${prior}`, tag, ' R&D #релиз ', 'solved'), 'https://store.invalid');
+  assert.equal(url.pathname, '/ru/forum/c/releases');
+  assert.deepEqual([...url.searchParams], [['tag', tag], ['search', 'R&D #релиз'], ['tab', 'solved']]);
+  const category = forumFeedReturnHref('/ru/modules/forum', { category: prior });
+  assert.equal(forumFeedHref(category, tag), `/ru/modules/forum?category=${prior}&tag=${tag}`);
+  const section = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
+  assert.match(section, /feedHref=\{categoryHref\}/);
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /href=\{forumFeedHref\(feedHref, id, searchQuery, activeTab\)\}[\s\S]*?onClick=\{event => event\.stopPropagation\(\)\}/);
 });
 
 test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {

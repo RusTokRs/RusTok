@@ -5,7 +5,10 @@ use rustok_ui_core::UiRouteContext;
 use super::composer::ComposerSignal;
 use super::member_card::ForumAuthorBadge;
 use crate::core::ForumTopicFeedMode;
-use crate::core::{forum_storefront_topic_card_view_model, forum_storefront_topic_feed_href};
+use crate::core::{
+    forum_storefront_feed_href, forum_storefront_topic_card_view_model,
+    forum_storefront_topic_feed_href,
+};
 use crate::i18n::{count_message, slug_message, t};
 use crate::model::{ForumTopicPage, ForumTopicSelection};
 use crate::transport::ForumAuth;
@@ -25,6 +28,7 @@ pub fn ForumTopicFeed(
     on_load_more: Callback<()>,
     selection: RwSignal<ForumTopicSelection>,
     applied_selection: ForumTopicSelection,
+    feed_href: String,
     clear_tag_href: Option<String>,
     reset_filters_href: Memo<Option<String>>,
 ) -> impl IntoView {
@@ -39,7 +43,8 @@ pub fn ForumTopicFeed(
         .unwrap_or_else(|| "forum".to_string());
     let module_route_base = route_context.module_route_base(route_segment.as_str());
 
-    let feed_tag = applied_selection.tag_id.map(|id| id.to_string());
+    let active_tag = applied_selection.tag_id;
+    let feed_tag = active_tag.map(|id| id.to_string());
     let mode = applied_selection.mode();
     let can_reset_local_filters = matches!(
         mode,
@@ -196,13 +201,10 @@ pub fn ForumTopicFeed(
                                     updated_unread_label.clone()
                                 };
                                 view! {
-                                    <a
-                                        class=format!(
-                                            "block rounded-[1.5rem] border p-5 transition {}",
-                                            card.container_class
-                                        )
-                                        href=href
-                                    >
+                                    <article class=format!(
+                                        "relative isolate rounded-[1.5rem] border p-5 transition {}",
+                                        card.container_class
+                                    )>
                                         <div class="flex flex-wrap items-start justify-between gap-4">
                                             <div class="space-y-3">
                                                 <div class="flex flex-wrap items-center gap-2">
@@ -257,7 +259,12 @@ pub fn ForumTopicFeed(
                                                         lang=content_lang
                                                         dir="auto"
                                                         class="text-lg font-semibold text-foreground"
-                                                    >{card.title}</h4>
+                                                    >
+                                                        // Stretch the topic link to the card, underneath the separate tag links.
+                                                        <a href=href class="hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-primary after:absolute after:inset-0">
+                                                            {card.title}
+                                                        </a>
+                                                    </h4>
                                                     <p
                                                         data-forum-route-identifier=""
                                                         dir="ltr"
@@ -266,10 +273,21 @@ pub fn ForumTopicFeed(
                                                 </div>
                                                 {(!item.tag_terms.is_empty()).then(|| view! {
                                                     <ul lang=tag_lang class="flex flex-wrap gap-1.5">
-                                                        {item.tag_terms.into_iter().map(|tag| view! {
-                                                            <li dir="auto" title=tag.name.clone() class="max-w-40 truncate rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground">
-                                                                {format!("#{}", tag.name)}
-                                                            </li>
+                                                        {item.tag_terms.into_iter().map(|tag| {
+                                                            let href = forum_storefront_feed_href(
+                                                                &feed_href, Some(tag.id), feed_search.as_deref(), feed_tab,
+                                                            );
+                                                            view! {
+                                                                <li class="min-w-0">
+                                                                    <a
+                                                                        href=href
+                                                                        aria-current=(active_tag == Some(tag.id)).then_some("true")
+                                                                        dir="auto"
+                                                                        title=tag.name.clone()
+                                                                        class="relative z-10 block max-w-40 truncate rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary aria-[current=true]:border-primary aria-[current=true]:text-primary"
+                                                                    >{format!("#{}", tag.name)}</a>
+                                                                </li>
+                                                            }
                                                         }).collect_view()}
                                                     </ul>
                                                 })}
@@ -282,7 +300,7 @@ pub fn ForumTopicFeed(
                                                 <p class="mt-1 text-2xl font-semibold text-foreground">{card.reply_count}</p>
                                             </div>
                                         </div>
-                                    </a>
+                                    </article>
                                 }
                                 .into_any()
                             }).collect_view()}

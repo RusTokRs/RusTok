@@ -14,7 +14,9 @@ a page cursor. Results are filtered for the viewer who opens the link.
 Clearing the link’s search filters removes them from the address and keeps
 the selected category and tag. A filtered list with no matches offers to
 clear the tag separately, leaving the other filters in place. Topic cards
-show a preview of up to five localized tags; the topic still shows all of them.
+show up to five localized tag links. Selecting a tag there replaces the current
+tag while keeping the list's category, search, and tab. The topic still shows
+all of its tags.
 
 A topic opened from a filtered list carries the category, tag, search, and
 selected feed tab needed by “Back to discussions”. Unread state is resolved

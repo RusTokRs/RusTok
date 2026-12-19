@@ -34,8 +34,7 @@ export function forumFeedReturnHref(indexHref: string, context: ForumFeedContext
   const [category, tag, search, tab] = feedContextValues(context).map(([, value]) => value);
   if (!category && !tag && !search && !tab) return undefined;
   const href = category ? setForumQueryParam(indexHref, 'category', category) : indexHref;
-  const filtered = forumSearchHref(forumTagHref(href, tag), search);
-  return forumFeedTabHref(filtered, tab);
+  return forumFeedHref(href, tag, search, tab);
 }
 
 export function forumFeedTabHref(href: string, value: string | null | undefined): string {
@@ -74,6 +73,13 @@ export function normalizeForumSearch(value: string | null | undefined): string |
 export function forumSearchHref(href: string, value: string | null | undefined): string {
   const search = normalizeForumSearch(value);
   return search ? setForumQueryParam(href, 'search', search) : href;
+}
+
+/** Compose the public feed filters on an admitted route, without a topic or page cursor. */
+export function forumFeedHref(
+  href: string, tag?: string, search?: string, tab?: string,
+): string {
+  return forumFeedTabHref(forumSearchHref(forumTagHref(href, tag), search), tab);
 }
 
 function setForumQueryParam(href: string, key: ForumQueryKey, value: string): string {
@@ -132,5 +138,5 @@ export function forumCategoryLink(
 ): string {
   const href = forumCategoryHref(category.effectiveLocale, category.slug) ??
     `${indexHref}?category=${encodeURIComponent(category.id)}`;
-  return forumFeedTabHref(forumSearchHref(forumTagHref(href, tagId), search), tab);
+  return forumFeedHref(href, tagId, search, tab);
 }

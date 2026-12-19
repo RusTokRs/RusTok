@@ -20,7 +20,7 @@ import { TopicStatusLabel } from './topic-status-label';
 import { useTranslations } from '@rustok/next-fluent';
 
 import { hasTopicFeedNarrowing, type TopicFilterTab } from './topic-feed-selection';
-import { forumTopicFeedHref } from './category-route';
+import { forumFeedHref, forumTopicFeedHref } from './category-route';
 
 interface TopicFeedProps {
   /** The first page is still in flight; the empty state must not claim there is nothing. */
@@ -33,6 +33,7 @@ interface TopicFeedProps {
   activeTab: TopicFilterTab;
   searchQuery: string;
   searchHref?: string;
+  feedHref: string;
   clearSearchHref?: string;
   clearTagHref?: string;
   resetFiltersHref?: string;
@@ -56,6 +57,7 @@ export function TopicFeed({
   activeTab,
   searchQuery,
   searchHref,
+  feedHref,
   clearSearchHref,
   clearTagHref,
   resetFiltersHref,
@@ -362,8 +364,15 @@ export function TopicFeed({
                     {topic.tagTerms.length > 0 && (
                       <ul lang={locale} className="flex flex-wrap gap-1.5">
                         {topic.tagTerms.map(({ id, name }) => (
-                          <li key={id} dir="auto" className="max-w-40 truncate rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground" title={name}>
-                            #{name}
+                          <li key={id} className="min-w-0">
+                            <Link
+                              href={forumFeedHref(feedHref, id, searchQuery, activeTab)}
+                              aria-current={id === tagId ? 'true' : undefined}
+                              onClick={event => event.stopPropagation()}
+                              dir="auto"
+                              title={name}
+                              className="block max-w-40 truncate rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary aria-[current=true]:border-primary aria-[current=true]:text-primary"
+                            >#{name}</Link>
                           </li>
                         ))}
                       </ul>

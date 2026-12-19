@@ -416,7 +416,16 @@ fn ForumShowcase(
     let category_href = category_header
         .as_ref()
         .and_then(|category| category_href(&category.effective_locale, &category.slug));
-    let feed_href = category_href.as_deref().unwrap_or(&index_href);
+    let feed_href = category_href.clone().unwrap_or_else(|| {
+        forum_storefront_feed_return_href(
+            &index_href,
+            selected_category_id.as_deref(),
+            None,
+            None,
+            None,
+        )
+        .unwrap_or_else(|| index_href.clone())
+    });
     let search_link = if full_topic || (selected_category_id.is_some() && category_href.is_none()) {
         None
     } else {
@@ -425,7 +434,7 @@ fn ForumShowcase(
             .as_deref()
             .and_then(forum_storefront_search_query)
             .map(|query| {
-                let href = forum_storefront_feed_href(feed_href, tag_id, Some(query), feed_tab);
+                let href = forum_storefront_feed_href(&feed_href, tag_id, Some(query), feed_tab);
                 let label = t(
                     showcase_locale.as_deref(),
                     "forum.feed.searchLink",
@@ -438,7 +447,7 @@ fn ForumShowcase(
     };
     let clear_tag_href = tag_id.map(|_| {
         forum_storefront_feed_tab_href(
-            &forum_storefront_search_href(feed_href, topic_selection.search.as_deref()),
+            &forum_storefront_search_href(&feed_href, topic_selection.search.as_deref()),
             feed_tab,
         )
     });
@@ -813,6 +822,7 @@ fn ForumShowcase(
                                 topics=topics_page
                                 selection
                                 applied_selection=topic_selection.clone()
+                                feed_href=feed_href.clone()
                                 clear_tag_href=clear_tag_href.clone()
                                 reset_filters_href
                                 total=selected_category_topic_count(&categories.items, selected_category_id.as_deref())
