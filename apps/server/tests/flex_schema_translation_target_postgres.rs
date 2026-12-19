@@ -10,7 +10,10 @@ use std::{
     time::Duration,
 };
 
-use flex::{CreateFlexSchemaCommand, FlexModule, FlexStandaloneService, UpdateFlexSchemaCommand};
+use flex::{
+    CreateFlexSchemaCommand, FlexModule, FlexSchemaTranslationChangeLifecycle,
+    FlexStandaloneService, UpdateFlexSchemaCommand, record_flex_schema_translation_change_in_tx,
+};
 use rustok_api::{PortActor, PortContext, PortErrorKind, TenantLocale};
 use rustok_core::{
     ModuleRegistry,
@@ -37,8 +40,8 @@ use rustok_translation_targets::{
     TranslationTargetProgressRequest, TranslationTargetProvider, TranslationValueProfile,
     translation_target_registry,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
-use sea_orm_migration::MigratorTrait;
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
+use sea_orm_migration::{MigratorTrait, SchemaManager};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -108,6 +111,13 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
 
     let auth_config = support::test_auth_config();
     let seed_provider = registered_provider(seed_connection.clone(), auth_config.clone())?;
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        verify_commit_order_and_legacy_cursor(&seed_connection, seed_provider.as_ref()),
+    )
+    .await
+    .map_err(|_| test_error("Flex commit-order evidence timed out"))??;
+
     let listed = seed_provider
         .list_resources(
             read_context(tenant_id, "seed-list"),
@@ -618,6 +628,125 @@ fn registered_provider(
             &ResourceKind::new(RESOURCE_KIND)?,
         )
         .ok_or_else(|| test_error("host composition did not register flex/schema_copy").into())
+}
+
+async fn verify_commit_order_and_legacy_cursor(
+    database: &DatabaseConnection,
+    provider: &dyn TranslationTargetProvider,
+) -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(database, tenant_id, "flex-schema-commit-order").await?;
+    let migrations = flex::migrations::migrations();
+    let ordering = migrations
+        .iter()
+        .find(|migration| {
+            migration.name() == "m20261219_000002_order_flex_schema_translation_change_commits"
+        })
+        .ok_or_else(|| test_error("Flex schema-copy commit-order migration is missing"))?;
+    let manager = SchemaManager::new(database);
+    ordering.down(&manager).await?;
+
+    let standalone = FlexStandaloneSeaOrmService::new(
+        database.clone(),
+        Arc::new(rustok_outbox::OutboxTransport::new(database.clone())),
+    );
+    let mut ids = Vec::new();
+    for slug in ["first_schema", "second_schema"] {
+        ids.push(
+            standalone
+                .create_schema(
+                    tenant_id,
+                    None,
+                    CreateFlexSchemaCommand {
+                        slug: slug.into(),
+                        name: slug.into(),
+                        description: None,
+                        fields_config: vec![schema_copy_definition()],
+                        settings: None,
+                        is_active: Some(true),
+                    },
+                )
+                .await?
+                .id,
+        );
+    }
+    let poll = |after| {
+        provider.read_changes(
+            read_context(tenant_id, "commit-order-poll"),
+            TranslationTargetChangesRequest { after, limit: 10 },
+        )
+    };
+    let legacy = poll(None).await?;
+    if legacy.changes.len() != 2 {
+        return Err(test_error(format!(
+            "unexpected legacy Flex schema-copy journal: {legacy:?}"
+        ))
+        .into());
+    }
+    let legacy_cursor = legacy
+        .next_cursor
+        .ok_or_else(|| test_error("legacy Flex schema-copy cursor is missing"))?;
+
+    ordering.up(&manager).await?;
+    let continued = poll(Some(legacy_cursor.clone())).await?;
+    if !continued.changes.is_empty() || continued.next_cursor.as_ref() != Some(&legacy_cursor) {
+        return Err(test_error(format!(
+            "new ordering invalidated a Flex schema cursor: {continued:?}"
+        ))
+        .into());
+    }
+
+    // Reserve journal positions in order, then commit the second transaction
+    // first. The consumer advances its cursor before the first transaction commits.
+    let first = database.begin().await?;
+    record_flex_schema_translation_change_in_tx(
+        &first,
+        Uuid::new_v4(),
+        tenant_id,
+        ids[0],
+        "later-commit",
+        FlexSchemaTranslationChangeLifecycle::Active,
+    )
+    .await?;
+    let second = database.begin().await?;
+    record_flex_schema_translation_change_in_tx(
+        &second,
+        Uuid::new_v4(),
+        tenant_id,
+        ids[1],
+        "earlier-commit",
+        FlexSchemaTranslationChangeLifecycle::Active,
+    )
+    .await?;
+    second.commit().await?;
+    let first_page = poll(Some(legacy_cursor)).await?;
+    if first_page.changes.len() != 1
+        || first_page.changes[0].identity.resource_id.as_str() != ids[1].to_string()
+    {
+        return Err(test_error(format!(
+            "expected the second Flex reservation first: {first_page:?}"
+        ))
+        .into());
+    }
+    let cursor = first_page
+        .next_cursor
+        .ok_or_else(|| test_error("Flex cursor did not advance after the first commit"))?;
+    first.commit().await?;
+    let second_page = poll(Some(cursor.clone())).await?;
+    if second_page.changes.len() != 1
+        || second_page.changes[0].identity.resource_id.as_str() != ids[0].to_string()
+        || second_page.changes[0].resource_revision.as_str() != "later-commit"
+        || second_page
+            .next_cursor
+            .as_ref()
+            .is_none_or(|next| next == &cursor)
+    {
+        return Err(test_error(format!(
+            "Flex cursor lost the reservation that committed last: {second_page:?}"
+        ))
+        .into());
+    }
+    Ok(())
 }
 
 fn schema_copy_definition() -> FieldDefinition {

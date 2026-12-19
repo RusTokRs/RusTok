@@ -667,6 +667,7 @@
         "crates/modules/flex/src/schema_translation_progress_target.rs",
         "crates/modules/flex/src/schema_translation_changes.rs",
         "crates/modules/flex/src/migrations/m20260909_000002_add_schema_translation_change_journal.rs",
+        "crates/modules/flex/src/migrations/m20261219_000002_order_flex_schema_translation_change_commits.rs",
         "apps/server/src/services/flex_schema_translation_owner.rs",
         "apps/server/src/services/flex_schema_translation_progress_owner.rs",
         "apps/server/src/services/flex_standalone_service.rs",
