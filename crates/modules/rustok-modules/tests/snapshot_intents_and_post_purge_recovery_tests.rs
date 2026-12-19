@@ -744,6 +744,23 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         storage_key: reserved.clone(),
     };
     let reconciler = ArtifactDataSnapshotIntentService::new(db.clone(), storage.clone());
+    // Reconcile while the intent really has no committed metadata parent.
+    // The visible bytes alone cannot authorize either publication or deletion.
+    let pending = reconciler
+        .reconcile_stale_intents(tenant_id, Duration::ZERO)
+        .await
+        .expect("reconcile genuinely unresolved restore");
+    assert_eq!(pending.total_scanned, 1);
+    assert_eq!(pending.retained_unresolved, 1);
+    assert_eq!(pending.committed_resumed, 0);
+    assert!(
+        storage
+            .objects
+            .head(&Path::from(reserved.as_str()))
+            .await
+            .is_ok()
+    );
+
     let evidence = SnapshotPutReconciliation {
         tenant_id,
         effect_id,
@@ -905,28 +922,25 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
     assert_eq!(scalar(&db,"SELECT count(*) AS value FROM module_artifact_data_indexes record
         JOIN module_artifact_data_namespaces namespace USING (tenant_id,data_owner_id,namespace_instance_id)
         WHERE namespace.state='verified' AND index_name='answer' AND index_value='42'").await,1);
-    // Age and an absent metadata parent never authorize orphan deletion.
-    execute(&db,"UPDATE module_artifact_data_snapshot_copy_intents SET status='staging',committed_at=NULL,created_at=?1
-        WHERE operation_kind='restore'",vec![(now - chrono::Duration::minutes(10)).into()]).await;
-    execute(
-        &db,
-        "DELETE FROM module_artifact_data_restore_operations",
-        vec![],
-    )
-    .await;
-    let reconciler = ArtifactDataSnapshotIntentService::new(db.clone(), storage.clone());
-    let receipt = reconciler
-        .reconcile_stale_intents(tenant_id, Duration::from_secs(300))
-        .await
-        .expect("reconcile unresolved");
-    assert_eq!(receipt.retained_unresolved, 1);
-    assert_eq!(receipt.committed_resumed, 0);
+    // A terminal receipt is not a fixture for an unfinished restore. Verify
+    // that the database rejects reopening the exact completed copy.
+    assert_eq!(
+        scalar(
+            &db,
+            "SELECT count(*) AS value FROM module_artifact_data_snapshot_copy_intents
+             WHERE operation_kind='restore' AND status='committed'"
+        )
+        .await,
+        1
+    );
     assert!(
-        storage
-            .objects
-            .head(&Path::from(reserved.as_str()))
-            .await
-            .is_ok()
+        db.execute_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_snapshot_copy_intents SET status='staging', committed_at=NULL
+             WHERE operation_kind='restore' AND status='committed'",
+        ))
+        .await
+        .is_err()
     );
     // Simulate a process crash after the durable collection decision and
     // physical-key retirement, but after the external delete has completed.
