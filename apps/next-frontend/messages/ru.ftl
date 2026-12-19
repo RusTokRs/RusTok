@@ -477,6 +477,7 @@ Forum-reply = Ответить
 Forum-replyToMessage = Ответить на это сообщение
 Forum-replyToTopic = Ответить в этой теме
 Forum-retry = Повторить
+Forum-searchLink = Ссылка на поиск
 Forum-searchPlaceholder = Поиск обсуждений...
 Forum-share = Поделиться
 Forum-sectionDescription = Витрина в духе NodeBB, которая читает категории, ленту тем и ответы через публичный GraphQL-контракт модуля форума.

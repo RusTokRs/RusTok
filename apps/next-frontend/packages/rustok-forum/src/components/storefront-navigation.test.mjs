@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumReplyHref, forumTagHref, normalizeForumTagId } from './category-route.ts';
+import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumReplyHref, forumSearchHref, forumTagHref, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadOutline, threadReplyAnchor } from './thread-outline.ts';
 
@@ -66,7 +66,22 @@ test('the category host forwards tag selection through render and canonical redi
   const source = readFileSync(new URL('../../../../src/app/[locale]/forum/c/[slug]/page.tsx', import.meta.url), 'utf8');
   assert.match(source, /normalizeForumTagId\(typeof tag === 'string'/);
   assert.match(source, /forumTagHref\(href, tagId\)/);
-  assert.match(source, /renderForumIndex\(locale, \{ category: canonical\.categoryId, tag: tagId \}\)/);
+  assert.match(source, /forumSearchHref\(forumTagHref\(href, tagId\), query\)/);
+  assert.match(source, /renderForumIndex\(locale, \{ category: canonical\.categoryId, tag: tagId, search: query \}\)/);
+});
+
+test('search links keep category and tag scope without interpreting user text as query parameters', () => {
+  const id = '550e8400-e29b-41d4-a716-446655440000';
+  const base = `/ru/forum/c/releases?tag=${id}&search=old&search=stale#feed`;
+  const result = new URL(forumSearchHref(base, '  R&D + #релиз  '), 'https://store.invalid');
+  assert.equal(result.pathname, '/ru/forum/c/releases');
+  assert.equal(result.hash, '#feed');
+  assert.deepEqual([...result.searchParams], [['tag', id], ['search', 'R&D + #релиз']]);
+  assert.equal(forumSearchHref('/ru/forum/c/releases', '  '), '/ru/forum/c/releases');
+  assert.equal(normalizeForumSearch('İ'.repeat(100)), 'İ'.repeat(100));
+  assert.equal(normalizeForumSearch('İ'.repeat(101)), undefined);
+  assert.equal(normalizeForumSearch('🙂'.repeat(200)), '🙂'.repeat(200));
+  assert.equal(normalizeForumSearch('🙂'.repeat(201)), undefined);
 });
 
 test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {

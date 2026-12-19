@@ -128,7 +128,10 @@ pub fn ForumTopicFeed(
                                     type="button"
                                     class="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
                                     on:click=move |_| {
-                                        selection.set(ForumTopicSelection::default());
+                                        selection.update(|value| {
+                        value.search = None;
+                        value.set_mode(ForumTopicFeedMode::Latest);
+                    });
                                     }
                                 >
                                     {clear_label.clone()}

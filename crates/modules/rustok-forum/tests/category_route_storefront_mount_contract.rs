@@ -43,13 +43,22 @@ fn rust_storefront_mount_executes_transport_decision_without_storage_access() {
         "StatusCode::NOT_FOUND",
         "StatusCode::SERVICE_UNAVAILABLE",
         "private_permanent_redirect(crate::locale_urls::presentation_location(",
-        "query_params.get(\"tag\").and_then(|tag| forum_query_uuid(tag))",
         "query_params.insert(\"category\".to_string(), category_id)",
         "query_params.remove(\"topic\")",
         "fn safe_route_segment(segment: &str) -> bool",
         "fn valid_category_descriptor(",
     ] {
         assert!(host.contains(marker), "missing host marker: {marker}");
+    }
+    let normalized_host = host.split_whitespace().collect::<String>();
+    for marker in [
+        "query_params.get(\"tag\").and_then(|tag|forum_query_uuid(tag))",
+        "forum_storefront_search_href(&location,query_params.get(\"search\").map(String::as_str)",
+    ] {
+        assert!(
+            normalized_host.contains(marker),
+            "missing category redirect selection: {marker}"
+        );
     }
     for forbidden in [
         "ForumCategoryRouteService",

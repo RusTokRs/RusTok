@@ -9,6 +9,7 @@ on:
       - "crates/modules/rustok-forum/**"
       - "apps/next-frontend/packages/rustok-forum/**"
       - "apps/next-frontend/src/app/*/forum/c/**"
+      - "apps/next-frontend/src/features/section-home/forum-index.tsx"
       - "apps/storefront/src/forum_category_route.rs"
       - "scripts/verify/verify-forum-category-route-storefront-mount.mjs"
       - "scripts/verify/verify-forum-reply-anchor-consumer.mjs"
@@ -20,6 +21,7 @@ on:
       - "crates/modules/rustok-forum/**"
       - "apps/next-frontend/packages/rustok-forum/**"
       - "apps/next-frontend/src/app/*/forum/c/**"
+      - "apps/next-frontend/src/features/section-home/forum-index.tsx"
       - "apps/storefront/src/forum_category_route.rs"
       - "scripts/verify/verify-forum-category-route-storefront-mount.mjs"
       - "scripts/verify/verify-forum-reply-anchor-consumer.mjs"
@@ -150,6 +152,7 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_tag_navigation 2>&1 | tee "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_search_navigation 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum --test category_route_storefront_mount_contract 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
       # Publish bounded diagnostics through the GitHub API, since Actions log
       # downloads can be inaccessible from restricted authoring environments.

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link, { useStorefrontRouter } from '@/shared/locale/shopper-navigation';
-import { forumCategoryContext, forumCategoryLink, forumTagHref, normalizeForumTagId } from './category-route';
+import { forumCategoryContext, forumCategoryLink, forumSearchHref, forumTagHref, normalizeForumSearch, normalizeForumTagId } from './category-route';
 import {
   fetchAllStorefrontCategories,
   fetchStorefrontTopics,
@@ -41,6 +41,7 @@ interface ForumSectionProps {
   initialCategoryId?: string | null;
   initialTopicId?: string | null;
   initialTagId?: string | null;
+  initialSearch?: string | null;
   /** Reply id from `?reply=` on a notification or mention deep link. */
   initialReplyId?: string | null;
   initialView?: 'topics' | 'categories';
@@ -56,6 +57,7 @@ export function ForumSection({
   initialTopicId = null,
   initialReplyId = null,
   initialTagId = null,
+  initialSearch = null,
   initialView = 'topics',
 }: ForumSectionProps) {
   const forum = useTranslations('Forum');
@@ -66,11 +68,12 @@ export function ForumSection({
   const viewerKey = `${tenantId ?? ''}:${tenantSlug ?? ''}:${locale}:${token}`;
   const [activeView, setActiveView] = useState<'topics' | 'categories'>(initialView);
   const [activeTab, setActiveTab] = useState<TopicFilterTab>('latest');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(() => normalizeForumSearch(initialSearch) ?? '');
   const normalizedSearchQuery = searchQuery.trim();
   const selectedCategoryId = initialCategoryId;
   const tagId = normalizeForumTagId(initialTagId);
   const filteredIndexHref = forumTagHref(indexHref, tagId);
+  const searchIndexHref = forumSearchHref(filteredIndexHref, normalizedSearchQuery);
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(initialTopicId);
   const feedKey = JSON.stringify([viewerKey, selectedCategoryId, tagId, activeTab, normalizedSearchQuery]);
   const detailKey = `${viewerKey}:${selectedTopicId ?? ''}`;
@@ -80,6 +83,10 @@ export function ForumSection({
   } | null>(null);
   const categories = categoryPage?.key === viewerKey ? categoryPage.items : [];
   const { current: category, ancestors, children } = forumCategoryContext(categories, selectedCategoryId);
+  const categoryHref = category ? forumCategoryLink(category, indexHref) : indexHref;
+  const searchHref = (!selectedCategoryId || category) && normalizeForumSearch(normalizedSearchQuery)
+    ? forumSearchHref(forumTagHref(categoryHref, tagId), normalizedSearchQuery)
+    : undefined;
   const categoriesTotal = categoryPage?.key === viewerKey ? categoryPage.total : 0;
   const [topicPage, setTopicPage] = useState<{
     key: string; items: ForumTopicListItem[]; nextCursor: string | null;
@@ -323,8 +330,8 @@ export function ForumSection({
   useEffect(() => {
     if (!selectedCategoryId || categoryPage?.key !== viewerKey) return;
     if (categoryPage.items.some((category) => category.id === selectedCategoryId)) return;
-    router.replace(filteredIndexHref);
-  }, [categoryPage, viewerKey, selectedCategoryId, filteredIndexHref, router]);
+    router.replace(searchIndexHref);
+  }, [categoryPage, viewerKey, selectedCategoryId, searchIndexHref, router]);
   useEffect(() => {
     if (!auth) return;
     setTopicsError(null);
@@ -447,7 +454,7 @@ export function ForumSection({
           {tagId && (
             <p className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
               <span>{forum('tagFilter')}</span>
-              <Link href={category ? forumCategoryLink(category, indexHref) : indexHref} className="text-primary underline">{forum('clearTag')}</Link>
+              <Link href={forumSearchHref(categoryHref, normalizedSearchQuery)} className="text-primary underline">{forum('clearTag')}</Link>
             </p>
           )}
 
@@ -493,6 +500,7 @@ export function ForumSection({
                 total={topics.length}
                 activeTab={activeTab}
                 searchQuery={searchQuery}
+                searchHref={searchHref}
                 onSearchChange={setSearchQuery}
                 onTabChange={setActiveTab}
                 isAuthenticated={Boolean(token)}

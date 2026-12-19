@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use rustok_forum_storefront::{
     StorefrontForumCategoryRouteDisposition, StorefrontForumCategoryRouteResolution,
-    core::{forum_query_uuid, forum_storefront_tag_href},
+    core::{forum_query_uuid, forum_storefront_search_href, forum_storefront_tag_href},
 };
 use rustok_web::CspNonce;
 
@@ -64,8 +64,14 @@ pub(crate) async fn render_forum_category_route_response(
 
     match forum_category_host_action(requested_path.as_str(), &resolution) {
         ForumCategoryHostAction::Redirect(location) => {
-            let tag_id = query_params.get("tag").and_then(|tag| forum_query_uuid(tag));
+            let tag_id = query_params
+                .get("tag")
+                .and_then(|tag| forum_query_uuid(tag));
             let location = forum_storefront_tag_href(&location, tag_id);
+            let location = forum_storefront_search_href(
+                &location,
+                query_params.get("search").map(String::as_str),
+            );
             private_permanent_redirect(crate::locale_urls::presentation_location(
                 &location,
                 &effective_locale,

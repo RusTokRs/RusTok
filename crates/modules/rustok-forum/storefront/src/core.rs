@@ -184,6 +184,19 @@ pub fn forum_storefront_tag_href(href: &str, tag: Option<Uuid>) -> String {
     }
 }
 
+/// Mirror the Forum owner's 200-code-point budget after lowercasing.
+pub fn forum_storefront_search_query(value: &str) -> Option<&str> {
+    let query = value.trim();
+    (!query.is_empty() && query.to_lowercase().chars().take(201).count() <= 200).then_some(query)
+}
+
+pub fn forum_storefront_search_href(href: &str, value: Option<&str>) -> String {
+    match value.and_then(forum_storefront_search_query) {
+        Some(query) => apply_ui_query_pairs(href, &[("search", Some(query.to_owned()))]),
+        None => href.to_owned(),
+    }
+}
+
 /// Derive navigation only from categories already admitted for this viewer.
 pub(crate) fn category_context<'a>(
     categories: &'a [crate::model::ForumCategoryListItem],
@@ -481,6 +494,33 @@ pub fn forum_storefront_topic_accepts_reply(status: &str, is_locked: bool) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forum_search_navigation_round_trips_scope_and_user_text() {
+        let href = "/ru/forum/c/releases?tag=550e8400-e29b-41d4-a716-446655440000&search=old&search=stale#feed";
+        assert_eq!(
+            forum_storefront_search_href(href, Some("  R&D + #релиз  ")),
+            "/ru/forum/c/releases?tag=550e8400-e29b-41d4-a716-446655440000&search=R%26D+%2B+%23%D1%80%D0%B5%D0%BB%D0%B8%D0%B7#feed"
+        );
+        assert_eq!(
+            forum_storefront_search_href("/ru/forum", Some("  ")),
+            "/ru/forum"
+        );
+        assert!(forum_storefront_search_query(&"İ".repeat(100)).is_some());
+        assert!(forum_storefront_search_query(&"İ".repeat(101)).is_none());
+        assert!(forum_storefront_search_query(&"🙂".repeat(200)).is_some());
+        assert!(forum_storefront_search_query(&"🙂".repeat(201)).is_none());
+    }
+
+    #[test]
+    fn forum_search_navigation_does_not_infer_category_for_a_searched_feed() {
+        let mut selection = crate::model::ForumTopicSelection::default();
+        assert!(!selection.has_explicit_filter());
+        selection.search = Some("  ".into());
+        assert!(!selection.has_explicit_filter());
+        selection.search = Some("releases".into());
+        assert!(selection.has_explicit_filter());
+    }
 
     #[test]
     fn forum_tag_navigation_keeps_canonical_path_and_other_query_state() {
@@ -1347,6 +1387,10 @@ pub enum ForumTopicFeedMode {
 }
 
 impl crate::model::ForumTopicSelection {
+    pub(crate) fn has_explicit_filter(&self) -> bool {
+        self.tag_id.is_some() || self.search.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
+
     pub fn mode(&self) -> ForumTopicFeedMode {
         if self.unread_only {
             ForumTopicFeedMode::Unread

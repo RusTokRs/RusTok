@@ -24,9 +24,10 @@ pub enum ForumViewMode {
 use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels, category_context,
     category_href, forum_query_uuid, forum_storefront_category_card_view_model,
-    forum_storefront_quote_revision, forum_storefront_status_badge_class,
-    forum_storefront_tag_href, forum_storefront_topic_accepts_reply, saved_quote_request,
-    thread_post_numbers, thread_reply_anchor, thread_reply_index, topic_href, topic_status_class,
+    forum_storefront_quote_revision, forum_storefront_search_href, forum_storefront_search_query,
+    forum_storefront_status_badge_class, forum_storefront_tag_href,
+    forum_storefront_topic_accepts_reply, saved_quote_request, thread_post_numbers,
+    thread_reply_anchor, thread_reply_index, topic_href, topic_status_class,
     verified_reply_quote_revision, verified_saved_quote_view,
 };
 use crate::i18n::{count_message, reply_parent_label, slug_message, t};
@@ -155,6 +156,10 @@ fn ScopedForumView(
     // same read transport instead of inventing a second selection source.
     let (category_override, set_category_override) = signal(Option::<String>::None);
     let selection = RwSignal::new(crate::model::ForumTopicSelection {
+        search: read_route_query_value(&route_context, "search")
+            .as_deref()
+            .and_then(forum_storefront_search_query)
+            .map(str::to_owned),
         tag_id: read_route_query_value(&route_context, "tag")
             .as_deref()
             .and_then(forum_query_uuid),
@@ -349,6 +354,32 @@ fn ForumShowcase(
     let category_locale = showcase_locale.clone();
     let index_href = route_context.module_route_base("forum");
     let tag_id = topic_selection.tag_id;
+    let category_href = category_header
+        .as_ref()
+        .and_then(|category| category_href(&category.effective_locale, &category.slug));
+    let feed_href = category_href.as_deref().unwrap_or(&index_href);
+    let search_link = if full_topic || (selected_category_id.is_some() && category_href.is_none()) {
+        None
+    } else {
+        topic_selection
+            .search
+            .as_deref()
+            .and_then(forum_storefront_search_query)
+            .map(|query| {
+                let href = forum_storefront_search_href(
+                    &forum_storefront_tag_href(feed_href, tag_id),
+                    Some(query),
+                );
+                let label = t(
+                    showcase_locale.as_deref(),
+                    "forum.feed.searchLink",
+                    "Link to this search",
+                );
+                view! {
+                    <a href=href class="inline-flex text-sm text-primary underline">{label}</a>
+                }
+            })
+    };
     let tag_filter = tag_id.map(|_| {
         let title = t(
             showcase_locale.as_deref(),
@@ -360,10 +391,7 @@ fn ForumShowcase(
             "forum.feed.clearTag",
             "Clear tag",
         );
-        let href = category_header
-            .as_ref()
-            .and_then(|category| category_href(&category.effective_locale, &category.slug))
-            .unwrap_or_else(|| index_href.clone());
+        let href = forum_storefront_search_href(feed_href, topic_selection.search.as_deref());
         view! {
             <p class="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
                 <span>{title}</span>
@@ -650,6 +678,7 @@ fn ForumShowcase(
         <div class="space-y-6">
             <ForumCategoryContext header=category_header links=category_links index_href tag_id locale=category_locale />
             {tag_filter}
+            {search_link}
             // View Mode Switcher
             <div class:hidden=full_topic class="flex items-center justify-end">
                 <div class="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">

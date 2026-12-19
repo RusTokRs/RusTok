@@ -131,6 +131,7 @@ forum-feed-latest = الأحدث
 forum-feed-top = الأكثر نقاشًا
 forum-feed-unread = غير المقروءة
 forum-feed-solved = المحلولة
+forum-feed-searchLink = رابط إلى هذا البحث
 forum-feed-search = البحث في المناقشات
 forum-feed-clear = مسح المرشحات
 forum-feed-tagFilter = المواضيع حسب الوسم

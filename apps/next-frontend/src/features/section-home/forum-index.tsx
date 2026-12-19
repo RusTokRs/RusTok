@@ -1,6 +1,6 @@
 import { Suspense, type ReactNode } from 'react';
 import { PublishedSectionHome } from '@rustok/pages-frontend';
-import { ForumSection } from '@rustok/forum-frontend';
+import { ForumSection, normalizeForumSearch } from '@rustok/forum-frontend';
 import { getStorefrontTenantId, getStorefrontTenantSlug } from '@/shared/api/modules';
 import { getSectionIndexHref, type SectionQuery } from './routes';
 
@@ -24,6 +24,7 @@ export async function renderForumIndex(locale: string, resolvedSearchParams: Sec
       : null;
 
   const tagId = typeof resolvedSearchParams.tag === 'string' ? resolvedSearchParams.tag : null;
+  const search = normalizeForumSearch(typeof resolvedSearchParams.search === 'string' ? resolvedSearchParams.search : undefined);
   const isBaseView = !['category', 'topic', 'reply', 'tag', 'view', 'search', 'tab', 'page']
     .some((key) => Object.hasOwn(resolvedSearchParams, key));
 
@@ -32,7 +33,7 @@ export async function renderForumIndex(locale: string, resolvedSearchParams: Sec
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
         {languageLinks}
         <ForumSection
-          key={JSON.stringify([locale, category, topic, reply, tagId, view])}
+          key={JSON.stringify([locale, category, topic, reply, tagId, search, view])}
           tenantId={tenantId}
           tenantSlug={tenantSlug}
           locale={locale}
@@ -41,6 +42,7 @@ export async function renderForumIndex(locale: string, resolvedSearchParams: Sec
           initialTopicId={topic}
           initialReplyId={reply}
           initialTagId={tagId}
+          initialSearch={search}
           initialView={view}
           sectionHome={isBaseView ? (
             <Suspense fallback={null}>

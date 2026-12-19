@@ -8,6 +8,10 @@ A tagged feed can be narrowed by category or subcategory. Category links and
 alias redirects retain the validated `?tag=<uuid>` filter, and clearing the
 tag leaves the current category open.
 
+“Link to this search” reopens the query and retains the current category and
+tag, if selected. The URL does not carry the reader's personal read state or
+a page cursor. Results are filtered for the viewer who opens the link.
+
 - **Storefront Slot Registration:** Registers `forum-discussions` into `home:afterHero` slot (`order: 30`) via `@/modules/registry`.
 - **Hierarchical Categories:** Recursive category hierarchy with section total aggregation, category rail, and overview cards (`CategoryOverview`, `CategoryRail`).
 - **Topic Feeds & Read States:** Feeds (`TopicFeed`) supporting unread filtering, status badge labels (`TopicStatusLabel`), and automated read receipts (`markForumTopicRead`).
