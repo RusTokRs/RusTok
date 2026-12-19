@@ -413,11 +413,10 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 event/cache line-key corpus comparison
-  (see D05.2). Its first CI observation found no deltas on six inputs;
-  positive production coverage is still missing. Next: broaden the targeted
-  production witness search before making any producer decision. D04 and
-  D05.2 acceptance remain pending.
+- Latest implementation slice: bounded D05.2 production witness discovery
+  (see D05.2), separate from the six-file comparison corpus. Next: review the
+  discovery output and compare the admitted shapes with actual owner APIs
+  before any producer decision. D04 and D05.2 acceptance remain pending.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1608,6 +1607,20 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   failure and no invalid evidence. All three new fixture regressions
   passed; the new-hygiene gate was skipped. The corpus confirms negative
   observations only; no production positive, semantic parity or cutover.
+  Production witness discovery slice: the same observation-only runner
+  inventories tracked Rust source paths under `crates/` and `apps/`,
+  excluding Doctor's own code and conventional test/support paths. A
+  text hint only controls parsing. The shortlist then requires an AST
+  source shape from the existing event/cache rule policy and two distinct
+  selected operations in the file; that is not proof of same-root flow or
+  a finding. Reuse the paired analyzers for at most 64 extra files, without
+  changing either analyzer, the fixed corpus, or the CI workflow. Report
+  scope/parse/oversize/deferred counts and isolated source shapes. The
+  discovery fixture guards against comment text, test-only source, and a
+  single dual-purpose cache removal manufacturing a pair. The locked
+  Doctor test-target compile check, scoped remediation gate (all-targets
+  Clippy), and diff check passed. Tests were left to CI.
+  Input main: `c6781ecacac1a4f88314604d93a836fc8ee33e83`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.

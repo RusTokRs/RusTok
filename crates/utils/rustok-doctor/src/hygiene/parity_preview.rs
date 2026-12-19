@@ -664,29 +664,235 @@ fn compare_state_effect_group(
 }
 
 #[cfg(test)]
+fn write_state_effect_comparison(
+    label: &str,
+    relative: &str,
+    original: &str,
+    mut output: impl std::io::Write,
+) -> std::io::Result<()> {
+    let (observed, legacy) = Observed::scan_with_findings(Path::new(relative), original);
+    for (group, rules, preview) in [
+        ("ordered event/cache", ORDERED_STATE_EFFECT_RULES,
+            validation_preview::observe_ordered_state_effects(original, &observed)),
+        ("cached predecessor", CACHED_PREDECESSOR_RULES,
+            validation_preview::observe_cached_predecessor(original, &observed)),
+    ] {
+        let comparison = compare_state_effect_group(original, rules, &legacy, preview);
+        assert!(!comparison.invalid_evidence, "{relative} ({group}): {comparison:#?}");
+        writeln!(
+            output,
+            "D05.2 {label}{relative} ({group}), parse_failed={}: {comparison:?}",
+            observed.parse_failed,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 fn compare_state_effect_corpus(workspace: &Path, mut output: impl std::io::Write) -> std::io::Result<()> {
     for relative in STATE_EFFECT_CORPUS {
         let path = workspace.join(relative);
         assert!(std::fs::metadata(&path)?.len() <= 500_000, "oversized corpus file: {relative}");
         let original = std::fs::read_to_string(path)?;
         assert!(original.len() <= 500_000, "oversized corpus file: {relative}");
-        let (observed, legacy) = Observed::scan_with_findings(Path::new(relative), &original);
-        for (group, rules, preview) in [
-            ("ordered event/cache", ORDERED_STATE_EFFECT_RULES,
-                validation_preview::observe_ordered_state_effects(&original, &observed)),
-            ("cached predecessor", CACHED_PREDECESSOR_RULES,
-                validation_preview::observe_cached_predecessor(&original, &observed)),
-        ] {
-            let comparison = compare_state_effect_group(&original, rules, &legacy, preview);
-            assert!(!comparison.invalid_evidence, "{relative} ({group}): {comparison:#?}");
-            writeln!(
-                output,
-                "D05.2 {relative} ({group}), parse_failed={}: {comparison:?}",
-                observed.parse_failed,
-            )?;
-        }
+        write_state_effect_comparison("", relative, &original, &mut output)?;
     }
     writeln!(output, "D05.2: line-key observations only; no producer or parity approval.")
+}
+
+// Inventory only mainline source paths. Inline test scopes may still
+// shortlist a file; eligibility in the real analyzers controls findings.
+#[cfg(test)]
+fn state_effect_production_path(path: &str) -> bool {
+    (path.starts_with("crates/") || path.starts_with("apps/"))
+        && path.contains("/src/")
+        && !path.starts_with("crates/utils/rustok-doctor/")
+        && path.ends_with(".rs")
+        && !path.ends_with("/tests.rs")
+        && !path.ends_with("_test.rs")
+        && !path.ends_with("_tests.rs")
+        && !path.split('/').any(|part| matches!(
+            part, "tests" | "benches" | "fixtures" | "mocks" | "testing" | "test_helpers" | "test_support"
+        ))
+}
+
+#[cfg(test)]
+fn state_effect_source_text_hint(original: &str) -> bool {
+    // All current admitted local source names contain one of these
+    // substrings. This is a cheap hint, never a matching rule.
+    original.contains('?') && ["cache", "event", "publish"].iter().any(|name| original.contains(name))
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct StateEffectShapes {
+    source: bool,
+    operations: usize,
+}
+
+#[cfg(test)]
+impl<'ast> syn::visit::Visit<'ast> for StateEffectShapes {
+    fn visit_expr(&mut self, expr: &'ast syn::Expr) {
+        use super::ast;
+
+        if self.shortlisted() {
+            return;
+        }
+        if matches!(expr, syn::Expr::Try(_)) {
+            self.source |= ast::is_state_effect_source(expr);
+            if ast::select_ordered_state_effect(expr).is_some()
+                || ast::select_cached_predecessor_effect(expr).is_some()
+            {
+                self.operations += 1;
+            }
+        }
+        // This is a file shortlist, not a proof of same-root or runtime
+        // order. Once both hints are present no more syntax is needed.
+        if !self.shortlisted() {
+            syn::visit::visit_expr(self, expr);
+        }
+    }
+
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        if !crate::syntax::is_test_item(&module.attrs) {
+            syn::visit::visit_item_mod(self, module);
+        }
+    }
+
+    fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+        if !crate::syntax::is_test_item(&function.attrs) {
+            syn::visit::visit_item_fn(self, function);
+        }
+    }
+
+    fn visit_impl_item_fn(&mut self, function: &'ast syn::ImplItemFn) {
+        if !crate::syntax::is_test_item(&function.attrs) {
+            syn::visit::visit_impl_item_fn(self, function);
+        }
+    }
+}
+
+#[cfg(test)]
+impl StateEffectShapes {
+    fn shortlisted(&self) -> bool {
+        self.source && self.operations >= 2
+    }
+}
+
+#[cfg(test)]
+#[derive(Debug, Default)]
+struct StateEffectDiscovery {
+    eligible: usize,
+    oversized: usize,
+    non_regular: usize,
+    text_candidates: usize,
+    parse_failed: usize,
+    source_shape: usize,
+    shortlisted: usize,
+    fixed_corpus: usize,
+    compared: usize,
+    deferred: usize,
+}
+
+#[cfg(test)]
+fn discover_state_effect_witnesses(
+    workspace: &Path,
+    mut output: impl std::io::Write,
+) -> std::io::Result<()> {
+    use syn::visit::Visit;
+
+    const MAX_FILE_BYTES: u64 = 500_000;
+    const MAX_EXTRA_COMPARISONS: usize = 64;
+    let tracked = std::process::Command::new("git")
+        .current_dir(workspace)
+        .args(["ls-files", "-z", "--", "crates", "apps"])
+        .output()?;
+    if !tracked.status.success() {
+        return Err(std::io::Error::other(format!(
+            "git ls-files failed: {}", String::from_utf8_lossy(&tracked.stderr),
+        )));
+    }
+    let raw = std::str::from_utf8(&tracked.stdout).map_err(std::io::Error::other)?;
+    let paths: BTreeSet<_> = raw.split('\0').filter(|path| state_effect_production_path(path)).collect();
+    let mut stats = StateEffectDiscovery::default();
+    for relative in paths {
+        stats.eligible += 1;
+        let path = workspace.join(relative);
+        let metadata = std::fs::symlink_metadata(&path)?;
+        if !metadata.is_file() {
+            stats.non_regular += 1;
+            continue;
+        }
+        if metadata.len() > MAX_FILE_BYTES {
+            stats.oversized += 1;
+            writeln!(output, "D05.2 discovery skipped oversized file: {relative}")?;
+            continue;
+        }
+        let original = std::fs::read_to_string(path)?;
+        if original.len() as u64 > MAX_FILE_BYTES {
+            stats.oversized += 1;
+            writeln!(output, "D05.2 discovery skipped oversized file after read: {relative}")?;
+            continue;
+        }
+        if !state_effect_source_text_hint(&original) {
+            continue;
+        }
+        stats.text_candidates += 1;
+        let Ok(file) = syn::parse_file(&original) else {
+            stats.parse_failed += 1;
+            writeln!(output, "D05.2 discovery could not parse: {relative}")?;
+            continue;
+        };
+        let mut shapes = StateEffectShapes::default();
+        shapes.visit_file(&file);
+        if shapes.source {
+            stats.source_shape += 1;
+        }
+        if !shapes.shortlisted() {
+            if shapes.source {
+                writeln!(output, "D05.2 discovery source shape without second operation: {relative}")?;
+            }
+            continue;
+        }
+        stats.shortlisted += 1;
+        if STATE_EFFECT_CORPUS.contains(&relative) {
+            stats.fixed_corpus += 1;
+        } else if stats.compared >= MAX_EXTRA_COMPARISONS {
+            stats.deferred += 1;
+            writeln!(output, "D05.2 discovery deferred by comparison limit: {relative}")?;
+        } else {
+            write_state_effect_comparison("discovery ", relative, &original, &mut output)?;
+            stats.compared += 1;
+        }
+    }
+    assert!(stats.eligible > 0, "empty D05.2 production discovery scope");
+    writeln!(output, "D05.2 discovery summary (shape shortlist, not a verdict): {stats:?}")
+}
+
+#[test]
+fn state_effect_discovery_requires_a_real_source_shape_and_two_operations() {
+    use syn::visit::Visit;
+
+    for (original, source, shortlisted) in [
+        ("fn f() { /* cache.invalidate(key)?; */ repo.update(key)?; repo.save(key)?; }", false, false),
+        ("#[cfg(test)] mod tests { fn f() { cache.invalidate(key)?; repo.update(key)?; } }", false, false),
+        ("fn f() { let old = cache.get(key)?; }", true, false),
+        ("fn f() { cache.remove(key)?; }", true, false),
+        ("fn f() { publisher.emit(key).await?; let z = 1; repo.update(key).await?; }", true, true),
+        ("fn f() { let old = cache.lookup(key)?; repo.update(key)?; Ok(old) }", true, true),
+    ] {
+        assert!(state_effect_source_text_hint(original));
+        let file = syn::parse_file(original).expect("discovery fixture");
+        let mut shapes = StateEffectShapes::default();
+        shapes.visit_file(&file);
+        assert_eq!(shapes.source, source, "{original}");
+        assert_eq!(shapes.shortlisted(), shortlisted, "{original}");
+    }
+    assert!(state_effect_production_path("crates/libs/cache/src/store.rs"));
+    assert!(!state_effect_production_path("crates/libs/cache/src/store_test.rs"));
+    assert!(!state_effect_production_path("crates/libs/cache/src/tests.rs"));
+    assert!(!state_effect_production_path("crates/libs/cache/tests/store.rs"));
+    assert!(!state_effect_production_path("crates/utils/rustok-doctor/src/hygiene/validation_preview.rs"));
 }
 
 #[test]
@@ -905,6 +1111,7 @@ fn compare_selected_repository_corpus() -> std::io::Result<()> {
     }
     writeln!(report_output, "Observation only: no production approval; review every per-file witness and exclusion.")?;
     compare_state_effect_corpus(&workspace, &mut report_output)?;
+    discover_state_effect_witnesses(&workspace, &mut report_output)?;
     report_output.flush()
 }
 

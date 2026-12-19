@@ -4,6 +4,8 @@ mod logic;
 #[cfg(test)]
 pub(in crate::hygiene) use logic::{ordered_state_effect_rule, select_ordered_state_effect};
 #[cfg(test)]
+pub(in crate::hygiene) use logic::is_state_effect_source;
+#[cfg(test)]
 pub(in crate::hygiene) use logic::{
     cached_predecessor_pair, cached_predecessor_return, select_cached_predecessor_effect,
 };
