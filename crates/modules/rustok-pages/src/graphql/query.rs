@@ -335,11 +335,31 @@ impl PagesQuery {
         });
 
         if is_public_request(ctx) {
+            // Mounted storefront requests use the negotiated locale. Detached
+            // callers without a request retain the tenant default.
+            let requested = filter
+                .locale
+                .as_deref()
+                .map(str::trim)
+                .filter(|locale| !locale.is_empty())
+                .or_else(|| {
+                    ctx.data_opt::<RequestContext>()
+                        .is_none()
+                        .then_some(tenant.default_locale.as_str())
+                });
+            let locale = resolve_graphql_locale(ctx, requested);
             return list_public_visible_pages(
                 db,
                 event_bus,
                 tenant_id,
-                filter,
+                crate::ListPagesFilter {
+                    has_unpublished_edits: filter.has_unpublished_edits.unwrap_or(false),
+                    status: Some(rustok_content::entities::node::ContentStatus::Published),
+                    template: filter.template,
+                    locale: Some(locale),
+                    page: filter.page.unwrap_or(1),
+                    per_page: filter.per_page.unwrap_or(20),
+                },
                 tenant.default_locale.as_str(),
                 public_channel_slug(ctx).as_deref(),
             )
@@ -662,23 +682,15 @@ async fn list_public_visible_pages(
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
     tenant_id: Uuid,
-    filter: ListGqlPagesFilter,
+    filter: crate::ListPagesFilter,
     default_locale: &str,
     public_channel_slug: Option<&str>,
 ) -> Result<GqlPageList> {
-    let locale = resolve_graphql_locale_fallback(filter.locale.as_deref(), default_locale);
     let service = PageService::new(db.clone(), event_bus.clone());
     let (items, total) = service
         .list_public_visible_with_locale_fallback(
             tenant_id,
-            crate::ListPagesFilter {
-                has_unpublished_edits: filter.has_unpublished_edits.unwrap_or(false),
-                status: Some(rustok_content::entities::node::ContentStatus::Published),
-                template: filter.template.clone(),
-                locale: Some(locale),
-                page: filter.page.unwrap_or(1),
-                per_page: filter.per_page.unwrap_or(20),
-            },
+            filter,
             Some(default_locale),
             public_channel_slug,
         )
@@ -687,14 +699,6 @@ async fn list_public_visible_pages(
     let items = items.into_iter().map(Into::into).collect();
 
     Ok(GqlPageList { items, total })
-}
-
-fn resolve_graphql_locale_fallback(requested: Option<&str>, fallback: &str) -> String {
-    requested
-        .map(str::trim)
-        .filter(|locale| !locale.is_empty())
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| fallback.to_string())
 }
 
 fn pages_channel_availability(ctx: &Context<'_>) -> crate::PagesChannelAvailability {

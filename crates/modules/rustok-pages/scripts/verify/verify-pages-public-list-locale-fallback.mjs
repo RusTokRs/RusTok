@@ -203,18 +203,37 @@ for (const marker of [
   need(nativeAdapter, marker, "native tenant fallback normalization");
 }
 
+const graphqlListResolver = between(
+  graphql,
+  "async fn pages(",
+  "let requested_limit = filter.per_page;",
+  "GraphQL public list resolver",
+);
+ordered(
+  graphqlListResolver,
+  [
+    "if is_public_request(ctx)",
+    "ctx.data_opt::<RequestContext>()",
+    ".then_some(tenant.default_locale.as_str())",
+    "let locale = resolve_graphql_locale(ctx, requested)",
+    "return list_public_visible_pages(",
+    "locale: Some(locale)",
+    "tenant.default_locale.as_str()",
+    "public_channel_slug(ctx).as_deref()",
+  ],
+  "GraphQL public list requested locale before tenant fallback",
+);
 const graphqlPublicList = between(
   graphql,
   "async fn list_public_visible_pages(",
-  "fn resolve_graphql_locale_fallback(",
+  "fn pages_channel_availability(",
   "GraphQL public list helper",
 );
 ordered(
   graphqlPublicList,
   [
-    "let locale = resolve_graphql_locale_fallback(filter.locale.as_deref(), default_locale)",
     ".list_public_visible_with_locale_fallback(",
-    "locale: Some(locale)",
+    "filter,",
     "Some(default_locale)",
     "public_channel_slug"
   ],

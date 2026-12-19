@@ -232,6 +232,87 @@ async fn page_lists_apply_the_same_bounds_to_authors_and_visitors() -> TestResul
 }
 
 #[tokio::test]
+async fn public_pages_list_uses_request_locale_before_tenant_fallback() -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    enable_pages_module(&db, tenant_id).await?;
+    let service = PageService::new(db.clone(), event_bus(&db));
+    let draft = service
+        .create(
+            tenant_id,
+            SecurityContext::system(),
+            CreatePageInput {
+                translations: [("en", "Home", "home"), ("ru", "Главная", "home-ru")]
+                    .into_iter()
+                    .map(|(locale, title, slug)| PageTranslationInput {
+                        locale: locale.into(),
+                        title: title.into(),
+                        slug: Some(slug.into()),
+                        meta_title: None,
+                        meta_description: None,
+                    })
+                    .collect(),
+                template: None,
+                body: None,
+                channel_slugs: None,
+                publish: false,
+            },
+        )
+        .await?;
+    service
+        .publish_non_builder_if_current(
+            tenant_id,
+            SecurityContext::system(),
+            draft.id,
+            Some(draft.version),
+        )
+        .await?;
+
+    let schema = schema(&db, tenant_id, None, None);
+    let query = r#"query Pages($filter: ListGqlPagesFilter) {
+        pages(filter: $filter) {
+            total
+            items { id effectiveLocale title }
+        }
+    }"#;
+    for (request_locale, filter, locale, title) in [
+        ("ru", Value::Null, "ru", "Главная"),
+        ("ru", json!({ "locale": " " }), "ru", "Главная"),
+        ("ru", json!({ "locale": "en" }), "en", "Home"),
+        ("fr", Value::Null, "en", "Home"),
+    ] {
+        let response = schema
+            .execute(
+                GraphqlRequest::new(query)
+                    .variables(Variables::from_json(json!({ "filter": filter })))
+                    .data(RequestContext {
+                        tenant_id,
+                        user_id: None,
+                        channel_id: None,
+                        channel_slug: None,
+                        channel_resolution_source: None,
+                        locale: request_locale.into(),
+                        correlation_id: "pages-list-locale".into(),
+                    }),
+            )
+            .await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(
+            response.data.into_json()?["pages"],
+            json!({
+                "total": 1,
+                "items": [{
+                    "id": draft.id.to_string(),
+                    "effectiveLocale": locale,
+                    "title": title,
+                }],
+            }),
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn public_page_by_slug_ranks_only_locales_visible_in_the_channel() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
@@ -1939,6 +2020,15 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
     ))
     .await?;
 
+    // Channel's OAuth binding migrations inspect the Auth-owned tenant key.
+    db.execute_unprepared(
+        "CREATE TABLE oauth_apps (
+            id TEXT PRIMARY KEY NOT NULL,
+            tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+            UNIQUE (tenant_id, id)
+        )",
+    )
+    .await?;
     let manager = SchemaManager::new(&db);
     SysEventsMigration.up(&manager).await?;
     for migration in ChannelModule.migrations() {
