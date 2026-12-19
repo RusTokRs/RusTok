@@ -413,10 +413,10 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 ordered event/cache CFG preview (see
-  D05.2). D04 corpus review and scoped acceptance remain pending. Next:
-  cover cached-predecessor return through a resolved local definition and
-  reconcile the new preview rules with legacy before any activation.
+- Latest implementation slice: D05.2 cached-predecessor return CFG preview
+  (see D05.2). D04 corpus review and scoped acceptance remain pending. Next:
+  reconcile the D05.2 event/cache previews with legacy on representative
+  inputs before any activation; record intentional deltas separately.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1553,10 +1553,30 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   the scoped remediation gate (including all-targets Clippy), and
   `git diff --check` passed. This includes fixing pre-existing Doctor
   lint failures without suppressing lints or changing the report content.
-  No tests or corpus runners were executed locally; their results and
-  per-rule acceptance are pending. No public producer or D04 approval change.
+  No tests or corpus runners were executed locally. CI run `50470078133`
+  (Doctor job `155729103330`, integration `eb5f65df`) passed the locked
+  Doctor suite and the selected repository corpus observation. The
+  new-hygiene gate was skipped, and per-rule acceptance remains pending.
+  No public producer or D04 approval change.
   Input main: `56a0292e4eaf51525e68b08dd97a416b3a3c3655`;
   refreshed base: `61d5b95803ea42348fd1a51041b1c62781a27f8d`.
+  Cached-predecessor slice: the test-only
+  `P-RUST-CACHED-PRE-MUTATION-RETURNED` preview reuses the bounded
+  ordered-operation query. A recognized lookup must initialize the exact
+  declaration reaching a direct `Ok(local)` tail or explicit return.
+  The successful related mutation must dominate that return and the
+  lookup declaration must dominate the mutation; different definitions,
+  observed receiver overlap, cycles and unmodeled intervening effects
+  block the candidate. A singleton local origin is syntactic evidence,
+  not a freshness proof or a verdict on predecessor-return policy.
+  Three regression fixtures cover adjacent and separated/awaited effects,
+  rebinding, unrelated keys, receiver aliasing, skipped mutation,
+  intervening opaque effects and cfg/test scope. The locked compile check
+  for Doctor test targets, scoped remediation gate (all-targets Clippy),
+  and diff check passed. Tests were not run locally; scoped execution and
+  parity review are pending. The legacy producer, rule catalog and D04
+  approval set are unchanged.
+  Input main: `eb5f65df87fcd10a9f0ceccc3d5b374766c6b375`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
