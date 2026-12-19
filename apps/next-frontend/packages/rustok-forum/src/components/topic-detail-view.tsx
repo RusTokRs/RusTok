@@ -5,6 +5,7 @@ import Link from '@/shared/locale/shopper-navigation';
 import { TopicTags } from './topic-tags';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
 import { forumCategoryContext, forumCategoryLink, forumReplyHref, forumTopicShareHref } from './category-route';
+import type { TopicFilterTab } from './topic-feed-selection';
 import { forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
 import {
   ArrowLeft,
@@ -52,6 +53,7 @@ interface TopicDetailViewProps {
   locale: string;
   indexHref?: string;
   returnHref?: string;
+  categoryFilters?: { tag?: string; search?: string; tab?: TopicFilterTab };
   topicId: string;
   initialTopic?: ForumTopicDetail | null;
   initialReplies?: ForumReplyDetail[];
@@ -68,6 +70,7 @@ function TopicDetailContent({
   locale,
   indexHref = `/${locale}/modules/forum`,
   returnHref,
+  categoryFilters,
   topicId,
   initialTopic,
   initialReplies = [],
@@ -353,6 +356,9 @@ function TopicDetailContent({
   };
 
   const { current: category, ancestors } = forumCategoryContext(categories, topic?.categoryId ?? null);
+  const categoryLink = (target: ForumCategoryListItem) => forumCategoryLink(
+    target, indexHref, categoryFilters?.tag, categoryFilters?.search, categoryFilters?.tab,
+  );
 
   if (!topic && (auth === null || loading)) {
     return (
@@ -429,13 +435,13 @@ function TopicDetailContent({
             <span>/</span>
             {ancestors.map(parent => (
               <React.Fragment key={parent.id}>
-                <Link href={forumCategoryLink(parent, indexHref)} className="hover:underline">{parent.name}</Link>
+                <Link href={categoryLink(parent)} className="hover:underline">{parent.name}</Link>
                 <span aria-hidden="true">/</span>
               </React.Fragment>
             ))}
             {category ? (
               <Link
-                href={forumCategoryLink(category, indexHref)}
+                href={categoryLink(category)}
                 className="font-medium text-foreground transition hover:underline"
               >
                 {category.name}

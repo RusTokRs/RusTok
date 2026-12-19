@@ -375,36 +375,47 @@ fn ForumShowcase(
                 .cloned()
         })
         .flatten();
-    let category_links = selected_category_id
-        .as_ref()
-        .or_else(|| selected_topic.as_ref().map(|topic| &topic.category_id))
-        .map(|id| {
-            let (mut ancestors, children) = category_context(&categories.items, id);
-            if full_topic {
-                ancestors.extend(categories.items.iter().find(|item| &item.id == id));
-            }
-            ForumCategoryLinks {
-                ancestors: ancestors.into_iter().cloned().collect(),
-                children: if full_topic {
-                    Vec::new()
-                } else {
-                    children.into_iter().cloned().collect()
-                },
-            }
-        });
+    let breadcrumb_category = if full_topic {
+        selected_topic.as_ref().map(|topic| &topic.category_id)
+    } else {
+        selected_category_id
+            .as_ref()
+            .or_else(|| selected_topic.as_ref().map(|topic| &topic.category_id))
+    };
+    let category_links = breadcrumb_category.map(|id| {
+        let (mut ancestors, children) = category_context(&categories.items, id);
+        if full_topic {
+            ancestors.extend(categories.items.iter().find(|item| &item.id == id));
+        }
+        ForumCategoryLinks {
+            ancestors: ancestors.into_iter().cloned().collect(),
+            children: if full_topic {
+                Vec::new()
+            } else {
+                children.into_iter().cloned().collect()
+            },
+        }
+    });
     let category_locale = showcase_locale.clone();
     let index_href = route_context.module_route_base("forum");
-    let feed_return_href = full_topic
-        .then(|| {
-            forum_storefront_feed_return_href(
-                &index_href,
-                read_route_query_value(&route_context, "feedCategory").as_deref(),
-                read_route_query_value(&route_context, "feedTag").as_deref(),
-                read_route_query_value(&route_context, "feedSearch").as_deref(),
-                read_route_query_value(&route_context, "feedTab").as_deref(),
-            )
-        })
-        .flatten();
+    // The full thread's return filters affect navigation only, not its owner reads.
+    let (return_category, return_tag, return_search, return_tab) = if full_topic {
+        (
+            read_route_query_value(&route_context, "feedCategory"),
+            read_route_query_value(&route_context, "feedTag"),
+            read_route_query_value(&route_context, "feedSearch"),
+            read_route_query_value(&route_context, "feedTab"),
+        )
+    } else {
+        (None, None, None, None)
+    };
+    let feed_return_href = forum_storefront_feed_return_href(
+        &index_href,
+        return_category.as_deref(),
+        return_tag.as_deref(),
+        return_search.as_deref(),
+        return_tab.as_deref(),
+    );
     let back_label = t(
         showcase_locale.as_deref(),
         "forum.feed.backToDiscussions",
@@ -413,6 +424,18 @@ fn ForumShowcase(
     let tag_id = topic_selection.tag_id;
     let feed_tab = topic_selection.mode().query_value();
     let search = StoredValue::new(topic_selection.search.clone());
+    let (breadcrumb_tag, breadcrumb_search, breadcrumb_tab) = if full_topic {
+        (
+            return_tag.as_deref().and_then(forum_query_uuid),
+            StoredValue::new(return_search),
+            return_tab
+                .as_deref()
+                .and_then(ForumTopicFeedMode::from_query)
+                .and_then(ForumTopicFeedMode::query_value),
+        )
+    } else {
+        (tag_id, search, feed_tab)
+    };
     let category_href = category_header
         .as_ref()
         .and_then(|category| category_href(&category.effective_locale, &category.slug));
@@ -762,7 +785,11 @@ fn ForumShowcase(
             {feed_return_href.map(|href| view! {
                 <a href=href class="inline-flex text-sm text-primary underline">{back_label}</a>
             })}
-            <ForumCategoryContext header=category_header links=category_links index_href tag_id search feed_tab locale=category_locale />
+            <ForumCategoryContext
+                header=category_header links=category_links index_href
+                tag_id=breadcrumb_tag search=breadcrumb_search feed_tab=breadcrumb_tab
+                locale=category_locale
+            />
             {tag_filter}
             {search_link}
             // View Mode Switcher

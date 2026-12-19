@@ -178,6 +178,21 @@ test('tag links in preview and standalone topics keep the original feed when kno
   assert.match(tags, /href=\{forumTagHref\(feedHref, id\)\}/);
 });
 
+test('topic breadcrumbs switch categories without discarding the originating filters', () => {
+  const tag = '11111111-2222-7333-8444-555555555555';
+  const base = '/ru/modules/forum';
+  const category = { id: '550e8400-e29b-41d4-a716-446655440000', effectiveLocale: 'ru', slug: 'releases' };
+  const path = '/ru/forum/c/releases';
+  assert.equal(forumCategoryLink(category, base, tag, 'release & notes', 'solved'), `${path}?tag=${tag}&search=release+%26+notes&tab=solved`);
+  assert.equal(forumCategoryLink(category, base), path);
+  const host = readFileSync(new URL('../../../../src/app/[locale]/forum/t/[...slug]/page.tsx', import.meta.url), 'utf8');
+  assert.match(host, /<TopicDetailView[\s\S]*?categoryFilters=\{categoryFilters\}/);
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  assert.match(detail, /forumCategoryLink\(\s*target, indexHref, categoryFilters\?\.tag, categoryFilters\?\.search, categoryFilters\?\.tab,/);
+  assert.match(detail, /href=\{categoryLink\(parent\)\}/);
+  assert.match(detail, /href=\{categoryLink\(category\)\}/);
+});
+
 test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {
   const id = '550e8400-e29b-41d4-a716-446655440000';
   assert.equal(normalizeForumTagId(id.toUpperCase()), id);

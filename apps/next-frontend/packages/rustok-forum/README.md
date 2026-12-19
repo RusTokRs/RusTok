@@ -22,7 +22,9 @@ used by “Back to discussions”. A topic opened directly uses the forum-wide l
 A topic opened from a filtered list carries the category, tag, search, and
 selected feed tab needed by “Back to discussions”. Unread state is resolved
 for the signed-in viewer, not copied from the original reader. This return context does not select the
-topic or a reply and is not included in the Next.js topic share action.
+topic or a reply and is not included in the Next.js topic share action. Links
+to a topic's category or ancestors switch to that category but keep the
+originating tag, search, and tab.
 
 - **Storefront Slot Registration:** Registers `forum-discussions` into `home:afterHero` slot (`order: 30`) via `@/modules/registry`.
 - **Hierarchical Categories:** Recursive category hierarchy with section total aggregation, category rail, and overview cards (`CategoryOverview`, `CategoryRail`).

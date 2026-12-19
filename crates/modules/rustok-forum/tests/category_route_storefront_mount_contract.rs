@@ -147,3 +147,23 @@ fn topic_mount_and_seo_boundaries_remain_outside_this_slice() {
         );
     }
 }
+
+#[test]
+fn topic_breadcrumbs_use_owner_category_and_return_filters() {
+    let source = read("crates/modules/rustok-forum/storefront/src/ui/leptos.rs");
+    let source = source.split_whitespace().collect::<String>();
+    for marker in [
+        "letbreadcrumb_category=iffull_topic{selected_topic.as_ref().map(|topic|&topic.category_id)",
+        "return_tag.as_deref().and_then(forum_query_uuid)",
+        "StoredValue::new(return_search)",
+        "return_tab.as_deref().and_then(ForumTopicFeedMode::from_query)",
+        "tag_id=breadcrumb_tagsearch=breadcrumb_searchfeed_tab=breadcrumb_tab",
+        "category_href(&category.effective_locale,&category.slug)?",
+        "forum_storefront_feed_href(&href,tag_id,query.as_deref(),feed_tab)",
+    ] {
+        assert!(
+            source.contains(marker),
+            "missing topic breadcrumb binding: {marker}"
+        );
+    }
+}
