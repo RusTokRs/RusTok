@@ -979,14 +979,11 @@ pub(super) fn with_x_default(
 mod tests {
     use crate::migrations as seo_migrations;
     use crate::services::{SeoService, normalize_route};
+    use crate::test_support::run_isolated_forum_migrations;
     use rustok_api::TenantContext;
     use rustok_core::events::TransactionalEventBus;
     use rustok_core::{MemoryTransport, SecurityContext};
-    use rustok_forum::{
-        CategoryService, CreateCategoryInput, CreateTopicInput, TopicService,
-        migrations as forum_migrations,
-    };
-    use rustok_taxonomy::migrations as taxonomy_migrations;
+    use rustok_forum::{CategoryService, CreateCategoryInput, CreateTopicInput, TopicService};
     use rustok_tenant::entities::tenant_module;
     use sea_orm::ActiveModelTrait;
     use sea_orm::ActiveValue::Set;
@@ -1224,30 +1221,6 @@ mod tests {
         enable_module(db, tenant_id, "seo").await;
     }
 
-    async fn run_forum_migrations(db: &DatabaseConnection) {
-        use sea_orm::ConnectionTrait as _;
-        use sea_orm_migration::MigrationTrait as _;
-        let manager = SchemaManager::new(db);
-        rustok_outbox::SysEventsMigration
-            .up(&manager)
-            .await
-            .expect("outbox migration should apply");
-        db.execute_unprepared(
-            "CREATE TABLE IF NOT EXISTS users (
-                id TEXT NOT NULL PRIMARY KEY,
-                tenant_id TEXT NOT NULL
-            );",
-        )
-        .await
-        .expect("users table fixture should apply");
-        for migration in forum_migrations::migrations() {
-            migration
-                .up(&manager)
-                .await
-                .expect("forum migration should apply");
-        }
-    }
-
     async fn run_seo_migrations(db: &DatabaseConnection) {
         let manager = SchemaManager::new(db);
         for migration in seo_migrations::migrations() {
@@ -1255,20 +1228,6 @@ mod tests {
                 .up(&manager)
                 .await
                 .expect("seo migration should apply");
-        }
-    }
-
-    async fn run_taxonomy_migrations(db: &DatabaseConnection) {
-        let manager = SchemaManager::new(db);
-        for migration in taxonomy_migrations::migrations() {
-            if let Err(err) = migration.up(&manager).await {
-                if db.get_database_backend() != DbBackend::Postgres
-                    && err.to_string().contains("require PostgreSQL")
-                {
-                    continue;
-                }
-                panic!("taxonomy migration should apply: {err:?}");
-            }
         }
     }
 
@@ -1285,13 +1244,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resolve_page_context_supports_forum_direct_routes() {
+    async fn resolve_page_context_supports_isolated_forum_direct_routes() {
         let db = test_db().await;
         seed_tenant_modules_table(&db).await;
         seed_meta_tables(&db).await;
         run_seo_migrations(&db).await;
-        run_taxonomy_migrations(&db).await;
-        run_forum_migrations(&db).await;
+        run_isolated_forum_migrations(&db).await;
         let tenant_id = Uuid::new_v4();
         enable_seo_module(&db, tenant_id).await;
         enable_module(&db, tenant_id, "forum").await;
@@ -1424,7 +1382,10 @@ mod tests {
                     .expect("builtin forum category slug must stay valid")
             )
         );
-        assert_eq!(category_context.document.title, "General");
+        assert_eq!(category_context.route.target_id, Some(category.id));
+        // The isolated Forum registry has no Taxonomy adapter. The category read
+        // resolves the owner identity, not localized Taxonomy copy.
+        assert_eq!(category_context.document.title, category.id.to_string());
 
         let topic_context = service
             .resolve_page_context(
@@ -1457,8 +1418,7 @@ mod tests {
         seed_tenant_modules_table(&db).await;
         seed_meta_tables(&db).await;
         run_seo_migrations(&db).await;
-        run_taxonomy_migrations(&db).await;
-        run_forum_migrations(&db).await;
+        run_isolated_forum_migrations(&db).await;
         let tenant_id = Uuid::new_v4();
         enable_seo_module(&db, tenant_id).await;
         enable_module(&db, tenant_id, "forum").await;

@@ -534,10 +534,7 @@ mod tests {
     };
     use rustok_core::events::TransactionalEventBus;
     use rustok_core::{MemoryTransport, ModuleRuntimeExtensions};
-    use rustok_forum::{
-        CategoryService, CreateCategoryInput, CreateTopicInput, TopicService,
-        migrations as forum_migrations,
-    };
+    use rustok_forum::{CategoryService, CreateCategoryInput, CreateTopicInput, TopicService};
     use sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ConnectOptions, ConnectionTrait, Database,
         DatabaseConnection, DbBackend, Statement,
@@ -547,11 +544,11 @@ mod tests {
     use std::sync::Arc;
     use uuid::Uuid;
 
+    use crate::test_support::run_isolated_forum_migrations;
     use crate::{
         SeoApplicationServices, SeoModuleSettings, entities::seo_redirect,
         migrations as seo_migrations,
     };
-    use rustok_taxonomy::migrations as taxonomy_migrations;
 
     async fn test_db() -> DatabaseConnection {
         let db_url = format!(
@@ -649,44 +646,6 @@ mod tests {
                 .up(&manager)
                 .await
                 .expect("seo migration should apply");
-        }
-    }
-
-    async fn run_taxonomy_migrations(db: &DatabaseConnection) {
-        let manager = SchemaManager::new(db);
-        for migration in taxonomy_migrations::migrations() {
-            if let Err(err) = migration.up(&manager).await {
-                if db.get_database_backend() != sea_orm::DbBackend::Postgres
-                    && err.to_string().contains("require PostgreSQL")
-                {
-                    continue;
-                }
-                panic!("taxonomy migration should apply: {err:?}");
-            }
-        }
-    }
-
-    async fn run_forum_migrations(db: &DatabaseConnection) {
-        use sea_orm::ConnectionTrait as _;
-        use sea_orm_migration::MigrationTrait as _;
-        let manager = SchemaManager::new(db);
-        rustok_outbox::SysEventsMigration
-            .up(&manager)
-            .await
-            .expect("outbox migration should apply");
-        db.execute_unprepared(
-            "CREATE TABLE IF NOT EXISTS users (
-                id TEXT NOT NULL PRIMARY KEY,
-                tenant_id TEXT NOT NULL
-            );",
-        )
-        .await
-        .expect("users table fixture should apply");
-        for migration in forum_migrations::migrations() {
-            migration
-                .up(&manager)
-                .await
-                .expect("forum migration should apply");
         }
     }
 
@@ -1187,8 +1146,7 @@ mod tests {
         seed_tenant_modules_table(&db).await;
         seed_meta_tables(&db).await;
         run_seo_migrations(&db).await;
-        run_taxonomy_migrations(&db).await;
-        run_forum_migrations(&db).await;
+        run_isolated_forum_migrations(&db).await;
         let tenant_id = Uuid::new_v4();
         insert_enabled_seo_module(&db, tenant_id, json!({})).await;
         insert_enabled_module(&db, tenant_id, "forum", json!({})).await;

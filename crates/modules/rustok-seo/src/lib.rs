@@ -79,3 +79,6 @@ pub use module::SeoModule;
 
 #[cfg(all(test, feature = "server"))]
 mod contract_tests;
+
+#[cfg(all(test, feature = "server"))]
+mod test_support;

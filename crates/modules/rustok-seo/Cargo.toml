@@ -67,6 +67,7 @@ rustok-translation-targets = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]
+flex = { workspace = true, features = ["migrations"] }
 rustok-blog.workspace = true
 rustok-forum.workspace = true
 rustok-content-orchestration = { workspace = true, features = ["mod-content", "mod-blog", "mod-forum", "mod-comments"] }
