@@ -23,10 +23,11 @@ pub enum ForumViewMode {
 }
 use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels, category_context,
-    category_href, forum_storefront_category_card_view_model, forum_storefront_quote_revision,
-    forum_storefront_status_badge_class, forum_storefront_topic_accepts_reply, saved_quote_request,
-    thread_post_numbers, thread_reply_anchor, thread_reply_id, thread_reply_index, topic_href,
-    topic_status_class, verified_reply_quote_revision, verified_saved_quote_view,
+    category_href, forum_query_uuid, forum_storefront_category_card_view_model,
+    forum_storefront_quote_revision, forum_storefront_status_badge_class,
+    forum_storefront_topic_accepts_reply, saved_quote_request, thread_post_numbers,
+    thread_reply_anchor, thread_reply_index, topic_href, topic_status_class,
+    verified_reply_quote_revision, verified_saved_quote_view,
 };
 use crate::i18n::{count_message, reply_parent_label, slug_message, t};
 use crate::model::{
@@ -153,7 +154,12 @@ fn ScopedForumView(
     // query value, so an in-page switch is kept as a local override that feeds the
     // same read transport instead of inventing a second selection source.
     let (category_override, set_category_override) = signal(Option::<String>::None);
-    let selection = RwSignal::new(crate::model::ForumTopicSelection::default());
+    let selection = RwSignal::new(crate::model::ForumTopicSelection {
+        tag_id: read_route_query_value(&route_context, "tag")
+            .as_deref()
+            .and_then(forum_query_uuid),
+        ..Default::default()
+    });
     let (read_state_available, set_read_state_available) = signal(false);
     let (mutation_busy, set_mutation_busy) = signal(false);
     let (mutation_error, set_mutation_error) = signal(Option::<transport::TransportError>::None);
@@ -342,6 +348,25 @@ fn ForumShowcase(
         });
     let category_locale = showcase_locale.clone();
     let index_href = route_context.module_route_base("forum");
+    let tag_filter = topic_selection.tag_id.map(|_| {
+        let title = t(
+            showcase_locale.as_deref(),
+            "forum.feed.tagFilter",
+            "Filtered by tag",
+        );
+        let clear = t(
+            showcase_locale.as_deref(),
+            "forum.feed.clearTag",
+            "Clear tag",
+        );
+        let href = index_href.clone();
+        view! {
+            <p class="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+                <span>{title}</span>
+                <a href=href class="text-primary underline">{clear}</a>
+            </p>
+        }
+    });
     let discussions_label = t(
         showcase_locale.as_deref(),
         "forum.view.discussions",
@@ -372,7 +397,7 @@ fn ForumShowcase(
     let linked_reply = selected_topic.as_ref().and_then(|_| {
         read_route_query_value(&route_context, "reply")
             .as_deref()
-            .and_then(thread_reply_id)
+            .and_then(forum_query_uuid)
     });
     let focus_reply = RwSignal::new(Option::<uuid::Uuid>::None);
     let thread_start = NodeRef::<leptos::html::Div>::new();
@@ -473,7 +498,7 @@ fn ForumShowcase(
                     .is_some_and(|(_, id)| page.items.iter().any(|reply| reply.id == *id));
                 let post_id = post_index
                     .and_then(|index| page.items.get(index))
-                    .map(|reply| thread_reply_id(&reply.id));
+                    .map(|reply| forum_query_uuid(&reply.id));
                 let ids = (post_index.is_some() && post_id.is_none()).then(|| {
                     page.items
                         .iter()
@@ -586,7 +611,7 @@ fn ForumShowcase(
                             .items
                             .get(index)
                             .map(|reply| &reply.id)
-                            .and_then(|id| thread_reply_id(id))
+                            .and_then(|id| forum_query_uuid(id))
                     })
                 });
                 if let Some(id) = ready {
@@ -620,6 +645,7 @@ fn ForumShowcase(
     view! {
         <div class="space-y-6">
             <ForumCategoryContext header=category_header links=category_links index_href locale=category_locale />
+            {tag_filter}
             // View Mode Switcher
             <div class:hidden=full_topic class="flex items-center justify-end">
                 <div class="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">
@@ -931,7 +957,9 @@ fn ForumThreadPanel(
     thread_end: NodeRef<leptos::html::Div>,
     on_load_more: Callback<ForumReplyNavigation>,
 ) -> impl IntoView {
-    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    let tag_index_href = route_context.module_route_base("forum");
+    let locale = route_context.locale;
     let open_thread_title = t(locale.as_deref(), "forum.thread.openTitle", "Open a thread");
     let open_thread_body = t(
         locale.as_deref(),
@@ -1144,20 +1172,21 @@ fn ForumThreadPanel(
                 </div>
             </div>
 
-            {if topic.tags.is_empty() {
+            {if topic.tag_terms.is_empty() {
                 view! { <span class="hidden"></span> }.into_any()
             } else {
                 view! {
                     <div class="flex flex-wrap gap-2">
-                        {topic.tags.into_iter().map(|tag| view! {
-                            <span
+                        {topic.tag_terms.into_iter().map(|tag| view! {
+                            <a
+                                href=format!("{tag_index_href}?tag={}", tag.id)
                                 data-forum-target-localized=""
                                 lang=content_lang.clone()
                                 dir="auto"
-                                class="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground"
+                                class="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground hover:underline"
                             >
-                                {tag}
-                            </span>
+                                {format!("#{}", tag.name)}
+                            </a>
                         }).collect_view()}
                     </div>
                 }.into_any()
@@ -1359,8 +1388,8 @@ fn ReplyCard(
     let rendered_document = content.document.clone();
     let node = NodeRef::<leptos::html::Article>::new();
     let permalink = permalink_base
-        .and_then(|path| thread_reply_id(&reply_id).map(|id| format!("{path}?reply={id}")));
-    let anchor_id = thread_reply_id(&reply_id);
+        .and_then(|path| forum_query_uuid(&reply_id).map(|id| format!("{path}?reply={id}")));
+    let anchor_id = forum_query_uuid(&reply_id);
     Effect::new(move |_| {
         if anchor_id.is_some() && focus_reply.get() == anchor_id {
             request_animation_frame(move || {

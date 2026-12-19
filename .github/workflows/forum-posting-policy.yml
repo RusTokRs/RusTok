@@ -65,6 +65,8 @@ jobs:
         run: |
           node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/components/{storefront-navigation,thread-navigation,thread-paging,use-thread-navigation}.test.mjs
           node scripts/verify/verify-forum-reply-anchor-consumer.mjs
+      - name: Test forum tag selection forwarding
+        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,components/topic-feed-selection}.test.mjs
 
   posting-policy:
     name: Forum scoped Rust verification
@@ -121,6 +123,12 @@ jobs:
         id: storefront
         if: ${{ !cancelled() }}
         run: cargo +1.100.1 test --locked -p rustok-forum-storefront --lib reply_cursor_walk 2>&1 | tee "$RUNNER_TEMP/forum-storefront.log"
+      - name: Test forum tag selection and audience pagination
+        id: tags
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          cargo +1.100.1 test --locked -p rustok-forum --test topic_owner_audience_read_sqlite tag_filter 2>&1 | tee "$RUNNER_TEMP/forum-tags.log"
+          cargo +1.100.1 test --locked -p rustok-forum --test storefront_topic_list_graphql_contract 2>&1 | tee -a "$RUNNER_TEMP/forum-tags.log"
       # Publish bounded diagnostics through the GitHub API, since Actions log
       # downloads can be inaccessible from restricted authoring environments.
       # This reports actual step outcomes and cannot turn a failed job green.
@@ -135,7 +143,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, subprocess
           steps = json.loads(os.environ["STEP_OUTCOMES"])
-          for key in ("format", "compile", "clippy", "units", "manifest", "creates", "seo", "storefront"):
+          for key in ("format", "compile", "clippy", "units", "manifest", "creates", "seo", "storefront", "tags"):
               outcome = steps.get(key, {}).get("outcome", "skipped")
               log = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"forum-{key}.log"
               text = log.read_text(errors="replace") if log.exists() else "Command did not run."

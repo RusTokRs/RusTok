@@ -31,9 +31,9 @@ impl Display for ApiError {
 impl std::error::Error for ApiError {}
 
 const STOREFRONT_FORUM_CATEGORY_TREE_QUERY: &str = "query StorefrontForumCategoryTree($tenantId: UUID, $locale: String) { forumStorefrontCategoryTree(tenantId: $tenantId, locale: $locale) { totalNodes roots { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount } } } } } } } } } } } } } } } } } } }";
-const STOREFRONT_FORUM_AUDIENCE_TOPICS_QUERY: &str = "query StorefrontForumAudienceTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $perPage: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!) { forumStorefrontAudienceTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly) { nextCursor items { id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore } } }";
-const STOREFRONT_FORUM_UNREAD_TOPICS_QUERY: &str = "query StorefrontForumUnreadTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $limit: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $unreadOnly: Boolean!) { forumStorefrontUnreadTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, limit: $limit, unreadOnly: $unreadOnly, search: $search, order: $order, solvedOnly: $solvedOnly) { nextCursor items { id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread } } }";
-const STOREFRONT_FORUM_TOPIC_QUERY: &str = "query StorefrontForumTopic($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) { id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug body { document html } bodyPlainText status tags isPinned isLocked replyCount createdAt updatedAt } }";
+const STOREFRONT_FORUM_AUDIENCE_TOPICS_QUERY: &str = "query StorefrontForumAudienceTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $perPage: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID) { forumStorefrontAudienceTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) { nextCursor items { id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore } } }";
+const STOREFRONT_FORUM_UNREAD_TOPICS_QUERY: &str = "query StorefrontForumUnreadTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $limit: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID, $unreadOnly: Boolean!) { forumStorefrontUnreadTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, limit: $limit, unreadOnly: $unreadOnly, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) { nextCursor items { id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread } } }";
+const STOREFRONT_FORUM_TOPIC_QUERY: &str = "query StorefrontForumTopic($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) { id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug body { document html } bodyPlainText status tagTerms { id name } isPinned isLocked replyCount createdAt updatedAt } }";
 const STOREFRONT_FORUM_REPLIES_QUERY: &str = "query StorefrontForumReplies($tenantId: UUID, $topicId: UUID!, $locale: String, $after: String, $perPage: Int) { forumStorefrontReplies(tenantId: $tenantId, topicId: $topicId, locale: $locale, after: $after, perPage: $perPage) { nextCursor items { id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId content { document html } contentPlainText status parentReplyId createdAt updatedAt } } }";
 const STOREFRONT_FORUM_MEMBER_CARDS_QUERY: &str = "query StorefrontForumMemberCards($userIds: [UUID!]!, $locale: String) { forumMemberCards(userIds: $userIds, locale: $locale) { userId profile { userId handle displayName tags avatarMediaId preferredLocale } forumStats { topicCount replyCount solutionCount } } }";
 const MARK_STOREFRONT_FORUM_TOPIC_READ_MUTATION: &str = "mutation MarkStorefrontForumTopicRead($tenantId: UUID, $topicId: UUID!, $locale: String) { markForumStorefrontTopicRead(tenantId: $tenantId, topicId: $topicId, locale: $locale) { topicId } }";
@@ -134,6 +134,8 @@ struct CategoryTreeVariables {
 #[derive(Debug, Serialize)]
 struct TopicsVariables {
     search: Option<String>,
+    #[serde(rename = "tagId", skip_serializing_if = "Option::is_none")]
+    tag_id: Option<uuid::Uuid>,
     order: crate::model::ForumTopicFeedOrder,
     #[serde(rename = "solvedOnly")]
     solved_only: bool,
@@ -412,7 +414,13 @@ pub async fn fetch_storefront_forum_graphql(
                 .as_ref()
                 .map(|topic| topic.category_id.clone())
         })
-        .or_else(|| categories.items.first().map(|item| item.id.clone()));
+        .or_else(|| {
+            if selection.tag_id.is_some() {
+                None
+            } else {
+                categories.items.first().map(|item| item.id.clone())
+            }
+        });
 
     let personalized = request_raw::<_, StorefrontForumUnreadTopicsResponse>(
         scope,
@@ -435,6 +443,7 @@ pub async fn fetch_storefront_forum_graphql(
                 STOREFRONT_FORUM_AUDIENCE_TOPICS_QUERY,
                 TopicsVariables {
                     search: selection.search.clone(),
+                    tag_id: selection.tag_id,
                     order: selection.order,
                     solved_only: selection.solved_only,
                     tenant_id: None,
@@ -450,8 +459,13 @@ pub async fn fetch_storefront_forum_graphql(
         Err(error) => return Err(ApiError::Graphql(error.to_string())),
     };
 
-    let resolved_topic_id =
-        selected_topic_id.or_else(|| topics.items.first().map(|item| item.id.clone()));
+    let resolved_topic_id = selected_topic_id.or_else(|| {
+        if selection.tag_id.is_some() {
+            None
+        } else {
+            topics.items.first().map(|item| item.id.clone())
+        }
+    });
 
     if selected_topic.is_none()
         && let Some(topic_id) = resolved_topic_id.clone()
@@ -545,6 +559,7 @@ pub async fn fetch_storefront_forum_topic_page_graphql(
         STOREFRONT_FORUM_AUDIENCE_TOPICS_QUERY,
         TopicsVariables {
             search: selection.search.clone(),
+            tag_id: selection.tag_id,
             order: selection.order,
             solved_only: selection.solved_only,
             tenant_id: None,

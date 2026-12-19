@@ -160,6 +160,8 @@ pub struct ListTopicsFilter {
     pub order: ForumTopicListOrder,
     #[serde(default)]
     pub solved_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_id: Option<Uuid>,
     pub category_id: Option<Uuid>,
     pub status: Option<TopicStatus>,
     pub locale: Option<String>,
@@ -178,6 +180,7 @@ impl Default for ListTopicsFilter {
             search: None,
             order: ForumTopicListOrder::Latest,
             solved_only: false,
+            tag_id: None,
             category_id: None,
             status: None,
             locale: None,
@@ -189,6 +192,11 @@ impl Default for ListTopicsFilter {
 
 impl ListTopicsFilter {
     pub(crate) fn normalize_selection(&mut self) -> ForumResult<()> {
+        if self.tag_id.is_some_and(|id| id.is_nil()) {
+            return Err(ForumError::Validation(
+                "Forum topic tag ID must not be nil".into(),
+            ));
+        }
         let raw = self.search.as_deref().unwrap_or("").trim();
         if raw.is_empty() {
             self.search = None;
@@ -227,7 +235,7 @@ impl ListTopicsFilter {
         storefront: bool,
     ) -> ForumResult<[u8; 32]> {
         use sha2::{Digest, Sha256};
-        let context = serde_json::to_vec(&(
+        let mut context = serde_json::to_vec(&(
             tenant_id,
             viewer_id,
             self.category_id,
@@ -241,6 +249,11 @@ impl ListTopicsFilter {
             self.solved_only,
         ))
         .map_err(|error| ForumError::Validation(error.to_string()))?;
+        // Preserve the established scope for an unfiltered feed; an exact tag is a
+        // new dimension, not a cursor authorization or a different visibility path.
+        if let Some(tag_id) = self.tag_id {
+            context.extend_from_slice(tag_id.as_bytes());
+        }
         Ok(Sha256::digest(context).into())
     }
 }
@@ -299,6 +312,13 @@ fn default_per_page() -> u64 {
     crate::dto::DEFAULT_FORUM_READ_LIMIT
 }
 
+/// A localized label for a tag attached to this topic. The taxonomy UUID, not the label, is its identity.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TopicTag {
+    pub id: Uuid,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TopicResponse {
     pub id: Uuid,
@@ -323,6 +343,8 @@ pub struct TopicResponse {
     pub status: String,
     pub is_deleted: bool,
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub tag_terms: Vec<TopicTag>,
     pub channel_slugs: Vec<String>,
     pub vote_score: i32,
     pub current_user_vote: Option<i32>,
@@ -496,6 +518,7 @@ mod tests {
             status: "open".into(),
             is_deleted: false,
             tags: vec![],
+            tag_terms: vec![],
             channel_slugs: vec![],
             vote_score: 0,
             current_user_vote: None,

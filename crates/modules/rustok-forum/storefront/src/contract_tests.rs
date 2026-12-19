@@ -4,6 +4,7 @@ fn topic_selection_is_available_through_the_public_crate_api() {
         search: Some("owner-side search".into()),
         order: crate::ForumTopicFeedOrder::Top,
         solved_only: true,
+        tag_id: None,
         unread_only: false,
     };
     assert_eq!(selection.order, crate::ForumTopicFeedOrder::Top);

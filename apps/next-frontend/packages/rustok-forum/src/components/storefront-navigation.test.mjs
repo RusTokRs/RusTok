@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { forumCategoryHref, forumCategoryContext, forumReplyHref } from './category-route.ts';
+import { forumCategoryHref, forumCategoryContext, forumReplyHref, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadOutline, threadReplyAnchor } from './thread-outline.ts';
 
@@ -47,4 +47,12 @@ test('reply permalinks use the owner route and normalize validated UUID anchors'
   assert.equal(isForumReplyId('00000000-0000-0000-0000-000000000000'), false);
   assert.equal(focusForumReplyPost(id, null), false);
   assert.equal(focusForumReplyPost(id + ']", *', { querySelector: () => assert.fail('invalid selectors must not be evaluated') }), false);
+});
+
+test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {
+  const id = '550e8400-e29b-41d4-a716-446655440000';
+  assert.equal(normalizeForumTagId(id.toUpperCase()), id);
+  for (const invalid of ['rust', id + '&topic=other', '00000000-0000-0000-0000-000000000000']) {
+    assert.equal(normalizeForumTagId(invalid), undefined);
+  }
 });

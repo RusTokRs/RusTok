@@ -32,6 +32,13 @@ continue from the retained cursor. If the owner cursor is exhausted without
 a match, the linked reply is unavailable; the topic still renders. No reply
 lookup or change to the owner transport is needed.
 
+A topic's tag chips open the forum index with `?tag=<taxonomy UUID>`.
+Both web storefronts forward that ID on the first page and all continuations,
+including the unread feed. The Forum owner filters the existing tenant-scoped
+tag relation before pagination and still applies the current audience policy.
+The displayed label comes from Taxonomy and can change without breaking the link.
+The clear-tag link returns to the section home.
+
 ## Responsibilities
 
 - Exposes the forum storefront root view used by `apps/storefront`.

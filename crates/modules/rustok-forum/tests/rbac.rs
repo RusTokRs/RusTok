@@ -237,6 +237,7 @@ async fn customer_permissions_are_enforced_in_forum_services() {
                 search: None,
                 order: Default::default(),
                 solved_only: false,
+                tag_id: None,
                 category_id: Some(category.id),
                 status: None,
                 locale: Some("en".to_string()),

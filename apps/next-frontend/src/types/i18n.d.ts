@@ -634,6 +634,10 @@ export type AppMessageKey =
   | 'Forum.clear'
   | 'Forum-clearFilters'
   | 'Forum.clearFilters'
+  | 'Forum-tagFilter'
+  | 'Forum.tagFilter'
+  | 'Forum-clearTag'
+  | 'Forum.clearTag'
   | 'Forum-clearSearch'
   | 'Forum.clearSearch'
   | 'Forum-close'
@@ -1950,6 +1954,10 @@ export interface AppMessageArgs {
   'Forum.clear'?: Record<string, never>;
   'Forum-clearFilters'?: Record<string, never>;
   'Forum.clearFilters'?: Record<string, never>;
+  'Forum-tagFilter'?: Record<string, never>;
+  'Forum.tagFilter'?: Record<string, never>;
+  'Forum-clearTag'?: Record<string, never>;
+  'Forum.clearTag'?: Record<string, never>;
   'Forum-clearSearch'?: Record<string, never>;
   'Forum.clearSearch'?: Record<string, never>;
   'Forum-close'?: Record<string, never>;
@@ -3267,6 +3275,10 @@ export interface AppMessages {
   'Forum.clear': Record<string, never>;
   'Forum-clearFilters': Record<string, never>;
   'Forum.clearFilters': Record<string, never>;
+  'Forum-tagFilter': Record<string, never>;
+  'Forum.tagFilter': Record<string, never>;
+  'Forum-clearTag': Record<string, never>;
+  'Forum.clearTag': Record<string, never>;
   'Forum-clearSearch': Record<string, never>;
   'Forum.clearSearch': Record<string, never>;
   'Forum-close': Record<string, never>;

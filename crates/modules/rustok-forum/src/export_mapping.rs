@@ -293,6 +293,7 @@ mod tests {
             metadata: json!({"kind": "discussion"}),
             status: "open".to_owned(),
             is_deleted: false,
+            tag_terms: vec![],
             tags: vec!["migration".to_owned()],
             channel_slugs: vec!["web".to_owned()],
             vote_score: 42,

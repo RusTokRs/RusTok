@@ -148,6 +148,7 @@ fn topic_filter() -> ListTopicsFilter {
         search: None,
         order: Default::default(),
         solved_only: false,
+        tag_id: None,
         category_id: None,
         status: None,
         locale: Some("en".into()),

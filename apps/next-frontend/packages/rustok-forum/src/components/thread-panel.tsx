@@ -11,6 +11,7 @@ import { TopicStatusLabel } from './topic-status-label';
 import { canReplyToTopic } from './topic-reply-availability';
 import { focusForumReplyPost } from './reply-anchor';
 import { forumReplyHref } from './category-route';
+import { TopicTags } from './topic-tags';
 import { threadReplyAnchor } from './thread-outline';
 import { useTranslations } from '@rustok/next-fluent';
 import { threadPostTotal, type ThreadJump, type ThreadPostTarget } from './thread-navigation';
@@ -19,6 +20,7 @@ import { SavedForumQuotes } from './saved-forum-quotes';
 
 interface ThreadPanelProps {
   topic: ForumTopicDetail | null;
+  indexHref: string;
   replies: ForumReplyDetail[];
   repliesTotal: number;
   tenantId?: string | null;
@@ -40,6 +42,7 @@ interface ThreadPanelProps {
 
 export function ThreadPanel({
   topic,
+  indexHref,
   replies,
   repliesTotal,
   tenantId,
@@ -177,18 +180,7 @@ export function ThreadPanel({
           />
 
           {/* Tags */}
-          {topic.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {topic.tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground"
-                >
-                  #{tag}
-                </span>
-              ))}
-            </div>
-          )}
+          <TopicTags terms={topic.tagTerms} indexHref={indexHref} locale={topic.effectiveLocale} />
         </div>
 
         {/* Replies Section */}

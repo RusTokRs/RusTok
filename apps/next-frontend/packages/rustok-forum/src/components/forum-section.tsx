@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link, { useStorefrontRouter } from '@/shared/locale/shopper-navigation';
-import { forumCategoryContext, forumCategoryLink } from './category-route';
+import { forumCategoryContext, forumCategoryLink, normalizeForumTagId } from './category-route';
 import {
   fetchAllStorefrontCategories,
   fetchStorefrontTopics,
@@ -40,6 +40,7 @@ interface ForumSectionProps {
   sectionHome?: React.ReactNode;
   initialCategoryId?: string | null;
   initialTopicId?: string | null;
+  initialTagId?: string | null;
   /** Reply id from `?reply=` on a notification or mention deep link. */
   initialReplyId?: string | null;
   initialView?: 'topics' | 'categories';
@@ -54,6 +55,7 @@ export function ForumSection({
   initialCategoryId = null,
   initialTopicId = null,
   initialReplyId = null,
+  initialTagId = null,
   initialView = 'topics',
 }: ForumSectionProps) {
   const forum = useTranslations('Forum');
@@ -67,8 +69,9 @@ export function ForumSection({
   const [searchQuery, setSearchQuery] = useState('');
   const normalizedSearchQuery = searchQuery.trim();
   const selectedCategoryId = initialCategoryId;
+  const tagId = normalizeForumTagId(initialTagId);
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(initialTopicId);
-  const feedKey = JSON.stringify([viewerKey, selectedCategoryId, activeTab, normalizedSearchQuery]);
+  const feedKey = JSON.stringify([viewerKey, selectedCategoryId, tagId, activeTab, normalizedSearchQuery]);
   const detailKey = `${viewerKey}:${selectedTopicId ?? ''}`;
 
   const [categoryPage, setCategoryPage] = useState<{
@@ -198,6 +201,7 @@ export function ForumSection({
         locale,
         after,
         ...topicFeedSelection(activeTab, normalizedSearchQuery),
+        ...(tagId && { tagId }),
       };
       const data = activeTab === 'unread' && token
         ? await fetchStorefrontUnreadTopics({ ...options, token })
@@ -215,7 +219,7 @@ export function ForumSection({
     } finally {
       if (request === topicsRequest.current && feedKeyRef.current === feedKey) setLoadingTopics(false);
     }
-  }, [auth, tenantId, tenantSlug, selectedCategoryId, locale, activeTab, normalizedSearchQuery, token, feedKey, loadMemberCards, forum]);
+  }, [auth, tenantId, tenantSlug, selectedCategoryId, tagId, locale, activeTab, normalizedSearchQuery, token, feedKey, loadMemberCards, forum]);
 
   const loadTopicDetails = useCallback(async (topicId: string) => {
     const expectedKey = `${viewerKey}:${topicId}`;
@@ -365,7 +369,7 @@ export function ForumSection({
     <ComposerProvider tenantId={tenantId} tenantSlug={tenantSlug}>
       <MemberCardProvider cards={memberCards}>
         {activeView === 'topics' && activeTab === 'latest' && !normalizedSearchQuery &&
-         !selectedCategoryId && !selectedTopicId && sectionHome}
+         !selectedCategoryId && !selectedTopicId && !tagId && sectionHome}
         <section className="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-6 sm:p-8 shadow-sm">
           {/* Header & View Switcher */}
           <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
@@ -439,6 +443,13 @@ export function ForumSection({
             </section>
           )}
 
+          {tagId && (
+            <p className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+              <span>{forum('tagFilter')}</span>
+              <Link href={indexHref} className="text-primary underline">{forum('clearTag')}</Link>
+            </p>
+          )}
+
           {/* Load failures stay visible instead of masquerading as an empty forum */}
           {loadError && (
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
@@ -494,6 +505,7 @@ export function ForumSection({
               />
 
               <ThreadPanel
+                indexHref={indexHref}
                 key={detailKey}
                 topic={selectedTopic}
                 replies={replies}

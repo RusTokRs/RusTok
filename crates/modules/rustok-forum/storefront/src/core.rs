@@ -265,7 +265,7 @@ pub(crate) fn thread_reply_index(post: NonZeroUsize) -> Option<usize> {
     post.get().checked_sub(2)
 }
 
-pub(crate) fn thread_reply_id(value: &str) -> Option<Uuid> {
+pub(crate) fn forum_query_uuid(value: &str) -> Option<Uuid> {
     let id = Uuid::parse_str(value).ok()?;
     (!id.is_nil() && id.to_string().eq_ignore_ascii_case(value)).then_some(id)
 }
@@ -515,13 +515,13 @@ mod tests {
     #[test]
     fn reply_cursor_walk_accepts_canonical_reply_links_only() {
         let id = "550e8400-e29b-41d4-a716-446655440000";
-        assert_eq!(thread_reply_id(id).unwrap().to_string(), id);
-        assert!(thread_reply_id(&id.to_uppercase()).is_some());
-        assert!(thread_reply_id("00000000-0000-0000-0000-000000000000").is_none());
-        assert!(thread_reply_id(&id.replace('-', "")).is_none());
-        assert!(thread_reply_id(&format!("{id}&extra=1")).is_none());
+        assert_eq!(forum_query_uuid(id).unwrap().to_string(), id);
+        assert!(forum_query_uuid(&id.to_uppercase()).is_some());
+        assert!(forum_query_uuid("00000000-0000-0000-0000-000000000000").is_none());
+        assert!(forum_query_uuid(&id.replace('-', "")).is_none());
+        assert!(forum_query_uuid(&format!("{id}&extra=1")).is_none());
         let mut walk =
-            ForumReplyCursorWalk::new(ForumReplyNavigation::Reply(thread_reply_id(id).unwrap()));
+            ForumReplyCursorWalk::new(ForumReplyNavigation::Reply(forum_query_uuid(id).unwrap()));
         for index in 0..MAX_THREAD_NAVIGATION_PAGES {
             assert!(walk.request(&index.to_string()));
         }

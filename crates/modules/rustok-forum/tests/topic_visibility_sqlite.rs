@@ -120,6 +120,7 @@ fn topic_filter(category_id: Uuid) -> ListTopicsFilter {
         search: None,
         order: Default::default(),
         solved_only: false,
+        tag_id: None,
         category_id: Some(category_id),
         status: None,
         locale: Some("en".into()),

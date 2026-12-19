@@ -166,6 +166,7 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
                 search: None,
                 order: Default::default(),
                 solved_only: false,
+                tag_id: None,
                 category_id: Some(category.id),
                 status: None,
                 locale: Some("en".to_string()),

@@ -53,7 +53,7 @@ export interface ForumTopicDetail {
   body: RichTextView;
   bodyPlainText: string;
   status: string;
-  tags: string[];
+  tagTerms: Array<{ id: string; name: string }>;
   isPinned: boolean;
   isLocked: boolean;
   replyCount: number;
@@ -156,8 +156,8 @@ const STOREFRONT_CATEGORIES_QUERY = `
 `;
 
 const STOREFRONT_TOPICS_QUERY = `
-  query StorefrontForumAudienceTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $perPage: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!) {
-    forumStorefrontAudienceTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly) {
+  query StorefrontForumAudienceTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $perPage: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID) {
+    forumStorefrontAudienceTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) {
       nextCursor
       items {
         id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore
@@ -167,8 +167,8 @@ const STOREFRONT_TOPICS_QUERY = `
 `;
 
 const STOREFRONT_UNREAD_TOPICS_QUERY = `
-  query StorefrontForumUnreadTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $limit: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!) {
-    forumStorefrontUnreadTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, limit: $limit, unreadOnly: true, search: $search, order: $order, solvedOnly: $solvedOnly) {
+  query StorefrontForumUnreadTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $limit: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID) {
+    forumStorefrontUnreadTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, limit: $limit, unreadOnly: true, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) {
       nextCursor
       items {
         id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt
@@ -183,7 +183,7 @@ const STOREFRONT_TOPIC_QUERY = `
     forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) {
       id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug
       body { document html }
-      bodyPlainText status tags isPinned isLocked replyCount createdAt updatedAt
+      bodyPlainText status tagTerms { id name } isPinned isLocked replyCount createdAt updatedAt
     }
   }
 `;
@@ -311,6 +311,7 @@ export async function fetchStorefrontTopics(options: {
   search?: string;
   order?: 'LATEST' | 'TOP';
   solvedOnly?: boolean;
+  tagId?: string;
   locale?: string;
   limit?: number;
   /** Opaque cursor returned as `nextCursor` by the previous page. */
@@ -328,6 +329,7 @@ export async function fetchStorefrontTopics(options: {
       search: options.search,
       order: options.order,
       solvedOnly: options.solvedOnly ?? false,
+      ...(options.tagId && { tagId: options.tagId }),
       locale: options.locale,
       after: options.after,
       // Omitted page sizes resolve through the tenant's `topics_per_page` setting.
@@ -353,6 +355,7 @@ export async function fetchStorefrontUnreadTopics(options: {
   search?: string;
   order?: 'LATEST' | 'TOP';
   solvedOnly?: boolean;
+  tagId?: string;
   locale?: string;
   limit?: number;
   after?: string;
@@ -369,6 +372,7 @@ export async function fetchStorefrontUnreadTopics(options: {
       search: options.search,
       order: options.order,
       solvedOnly: options.solvedOnly ?? false,
+      ...(options.tagId && { tagId: options.tagId }),
       locale: options.locale,
       after: options.after,
       limit: options.limit,

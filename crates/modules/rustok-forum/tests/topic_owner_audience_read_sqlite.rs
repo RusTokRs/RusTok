@@ -194,6 +194,7 @@ fn list_filter(per_page: u64, after: Option<String>) -> ListTopicsFilter {
         search: None,
         order: Default::default(),
         solved_only: false,
+        tag_id: None,
         category_id: None,
         status: None,
         locale: Some("en".into()),
@@ -1179,4 +1180,97 @@ async fn contextless_category_cursor_and_exact_unread_summary_respect_audience()
             Err(ForumError::TopicNotFound(id)) if id == unavailable
         ));
     }
+}
+
+#[tokio::test]
+async fn tag_filter_pages_visible_topics_and_rejects_another_selection_cursor() {
+    use rustok_taxonomy::{TaxonomyService, TaxonomyTermKind};
+    use sea_orm::TransactionTrait;
+
+    let fixture = fixture().await;
+    let visible = selected_owner_page(&fixture, list_filter(20, None))
+        .await
+        .unwrap();
+    let expected = visible
+        .items
+        .iter()
+        .map(|topic| topic.id)
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), 2);
+
+    let admin = SecurityContext::new(UserRole::Admin, None);
+    let untagged = create_topic(
+        &fixture.db,
+        &fixture.event_bus,
+        fixture.tenant_id,
+        admin.clone(),
+        fixture.public_category,
+        "visible-untagged",
+    )
+    .await;
+    let hidden = create_topic(
+        &fixture.db,
+        &fixture.event_bus,
+        fixture.tenant_id,
+        admin,
+        fixture.restricted_category,
+        "hidden-tagged",
+    )
+    .await;
+    let txn = fixture.db.begin().await.unwrap();
+    let terms = TaxonomyService::new(fixture.db.clone())
+        .ensure_terms_for_module_in_tx(
+            &txn,
+            fixture.tenant_id,
+            TaxonomyTermKind::Tag,
+            "forum",
+            "en",
+            &["rust".into(), "other".into()],
+        )
+        .await
+        .unwrap();
+    txn.commit().await.unwrap();
+    let tag_id = terms[0];
+    for id in expected.iter().copied().chain([hidden, untagged]) {
+        let term_id = if id == untagged { terms[1] } else { tag_id };
+        selection_sql(&fixture,
+            "INSERT INTO forum_topic_tags (id, tenant_id, topic_id, term_id, created_at) VALUES (?1, ?2, ?3, ?4, CURRENT_TIMESTAMP)",
+            vec![Uuid::new_v4().into(), fixture.tenant_id.into(), id.into(), term_id.into()],
+        ).await;
+    }
+
+    let filter = ListTopicsFilter {
+        tag_id: Some(tag_id),
+        ..list_filter(1, None)
+    };
+    let first = selected_owner_page(&fixture, filter.clone()).await.unwrap();
+    assert_eq!(first.items[0].id, expected[0]);
+    let cursor = first.next_cursor.expect("second visible match");
+    let second = selected_owner_page(
+        &fixture,
+        ListTopicsFilter {
+            after: Some(cursor.clone()),
+            ..filter.clone()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(second.items[0].id, expected[1]);
+    assert!(
+        second.next_cursor.is_none(),
+        "hidden and differently tagged topics are not lookahead"
+    );
+    assert!(
+        selected_owner_page(
+            &fixture,
+            ListTopicsFilter {
+                tag_id: Some(terms[1]),
+                after: Some(cursor),
+                ..filter
+            }
+        )
+        .await
+        .is_err(),
+        "a cursor must not cross tag selections"
+    );
 }

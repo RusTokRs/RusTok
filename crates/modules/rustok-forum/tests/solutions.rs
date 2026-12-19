@@ -156,6 +156,7 @@ async fn mark_and_clear_solution_updates_topic_and_reply_read_paths() {
                 search: None,
                 order: Default::default(),
                 solved_only: false,
+                tag_id: None,
                 category_id: Some(category.id),
                 status: None,
                 locale: Some("en".to_string()),

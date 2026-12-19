@@ -80,6 +80,8 @@ pub struct StorefrontForumQuoteContent {
 #[serde(rename_all = "camelCase", default)]
 pub struct ForumTopicSelection {
     pub search: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag_id: Option<uuid::Uuid>,
     pub order: ForumTopicFeedOrder,
     pub solved_only: bool,
     pub unread_only: bool,
@@ -252,6 +254,12 @@ pub struct ForumTopicListItem {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ForumTopicTag {
+    pub id: uuid::Uuid,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ForumTopicDetail {
     pub id: String,
     #[serde(rename = "quoteRevisionId")]
@@ -272,7 +280,8 @@ pub struct ForumTopicDetail {
     #[serde(rename = "bodyPlainText")]
     pub body_plain_text: String,
     pub status: String,
-    pub tags: Vec<String>,
+    #[serde(default, rename = "tagTerms")]
+    pub tag_terms: Vec<ForumTopicTag>,
     #[serde(rename = "isPinned")]
     pub is_pinned: bool,
     #[serde(rename = "isLocked")]
@@ -450,6 +459,7 @@ mod tests {
             search: Some("needle".into()),
             order: ForumTopicFeedOrder::Top,
             solved_only: true,
+            tag_id: None,
             unread_only: true,
         };
         assert_eq!(selection, selection.clone());

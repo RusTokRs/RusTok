@@ -72,6 +72,7 @@ impl ForumStorefrontReadStateQuery {
         search: Option<String>,
         order: Option<crate::ForumTopicListOrder>,
         #[graphql(default)] solved_only: bool,
+        tag_id: Option<Uuid>,
     ) -> Result<GqlForumStorefrontUnreadTopicPage> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_public_forum_channel_enabled(ctx).await?;
@@ -119,6 +120,7 @@ impl ForumStorefrontReadStateQuery {
                     search,
                     order,
                     solved_only,
+                    tag_id,
                     category_id,
                     status: None,
                     locale: Some(locale),

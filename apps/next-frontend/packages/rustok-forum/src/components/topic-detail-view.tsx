@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from '@/shared/locale/shopper-navigation';
+import { TopicTags } from './topic-tags';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
 import { forumCategoryContext, forumCategoryLink, forumReplyHref } from './category-route';
 import { forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
@@ -499,16 +500,7 @@ function TopicDetailContent({
                 {topic.title}
               </h1>
 
-              {topic.tags.length > 0 && (
-                <ul className="flex flex-wrap gap-1.5" aria-label={forum('tags')}>
-                  {topic.tags.map(tag => (
-                    <li key={tag} lang={topic.effectiveLocale} dir="auto"
-                      className="rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground">
-                      #{tag}
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <TopicTags terms={topic.tagTerms} indexHref={indexHref} locale={topic.effectiveLocale} />
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
                 <div className="flex items-center gap-3">
