@@ -1,6 +1,7 @@
 use crate::entities;
 use sea_orm::{
-    ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    AccessMode, ColumnTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait, IsolationLevel,
+    QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -13,6 +14,24 @@ use super::RegionService;
 use super::repository::{load_region, load_regions_with_translations, load_tax_policy};
 
 impl RegionService {
+    /// Keep the base row and its batched locale/country projections on one snapshot.
+    async fn begin_projection_read(&self) -> Result<DatabaseTransaction, DbErr> {
+        match self.db.get_database_backend() {
+            DbBackend::Postgres => {
+                self.db
+                    .begin_with_config(
+                        Some(IsolationLevel::RepeatableRead),
+                        Some(AccessMode::ReadOnly),
+                    )
+                    .await
+            }
+            DbBackend::Sqlite => self.db.begin().await,
+            backend => Err(DbErr::Custom(format!(
+                "Region projections do not support {backend:?}",
+            ))),
+        }
+    }
+
     /// Read only the tenant-owned region currency in the caller's snapshot.
     /// A missing ID and a foreign-tenant ID are indistinguishable.
     pub async fn read_currency_in_tx(
@@ -69,14 +88,17 @@ impl RegionService {
             ));
         }
 
-        load_region(
-            &self.db,
+        let tx = self.begin_projection_read().await?;
+        let region = load_region(
+            &tx,
             tenant_id,
             region_id,
             requested_locale,
             tenant_default_locale,
         )
-        .await
+        .await?;
+        tx.commit().await?;
+        Ok(region)
     }
 
     #[instrument(skip(self), fields(tenant_id = %tenant_id))]
@@ -92,14 +114,18 @@ impl RegionService {
             ));
         }
 
+        let tx = self.begin_projection_read().await?;
         let rows = entities::region::Entity::find()
             .filter(entities::region::Column::TenantId.eq(tenant_id))
             .order_by_asc(entities::region::Column::CreatedAt)
-            .all(&self.db)
+            .all(&tx)
             .await?;
 
-        load_regions_with_translations(&self.db, rows, requested_locale, tenant_default_locale)
-            .await
+        let regions =
+            load_regions_with_translations(&tx, rows, requested_locale, tenant_default_locale)
+                .await?;
+        tx.commit().await?;
+        Ok(regions)
     }
 
     #[instrument(skip(self), fields(tenant_id = %tenant_id, country_code = %country_code))]
