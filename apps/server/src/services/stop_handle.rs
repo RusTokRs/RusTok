@@ -176,6 +176,10 @@ impl HttpShutdown {
         self.stop.is_stopping()
     }
 
+    pub(crate) fn request_stop(&self) {
+        self.stop.request_stop();
+    }
+
     pub(crate) async fn begin(&self) {
         self.stop.stop().await;
     }
