@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from '@/shared/locale/shopper-navigation';
 import { TopicTags } from './topic-tags';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
-import { forumCategoryContext, forumCategoryLink, forumReplyHref } from './category-route';
+import { forumCategoryContext, forumCategoryLink, forumReplyHref, forumTopicShareHref } from './category-route';
 import { forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
 import {
   ArrowLeft,
@@ -51,6 +51,7 @@ interface TopicDetailViewProps {
   tenantSlug?: string | null;
   locale: string;
   indexHref?: string;
+  returnHref?: string;
   topicId: string;
   initialTopic?: ForumTopicDetail | null;
   initialReplies?: ForumReplyDetail[];
@@ -66,6 +67,7 @@ function TopicDetailContent({
   tenantSlug,
   locale,
   indexHref = `/${locale}/modules/forum`,
+  returnHref,
   topicId,
   initialTopic,
   initialReplies = [],
@@ -342,7 +344,7 @@ function TopicDetailContent({
 
   const handleShare = async () => {
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      await navigator.clipboard.writeText(forumTopicShareHref(window.location.href));
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2000);
     } catch {
@@ -384,7 +386,7 @@ function TopicDetailContent({
           {forum('topicNotFoundHint')}
         </p>
         <Link
-          href={indexHref}
+          href={returnHref ?? indexHref}
           className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -418,11 +420,11 @@ function TopicDetailContent({
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/60 pb-4">
           <nav aria-label={forum('categories')} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Link
-              href={indexHref}
+              href={returnHref ?? indexHref}
               className="inline-flex items-center gap-1.5 font-medium transition hover:text-foreground"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              {forum('forumIndex')}
+              {returnHref ? forum('backToDiscussions') : forum('forumIndex')}
             </Link>
             <span>/</span>
             {ancestors.map(parent => (

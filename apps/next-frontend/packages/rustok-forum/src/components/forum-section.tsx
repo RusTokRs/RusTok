@@ -502,6 +502,7 @@ export function ForumSection({
                 activeTab={activeTab}
                 searchQuery={searchQuery}
                 searchHref={searchHref}
+                tagId={tagId}
                 onSearchChange={setSearchQuery}
                 onTabChange={setActiveTab}
                 isAuthenticated={Boolean(token)}

@@ -3,9 +3,47 @@ import type { ForumCategoryListItem } from '../api/forum';
 const ROUTE_LOCALE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
 const ROUTE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function normalizeForumTagId(value: string | null | undefined): string | undefined {
+function normalizeForumQueryUuid(value: string | null | undefined): string | undefined {
   return value?.length === 36 && ROUTE_UUID.test(value) && value !== '00000000-0000-0000-0000-000000000000'
     ? value.toLowerCase() : undefined;
+}
+
+export function normalizeForumTagId(value: string | null | undefined): string | undefined {
+  return normalizeForumQueryUuid(value);
+}
+
+type ForumFeedContext = { category?: string | null; tag?: string | null; search?: string | null };
+type ForumQueryKey = 'tag' | 'search' | 'category' | 'feedCategory' | 'feedTag' | 'feedSearch';
+
+/** Carry UI-only return state without changing the owner topic or reply identity. */
+export function forumTopicFeedHref(href: string, context: ForumFeedContext): string {
+  const values = feedContextValues(context);
+  for (const [key, value] of values) {
+    if (value) href = setForumQueryParam(href, key, value);
+  }
+  return href;
+}
+
+/** Rebuild a list route from an admitted index, never a URL supplied by the visitor. */
+export function forumFeedReturnHref(indexHref: string, context: ForumFeedContext): string | undefined {
+  const [category, tag, search] = feedContextValues(context).map(([, value]) => value);
+  if (!category && !tag && !search) return undefined;
+  const href = category ? setForumQueryParam(indexHref, 'category', category) : indexHref;
+  return forumSearchHref(forumTagHref(href, tag), search);
+}
+
+export function forumTopicShareHref(currentUrl: string): string {
+  const url = new URL(currentUrl);
+  for (const key of ['feedCategory', 'feedTag', 'feedSearch']) url.searchParams.delete(key);
+  return url.href;
+}
+
+function feedContextValues(context: ForumFeedContext): Array<[ForumQueryKey, string | undefined]> {
+  return [
+    ['feedCategory', normalizeForumQueryUuid(context.category)],
+    ['feedTag', normalizeForumTagId(context.tag)],
+    ['feedSearch', normalizeForumSearch(context.search)],
+  ];
 }
 
 /** Carry only the validated tag on an already admitted local route. */
@@ -25,7 +63,7 @@ export function forumSearchHref(href: string, value: string | null | undefined):
   return search ? setForumQueryParam(href, 'search', search) : href;
 }
 
-function setForumQueryParam(href: string, key: 'tag' | 'search', value: string): string {
+function setForumQueryParam(href: string, key: ForumQueryKey, value: string): string {
   const fragment = href.indexOf('#');
   const path = fragment < 0 ? href : href.slice(0, fragment);
   const suffix = fragment < 0 ? '' : href.slice(fragment);

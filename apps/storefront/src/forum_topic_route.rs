@@ -4,6 +4,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use rustok_forum_storefront::{
     StorefrontForumTopicRouteDisposition, StorefrontForumTopicRouteResolution,
+    core::forum_storefront_topic_feed_href,
 };
 use rustok_web::CspNonce;
 
@@ -69,9 +70,18 @@ pub(crate) async fn render_forum_topic_route_response(
     match forum_topic_host_action(requested_path.as_str(), &resolution) {
         ForumTopicHostAction::Redirect(location) => {
             match forum_topic_redirect_location(location, query_params.get("reply")) {
-                Ok(location) => private_permanent_redirect(
-                    crate::locale_urls::presentation_location(location.as_str(), &effective_locale),
-                ),
+                Ok(location) => {
+                    let location = forum_storefront_topic_feed_href(
+                        &location,
+                        query_params.get("feedCategory").map(String::as_str),
+                        query_params.get("feedTag").map(String::as_str),
+                        query_params.get("feedSearch").map(String::as_str),
+                    );
+                    private_permanent_redirect(crate::locale_urls::presentation_location(
+                        &location,
+                        &effective_locale,
+                    ))
+                }
                 Err(error) => {
                     tracing::error!("failed to encode Forum reply anchor: {error}");
                     private_status_response(

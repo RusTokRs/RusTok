@@ -12,6 +12,10 @@ leaves the current category and search query intact.
 tag, if selected. The URL does not carry the reader's personal read state or
 a page cursor. Results are filtered for the viewer who opens the link.
 
+A topic opened from a filtered list carries the category, tag and search
+needed by “Back to discussions”. This return context does not select the
+topic or a reply and is not included in the Next.js topic share action.
+
 - **Storefront Slot Registration:** Registers `forum-discussions` into `home:afterHero` slot (`order: 30`) via `@/modules/registry`.
 - **Hierarchical Categories:** Recursive category hierarchy with section total aggregation, category rail, and overview cards (`CategoryOverview`, `CategoryRail`).
 - **Topic Feeds & Read States:** Feeds (`TopicFeed`) supporting unread filtering, status badge labels (`TopicStatusLabel`), and automated read receipts (`markForumTopicRead`).

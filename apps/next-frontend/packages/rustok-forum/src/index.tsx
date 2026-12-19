@@ -61,4 +61,4 @@ registerStorefrontModule({
   ),
 });
 
-export { forumCategoryHref, forumSearchHref, forumTagHref, normalizeForumSearch, normalizeForumTagId } from './components/category-route';
+export { forumCategoryHref, forumFeedReturnHref, forumSearchHref, forumTagHref, forumTopicFeedHref, normalizeForumSearch, normalizeForumTagId } from './components/category-route';

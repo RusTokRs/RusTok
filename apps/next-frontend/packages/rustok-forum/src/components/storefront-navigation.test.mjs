@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumReplyHref, forumSearchHref, forumTagHref, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
+import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedReturnHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadOutline, threadReplyAnchor } from './thread-outline.ts';
 
@@ -85,6 +85,24 @@ test('search links keep category and tag scope without interpreting user text as
   assert.equal(normalizeForumSearch('İ'.repeat(101)), undefined);
   assert.equal(normalizeForumSearch('🙂'.repeat(200)), '🙂'.repeat(200));
   assert.equal(normalizeForumSearch('🙂'.repeat(201)), undefined);
+});
+
+test('topic feed context cannot replace the topic or reply identity', () => {
+  const category = '550e8400-e29b-41d4-a716-446655440000';
+  const tag = '11111111-2222-7333-8444-555555555555';
+  const search = 'release & #notes';
+  const topicHref = `/ru/forum/t/550e8400e29b41d4/releases?reply=${tag}`;
+  const target = new URL(forumTopicFeedHref(topicHref, { category, tag, search }), 'https://store.invalid');
+  assert.equal(target.pathname, '/ru/forum/t/550e8400e29b41d4/releases');
+  assert.deepEqual([...target.searchParams], [
+    ['reply', tag], ['feedCategory', category], ['feedTag', tag], ['feedSearch', search],
+  ]);
+  assert.equal(forumFeedReturnHref('/ru/modules/forum', {
+    category: target.searchParams.get('feedCategory'), tag: target.searchParams.get('feedTag'),
+    search: target.searchParams.get('feedSearch'),
+  }), `/ru/modules/forum?category=${category}&tag=${tag}&search=release+%26+%23notes`);
+  assert.equal(forumFeedReturnHref('/ru/modules/forum', { category: '//external', tag: 'hidden' }), undefined);
+  assert.equal(forumTopicShareHref(target.href), `https://store.invalid${topicHref}`);
 });
 
 test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {

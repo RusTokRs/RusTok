@@ -9,6 +9,8 @@ import {
   TopicDetailView,
   fetchStorefrontTopic,
   fetchStorefrontReplies,
+  forumFeedReturnHref,
+  forumTopicFeedHref,
   resolveStorefrontTopicRoute,
 } from '@rustok/forum-frontend';
 import { getStorefrontTenantId, getStorefrontTenantSlug } from '@/shared/api/modules';
@@ -113,6 +115,11 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
   // one post; the view validates the id and resolves the anchor.
   const query = await searchParams;
   const replyParam = typeof query.reply === 'string' ? query.reply : null;
+  const feedContext = {
+    category: typeof query.feedCategory === 'string' ? query.feedCategory : undefined,
+    tag: typeof query.feedTag === 'string' ? query.feedTag : undefined,
+    search: typeof query.feedSearch === 'string' ? query.feedSearch : undefined,
+  };
   const tenantSlug = getStorefrontTenantSlug();
   const tenantId = getStorefrontTenantId();
   const cookieStore = await cookies();
@@ -132,11 +139,10 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
   if (shouldRedirectTo) {
     // Keep the addressed post: a canonical redirect that drops the query silently loses the
     // anchor, and the reader lands at the top of a long thread.
-    redirect(
-      replyParam
-        ? `${shouldRedirectTo}?reply=${encodeURIComponent(replyParam)}`
-        : shouldRedirectTo
-    );
+    const target = replyParam
+      ? `${shouldRedirectTo}?reply=${encodeURIComponent(replyParam)}`
+      : shouldRedirectTo;
+    redirect(forumTopicFeedHref(target, feedContext));
   }
 
   if (!topicId) {
@@ -164,6 +170,7 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
     notFound();
   }
 
+  const indexHref = await getSectionIndexHref("forum", locale);
   return (
     <main className="min-h-screen bg-background py-8">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -171,7 +178,8 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
           tenantId={tenantId}
           tenantSlug={tenantSlug}
           locale={locale}
-          indexHref={await getSectionIndexHref("forum", locale)}
+          indexHref={indexHref}
+          returnHref={forumFeedReturnHref(indexHref, feedContext)}
           topicId={topic.id}
           initialTopic={topic}
           initialReplies={repliesData.items}

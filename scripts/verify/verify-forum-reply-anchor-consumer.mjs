@@ -20,6 +20,7 @@ const paths = {
   searchProjection: "crates/modules/rustok-forum/src/search_projection.rs",
   routeReader: "crates/modules/rustok-forum/src/seo_targets.rs",
   native: "crates/modules/rustok-forum/storefront/src/ui/leptos.rs",
+  nativeTopicRoute: "apps/storefront/src/forum_topic_route.rs",
   paging: "apps/next-frontend/packages/rustok-forum/src/components/thread-navigation.ts",
   anchor: "apps/next-frontend/packages/rustok-forum/src/components/reply-anchor.ts",
   section: "apps/next-frontend/packages/rustok-forum/src/components/forum-section.tsx",
@@ -80,6 +81,8 @@ const native = read(paths.native);
 requireText(native, 'read_route_query_value(&route_context, "reply")', "native thread consumes the reply anchor");
 requireText(native, "ForumReplyNavigation::Reply", "native thread uses its existing cursor navigation");
 requireText(native, "continueToReply", "native thread can resume the reply walk");
+requireText(native, "forum_storefront_feed_return_href", "native topic can return to the scoped feed");
+requireText(read(paths.nativeTopicRoute), "forum_storefront_topic_feed_href", "native redirect retains feed return context");
 
 const section = read(paths.section);
 requireText(section, "initialReplyId", "forum section consumes the reply anchor");
@@ -108,6 +111,8 @@ forbidText(topicPage, "slugParts.length >= 2", "topic route must reject extra pa
 requireText(topicPage, "query.reply", "topic route reads the reply anchor");
 requireText(topicPage, "initialRepliesCursor", "topic route hands the reply cursor to the view");
 requireText(topicPage, "encodeURIComponent(replyParam)", "canonical redirect preserves the anchor");
+requireText(topicPage, "forumTopicFeedHref(target, feedContext)", "canonical redirect preserves independent feed return context");
+requireText(topicPage, "forumFeedReturnHref(indexHref, feedContext)", "standalone topic returns to the scoped feed");
 if (existsSync(path.join(repoRoot, paths.staleTopicPage))) {
   failures.push(`${paths.staleTopicPage}: a second live mount for one canonical topic route is forbidden`);
 }

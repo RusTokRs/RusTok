@@ -24,8 +24,9 @@ pub enum ForumViewMode {
 use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels, category_context,
     category_href, forum_query_uuid, forum_storefront_category_card_view_model,
-    forum_storefront_feed_href, forum_storefront_quote_revision, forum_storefront_search_href,
-    forum_storefront_search_query, forum_storefront_status_badge_class, forum_storefront_tag_href,
+    forum_storefront_feed_href, forum_storefront_feed_return_href, forum_storefront_quote_revision,
+    forum_storefront_search_href, forum_storefront_search_query,
+    forum_storefront_status_badge_class, forum_storefront_tag_href,
     forum_storefront_topic_accepts_reply, saved_quote_request, thread_post_numbers,
     thread_reply_anchor, thread_reply_index, topic_href, topic_status_class,
     verified_reply_quote_revision, verified_saved_quote_view,
@@ -283,6 +284,7 @@ fn ScopedForumView(
                                         <ForumShowcase
                                             resource_key
                                             page_key
+                                            full_topic
                                             data
                                             selection
                                             on_mark_topic_read
@@ -310,6 +312,7 @@ fn ScopedForumView(
 fn ForumShowcase(
     resource_key: Memo<ForumResourceKey>,
     page_key: ForumResourceKey,
+    full_topic: bool,
     data: StorefrontForumData,
     selection: RwSignal<crate::model::ForumTopicSelection>,
     on_post_submitted: Callback<String>,
@@ -333,11 +336,14 @@ fn ForumShowcase(
 
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let showcase_locale = route_context.locale.clone();
-    let full_topic = selected_topic_id.is_some() && selected_category_id.is_none();
-    let category_header = selected_category_id
-        .as_ref()
-        .and_then(|id| categories.items.iter().find(|item| &item.id == id))
-        .cloned();
+    let category_header = (!full_topic)
+        .then(|| {
+            selected_category_id
+                .as_ref()
+                .and_then(|id| categories.items.iter().find(|item| &item.id == id))
+                .cloned()
+        })
+        .flatten();
     let category_links = selected_category_id
         .as_ref()
         .or_else(|| selected_topic.as_ref().map(|topic| &topic.category_id))
@@ -348,11 +354,30 @@ fn ForumShowcase(
             }
             ForumCategoryLinks {
                 ancestors: ancestors.into_iter().cloned().collect(),
-                children: children.into_iter().cloned().collect(),
+                children: if full_topic {
+                    Vec::new()
+                } else {
+                    children.into_iter().cloned().collect()
+                },
             }
         });
     let category_locale = showcase_locale.clone();
     let index_href = route_context.module_route_base("forum");
+    let feed_return_href = full_topic
+        .then(|| {
+            forum_storefront_feed_return_href(
+                &index_href,
+                read_route_query_value(&route_context, "feedCategory").as_deref(),
+                read_route_query_value(&route_context, "feedTag").as_deref(),
+                read_route_query_value(&route_context, "feedSearch").as_deref(),
+            )
+        })
+        .flatten();
+    let back_label = t(
+        showcase_locale.as_deref(),
+        "forum.feed.backToDiscussions",
+        "Back to discussions",
+    );
     let tag_id = topic_selection.tag_id;
     let search = StoredValue::new(topic_selection.search.clone());
     let category_href = category_header
@@ -674,6 +699,9 @@ fn ForumShowcase(
 
     view! {
         <div class="space-y-6">
+            {feed_return_href.map(|href| view! {
+                <a href=href class="inline-flex text-sm text-primary underline">{back_label}</a>
+            })}
             <ForumCategoryContext header=category_header links=category_links index_href tag_id search locale=category_locale />
             {tag_filter}
             {search_link}
@@ -743,6 +771,7 @@ fn ForumShowcase(
                             <ForumTopicFeed
                                 topics=topics_page
                                 selection
+                                applied_selection=topic_selection.clone()
                                 total=selected_category_topic_count(&categories.items, selected_category_id.as_deref())
                                 selected_category_id=selected_category_id.clone()
                                 selected_topic_id=selected_topic_id.clone()

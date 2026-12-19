@@ -119,6 +119,7 @@ forum-feed-latest = Latest
 forum-feed-top = Top
 forum-feed-unread = Unread
 forum-feed-solved = Solved
+forum-feed-backToDiscussions = Back to discussions
 forum-feed-searchLink = Link to this search
 forum-feed-search = Search discussions
 forum-feed-clear = Clear filters
