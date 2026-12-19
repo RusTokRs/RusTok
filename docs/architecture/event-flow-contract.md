@@ -391,8 +391,10 @@ user data must use the owning service's authorized read contract.
 
 ## What Not To Do
 
-- use the selected transactional Events writer for cross-module events that
-  must commit with an owner mutation
+- do not bypass the selected transactional Events writer for cross-module
+  events that must commit with an owner mutation; use
+  `TransactionalEventBus::append_contract_in_tx` for a fresh sealed fact
+  that must never fall back to publication outside the transaction
 - do not treat event payload as the only long-lived storage format
 - do not transfer canonical ownership of events to the host layer
 - do not build a new consumer path without updating local docs and the central contract

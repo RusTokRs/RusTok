@@ -65,6 +65,16 @@ SQL-only transaction retry admission is owned by `resilience::retry`:
 classify driver PostgreSQL SQLSTATE, explicitly roll back, and bound retries.
 Do not use generic RetryPolicy for authorization transactions or unknown commits.
 
+## Transactional Events publisher for owners
+
+The composed host supplies `events::TransactionalEventBus`. Use
+`append_contract_in_tx` for a fresh sealed event that must commit with an
+owner mutation, and `TransactionalEventWriter::write_event` for a validated
+root envelope. Neither operation publishes outside the supplied transaction,
+including with the test transport fallback enabled. Missing or unsupported
+writers are errors; the owner decides whether to roll back. Durable replay
+with a known envelope identity uses `publish_contract_once_in_tx` instead.
+
 ## Event dispatch admission boundary
 
 `events::EventDispatchFence`, `with_event_dispatch_fence` and

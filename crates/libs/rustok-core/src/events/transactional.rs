@@ -101,6 +101,25 @@ impl TransactionalEventBus {
         Ok(envelope_id)
     }
 
+    /// Appends a sealed event in the caller's transaction, or refuses the write.
+    ///
+    /// The host selects the transport; the owner retains commit and rollback.
+    /// This operation never uses the non-transactional test fallback.
+    pub async fn append_contract_in_tx<E: EventContract>(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        event: E,
+    ) -> Result<()> {
+        let transport = self.transport()?;
+        if !transport.supports_transactional_writes() {
+            return Err(transactional_transport_required(transport));
+        }
+        let envelope = Self::build_contract_envelope(tenant_id, actor_id, None, event)?;
+        transport.write_contract_in_transaction(txn, envelope).await
+    }
+
     /// Publishes a sealed typed event contract through the same owner transaction.
     ///
     /// Unlike the legacy root `DomainEvent` API, this supports module event families
@@ -303,4 +322,44 @@ fn validate_event(event: &DomainEvent) -> Result<()> {
         );
         Error::Validation(format!("Event validation failed: {}", e))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::MemoryTransport;
+    use rustok_events::LocalizedIndexRefreshEvent;
+    use sea_orm::{Database, TransactionTrait};
+
+    #[tokio::test]
+    async fn strict_append_rejects_missing_and_nontransactional_writers() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let tx = db.begin().await.unwrap();
+        let tenant = Uuid::new_v4();
+        let record = Uuid::new_v4();
+        for writer in [
+            TransactionalEventBus::read_only(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        ] {
+            let error = writer
+                .append_contract_in_tx(
+                    &tx,
+                    tenant,
+                    None,
+                    LocalizedIndexRefreshEvent {
+                        module_slug: "product".into(),
+                        entity_type: "product".into(),
+                        record_id: record,
+                        source_version: 1,
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("writer")
+                    || error.to_string().contains("owner-transaction")
+            );
+        }
+        tx.rollback().await.unwrap();
+    }
 }
