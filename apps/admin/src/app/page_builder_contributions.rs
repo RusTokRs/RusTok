@@ -330,6 +330,7 @@ fn ResolvedPageBuilderContributionScope(
         {
             provide_context(rustok_pages_admin::BlogArticleDirectory(load_blog_article_options));
             provide_context(rustok_pages_admin::BlogCategoryDirectory(load_blog_category_options));
+            provide_context(rustok_pages_admin::BlogTagDirectory(load_blog_tag_options));
         }
         #[cfg(feature = "ui-blog")]
         extensions.push(blog::extension(rustok_auth_ui::ui::leptos::use_auth()));
@@ -374,6 +375,21 @@ fn load_blog_category_options(locale: String) -> rustok_pages_admin::BlogCategor
             .map(|items| {
                 items.into_iter().map(|item| rustok_pages_admin::BlogCategoryOption {
                     id: item.id,
+                    name: item.name,
+                }).collect()
+            })
+            .map_err(|error| error.to_string())
+    })
+}
+
+#[cfg(all(feature = "ssr", feature = "ui-blog", not(target_arch = "wasm32")))]
+fn load_blog_tag_options(locale: String) -> rustok_pages_admin::BlogTagDirectoryFuture {
+    Box::pin(async move {
+        rustok_blog_admin::load_page_builder_tag_options(locale)
+            .await
+            .map(|items| {
+                items.into_iter().map(|item| rustok_pages_admin::BlogTagOption {
+                    slug: item.slug,
                     name: item.name,
                 }).collect()
             })

@@ -183,6 +183,11 @@ impl NativeContext {
         service
     }
 
+    fn tag_service(&self) -> rustok_blog::TagService {
+        rustok_blog::TagService::new(self.db.clone(), self.event_bus.clone())
+            .with_taxonomy_port(self.taxonomy_port.clone())
+    }
+
     fn post_service(&self) -> rustok_blog::PostService {
         rustok_blog::PostService::new(self.db.clone(), self.event_bus.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
@@ -410,6 +415,35 @@ pub async fn load_page_builder_category_options(
             id: row.id.to_string(),
             name: row.name,
         }).collect())
+        .map_err(public_blog_error)
+}
+
+/// The editor can read tags only with the same request-effective list permission as Blog.
+#[cfg(feature = "ssr")]
+pub async fn load_page_builder_tag_options(
+    locale: String,
+) -> Result<Vec<crate::BlogTagOption>, ServerFnError> {
+    let context = native_context().await?;
+    if !context.tenant.is_active
+        || !rustok_api::has_effective_permission(
+            &context.auth.permissions,
+            &rustok_api::Permission::TAGS_LIST,
+        )
+    {
+        return Err(ServerFnError::new("Blog tag options are unavailable"));
+    }
+    let fallback = context.tenant.default_locale.as_str();
+    let locale = requested_locale(Some(locale), fallback);
+    context
+        .tag_service()
+        .editorial_tag_options(context.tenant.id, security_context(&context.auth), &locale, fallback)
+        .await
+        .map(|items| {
+            items.into_iter().map(|item| crate::BlogTagOption {
+                slug: item.slug,
+                name: item.name,
+            }).collect()
+        })
         .map_err(public_blog_error)
 }
 

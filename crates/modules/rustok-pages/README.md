@@ -469,7 +469,11 @@ Set the size of **Latest articles** in the inspector: Automatic or a maximum of
 1–5 articles. Automatic keeps the existing six-post feed behavior, with one
 article reserved when a featured story is shown. To show articles assigned to
 one category (not its subcategories), choose a category and apply it in the
-same inspector. You can also enter a tag name or slug to filter across categories.
+same inspector. With Blog tag-list access, choose an existing tag by name and
+click **Use this tag**. The editor offers up to 24 suggestions ordered by use;
+it omits any slug that would resolve to a different tag in this page locale.
+The picker saves the slug to the same draft field as manual entry. You can
+still enter a tag name or slug, including a tag outside the suggestions.
 With both filters set, articles must match both. The tag uses the same lookup as
 the public archive; an unknown tag yields no recent cards, not unfiltered posts.
 When the published recent feed contains a match, **All articles in this

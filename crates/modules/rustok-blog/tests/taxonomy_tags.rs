@@ -418,10 +418,11 @@ async fn post_tag_sync_reuses_existing_global_taxonomy_term() {
         .await
         .expect("post should be created");
 
-    let (visible_tags, _) = TagService::new(db.clone(), event_bus)
+    let tag_service = TagService::new(db.clone(), event_bus)
         .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
             db.clone(),
-        ))
+        ));
+    let (visible_tags, _) = tag_service
         .list_tags(
             tenant_id,
             admin(),
@@ -448,6 +449,41 @@ async fn post_tag_sync_reuses_existing_global_taxonomy_term() {
         .expect("blog-scoped terms should load");
     assert_eq!(blog_scoped_terms.len(), 1);
     assert_eq!(blog_scoped_terms[0].canonical_key, "backend");
+
+    let options = tag_service
+        .editorial_tag_options(tenant_id, admin(), "en", "en")
+        .await
+        .expect("routable tags should be suggested");
+    assert!(options.iter().any(|tag| tag.id == global_rust_term_id));
+
+    let scoped_id = tag_service
+        .create_tag(
+            tenant_id,
+            admin(),
+            rustok_blog::CreateTagInput {
+                locale: "en".into(),
+                name: "Rust language".into(),
+                slug: Some("rust".into()),
+            },
+        )
+        .await
+        .expect("Blog scope can have its own rust route");
+    let options = tag_service
+        .editorial_tag_options(tenant_id, admin(), "en", "en")
+        .await
+        .expect("the picker should prefer the actually reachable tag");
+    assert!(options.iter().any(|tag| tag.id == scoped_id && tag.slug == "rust"));
+    assert!(options.iter().all(|tag| tag.id != global_rust_term_id));
+
+    let unprivileged = SecurityContext::from_permissions(
+        UserRole::Admin,
+        Some(Uuid::new_v4()),
+        [],
+    );
+    assert!(matches!(
+        tag_service.editorial_tag_options(tenant_id, unprivileged, "en", "en").await,
+        Err(BlogError::Forbidden(_)),
+    ));
 }
 
 #[tokio::test]

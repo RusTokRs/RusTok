@@ -50,6 +50,21 @@ pub type BlogCategoryDirectoryFuture = std::pin::Pin<
 #[derive(Clone, Copy)]
 pub struct BlogCategoryDirectory(pub fn(String) -> BlogCategoryDirectoryFuture);
 
+/// A localized tag label and the slug accepted by the public Blog filter.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct BlogTagOption {
+    pub slug: String,
+    pub name: String,
+}
+
+pub type BlogTagDirectoryFuture = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Vec<BlogTagOption>, String>> + Send>,
+>;
+
+#[derive(Clone, Copy)]
+pub struct BlogTagDirectory(pub fn(String) -> BlogTagDirectoryFuture);
+
+type TagOptions = Resource<Result<Vec<BlogTagOption>, String>>;
 type CategoryOptions = Resource<Result<Vec<BlogCategoryOption>, String>>;
 
 pub(crate) fn blog_editorial_settings(
@@ -59,6 +74,7 @@ pub(crate) fn blog_editorial_settings(
     document_locale: &str,
     article_directory: Option<(BlogArticleDirectory, &BlogArticleLookup)>,
     category_directory: Option<BlogCategoryDirectory>,
+    tag_directory: Option<BlogTagDirectory>,
 ) -> AnyView {
     let category_options = std::cell::OnceCell::new();
     let load_categories = || {
@@ -76,6 +92,7 @@ pub(crate) fn blog_editorial_settings(
         BlogEditorialSlot::Featured,
         article_directory.map(|(loader, lookup)| (loader, document_locale, lookup)),
         None,
+        None,
     );
     let latest = blog_slot_settings(
         controller,
@@ -84,6 +101,7 @@ pub(crate) fn blog_editorial_settings(
         BlogEditorialSlot::Latest,
         None,
         Some(&load_categories),
+        tag_directory.map(|loader| (loader, document_locale)),
     );
     let categories = blog_slot_settings(
         controller,
@@ -92,8 +110,9 @@ pub(crate) fn blog_editorial_settings(
         BlogEditorialSlot::Categories,
         None,
         None,
+        None,
     );
-    let tags = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Tags, None, None);
+    let tags = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Tags, None, None, None);
     let search = blog_slot_settings(
         controller,
         can_edit,
@@ -101,8 +120,9 @@ pub(crate) fn blog_editorial_settings(
         BlogEditorialSlot::Search,
         None,
         Some(&load_categories),
+        None,
     );
-    let archive = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Archive, None, None);
+    let archive = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Archive, None, None, None);
     view! { {featured}{latest}{categories}{search}{tags}{archive} }.into_any()
 }
 
@@ -128,6 +148,7 @@ fn blog_slot_settings(
     slot: BlogEditorialSlot,
     article_directory: Option<(BlogArticleDirectory, &str, &BlogArticleLookup)>,
     load_categories: Option<&dyn Fn() -> Option<CategoryOptions>>,
+    tag_directory: Option<(BlogTagDirectory, &str)>,
 ) -> AnyView {
     let attribute = match slot {
         BlogEditorialSlot::Latest => BLOG_LATEST_LIMIT_ATTRIBUTE,
@@ -261,6 +282,10 @@ fn blog_slot_settings(
         article_search_form(lookup, document_locale, locale)
     });
     let categories = load_categories.filter(|_| has_editable_block).and_then(|load| load());
+    let tag_options = tag_directory.filter(|_| has_editable_block).map(|(loader, locale)| {
+        let locale = locale.to_owned();
+        Resource::new(|| (), move |_| (loader.0)(locale.clone()))
+    });
 
     let (title, label, apply, help, options) = match slot {
         BlogEditorialSlot::Latest => {
@@ -449,6 +474,9 @@ fn blog_slot_settings(
                     appearance_picker(id.clone(), EditorialPresentation::Excerpt(selected), disabled, locale)
                 });
                 let archive_button = archive_label.map(|value| archive_label_editor(id.clone(), value, disabled, locale));
+                let tag_picker = latest_tag.as_ref().filter(|_| !disabled).and_then(|value| {
+                    tag_options.map(|options| latest_tag_picker(id.clone(), value.clone(), options, locale))
+                });
                 let tag_filter = latest_tag.map(|value| latest_tag_editor(id.clone(), value, disabled, locale));
                 let manual = manual_slug.map(|value| {
                     let slug_label = slug_label.clone();
@@ -491,6 +519,7 @@ fn blog_slot_settings(
                     {manual}
                     {archive_button}
                     {category}
+                    {tag_picker}
                     {tag_filter}
                     {category_content_control}
                     {category_limit_control}
@@ -699,6 +728,68 @@ fn category_picker(
     }.into_any()
 }
 
+fn latest_tag_picker(
+    component: String,
+    selected: String,
+    options: TagOptions,
+    locale: Option<&str>,
+) -> AnyView {
+    let loading = t(locale, "pages-builder-blog-latest-tag-loading", "Loading Blog tags…");
+    let unavailable = t(locale, "pages-builder-blog-latest-tag-unavailable",
+        "Tag suggestions are unavailable. You can enter a tag below.");
+    let empty = t(locale, "pages-builder-blog-latest-tag-empty", "No tags to suggest.");
+    let captions = (
+        t(locale, "pages-builder-blog-latest-tag-picker", "Suggested Blog tags"),
+        t(locale, "pages-builder-blog-latest-tag-choose", "Choose by name"),
+        t(locale, "pages-builder-blog-latest-tag-use", "Use this tag"),
+    );
+    view! {
+        <Suspense fallback=move || view! { <p class="text-xs" role="status">{loading.clone()}</p> }>
+            {move || match options.get() {
+                None => ().into_any(),
+                Some(Err(_)) => view! { <p class="text-xs text-muted-foreground">{unavailable.clone()}</p> }.into_any(),
+                Some(Ok(items)) if items.is_empty() =>
+                    view! { <p class="text-xs text-muted-foreground">{empty.clone()}</p> }.into_any(),
+                Some(Ok(items)) => latest_tag_picker_form(
+                    component.clone(), &selected, items, captions.clone(),
+                ),
+            }}
+        </Suspense>
+    }.into_any()
+}
+
+fn latest_tag_picker_form(
+    component: String,
+    selected: &str,
+    items: Vec<BlogTagOption>,
+    (label, choose, apply): (String, String, String),
+) -> AnyView {
+    let selected = if items.iter().any(|item| item.slug == selected) {
+        selected.to_owned()
+    } else {
+        String::new()
+    };
+    let options = StoredValue::new(items.into_iter().map(|item| {
+        let label = format!("{} ({})", item.name, item.slug);
+        SelectOption::new(item.slug, label)
+    }).collect::<Vec<_>>());
+    view! {
+        <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property"
+            data-pages-blog-latest-tag-picker="true">
+            <input type="hidden" name="component_id" value=component />
+            <input type="hidden" name="kind" value="attribute" />
+            <input type="hidden" name="name" value=BLOG_LATEST_TAG_ATTRIBUTE />
+            <label class="grid gap-1 text-xs">
+                <span>{label}</span>
+                <Select name="value" size=Size::Sm options=Signal::derive(move || options.get_value())
+                    placeholder=choose default_value=selected required=true />
+            </label>
+            <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit"
+                class="w-fit">{apply}</Button>
+        </form>
+    }.into_any()
+}
+
 fn latest_tag_editor(component_id: String, value: String, disabled: bool, locale: Option<&str>) -> AnyView {
     let label = t(locale, "pages-builder-blog-latest-tag", "Tag (name or slug)");
     let help = t(
@@ -890,6 +981,31 @@ mod tests {
                 "missing {name}: {html}",
             );
         }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn tag_picker_submits_the_slug_to_the_same_latest_tag_attribute() {
+        let html = Owner::new().with(|| {
+            latest_tag_picker_form(
+                "recent-data".into(),
+                "design-systems",
+                vec![BlogTagOption { slug: "design-systems".into(), name: "Design & Systems".into() }],
+                ("Suggestions".into(), "Choose".into(), "Use this tag".into()),
+            ).to_html()
+        });
+        for expected in [
+            r#"data-fly-intent-form="patch_component_property""#,
+            r#"value="recent-data""#,
+            r#"value="data-rustok-blog-latest-tag""#,
+            r#"name="value""#,
+            "Design &amp; Systems (design-systems)",
+        ] {
+            assert!(html.contains(expected), "missing {expected}: {html}");
+        }
+        assert!(html.split('>').any(|tag| {
+            tag.contains("<option") && tag.contains(r#"value="design-systems""#) && tag.contains("selected")
+        }), "{html}");
     }
 
     #[test]
