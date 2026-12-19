@@ -26,7 +26,7 @@ implementation and generic shared-node service have been removed under the
   from `packages/richtext/dist/asset-manifest.json` at build time;
 - conversion flows `topic <-> post`, split/merge topic and canonical URL policy, including prohibition of cross-target canonical collisions and alias shadowing;
 - owner-owned GraphQL query `resolveCanonicalRoute` for canonical URL read contract;
-- owner-owned dashboard helper `load_post_stats_snapshot` and DTO `ContentCountSnapshot` for post-statistics without SQL on `nodes` inside `apps/server`;
+- historical Content-node counts through `load_post_stats_snapshot` and `ContentCountSnapshot`;
 - orchestration tables, audit trail and domain events;
 - absence of product-owned CRUD/runtime adapters for blog/forum/pages.
 
@@ -34,8 +34,7 @@ implementation and generic shared-node service have been removed under the
 
 - used by `rustok-blog`, `rustok-forum`, `rustok-pages` and `rustok-comments` as a shared helper/orchestration contract;
 - `rustok-content-orchestration` holds the integration bridge and GraphQL mutations conversion path;
-- `apps/server` only assembles GraphQL roots and composes the content-owned
-  dashboard post analytics helper;
+- `apps/server` assembles GraphQL roots; the dashboard reads post counts from Blog;
 - `rustok-index` depends on canonical URL and reindex semantics, but does not become the owner of orchestration logic;
 - RBAC, idempotency and unsafe-input validation must remain part of the module-level contract.
 

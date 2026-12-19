@@ -5,9 +5,8 @@
 `rustok-content` is the shared orchestration layer, not a product-storage
 owner. Blog, forum, and pages retain their domain CRUD. This module owns shared
 rich-text and locale contracts, canonical-route mapping, conversion
-orchestration, audit/idempotency state, and owner-owned dashboard post
-analytics. `apps/server` only composes the public roots, loaders, and owner
-helper.
+orchestration, and audit/idempotency state. The legacy Content counts are
+not the dashboard post source; `apps/server` composes the Blog-owned reader.
 
 The accepted architecture assigns executable richtext policy to this module,
 and the first target policy is now implemented in `src/richtext/`: the

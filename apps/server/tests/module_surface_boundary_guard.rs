@@ -380,33 +380,23 @@ fn order_dashboard_snapshot_is_owned_by_order_crate() {
 }
 
 #[test]
-fn content_dashboard_post_snapshot_is_owned_by_content_crate() {
-    let repo = repo_root();
-    let root_queries = std::fs::read_to_string(repo.join("apps/server/src/graphql/queries.rs"))
-        .expect("server root GraphQL queries source should read");
-    for forbidden in [
-        "fn load_post_stats_snapshot",
-        "FROM nodes",
-        "AND kind = ?4",
-        "AND kind = $4",
-    ] {
-        assert!(
-            !root_queries.contains(forbidden),
-            "post dashboard snapshot SQL must live in rustok-content, not server RootQuery: {forbidden}"
-        );
+fn dashboard_post_snapshot_is_owned_by_blog_crate() {
+    let root_queries = source("apps/server/src/graphql/queries.rs");
+    let dashboard = root_queries
+        .split_once("async fn dashboard_stats")
+        .expect("dashboard resolver")
+        .1;
+    for forbidden in ["rustok_content::load_post_stats_snapshot", "FROM nodes", "FROM blog_posts"] {
+        assert!(!dashboard.contains(forbidden), "dashboard bypasses Blog owner: {forbidden}");
     }
-    assert!(
-        root_queries.contains("rustok_content::load_post_stats_snapshot"),
-        "server RootQuery should compose the content-owned post dashboard snapshot helper"
-    );
+    assert!(dashboard.contains("#[cfg(feature = \"mod-blog\")]\n        let (total_posts"));
+    assert!(dashboard.contains("rustok_blog::load_blog_post_stats_snapshot"));
+    assert!(dashboard.contains("#[cfg(not(feature = \"mod-blog\"))]\n        let (total_posts, current_posts, previous_posts) = (0, 0, 0);"));
 
-    let content_analytics =
-        std::fs::read_to_string(repo.join("crates/modules/rustok-content/src/analytics.rs"))
-            .expect("rustok-content analytics source should read");
-    assert!(content_analytics.contains("pub struct ContentCountSnapshot"));
-    assert!(content_analytics.contains("pub async fn load_post_stats_snapshot"));
-    assert!(content_analytics.contains("FROM nodes"));
-    assert!(content_analytics.contains("AND kind = $4"));
+    let blog_analytics = source("crates/modules/rustok-blog/src/analytics.rs");
+    assert!(blog_analytics.contains("pub struct BlogPostStatsSnapshot"));
+    assert!(blog_analytics.contains("FROM blog_posts"));
+    assert!(!blog_analytics.contains("FROM nodes"));
 }
 
 #[test]

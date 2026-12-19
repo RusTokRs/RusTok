@@ -24,8 +24,8 @@ the [central implementation plan](../../../docs/modules/rich-text-implementation
   manifest-selected frame HTML, Leptos adapter, script, and stylesheet through
   same-origin `/richtext/frame` routes with content-derived cache validators.
 - Own orchestration state, idempotency, audit records, and canonical URL/alias mappings for cross-domain flows.
-- Own content dashboard post analytics snapshots (`ContentCountSnapshot` and
-  `load_post_stats_snapshot`) so host GraphQL does not embed `nodes` SQL.
+- Retain `ContentCountSnapshot` and `load_post_stats_snapshot` for historical
+  Content-node counts. Live dashboard post counts are owned by Blog.
 - Expose a port-based `ContentOrchestrationService` that delegates domain work through `ContentOrchestrationBridge`.
 - Publish only orchestration-facing RBAC for `forum_topics:*` and `blog_posts:*`.
 

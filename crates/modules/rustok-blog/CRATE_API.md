@@ -35,6 +35,10 @@ contract can be transferred losslessly.
 
 ## Public surface
 
+`load_blog_post_stats_snapshot` returns total, current and previous counts of
+persisted Blog posts created for one tenant, across all statuses, in one statement.
+It is the dashboard reporting reader; the caller admits analytics access.
+
 Deliberate public modules/facades:
 
 - `controllers` and `openapi` — owner HTTP/OpenAPI surface;

@@ -1432,10 +1432,10 @@ impl RootQuery {
             user_stats.total_count.max(0) as u64,
         );
 
-        #[cfg(feature = "mod-content")]
+        #[cfg(feature = "mod-blog")]
         let (total_posts, current_posts, previous_posts) = {
             let post_stats_started_at = Instant::now();
-            let post_stats = rustok_content::load_post_stats_snapshot(
+            let post_stats = rustok_blog::load_blog_post_stats_snapshot(
                 db,
                 tenant.id,
                 current_period_start,
@@ -1456,7 +1456,7 @@ impl RootQuery {
                 post_stats.previous_count,
             )
         };
-        #[cfg(not(feature = "mod-content"))]
+        #[cfg(not(feature = "mod-blog"))]
         let (total_posts, current_posts, previous_posts) = (0, 0, 0);
 
         #[cfg(feature = "mod-order")]

@@ -2814,9 +2814,9 @@ preflight`, `install apply`, `install status`, and `seed apply`; apply uses
 - composition of dashboard order statistics via `rustok-order::load_order_stats_snapshot` when
   `mod-order` is enabled; SQL and DTO for order analytics belong to `rustok-order`, not
   `apps/server::RootQuery`;
-- composition of dashboard post statistics via `rustok-content::load_post_stats_snapshot` when
-  `mod-content` is enabled; SQL and DTO for content analytics belong to `rustok-content`,
-  not `apps/server::RootQuery`;
+- composition of dashboard post statistics via `rustok-blog::load_blog_post_stats_snapshot` when
+  `mod-blog` is built; Blog owns the tenant-scoped counts and the reduced build returns zero.
+  The database baseline CLI does not profile the retired Content query as this dashboard path;
 - host-level user dashboard statistics and recent user activity via
   `services::dashboard_user_activity`; `RootQuery` only maps service DTO into GraphQL DTO and does not
   contain SQL/read-model logic for these dashboard widgets;

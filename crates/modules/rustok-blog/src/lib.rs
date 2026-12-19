@@ -8,6 +8,8 @@
 //! module layout; public compatibility is preserved through deliberate re-exports.
 
 #[cfg(feature = "server")]
+mod analytics;
+#[cfg(feature = "server")]
 pub(crate) mod domain;
 #[cfg(feature = "server")]
 mod integrations;
@@ -31,6 +33,8 @@ pub mod ports;
 #[cfg(feature = "server")]
 pub mod services;
 
+#[cfg(feature = "server")]
+pub use analytics::{BlogPostStatsSnapshot, load_blog_post_stats_snapshot};
 #[cfg(feature = "server")]
 pub use domain::normalization;
 #[cfg(feature = "server")]

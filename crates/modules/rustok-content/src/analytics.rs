@@ -9,6 +9,7 @@ pub struct ContentCountSnapshot {
     pub previous_count: i64,
 }
 
+/// Historical generic Content-node counts; not the Blog dashboard read model.
 pub async fn load_post_stats_snapshot<C>(
     db: &C,
     tenant_id: Uuid,

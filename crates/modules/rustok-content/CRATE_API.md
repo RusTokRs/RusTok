@@ -16,7 +16,7 @@
 - **Shared Content Helpers**:
   - `locale`: Resolved locale handling, normalization, fallback resolution across content entities.
   - `richtext`: RichText parsing, schema validation, profile manifests, HTML rendering, and limits.
-  - `analytics`: Post stats snapshots and aggregated content counts.
+  - `analytics`: Historical generic Content-node counts, not live Blog dashboard counts.
   - `state_machine`: Typestate transition lifecycle for content nodes (`Draft`, `Published`, `Archived`).
 - **Cross-Domain Orchestration Core**:
   - `ContentOrchestrationService`: Orchestrates topic-to-post promotion, post-to-topic demotion, topic splitting, and topic merging.
