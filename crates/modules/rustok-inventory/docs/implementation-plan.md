@@ -568,9 +568,13 @@ RUSTOK_COMMERCE_TEST_POSTGRES_URL='<disposable PostgreSQL URL>' \
 See the [native API](../CRATE_API.md#native-stock-outbox-2026-11-01-source-only),
 [source evidence](../contracts/evidence/native-stock-outbox-source.json) and
 [owning amendment](../../../../DECISIONS/2026-10-21-shipment-stock-port-and-return-restock.md#native-stock-outbox-continuation-2026-11-01).
-`npm run verify:inventory:stock-events` is read-only source verification;
-`npm run test:verify:inventory:stock-events` is a maintainer-run regression command, not executed
-by the agent. Cargo/rustc are absent. No readiness or Product step-8 promotion is claimed.
+`npm run verify:inventory:stock-events` is a read-only source check. For
+`inventory.updated`, it follows the tenant and Product identity through the
+Search projection driver to Product's transaction-bound Inventory read. The
+event quantities do not drive stock arithmetic in Search. No direct stock SQL in
+Search is required. This check does not verify broker delivery, runtime
+convergence or Product step-8 readiness. The companion mutation tests remain
+maintainer-run via `npm run test:verify:inventory:stock-events`.
 
 ## Anonymous quantity reservation release (2026-11-01; source only)
 

@@ -46,10 +46,54 @@ function rejected(root, label) {
   );
 }
 
-test("native source contract is guarded without claiming runtime readiness", () => {
+test("native source contract is guarded without claiming runtime readiness", async (t) => {
   fixture((root) =>
     assert.deepEqual(verifyInventoryStockEvents({ root }).failures, []),
   );
+  await t.test("Inventory events must refresh the matching tenant and Product", () => {
+    fixture((root) => {
+      replace(
+        root,
+        "search",
+        /(DomainEvent::InventoryUpdated \{ product_id, \.\. \}[\s\S]*?self\.refresh_product_projection\()envelope\.tenant_id/,
+        "$1Uuid::nil()",
+      );
+      rejected(root, "Search invalidates by tenant and Product");
+    });
+  });
+  await t.test("the projection driver must read through its owner", () => {
+    fixture((root) => {
+      replace(
+        root,
+        "projectionDriver",
+        /self\.source\.load_public_entity_in_transaction\(&tx, tenant_id, entity_type, entity_id\)\.await\?/,
+        "Vec::new()",
+      );
+      rejected(root, "Search reloads the Product projection");
+    });
+  });
+  await t.test("Product must pass the same transaction to Inventory", () => {
+    fixture((root) => {
+      replace(
+        root,
+        "productCatalog",
+        /(\.load_available_inventory_by_variant_for_public_channel\(\s*)txn\.into\(\)/,
+        "$1self.db.clone().into()",
+      );
+      rejected(root, "Product reads Inventory through its transactional owner contract");
+    });
+  });
+  await t.test("backorder eligibility cannot stand in for physical stock", () => {
+    fixture((root) => {
+      replace(
+        root,
+        "productSearch",
+        "let in_stock = facts.variant_commerce.iter().any(|variant| variant.has_channel_stock);",
+        "let in_stock = facts.variant_commerce.iter().any(|variant| variant.available_to_order);",
+      );
+      rejected(root, "Search document stock comes from Product facts");
+    });
+  });
 });
 test("canonical root transactional publisher cannot be replaced by another pipeline", () => {
   fixture((root) => {

@@ -21,7 +21,10 @@ export const sourceFiles = {
   bus: "crates/libs/rustok-core/src/events/transactional.rs",
   search: "crates/modules/rustok-search/src/ingestion.rs",
   searchModule: "crates/modules/rustok-search/src/module.rs",
-  projector: "crates/modules/rustok-search/src/projector_core.rs",
+  projectionDriver: "crates/modules/rustok-search/src/projection_driver.rs",
+  productSearch: "crates/modules/rustok-product/src/search_projection.rs",
+  productCatalog: "crates/modules/rustok-product/src/services/catalog/projection.rs",
+  productModule: "crates/modules/rustok-product/src/module.rs",
   physical:
     "crates/modules/rustok-commerce/tests/shipment_stock_provenance/stock_events.rs",
   parent: "crates/modules/rustok-commerce/tests/shipment_stock_provenance.rs",
@@ -223,10 +226,70 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
   require(once, "OnConflict::column(entity::Column::Id)", "write-once exact replay remains distinct");
   require(once, "publication_replay_query(txn.get_database_backend(), envelope_id)", "write-once exact replay remains distinct");
   require(sources.bus, "pub async fn publish_in_tx", "existing canonical root API");
-  require(sources.search, "DomainEvent::InventoryUpdated { product_id, .. }", "existing Search invalidation consumer");
-  require(sources.search, ".upsert_product(envelope.tenant_id, *product_id)", "existing Search invalidation consumer");
+  // The event only invalidates a tenant/Product identity. Search must not
+  // reconstruct owner stock by applying the descriptive event quantities.
+  require(
+    body(sources.search, "handles"),
+    /DomainEvent::InventoryUpdated\s*\{\s*\.\.\s*\}(?:\s*\|\s*DomainEvent::\w+\s*\{[^{}]*\})*\s*=>\s*self\.product_projection_driver\(\)\.is_some\(\)/,
+    "Inventory events require a selected Product Search source",
+  );
+  require(
+    body(sources.search, "handle"),
+    /DomainEvent::InventoryUpdated\s*\{\s*product_id\s*,\s*\.\.\s*\}(?:\s*\|\s*DomainEvent::\w+\s*\{[^{}]*\})*\s*=>\s*\{\s*self\.refresh_product_projection\(envelope\.tenant_id,\s*\*product_id\)\s*\.await/,
+    "Search invalidates by tenant and Product, not by quantity delta",
+  );
   require(sources.searchModule, /registry\.register\(\s*SearchIngestionHandler::with_all_projection_sources\(/, "Search listener is mounted");
-  require(sources.projector, "SUM(il.stocked_quantity::bigint - il.reserved_quantity::bigint)", "Search refetches source rather than consuming deltas");
+  require(sources.searchModule, ".with_additional_projection_sources(&ctx.db, additional_sources)", "Search listener receives the selected owner sources");
+  require(sources.productModule, /register_search_projection_source\(\s*extensions,\s*crate::search_projection::ProductSearchProjectionSourceFactory\s*,?\s*\)/, "Product registers its Search source");
+  require(sources.productSearch, 'const COMMERCE_SEARCH_SOURCE_MODULE: &str = "commerce";', "Product publishes the Commerce projection scope");
+  require(body(sources.productSearch, "reindex_entity_type"), 'Some("product")', "Product owner supports exact entity refresh");
+  require(body(sources.search, "product_projection_driver"), 'self.additional_drivers.get("commerce")', "Search selects the Product-owned driver");
+  require(
+    body(sources.search, "refresh_product_projection"),
+    /refresh_owner_entity\(\s*self\.product_projection_driver\(\),\s*tenant_id,\s*"product",\s*product_id\s*,?\s*\)/,
+    "Search forwards the same entity and tenant to the Product driver",
+  );
+  require(body(sources.search, "refresh_owner_entity"), "driver.refresh_entity(tenant_id, entity_type, entity_id)", "Search dispatches owner refresh");
+  require(body(sources.projectionDriver, "refresh_entity"), "self.refresh_entity_from_owner(tenant_id, entity_type, entity_id, None, false)", "Search enters owner refresh");
+  require(
+    body(sources.projectionDriver, "refresh_entity_from_owner"),
+    /\(None,\s*None\)\s*=>\s*self\.source\.load_public_entity_in_transaction\(\s*&tx,\s*tenant_id,\s*entity_type,\s*entity_id\s*,?\s*\)\.await\?/,
+    "Search reloads the Product projection in its refresh transaction",
+  );
+  require(
+    body(sources.productSearch, "load_public_entity_in_transaction"),
+    /catalog\.project_search_document_facts_in\(\s*transaction,\s*tenant_id,\s*entity_id,\s*&locale,/,
+    "Product reloads scoped document facts",
+  );
+  require(
+    body(sources.productSearch, "load_public_entity_in_transaction"),
+    /build_search_projection_document\(\s*tenant_id,\s*entity_id,\s*&locale,\s*None,\s*&facts\s*,?\s*\)/,
+    "Product supplies the reloaded facts to the Search document",
+  );
+  require(body(sources.productCatalog, "project_search_document_facts_in"), /self\s*\.project_search_document_facts_batch_in\(\s*txn,\s*tenant_id,\s*&\[product_id\],/, "Product uses the bounded owner facts reader");
+  const productFacts = body(sources.productCatalog, "project_search_document_facts_batch_in");
+  require(productFacts, ".load_search_inventory_batch_in(txn, tenant_id, channel.as_deref(), &variant_ids)", "Product reloads current Inventory for the admitted variants");
+  require(productFacts, "quantities: product_quantities", "Product uses the loaded quantities in document facts");
+  require(
+    body(sources.productCatalog, "load_search_inventory_batch_in"),
+    /inventory\s*\.load_available_inventory_by_variant_for_public_channel\(\s*txn\.into\(\),\s*tenant_id,\s*channel,\s*batch\s*,?\s*\)\s*\.await\?/,
+    "Product reads Inventory through its transactional owner contract",
+  );
+  require(
+    body(sources.productCatalog, "assemble_search_document_facts"),
+    "assemble_search_variant_commerce(&axes.variants, related.prices, related.quantities)",
+    "Product passes loaded quantities to its SKU facts",
+  );
+  require(
+    body(sources.productCatalog, "assemble_search_variant_commerce"),
+    "let has_channel_stock = quantity.is_some_and(|quantity| quantity > 0)",
+    "Only positive owner quantity proves stock",
+  );
+  require(
+    body(sources.productSearch, "build_search_projection_document"),
+    "let in_stock = facts.variant_commerce.iter().any(|variant| variant.has_channel_stock)",
+    "Search document stock comes from Product facts, not backorder eligibility",
+  );
   require(sources.parent, '#[path = "shipment_stock_provenance/stock_events.rs"]', "physical regression module is registered");
   require(sources.parent, "mod stock_events;", "physical regression module is registered");
   require(sources.target, "mod shipment_stock_provenance;", "physical parent is in a test target");
