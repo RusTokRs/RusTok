@@ -941,6 +941,25 @@ for that fallback too. Seven focused tests passed, including a rename
 from a nested crate with brackets, spaces and Unicode in the path. No
 application source was scanned or changed, and full CI was not run.
 
+#### Production rollout: batch staged hotspot reads
+
+Input main: `23b6054f7dc7fec508d1c81dc084034d7389b4b5`. The
+`hotspots --staged` path started a separate `git cat-file` for each
+source. Reuse the existing lazy source reader and finish the batch
+before rendering. Vendored paths are still excluded before reads.
+The ranking, selected snapshot, and working-tree I/O remain unchanged.
+
+On an isolated fixture with 320 staged Rust files and one vendored
+exclusion, Git tracing showed 320 blob readers reduced to one.
+Five interleaved debug runs on the same machine reduced median
+`hotspots --staged --top 1000 --json` time from 1,162 to 85 ms.
+JSON was byte-identical before and after in `--staged`, `--changed`,
+`--diff HEAD`, and `--path` modes. Five targeted CLI tests covered
+identical blobs, empty files, CRLF and missing final newline,
+index-only files, generated and vendored exclusions, and unreadable
+UTF-8 returning exit 2 without a partial ranking. Neither application
+source nor CI configuration changed.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

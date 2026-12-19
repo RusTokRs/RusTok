@@ -404,7 +404,9 @@ first 20 physical lines marks a file as generated when it contains
 `@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
 not hide the comment. Text in a string literal, a trailing comment after
 code, or a marker after line 20 does not count. The check uses the selected
-snapshot, including index blobs for `--staged`. JSON reports include the
+snapshot, including index blobs for `--staged`. Staged reads share one Git
+batch; a read failure stops the command before it emits a ranking.
+JSON reports include the
 selected and ranked file counts, exclusion
 counts, and each returned file's path, line count, and source or test label.
 The ranking is advisory and exits with 0 on successful inspection.

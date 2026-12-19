@@ -49,6 +49,7 @@ pub(crate) fn run(
     json: bool,
     stdout: &mut impl Write,
 ) -> Result<i32, String> {
+    let mut source_reader = discovery::SourceReader::new(root);
     let mut files = Vec::new();
     let mut excluded_generated = 0usize;
     let mut excluded_vendor = 0usize;
@@ -64,7 +65,7 @@ pub(crate) fn run(
             excluded_vendor += 1;
             continue;
         }
-        let source = discovery::read(root, target)?;
+        let source = source_reader.read(target)?;
         if generated_header(&source) {
             excluded_generated += 1;
             continue;
@@ -90,6 +91,7 @@ pub(crate) fn run(
             test,
         ));
     }
+    source_reader.finish()?;
     files.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let total = files.len();
     files.truncate(top);

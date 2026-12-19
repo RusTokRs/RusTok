@@ -1133,10 +1133,15 @@ fn staged_batch_invalid_utf8_fails_without_a_partial_report() {
     fs::write(root.join("c.rs"), "fn still_valid() {}").unwrap();
     git(root, &["add", "--", "a.rs", "b.rs", "c.rs"]);
 
-    let output = doctor(root, &["--staged", "--strict", "--json"]);
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert!(output.stdout.is_empty(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("b.rs: invalid utf-8"));
+    for args in [
+        &["--staged", "--strict", "--json"][..],
+        &["hotspots", "--staged", "--json"][..],
+    ] {
+        let output = doctor(root, args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("b.rs: invalid utf-8"));
+    }
 }
 
 #[test]
@@ -3190,17 +3195,40 @@ fn hotspots_measure_staged_contents() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     git(root, &["init", "-q", "--template="]);
-    fs::write(root.join("source.rs"), b"a\nb\nc\n").unwrap();
-    git(root, &["add", "--", "source.rs"]);
-    fs::write(root.join("source.rs"), b"a\n").unwrap();
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::create_dir(root.join("vendored_fixture")).unwrap();
+    let source = "// Данные\r\nfn example() {}\r\n// no final newline";
+    for file in ["a.rs", "b.rs"] {
+        fs::write(root.join(file), source).unwrap();
+    }
+    fs::write(root.join("tests/example.rs"), "fn test_fixture() {}\n").unwrap();
+    fs::write(root.join("empty.rs"), "").unwrap();
+    fs::write(
+        root.join("generated.rs"),
+        "\u{feff}// @generated\r\nfn generated() {}\n",
+    )
+    .unwrap();
+    fs::write(root.join("vendored_fixture/ignored.rs"), [0xff]).unwrap();
+    git(root, &["add", "--all"]);
+    fs::write(root.join("a.rs"), "fn working_only() {}\n").unwrap();
+    fs::remove_file(root.join("b.rs")).unwrap();
+
     let output = doctor(root, &["hotspots", "--staged", "--json"]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["files"][0]["lines"], 3);
+    assert_eq!(report["selected_files"], 6);
+    assert_eq!(report["ranked_files"], 4);
+    assert_eq!(report["excluded_generated"], 1);
+    assert_eq!(report["excluded_vendor"], 1);
+    assert_eq!(
+        report["files"],
+        json!([
+            {"file": "a.rs", "lines": 3, "kind": "source"},
+            {"file": "b.rs", "lines": 3, "kind": "source"},
+            {"file": "tests/example.rs", "lines": 1, "kind": "test"},
+            {"file": "empty.rs", "lines": 0, "kind": "source"}
+        ])
+    );
 }
 
 #[test]
