@@ -46,8 +46,15 @@ impl TestDatabase {
         migration
             .execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY NOT NULL)")
             .await?;
+        // Channel's OAuth binding migration expects the Auth owner's composite key.
         migration
-            .execute_unprepared("CREATE TABLE oauth_apps (id UUID PRIMARY KEY NOT NULL)")
+            .execute_unprepared(
+                "CREATE TABLE oauth_apps (
+                    id UUID PRIMARY KEY NOT NULL,
+                    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+                    UNIQUE (tenant_id, id)
+                )",
+            )
             .await?;
         let manager = SchemaManager::new(&migration);
         create_owner_operation_receipts_table(&manager).await?;
