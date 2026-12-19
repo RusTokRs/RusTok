@@ -8,7 +8,7 @@ use rustok_api::{Permission, has_effective_permission};
 pub use rustok_auth::{UserItem, UsersListParams, UsersResponse};
 use rustok_web::json_response;
 use sea_orm::{
-    ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
     sea_query::{Expr, LikeExpr},
 };
 use uuid::Uuid;
@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::extractors::{auth::CurrentUser, tenant::CurrentTenant};
 use crate::models::users::{self, Column as UserColumn};
 use crate::services::server_runtime_context::ServerRuntimeContext;
+use crate::services::user_directory;
 
 fn map_user(m: users::Model) -> UserItem {
     UserItem {
@@ -46,10 +47,6 @@ fn literal_search_pattern(search: &str) -> String {
     }
     pattern.push('%');
     pattern
-}
-
-fn page_out_of_range(page: u64, page_size: u64, total: u64) -> bool {
-    page > total.div_ceil(page_size)
 }
 
 fn ordered_tenant_users_query(tenant_id: Uuid) -> sea_orm::Select<users::Entity> {
@@ -116,19 +113,11 @@ async fn list_users(
         query = query.filter(UserColumn::Status.eq(status));
     }
 
-    let paginator = query.paginate(ctx.db(), page_size);
-    let total = paginator.num_items().await?;
-    // Avoid enormous offsets (and possible backend integer overflows) for a
-    // syntactically valid but out-of-range page number.
-    let rows = if page_out_of_range(page, page_size, total) {
-        Vec::new()
-    } else {
-        paginator.fetch_page(page - 1).await?
-    };
-
+    let offset = (page - 1).saturating_mul(page_size);
+    let snapshot = user_directory::load_page(ctx.db(), query, offset, page_size).await?;
     Ok(json_response(UsersResponse {
-        users: rows.into_iter().map(map_user).collect(),
-        total,
+        users: snapshot.rows.into_iter().map(map_user).collect(),
+        total: snapshot.total,
         page,
         page_size,
     }))
@@ -210,15 +199,6 @@ mod tests {
             .build(DbBackend::Sqlite);
         let sql = statement.to_string();
         assert!(sql.contains("ESCAPE '|'"), "{sql}");
-    }
-
-    #[test]
-    fn out_of_range_pages_are_empty_without_large_sql_offsets() {
-        assert!(page_out_of_range(u64::MAX, 20, 100));
-        assert!(page_out_of_range(1, 20, 0));
-        assert!(!page_out_of_range(1, 20, 20));
-        assert!(!page_out_of_range(5, 20, 100));
-        assert!(page_out_of_range(6, 20, 100));
     }
 
     #[test]

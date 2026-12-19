@@ -800,6 +800,7 @@ pub mod tenant_generation_delivery_gate;
 pub mod tenant_locale_generation;
 pub mod topic_field_service;
 pub mod user_admin_guard;
+pub(crate) mod user_directory;
 pub mod user_field_service;
 mod worker_service_context;
 #[cfg(test)]

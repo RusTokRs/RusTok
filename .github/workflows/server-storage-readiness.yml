@@ -6,6 +6,9 @@ on:
     paths:
       - "apps/server/Cargo.toml"
       - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/controllers/users.rs"
+      - "apps/server/src/graphql/queries.rs"
+      - "apps/server/src/services/user_directory.rs"
       - "apps/server/src/services/storage_health_probe.rs"
       - "apps/server/src/services/settings_service.rs"
       - "apps/server/src/services/email/recovery_delivery/postgres_tests.rs"
@@ -14,6 +17,9 @@ on:
     paths:
       - "apps/server/Cargo.toml"
       - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/controllers/users.rs"
+      - "apps/server/src/graphql/queries.rs"
+      - "apps/server/src/services/user_directory.rs"
       - "apps/server/src/services/storage_health_probe.rs"
       - "apps/server/src/services/settings_service.rs"
       - "apps/server/src/services/email/recovery_delivery/postgres_tests.rs"
@@ -54,3 +60,7 @@ jobs:
           cargo test --locked -p rustok-server --no-default-features --lib 'services::storage_health_probe::tests'
       - name: Test SQLite settings write admission
         run: cargo test --locked -p rustok-server --no-default-features --lib 'services::settings_service::tests::sqlite_settings_cas_'
+      - name: Test consistent user directory pagination
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::user_directory::tests'
+          cargo test --locked -p rustok-server --no-default-features --lib 'controllers::users::tests'
