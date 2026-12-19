@@ -1,4 +1,4 @@
-name: Server readiness regressions
+name: Server runtime regressions
 
 on:
   push:
@@ -7,12 +7,14 @@ on:
       - "apps/server/Cargo.toml"
       - "apps/server/src/controllers/health.rs"
       - "apps/server/src/services/storage_health_probe.rs"
+      - "apps/server/src/services/settings_service.rs"
       - ".github/workflows/server-storage-readiness.yml"
   pull_request:
     paths:
       - "apps/server/Cargo.toml"
       - "apps/server/src/controllers/health.rs"
       - "apps/server/src/services/storage_health_probe.rs"
+      - "apps/server/src/services/settings_service.rs"
       - ".github/workflows/server-storage-readiness.yml"
 
 permissions:
@@ -48,3 +50,5 @@ jobs:
           cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::registry_iggy_schema_'
           cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::delegated_outbox_'
           cargo test --locked -p rustok-server --no-default-features --lib 'services::storage_health_probe::tests'
+      - name: Test SQLite settings write admission
+        run: cargo test --locked -p rustok-server --no-default-features --lib 'services::settings_service::tests::sqlite_settings_cas_'

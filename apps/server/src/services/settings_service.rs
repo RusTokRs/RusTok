@@ -1,5 +1,6 @@
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, TransactionTrait, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
+    TransactionTrait, sea_query::Expr,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -887,6 +888,16 @@ impl SettingsService {
         expected_schema_version: Option<i32>,
     ) -> Result<Option<SettingsSnapshot>, SettingsError> {
         let tx = ctx.db().begin().await?;
+        if ctx.db().get_database_backend() == DbBackend::Sqlite {
+            // Reserve SQLite's writer before fixing the revision/secret
+            // snapshot. Upgrading a read transaction under contention can
+            // fail immediately with SQLITE_BUSY instead of entering the CAS.
+            // A zero-row UPDATE takes the write lock without firing triggers.
+            tx.execute_unprepared(
+                "UPDATE platform_settings SET schema_version = schema_version WHERE 0",
+            )
+            .await?;
+        }
         let existing = Entity::find_by_category(&tx, tenant_id, cat).await?;
         if let Some(expected) = expected_schema_version {
             let current = existing.as_ref().map(|row| row.schema_version).unwrap_or(0);
@@ -2131,6 +2142,94 @@ mod tests {
             .expect("settings row");
         assert_eq!(row.schema_version, 2);
         assert_eq!(row.settings["site_name"], json!("second"));
+    }
+
+    #[tokio::test]
+    async fn sqlite_settings_cas_waits_for_the_writer_before_reading_revision() {
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_outbox::OutboxTransport;
+        use sea_orm::{ConnectOptions, Database};
+        use sea_orm_migration::MigratorTrait;
+        use std::{sync::Arc, time::Duration};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.sqlite");
+        let mut options = ConnectOptions::new(format!("sqlite://{}?mode=rwc", path.display()));
+        options.max_connections(1);
+        let writer = Database::connect(options.clone()).await.unwrap();
+        writer
+            .execute_unprepared("PRAGMA journal_mode = WAL")
+            .await
+            .unwrap();
+        SqliteTestMigrator::up(&writer, None).await.unwrap();
+        let tenant = crate::models::tenants::ActiveModel::new("Settings tenant", "settings-wal")
+            .insert(&writer)
+            .await
+            .unwrap();
+        ActiveModel::new(
+            tenant.id,
+            category::GENERAL,
+            json!({"site_name": "before"}),
+            None,
+        )
+        .insert(&writer)
+        .await
+        .unwrap();
+
+        let contender = Database::connect(options).await.unwrap();
+        contender
+            .execute_unprepared("PRAGMA busy_timeout = 5000")
+            .await
+            .unwrap();
+        let ctx = ServerRuntimeContext::new(contender.clone(), Default::default());
+        let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(contender)));
+        let validators = ValidatorRegistry::default();
+
+        let tx = writer.begin().await.unwrap();
+        Entity::update_many()
+            .col_expr(
+                platform_settings::Column::Settings,
+                Expr::value(json!({"site_name": "winner"})),
+            )
+            .col_expr(platform_settings::Column::SchemaVersion, Expr::value(2))
+            .filter(platform_settings::Column::TenantId.eq(tenant.id))
+            .filter(platform_settings::Column::Category.eq(category::GENERAL))
+            .exec(&tx)
+            .await
+            .unwrap();
+        assert_eq!(
+            SettingsService::get_snapshot(&ctx, tenant.id, category::GENERAL)
+                .await
+                .unwrap()
+                .schema_version,
+            1,
+            "WAL permits reads while the other transaction holds the writer",
+        );
+
+        let mut attempt = std::pin::pin!(SettingsService::update_if_current(
+            &ctx,
+            &bus,
+            tenant.id,
+            category::GENERAL,
+            json!({"site_name": "stale"}),
+            Some(Uuid::new_v4()),
+            &validators,
+            1,
+        ));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), &mut attempt)
+                .await
+                .is_err(),
+            "a competing write must wait rather than promoting a stale read",
+        );
+        tx.commit().await.unwrap();
+        assert!(matches!(attempt.await, Err(SettingsError::WriteConflict)));
+
+        let stored = SettingsService::get_snapshot(&ctx, tenant.id, category::GENERAL)
+            .await
+            .unwrap();
+        assert_eq!(stored.schema_version, 2);
+        assert_eq!(stored.settings["site_name"], "winner");
     }
 
     #[tokio::test]
