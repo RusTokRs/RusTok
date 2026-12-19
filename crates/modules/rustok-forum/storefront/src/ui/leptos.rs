@@ -5,14 +5,14 @@ use rustok_api::normalize_locale_tag;
 use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::RichTextHtml;
-use rustok_ui_leptos::{TableOfContents, TocItem};
+use rustok_ui_leptos::{Button, ButtonVariant, Size, TableOfContents, TocItem};
 
 use super::category_overview::CategoryOverview;
 use super::composer::{ComposerSignal, ForumComposer};
 use super::member_card::{ForumAuthorBadge, member_card_context};
 use super::timeline::TimelineScroller;
 use super::topic_feed::{ForumFeedControls, ForumTopicFeed};
-use crate::core::{ComposerQuote, ComposerState};
+use crate::core::{ComposerQuote, ComposerState, ForumReplyCursorWalk, ForumReplyNavigation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForumViewMode {
@@ -365,6 +365,8 @@ fn ForumShowcase(
     let replies_page = RwSignal::new(replies);
     let (replies_busy, set_replies_busy) = signal(false);
     let (replies_error, set_replies_error) = signal(Option::<String>::None);
+    let (jump_incomplete, set_jump_incomplete) = signal(false);
+    let thread_end = NodeRef::<leptos::html::Div>::new();
     let feed_category_id = selected_category_id.clone();
     let feed_locale = showcase_locale.clone();
     let thread_topic_id = selected_topic_id.clone();
@@ -420,7 +422,7 @@ fn ForumShowcase(
             set_topics_busy.set(false);
         });
     });
-    let load_more_replies = Callback::new(move |_: ()| {
+    let load_more_replies = Callback::new(move |target: ForumReplyNavigation| {
         if !scope.current()
             || replies_busy.get()
             || !forum_page_is_current(resource_key, &reply_page_key)
@@ -430,34 +432,87 @@ fn ForumShowcase(
         let Some(topic_id) = thread_topic_id.clone() else {
             return;
         };
-        let Some(cursor) = replies_page.get().next_cursor else {
+        let Some(cursor) = replies_page.with_untracked(|page| page.next_cursor.clone()) else {
             return;
         };
         let locale = thread_locale.clone();
         let requested_key = reply_page_key.clone();
         set_replies_busy.set(true);
         set_replies_error.set(None);
+        set_jump_incomplete.set(false);
         spawn_local(async move {
-            if !scope.current() || !forum_page_is_current(resource_key, &requested_key) {
-                if scope.current() {
+            let mut cursor = Some(cursor);
+            let mut walk = ForumReplyCursorWalk::new(target);
+            let mut accepted_pages = Vec::new();
+            let mut error_message = None;
+            while let Some(next) = cursor.as_deref() {
+                if !scope.current() || !forum_page_is_current(resource_key, &requested_key) {
                     let _ = set_replies_busy.try_update(|value| *value = false);
+                    return;
                 }
-                return;
+                if !walk.request(next) {
+                    break;
+                }
+                let result = transport::fetch_storefront_forum_reply_page(
+                    scope,
+                    topic_id.clone(),
+                    next.to_owned(),
+                    locale.clone(),
+                )
+                .await;
+                if !scope.current() || replies_page.try_with_untracked(|_| ()).is_none() {
+                    return;
+                }
+                if !forum_page_is_current(resource_key, &requested_key) {
+                    set_replies_busy.set(false);
+                    return;
+                }
+                match result {
+                    Ok(page) if walk.accepts_next(page.next_cursor.as_deref()) => {
+                        cursor = page.next_cursor.clone();
+                        accepted_pages.push(page);
+                    }
+                    Ok(_) => {
+                        error_message = Some(t(
+                            locale.as_deref(),
+                            "forum.thread.cursorStalled",
+                            "The replies cursor did not advance.",
+                        ));
+                        break;
+                    }
+                    Err(error) => {
+                        error_message = Some(error.to_string());
+                        break;
+                    }
+                }
             }
-            let result =
-                transport::fetch_storefront_forum_reply_page(scope, topic_id, cursor, locale).await;
-            if !scope.current() || replies_page.try_get_untracked().is_none() {
-                return;
+            // Publish one batch to keep the mounted timeline stable during the
+            // walk. A retry resumes after the last successfully admitted page.
+            if !accepted_pages.is_empty() {
+                replies_page.update(|state| {
+                    for page in accepted_pages {
+                        state.append_page(page);
+                    }
+                });
             }
-            if !forum_page_is_current(resource_key, &requested_key) {
-                set_replies_busy.set(false);
-                return;
-            }
-            match result {
-                Ok(page) => replies_page.update(|state| state.append_page(page)),
-                Err(error) => set_replies_error.set(Some(error.to_string())),
-            }
+            let succeeded = error_message.is_none();
+            set_replies_error.set(error_message);
             set_replies_busy.set(false);
+            if succeeded && target == ForumReplyNavigation::End {
+                set_jump_incomplete.set(cursor.is_some());
+                request_animation_frame(move || {
+                    if scope.current()
+                        && forum_page_is_current(resource_key, &requested_key)
+                        && let Some(Some(end)) = thread_end.try_get_untracked()
+                        && end.is_connected()
+                    {
+                        if end.focus().is_err() {
+                            leptos::logging::warn!("Could not focus the forum thread end");
+                        }
+                        end.scroll_into_view();
+                    }
+                });
+            }
         });
     });
 
@@ -539,6 +594,8 @@ fn ForumShowcase(
                                 replies=replies_page
                                 paging_busy=replies_busy
                                 paging_error=replies_error
+                                jump_incomplete
+                                thread_end
                                 on_load_more=load_more_replies
                                 replies_total=selected_topic
                                     .as_ref()
@@ -761,7 +818,9 @@ fn ForumThreadPanel(
     mutation_busy: ReadSignal<bool>,
     paging_busy: ReadSignal<bool>,
     paging_error: ReadSignal<Option<String>>,
-    on_load_more: Callback<()>,
+    jump_incomplete: ReadSignal<bool>,
+    thread_end: NodeRef<leptos::html::Div>,
+    on_load_more: Callback<ForumReplyNavigation>,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let open_thread_title = t(locale.as_deref(), "forum.thread.openTitle", "Open a thread");
@@ -853,6 +912,12 @@ fn ForumThreadPanel(
         "Could not load the next replies page",
     );
     let paging_locale = locale.clone();
+    let resume_jump_label = t(locale.as_deref(), "forum.timeline.toEnd", "Jump to end");
+    let incomplete_label = t(
+        locale.as_deref(),
+        "forum.thread.jumpIncomplete",
+        "More replies remain. Use Jump to end again to keep going.",
+    );
 
     view! {
         <div class=if full_topic { "grid gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]" } else { "relative flex gap-3 xl:sticky xl:top-6 xl:self-start" }>
@@ -1041,7 +1106,7 @@ fn ForumThreadPanel(
                                                 type="button"
                                                 class="inline-flex items-center gap-1.5 rounded-xl border border-primary/30 bg-primary/5 px-4 py-2 text-sm font-semibold text-primary transition hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-60"
                                                 disabled=move || paging_busy.get()
-                                                on:click=move |_| on_load_more.run(())
+                                                on:click=move |_| on_load_more.run(ForumReplyNavigation::NextPage)
                                             >
                                                 {move || if paging_busy.get() {
                                                     loading_label.clone()
@@ -1064,7 +1129,19 @@ fn ForumThreadPanel(
                     .into_any()
                 }}
             </div>
-            <div id="forum-thread-end" class="scroll-mt-24">
+            <div id="forum-thread-end" node_ref=thread_end tabindex="-1" class="scroll-mt-24">
+                <p role="status" class="text-sm text-muted-foreground">
+                    {move || jump_incomplete.get().then(|| incomplete_label.clone())}
+                </p>
+                {move || {
+                    let resume_jump_label = resume_jump_label.clone();
+                    jump_incomplete.get().then(|| view! {
+                        <Button variant=ButtonVariant::Outline size=Size::Sm loading=paging_busy
+                            on_click=Box::new(move || on_load_more.run(ForumReplyNavigation::End))>
+                            {resume_jump_label}
+                        </Button>
+                    })
+                }}
                 {full_topic.then(|| view! {
                     <a href="#forum-thread-top" class="inline-flex text-xs text-muted-foreground hover:underline lg:hidden">
                         {to_top_label}
@@ -1076,6 +1153,12 @@ fn ForumThreadPanel(
         {move || {
             let page = replies.get();
             let loaded = u64::try_from(page.items.len()).unwrap_or(u64::MAX).saturating_add(1);
+            let has_more = page.has_more();
+            let total = if has_more {
+                replies_total.saturating_add(1).max(loaded.saturating_add(1))
+            } else {
+                loaded
+            };
             let mut items = vec![TocItem::new("forum-thread-top", outline_title.clone(), 2)];
             if !page.items.is_empty() {
                 items.push(TocItem::new("forum-thread-replies", outline_replies.clone(), 2));
@@ -1090,7 +1173,8 @@ fn ForumThreadPanel(
                     "self-start space-y-3 lg:sticky lg:top-20"
                 }>
                     {full_topic.then(|| view! { <TableOfContents items title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
-                    <TimelineScroller loaded_posts=loaded total_posts=replies_total.saturating_add(1) />
+                    <TimelineScroller loaded_posts=loaded total_posts=total has_more paging_busy
+                        on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End)) />
                 </div>
             }
         }}

@@ -96,6 +96,10 @@ jobs:
         id: seo
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: cargo +1.100.1 test --locked -p rustok-forum --test canonical_route_seo_policy_contract 2>&1 | tee "$RUNNER_TEMP/forum-seo.log"
+      - name: Test forum storefront reply navigation
+        id: storefront
+        if: ${{ !cancelled() }}
+        run: cargo +1.100.1 test --locked -p rustok-forum-storefront --lib reply_cursor_walk 2>&1 | tee "$RUNNER_TEMP/forum-storefront.log"
       # Publish bounded diagnostics through the GitHub API, since Actions log
       # downloads can be inaccessible from restricted authoring environments.
       # This reports actual step outcomes and cannot turn a failed job green.
@@ -110,7 +114,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, subprocess
           steps = json.loads(os.environ["STEP_OUTCOMES"])
-          for key in ("format", "compile", "clippy", "units", "manifest", "creates", "seo"):
+          for key in ("format", "compile", "clippy", "units", "manifest", "creates", "seo", "storefront"):
               outcome = steps.get(key, {}).get("outcome", "skipped")
               log = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"forum-{key}.log"
               text = log.read_text(errors="replace") if log.exists() else "Command did not run."

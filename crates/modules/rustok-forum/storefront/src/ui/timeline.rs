@@ -1,19 +1,22 @@
 use leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use crate::i18n::{count_message, t};
 
 /// Read-progress rail for a forum thread.
 ///
 /// `loaded_posts` is how many posts the reader actually has in the document (the topic plus every
-/// reply page appended so far) and `total_posts` is the owner-authored thread size. The filled
-/// share is therefore "how far the loaded window reaches", never a pretend cursor position inside
-/// posts the reader has not fetched. The jump controls are real in-document anchors: they used to
-/// be buttons with no handler, which read as a working control and did nothing.
+/// reply page appended so far). The loaded window is never presented as the current
+/// reading position. At the end of pagination the action is a plain anchor; otherwise
+/// it follows the owner cursor before scrolling.
 #[component]
 pub fn TimelineScroller(
-    #[prop(default = 1)] loaded_posts: u64,
-    #[prop(default = 1)] total_posts: u64,
+    loaded_posts: u64,
+    total_posts: u64,
+    has_more: bool,
+    paging_busy: ReadSignal<bool>,
+    on_jump_to_end: Callback<()>,
 ) -> impl IntoView {
     if total_posts <= 1 {
         return view! { <div class="hidden"></div> }.into_any();
@@ -25,11 +28,7 @@ pub fn TimelineScroller(
         "forum.timeline.toTop",
         "Jump to the first post",
     );
-    let to_end_label = t(
-        locale.as_deref(),
-        "forum.timeline.toEnd",
-        "Jump to the last loaded post",
-    );
+    let to_end_label = t(locale.as_deref(), "forum.timeline.toEnd", "Jump to end");
     let loaded_hint = count_message(
         locale.as_deref(),
         "forum.timeline.loaded",
@@ -92,14 +91,23 @@ pub fn TimelineScroller(
                 <span class="text-[10px] text-muted-foreground">{total_posts}</span>
             </div>
 
-            <a
-                href="#forum-thread-end"
-                class="rounded-xl p-1.5 text-xs text-muted-foreground transition hover:bg-muted hover:text-foreground"
-                title=to_end_label.clone()
-                aria-label=to_end_label
-            >
-                "\u{2193}"
-            </a>
+            {if has_more {
+                view! {
+                    <Button variant=ButtonVariant::Ghost size=Size::Icon
+                        loading=paging_busy aria_label=to_end_label
+                        on_click=Box::new(move || on_jump_to_end.run(())) >
+                        <span aria-hidden="true">"↓"</span>
+                    </Button>
+                }.into_any()
+            } else {
+                view! {
+                    <a href="#forum-thread-end"
+                        class="rounded-xl p-1.5 text-xs text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                        title=to_end_label.clone() aria-label=to_end_label>
+                        "↓"
+                    </a>
+                }.into_any()
+            }}
         </aside>
     }
     .into_any()

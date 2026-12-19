@@ -171,7 +171,7 @@ for (const name of [
 // page instead of leaving the list silently short. The header count stays owner-authored.
 const ui = read(paths.ui);
 requireText(ui, "let load_more_topics = Callback::new(move |_: ()| {", "topic page loader");
-requireText(ui, "let load_more_replies = Callback::new(move |_: ()| {", "reply page loader");
+requireText(ui, "let load_more_replies = Callback::new(move |target: ForumReplyNavigation| {", "reply page loader");
 requireText(
   ui,
   "topics_page.update(|state| state.append_page(page))",
@@ -179,8 +179,8 @@ requireText(
 );
 requireText(
   ui,
-  "replies_page.update(|state| state.append_page(page))",
-  "reply pages append through the model"
+  "state.append_page(page);",
+  "reply pages append through the model in a single batch"
 );
 requireText(
   ui,
@@ -189,7 +189,7 @@ requireText(
 );
 requireText(
   ui,
-  "set_replies_error.set(Some(error.to_string()))",
+  "set_replies_error.set(error_message)",
   "reply page failures are surfaced"
 );
 // The initial result must retain the key used by its fetch, not adopt whatever
@@ -212,7 +212,10 @@ for (const [loader, end] of [
   const finish = ui.indexOf(end, start);
   const body = ui.slice(start, finish);
   requireText(body, "forum_page_is_current(resource_key, &requested_key)", `${loader} response scope fence`);
-  requireText(body, `${loader}_page.try_get_untracked().is_none()`, `${loader} disposal fence`);
+  const disposal = loader === "topics"
+    ? "topics_page.try_get_untracked().is_none()"
+    : "replies_page.try_with_untracked(|_| ()).is_none()";
+  requireText(body, disposal, `${loader} disposal fence`);
   requireText(body, `forum_page_is_current(resource_key, &${loader === "topics" ? "topic" : "reply"}_page_key)`, `${loader} dispatch scope fence`);
 }
 requireText(ui, "on_load_more=load_more_topics", "feed receives the loader");
@@ -236,25 +239,28 @@ for (const [label, source] of [
 ]) {
   requireText(source, "paging_busy: ReadSignal<bool>", `${label} busy prop`);
   requireText(source, "paging_error: ReadSignal<Option<String>>", `${label} error prop`);
-  requireText(source, "on_load_more: Callback<()>", `${label} loader prop`);
+  requireText(source, label === "topic feed" ? "on_load_more: Callback<()>" : "on_load_more: Callback<ForumReplyNavigation>", `${label} loader prop`);
   requireText(source, "has_more.then(", `${label} cursor-gated control`);
   requireText(source, "disabled=move || paging_busy.get()", `${label} re-entrancy guard`);
-  requireText(source, "on_load_more.run(())", `${label} loader call`);
+  requireText(source, label === "topic feed" ? "on_load_more.run(())" : "on_load_more.run(ForumReplyNavigation::NextPage)", `${label} loader call`);
 }
 requireText(feed, 'forum.feed.loaded', "feed loaded counter key");
 requireText(ui, 'forum.thread.loaded', "thread loaded counter key");
 requireText(feed, "topics: RwSignal<ForumTopicPage>", "feed reads the paged topic list");
 requireText(ui, "replies: RwSignal<ForumReplyPage>", "thread reads the paged reply list");
 
-// The timeline reports the loaded window, not a pretend position, and its jump controls are real
-// anchors: an unhandled button is how this control shipped before.
+// The timeline reports the loaded window, not a pretend position. The end
+// anchor is available after exhaustion; before that, a real action follows the cursor.
 const timeline = read(paths.timeline);
 requireText(timeline, "loaded_posts: u64", "timeline loaded count");
 forbidText(timeline, "current_post", "timeline must not claim a cursor position");
 requireText(timeline, 'href="#forum-thread-top"', "timeline jump to first post");
 requireText(timeline, 'href="#forum-thread-end"', "timeline jump to newest post");
 requireText(timeline, 'role="progressbar"', "timeline exposes progress to assistive tech");
-forbidText(timeline, "<button", "timeline controls must be actionable links");
+requireText(timeline, "if has_more", "the end action is cursor-gated");
+requireText(timeline, "on_jump_to_end.run(())", "the timeline wires the jump action");
+requireText(ui, "walk.accepts_next(page.next_cursor.as_deref())", "the jump rejects repeated cursors");
+requireText(ui, "on_load_more.run(ForumReplyNavigation::End)", "the thread requests bounded end traversal");
 
 // Count-bearing and slug-bearing catalog messages need bound Fluent arguments: resolved through `t`
 // they fail formatting in every locale and silently render the English caller literal, so the

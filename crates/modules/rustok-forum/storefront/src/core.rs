@@ -206,6 +206,44 @@ pub(crate) fn category_context<'a>(
     (ancestors, children)
 }
 
+const MAX_THREAD_NAVIGATION_PAGES: usize = 20;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ForumReplyNavigation {
+    NextPage,
+    End,
+}
+
+/// One user gesture may follow a bounded number of opaque owner cursors.
+pub(crate) struct ForumReplyCursorWalk {
+    remaining: usize,
+    requested: std::collections::HashSet<String>,
+}
+
+impl ForumReplyCursorWalk {
+    pub(crate) fn new(target: ForumReplyNavigation) -> Self {
+        Self {
+            remaining: match target {
+                ForumReplyNavigation::NextPage => 1,
+                ForumReplyNavigation::End => MAX_THREAD_NAVIGATION_PAGES,
+            },
+            requested: Default::default(),
+        }
+    }
+
+    pub(crate) fn request(&mut self, cursor: &str) -> bool {
+        if self.remaining == 0 || !self.requested.insert(cursor.to_owned()) {
+            return false;
+        }
+        self.remaining -= 1;
+        true
+    }
+
+    pub(crate) fn accepts_next(&self, cursor: Option<&str>) -> bool {
+        cursor.is_none_or(|cursor| !self.requested.contains(cursor))
+    }
+}
+
 pub(crate) fn thread_reply_anchor(id: &str) -> String {
     format!("forum-reply-{id}")
 }
@@ -417,6 +455,31 @@ mod tests {
         assert_eq!(forum_storefront_quote_revision(None), None);
         assert!(forum_storefront_composer_has_text(" a "));
         assert!(!forum_storefront_composer_has_text("   \n "));
+    }
+
+    #[test]
+    fn reply_cursor_walk_bounds_each_gesture_and_accepts_real_end() {
+        let mut next = ForumReplyCursorWalk::new(ForumReplyNavigation::NextPage);
+        assert!(next.request("first"));
+        assert!(!next.request("second"));
+        let mut jump = ForumReplyCursorWalk::new(ForumReplyNavigation::End);
+        for i in 0..MAX_THREAD_NAVIGATION_PAGES {
+            assert!(jump.request(&i.to_string()));
+        }
+        assert!(!jump.request("another"));
+        assert!(jump.accepts_next(Some("another")));
+        assert!(jump.accepts_next(None));
+    }
+
+    #[test]
+    fn reply_cursor_walk_rejects_immediate_and_multistep_cycles() {
+        let mut jump = ForumReplyCursorWalk::new(ForumReplyNavigation::End);
+        assert!(jump.request("a"));
+        assert!(!jump.accepts_next(Some("a")));
+        assert!(jump.accepts_next(Some("b")));
+        assert!(jump.request("b"));
+        assert!(!jump.accepts_next(Some("a")));
+        assert!(!jump.request("a"));
     }
 
     #[test]
