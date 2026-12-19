@@ -40,6 +40,20 @@ requires owner-published SQL, one approved PostgreSQL snapshot and isolated
 tests. The existing Product replay, Inventory and Pricing bridges do not
 authorize a second serving path.
 
+The localized PostgreSQL Product axis read and the canonical Index assignment
+relation use different query shapes. The opt-in fixture
+[`postgres_product_search_axis_assignments_match_index_in_one_snapshot`](../tests/product_linked_target_availability_equivalence_postgres.rs)
+compares their exact SKU/axis/option tuples in a held read snapshot and a fresh
+snapshot after a concurrent SKU option change. It also checks the requested and
+fallback labels. This authored regression does not measure storefront latency.
+
+```sh
+RUSTOK_INDEX_TEST_DATABASE_URL='<disposable PostgreSQL URL>' \
+  cargo test --locked -p rustok-distribution --features mod-pricing,mod-inventory,mod-region \
+  --test product_linked_target_availability_equivalence_postgres \
+  postgres_product_search_axis_assignments_match_index_in_one_snapshot -- --ignored --exact
+```
+
 The `mod-product` profile builds the in-process Product Taxonomy adapter.
 When the registry includes both Groups and Taxonomy, the distribution publishes
 the Groups Taxonomy factory in the shared runtime extensions. Both native

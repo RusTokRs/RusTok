@@ -229,6 +229,138 @@ async fn axis_terms_match_one_variant_before_count_and_pagination() -> TestResul
     cleanup
 }
 
+#[tokio::test]
+#[ignore = "requires an isolated RUSTOK_INDEX_TEST_DATABASE_URL PostgreSQL database"]
+async fn postgres_product_search_axis_assignments_match_index_in_one_snapshot() -> TestResult<()> {
+    let database = TestDatabase::setup()
+        .await?
+        .ok_or("explicit test database required")?;
+    let result = verify_postgres_axis_assignment_parity(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn verify_postgres_axis_assignment_parity(database: &TestDatabase) -> TestResult<()> {
+    use rustok_product::{CatalogService, index_projection::PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM};
+    use sea_orm::{AccessMode, DatabaseTransaction, IsolationLevel, TransactionTrait};
+
+    type Assignment = (Uuid, Uuid, Uuid);
+
+    async fn assert_parity_in(
+        txn: &DatabaseTransaction,
+        catalog: &CatalogService,
+        expected: &[Assignment],
+        translated: (Uuid, Uuid),
+        fallback: (Uuid, Uuid),
+    ) -> TestResult<()> {
+        let index = txn
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                format!(
+                    "SELECT pv.id AS variant_id, pvav.attribute_id, pvao.option_id
+                     {PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM}
+                     WHERE pv.tenant_id = $1 AND pv.product_id = $2
+                     ORDER BY pv.id, pvav.attribute_id, pvao.option_id"
+                ),
+                [TENANT_ID.into(), PRODUCT_A_ID.into()],
+            ))
+            .await?
+            .into_iter()
+            .map(|row| -> Result<Assignment, sea_orm::DbErr> {
+                Ok((
+                    row.try_get("", "variant_id")?,
+                    row.try_get("", "attribute_id")?,
+                    row.try_get("", "option_id")?,
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(index, expected);
+        let facts = catalog
+            .project_search_variant_axes_in(txn, TENANT_ID, PRODUCT_A_ID, "fr", "en", Some("alpha"))
+            .await?
+            .ok_or("missing published Product axis facts")?;
+        let mut assignments = Vec::new();
+        let mut labels = std::collections::BTreeMap::new();
+        for variant in facts.variants {
+            for axis in variant.axis_values {
+                assignments.push((variant.variant_id, axis.attribute_id, axis.option_id));
+                labels.insert((axis.attribute_id, axis.option_id), axis.label);
+            }
+        }
+        assignments.sort_unstable();
+        assert_eq!(assignments, index);
+        assert_eq!(
+            labels.get(&translated).and_then(|label| label.as_deref()),
+            Some("Rouge"),
+        );
+        assert_eq!(
+            labels.get(&fallback).and_then(|label| label.as_deref()),
+            Some("Blue"),
+        );
+        Ok(())
+    }
+
+    let [color, size, red, blue, _, small, large, _, _] =
+        seed_sparse_axis_fixture(database).await?;
+    database
+        .writer
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE products SET status = 'active', published_at = now()
+             WHERE tenant_id = $1 AND id = $2",
+            [TENANT_ID.into(), PRODUCT_A_ID.into()],
+        ))
+        .await?;
+    database
+        .writer
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO product_attribute_option_translations (id, option_id, locale, label)
+             VALUES (gen_random_uuid(), $1, 'fr', 'Rouge'), (gen_random_uuid(), $1, 'en', 'Red'),
+                    (gen_random_uuid(), $2, 'en', 'Blue')",
+            [red.into(), blue.into()],
+        ))
+        .await?;
+    let catalog = CatalogService::new(
+        database.query.clone(),
+        rustok_core::events::TransactionalEventBus::read_only(),
+    )
+    .with_taxonomy_port(rustok_distribution::in_process_product_taxonomy_port(
+        database.query.clone(),
+    ));
+    let before = [
+        (VARIANT_A_ID, size, small),
+        (VARIANT_A_ID, color, red),
+        (EXTRA_VARIANT_ID, size, large),
+        (EXTRA_VARIANT_ID, color, blue),
+    ];
+    let held = database
+        .query
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    assert_parity_in(&held, &catalog, &before, (color, red), (color, blue)).await?;
+    reassign_fixture_axis_option(&database.writer, Uuid::from_u128(508), large, small).await?;
+    assert_parity_in(&held, &catalog, &before, (color, red), (color, blue)).await?;
+    held.rollback().await?;
+
+    let fresh = database
+        .query
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    let mut after = before;
+    after[2] = (EXTRA_VARIANT_ID, size, small);
+    assert_parity_in(&fresh, &catalog, &after, (color, red), (color, blue)).await?;
+    fresh.rollback().await?;
+    Ok(())
+}
+
 async fn run_axis_terms_scenario(database: &TestDatabase) -> TestResult<()> {
     use rustok_distribution::product_index::attribute_terms::variant_axis_scope;
     use rustok_product_ports::{ProductVariantAxisSelection, VariantAxisValueInput};
