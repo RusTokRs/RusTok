@@ -44,4 +44,5 @@ jobs:
           cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::guarded_check_times_out'
           cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::registry_schema_readiness_'
           cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::registry_iggy_schema_'
+          cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::delegated_outbox_'
           cargo test --locked -p rustok-server --no-default-features --lib 'services::storage_health_probe::tests'

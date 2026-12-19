@@ -115,7 +115,9 @@ their selected surface.
 - `email_backend` — non-critical configuration check of email transport: `smtp` must be enabled;
   `none` is explicitly reflected as degraded.
 - `outbox_pending_lag` — non-critical check of the age of the oldest pending event, enabled for
-  the active delivery profile uses the transactional outbox;
+  when the active delivery profile uses the transactional outbox. The standalone
+  Iggy profile marks the Outbox module inactive instead of degrading readiness
+  for missing SQL queue evidence;
 - `search_index_lag` — non-critical check of maximum lag between `search_documents.updated_at`
   and `search_documents.indexed_at`.
 

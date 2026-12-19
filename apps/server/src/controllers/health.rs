@@ -569,11 +569,13 @@ async fn finish_readiness_checks(
 
     checks.push(runtime_shutdown_check(ctx));
 
-    module_checks.extend(
-        host_backed_modules
-            .iter()
-            .map(|slug| project_host_backed_module(slug, ctx.settings(), &checks)),
-    );
+    let active_delivery_profile = ctx
+        .shared_map::<Arc<crate::services::event_transport_factory::EventRuntime>, _>(|runtime| {
+            runtime.delivery_profile
+        });
+    module_checks.extend(host_backed_modules.iter().map(|slug| {
+        project_host_backed_module(slug, ctx.settings(), active_delivery_profile, &checks)
+    }));
 
     // Stable output is useful to operators and avoids completion-order churn.
     checks.sort_by(|left, right| left.name.cmp(&right.name));
@@ -594,8 +596,22 @@ async fn finish_readiness_checks(
 fn project_host_backed_module(
     slug: &str,
     settings: &RustokSettings,
+    active_delivery_profile: Option<EventDeliveryProfile>,
     checks: &[ReadinessCheck],
 ) -> ReadinessCheck {
+    if slug == "outbox" && active_delivery_profile == Some(EventDeliveryProfile::Iggy) {
+        // Only the live standalone Iggy runtime disables the SQL relay. A
+        // desired profile or a missing runtime is not evidence that it is inactive.
+        return ReadinessCheck {
+            name: "module:outbox".to_string(),
+            kind: "module",
+            criticality: DependencyCriticality::NonCritical,
+            status: ReadinessStatus::Ok,
+            latency_ms: 0,
+            reason: Some("outbox inactive on standalone Iggy delivery profile".to_string()),
+        };
+    }
+
     let mut required: Vec<&str> = match slug {
         "email" => vec!["email_backend"],
         "events" => vec!["event_transport"],
@@ -3156,6 +3172,10 @@ mod tests {
     #[test]
     fn delegated_outbox_requires_its_own_live_queue_evidence() {
         let settings = RustokSettings::default();
+        let module_status = |slug, checks: &[ReadinessCheck]| {
+            project_host_backed_module(slug, &settings, Some(EventDeliveryProfile::Outbox), checks)
+                .status
+        };
         let evidence = |name: &str, status| ReadinessCheck {
             name: name.into(),
             kind: "dependency",
@@ -3165,29 +3185,49 @@ mod tests {
             reason: None,
         };
         let mut checks = vec![evidence("event_transport", ReadinessStatus::Ok)];
-        assert_eq!(
-            project_host_backed_module("events", &settings, &checks).status,
-            ReadinessStatus::Ok
-        );
-        assert_eq!(
-            project_host_backed_module("outbox", &settings, &checks).status,
-            ReadinessStatus::Degraded
-        );
+        assert_eq!(module_status("events", &checks), ReadinessStatus::Ok);
+        assert_eq!(module_status("outbox", &checks), ReadinessStatus::Degraded);
         checks.push(evidence("outbox_pending_lag", ReadinessStatus::Degraded));
-        assert_eq!(
-            project_host_backed_module("outbox", &settings, &checks).status,
-            ReadinessStatus::Degraded
-        );
+        assert_eq!(module_status("outbox", &checks), ReadinessStatus::Degraded);
         checks[1].status = ReadinessStatus::Ok;
-        assert_eq!(
-            project_host_backed_module("outbox", &settings, &checks).status,
-            ReadinessStatus::Ok
-        );
+        assert_eq!(module_status("outbox", &checks), ReadinessStatus::Ok);
         checks.push(evidence("email_backend", ReadinessStatus::Degraded));
-        assert_eq!(
-            project_host_backed_module("email", &settings, &checks).status,
-            ReadinessStatus::Degraded
+        assert_eq!(module_status("email", &checks), ReadinessStatus::Degraded);
+    }
+
+    #[test]
+    fn delegated_outbox_is_inactive_only_on_live_standalone_iggy() {
+        let mut settings = RustokSettings::default();
+        settings.events.delivery_profile = EventDeliveryProfile::Iggy;
+        let transport = check(
+            "event_transport",
+            DependencyCriticality::Critical,
+            ReadinessStatus::Ok,
+            None,
         );
+        let checks = [transport];
+
+        for profile in [
+            None,
+            Some(EventDeliveryProfile::Outbox),
+            Some(EventDeliveryProfile::OutboxIggy),
+        ] {
+            let outbox = project_host_backed_module("outbox", &settings, profile, &checks);
+            assert_eq!(outbox.status, ReadinessStatus::Degraded);
+            assert_eq!(
+                outbox.reason.as_deref(),
+                Some("host readiness check outbox_pending_lag is missing"),
+            );
+        }
+
+        let outbox = project_host_backed_module(
+            "outbox",
+            &settings,
+            Some(EventDeliveryProfile::Iggy),
+            &checks,
+        );
+        assert_eq!(outbox.status, ReadinessStatus::Ok);
+        assert_eq!(aggregate_status(&checks, &[outbox]), ReadinessStatus::Ok);
     }
 
     #[test]
