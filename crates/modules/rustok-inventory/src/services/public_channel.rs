@@ -12,6 +12,9 @@ use sea_orm::{
 use serde_json::Value;
 use uuid::Uuid;
 
+mod storefront_stock;
+pub use storefront_stock::in_process_storefront_stock_read_port;
+
 pub fn normalize_public_channel_slug(channel_slug: Option<&str>) -> Option<String> {
     channel_slug
         .map(str::trim)
@@ -370,6 +373,16 @@ where
     // tenant-less Inventory items or levels. A foreign/stale ID is not empty stock.
     require_tenant_variant_identities(db, tenant_id, variant_ids).await?;
 
+    load_stock_for_verified_skus(db, tenant_id, variant_ids, public_channel_slug).await
+}
+
+/// Called only after the selected Product authority has proved every SKU.
+async fn load_stock_for_verified_skus<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    variant_ids: &[Uuid],
+    public_channel_slug: Option<&str>,
+) -> Result<HashMap<Uuid, i32>, sea_orm::DbErr> {
     let item_to_variant = super::quantity::load_projection_item_bindings(db, variant_ids).await?;
     let levels = super::quantity::load_projection_levels(db, &item_to_variant).await?;
     if levels.is_empty() {

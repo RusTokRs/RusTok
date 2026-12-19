@@ -6,6 +6,43 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+/// Maximum real SKUs on one Product storefront detail.
+pub const MAX_STOREFRONT_STOCK_VARIANTS: usize = 256;
+/// Use only with a host-admitted tenant and public channel, never a browser-supplied override.
+pub const STOREFRONT_STOCK_READ_CLAIM: &str = "inventory.storefront_stock.read";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StorefrontStockRequest {
+    pub product_id: Uuid,
+    pub variant_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StorefrontVariantStock {
+    pub variant_id: Uuid,
+    /// Signed physical quantity: stocked minus reserved in visible, active locations.
+    pub available_quantity: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StorefrontStockSnapshot {
+    pub product_id: Uuid,
+    pub items: Vec<StorefrontVariantStock>,
+}
+
+/// Owner read of physical storefront stock, not orderability or a reservation.
+/// The selected Product owner must prove all SKU identities for this Product.
+/// Each success covers the exact requested SKUs in order. A proven zero is
+/// distinct from missing stock identity, incomplete coverage or unavailability.
+#[async_trait]
+pub trait StorefrontStockReadPort: Send + Sync {
+    async fn read_storefront_stock(
+        &self,
+        context: PortContext,
+        request: StorefrontStockRequest,
+    ) -> Result<StorefrontStockSnapshot, PortError>;
+}
+
 /// Transport-neutral owner boundary for checkout/storefront inventory availability and legacy
 /// quantity-based reservations.
 ///

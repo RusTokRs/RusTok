@@ -86,6 +86,9 @@ pub use product_inventory_port::{
     InventoryProductInventoryPortAdapter, in_process_product_inventory_port,
 };
 #[cfg(feature = "server")]
+pub use services::public_channel::in_process_storefront_stock_read_port;
+
+#[cfg(feature = "server")]
 pub use services::{
     BootstrapService, CatalogDeletionBlocker, CatalogDeletionError, InitialInventory,
     InventoryAvailabilityCheckResult, InventoryQuantityWriteResult,
