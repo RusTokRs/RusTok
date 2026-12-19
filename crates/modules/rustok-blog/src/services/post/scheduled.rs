@@ -120,7 +120,7 @@ impl PostService {
             };
             // PostgreSQL must observe a disable committed while waiting for
             // the lifecycle fence, even if the pool default changes.
-            use sea_orm::{ConnectionTrait, DbBackend, IsolationLevel};
+            use sea_orm::{DbBackend, IsolationLevel};
             let transaction = match self.db.get_database_backend() {
                 DbBackend::Postgres => {
                     self.db
