@@ -27,12 +27,12 @@ function fixture(options = {}) {
 name = "rustok-product-catalog-service"
 path = "src/bin/service.rs"
 required-features = ["service"]
-rustok-api.workspace = true
-rustok-outbox-storage.workspace = true
-rustok-product-ports.workspace = true
+rustok-api = { workspace = true, optional = true }
+rustok-outbox-storage = { workspace = true, optional = true }
+rustok-product-ports = { workspace = true, optional = true }
 service = ["rustok-product-ports/grpc-server"]
 rustok-telemetry = { workspace = true, optional = true }
-sea-orm.workspace = true
+sea-orm = { workspace = true, optional = true }
 tonic = { workspace = true, optional = true, features = ["tls-ring"] }`,
   );
 
@@ -90,7 +90,9 @@ ${schemaPreflight}
 ${startupOrder}
 ${secretLeak}
 config.command_authentication.map ProductCatalogGrpcBearerInterceptor::new(authentication) .add_optional_service(command_service) .with_allowed_operations(ProductCatalogGrpcOperation::COMMAND) .with_attached_values_write_port(command_provider) ProductCatalogGrpcOperation::UpdateAttachedValues ProductCatalogGrpcOperation::DeleteAttachedValues
-ServerTlsConfig::new().identity(identity) .serve_with_incoming_shutdown(TcpListenerStream::new(listener), shutdown_signal())
+ServerTlsConfig::new().identity(identity) ${options.missingTcpNoDelay
+  ? ".serve_with_incoming_shutdown(TcpIncoming::from(listener), shutdown_signal())"
+  : ".serve_with_incoming_shutdown(TcpIncoming::from(listener).with_nodelay(Some(true)), shutdown_signal())"}
 DATABASE_URL_ENV: &str = "RUSTOK_PRODUCT_CATALOG_DATABASE_URL"
 BEARER_TOKEN_ENV: &str = "RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN"
 TRUSTED_SERVICE_ACTOR_ENV: &str = "RUSTOK_PRODUCT_CATALOG_TRUSTED_SERVICE_ACTOR"
@@ -214,6 +216,10 @@ test("guard requires the receipt check before starting a command provider", () =
 
 test("guard rejects the listening marker before the bind", () => {
   reject({ prematureListenerMarker: true }, /startup preflight order/);
+});
+
+test("guard rejects a pre-bound listener without TCP_NODELAY", () => {
+  reject({ missingTcpNoDelay: true }, /TCP_NODELAY/);
 });
 
 test("guard rejects credential logging", () => {

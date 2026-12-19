@@ -84,6 +84,29 @@ Record an explicit reason for every inapplicable step.
 | P8 · Independent package | Required P3–P7 cases for one named profile | Build from a separate repository using released or pinned public inputs. Use [the external procedure](../backend/module-backend-verification.md#external-contract-evidence) to close M9.6 for Index or the corresponding owner case. No inherited claims across profiles. |
 | P9 · Package catalog | P8, Modules and operators | Verify immutable publisher and release lineage, dependency resolution, selective download, update, trust withdrawal, recovery and bounded catalog costs. Retain only selected dependencies in the runtime. |
 
+### Native scaffolding and public contracts
+
+**Open, owned by xtask and the affected capability owners.** Include
+`cargo xtask scaffold` and `cargo xtask module new` in P1–P5. Start with
+the first published operation. When a provider moves to a public contract,
+check the templates that consume it in the same migration. Otherwise the
+next generated module can restore a dependency just removed from a migrated
+owner. Track implementation and fixture results in the
+[scaffolding plan](../../xtask/docs/implementation-plan.md#public-contract-migration).
+
+| When | Required result | How to verify |
+| --- | --- | --- |
+| P1, contract definition | A local operation stays local. A published embedded operation can use the owner's nested `ports/` without selecting gRPC or a service. | Generate both profiles and compile a separate consumer against the contract package alone. |
+| P2–P4, consumer migration | Generated callers use supported owner contracts. Resolve missing Cache, Search, Index and Events operations with their owners before removing current paths. | Run the generated consumer through the selected binding. Compare authorization, publication, pagination, retry and recovery with the original operation. |
+| P5, composition | A new supplier using a supported extension point needs no manual edits to shared dispatch or Distribution. | Generate and apply in a disposable workspace. Inspect the resolved feature trees, registration, disabled and omitted providers, validation failure and rollback. |
+| Cross-cutting checks | Keep working service, CLI and UI profiles under their existing contracts. A new module appears in the [inventory](#public-contract-migration-by-module) with its actual evidence. | Exercise applicable client paths under P7. Reserve P8 independent-provider claims for a separate repository. |
+
+For each change list the affected generator profiles before testing.
+Report passing profiles / affected profiles separately from existing
+owner migration. Target 100% with zero manual repairs to generated code.
+Skipped cases remain open. Existing modules keep their own migration rows.
+Never regenerate over an existing owner to bring its code up to date.
+
 ### Public contract migration by module
 
 **Inventory at `d122cbaf6b` on 2026-12-19.** All 69 native module packages

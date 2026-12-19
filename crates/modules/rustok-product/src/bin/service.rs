@@ -33,8 +33,7 @@ use rustok_product_ports::grpc::{
 };
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, EntityTrait};
 use tokio::net::TcpListener;
-use tokio_stream::wrappers::TcpListenerStream;
-use tonic::transport::{Identity, Server, ServerTlsConfig};
+use tonic::transport::{Identity, Server, ServerTlsConfig, server::TcpIncoming};
 use url::Url;
 use uuid::Uuid;
 
@@ -422,7 +421,11 @@ async fn run() -> Result<()> {
     let serving = server
         .add_service(service)
         .add_optional_service(command_service)
-        .serve_with_incoming_shutdown(TcpListenerStream::new(listener), shutdown_signal());
+        // A pre-bound listener bypasses the builder's default TCP_NODELAY.
+        .serve_with_incoming_shutdown(
+            TcpIncoming::from(listener).with_nodelay(Some(true)),
+            shutdown_signal(),
+        );
     let result = tokio::select! {
         result = serving => result,
         never = async {

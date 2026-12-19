@@ -1908,7 +1908,97 @@ external Product at the host. Native Leptos, the storefront GraphQL detail
 used by Next, and Commerce REST detail use the same composed read.
 Owner DTO reads, the price quote, checkout, and reservation writes keep
 their existing paths. A missing stock capability fails the buyer detail
-rather than inventing zero. The new mounted-route evidence remains open.
+rather than inventing zero.
+
+A local mounted HTTP run from `d122cbaf6b` used separate PostgreSQL databases
+for the standalone Product gRPC owner and the host with embedded Inventory.
+In channel `beta`, the GraphQL detail used by Next, native Leptos server
+function, and Commerce REST each returned 5 for both SKUs. Setting one
+SKU to a confirmed zero yielded 0/out of stock for that SKU and left the
+other at 5. Removing the first Inventory item made all three routes fail
+without returning partial stock or inventing a zero. The host fixture
+retained local Product identity rows for the existing Inventory foreign key;
+the separate Inventory owner-port test above is the evidence for reads
+without Product tables. This is HTTP route evidence, not a browser run,
+standalone Inventory deployment, or the retained release packet.
+
+### Local embedded / separate Product load comparison (2026-12-19)
+
+The mounted GraphQL load drill reused the same `d122cbaf6b` debug host
+binary and the same two-SKU PostgreSQL data in both modes. The separate
+Product served a cloned database over loopback gRPC; Pricing and Inventory
+remained embedded in the consumer. Order: embedded, separate, separate,
+embedded. For each of the four runs, each scenario/concurrency combination
+used 64 timed journeys after warm-up over persistent HTTP connections.
+Every response was checked: both SKU stocks were 5 and the quantity-two
+quote was USD 19 per unit for the selected SKU. All 1,024 measured journeys
+passed (1,536 GraphQL requests). Values below are ranges across the two
+runs per mode:
+
+| Journey | Concurrent clients | Embedded p95 (ms) | Separate p95 (ms) | Embedded journeys/s | Separate journeys/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Product detail | 1 | 29–40 | ≈169 | 31–42 | 7.1–7.3 |
+| Product detail | 8 | 85–124 | 174–178 | 80–115 | 53–58 |
+| Detail followed by effective quote | 1 | 57–175 | 254–288 | 12–20 | 3.9–4.3 |
+| Detail followed by effective quote | 8 | 96–121 | 265–303 | 73–89 | 34–36 |
+
+These are local debug results for a warmed Product, not a production
+capacity estimate or a measurement of cross-host network latency. The
+separate detail reaches Product for the projection and again for the
+Inventory SKU identity proof. Profile those owner/RPC stages before
+ascribing the observed gap to any one component.
+
+Both profiles accepted two units in a guest cart at USD 19 each (USD 38),
+rejected changing the same line to six when five were available, and kept
+the original line after refusal. With a local zero-cost shipping option,
+checkout completed in both profiles. Repeating the operation with the same
+idempotency key returned the same order. Inventory still had five units on
+hand and exactly two reserved in each isolated consumer database. No live
+payment was exercised. A separate negative control without a chosen shipping
+option failed before reservation; the owner validation was surfaced as a
+generic HTTP 500 in both profiles, which remains an error-mapping issue.
+
+#### Pre-bound gRPC listener: TCP_NODELAY experiment
+
+Both Product service binaries used the same source baseline and debug
+profile; the only change was passing the pre-bound listener through
+`TcpIncoming::from(listener).with_nodelay(Some(true))`. The generic tonic
+incoming path does not apply the default from its address-binding path.
+The startup bind, TLS policy, authentication, deadlines, Inventory identity
+proof and consumer binary were unchanged. The same loopback/PostgreSQL
+fixture ran in order baseline, candidate, candidate, baseline. No Redis or
+Query Graph participated in these two operations; no response caching was
+added. All 1,024 timed journeys passed the stock and effective-quote checks.
+
+| Journey | Concurrent clients | Baseline p50 / p95 (ms) | TCP_NODELAY p50 / p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Product detail | 1 | 123–129 / 132–165 | 38–40 / 57–58 |
+| Product detail | 8 | 83–92 / 123–126 | 73–75 / 87–91 |
+| Detail followed by effective quote | 1 | 230 / 250–251 | 62–65 / 91–92 |
+| Detail followed by effective quote | 8 | 118–145 / 210–223 | 113–124 / 176–185 |
+
+These are ranges over the two runs per version, not cross-host TLS or
+production capacity evidence. At eight clients, quote-journey throughput
+rose from 48–57 to 61–62 journeys/s. The quote-journey median ranges at eight
+clients overlap, so the repeatable gain here is in p95 and throughput.
+
+Follow-up direct gRPC probes against the standalone Pricing and Taxonomy
+hosts tested the same socket adjustment separately. Each used the same
+database and request per service, preserving the selected Product fixture
+for Pricing. Both a 64-call matrix and a longer 512-call matrix ran in
+alternating baseline/candidate order at one and eight clients. All 9,216
+timed calls returned the expected USD 19 card price or the expected term
+name; invalid credentials were also rejected in every run.
+
+The longer run did not reproduce a stable win at eight clients:
+Taxonomy p95 was 4.33–6.50 ms before and 4.60–8.05 ms after, and Pricing
+p95 was 11.50–13.26 ms before and 11.34–12.06 ms after, with overlapping
+ranges and the shorter run varying in direction. The one-client longer
+runs did not improve p95 for either service. The experimental Pricing and
+Taxonomy socket changes were discarded; the measured Product change stays.
+These were direct loopback RPC measurements, not end-to-end catalog
+latency. Next isolate Product projection, SKU identity, and Inventory SQL
+time on the same storefront request before changing their sequencing.
 
 ## Open results
 

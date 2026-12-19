@@ -240,6 +240,11 @@ follow native migration identity and deployment verification rules.
 Generate the module in a disposable workspace, apply the actual migrations, and
 run its owner tests on supported databases. Exercise selected public entrypoints
 and eventual projection changes before claiming readiness for those bindings.
+For a [published owner contract](./2026-12-13-contract-first-fluid-architecture.md)
+verify the embedded consumer independently of service selection. Check
+generated dependencies and actual bindings on each affected migration.
+The [generator plan](../xtask/docs/implementation-plan.md#public-contract-migration)
+tracks remaining work and profile-specific acceptance.
 
 ## Consequences
 

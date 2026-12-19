@@ -5,13 +5,10 @@ Base `main`: `0993260f923fbe63f829bdefdc377adcc1f7b1d2`.
 
 ## Scope and source of truth
 
-The native connector profile uses the same scaffold transaction and preview as
-ordinary modules. It generates an Optional, headless module with two existing
-owners, keeps the dependency pair in the package manifest, composition and
-runtime descriptor, and binds optional owner build features without modifying
-owner packages or default selection. The scaffold matrix exercises preview,
-unknown-owner rejection, apply and generated module tests. This profile does not
-generate domain behavior or auto-select connectors in the installer.
+The [native pair decision](../../DECISIONS/2026-12-08-module-presets.md#automatic-native-connectors)
+retired `--connector`. Keep the [negative matrix case](../src/scaffold/matrix.rs).
+Distribution binds optional owner pairs through published contracts. A module
+with its own protocol and lifecycle follows the ordinary authoring process.
 
 This is the single delivery plan for `cargo xtask scaffold` and
 `cargo xtask module new`. The accepted generation contract remains in the
@@ -43,6 +40,58 @@ current stateless identity generator.
 
 ## Current implementation and review findings
 
+### Public contract migration
+
+**Open.** This section owns the generator work for the
+[unified FBA plan](../../docs/research/fluid-backend-architecture-unified-plan.md#native-scaffolding-and-public-contracts).
+Use the existing planner, registration transaction and disposable matrix.
+Apply the following checks within gates 2–4 as affected contracts change.
+
+| Profile | Observed output at `42a339ee15` | Work and acceptance |
+| --- | --- | --- |
+| Identity and `--local-records` | Neither preview creates a ports package or a service. | Keep these controls minimal. No fictitious consumer, permission, endpoint or empty contract. |
+| Embedded owner publishing a typed operation | The [renderer](../src/scaffold/fba.rs) currently emits the record contract together with the service when `--fba-resource` is present. | Support a real embedded consumer of `RecordPort` without requiring a network profile. Share DTOs, errors, checks and owner logic with the service profile. No duplicate module identity. |
+| Embedded publication | The [manifest renderer](../src/scaffold/backend.rs) links Cache and Search implementation packages. Storefront wiring also declares optional Index. | Migrate the [public reader](../src/scaffold/persistence/public_list.rs.in) to selected owner contracts. Verify exact authorized browse pages, ranked Search and cache isolation. Record missing operations with their owners. |
+| Transactional publication | The [template](../src/scaffold/persistence/publication.rs.in) calls `OutboxEventWriter` directly. | Use the [selected Events writer](../../docs/architecture/event-flow-contract.md) in the owner transaction. Check rollback, duplicate delivery and distinct Index and Search refresh effects where selected. Verify Outbox and PostgreSQL Iggy separately, including zero new `sys_events` rows for Iggy. Keep operation receipts distinct. |
+| Existing `--fba-resource` profiles | Local records and publication both generate `ports/`, opt-in gRPC adapters and `src/bin/service.rs`. | Retain service coverage. Compare the same embedded and remote cases, including actor and tenant denial, revision conflicts, timeout after commit and replay. No silent local retry on remote failure. |
+
+**Acceptance for newly generated modules**
+
+- [ ] Gate 2. Compare both CLI aliases and their dry-run diffs. Apply the
+  same inputs in a disposable workspace. Check Cargo membership, module
+  identity, registration and owner documentation. Retain the rejection of
+  unknown flags, missing entities and mismatched permission resources.
+  Prove failed validation rolls back every generated change.
+- [ ] Gate 2. Include the new module in the FBA inventory refresh. Verify
+  the owner row, links and totals against manifests and Cargo metadata.
+  Keep the plan a projection. Never infer execution from registration.
+- [ ] Gate 3. Extend [the existing matrix](../src/scaffold/matrix.rs) with
+  an embedded provider and a distinct consumer. Run ordinary validation
+  for all fixtures and `cargo xtask module lint <slug> --fba` for each
+  published owner. Select this check by contract presence even when no
+  service was requested. Preview and skipped validation confer no evidence
+  of a successful apply.
+  Check base, selected and client-only dependency trees separately. Reject
+  foreign runtimes in consumers, storage drivers in portable contracts
+  and unwanted service or gRPC dependencies in the embedded-only fixture.
+- [ ] Gate 3. Exercise an optional binding enabled, omitted from the build,
+  disabled for one tenant and revoked during a call. Verify the other
+  tenant and unrelated owner actions still work. Test missing mandatory
+  providers and incompatible versions before serving.
+- [ ] Gate 4. Exercise each advertised operation through its normal caller.
+  Include CLI where attached and Leptos and Next.js where mounted. Record
+  selected features, commands, results, skips and remaining gaps. Require
+  zero manual repairs to generated source and zero supplier-specific
+  hand edits to shared composition for a supported extension point.
+
+**Preview evidence, 2026-12-19.** Both commands produced matching previews
+for headless identity, local records, embedded publication (headless and
+dual), local records with service and publication with service (storefront
+and dual). Both rejected `--connector`, a missing entity for `--fba-resource`
+and mismatched admin and service resources. The scoped options and backend
+renderer suites passed 17 and 11 tests respectively. These checks cover
+planning and rendering only. The new acceptance cases above remain open.
+
 ### Blog reference transfer assessment
 
 The intended result is a reusable native-module engineering standard derived
@@ -59,12 +108,12 @@ Its comments-consumer registry is `boundary_ready`, not `transport_verified`.
 | Reference dimension | Transferred today | Required before claiming the reusable standard |
 | --- | --- | --- |
 | Responsibility layout and ownership | Thin facade, runtime module, internal tests, optional pure core/model/transport/UI; unused slots omitted | Keep private persistence and owner boundaries checked as actual responsibilities are added |
-| Database independence | No-DB identity; persistence generation is rejected; Blog has PostgreSQL/SQLite migration adapters | Transport-independent domain rules and shared owner-invariant scenarios through real migrations on both supported profiles; PostgreSQL production, SQLite local/demo/test; separate PostgreSQL contention evidence |
+| Database independence | The identity profile omits storage. The localized record profile generates schema and migrations. | Test owner invariants with real migrations on PostgreSQL and SQLite, including separate PostgreSQL contention evidence. |
 | Semantic invariants | Documented platform rules; the semantic verifier is still Blog-specific | Apply tenant authority, explicit Patch, mandatory edit CAS, lifecycle, safe errors, deterministic pagination and derived-revision rules to each applicable owner operation |
 | FFA | Source separation, explicit transport selection, executable unavailable-path tests | Real command/view-model tests, functional owner transports, mounted routes and Leptos/Next capability parity |
 | UI localization | Shared Fluent declaration and generated catalog/variable-parity tests | Host effective locale, parameter-bearing message behavior, no hardcoded language branches and actual localized UI evidence |
-| Content localization | No owner schema or fabricated translation tables | Owner-defined requested/effective/available locale provenance; fallback is read-only, base identity remains locale-neutral, tenant content languages are independent of bundled interface catalogs |
-| FBA | Readiness is honestly `not_started`; no speculative port/runtime stack | A real consumer/provider contract, canonical context/errors, runtime composition, retry identity and explicit degraded-mode evidence |
+| Content localization | The record profiles supply localized titles and fallback. Identity alone has no schema. | Verify requested, effective and available locales, read-only fallback and tenant content languages independent of interface catalogs. |
+| FBA | The record service profile emits published ports and adapters. | Verify each real consumer, context, error, retry and fallback case under the [public contract migration](#public-contract-migration). |
 | Test coverage | Generator fault tests, goldens, metadata/docs, catalog and unavailable-facade tests | Applicable domain/property, SQL/migration, tenant/security, concurrency, atomic-event, transport, runtime and browser/client tests with retained execution evidence |
 
 Do not mechanically copy Blog's posts, categories, permission names, migration
@@ -73,7 +122,7 @@ the existing tooling/owner boundaries, then instantiate it for real module
 requirements. Empty layers and passing placeholder tests remain forbidden.
 
 Library reuse follows the existing owners, not a mandatory dependency bundle.
-The scaffold's direct backend dependencies are `rustok-core`, `async-trait` and
+The minimal identity's direct backend dependencies are `rustok-core`, `async-trait` and
 `sea-orm-migration`; each generated UI package directly uses `leptos`,
 `rustok-ui-i18n` and `rustok-ui-transport`. Real capabilities then reuse:
 
@@ -81,7 +130,7 @@ The scaffold's direct backend dependencies are `rustok-core`, `async-trait` and
 | --- | --- |
 | Persistence and tests | SeaORM / SeaORM Migration, `MigrationSource`, existing `rustok-test-utils` facilities; owner-private mappings and dialect adapters |
 | Backend contracts and runtime | `rustok-api` for typed context/errors/ports, `rustok-runtime` for runtime composition, `rustok-web` only at HTTP adapters, `rustok-fba` for descriptors |
-| Events and observability | `rustok-events`, `rustok-outbox`, `rustok-telemetry` |
+| Events and observability | `rustok-events` contracts, selected transactional writer and `rustok-telemetry` |
 | FFA commands, routes and transport | Pure owner core/model, `rustok-ui-core`, `leptos-ui-routing`, `rustok-ui-transport`, `rustok-graphql` for an implemented headless adapter |
 | Visual controls, forms and tables | Canonical `rustok-ui`/`rustok-ui-leptos`, grid and forms libraries, design tokens and UI Workbench |
 | Localization | `rustok-ui-i18n` for interface catalogs; `rustok-api` locale types and tenant-owned locale policy for runtime/content provenance |
@@ -150,7 +199,7 @@ remain separate verification gates.
 | Input | Native profile; normalized slug; unknown, repeated and conflicting flags rejected; metadata escaped; typed composition identity and Cargo key collisions rejected | Extend systematic boundary/size and identity collision cases to the remaining registration surfaces |
 | Backend | Minimal `RusToKModule`/`MigrationSource`, contract tests and owner docs; no invented domain operations | Generated source and selected composition must compile in isolated verification |
 | Persistence | `--with-db --entity <name>` selects a tenant-owned record and localized titles; `--no-db` emits no schema | Extend the executable example to lifecycle, authorization and durable projection effects |
-| UI | Optional unmounted Leptos core/model/transport/render packages; public owner transport facade; both adapters explicitly unavailable with executable failure tests | Effective host locale, owner operations and live Leptos/Next.js parity are not implemented |
+| UI | Identity drafts stay unmounted. Persisted profiles can mount record operations in Leptos and Next.js. | Verify effective locale, denial, withdrawal and action parity for each claimed profile. |
 | Planning | Parse TOML keys, Markdown sections and Rust registry syntax before inserting only new bytes. Verify required entries and show unified diffs with apply preconditions in dry-run | Extend negative coverage for remaining input boundaries |
 | Apply | Workspace-wide lock, versioned journal, original backups before apply, and no-clobber source writes. Recovery verified on Windows and Linux. | External writers can still race |
 | Recovery | New process resumes rollback or finishes committed cleanup; changed targets and foreign files are preserved; a retained CLI runs without Cargo | Ambiguous claims and conflicting edits require manual reconciliation |

@@ -309,7 +309,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 ## Platform Verification
 
 - [Workspace CLI Tool `xtask`](../xtask/README.md)
-- [Native Module Scaffolding Plan](../xtask/docs/implementation-plan.md) — current findings, production blockers and ordered verification gates.
+- [Native Module Scaffolding Plan](../xtask/docs/implementation-plan.md) — [public contract migration](../xtask/docs/implementation-plan.md#public-contract-migration), [FBA delivery order](./research/fluid-backend-architecture-unified-plan.md#native-scaffolding-and-public-contracts) and generated module verification.
 - [Standalone Athanor operator guide](../crates/modules/rustok-ai-athanor/README.md)
 - [Main Verification README](./verification/README.md)
 - [Migration Source Diagnostics](../scripts/dev/safe-migration-squash.mjs) — partial syntax coverage, see the consolidation guide for verification limits

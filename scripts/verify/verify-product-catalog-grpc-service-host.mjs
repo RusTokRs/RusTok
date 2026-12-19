@@ -59,11 +59,11 @@ requireAll(cargo, [
   'path = "src/bin/service.rs"',
   'required-features = ["service"]',
   'rustok-product-ports/grpc-server',
-  "rustok-api.workspace = true",
-  "rustok-outbox-storage.workspace = true",
-  "rustok-product-ports.workspace = true",
+  "rustok-api = { workspace = true, optional = true }",
+  "rustok-outbox-storage = { workspace = true, optional = true }",
+  "rustok-product-ports = { workspace = true, optional = true }",
   "rustok-telemetry = { workspace = true, optional = true }",
-  "sea-orm.workspace = true",
+  "sea-orm = { workspace = true, optional = true }",
   'tonic = { workspace = true, optional = true, features = ["tls-ring"] }',
 ], "Product catalog service manifest");
 forbidAll(cargo, [
@@ -97,8 +97,11 @@ requireAll(source, [
   ".with_allowed_operations(ProductCatalogGrpcOperation::COMMAND)",
   "Server::builder()",
   "ServerTlsConfig::new().identity(identity)",
-  ".serve_with_incoming_shutdown(TcpListenerStream::new(listener), shutdown_signal())",
 ], "Product owner gRPC host composition");
+if (!/\.serve_with_incoming_shutdown\(\s*TcpIncoming::from\(listener\)\.with_nodelay\(Some\(true\)\),\s*shutdown_signal\(\)\s*,?\s*\)/.test(source)) {
+  failures.push("Product owner gRPC host composition: pre-bound listener must enable TCP_NODELAY and preserve graceful shutdown");
+}
+
 requireAll(source, [
   'DATABASE_URL_ENV: &str = "RUSTOK_PRODUCT_CATALOG_DATABASE_URL"',
   'BEARER_TOKEN_ENV: &str = "RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN"',

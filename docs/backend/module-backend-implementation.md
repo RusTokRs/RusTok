@@ -80,9 +80,9 @@ This section defines the contract for `cargo xtask module new` and
 `cargo xtask scaffold`. A non-dry-run native scaffold now runs
 `cargo xtask module lint <slug>` followed by
 `cargo xtask module validate <slug>` after registration unless
-`--skip-validate` is explicitly supplied. Static architecture and
-publish-metadata checks are therefore enforced before a successful scaffold
-result; compilation, behavior, and runtime evidence remain distinct checks.
+`--skip-validate` is explicitly supplied. With `--fba-resource` the
+[validated apply path](../../xtask/src/scaffold/mod.rs) also runs the
+FBA layout lint. Compilation and execution require separate evidence.
 
 | Profile | Canonical owner | Required baseline | Must not inherit |
 |---|---|---|---|
@@ -94,15 +94,17 @@ The native scaffold command accepts optional `--profile native` and rejects
 `--profile support` and `--profile wasi`. The other profiles are **not**
 supported modes of the native renderer; the WASI template remains separate.
 
-A lightweight connector is a native Optional module, not a third module kind.
-`--connector <a>,<b>` requires two distinct existing path-module slugs.
-It emits one dependency pair in the package manifest, root composition and
-runtime descriptor, and binds the optional owner features in the server and
-distribution. It does not modify default selection or either owner. The
-connector profile has no storage, UI, FBA record service or standalone process.
-A generated identity does not advertise any operation: a real adapter in
-`src/integrations/` must bind the published owner contracts before the connector
-can expose a capability. Domain state and migrations remain with the owners.
+The CLI rejects the retired `--connector` option. For an optional pair
+use [Distribution bindings](../../DECISIONS/2026-12-08-module-presets.md#automatic-native-connectors)
+and verify tenant policy and grants at invocation. An external protocol
+with its own lifecycle can have an owner of its own.
+
+The [record renderer](../../xtask/src/scaffold/fba.rs) currently generates
+`ports/`, optional gRPC adapters and a feature-gated service together for
+`--fba-resource`. Publishing an embedded contract without the service
+templates is [planned generator work](../../xtask/docs/implementation-plan.md#public-contract-migration).
+Until then, use the [owner layout](#remote-fba-module-layout) when adding
+a real embedded contract. Keep private operations inside the owner.
 
 For a newly generated native module, only `src/lib.rs` (facade) and
 `src/module.rs` (metadata, migrations and runtime composition) are required

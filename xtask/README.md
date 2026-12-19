@@ -65,6 +65,9 @@ does not translate local Cargo execution into that evidence.
 
 The [native scaffolding plan](./docs/implementation-plan.md) records the current
 review, remaining production blockers, owners and ordered acceptance gates.
+See [public contract migration](./docs/implementation-plan.md#public-contract-migration)
+for the current embedded dependency gaps. Today `--fba-resource` emits both
+the record contract and service sources. The service is feature-gated.
 
 `cargo xtask scaffold <slug>` (or `cargo xtask module new <slug>`) **improves the existing native module scaffolding**. The default creates a draft native runtime identity, not a production-ready FBA/FFA implementation. The target contract is in [Backend Module Implementation Guide](../docs/backend/module-backend-implementation.md#scaffold-profiles-and-generation-contract).
 
@@ -396,18 +399,14 @@ for state transitions and filesystem requirements.
 
 Recovery covers process termination by cooperating writers on supported local
 filesystems. Power loss, network mounts and concurrent external edits fall
-outside that contract. The existing
-Bash matrix requires a disposable checkout and does not test selected
-distribution composition. Generated facade tests exercise typed unavailability
-for explicit and feature-selected paths; dual-package native CSR/hydrate/SSR tests
-pass, while the complete package/browser matrix remains pending. Generated
-UI has no host effective-locale binding or functional owner API. These gaps are
-tracked in the [owner plan](./docs/implementation-plan.md); production readiness
-is not claimed.
+outside that contract. Run the Bash matrix in a disposable checkout.
+Identity-only UI drafts exercise typed unavailability. Executable record
+profiles have separate owner APIs and client tests. Check the [owner plan](./docs/implementation-plan.md)
+for the exact profiles, mounted client evidence and outstanding cases.
 
 Blog's physical layout has transferred further than its semantic reference
-contract. Native scaffolding does not yet generate or enforce the applicable
-tenant/CAS/Patch/locale/outbox/FBA behavior tests of a real owner module. The
+contract. The generated record tests cover selected examples. Each owner
+still verifies its own tenant, revision, locale, event and port semantics. The
 [reference transfer assessment](./docs/implementation-plan.md#blog-reference-transfer-assessment)
 records the missing coverage and Blog's own remaining verification limitations.
 

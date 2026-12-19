@@ -174,7 +174,9 @@ packet. All native owners target embedded and independent execution. Use the
 [canonical FBA layout](../backend/module-backend-implementation.md#remote-fba-module-layout)
 for new modules and conversions. The native scaffold starts with owner identity,
 records the published `ports/` and standalone composition slots, and uses the same
-packaging lint as a conversion.
+packaging lint as a conversion. Check the [generator coverage](../../xtask/docs/implementation-plan.md#public-contract-migration)
+before copying a generated dependency. When a provider contract changes,
+exercise its generated consumers in the [FBA migration](../research/fluid-backend-architecture-unified-plan.md#native-scaffolding-and-public-contracts).
 The working name FBA is not carried over into type names without necessity: code-facing
 contracts use neutral `*Port`, `PortContext`, `PortError`, `provider` and `consumer`.
 
