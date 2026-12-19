@@ -2556,6 +2556,42 @@ fn fallbacks(path: PathBuf, other: PathBuf, paths: Paths) {
 }
 
 #[test]
+fn char_count_for_limit_only_reports_unbounded_strict_maximum_checks() {
+    let source = r#"
+fn checks(text: &str, limit: usize) {
+    let report_maximum = text.chars().count() > 512;
+    let report_reverse = 0x40_usize < (text.trim().chars().count());
+    let bounded = text.chars().take(513).count() > 512;
+    let exact = text.chars().count();
+    let equal = text.chars().count() == 512;
+    let dynamic = text.chars().count() > limit;
+    let bytes = text.bytes().count() > 512;
+    let zero = text.chars().count() > 0;
+    let filter = text.chars().filter(char::is_ascii).count() > 512;
+    let minimum = text.chars().count() < 512;
+    let already_bounded = text.chars().nth(512).is_some();
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/limits.rs"), source);
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("let report_").then_some(index + 1))
+        .collect();
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-CHAR-COUNT-FOR-LIMIT")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn ast_rust_engineering_reviews_iterator_and_conversion_candidates() {
     let source = r#"
 fn iterators() {

@@ -450,7 +450,7 @@ This scope takes priority over older migration and replay tasks below.
   D04/D05 work; don't reopen parked tracks merely to keep the plan moving.
   The existing opt-in pagination arithmetic report is not a membership
   check; no new default producer or gate is approved here.
-- **Transition from existing output:** explicitly classify all 224 executable
+- **Transition from existing output:** at the scope split, we classified all 224 executable
   IDs in the catalog independently of coverage or confidence. The 70
   contract-review IDs are removed from default `hygiene` output and its
   baseline counts before report, patch, annotation and gate decisions.
@@ -498,6 +498,25 @@ existing Fly finding is retained. The comparison used the same files before
 and after with no AST parse failures. The new path and existing JSON
 regressions passed. The rule does not infer a clone cost for unrelated types
 or prescribe how to handle a filesystem error.
+
+#### Code quality: full character count for a literal maximum
+
+Input main: `7a4600ec04a0db3948e0d15f212697eb03a9b45d`. The heuristic
+`P-RUST-CHAR-COUNT-FOR-LIMIT` reports a direct, unbounded `chars().count()`
+used only to decide whether text exceeds a positive literal maximum. The
+default report adds findings in Blog `services/post/mod.rs:315`, Auth CLI
+`src/lib.rs:519`, and Brand `services/brand/commands.rs:429,439`. Media
+`src/service.rs:116` already uses a bounded `take` and remains clear for
+this rule. The same four files had complete AST coverage before and after.
+The focused detector and catalog coverage tests passed.
+
+A standalone optimized Rust probe at a limit of 512 checked equivalent
+outcomes on one- to four-byte scalars below, at, and above the limit.
+It observed about 48 us for a full count on 512 KiB of two-byte scalars
+and sub-microsecond rejection with a byte-length guard. Near the limit,
+`nth` alone was slower than `count`. This is not a workload benchmark or
+a blanket replacement recommendation. The rule does not modify limits or
+the scanned source.
 
 ### Evidence-first continuation and parked checks
 
@@ -1283,6 +1302,7 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-RUST-CONSTANT-DEDUP-KEY` | `F::check_logic_method` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts`; +1 named references |
 | `P-RUST-GRPC-ERROR-STATUS-MISMATCH` | `F::check_error_mapping` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts` |
 | `P-RUST-COUNT-FOR-EXISTENCE` | `R::visit_expr_binary` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-CHAR-COUNT-FOR-LIMIT` | `R::visit_expr_binary` | `examples::char_count_for_limit_only_reports_unbounded_strict_maximum_checks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-DURATION-UNIT-MISMATCH` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-EAGER-FALLBACK-ALLOCATION` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-EMPTY-LOOKUP-CONTRACT` | `R::check_input_independent_contract` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
