@@ -1576,9 +1576,15 @@ now preserves the displayed page, cursor and unsaved annotation draft.
 Accounting and Digital Keys passed 39 and 11 regular library tests,
 respectively. Four additional PostgreSQL scenarios passed: journal replay and
 reversal, Flex annotation persistence, stock imports and delivery, and
-competing allocations. The journal below inventory is distinct from the
-receipt and issue columns described here; those columns and the bounded
-lookup are not implemented.
+competing allocations. The [host pilot](../../scripts/verify/verify-digital-keys-pilot.py)
+passed at `352643e185` on PostgreSQL 18.7: Core (13 modules) and Digital Case
+(18) migrated, started and restarted independently. Digital Case kept stock
+usable with Accounting off; after re-enablement, repeated issue posting
+returned one journal entry with the expected cost. Flex and DigiSeller
+toggles passed independently.
+
+The journal below inventory is distinct from the receipt and issue columns
+described here; those columns and the bounded lookup are not implemented.
 
 **Proposed change.** Keep the full journal and add the relevant document
 links directly to the existing inventory grid. Implement the following in
