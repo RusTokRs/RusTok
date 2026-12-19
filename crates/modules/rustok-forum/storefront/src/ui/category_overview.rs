@@ -4,7 +4,7 @@ use leptos::prelude::*;
 use rustok_api::normalize_locale_tag;
 use rustok_ui_core::css_hex_accent_class;
 
-use crate::core::{category_href, forum_storefront_tag_href};
+use crate::core::{category_href, forum_storefront_feed_href};
 use crate::model::ForumCategoryListItem;
 
 fn forum_storefront_content_lang(locale: &str) -> String {
@@ -205,6 +205,7 @@ pub fn CategoryOverview(
     items: Vec<ForumCategoryListItem>,
     total: u64,
     tag_id: Option<uuid::Uuid>,
+    search: StoredValue<Option<String>>,
     on_select_category: Callback<String>,
 ) -> impl IntoView {
     let (search_query, set_search_query) = signal(String::new());
@@ -281,7 +282,7 @@ pub fn CategoryOverview(
                                 let cat_id = category.id.clone();
                                 let browse_id = category.id.clone();
                                 let href = category_href(&category.effective_locale, &category.slug)
-                                    .map(|href| forum_storefront_tag_href(&href, tag_id));
+                                    .map(|href| search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref())));
                                 let accent_class = css_hex_accent_class(category.color.as_deref());
                                 let icon_display = category.icon.clone().unwrap_or_else(|| {
                                     category.name.chars().take(2).collect::<String>().to_uppercase()
@@ -342,7 +343,7 @@ pub fn CategoryOverview(
                                                                 let sub_id = category.id.clone();
                                                                 let sub_accent = css_hex_accent_class(category.color.as_deref());
                                                                 let href = category_href(&category.effective_locale, &category.slug)
-                                                                    .map(|href| forum_storefront_tag_href(&href, tag_id));
+                                                                    .map(|href| search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref())));
 
                                                                 view! {
                                                                     <CategoryOverviewLink

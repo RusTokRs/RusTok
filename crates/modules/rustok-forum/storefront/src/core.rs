@@ -110,15 +110,17 @@ pub fn forum_storefront_category_card_view_model(
     item: &crate::model::ForumCategoryListItem,
     selected_category_id: Option<&str>,
     tag_id: Option<Uuid>,
+    search: Option<&str>,
     labels: &ForumStorefrontCategoryRailLabels,
 ) -> ForumStorefrontCategoryCardViewModel {
     let is_active = selected_category_id == Some(item.id.as_str());
     ForumStorefrontCategoryCardViewModel {
-        href: forum_storefront_tag_href(
+        href: forum_storefront_feed_href(
             category_href(item.effective_locale.as_str(), item.slug.as_str())
                 .as_deref()
                 .unwrap_or(module_route_base),
             tag_id,
+            search,
         ),
         is_active,
         container_class: forum_storefront_category_card_class(is_active),
@@ -195,6 +197,15 @@ pub fn forum_storefront_search_href(href: &str, value: Option<&str>) -> String {
         Some(query) => apply_ui_query_pairs(href, &[("search", Some(query.to_owned()))]),
         None => href.to_owned(),
     }
+}
+
+/// Compose the public feed filters without copying cursors or personal state.
+pub(crate) fn forum_storefront_feed_href(
+    href: &str,
+    tag: Option<Uuid>,
+    search: Option<&str>,
+) -> String {
+    forum_storefront_search_href(&forum_storefront_tag_href(href, tag), search)
 }
 
 /// Derive navigation only from categories already admitted for this viewer.
@@ -494,6 +505,21 @@ pub fn forum_storefront_topic_accepts_reply(status: &str, is_locked: bool) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forum_search_navigation_combines_tag_and_search_when_switching_categories() {
+        let path = "/ru/forum/c/releases";
+        let tag = forum_query_uuid("550e8400-e29b-41d4-a716-446655440000").unwrap();
+        assert_eq!(
+            forum_storefront_feed_href(path, Some(tag), Some(" R&D ")),
+            format!("{path}?tag={tag}&search=R%26D")
+        );
+        assert_eq!(
+            forum_storefront_feed_href(path, None, Some(" release notes ")),
+            format!("{path}?search=release+notes")
+        );
+        assert_eq!(forum_storefront_feed_href(path, None, None), path);
+    }
 
     #[test]
     fn forum_search_navigation_round_trips_scope_and_user_text() {

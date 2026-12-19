@@ -76,8 +76,10 @@ export function forumCategoryContext(items: ForumCategoryListItem[], id: string 
   };
 }
 
-export function forumCategoryLink(category: ForumCategoryListItem, indexHref: string, tagId?: string): string {
+export function forumCategoryLink(
+  category: ForumCategoryListItem, indexHref: string, tagId?: string, search?: string,
+): string {
   const href = forumCategoryHref(category.effectiveLocale, category.slug) ??
     `${indexHref}?category=${encodeURIComponent(category.id)}`;
-  return forumTagHref(href, tagId);
+  return forumSearchHref(forumTagHref(href, tagId), search);
 }

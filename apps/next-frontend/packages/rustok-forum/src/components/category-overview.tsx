@@ -12,6 +12,7 @@ interface CategoryOverviewProps {
   total: number;
   indexHref: string;
   tagId?: string;
+  search?: string;
   className?: string;
 }
 
@@ -41,6 +42,7 @@ export function CategoryOverview({
   total,
   indexHref,
   tagId,
+  search,
   className = '',
 }: CategoryOverviewProps) {
   const forum = useTranslations('Forum');
@@ -143,7 +145,7 @@ export function CategoryOverview({
                       </div>
                       <div>
                         <Link
-                          href={forumCategoryLink(category, indexHref, tagId)}
+                          href={forumCategoryLink(category, indexHref, tagId, search)}
                           className="text-left text-lg font-semibold text-card-foreground transition hover:text-primary"
                         >
                           {category.name}
@@ -158,7 +160,7 @@ export function CategoryOverview({
 
                     {/* Quick Browse Button */}
                     <Link
-                      href={forumCategoryLink(category, indexHref, tagId)}
+                      href={forumCategoryLink(category, indexHref, tagId, search)}
                       className="shrink-0 rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-muted"
                     >
                       {forum('browse')} →
@@ -182,7 +184,7 @@ export function CategoryOverview({
                           return (
                             <Link
                               key={sub.id}
-                              href={forumCategoryLink(sub, indexHref, tagId)}
+                              href={forumCategoryLink(sub, indexHref, tagId, search)}
                               className="group/sub inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
                             >
                               <span

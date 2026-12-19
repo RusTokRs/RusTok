@@ -37,8 +37,8 @@ Both web storefronts forward that ID on the first page and all continuations,
 including the unread feed. The Forum owner filters the existing tenant-scoped
 tag relation before pagination and still applies the current audience policy.
 The displayed label comes from Taxonomy and can change without breaking the link.
-Category links keep the selected tag across the rail, overview, breadcrumbs,
-and subcategories. A category alias redirect preserves the validated tag and
+Category links keep the selected tag and applied search across the rail,
+overview, breadcrumbs, and subcategories. A category alias redirect preserves the validated tag and
 search query on the admitted path. Clearing the tag keeps the current category
 and search query. It returns to the section home when neither is selected.
 

@@ -72,8 +72,7 @@ export function ForumSection({
   const normalizedSearchQuery = searchQuery.trim();
   const selectedCategoryId = initialCategoryId;
   const tagId = normalizeForumTagId(initialTagId);
-  const filteredIndexHref = forumTagHref(indexHref, tagId);
-  const searchIndexHref = forumSearchHref(filteredIndexHref, normalizedSearchQuery);
+  const searchIndexHref = forumSearchHref(forumTagHref(indexHref, tagId), normalizedSearchQuery);
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(initialTopicId);
   const feedKey = JSON.stringify([viewerKey, selectedCategoryId, tagId, activeTab, normalizedSearchQuery]);
   const detailKey = `${viewerKey}:${selectedTopicId ?? ''}`;
@@ -384,12 +383,12 @@ export function ForumSection({
             <div className="max-w-3xl space-y-3">
               <span className="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
                 <span className="h-2 w-2 rounded-full bg-amber-500" />
-                <Link href={filteredIndexHref}>{forum('forumIndex')}</Link>
+                <Link href={searchIndexHref}>{forum('forumIndex')}</Link>
               </span>
               {category && ancestors.length > 0 && (
                 <nav aria-label={forum('categories')} className="flex flex-wrap gap-2 text-sm text-muted-foreground">
                   {ancestors.map(parent => (
-                    <Link key={parent.id} href={forumCategoryLink(parent, indexHref, tagId)} className="hover:underline">
+                    <Link key={parent.id} href={forumCategoryLink(parent, indexHref, tagId, normalizedSearchQuery)} className="hover:underline">
                       {parent.name} <span aria-hidden="true">/</span>
                     </Link>
                   ))}
@@ -441,7 +440,7 @@ export function ForumSection({
               <h2 id="forum-subcategories" className="text-sm font-semibold text-foreground">{forum('subcategories')}</h2>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {children.map(child => (
-                  <Link key={child.id} href={forumCategoryLink(child, indexHref, tagId)} lang={child.effectiveLocale} dir="auto"
+                  <Link key={child.id} href={forumCategoryLink(child, indexHref, tagId, normalizedSearchQuery)} lang={child.effectiveLocale} dir="auto"
                     className="rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
                     <span className="text-sm font-semibold">{child.name}</span>
                     {child.description && <p className="mt-1 text-xs text-muted-foreground">{child.description}</p>}
@@ -480,6 +479,7 @@ export function ForumSection({
                 total={categoriesTotal}
                 indexHref={indexHref}
                 tagId={tagId}
+                search={normalizedSearchQuery}
               />
             </div>
           ) : (
@@ -490,6 +490,7 @@ export function ForumSection({
                 selectedCategoryId={selectedCategoryId}
                 indexHref={indexHref}
                 tagId={tagId}
+                search={normalizedSearchQuery}
                 onSwitchToOverview={() => setActiveView('categories')}
               />
 

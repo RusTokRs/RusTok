@@ -56,8 +56,11 @@ test('category links keep a validated tag separate from canonical identity', () 
   const category = { id: 'my-category', effectiveLocale: 'ru', slug: 'releases' };
   const path = '/ru/forum/c/releases';
   assert.equal(forumCategoryLink(category, base, id), `${path}?tag=${id}`);
+  assert.equal(forumCategoryLink(category, base, id, ' R&D '), `${path}?tag=${id}&search=R%26D`);
+  assert.equal(forumCategoryLink(category, base, undefined, ' release notes '), `${path}?search=release+notes`);
   assert.equal(forumCategoryLink(category, base), path);
   assert.equal(forumCategoryLink({ ...category, slug: '' }, base, id), `${base}?category=my-category&tag=${id}`);
+  assert.equal(forumCategoryLink({ ...category, slug: '' }, base, id, ' R&D '), `${base}?category=my-category&tag=${id}&search=R%26D`);
   assert.equal(forumTagHref(`${path}?tag=old&view=topics&tag=other#feed`, id.toUpperCase()), `${path}?tag=${id}&view=topics#feed`);
   assert.equal(forumTagHref(path, id + '&topic=other'), path);
 });
