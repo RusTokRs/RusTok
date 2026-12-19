@@ -95,7 +95,10 @@ Rust file. It finds Git-detected renames and uses the matching Cargo manifest
 from each version. The `--changed` selection compares against HEAD and includes
 untracked files. `--diff REF` compares directly with the specified commit and
 selects tracked changes. A change to the development-only dependency set
-also checks otherwise unchanged Rust files under the affected manifest.
+also checks otherwise unchanged Rust files governed by the affected manifest.
+A nested crate with the same manifest dependency context in both snapshots
+is not pulled in by its parent's change. Changes to its own development-only
+dependency set or source files still trigger a scan in their own right.
 
 The scanner compares the two versions of each file in the same worker,
 rather than retaining every baseline finding until the current scan completes.

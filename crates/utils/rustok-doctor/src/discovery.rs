@@ -290,10 +290,27 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
 
     let affected = changed_manifest_dirs(root, &tree, manifests)?;
     if !affected.is_empty() {
+        // The scanner uses the nearest manifest in each snapshot. A nested
+        // manifest present in both snapshots with an unchanged dependency
+        // context shields its sources from changes to the enclosing crate.
+        let mut boundaries = BTreeSet::new();
+        for path in tree.keys().filter(|path| path.ends_with("Cargo.toml")) {
+            if let Some(dir) = path.parent()
+                && !affected.contains(dir)
+                && affected.iter().any(|parent| dir.starts_with(parent))
+                && is_working_file(root, path)?
+            {
+                boundaries.insert(dir);
+            }
+        }
         for (path, target) in &tree {
             if is_rust_file(path)
-                && affected.iter().any(|directory| path.starts_with(directory))
                 && !selected.contains(path)
+                && path
+                    .ancestors()
+                    .skip(1)
+                    .find(|dir| affected.contains(*dir) || boundaries.contains(dir))
+                    .is_some_and(|dir| affected.contains(dir))
                 && is_working_file(root, path)?
             {
                 previous.insert(path.clone(), target.clone());

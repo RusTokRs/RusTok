@@ -1952,6 +1952,87 @@ fn only_new_follows_renames_and_uses_the_base_manifest() {
 }
 
 #[test]
+fn manifest_only_baseline_stops_at_unchanged_nested_crates() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let regular = "[dependencies]\nhelper = '1'\n";
+    let dev = "[dev-dependencies]\nhelper = '1'\n";
+    let affected = [
+        "owner",
+        "owner/added",
+        "owner/removed",
+        "owner/shield/changed",
+    ];
+    for path in affected {
+        let path = root.join(path);
+        fs::create_dir_all(path.join("src")).unwrap();
+        fs::write(path.join("src/lib.rs"), "use helper::Thing;\n").unwrap();
+        if !path.ends_with("added") {
+            fs::write(path.join("Cargo.toml"), regular).unwrap();
+        }
+    }
+    fs::create_dir_all(root.join("owner/shield/src")).unwrap();
+    fs::write(root.join("owner/shield/Cargo.toml"), regular).unwrap();
+    fs::write(root.join("owner/shield/src/legacy.rs"), "fn incomplete(").unwrap();
+    git(root, &["add", "--", "owner"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for path in ["owner", "owner/added", "owner/shield/changed"] {
+        fs::write(root.join(path).join("Cargo.toml"), dev).unwrap();
+    }
+    git(root, &["add", "--", "owner/added/Cargo.toml"]);
+    fs::remove_file(root.join("owner/removed/Cargo.toml")).unwrap();
+
+    for flags in [&["--diff", "HEAD"][..], &["--changed"]] {
+        let args = [flags, &["--only-new", "--strict", "--json"]].concat();
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["scanned_files"], affected.len());
+        assert_eq!(report["ast_parse_failures"], json!([]));
+        assert_eq!(report["total_findings"], affected.len());
+        let mut files = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| {
+                assert_eq!(finding["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+                finding["file"].as_str().unwrap().to_owned()
+            })
+            .collect::<Vec<_>>();
+        let mut expected = affected.map(|dir| format!("{dir}/src/lib.rs"));
+        files.sort();
+        expected.sort();
+        assert_eq!(files, expected);
+    }
+
+    // A changed source is selected independently of the manifest-only expansion.
+    fs::write(root.join("owner/shield/src/legacy.rs"), "fn now_valid() {}").unwrap();
+    let output = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], affected.len() + 1);
+    let failures = report["ast_parse_failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0]["file"], "owner/shield/src/legacy.rs");
+    assert_eq!(failures[0]["baseline"], true);
+}
+
+#[test]
 fn only_new_preserves_distinct_dependency_causes_on_unchanged_or_renamed_lines() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

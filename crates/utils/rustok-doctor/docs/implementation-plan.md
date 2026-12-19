@@ -730,6 +730,35 @@ and BOM defects were reproduced in fixtures, not found in those real
 headers. Three targeted CLI tests passed; the wider D09 corpus and
 full CI remain open.
 
+#### Production rollout: respect nested manifests in a PR baseline
+
+Input main: `f508565a9ce4ee448d173ad35281c301f33e175f`. A development-only
+dependency change caused `--only-new` to rescan all Rust below the enclosing
+manifest, including nested crates with unchanged own manifest contexts. In
+a two-crate fixture this returned exit 2 for an unrelated old parse failure
+in both snapshots, hiding the distinction from a new blocking dependency
+finding. Stop manifest-only expansion at the nearest unchanged nested
+manifest. Still scan directly changed Rust and scopes whose own manifest
+context changes, including added or removed manifests.
+
+The focused fixture now returns exit 1 for the same
+`P-DEV-DEP-PROD-LEAK` without the unrelated AST errors. Regression coverage
+checks both `--diff HEAD` and `--changed`, added and removed nested
+manifests, an independently changed crate below an unchanged manifest,
+and a directly modified Rust file with an incomplete baseline. Rename and
+baseline-cause regressions also passed (four targeted CLI tests total).
+
+In a disposable copy of Product, add `pretty_assertions = "1"` to the
+outer `[dev-dependencies]` only and run the pinned release CLI with
+`--diff HEAD --only-new --strict --json --threads 4`. The real source
+selection fell from 319 to 213 files,
+with no new findings or incomplete parses in either run. Existing
+baseline matches fell from 163 to
+62 because unchanged inner crates no longer
+participated. The manifest edit was a selection probe, not an application
+change. No rule IDs, gate thresholds or CI workflow changed; broader D09
+acceptance remains open.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working
