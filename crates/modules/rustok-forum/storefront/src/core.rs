@@ -645,6 +645,16 @@ mod tests {
     }
 
     #[test]
+    fn forum_search_navigation_reset_keeps_category_and_tag_only() {
+        let category = "550e8400-e29b-41d4-a716-446655440000";
+        let tag = "11111111-2222-7333-8444-555555555555";
+        assert_eq!(
+            forum_storefront_feed_return_href("/ru/forum", Some(category), Some(tag), None, None),
+            Some(format!("/ru/forum?category={category}&tag={tag}"))
+        );
+    }
+
+    #[test]
     fn forum_search_navigation_shares_a_valid_feed_tab() {
         let href = "/ru/forum/c/general?search=R%26D#feed";
         assert_eq!(

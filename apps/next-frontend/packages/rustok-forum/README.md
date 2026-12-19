@@ -11,6 +11,8 @@ leaves the current category and search query intact.
 “Link to this search” reopens the query and retains the current category,
 tag, and feed tab, if selected. The URL does not carry the reader's personal read state or
 a page cursor. Results are filtered for the viewer who opens the link.
+Clearing the link’s search filters removes them from the address and keeps
+the selected category and tag.
 
 A topic opened from a filtered list carries the category, tag, search, and
 selected feed tab needed by “Back to discussions”. Unread state is resolved

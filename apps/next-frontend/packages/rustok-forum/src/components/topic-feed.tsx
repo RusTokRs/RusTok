@@ -33,6 +33,8 @@ interface TopicFeedProps {
   activeTab: TopicFilterTab;
   searchQuery: string;
   searchHref?: string;
+  clearSearchHref?: string;
+  resetFiltersHref?: string;
   tagId?: string;
   onSearchChange: (query: string) => void;
   onTabChange: (tab: TopicFilterTab) => void;
@@ -53,6 +55,8 @@ export function TopicFeed({
   activeTab,
   searchQuery,
   searchHref,
+  clearSearchHref,
+  resetFiltersHref,
   tagId,
   onSearchChange,
   onTabChange,
@@ -74,6 +78,9 @@ export function TopicFeed({
     onTabChange('latest');
     onSearchChange('');
   };
+
+  const clearSearchClass = "absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground transition hover:text-foreground";
+  const resetClass = "mt-4 inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted";
 
   return (
     <section className="space-y-4 rounded-[1.75rem] border border-border bg-card p-6 shadow-sm">
@@ -179,14 +186,18 @@ export function TopicFeed({
             onChange={(e) => onSearchChange(e.target.value)}
             aria-label={forum('searchPlaceholder')}
             placeholder={forum('searchPlaceholder')}
-            className="w-full rounded-2xl border border-border bg-background/80 py-1.5 pl-9 pr-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden"
+            className="w-full rounded-2xl border border-border bg-background/80 py-1.5 pl-9 pr-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden [&::-webkit-search-cancel-button]:hidden"
           />
-          {searchQuery && (
+          {clearSearchHref ? (
+            <Link href={clearSearchHref} replace={true} aria-label={forum('clearSearch')} className={clearSearchClass}>
+              <X className="h-3 w-3" />
+            </Link>
+          ) : searchQuery && (
             <button
               type="button"
               aria-label={forum('clearSearch')}
               onClick={() => onSearchChange('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground transition hover:text-foreground"
+              className={clearSearchClass}
             >
               <X className="h-3 w-3" />
             </button>
@@ -221,13 +232,13 @@ export function TopicFeed({
           <p className="mt-2 text-sm text-muted-foreground">
             {forum('noMatchingDiscussionsHint')}
           </p>
-          <button
-            type="button"
-            onClick={handleResetFilters}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
-          >
-            {forum('clearFilters')}
-          </button>
+          {resetFiltersHref ? (
+            <Link href={resetFiltersHref} replace={true} className={resetClass}>{forum('clearFilters')}</Link>
+          ) : (
+            <button type="button" onClick={handleResetFilters} className={resetClass}>
+              {forum('clearFilters')}
+            </button>
+          )}
         </div>
       ) : activeTab === 'unread' && topics.length === 0 ? (
         <div className="rounded-[1.5rem] border border-dashed border-border p-8 text-center">

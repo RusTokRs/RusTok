@@ -25,6 +25,7 @@ pub fn ForumTopicFeed(
     on_load_more: Callback<()>,
     selection: RwSignal<ForumTopicSelection>,
     applied_selection: ForumTopicSelection,
+    reset_filters_href: Memo<Option<String>>,
 ) -> impl IntoView {
     let scope = use_context::<ForumAuth>();
     let composer = use_context::<ComposerSignal>();
@@ -128,18 +129,12 @@ pub fn ForumTopicFeed(
                                 <p class="mt-2 text-sm text-muted-foreground">
                                     {empty_body.clone()}
                                 </p>
-                                <button
-                                    type="button"
+                                <ForumFilterReset
+                                    href=reset_filters_href
+                                    label=clear_label.clone()
                                     class="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
-                                    on:click=move |_| {
-                                        selection.update(|value| {
-                        value.search = None;
-                        value.set_mode(ForumTopicFeedMode::Latest);
-                    });
-                                    }
-                                >
-                                    {clear_label.clone()}
-                                </button>
+                                    on_reset=Callback::new(move |_| reset_local_filters(selection))
+                                />
                             </div>
                         }.into_any();
                     }
@@ -321,11 +316,36 @@ pub fn ForumTopicFeed(
     }.into_any()
 }
 
+fn reset_local_filters(selection: RwSignal<ForumTopicSelection>) {
+    selection.update(|value| {
+        value.search = None;
+        value.set_mode(ForumTopicFeedMode::Latest);
+    });
+}
+
+#[component]
+fn ForumFilterReset(
+    href: Memo<Option<String>>,
+    label: String,
+    class: &'static str,
+    on_reset: Callback<()>,
+) -> impl IntoView {
+    move || match href.get() {
+        Some(href) => view! { <a href=href class=class>{label.clone()}</a> }.into_any(),
+        None => view! {
+            <button type="button" class=class on:click=move |_| on_reset.run(())>
+                {label.clone()}
+            </button>
+        }.into_any(),
+    }
+}
+
 /// Kept outside the reloading result subtree so typing never remounts the input.
 #[component]
 pub fn ForumFeedControls(
     selection: RwSignal<ForumTopicSelection>,
     read_state_available: ReadSignal<bool>,
+    reset_filters_href: Memo<Option<String>>,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let search_label = t(locale.as_deref(), "forum.feed.search", "Search discussions");
@@ -378,14 +398,15 @@ pub fn ForumFeedControls(
             />
             <button type="submit" class="rounded-xl border border-border px-3 py-2 text-sm">{search_label}</button>
             </form>
-            <button
-                type="button"
-                on:click=move |_| {
-                    set_search_draft.set(String::new());
-                    selection.set(ForumTopicSelection::default());
-                }
+            <ForumFilterReset
+                href=reset_filters_href
+                label=clear_label
                 class="rounded-xl border border-border px-3 py-2 text-sm"
-            >{clear_label}</button>
+                on_reset=Callback::new(move |_| {
+                    set_search_draft.set(String::new());
+                    reset_local_filters(selection);
+                })
+            />
         </div>
     }
 }

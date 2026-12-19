@@ -190,6 +190,24 @@ fn ScopedForumView(
         selection,
     );
     let resource_key = Memo::new(move |_| source());
+    let reset_index_href = route_context.module_route_base("forum");
+    let route_has_search_filters = read_route_query_value(&route_context, "search").is_some()
+        || read_route_query_value(&route_context, "tab").is_some();
+    let reset_filters_href = Memo::new(move |_| {
+        route_has_search_filters.then(|| {
+            resource_key.with(|(category_id, _, _, _, selection)| {
+                let tag_id = selection.tag_id.map(|id| id.to_string());
+                forum_storefront_feed_return_href(
+                    &reset_index_href,
+                    category_id.as_deref(),
+                    tag_id.as_deref(),
+                    None,
+                    None,
+                )
+                .unwrap_or_else(|| reset_index_href.clone())
+            })
+        })
+    });
     let forum_resource = Resource::new_blocking(
         move || resource_key.get(),
         move |requested_key| async move {
@@ -268,7 +286,7 @@ fn ScopedForumView(
                         {format!("{}: {error}", mutation_error_label)}
                     </div>
                 })}
-                {(!full_topic).then(|| view! { <ForumFeedControls selection read_state_available /> })}
+                {(!full_topic).then(|| view! { <ForumFeedControls selection read_state_available reset_filters_href /> })}
                 <Suspense fallback=|| view! {
                     <div class="grid gap-4 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]">
                         <div class="h-80 animate-pulse rounded-[1.5rem] bg-muted"></div>
@@ -295,6 +313,7 @@ fn ScopedForumView(
                                         <ForumShowcase
                                             resource_key
                                             page_key
+                                            reset_filters_href
                                             full_topic
                                             data
                                             selection
@@ -323,6 +342,7 @@ fn ScopedForumView(
 fn ForumShowcase(
     resource_key: Memo<ForumResourceKey>,
     page_key: ForumResourceKey,
+    reset_filters_href: Memo<Option<String>>,
     full_topic: bool,
     data: StorefrontForumData,
     selection: RwSignal<crate::model::ForumTopicSelection>,
@@ -791,6 +811,7 @@ fn ForumShowcase(
                                 topics=topics_page
                                 selection
                                 applied_selection=topic_selection.clone()
+                                reset_filters_href
                                 total=selected_category_topic_count(&categories.items, selected_category_id.as_deref())
                                 selected_category_id=selected_category_id.clone()
                                 selected_topic_id=selected_topic_id.clone()

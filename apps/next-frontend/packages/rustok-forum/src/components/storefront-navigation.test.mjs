@@ -114,6 +114,17 @@ test('topic feed context cannot replace the topic or reply identity', () => {
   assert.equal(forumTopicShareHref(target.href), `https://store.invalid${topicHref}`);
 });
 
+test('clearing URL-backed search keeps the current category and tag', () => {
+  const category = '550e8400-e29b-41d4-a716-446655440000';
+  const tag = '11111111-2222-7333-8444-555555555555';
+  const href = forumFeedReturnHref('/ru/modules/forum', { category, tag });
+  assert.equal(href, `/ru/modules/forum?category=${category}&tag=${tag}`);
+  assert.equal(forumFeedTabHref(href, 'top'), `${href}&tab=top`);
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /href=\{clearSearchHref\} replace=\{true\}/);
+  assert.match(feed, /href=\{resetFiltersHref\} replace=\{true\}/);
+});
+
 test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {
   const id = '550e8400-e29b-41d4-a716-446655440000';
   assert.equal(normalizeForumTagId(id.toUpperCase()), id);

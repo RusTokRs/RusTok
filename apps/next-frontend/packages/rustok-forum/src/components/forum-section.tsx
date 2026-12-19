@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link, { useStorefrontRouter } from '@/shared/locale/shopper-navigation';
-import { forumCategoryContext, forumCategoryLink, forumFeedTabHref, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
+import { forumCategoryContext, forumCategoryLink, forumFeedReturnHref, forumFeedTabHref, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
 import {
   fetchAllStorefrontCategories,
   fetchStorefrontTopics,
@@ -87,6 +87,16 @@ export function ForumSection({
   const categoryHref = category ? forumCategoryLink(category, indexHref) : indexHref;
   const searchHref = (!selectedCategoryId || category) && normalizeForumSearch(normalizedSearchQuery)
     ? forumFeedTabHref(forumSearchHref(forumTagHref(categoryHref, tagId), normalizedSearchQuery), activeTab)
+    : undefined;
+  // If the route itself supplied filters, clearing them must also update the address.
+  const resetBase = !selectedCategoryId || category
+    ? forumTagHref(categoryHref, tagId)
+    : forumFeedReturnHref(indexHref, { category: selectedCategoryId, tag: tagId }) ?? indexHref;
+  const clearSearchHref = normalizeForumSearch(initialSearch)
+    ? forumFeedTabHref(resetBase, activeTab)
+    : undefined;
+  const resetFiltersHref = clearSearchHref || normalizeForumFeedTab(initialTab) !== 'latest'
+    ? resetBase
     : undefined;
   const categoriesTotal = categoryPage?.key === viewerKey ? categoryPage.total : 0;
   const [topicPage, setTopicPage] = useState<{
@@ -506,6 +516,8 @@ export function ForumSection({
                 activeTab={activeTab}
                 searchQuery={searchQuery}
                 searchHref={searchHref}
+                clearSearchHref={clearSearchHref}
+                resetFiltersHref={resetFiltersHref}
                 tagId={tagId}
                 onSearchChange={setSearchQuery}
                 onTabChange={setActiveTab}
