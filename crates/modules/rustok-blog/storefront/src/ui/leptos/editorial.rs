@@ -17,6 +17,7 @@ pub fn BlogEditorialContent(
     rss: Option<&'static str>,
     tags: Option<&'static str>,
     archive: Option<&'static str>,
+    archive_label: Option<String>,
     #[prop(default = 12)] tag_limit: usize,
     latest_limit: Option<usize>,
     latest_list: bool,
@@ -37,9 +38,13 @@ pub fn BlogEditorialContent(
     let hide_unfiltered_archive = archive.is_some();
     let archive_view = archive.map(|slot| {
         let href = core::editorial::archive_href(&index_href);
-        let label = t(Some(&locale), "blog.editorial.openArchive", "Open the archive");
+        // Authored text inherits the document language, unlike the UI fallback.
+        let label_lang = archive_label.is_none().then(|| locale.clone());
+        let label = archive_label.unwrap_or_else(|| {
+            t(Some(&locale), "blog.editorial.openArchive", "Open the archive")
+        });
         view! {
-            <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
+            <div data-rustok-blog-editorial-source=slot lang=label_lang>
                 <a class="inline-flex rounded-xl border border-border px-4 py-2 text-sm font-medium hover:bg-muted focus-visible:underline"
                     href=href>{label}</a>
             </div>

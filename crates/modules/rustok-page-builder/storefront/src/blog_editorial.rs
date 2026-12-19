@@ -2,12 +2,12 @@
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
+    BLOG_ARCHIVE_LABEL_ATTRIBUTE, BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
     BLOG_FEATURED_SLUG_ATTRIBUTE,
     BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE,
     BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_SEARCH_CATEGORY_ATTRIBUTE,
     BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, BLOG_TAG_LIMIT_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
-    BlogCategoryContent, BlogCategoryLimit, BlogStoryExcerpt, BlogTagLimit,
+    BlogCategoryContent, BlogCategoryLimit, BlogStoryExcerpt, BlogTagLimit, read_blog_archive_label,
 };
 
 pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogFeaturedLayout, BlogLatestLayout, BlogLatestLimit, BlogStoryByline};
@@ -19,6 +19,7 @@ pub struct BlogEditorialPlan {
     pub latest_layout: BlogLatestLayout,
     pub latest_category_id: Option<String>,
     pub search_category_id: Option<String>,
+    pub archive_label: Option<String>,
     pub category_depth: BlogCategoryDepth,
     pub category_limit: BlogCategoryLimit,
     pub category_content: BlogCategoryContent,
@@ -122,7 +123,11 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                         plan.search_category_id =
                             attr(BLOG_SEARCH_CATEGORY_ATTRIBUTE).map(|value| value.trim().to_owned());
                     }
-                    BlogEditorialSlot::Rss | BlogEditorialSlot::Archive => {}
+                    BlogEditorialSlot::Archive => {
+                        plan.archive_label = read_blog_archive_label(attr(BLOG_ARCHIVE_LABEL_ATTRIBUTE))
+                            .map(str::to_owned);
+                    }
+                    BlogEditorialSlot::Rss => {}
                 }
             }
         }
@@ -151,6 +156,27 @@ mod tests {
     }
 
     #[test]
+    fn archive_label_cannot_come_from_other_or_rejected_markers() {
+        let plan = discover_blog_editorial_slots(
+            r#"
+            <div data-rustok-blog-editorial="rss-v1" data-rustok-blog-archive-label="Wrong slot"></div>
+            <div data-rustok-blog-editorial="archive-v1" data-rustok-blog-archive-label="Text">Not empty</div>
+            <div data-rustok-blog-editorial="archive-v1" data-rustok-blog-archive-label=" Читать &amp; выбрать "></div>
+            <div data-rustok-blog-editorial="archive-v1" data-rustok-blog-archive-label="Duplicate"></div>
+            "#,
+        );
+        assert_eq!(plan.archive_label.as_deref(), Some("Читать & выбрать"));
+        for invalid in [" ", "Line&#10;two", &"X".repeat(81)] {
+            let markup = format!(
+                r#"<div data-rustok-blog-editorial="archive-v1" data-rustok-blog-archive-label="{invalid}"></div>"#,
+            );
+            let plan = discover_blog_editorial_slots(&markup);
+            assert_eq!(plan.slots, [BlogEditorialSlot::Archive]);
+            assert_eq!(plan.archive_label, None);
+        }
+    }
+
+    #[test]
     fn slots_are_unique_empty_and_local_to_this_artifact() {
         assert_eq!(
             discover_blog_editorial_slots(
@@ -170,6 +196,7 @@ mod tests {
                 latest_layout: BlogLatestLayout::Grid,
                 latest_category_id: None,
                 search_category_id: None,
+                archive_label: None,
                 category_depth: BlogCategoryDepth::All,
                 category_limit: BlogCategoryLimit::All,
                 category_content: BlogCategoryContent::All,

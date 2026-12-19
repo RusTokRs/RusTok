@@ -269,6 +269,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                     rss=marker(BlogEditorialSlot::Rss)
                     tags=marker(BlogEditorialSlot::Tags)
                     archive=marker(BlogEditorialSlot::Archive)
+                    archive_label=plan.archive_label
                     tag_limit=plan.tag_limit.count()
                     latest_limit=plan.latest_limit.count()
                     latest_list=plan.latest_layout.is_list()

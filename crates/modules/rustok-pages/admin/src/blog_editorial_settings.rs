@@ -2,7 +2,7 @@
 use crate::{core, i18n::t};
 use leptos::prelude::*;
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
+    BLOG_ARCHIVE_LABEL_ATTRIBUTE, BLOG_ARCHIVE_LABEL_MAX_LENGTH, BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
     BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE,
     BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_SEARCH_CATEGORY_ATTRIBUTE,
     BLOG_STORY_BYLINE_ATTRIBUTE,
@@ -102,7 +102,8 @@ pub(crate) fn blog_editorial_settings(
         None,
         Some(&load_categories),
     );
-    view! { {featured}{latest}{categories}{search}{tags} }.into_any()
+    let archive = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Archive, None, None);
+    view! { {featured}{latest}{categories}{search}{tags}{archive} }.into_any()
 }
 
 struct EditorialSettingsBlock {
@@ -110,6 +111,7 @@ struct EditorialSettingsBlock {
     selected: &'static str,
     locked: bool,
     manual_slug: Option<String>,
+    archive_label: Option<String>,
     category: Option<(&'static str, Option<String>)>,
     category_limit: Option<BlogCategoryLimit>,
     category_content: Option<BlogCategoryContent>,
@@ -132,7 +134,8 @@ fn blog_slot_settings(
         BlogEditorialSlot::Featured => BLOG_FEATURED_SOURCE_ATTRIBUTE,
         BlogEditorialSlot::Tags => BLOG_TAG_LIMIT_ATTRIBUTE,
         BlogEditorialSlot::Search => BLOG_SEARCH_CATEGORY_ATTRIBUTE,
-        BlogEditorialSlot::Rss | BlogEditorialSlot::Archive => {
+        BlogEditorialSlot::Archive => BLOG_ARCHIVE_LABEL_ATTRIBUTE,
+        BlogEditorialSlot::Rss => {
             return ().into_any();
         }
     };
@@ -167,8 +170,8 @@ fn blog_slot_settings(
                 BlogEditorialSlot::Categories => BlogCategoryDepth::from_attribute(raw).marker(),
                 BlogEditorialSlot::Featured => BlogFeaturedSource::from_attribute(raw).marker(),
                 BlogEditorialSlot::Tags => BlogTagLimit::from_attribute(raw).marker(),
-                BlogEditorialSlot::Search => "",
-                BlogEditorialSlot::Rss | BlogEditorialSlot::Archive => {
+                BlogEditorialSlot::Search | BlogEditorialSlot::Archive => "",
+                BlogEditorialSlot::Rss => {
                     return None;
                 }
             };
@@ -183,6 +186,9 @@ fn blog_slot_settings(
             let read_attribute = |attribute| {
                 component.attributes.get(attribute).and_then(serde_json::Value::as_str)
             };
+            let archive_label = (slot == BlogEditorialSlot::Archive).then(|| {
+                read_attribute(BLOG_ARCHIVE_LABEL_ATTRIBUTE).unwrap_or_default().to_owned()
+            });
             let category = match slot {
                 BlogEditorialSlot::Latest | BlogEditorialSlot::Search => {
                     let attribute = if slot == BlogEditorialSlot::Search {
@@ -224,6 +230,7 @@ fn blog_slot_settings(
                 selected,
                 locked: item.is_locked,
                 manual_slug,
+                archive_label,
                 category,
                 category_limit,
                 category_content,
@@ -375,7 +382,15 @@ fn blog_slot_settings(
             ),
             Vec::new(),
         ),
-        BlogEditorialSlot::Rss | BlogEditorialSlot::Archive => {
+        BlogEditorialSlot::Archive => (
+            t(locale, "pages-builder-blog-archive-settings", "Archive link settings"),
+            String::new(),
+            String::new(),
+            t(locale, "pages-builder-blog-archive-help",
+                "This only changes the button text. It always opens the Blog archive."),
+            Vec::new(),
+        ),
+        BlogEditorialSlot::Rss => {
             return ().into_any();
         }
     };
@@ -399,7 +414,7 @@ fn blog_slot_settings(
             {article_search}
             {blocks.into_iter().enumerate().map(|(index, block)| {
                 let EditorialSettingsBlock {
-                    id, selected, locked, manual_slug, category, category_limit, category_content, layout, byline, excerpt,
+                    id, selected, locked, manual_slug, archive_label, category, category_limit, category_content, layout, byline, excerpt,
                 } = block;
                 let label = format!("{} ({})", label, index + 1);
                 let apply_label = apply.clone();
@@ -428,6 +443,7 @@ fn blog_slot_settings(
                 let excerpt_control = excerpt.map(|selected| {
                     appearance_picker(id.clone(), EditorialPresentation::Excerpt(selected), disabled, locale)
                 });
+                let archive_button = archive_label.map(|value| archive_label_editor(id.clone(), value, disabled, locale));
                 let manual = manual_slug.map(|value| {
                     let slug_label = slug_label.clone();
                     let slug_help = slug_help.clone();
@@ -449,7 +465,7 @@ fn blog_slot_settings(
                         </form>
                     }
                 });
-                let primary = (slot != BlogEditorialSlot::Search).then(|| view! {
+                let primary = (!matches!(slot, BlogEditorialSlot::Search | BlogEditorialSlot::Archive)).then(|| view! {
                     <form class="grid gap-2 border-t border-border py-2" data-fly-intent-form="patch_component_property">
                         <input type="hidden" name="component_id" value=source_id />
                         <input type="hidden" name="kind" value="attribute" />
@@ -467,6 +483,7 @@ fn blog_slot_settings(
                     {primary}
                     {suggestions}
                     {manual}
+                    {archive_button}
                     {category}
                     {category_content_control}
                     {category_limit_control}
@@ -675,6 +692,29 @@ fn category_picker(
     }.into_any()
 }
 
+fn archive_label_editor(component_id: String, value: String, disabled: bool, locale: Option<&str>) -> AnyView {
+    let label = t(locale, "pages-builder-blog-archive-label", "Button text");
+    let placeholder = t(locale, "pages-builder-blog-archive-default", "Use the default button text");
+    let help = t(locale, "pages-builder-blog-archive-label-help",
+        "Leave empty to use the default text in the storefront language. Publish the page to apply.");
+    let apply = t(locale, "pages-builder-blog-archive-apply", "Save button text");
+    view! {
+        <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property">
+            <input type="hidden" name="component_id" value=component_id />
+            <input type="hidden" name="kind" value="attribute" />
+            <input type="hidden" name="name" value=BLOG_ARCHIVE_LABEL_ATTRIBUTE />
+            <label class="grid gap-1 text-xs">
+                <span>{label}</span>
+                <Input name="value" default_value=value render_value=true size=Size::Sm
+                    placeholder=placeholder disabled=disabled attr:maxlength=BLOG_ARCHIVE_LABEL_MAX_LENGTH />
+                <span class="text-muted-foreground">{help}</span>
+            </label>
+            <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit"
+                class="w-fit" disabled=disabled>{apply}</Button>
+        </form>
+    }.into_any()
+}
+
 fn article_search_form(
     lookup: &BlogArticleLookup,
     document_locale: &str,
@@ -827,12 +867,13 @@ mod tests {
         let categories = BlogEditorialSlot::Categories.section(Some("categories"), "Categories");
         let tags = BlogEditorialSlot::Tags.section(Some("topics"), "Tags");
         let search = BlogEditorialSlot::Search.section(Some("search"), "Search");
+        let archive = BlogEditorialSlot::Archive.section(Some("archive"), "Archive");
         let mut controller = AdminCanvasController::new(
             "home",
             "revision-1",
             json!({
                 "pages": [{ "id": "home", "component": {
-                    "id": "root", "type": "wrapper", "components": [featured, latest, categories, tags, search],
+                    "id": "root", "type": "wrapper", "components": [featured, latest, categories, tags, search, archive],
                 }}],
             }),
         )
@@ -927,6 +968,18 @@ mod tests {
                 BlogEditorialSlot::Categories,
                 BLOG_CATEGORY_LIMIT_ATTRIBUTE,
                 BlogCategoryLimit::Six.marker(),
+            ),
+            (
+                "archive-data",
+                BlogEditorialSlot::Archive,
+                BLOG_ARCHIVE_LABEL_ATTRIBUTE,
+                "Browse all stories",
+            ),
+            (
+                "archive-data",
+                BlogEditorialSlot::Archive,
+                BLOG_ARCHIVE_LABEL_ATTRIBUTE,
+                "",
             ),
             (
                 "search-data",

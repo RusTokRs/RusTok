@@ -1,5 +1,18 @@
 //! Inert presentation slots for the published Blog section homepage.
 
+pub const BLOG_ARCHIVE_LABEL_ATTRIBUTE: &str = "data-rustok-blog-archive-label";
+pub const BLOG_ARCHIVE_LABEL_MAX_LENGTH: usize = 80;
+
+/// Keep customized CTA copy as bounded single-line text. Browsers measure
+/// input maxlength in UTF-16 code units; use the same limit in both readers.
+pub fn read_blog_archive_label(value: Option<&str>) -> Option<&str> {
+    let label = value?.trim();
+    (!label.is_empty()
+        && label.encode_utf16().take(BLOG_ARCHIVE_LABEL_MAX_LENGTH + 1).count() <= BLOG_ARCHIVE_LABEL_MAX_LENGTH
+        && !label.chars().any(char::is_control))
+        .then_some(label)
+}
+
 pub const BLOG_EDITORIAL_ATTRIBUTE: &str = "data-rustok-blog-editorial";
 pub const BLOG_STORY_BYLINE_ATTRIBUTE: &str = "data-rustok-blog-story-byline";
 pub const BLOG_STORY_EXCERPT_ATTRIBUTE: &str = "data-rustok-blog-story-excerpt";

@@ -66,12 +66,14 @@ export async function BlogEditorialSearch({
   );
 }
 
-export async function BlogEditorialArchive({ locale, indexHref }: Pick<EditorialProps, "locale" | "indexHref">) {
+export async function BlogEditorialArchive({ locale, indexHref, label }: Pick<EditorialProps, "locale" | "indexHref"> & {
+  label?: string | undefined;
+}) {
   const t = await getTranslations("Blog");
   return (
-    <Link href={blogLayoutHref(indexHref, { view: "archive" })} lang={locale}
+    <Link href={blogLayoutHref(indexHref, { view: "archive" })} lang={label === undefined ? locale : undefined}
       className="inline-flex rounded-xl border border-border px-4 py-2 text-sm font-medium hover:bg-muted focus-visible:underline">
-      {t("editorial.openArchive")}
+      {label ?? t("editorial.openArchive")}
     </Link>
   );
 }

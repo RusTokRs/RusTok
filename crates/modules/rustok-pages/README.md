@@ -442,6 +442,8 @@ site search or the embedded form. An invalid saved category ID does not render
 an unfiltered form. Add **All articles** to place a standalone link to the
 localized, unfiltered archive. It works without a search or article block and
 replaces the duplicate whole-blog link beside search; category links remain.
+Set **Button text** to change the label without changing the destination. Clear
+the field and publish to use the storefront language’s default text again.
 Add **Subscribe via RSS** to link the locale’s public Blog feed from any position
 on the homepage. It neither requests articles on page load nor requires an account.
 Add **Blog tags** for tags ranked by the number of public articles in the current

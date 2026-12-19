@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 // Published artifact wire markers; mirrored by the canonical Rust slot contract.
+export const BLOG_ARCHIVE_LABEL_ATTRIBUTE = "data-rustok-blog-archive-label";
 export const BLOG_EDITORIAL_ATTRIBUTE = "data-rustok-blog-editorial";
 export const BLOG_STORY_BYLINE_ATTRIBUTE = "data-rustok-blog-story-byline";
 export const BLOG_STORY_EXCERPT_ATTRIBUTE = "data-rustok-blog-story-excerpt";
@@ -20,6 +21,12 @@ export type BlogEditorialSlot = (typeof BLOG_EDITORIAL_SLOTS)[number];
 export type BlogStoryByline = "both" | "author" | "date" | "hidden";
 export type BlogStorySlot = "featured-v1" | "latest-v1";
 
+/** Mirror the canonical Rust contract; maxlength counts UTF-16 code units. */
+export function readBlogArchiveLabel(value: string | null): string | undefined {
+  const label = value?.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+  return label && label.length <= 80 && !/\p{Cc}/u.test(label) ? label : undefined;
+}
+
 export function readBlogStoryByline(value: string | null): BlogStoryByline {
   return value === "author" || value === "date" || value === "hidden" ? value : "both";
 }
@@ -35,6 +42,7 @@ export interface BlogEditorialPlan {
   latestList: boolean;
   latestCategoryId: string | null;
   searchCategoryId?: string;
+  archiveLabel?: string;
   rootCategoriesOnly: boolean;
   categoryLimit?: 3 | 6 | 9;
   publishedCategoriesOnly?: true;

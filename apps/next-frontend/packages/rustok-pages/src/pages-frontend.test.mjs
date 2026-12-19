@@ -645,6 +645,21 @@ test("the archive link is an independent editorial slot", () => {
   assert.deepEqual(plan.slots, ["archive-v1"]);
 });
 
+test("custom archive copy comes from the first admitted marker and stays bounded", () => {
+  const plan = readBlogEditorialPlan(`
+    <div data-rustok-blog-editorial="rss-v1" data-rustok-blog-archive-label="Wrong slot"></div>
+    <div data-rustok-blog-editorial="archive-v1" data-rustok-blog-archive-label="Text">Not empty</div>
+    <div data-rustok-blog-editorial="archive-v1" data-rustok-blog-archive-label=" Читать &amp; выбрать "></div>
+    <div data-rustok-blog-editorial="archive-v1" data-rustok-blog-archive-label="Duplicate"></div>
+  `);
+  assert.equal(plan.archiveLabel, "Читать & выбрать");
+  for (const invalid of [" ", "Line&#10;two", "X".repeat(81), "🚀".repeat(41)]) {
+    const plan = readBlogEditorialPlan(`<div data-rustok-blog-editorial="archive-v1" data-rustok-blog-archive-label="${invalid}"></div>`);
+    assert.deepEqual(plan.slots, ["archive-v1"]);
+    assert.equal(plan.archiveLabel, undefined);
+  }
+});
+
 test("editorial RSS does not depend on a feed or directory slot", () => {
   assert.deepEqual(readBlogEditorialPlan(`
     <template><div data-rustok-blog-editorial="rss-v1"></div></template>
