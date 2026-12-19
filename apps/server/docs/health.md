@@ -252,7 +252,8 @@ In `settings.rustok.runtime.host_mode = "registry_only"` readiness aligns with a
 
 - `database_schema` checks the admitted writer: Outbox requires `sys_events`;
   Iggy requires its journal checkpoint and publication ledger, not Outbox
-  or the Iggy consumer completion table;
+  or the Iggy consumer completion table. The search table is not required
+  even when the shared configuration enables search indexing;
 - database connectivity, cache, marketplace provider, shutdown, and
   host-level lease checks still apply;
 - `tenant_cache_invalidation`, `event_transport`, `search_backend`, rate-limit runtime and module runtime are not checked;

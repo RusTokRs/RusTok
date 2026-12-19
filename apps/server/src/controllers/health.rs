@@ -917,7 +917,7 @@ fn required_database_schema_tables(
         }
     }
 
-    if settings.features.search_indexing {
+    if !settings.runtime.is_registry_only() && settings.features.search_indexing {
         required_tables.push("search_documents");
     }
 
@@ -2904,7 +2904,7 @@ mod tests {
     fn registry_iggy_schema_does_not_require_outbox_or_consumer_tables() {
         let mut settings = RustokSettings::default();
         settings.runtime.host_mode = crate::common::settings::RuntimeHostMode::RegistryOnly;
-        settings.features.search_indexing = false;
+        settings.features.search_indexing = true;
         assert_eq!(
             required_database_schema_tables(&settings, EventDeliveryProfile::Iggy),
             vec![
@@ -2913,6 +2913,70 @@ mod tests {
                 "iggy_journal_checkpoint",
                 "iggy_event_publications"
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn registry_schema_readiness_ignores_search_but_requires_the_admitted_writer_table() {
+        use crate::common::settings::RuntimeHostMode;
+        use rustok_core::events::EventTransport;
+        use rustok_outbox::OutboxTransport;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        for table in ["tenants", "users", "sys_events"] {
+            db.execute_unprepared(&format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY)"))
+                .await
+                .unwrap();
+        }
+
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = RuntimeHostMode::RegistryOnly;
+        settings.features.search_indexing = true;
+        settings.events.delivery_profile = EventDeliveryProfile::Outbox;
+        let registry_ctx = ServerRuntimeContext::new(db.clone(), settings.clone());
+        registry_ctx
+            .shared_insert(Arc::new(OutboxTransport::new(db.clone())) as Arc<dyn EventTransport>);
+
+        let readiness = collect_readiness(registry_ctx.clone(), ModuleRegistry::new()).await;
+        assert_eq!(readiness_http_status(readiness.status), StatusCode::OK);
+        let schema = readiness
+            .checks
+            .iter()
+            .find(|check| check.name == "database_schema")
+            .unwrap();
+        assert_eq!(schema.status, ReadinessStatus::Ok);
+        assert!(
+            readiness
+                .checks
+                .iter()
+                .all(|check| check.name != "search_index_lag")
+        );
+
+        settings.runtime.host_mode = RuntimeHostMode::Api;
+        let api_ctx = ServerRuntimeContext::new(db.clone(), settings);
+        assert_eq!(
+            check_required_database_schema(&api_ctx, api_ctx.settings())
+                .await
+                .unwrap_err(),
+            "required table `search_documents` is unavailable",
+        );
+
+        db.execute_unprepared("DROP TABLE sys_events")
+            .await
+            .unwrap();
+        let readiness = collect_readiness(registry_ctx, ModuleRegistry::new()).await;
+        let schema = readiness
+            .checks
+            .iter()
+            .find(|check| check.name == "database_schema")
+            .unwrap();
+        assert_eq!(
+            schema.reason.as_deref(),
+            Some("required table `sys_events` is unavailable")
+        );
+        assert_eq!(
+            readiness_http_status(readiness.status),
+            StatusCode::SERVICE_UNAVAILABLE
         );
     }
 
