@@ -8,9 +8,9 @@ use rustok_api::{
 use rustok_product::services::catalog_references::{product_exists_in_tx, variant_parent_in_tx};
 use sea_orm::prelude::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
-    Set, Statement, TransactionTrait,
+    AccessMode, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend,
+    DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, IsolationLevel, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, Statement, TransactionTrait,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -1000,19 +1000,37 @@ impl BundlePort for BundleService {
             query = query.filter(BundleColumn::BundleProductId.eq(owner_product_id));
         }
 
+        // The count, parent rows and localized composition are one owner read.
+        let txn = match self.db.get_database_backend() {
+            DatabaseBackend::Postgres => {
+                self.db
+                    .begin_with_config(
+                        Some(IsolationLevel::RepeatableRead),
+                        Some(AccessMode::ReadOnly),
+                    )
+                    .await?
+            }
+            _ => self.db.begin().await?,
+        };
         let paginator = query
             .order_by_desc(BundleColumn::CreatedAt)
-            .paginate(&self.db, per_page);
+            .order_by_desc(BundleColumn::Id)
+            .paginate(&txn, per_page);
 
         let total = paginator.num_items().await?;
-        let bundles = paginator.fetch_page(page - 1).await?;
+        // Never hand the paginator a page whose offset can overflow.
+        let bundles = if page <= total.div_ceil(per_page) {
+            paginator.fetch_page(page - 1).await?
+        } else {
+            Vec::new()
+        };
 
         let bundle_ids: Vec<Uuid> = bundles.iter().map(|b| b.id).collect();
 
         let all_translations = if !bundle_ids.is_empty() {
             BundleTranslation::find()
                 .filter(BundleTranslationColumn::BundleId.is_in(bundle_ids.clone()))
-                .all(&self.db)
+                .all(&txn)
                 .await?
         } else {
             vec![]
@@ -1023,7 +1041,7 @@ impl BundlePort for BundleService {
                 .filter(BundleItemColumn::TenantId.eq(tenant_id))
                 .filter(BundleItemColumn::BundleId.is_in(bundle_ids))
                 .order_by_asc(BundleItemColumn::Position)
-                .all(&self.db)
+                .all(&txn)
                 .await?
         } else {
             vec![]
@@ -1045,6 +1063,8 @@ impl BundlePort for BundleService {
                 Self::assemble_bundle_dto(b, trans, items, locale)
             })
             .collect();
+
+        txn.commit().await?;
 
         Ok(BundleListResponse {
             items: dtos,

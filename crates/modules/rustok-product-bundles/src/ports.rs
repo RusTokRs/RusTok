@@ -23,6 +23,10 @@ pub trait BundlePort: Send + Sync {
         locale: Option<&str>,
     ) -> BundleResult<BundleDto>;
 
+    /// Lists complete bundle compositions from the same owner snapshot as the total.
+    ///
+    /// Rows are ordered by creation time and ID, newest first. An out-of-range page
+    /// keeps the total and returns no items.
     async fn list_bundles(
         &self,
         tenant_id: Uuid,

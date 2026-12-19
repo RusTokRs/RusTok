@@ -31,6 +31,9 @@
 ## Minimum Contract Set
 - `BundleService`: Sovereign domain service managing bundle creation, item additions, updates, and removals.
 - `BundlePort`: Inter-module contract for resolving and validating bundle compositions.
+  On PostgreSQL and SQLite, `list_bundles` reads the total, page, translations
+  and items from one snapshot. Ordering is creation time descending, then ID
+  descending. Out-of-range pages return no items and retain the exact total.
 - `scoped_caller_idempotency_key`: Stable SHA-256 digest derivation for caller idempotency keys across native and GraphQL transports (`BUNDLE_CALLER_IDEMPOTENCY_NAMESPACE`).
 
 ### Input DTOs/Commands
