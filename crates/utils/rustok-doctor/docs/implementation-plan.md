@@ -7,7 +7,9 @@ target work and evidence, not functionality that already exists.
 
 ## Resume here
 
-- Active implementation phase: **D04 — SQL and validation migration** (D00–D03 verification pending).
+- Active work: **historical defect replay** (see the evidence-first checkpoint
+  below). **D04 — SQL and validation migration** remains the first pending
+  migration gate; D00–D03 exit verification is still pending.
 - D00.1, D00.2 and D00.4 recorded; D00.3 remains blocked on a checkout/toolchain
   for real report and performance evidence. D00 is not fully verified.
 - D01.1 implementation slice: binding table and bounded single-root Syn
@@ -413,17 +415,70 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest D05.2 slice: test-only provenance for a discarded inner result of
-  a spawned task (see D05.2). Next: compare it with legacy on more owner
-  task-supervision inputs and look for a real dropped inner result before
-  switching producers. The locale review threshold remains test-only with
-  no representative positive. Doctor reports for review and does not apply
-  fixes; D04 and D05.2 acceptance remain pending.
+- Maintainer decision (2026-12-19): prioritize a replay of known real
+  defects over additional narrow previews. Read [Evidence-first continuation and parked checks](#evidence-first-continuation-and-parked-checks)
+  before choosing the next task. The D04/D05.2 acceptance gates and the
+  legacy producer remain in place. Doctor reports for review and does not
+  apply fixes to scanned code.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
 - Outstanding evidence: scoped build, tests, Clippy, remediation gate, and measured
   release-mode performance. A connector-only source review is not a passing test.
+
+### Evidence-first continuation and parked checks
+
+Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.
+These are bounded negative results, **not** a claim that the affected
+subsystems or bug classes have no defects. Keep the existing rules, fixtures,
+and CI regression coverage. Do not spend another development slice rerunning
+the same discovery or extending these exact checks without new evidence:
+
+| Check | What was already observed | When to reopen |
+| --- | --- | --- |
+| D04 SQL and validation parity | [Doctor CI](https://github.com/RusTokRs/RusTok/actions/runs/50478559693/job/155755604914) reproduced 38 shared findings and zero preview-only findings on the selected corpus. Owner review classified the static SQL identifier allowlist and 37 unit-returning validation calls as false positives. No confirmed defect in that set. | A historical before/after pair or current owner-confirmed defect, or a proposed precision change with real positive controls to show no loss. Do not keep resampling the same corpus for new defects. |
+| D05.2 event/cache ordering and cached predecessor | The nine fixed inputs yielded no findings for the compared shapes. Discovery inventoried 6,099 eligible paths and parsed 1,678 candidates with no errors; none had the required starting shape. The Build fan-out, transactional Outbox, and generation-aware cache examples are controls, not defects. | A changed owner contract or a concrete production or historical witness within the intended scope. Do not loosen a name/shape match just to produce warnings. |
+| D05.2 tenant-locale cache filter | The owner search found seven `LocalCache<...>` files (owner plus six consumers), no explicit `u64` payload, and no return of the unfiltered value in the locale method. The method returns the filtered `Arc` result. The preview-only copy case was synthetic. | A real pre-filter return or a materially changed cache contract that creates one. Do not repeat the same type inventory. |
+| D05.2 spawned inner result | The materializer returns the inner result; event-init shutdown distinguishes a join failure from an ordinary startup rejection. Neither was a loss. The new separated wildcard case was synthetic, not a bug in either owner. | A concrete, unintended discard in a new or historical input with owner evidence; show what Doctor contributes beyond the compiler or an intentional best-effort discard. |
+
+Start with one class of historical behavior defects, not with a new visitor.
+Use exact source snapshots of the fixes and their parents, plus comparable
+current source. Run the existing producer and any candidate on the same
+inputs; record the revision, rule ID, source anchor, parse/incomplete status,
+findings before/after, false alarms, and compiler overlap where relevant.
+Judge by confirmed misses recovered or false alarms removed without losing
+known positives, not by fixture count or total warnings. When neither gain is
+demonstrated, leave the production rule alone and choose another defect class.
+Use report-only comparison; do not activate a new producer or edit scanned
+source as part of this exercise.
+
+#### First replay: pagination offset arithmetic
+
+Built the unchanged baseline Doctor from `fd53c388` with
+`cargo build --locked -p rustok-doctor`. Replayed whole-file blobs under
+their original paths in disposable directories with
+`rustok-doctor hygiene --path <path> --json`, with default source rules
+and no imported compiler diagnostics. The baseline uses the legacy producer.
+All nine scans had zero AST parse failures. None reported a finding on or
+within two lines of the selected offset anchors, or a pagination,
+overflow, or checked-arithmetic finding elsewhere in those files.
+
+| Input | Offset anchors | Baseline result |
+| --- | --- | --- |
+| [Server pagination repair](https://github.com/RusTokRs/RusTok/commit/87725d2f9d665bd8ffd5e6b88ec7903430bd7209) | Parent `e40c50397fd8` line 22; fix line 33; main line 36 | Historical miss; neither fixed input warned. |
+| [Fulfillment list repair](https://github.com/RusTokRs/RusTok/commit/b0b67a08886537291e2712ec29d8f6a1061a83bc) | Parent `4842c410415f` line 612; fix lines 612/1257; main lines 956/2592 | Historical miss; neither fixed input warned. |
+| [Payment lists](../../../../crates/modules/rustok-payment/src/services/payment.rs) and [shipping profiles](../../../../crates/modules/rustok-commerce/src/services/shipping_profile.rs) at `fd53c388` | `payment.rs:361,476`; `shipping_profile.rs:114` | Three analogous unchecked offset calculations with no baseline warning. The owner DTOs use `u64` and the services clamp page size, but do not establish an upper page bound before multiplying. This is source-level evidence, not an exercised endpoint. |
+| [Product catalog control](../../../../crates/modules/rustok-product/src/services/catalog/queries.rs) at `fd53c388` | `queries.rs:12` | No warning against the checked multiplication and signed database-range guard. |
+
+This is a demonstrated coverage gap, not an issue with the existing
+`P-RUST-PAGINATION-OFFSET-OPERATOR` contract: the existing rule checks
+unusual operators, not the range of ordinary multiplication. Compare one
+report-only candidate against these same inputs next. Require it to catch
+both historical misses, stay quiet on the fixed/checked controls, and
+explain the relevant bound on current owner inputs. Test bounded offsets
+as additional negatives. Keep the existing rule unchanged; no candidate
+was run here and no scanner, CI workflow, or scanned source was changed.
+No suite or endpoint tests were run locally.
 
 ### Continuation protocol
 
@@ -1816,7 +1871,7 @@ checks pass and no permanent parallel analysis path exists for the same facts.
     warning. No scanner, rule catalog, workflow, or runtime source changed
     in this checkpoint.
 
-  Continue the independent D05.2 review of
+  The completed independent D05.2 review started with
   `P-RUST-JOIN-INNER-RESULT-DISCARDED`. In
   [materializer output collection](../../../../crates/workers/rustok-module-build-worker/src/materializer.rs),
   a singly propagated join is the tail result, so the inner result is
