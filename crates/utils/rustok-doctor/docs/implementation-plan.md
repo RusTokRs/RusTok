@@ -657,6 +657,51 @@ Keep the Alloy result scoped to API review: the known repository callers
 supply their clock reading, not an arbitrary timestamp. No default Doctor
 rule, application source, or workflow changed.
 
+#### Third replay: eligible rows before the page boundary
+
+Input main: `a9c9ee9650504c26cead78aa13276e9801ab6f67`. Ran unchanged
+Doctor using `hygiene --path <path> --json` against ten whole-file blobs
+at their original relative paths, without imported compiler diagnostics.
+Built with `cargo build --locked -p rustok-doctor`. All ten blobs parsed;
+none reported a finding within two lines of a selected count, limit,
+row-drop, or cursor anchor. The historical misses remained silent.
+
+| Historical repair | What the old code missed | What the repair does |
+| --- | --- | --- |
+| [Media list and module list](https://github.com/RusTokRs/RusTok/commit/90debeb1482ab5650c47ae73a6826d9e9189a217) | Parent `6d34632c` counts and pages a broader set, then drops rows without an active blob when mapping the page (lines 2210 and 2282). This can diverge from the returned total. | The active-blob admission predicate is in the shared count/page query before either operation (`90debeb1:2190,2271`). The later `filter_map` remains (`2211,2287`), including on current main. It is not proof that the page was filtered incorrectly. |
+| [Forum topic/unread cursor](https://github.com/RusTokRs/RusTok/commit/82c6b8c30a0448e26c0b19e25d136309177c62d9) | Parent `8733706b:644–648` sets lookahead and page size from the candidate rows rather than the admitted sequence. | The repair admits rows as it scans bounded batches and derives continuation from the last returned row only after finding an admitted lookahead (`82c6b8c3:638,645,657`). A SQL batch limit remains and is not a final page boundary. |
+
+These are distinct mechanisms. Do not fold them into the pagination
+offset arithmetic rule. The catalog already describes
+`P-UNREAD-AUDIENCE-PARITY` and Product's `P-PRODUCT-PAGED-FILTER-PUSHDOWN`
+as owner review. This replay is about page completeness, not a new
+access-control analysis.
+
+Targeted current contrasts:
+
+- [Brand directory](../../../../crates/modules/rustok-brand/src/services/brand/queries.rs#L89-L99)
+  counts its lookahead before dropping empty display names. The ordinary
+  [owner writes](../../../../crates/modules/rustok-brand/src/services/brand/commands.rs#L394-L452)
+  trim and reject empty slugs and translated names, while the original
+  [schema](../../../../crates/modules/rustok-brand/src/migrations/m20260915_000001_create_brands.rs)
+  defines non-null strings, not that non-empty invariant. A review question
+  for historical or imported data, not a confirmed current defect.
+- [Blog tags](../../../../crates/modules/rustok-blog/src/services/post/queries/public_feed.rs#L241-L317)
+  return a bounded directory without a page total or continuation.
+  [Translation memory](../../../../crates/modules/rustok-translation/src/memory.rs#L243-L311)
+  applies a deliberate candidate budget before fuzzy ranking, not a page
+  contract. [AI recent runs](../../../../crates/modules/rustok-ai/src/service/profiles.rs#L237-L260)
+  filters enrichment IDs, not the selected run page itself. Those nearby
+  filters are not equivalent to the Media miss.
+
+A useful comparison must be owner-backed: in Media, trace whether the
+eligibility predicate actually governs both count and page, and keep the
+repaired same-`filter_map` source as a negative control. Treat Forum's
+cursor/lookahead as a separate contract rather than inferring missing
+admission from a method name. Do not add a blanket limit-then-filter
+warning or repeat the same shortlist. No new rule, workflow or scanned
+source changed, and no database test or local test suite was run.
+
 ### Continuation protocol
 
 For every new conversation about continuing Doctor, read root
