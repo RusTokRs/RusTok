@@ -2121,6 +2121,74 @@ fn include_baseline_matches_the_invocation_not_its_neighbors() {
 }
 
 #[test]
+fn baseline_skips_unused_history_without_losing_untracked_predecessors() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = '1'\n",
+    )
+    .unwrap();
+    fs::write(root.join("old.rs"), "include!(\"legacy.rs\");\n").unwrap();
+    fs::write(root.join("README.md"), "# Baseline\n").unwrap();
+    git(root, &["add", "--", "Cargo.toml", "old.rs", "README.md"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    let head = command(root, "git", &["rev-parse", "HEAD"]);
+    assert!(head.status.success(), "{head:?}");
+    let head = String::from_utf8(head.stdout).unwrap();
+    let run = |selector: &[&str], code| {
+        let args = [selector, &["--only-new", "--strict", "--json"]].concat();
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(code), "{selector:?}: {output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["ast_parse_failures"], json!([]));
+        assert_eq!(report["baseline"]["commit"], head.trim());
+        report
+    };
+
+    let selectors = [&["--diff", "HEAD"][..], &["--changed"][..]];
+    fs::write(root.join("README.md"), "# Updated docs\n").unwrap();
+    for selector in selectors {
+        let report = run(selector, 0);
+        assert_eq!(report["scanned_files"], 0);
+        assert_eq!(report["total_findings"], 0);
+        assert_eq!(report["baseline"]["existing_findings"], 0);
+    }
+
+    fs::write(root.join("added.rs"), "use helper::Fixture;\n").unwrap();
+    git(root, &["add", "--", "added.rs"]);
+    for selector in selectors {
+        let report = run(selector, 1);
+        assert_eq!(report["scanned_files"], 1);
+        assert_eq!(report["total_findings"], 1);
+        assert_eq!(report["baseline"]["existing_findings"], 0);
+        assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+        assert_eq!(report["findings"][0]["file"], "added.rs");
+    }
+
+    git(root, &["rm", "--cached", "--", "old.rs"]);
+    let diff = run(&["--diff", "HEAD"], 1);
+    assert_eq!(diff["scanned_files"], 1);
+    assert_eq!(diff["baseline"]["existing_findings"], 0);
+    let changed = run(&["--changed"], 1);
+    assert_eq!(changed["scanned_files"], 2);
+    assert_eq!(changed["baseline"]["existing_findings"], 1);
+    assert_eq!(changed["findings"], diff["findings"]);
+}
+
+#[test]
 fn only_new_follows_renames_and_uses_the_base_manifest() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

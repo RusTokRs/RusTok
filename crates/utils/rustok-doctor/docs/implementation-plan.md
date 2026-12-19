@@ -901,6 +901,26 @@ alias when it is added. Seven targeted tests passed. Doctor's own
 38 Rust source files produced no findings for this rule and no AST
 failures. No application source or CI configuration changed.
 
+#### Production rollout: skip unused Git baseline trees
+
+Input main: `63f9c12270c3e19367c29ba077bb415352e83898`. In
+`--only-new`, classify the delta before loading the baseline tree.
+Documentation-only changes and known Rust additions with no changed
+Cargo manifest need no baseline tree; current files still use their
+working-tree manifests. Modified and renamed Rust, relevant manifest
+changes, and paths made untracked again can still need old snapshots.
+Unmerged-index checks run before this optimization.
+
+On a synthetic repository with 19,200 tracked Rust files, five
+interleaved debug runs per build preserved exact JSON. Median
+`--diff HEAD --only-new --strict --threads 1` time was 135 to 22 ms
+for a documentation edit and 166 to 63 ms for a staged Rust addition.
+In both cases Git tracing confirmed the base-tree listing went from
+one call to zero. A modified-file control still listed the tree and
+gave the same report. These are local fixture measurements, not
+release targets. Six targeted CLI tests passed; no application source
+was scanned or changed and full CI was not run.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

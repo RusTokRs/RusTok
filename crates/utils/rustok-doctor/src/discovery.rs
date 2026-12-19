@@ -232,10 +232,9 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
             "--",
         ],
     )?;
-    let mut tree = source_and_manifests_at(root, &commit)?;
     let mut records = nul_records(&changes);
     let mut selected = BTreeSet::new();
-    let mut previous = BTreeMap::new();
+    let mut previous_paths = Vec::new();
     let mut manifests = BTreeSet::new();
 
     while let Some(status) = records.next() {
@@ -259,10 +258,8 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
         if !is_working_file(root, &current)? {
             continue;
         }
-        if is_rust_file(&path)
-            && let Some(base_file) = tree.remove(&path)
-        {
-            previous.insert(current.clone(), base_file);
+        if status != b"A" && is_rust_file(&path) {
+            previous_paths.push((current.clone(), path));
         }
         selected.insert(current);
     }
@@ -278,13 +275,26 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
                 manifests.insert(path);
                 continue;
             }
-            if is_rust_file(&path)
-                && is_working_file(root, &path)?
-                && selected.insert(path.clone())
-                && let Some(base_file) = tree.remove(&path)
+            if is_rust_file(&path) && is_working_file(root, &path)? && selected.insert(path.clone())
             {
-                previous.insert(path, base_file);
+                // A path removed from the index can be untracked again
+                // while still having a source in the comparison commit.
+                previous_paths.push((path.clone(), path));
             }
+        }
+    }
+
+    // With only unrelated changes or known additions, there is nothing to
+    // read from the base. Current files still get their working manifests.
+    let mut tree = if previous_paths.is_empty() && manifests.is_empty() {
+        BTreeMap::new()
+    } else {
+        source_and_manifests_at(root, &commit)?
+    };
+    let mut previous = BTreeMap::new();
+    for (current, base_path) in previous_paths {
+        if let Some(base_file) = tree.remove(&base_path) {
+            previous.insert(current, base_file);
         }
     }
 
