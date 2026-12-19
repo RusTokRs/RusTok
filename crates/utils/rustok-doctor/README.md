@@ -149,8 +149,9 @@ ordinary diff report available for reviewing existing findings.
 catalog with its source, compiler, or owner review status.
 
 Pass `--cargo-diagnostics FILE` to include selected rustc and Clippy findings
-from a Cargo JSON capture of the working tree. Doctor reads the capture
-without running a build. See the [capture workflow](docs/README.md#importing-cargo-diagnostics).
+from a Cargo JSON capture of the working tree. Selecting any compiler rule
+with `--rule` requires that file. Doctor reads the capture without running
+a build. See the [capture workflow](docs/README.md#importing-cargo-diagnostics).
 
 `hotspots` ranks Rust files by line count and labels test files. Generated
 and vendored files are counted separately in the exclusions. Use `--json`

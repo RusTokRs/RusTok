@@ -68,6 +68,10 @@ fn usage(stdout: &mut impl Write) -> std::io::Result<()> {
     )?;
     writeln!(
         stdout,
+        "  Selecting a compiler rule with --rule requires --cargo-diagnostics FILE."
+    )?;
+    writeln!(
+        stdout,
         "  [--include-contract-review (advisory reports only; not a gate)]"
     )?;
     Ok(())
@@ -260,6 +264,26 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
             "--cargo-diagnostics uses working-tree evidence and cannot be combined with --staged"
                 .to_owned(),
         );
+    }
+    if options.cargo_diagnostics.is_none() && !options.selected_rules.is_empty() {
+        let compiler_rules: Vec<_> = options
+            .selected_rules
+            .iter()
+            .map(String::as_str)
+            .filter(|id| crate::catalog::compiler_rule(id))
+            .collect();
+        if !compiler_rules.is_empty() {
+            let ids = compiler_rules.join(", ");
+            return Err(if options.staged || options.only_new {
+                format!(
+                    "--rule {ids}: compiler rules cannot be selected with --staged or --only-new; use a working-tree report with --cargo-diagnostics FILE"
+                )
+            } else {
+                format!(
+                    "--rule {ids}: compiler rules require --cargo-diagnostics FILE; no compiler diagnostics were supplied"
+                )
+            });
+        }
     }
     Ok(Some(options))
 }

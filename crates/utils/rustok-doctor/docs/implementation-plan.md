@@ -844,6 +844,30 @@ produces exactly two Doctor findings: single-line and multiline
 `map_err`, and the numeric constructor are not classified. The
 focused import and catalog regressions passed; no full CI was run.
 
+#### Report correctness: compiler-only rules require their input
+
+At input `c7cba49c56a8a170651df07812a76466ca8ff5a7`, a focused
+`P-MAP-ERR-STRING-CONVERSION-MISMATCH` report on the isolated bad
+mapping fixture returned success and zero findings without a capture.
+Importing the actual Cargo JSON for the same file returned two E0631
+findings and a failed-build exit. A missing capture is not a clean
+result for a selected compiler rule.
+
+Explicit `--rule` selections now consult the catalog and require
+`--cargo-diagnostics` whenever they contain a compiler ID. This includes
+mixed source/compiler selections, which must not silently return
+partial results. The command lists the missing compiler IDs and does
+not write a report. A compiler-focused report cannot be combined with
+`--staged` or `--only-new`. Doctor still does not start Cargo and cannot
+infer coverage from a capture without diagnostics for a file. Default
+source-only scans, source-only selectors, and existing CI gates are
+unchanged.
+
+The replay now exits 2 without a report when the capture is missing.
+With the same real Cargo capture, the report and two findings are
+unchanged. Three ordinary Server, Events and Blog reports are
+byte-identical to the baseline. Four focused CLI regressions passed.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.

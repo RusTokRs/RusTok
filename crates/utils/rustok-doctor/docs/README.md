@@ -49,6 +49,13 @@ cargo xtask doctor hygiene --changed --only-new --rule P-RUST-CHAR-COUNT-FOR-LIM
 it does not change file selection, AST coverage, or the default rule scope.
 A focused JSON report includes `rule_filter` with the selected IDs.
 Contract-dependent IDs still need `--include-contract-review`.
+If any selected ID is cataloged as `compiler`, including in a mixed
+selection, provide `--cargo-diagnostics FILE`. Without it Doctor exits
+with code 2 and lists the compiler IDs instead of emitting an empty or
+partial report. Compiler rules cannot be selected with `--staged` or
+`--only-new`; use a working-tree report. Source-only selections and
+ordinary reports without a rule filter are unchanged.
+
 `--rule` is for review, not for gating or patch output: it cannot be combined
 with `--strict`, `--fail-on`, `--patch`, `--github-annotations`, or
 `--ignore-rule`.
@@ -311,6 +318,12 @@ To include eager fallback diagnostics, enable `-W clippy::or_fun_call`
 in the scoped capture. Doctor reports those observations under
 `P-RUST-EAGER-FALLBACK-ALLOCATION`; a source-only report does not
 duplicate them.
+
+For a focused report, add e.g.
+`--rule P-MAP-ERR-STRING-CONVERSION-MISMATCH --cargo-diagnostics FILE`.
+The capture is produced separately with the intended Cargo command,
+crate, target, features and lint flags. An empty imported result is
+not proof that those files or lints were evaluated.
 
 The option accepts one complete Cargo JSON stream. Use a fresh capture of
 the working tree before running a gate. `--changed` and `--diff REF` select
