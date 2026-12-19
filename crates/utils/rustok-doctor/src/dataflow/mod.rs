@@ -14,7 +14,7 @@ pub(crate) use cfg::reaching::{
 #[cfg(test)]
 pub(crate) use cfg::reaching::visit_completed_calls;
 #[cfg(test)]
-pub(crate) use cfg::reaching::{visit_unused_derivation, visit_unread_delegation_inputs, visit_matched_value_origins, visit_named_call_origins, visit_selected_field_origins, visit_results_before_success, visit_ordered_mutations, visit_unclassified_retries, visit_success_before_mutations};
+pub(crate) use cfg::reaching::{visit_unused_derivation, visit_unread_delegation_inputs, visit_matched_value_origins, visit_named_call_origins, visit_selected_field_origins, visit_results_before_success, visit_ordered_operations, visit_unclassified_retries, visit_success_before_mutations};
 pub(crate) use positions::SourceMap;
 
 /// Rule-owned syntax contract for a possible append or a direct reset.

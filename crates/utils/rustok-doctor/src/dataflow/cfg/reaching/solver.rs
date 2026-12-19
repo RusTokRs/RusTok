@@ -299,7 +299,7 @@ impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
     /// A failed root or undiscovered suffix cannot supply a partial proof.
     #[cfg(test)]
     pub(super) fn evidence(&self, root: usize, sink: usize, work: &mut QueryBudget) -> Result<Evidence, EvidenceError> {
-        let metadata = self.flow.roots.get(root).ok_or_else(|| {
+        let metadata = self.flow.roots.get(root).ok_or({
             if self.incomplete { EvidenceError::RootUnexamined }
             else { EvidenceError::InvalidIdentity }
         })?;
@@ -1843,12 +1843,12 @@ pub(crate) fn visit_selected_field_origins<'ast>(
     incomplete || seen.len() != operands.len()
 }
 
-// D05.2: pair propagated operations on the same syntactic target
+// D05.2: pair rule-selected propagated operations on the same syntactic target
 // definition. A singleton reaching definition is a may-identity even
 // across the selected first effect; it is not proof of value preservation.
 // Stop at intervening effects and cyclic order rather than infer purity.
 #[cfg(test)]
-pub(crate) fn visit_ordered_mutations(
+pub(crate) fn visit_ordered_operations(
     file: &syn::File,
     mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<(&'a syn::Expr, Option<&'a syn::Expr>)>,
     mut visit: impl FnMut(&syn::Expr, &syn::Expr, bool, bool),
@@ -2375,10 +2375,10 @@ mod tests {
             matches!(&node.kind, NodeKind::Evaluate(syn::Expr::Path(path)) if path.path.is_ident(name))
         }).unwrap();
         let binding = analysis.root.uses.iter().zip(&analysis.use_nodes).find_map(|(usage, id)| {
-            if *id == Some(NodeId(index)) {
-                if let crate::dataflow::bindings::Resolution::Local(binding) = usage.resolution {
-                    return Some(binding);
-                }
+            if *id == Some(NodeId(index))
+                && let crate::dataflow::bindings::Resolution::Local(binding) = usage.resolution
+            {
+                return Some(binding);
             }
             None
         }).unwrap();

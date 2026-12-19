@@ -336,7 +336,7 @@ pub(crate) fn markdown(
                 finding.line,
                 column(finding).map_or_else(String::new, |value| value.to_string()),
                 confidence(finding.confidence),
-                markdown_cell(&finding.evidence.label()),
+                markdown_cell(finding.evidence.label()),
                 snippet,
                 message,
                 fix

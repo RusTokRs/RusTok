@@ -177,11 +177,9 @@ impl<P: Clone + Ord> State<Literal, P> {
         // evidence. Any tracked local may contribute to the result. Retain
         // positive candidates as May (never Must); fail atomically if the
         // union exceeds the bounded property domain.
-        if opaque_replacement {
-            if let Some(entries) = &self.facts {
-                for source in entries.values() {
-                    facts.retain_possible(source)?;
-                }
+        if opaque_replacement && let Some(entries) = &self.facts {
+            for source in entries.values() {
+                facts.retain_possible(source)?;
             }
         }
         // A self-referential alias cannot be established from syntax alone.

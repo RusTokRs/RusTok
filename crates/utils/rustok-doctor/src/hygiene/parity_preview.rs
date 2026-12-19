@@ -648,7 +648,10 @@ impl CorpusRow {
 
 #[test]
 #[ignore = "explicit repository corpus review; inspect every reported delta"]
-fn compare_selected_repository_corpus() {
+fn compare_selected_repository_corpus() -> std::io::Result<()> {
+    use std::io::Write;
+
+    let mut report_output = std::io::stdout().lock();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut totals = BTreeMap::new();
     for rule in std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES) {
@@ -672,7 +675,7 @@ fn compare_selected_repository_corpus() {
         assert_eq!(selected, legacy, "{relative}: rehearsal changed public findings");
         assert_eq!(report.sql_incomplete, !report.sql_incomplete_stages.is_empty(), "{relative}");
         assert_eq!(report.validation_incomplete, !report.validation_incomplete_stages.is_empty(), "{relative}");
-        println!("{relative}: {report:#?}; key owners={key_owners:?}; full-record owners={record_owners:?}");
+        writeln!(report_output, "{relative}: {report:#?}; key owners={key_owners:?}; full-record owners={record_owners:?}")?;
         // Explicit test-path control cannot establish non-control coverage.
         // Non-control matches are still candidates, not verified defects.
         let control = relative.starts_with("crates/utils/rustok-doctor/tests/");
@@ -687,9 +690,10 @@ fn compare_selected_repository_corpus() {
     for (rule, row) in totals {
         let blockers = row.blockers();
         let status = if blockers.is_empty() { "ready for review" } else { "blocked" };
-        println!("{rule}: {row:?}; {status}; blockers={blockers:?}");
+        writeln!(report_output, "{rule}: {row:?}; {status}; blockers={blockers:?}")?;
     }
-    println!("Observation only: no production approval; review every per-file witness and exclusion.");
+    writeln!(report_output, "Observation only: no production approval; review every per-file witness and exclusion.")?;
+    report_output.flush()
 }
 
 #[test]
@@ -729,7 +733,10 @@ fn production_propagated_validation_controls_do_not_report_lost_results() {
 // synthetic examples. This is a search aid, not an acceptance corpus.
 #[test]
 #[ignore = "explicit production witness discovery; review candidates before adding to the fixed corpus"]
-fn discover_repository_corpus_candidates() {
+fn discover_repository_corpus_candidates() -> std::io::Result<()> {
+    use std::io::Write;
+
+    let mut report_output = std::io::stdout().lock();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let output = std::process::Command::new("git")
         .current_dir(&workspace)
@@ -784,7 +791,7 @@ fn discover_repository_corpus_candidates() {
         let path = workspace.join(relative);
         if std::fs::metadata(&path).expect("tracked source metadata").len() > 500_000 {
             oversized += 1;
-            println!("oversized source: {relative}");
+            writeln!(report_output, "oversized source: {relative}")?;
             continue;
         }
         let source = std::fs::read_to_string(&path).expect("tracked UTF-8 source");
@@ -793,7 +800,7 @@ fn discover_repository_corpus_candidates() {
         let observed = Observed::scan(Path::new(relative), &source);
         if observed.parse_failed {
             parse_failures += 1;
-            println!("parse failure: {relative}");
+            writeln!(report_output, "parse failure: {relative}")?;
         }
         if observed.legacy.is_empty() {
             continue;
@@ -803,11 +810,12 @@ fn discover_repository_corpus_candidates() {
         }
         let report = compare_observed(&source, &observed);
         assert!(!report.invalid_comparison, "{relative}: {report:#?}");
-        println!("candidate {relative}: {report:#?}");
+        writeln!(report_output, "candidate {relative}: {report:#?}")?;
     }
     assert!(scanned > 0, "empty discovery scope");
-    println!("Discovery only: scanned={scanned}, parse_failures={parse_failures}, oversized={oversized}");
-    println!("Legacy candidate rule/line counts: {totals:?}; no production approval");
+    writeln!(report_output, "Discovery only: scanned={scanned}, parse_failures={parse_failures}, oversized={oversized}")?;
+    writeln!(report_output, "Legacy candidate rule/line counts: {totals:?}; no production approval")?;
+    report_output.flush()
 }
 
 #[test]

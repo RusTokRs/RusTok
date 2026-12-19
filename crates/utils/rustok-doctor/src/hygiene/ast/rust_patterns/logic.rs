@@ -159,41 +159,60 @@ struct SimpleCall<'a> {
     awaited: bool,
 }
 
+struct ParsedSimpleCall<'a> {
+    shape: SimpleCall<'a>,
+    #[cfg(test)]
+    receiver_expr: Option<&'a Expr>,
+    #[cfg(test)]
+    argument_expr: &'a Expr,
+}
+
 // Track only one simple argument and a simple receiver or unqualified function.
 // In particular, do not compare arbitrary expressions that can execute code.
-fn simple_call(expr: &Expr) -> Option<SimpleCall<'_>> {
+fn parse_simple_call(expr: &Expr) -> Option<ParsedSimpleCall<'_>> {
     if super::conditional_expression(expr) {
         return None;
     }
-    match strip_parens(expr) {
-        Expr::Await(awaited) if awaited.attrs.is_empty() => {
-            let mut call = simple_call(&awaited.base)?;
-            if call.awaited {
-                return None;
-            }
-            call.awaited = true;
-            Some(call)
+    let mut expr = strip_parens(expr);
+    let awaited = if let Expr::Await(value) = expr {
+        if !value.attrs.is_empty() || super::conditional_expression(&value.base) {
+            return None;
         }
+        expr = strip_parens(&value.base);
+        true
+    } else {
+        false
+    };
+    let (receiver, method, argument) = match expr {
         Expr::MethodCall(call)
             if call.attrs.is_empty() && call.turbofish.is_none() && call.args.len() == 1 =>
         {
-            Some(SimpleCall {
-                receiver: Some(name(&call.receiver)?),
-                method: &call.method,
-                argument: name(call.args.first()?)?,
-                awaited: false,
-            })
+            (Some(call.receiver.as_ref()), &call.method, call.args.first()?)
         }
         Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 => {
-            Some(SimpleCall {
-                receiver: None,
-                method: name(&call.func)?,
-                argument: name(call.args.first()?)?,
-                awaited: false,
-            })
+            (None, name(&call.func)?, call.args.first()?)
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(ParsedSimpleCall {
+        shape: SimpleCall {
+            receiver: match receiver {
+                Some(expr) => Some(name(expr)?),
+                None => None,
+            },
+            method,
+            argument: name(argument)?,
+            awaited,
+        },
+        #[cfg(test)]
+        receiver_expr: receiver,
+        #[cfg(test)]
+        argument_expr: argument,
+    })
+}
+
+fn simple_call(expr: &Expr) -> Option<SimpleCall<'_>> {
+    Some(parse_simple_call(expr)?.shape)
 }
 
 fn mutation_name(method: &Ident) -> bool {
@@ -211,16 +230,7 @@ fn admission_name(method: &Ident) -> bool {
 }
 
 fn fallible_mutation(statement: &Stmt) -> Option<SimpleCall<'_>> {
-    let Stmt::Expr(expr, Some(_)) = statement else {
-        return None;
-    };
-    let Expr::Try(tried) = strip_parens(expr) else {
-        return None;
-    };
-    if !tried.attrs.is_empty() {
-        return None;
-    }
-    let call = simple_call(&tried.expr)?;
+    let call = propagated_call(statement)?;
     mutation_name(call.method).then_some(call)
 }
 
@@ -798,36 +808,78 @@ fn propagated_call(statement: &Stmt) -> Option<SimpleCall<'_>> {
     propagated_expression(expr)
 }
 
-fn propagated_expression(expr: &Expr) -> Option<SimpleCall<'_>> {
+fn parse_propagated_expression(expr: &Expr) -> Option<ParsedSimpleCall<'_>> {
     let Expr::Try(tried) = strip_parens(expr) else {
         return None;
     };
     if !tried.attrs.is_empty() {
         return None;
     }
-    simple_call(&tried.expr)
+    parse_simple_call(&tried.expr)
+}
+
+fn propagated_expression(expr: &Expr) -> Option<SimpleCall<'_>> {
+    Some(parse_propagated_expression(expr)?.shape)
 }
 
 fn event_receiver(receiver: &Ident) -> bool {
     matches!(receiver.to_string().as_str(), "events" | "event_bus" | "event_dispatcher" | "event_sink" | "events_port" | "publisher")
 }
 
+fn is_event_publication(call: &SimpleCall<'_>) -> bool {
+    call.receiver.is_some_and(event_receiver)
+        && matches!(call.method.to_string().as_str(), "publish" | "dispatch" | "emit")
+}
+
 fn event_publication(statement: &Stmt) -> Option<SimpleCall<'_>> {
     let call = propagated_call(statement)?;
-    (call.receiver.is_some_and(event_receiver)
-        && matches!(call.method.to_string().as_str(), "publish" | "dispatch" | "emit"))
-        .then_some(call)
+    is_event_publication(&call).then_some(call)
 }
 
 fn cache_receiver(receiver: &Ident) -> bool {
     matches!(receiver.to_string().as_str(), "cache" | "local_cache" | "redis_cache")
 }
 
+fn is_cache_invalidation(call: &SimpleCall<'_>) -> bool {
+    call.receiver.is_some_and(cache_receiver)
+        && matches!(call.method.to_string().as_str(), "invalidate" | "evict" | "remove")
+}
+
 fn cache_invalidation(statement: &Stmt) -> Option<SimpleCall<'_>> {
     let call = propagated_call(statement)?;
-    (call.receiver.is_some_and(cache_receiver)
-        && matches!(call.method.to_string().as_str(), "invalidate" | "evict" | "remove"))
-        .then_some(call)
+    is_cache_invalidation(&call).then_some(call)
+}
+
+// Expose the original operand nodes to the shared flow query; the same
+// shape policy drives adjacent legacy review and the dormant preview.
+#[cfg(test)]
+pub(in crate::hygiene) fn select_ordered_state_effect(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
+    let call = parse_propagated_expression(expr)?;
+    (is_event_publication(&call.shape)
+        || is_cache_invalidation(&call.shape)
+        || mutation_name(call.shape.method))
+        .then_some((call.argument_expr, call.receiver_expr))
+}
+
+#[cfg(test)]
+pub(in crate::hygiene) fn ordered_state_effect_rule(
+    first: &Expr,
+    second: &Expr,
+    same_receiver: bool,
+) -> Option<crate::catalog::Rule> {
+    let first = propagated_expression(first)?;
+    let second = propagated_expression(second)?;
+    if is_event_publication(&first) {
+        if same_receiver && is_event_publication(&second) && first == second {
+            return Some(RUST_REPEATED_EVENT_PUBLICATION);
+        }
+        if !same_receiver && first.receiver != second.receiver && mutation_name(second.method) {
+            return Some(RUST_EVENT_BEFORE_MUTATION);
+        }
+    }
+    (!same_receiver && first.receiver != second.receiver
+        && is_cache_invalidation(&first) && mutation_name(second.method))
+        .then_some(RUST_CACHE_INVALIDATION_BEFORE_MUTATION)
 }
 
 fn cached_lookup(expr: &Expr) -> Option<SimpleCall<'_>> {

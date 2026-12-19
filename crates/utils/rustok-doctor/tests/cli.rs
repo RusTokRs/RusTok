@@ -383,7 +383,7 @@ fn cargo_diagnostics_normalize_aliases_and_preserve_parallel_report_order() {
     let findings = report["findings"].as_array().unwrap();
     assert_eq!(report["scanned_files"], 24);
     assert_eq!(findings.len(), 48);
-    for (number, pair) in findings.chunks_exact(2).enumerate() {
+    for (number, pair) in findings.as_chunks::<2>().0.iter().enumerate() {
         let name = format!("file-{number:02}.rs");
         assert_eq!(pair[0]["file"], name);
         assert_eq!(pair[1]["file"], name);

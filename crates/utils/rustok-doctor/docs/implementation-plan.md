@@ -413,7 +413,10 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 success-before-mutation CFG preview (see D05; D04 verification remains pending).
+- Latest implementation slice: D05.2 ordered event/cache CFG preview (see
+  D05.2). D04 corpus review and scoped acceptance remain pending. Next:
+  cover cached-predecessor return through a resolved local definition and
+  reconcile the new preview rules with legacy before any activation.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1536,6 +1539,24 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   extra reads, changed operands, unknown origins and non-dominating paths
   suppress candidates. Three fixtures authored, unrun; no activation. Input
   main: `5579005a1bf7926404e4dae552b095704936364f`.
+  Ordered state-effect slice: reuse the existing bounded ordered-operation
+  query for event-before-mutation, repeated-event-publication, and
+  cache-invalidation-before-mutation. The preview shares the legacy
+  propagated-call shape classifiers but uses root-local target identity,
+  dominance and intervening-effect checks rather than statement adjacency.
+  Repeated publication also requires the same receiver, method and await
+  shape. Outbox publication remains outside the selector; this does not
+  prove delivery, transaction ownership, alias identity or cache coherence.
+  Three regression fixtures cover legacy retention, separated/awaited
+  effects, exact evidence, changed bindings, alternate paths, intervening
+  calls, and cfg/test scope. `cargo check --locked -p rustok-doctor --tests`,
+  the scoped remediation gate (including all-targets Clippy), and
+  `git diff --check` passed. This includes fixing pre-existing Doctor
+  lint failures without suppressing lints or changing the report content.
+  No tests or corpus runners were executed locally; their results and
+  per-rule acceptance are pending. No public producer or D04 approval change.
+  Input main: `56a0292e4eaf51525e68b08dd97a416b3a3c3655`;
+  refreshed base: `61d5b95803ea42348fd1a51041b1c62781a27f8d`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.

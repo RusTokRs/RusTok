@@ -78,10 +78,7 @@ fn literal(value: &str) -> bool {
 }
 
 fn dynamic_format(code: &str, syntax: &str, opening: usize) -> Option<usize> {
-    let mut closings = match syntax.as_bytes().get(opening).and_then(|byte| close(*byte)) {
-        Some(value) => vec![value],
-        None => return None,
-    };
+    let mut closings = vec![syntax.as_bytes().get(opening).and_then(|byte| close(*byte))?];
     let mut end = None;
     let mut arguments = Vec::new();
     let mut start = opening + 1;

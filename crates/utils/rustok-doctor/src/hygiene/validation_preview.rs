@@ -1015,7 +1015,7 @@ fn ordered_mutations_preview(path: &Path, original: &str) -> (Vec<super::parity_
         .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
     let incomplete = Cell::new(observed.parse_failed);
     let mut witnesses = Vec::new();
-    let flow_incomplete = dataflow::visit_ordered_mutations(&file, select,
+    let flow_incomplete = dataflow::visit_ordered_operations(&file, select,
         |first, second, same_receiver, conditional| {
             let (Some(left), Some(right)) = (mutation(first), mutation(second)) else {
                 incomplete.set(true);
@@ -1035,6 +1035,61 @@ fn ordered_mutations_preview(path: &Path, original: &str) -> (Vec<super::parity_
                 excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
             });
         });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
+// D05.2: review propagated event/cache effects with the same ordered
+// operation query as mutations. This preview does not publish findings.
+#[cfg(test)]
+fn ordered_state_effects_preview(
+    path: &Path,
+    original: &str,
+) -> (Vec<super::parity_preview::Witness>, bool) {
+    use super::{
+        ast,
+        parity_preview::{Observed, Witness},
+    };
+    use std::cell::Cell;
+
+    let Ok(file) = syn::parse_file(original) else {
+        return (Vec::new(), true);
+    };
+    let Some(map) = SourceMap::new(original, &file) else {
+        return (Vec::new(), true);
+    };
+    let observed = Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1))
+        .collect();
+    let incomplete = Cell::new(observed.parse_failed);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_ordered_operations(
+        &file,
+        ast::select_ordered_state_effect,
+        |first, second, same_receiver, conditional| {
+            let Some(rule) = ast::ordered_state_effect_rule(first, second, same_receiver) else {
+                return;
+            };
+            let (Some(source), Some(sink)) = (map.range(first.span()), map.range(second.span()))
+            else {
+                incomplete.set(true);
+                return;
+            };
+            let anchor = sink.start;
+            let line = starts.partition_point(|start| *start <= anchor);
+            witnesses.push(Witness {
+                key: (rule.id(), line),
+                source,
+                sink,
+                anchor,
+                excluded: !observed.ast.contains(&line),
+                conditional,
+                guard_uncertain: None,
+            });
+        },
+    );
     witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
     witnesses.dedup();
     (witnesses, flow_incomplete || incomplete.get())
@@ -1188,7 +1243,7 @@ fn transaction_after_finalization_preview(path: &Path, original: &str) -> (Vec<s
     let starts: Vec<_> = std::iter::once(0)
         .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
     let mut witnesses = Vec::new();
-    let flow_incomplete = dataflow::visit_ordered_mutations(&file, select,
+    let flow_incomplete = dataflow::visit_ordered_operations(&file, select,
         |first, second, same_receiver, conditional| {
             let (Some((_, left, left_kind)), Some((_, right, right_kind))) =
                 (operation(first), operation(second)) else { return; };
@@ -3433,6 +3488,118 @@ fn f(repo: Repo, target: Id) -> Result<(), E> {
     assert_eq!(excluded.len(), 2);
     assert!(excluded.iter().all(|w| w.excluded));
     assert!(ordered_mutations_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn ordered_state_effects_preview_preserves_legacy_and_reports_separated_pairs() {
+    use crate::catalog::rule::{
+        RUST_CACHE_INVALIDATION_BEFORE_MUTATION, RUST_EVENT_BEFORE_MUTATION,
+        RUST_REPEATED_EVENT_PUBLICATION,
+    };
+    let source = r#"fn event(events: Events, repo: Repo, key: Key) -> Result<(), E> {
+    events.publish(key)?;
+    repo.update(key)?;
+    Ok(())
+}
+async fn cache(cache: Cache, repo: Repo, key: Key) -> Result<(), E> {
+    cache.invalidate(key).await?;
+    let marker = 1;
+    repo.update_entry(key).await?;
+    Ok(())
+}
+fn repeated(event_bus: Events, key: Key) -> Result<(), E> {
+    event_bus.emit(key)?;
+    let marker = 2;
+    event_bus.emit(key)?;
+    Ok(())
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = ordered_state_effects_preview(path, source);
+    let keys: BTreeSet<_> = witnesses.iter().map(|w| w.key).collect();
+    assert_eq!(
+        keys,
+        BTreeSet::from([
+            (RUST_EVENT_BEFORE_MUTATION.id(), 3),
+            (RUST_CACHE_INVALIDATION_BEFORE_MUTATION.id(), 9),
+            (RUST_REPEATED_EVENT_PUBLICATION.id(), 15),
+        ]),
+        "{witnesses:?}"
+    );
+    let cache = witnesses.iter()
+        .find(|w| w.key.0 == RUST_CACHE_INVALIDATION_BEFORE_MUTATION.id())
+        .expect("cache preview witness");
+    assert_eq!(&source[cache.source.clone()], "cache.invalidate(key).await?");
+    assert_eq!(&source[cache.sink.clone()], "repo.update_entry(key).await?");
+    assert_eq!(cache.anchor, cache.sink.start);
+    let ids = [
+        RUST_EVENT_BEFORE_MUTATION.id(),
+        RUST_CACHE_INVALIDATION_BEFORE_MUTATION.id(),
+        RUST_REPEATED_EVENT_PUBLICATION.id(),
+    ];
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
+        .filter(|finding| ids.contains(&finding.pattern_id))
+        .map(|finding| (finding.pattern_id, finding.line))
+        .collect();
+    assert_eq!(legacy, BTreeSet::from([(RUST_EVENT_BEFORE_MUTATION.id(), 3)]));
+}
+
+#[test]
+fn ordered_state_effects_preview_rejects_rebinding_alternatives_and_other_effects() {
+    let source = r#"fn changed(events: Events, repo: Repo, mut key: Key, other: Key) -> Result<(), E> {
+    events.publish(key)?;
+    key = other;
+    repo.update(key)?;
+    Ok(())
+}
+fn shadow(events: Events, replacement: Events, key: Key) -> Result<(), E> {
+    events.publish(key)?;
+    let events = replacement;
+    events.publish(key)?;
+    Ok(())
+}
+fn branch(events: Events, repo: Repo, key: Key, flag: bool) -> Result<(), E> {
+    if flag { events.publish(key)?; }
+    repo.update(key)?;
+    Ok(())
+}
+fn intervening(cache: Cache, repo: Repo, key: Key) -> Result<(), E> {
+    cache.invalidate(key)?;
+    reconcile();
+    repo.update(key)?;
+    Ok(())
+}
+fn outbox(outbox: Outbox, repo: Repo, key: Key) -> Result<(), E> {
+    outbox.publish(key)?;
+    repo.update(key)?;
+    Ok(())
+}
+async fn different_await(events: Events, key: Key) -> Result<(), E> {
+    events.publish(key)?;
+    events.publish(key).await?;
+    Ok(())
+}"#;
+    let (witnesses, _) = ordered_state_effects_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn ordered_state_effects_preview_preserves_optional_and_test_scope() {
+    let source = r#"#[cfg(feature = "events")]
+fn f(publisher: Events, key: Key) -> Result<(), E> {
+    publisher.dispatch(key)?;
+    publisher.dispatch(key)?;
+    publisher.dispatch(key)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = ordered_state_effects_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 2, "{witnesses:?}");
+    assert!(witnesses.iter().all(|w| w.conditional && !w.excluded));
+    assert_eq!(witnesses[0].sink, witnesses[1].source);
+    let (excluded, _) = ordered_state_effects_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 2);
+    assert!(excluded.iter().all(|w| w.excluded));
+    let (malformed, incomplete) = ordered_state_effects_preview(Path::new("src/service.rs"), "fn broken(");
+    assert!(malformed.is_empty() && incomplete);
 }
 
 #[test]

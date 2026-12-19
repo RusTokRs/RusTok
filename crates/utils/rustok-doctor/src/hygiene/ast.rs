@@ -1,6 +1,8 @@
 use crate::catalog::{Rule, rule::*};
 
 mod rust_patterns;
+#[cfg(test)]
+pub(super) use rust_patterns::{ordered_state_effect_rule, select_ordered_state_effect};
 pub(super) use rust_patterns::predicate_method_name;
 pub(super) use rust_patterns::{stale_validation_pair, validation_result_replacement};
 mod suppressions;
@@ -188,7 +190,7 @@ impl AstVisitor {
             matches!(&attr.meta, Meta::Path(_))
                 && (attr.path().is_ident("source") || attr.path().is_ident("from"))));
         let implicit = || fields.iter().find(|field|
-            field.ident.as_ref().is_some_and(|ident| ident.to_string() == "source"));
+            field.ident.as_ref().is_some_and(|ident| ident == "source"));
         let Some(field) = explicit.or_else(implicit) else {
             return;
         };
@@ -763,9 +765,7 @@ fn dropped_guard(expression: &Expr) -> Option<String> {
         return None;
     }
     let mut segments = function.path.segments.iter();
-    let Some(first) = segments.next() else {
-        return None;
-    };
+    let first = segments.next()?;
     let recognized = if first.ident == "drop" {
         segments.next().is_none()
     } else {

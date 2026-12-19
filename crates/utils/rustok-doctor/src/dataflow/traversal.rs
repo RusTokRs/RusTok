@@ -1148,7 +1148,7 @@ trait Contract {
         assert!(declaration_lines(root, 4).is_empty());
         assert!(root.uses.iter().filter(|u| u.origin.start().line == 5).all(|u| u.optional));
         assert!(root.uses.iter().filter(|u| u.origin.start().line == 6).all(|u| !u.optional));
-        assert_eq!(root.uses.iter().filter(|u| u.origin.start().line == 8).last().unwrap().resolution, Resolution::Unknown);
+        assert_eq!(root.uses.iter().rfind(|u| u.origin.start().line == 8).unwrap().resolution, Resolution::Unknown);
     }
 
     #[test]
