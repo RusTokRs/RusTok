@@ -1584,6 +1584,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             {
                 self.report_intermediate_collect(inner.span().start().line);
             }
+            if joins_temporary_whitespace_tokens(item, inner) {
+                self.add(
+                    inner.method.span().start().line,
+                    RUST_INTERMEDIATE_COLLECT,
+                    "Temporary Vec Used Only to Normalize Whitespace",
+                    Severity::Medium,
+                    "Whitespace-delimited string slices are collected into a Vec only to join them with one space. The Vec retains every token before writing the output string.",
+                    "Consider appending tokens and separators directly to one String. Preserve split_whitespace's Unicode behavior and avoid unconditional large reservations for mostly-whitespace input.",
+                );
+            }
         }
 
         if self.loop_depth > 0 && method == "shrink_to_fit" && item.args.is_empty() {
@@ -4337,6 +4347,31 @@ fn packed_repr_line(attributes: &[syn::Attribute]) -> Option<usize> {
             })
             .then(|| attribute.span().start().line)
     })
+}
+
+fn joins_temporary_whitespace_tokens(join: &ExprMethodCall, collect: &ExprMethodCall) -> bool {
+    if join.method != "join"
+        || !join.attrs.is_empty()
+        || join.args.len() != 1
+        || join.turbofish.is_some()
+        || conditional_expression(&join.receiver)
+        || !collect.attrs.is_empty()
+        || !is_explicit_vec_collect(collect)
+    {
+        return false;
+    }
+    let Some(separator) = join.args.first().filter(|arg| !conditional_expression(arg)) else {
+        return false;
+    };
+    matches!(strip_parens(separator), Expr::Lit(literal)
+        if literal.attrs.is_empty()
+            && matches!(&literal.lit, Lit::Str(value) if value.value() == " "))
+        && !conditional_expression(&collect.receiver)
+        && matches!(strip_parens(&collect.receiver), Expr::MethodCall(split)
+            if split.attrs.is_empty()
+                && split.method == "split_whitespace"
+                && split.args.is_empty()
+                && split.turbofish.is_none())
 }
 
 fn is_explicit_vec_collect(call: &ExprMethodCall) -> bool {

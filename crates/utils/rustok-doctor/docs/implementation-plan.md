@@ -533,6 +533,24 @@ On Blog, the normal report returned 45 findings and the focused
 289-file selection and no parse failures. Two focused CLI tests and two
 existing scope/gate tests passed.
 
+#### Code quality: temporary token Vec during whitespace normalization
+
+Input main: `2f4fb4ac2a3e1550e1b9a3413193c9ad02ebfb4d`. Extend
+`P-RUST-INTERMEDIATE-COLLECT` to a direct
+`split_whitespace().collect::<Vec<_>>().join(" ")` chain and anchor the
+finding at `collect`, including for multiline chains. Use the same rule
+ID and advisory confidence; do not make a blanket claim about runtime
+cost or joins through other token transformations.
+
+The focused, identical-file CLI comparison added eight occurrences in
+Blog, Forum, Pages (two), Product, Fly, Modules and Translation, with
+no AST parse failures. The separately used schedule field Vec in Modules
+was not flagged. Two transformed token chains in Search remained outside
+the matcher. Both the new and existing intermediate-collection tests
+passed. A standalone output comparison checked seven cases including
+empty text, CRLF and Unicode whitespace. No scanned application code was
+modified.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.

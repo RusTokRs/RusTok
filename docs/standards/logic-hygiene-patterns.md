@@ -4917,7 +4917,7 @@ runtime behavior. These patterns are not blanket bans.
 
 ### P-RUST-INTERMEDIATE-COLLECT — Avoid materializing an intermediate collection without a consumer need
 
-- **Category:** Allocation and iteration. **Failure:** collecting an iterator into a temporary Vec or map only to count, search, fold, or immediately iterate it again adds allocation and memory traffic.
+- **Category:** Allocation and iteration. **Failure:** collecting an iterator into a temporary Vec or map only to count, search, fold, join string slices, or immediately iterate it again adds allocation and memory traffic.
 - **Canonical review:** use iterator consumers such as `count`, `any`, `find`, `fold`, or a fused iterator chain when they preserve the intended semantics. Keep materialization when it is needed for reuse, stable ordering, ownership, mutation, or an API boundary.
 - **Evidence:** [Clippy `needless_collect`](https://rust-lang.github.io/rust-clippy/master/index.html#needless_collect).
 
@@ -5640,7 +5640,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-ZERO-COPY-OPPORTUNITY: detects returned generic types constrained by DeserializeOwned or an equivalent higher-ranked Deserialize bound when a typed function argument is immutable &str, &[u8], &String, or &Vec<u8>. Receiver types (self), aliases, the selected deserializer, and output lifetime requirements are not resolved.
 - P-RUST-LIFETIME-ESCAPE-HACK: detects Box::leak calls. It does not prove that the allocation is unbounded or unintended; deliberate process-lifetime storage can be valid when explicitly owned and bounded.
 - P-RUST-STRING-FORMAT-ALLOCATION: detects push_str(&format!(...)) and += &format!(...); other formatting and custom append abstractions are outside the check.
-- P-RUST-INTERMEDIATE-COLLECT: detects explicit conventional collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(), or directly used as a chain/zip argument. Custom-qualified Vec spellings are excluded. It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
+- P-RUST-INTERMEDIATE-COLLECT: detects explicit conventional collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(), or directly used as a chain/zip argument. Also detects a direct split_whitespace().collect::<Vec<_>>().join(" ") chain without a named token collection. Custom-qualified Vec spellings are excluded. It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
 - P-RUST-REPEATED-SHRINK-TO-FIT: detects argument-free shrink_to_fit() inside repeatedly evaluated loop regions. Receiver types, capacity changes, and workload are not resolved.
 - P-RUST-VEC-FRONT-REMOVE: detects .remove(0) in repeatedly evaluated loop regions. Receiver types and loop trip counts are not resolved. Both loop checks exclude the current for-loop iterable expression and reset inherited loop context for nested functions, closures, and async blocks; loops inside those bodies are checked independently.
 - P-RUST-HASHMAP-DOUBLE-LOOKUP: detects an if without else containing a negated contains_key and a sole immediate insert with matching simple path or literal keys (including a direct clone of a path key) on the same stable syntactic local/field receiver. Different keys, nested branches, intervening statements and method-derived receivers are excluded. It does not prove the receiver is a HashMap, Clone equivalence or that Entry preserves evaluation order.

@@ -1875,6 +1875,47 @@ fn run(items: &[u32]) {
 }
 
 #[test]
+fn intermediate_collect_detects_direct_single_space_whitespace_joins() {
+    let source = r#"
+fn run(value: &str) {
+    let report_basic = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let report_qualified = (value.split_whitespace().collect::<std::vec::Vec<&str>>()).join((" "));
+    let multiline = value
+        .split_whitespace()
+        .collect::<Vec<_>>() // report token allocation
+        .join(" ");
+    let tokens = value.split_whitespace().collect::<Vec<_>>();
+    let reused = tokens.join(" ");
+    let different_separator = value.split_whitespace().collect::<Vec<_>>().join("-");
+    let custom_separator = value.split_whitespace().collect::<Vec<_>>().join(separator);
+    let custom_collection = value.split_whitespace().collect::<custom::Vec<_>>().join(" ");
+    let transformed = value.split_whitespace().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+    let other_split = value.split(',').collect::<Vec<_>>().join(" ");
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/whitespace.rs"), source);
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            (line.contains("let report_") || line.contains("// report token allocation"))
+                .then_some(index + 1)
+        })
+        .collect();
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn ast_rust_engineering_tracks_only_repeated_loop_regions() {
     let source = r#"
 fn run(items: &mut Vec<u32>) {
