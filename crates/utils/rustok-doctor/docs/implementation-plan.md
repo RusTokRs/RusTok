@@ -674,6 +674,26 @@ one and four workers and checks every finding location. Markdown prose,
 incomplete AST reporting and failed final flush were verified separately.
 Full CI and broader D09 acceptance remain open.
 
+#### Production rollout: stream large CSV reports
+
+Input main: `4a3e04f0878de33d9fa0d7fd3220a2603914bce3`. CSV previously
+encoded every row into an in-memory byte vector before writing the file.
+Use the CSV encoder's buffered writer directly and propagate final
+flush errors. Destination validation and CSV bytes (including an empty
+report's header) are unchanged; findings are still held for sorting and
+other output formats.
+
+A synthetic workspace with 72 Rust files, each containing 350 functions
+with one `Option::expect` finding, produced 25,200 rows and 8,174,401 bytes.
+On the same machine and pinned debug toolchain, three interleaved runs
+per build and worker count gave byte-identical CSV and console summaries.
+Median peak RSS went from 46.4 to 38.8 MiB with one worker and from 56.4
+to 48.8 MiB with four. This validates the memory effect on the fixture,
+not a release performance budget; no latency claim was made. Six
+targeted tests covered output bytes, Git snapshot/report parity,
+finding projection and final flush errors. No application source or CI
+configuration changed.
+
 #### Production rollout: stream advisory patches after preflight
 
 Input main: `9c9681ccdf71d8f440fbc2cf7ccc358beb590a20`. The advisory

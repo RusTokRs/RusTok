@@ -2597,6 +2597,13 @@ fn lexical_ambiguous_origins_and_sinks_do_not_claim_endpoint_parity() {
     }
 }
 
+#[cfg(test)]
+fn csv_bytes(findings: &[Finding]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    crate::report::csv(findings, &mut bytes).unwrap();
+    bytes
+}
+
 #[test]
 fn full_finding_handoff_preserves_public_metadata_and_unselected_rules() {
     let source = r#"fn f(db: Db, input: i32, option: Option<u8>) {
@@ -2641,8 +2648,8 @@ fn full_finding_handoff_preserves_public_metadata_and_unselected_rules() {
         .collect::<Vec<_>>();
     assert_eq!(serde_json::to_value(&projected).unwrap(), expected);
     assert_eq!(
-        crate::report::csv(&findings).unwrap(),
-        crate::report::csv(&projected.into_iter().cloned().collect::<Vec<_>>()).unwrap()
+        csv_bytes(&findings),
+        csv_bytes(&projected.into_iter().cloned().collect::<Vec<_>>())
     );
 }
 
@@ -2706,10 +2713,7 @@ fn sql_preview_independently_renders_public_record_and_preserves_order() {
         serde_json::to_value(&records).unwrap(),
         serde_json::to_value(&findings).unwrap()
     );
-    assert_eq!(
-        crate::report::csv(&records).unwrap(),
-        crate::report::csv(&findings).unwrap()
-    );
+    assert_eq!(csv_bytes(&records), csv_bytes(&findings));
     let (owner, records) = rehearse_sql_records(path, source, &report, &findings, &BTreeSet::new());
     assert_eq!(owner, Producer::Legacy);
     assert_eq!(records, findings);

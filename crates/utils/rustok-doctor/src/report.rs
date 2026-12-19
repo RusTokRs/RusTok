@@ -224,42 +224,37 @@ pub(crate) fn print(
     Ok(())
 }
 
-pub(crate) fn csv(findings: &[Finding]) -> Result<String, String> {
-    let mut writer = csv::Writer::from_writer(Vec::new());
-    writer
-        .write_record([
-            "pattern_id",
-            "rule_name",
-            "severity",
-            "file",
-            "line",
-            "snippet",
-            "message",
-            "suggested_fix",
-            "confidence",
-            "evidence",
-            "column",
-        ])
-        .map_err(|error| error.to_string())?;
+pub(crate) fn csv(findings: &[Finding], output: &mut impl Write) -> io::Result<()> {
+    let mut writer = csv::Writer::from_writer(output);
+    writer.write_record([
+        "pattern_id",
+        "rule_name",
+        "severity",
+        "file",
+        "line",
+        "snippet",
+        "message",
+        "suggested_fix",
+        "confidence",
+        "evidence",
+        "column",
+    ])?;
     for finding in findings {
-        writer
-            .write_record([
-                finding.pattern_id,
-                finding.rule_name,
-                severity(finding.severity),
-                &finding.file,
-                &finding.line.to_string(),
-                finding.content.trim(),
-                &finding.message,
-                finding.suggested_fix.as_deref().unwrap_or(""),
-                confidence(finding.confidence),
-                finding.evidence.label(),
-                &column(finding).map_or_else(String::new, |value| value.to_string()),
-            ])
-            .map_err(|error| error.to_string())?;
+        writer.write_record([
+            finding.pattern_id,
+            finding.rule_name,
+            severity(finding.severity),
+            &finding.file,
+            &finding.line.to_string(),
+            finding.content.trim(),
+            &finding.message,
+            finding.suggested_fix.as_deref().unwrap_or(""),
+            confidence(finding.confidence),
+            finding.evidence.label(),
+            &column(finding).map_or_else(String::new, |value| value.to_string()),
+        ])?;
     }
-    String::from_utf8(writer.into_inner().map_err(|error| error.to_string())?)
-        .map_err(|error| error.to_string())
+    writer.flush()
 }
 
 // Keep table separators and inline-code delimiters structural, even when
@@ -577,12 +572,6 @@ pub(crate) fn output_error(error: impl std::fmt::Display) -> String {
     format!("cannot write stdout: {error}")
 }
 
-pub(crate) fn write(root: &Path, path: &Path, content: &str) -> Result<(), String> {
-    let target = root.join(path);
-    fs::write(&target, content).map_err(|error| format!("{}: {error}", target.display()))?;
-    Ok(())
-}
-
 pub(crate) fn write_buffered(
     root: &Path,
     path: &Path,
@@ -596,10 +585,47 @@ pub(crate) fn write_buffered(
         .map_err(with_path)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn csv_preserves_the_empty_header_and_reports_flush_errors() {
+        #[derive(Default)]
+        struct Sink {
+            content: Vec<u8>,
+            fail_flush: bool,
+        }
+
+        impl Write for Sink {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.content.write(data)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                if self.fail_flush {
+                    Err(io::Error::other("CSV fixture flush failed"))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        let header = b"pattern_id,rule_name,severity,file,line,snippet,message,suggested_fix,confidence,evidence,column\n";
+        let mut output = Sink::default();
+        csv(&[], &mut output).unwrap();
+        assert_eq!(output.content, header);
+
+        let mut output = Sink {
+            fail_flush: true,
+            ..Sink::default()
+        };
+        let failure = csv(&[], &mut output).unwrap_err();
+        assert_eq!(failure.to_string(), "CSV fixture flush failed");
+        assert_eq!(output.content, header);
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn buffered_report_propagates_final_flush_failure() {
         let path = Path::new("/dev/full");

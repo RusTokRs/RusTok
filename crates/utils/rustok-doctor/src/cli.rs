@@ -884,7 +884,7 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         .map(|_| report::prepare_patch(&root, &findings, &sources, options.staged))
         .transpose()?;
     if let Some(path) = &options.csv {
-        report::write(&root, path, &report::csv(&findings)?)?;
+        report::write_buffered(&root, path, |output| report::csv(&findings, output))?;
     }
     if let Some(path) = &options.markdown {
         report::write_buffered(&root, path, |output| {
