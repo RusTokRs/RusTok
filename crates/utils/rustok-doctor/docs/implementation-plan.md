@@ -868,6 +868,48 @@ With the same real Cargo capture, the report and two findings are
 unchanged. Three ordinary Server, Events and Blog reports are
 byte-identical to the baseline. Four focused CLI regressions passed.
 
+#### Code quality: Unicode maximum comparisons using named bounds
+
+The initial check covered literal upper bounds only. At
+`cf37ea7a624311008e0eb52b5ddf56b5f2283470`, Forms
+(`crates/ui/rustok-ui-forms/src/validation.rs:43`) compares a
+full Unicode scalar count with its `max: usize` parameter, while
+Navigation (`crates/modules/rustok-navigation/src/services/menu.rs:733,748`)
+uses named constants for the same computation. The Bundle checks,
+Blog's qualified tag limit, and the Core table search guard
+use the same direct comparison. The rule does not decide which
+numeric limit is correct.
+
+Replay the copied Forms `max_length` and Navigation name/title
+functions in an edition-2024 freestanding fixture with the original
+string and limit types and stub error constructors. Rust 1.100.1
+Clippy did not report their full scalar counts at defaults or with
+`-W clippy::all -W clippy::pedantic -W clippy::nursery
+-W clippy::bytes_count_to_len -W clippy::iter_count`. A separate
+`str.bytes().count()` control emitted `bytes_count_to_len` in both
+profiles. Media's bounded filename scan and Forms' exact count
+used for both bounds are real negative controls.
+
+With 512 KiB of two-byte scalars and a runtime maximum of 255, one
+optimized standalone run observed about 48 us for the full count
+and 0.56 us for `chars().nth(max).is_some()`. At exactly 255 scalars,
+the full count took about 32 ns and the bounded probe about 110 ns.
+The probe agreed on empty, ASCII, multibyte and combining text at
+limits including 0 and `usize::MAX`. This is not an application
+benchmark or a blanket prescription to replace `count`.
+
+The existing rule now includes plain paths and simple
+`crate::`/`self::`/`super::`-relative paths alongside literals.
+It does not infer the bound's value or report casts, field reads,
+calls, associated constants on an arbitrary type, or a previously
+bounded iterator. No production validator is changed.
+
+The scoped CLI comparison across nine files gained 17 named-bound
+findings: Forms 1, Navigation 2, Bundles 2, Blog 4, Core 1, Pages 1,
+and Order 6. Media's bounded scan stayed unflagged. Existing finding
+locations and all other diagnostics were retained, with no AST parse
+failures. The focused matcher and CLI rule-filter tests passed.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.

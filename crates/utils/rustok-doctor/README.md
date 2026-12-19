@@ -89,7 +89,7 @@ Native concurrency review also detects qualified unbounded channel constructors,
 Native lifecycle and failure review also recognizes qualified blocking calls and explicit panic/assertion sites in Drop bodies, direct abort or by-value timeout of a qualified spawn_blocking handle, and direct ok() conversion of qualified standard filesystem results. Eager fallback evaluation is imported from Clippy when requested, not scanned natively. Incompatible String-taking `map_err` functions are likewise imported only when confirmed by rustc. These are local review candidates; deferred bodies, general cancellation ownership, external deadlines and error recovery require more context.
 
 Native iterator and transformation review also recognizes cloning before filtering, count comparisons used only for existence or for a literal
-Unicode scalar maximum, adjacent same-receiver sorts, local typed Vec sorting immediately before endpoint consumption, direct serde_json round trips, and formatted string-prefix rebuilding in loops. Intermediate Vec collection review includes direct chain/zip arguments and
+Unicode scalar maximum (literal or simple named bound), adjacent same-receiver sorts, local typed Vec sorting immediately before endpoint consumption, direct serde_json round trips, and formatted string-prefix rebuilding in loops. Intermediate Vec collection review includes direct chain/zip arguments and
 direct single-space joins of Unicode whitespace tokens. It also covers a
 named delimiter split immediately checked for a small fixed number of
 parts when the checked branch or predicate then reads the parts. The adapter rule

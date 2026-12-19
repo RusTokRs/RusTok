@@ -2382,7 +2382,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 RUST_CHAR_COUNT_FOR_LIMIT,
                 "Full Character Count Used Only for a Maximum",
                 Severity::Medium,
-                "A direct chars().count() computes the entire Unicode scalar count only to test whether it exceeds a literal maximum.",
+                "A direct chars().count() computes the entire Unicode scalar count only to test whether it exceeds the upper bound.",
                 "Keep the same Unicode scalar limit. For long inputs, consider overflow-safe UTF-8 byte-length bounds or a bounded character scan, and measure near the limit before replacing count().",
             );
         }
@@ -3348,13 +3348,7 @@ fn iterator_count(expression: &Expr) -> bool {
 }
 
 fn full_char_count_over_limit(count: &Expr, limit: &Expr) -> bool {
-    if conditional_expression(count)
-        || !unsigned_literal(limit)
-            .is_some_and(|(value, suffix)| value > 0 && matches!(suffix, "" | "usize"))
-    {
-        return false;
-    }
-    matches!(strip_parens(count), Expr::MethodCall(count)
+    let full_count = matches!(strip_parens(count), Expr::MethodCall(count)
         if count.attrs.is_empty()
             && count.method == "count"
             && count.args.is_empty()
@@ -3364,7 +3358,21 @@ fn full_char_count_over_limit(count: &Expr, limit: &Expr) -> bool {
                 if chars.attrs.is_empty()
                     && chars.method == "chars"
                     && chars.args.is_empty()
-                    && chars.turbofish.is_none()))
+                    && chars.turbofish.is_none()));
+    if !full_count || conditional_expression(count) || conditional_expression(limit) {
+        return false;
+    }
+
+    // Reading a named bound does not require changing the source's scalar
+    // counting units. Leave computed bounds to review.
+    unsigned_literal(limit)
+        .is_some_and(|(value, suffix)| value > 0 && matches!(suffix, "" | "usize"))
+        || matches!(strip_parens(limit), Expr::Path(path)
+        if path.attrs.is_empty() && path.qself.is_none() && path.path.leading_colon.is_none()
+            && (path.path.get_ident().is_some()
+                || path.path.segments.first().is_some_and(|root| {
+                    root.ident == "crate" || root.ident == "self" || root.ident == "super"
+                }) && path.path.segments.iter().all(|segment| segment.arguments.is_empty())))
 }
 
 fn json_clone_for_status(status: &ExprMethodCall) -> Option<usize> {
