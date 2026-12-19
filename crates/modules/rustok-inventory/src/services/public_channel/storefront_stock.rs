@@ -70,20 +70,23 @@ impl StorefrontStockReadPort for InventoryStorefrontStockReader {
         };
         let tenant_id = context.tenant_id.parse::<Uuid>().map_err(|_| invalid())?;
         let ids = &request.variant_ids;
-        let expected = ids.iter().copied().collect::<BTreeSet<_>>();
         let channel = normalize_public_channel_slug(context.channel.as_deref());
         if tenant_id.is_nil()
             || request.product_id.is_nil()
             || ids.is_empty()
             || ids.len() > MAX_STOREFRONT_STOCK_VARIANTS
-            || expected.len() != ids.len()
-            || expected.contains(&Uuid::nil())
+            || ids.iter().any(Uuid::is_nil)
             || context.channel.as_ref().is_some_and(|slug| {
                 channel.as_deref() != Some(slug.as_str())
                     || slug.len() > 128
                     || slug.chars().any(|c| c.is_control() || c.is_whitespace())
             })
         {
+            return Err(invalid());
+        }
+
+        let expected = ids.iter().copied().collect::<BTreeSet<_>>();
+        if expected.len() != ids.len() {
             return Err(invalid());
         }
 
