@@ -524,6 +524,46 @@ maintainer agreement before changing required checks or expanding
 gate scope. Keep traces, compiler observations and contract review
 opt-in. This checkpoint does not close D09 or enable a new gate.
 
+#### Production rollout: replay actual PR-shaped diffs
+
+Check the existing gate before adding any rule to a broader rollout.
+On input main `404cab5745788f4ef5ce2da61721db1c4febf7e8`, the
+current release scanner ran both JSON and the actual
+`--diff BASE --only-new --strict --suggest-fixes --github-annotations`
+invocation in isolated worktrees. For each sample use the historical
+commit as the checkout and its first parent as BASE:
+
+```text
+f616023e 65b67627 94805587 eca4357e e24ee294 45179347 28e87c05 ba9f3790
+1570be79 1872bae6 94b1e3a6 c9a55066 f81de17b 966a2cfa 42a339ee 4be80a6d
+```
+
+All 16 exits were zero. There were 191 Rust file selections counting
+repeated files across diffs, zero incomplete AST results, and 50
+matched pre-existing findings. The only two new findings were
+heuristic `P-LINT-SUPPRESSION` notices on unexplained
+`clippy::too_many_arguments` allowances in Product
+(`c9a55066`, `src/services/catalog/queries.rs:729,834`). They were
+reported as notices, not blocks. This is a bounded low-noise sample,
+not a false-positive estimate for all future PRs.
+
+The focused `pr_gate_keeps_notices_visible_and_separates_blockers_from_incomplete_results`
+regression exercises the workflow's flags together: a shifted existing
+finding remains omitted, a new heuristic stays visible with exit zero,
+a new high-confidence finding exits one, and an incomplete parse exits
+two. Keep this distinction; do not make heuristic notices blocking to
+force a nonempty gate. No CI workflow, application code or rule policy
+changed.
+
+**Entry point parity.** Built only `xtask` in the pinned workspace
+and compared its Doctor subcommand with the standalone release binary.
+Coverage JSON, a mixed source-rule review, the real annotated gate
+for `c9a55066`, and the missing-capture failure had identical stdout,
+stderr and exit status. `cargo xtask doctor coverage --json` also
+matched the standalone output. The new targeted CLI regression
+passed. Full CI, exhaustive corpus parity, and a production
+performance budget remain unverified.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

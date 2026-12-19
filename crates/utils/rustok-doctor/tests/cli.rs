@@ -2247,6 +2247,77 @@ fn annotations_escape_file_properties() {
 }
 
 #[test]
+fn pr_gate_keeps_notices_visible_and_separates_blockers_from_incomplete_results() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let source = root.join("source.rs");
+    let existing = "include!(\"legacy_local.rs\");\nfn example() {}\n";
+    fs::write(&source, existing).unwrap();
+    git(root, &["add", "source.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "base",
+        ],
+    );
+    let gate = [
+        "hygiene",
+        "--diff",
+        "HEAD",
+        "--only-new",
+        "--strict",
+        "--suggest-fixes",
+        "--github-annotations",
+    ];
+    let advisory = "// The unchanged finding moves down one line.\ninclude!(\"legacy_local.rs\");\n#[allow(clippy::too_many_arguments)]\nfn example() {}\n";
+    fs::write(&source, advisory).unwrap();
+    let ok = doctor(root, &gate);
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+    let out = String::from_utf8(ok.stdout).unwrap();
+    assert!(
+        out.contains("1 matching baseline findings omitted"),
+        "{out}"
+    );
+    assert!(
+        out.lines().any(|line| {
+            line.starts_with("::notice file=source.rs,")
+                && line.contains("title=P-LINT-SUPPRESSION")
+        }),
+        "{out}"
+    );
+    assert!(!out.contains("P-ZERO-INCLUDE"), "{out}");
+
+    let blocking = format!("{advisory}include!(\"new_local.rs\");\n");
+    fs::write(&source, &blocking).unwrap();
+    let rejected = doctor(root, &gate);
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    let out = String::from_utf8(rejected.stdout).unwrap();
+    assert_eq!(
+        out.lines()
+            .filter(|line| {
+                line.starts_with("::warning file=source.rs,")
+                    && line.contains("title=P-ZERO-INCLUDE")
+            })
+            .count(),
+        1,
+        "{out}"
+    );
+
+    fs::write(&source, format!("{blocking}fn unfinished(")).unwrap();
+    let incomplete = doctor(root, &gate);
+    assert_eq!(incomplete.status.code(), Some(2), "{incomplete:?}");
+    let out = String::from_utf8(incomplete.stdout).unwrap();
+    assert!(out.contains("AST coverage incomplete"), "{out}");
+}
+
+#[test]
 fn strict_mode_rejects_multiline_include() {
     let dir = TempDir::new().unwrap();
     fs::write(
