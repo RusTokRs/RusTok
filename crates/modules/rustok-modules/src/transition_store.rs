@@ -559,11 +559,11 @@ impl RetentionHoldStore {
         target.identity_key()
     }
 
-    /// Persists a new retention hold record to the database.
+    /// Persists a retention hold and returns the record accepted by storage.
     pub async fn insert_hold<C: ConnectionTrait>(
         db: &C,
         record: &RetentionHoldRecord,
-    ) -> Result<(), TransitionStoreError> {
+    ) -> Result<RetentionHoldRecord, TransitionStoreError> {
         let (target_type, target_identity) = Self::target_identity_key(&record.target);
         let target_json = serde_json::to_value(&record.target)?;
         let kind_json = serde_json::to_value(&record.kind)?;
@@ -577,8 +577,7 @@ impl RetentionHoldStore {
             created_at: Set(record.created_at),
         };
 
-        model.insert(db).await?;
-        Ok(())
+        retention_hold_from_model(model.insert(db).await?)
     }
 
     /// Deletes a retention hold record from the database upon hold release.

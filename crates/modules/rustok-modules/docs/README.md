@@ -2017,9 +2017,10 @@ checkpoint operation identity and, under the activation lock, revalidates
 the checkpoint's candidate/predecessor pair and the current security epoch,
 records predecessor payload/manifest rollout-window retention holds, advances
 the checkpoint to `Observing`, and changes serving selection in the same
-transaction. A retry discovers and resumes the staged checkpoint; a staged
-pair or epoch that has gone stale is moved to `InterventionRequired` instead
-of activating.
+transaction. Activation takes its retention evidence from those exact stored
+records, not from an inventory of other operations' holds. A retry discovers
+and resumes the staged checkpoint; a staged pair or epoch that has gone stale
+is moved to `InterventionRequired` instead of activating.
 
 Executor-pool generations are durable deployment facts owned by
 `SeaOrmExecutorPoolRegistry` (`module_executor_pools`): a host registers

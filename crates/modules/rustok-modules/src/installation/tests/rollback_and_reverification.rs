@@ -950,6 +950,170 @@ async fn rollback_replays_an_exact_command_after_the_source_state_changes() {
 }
 
 #[tokio::test]
+async fn governed_activation_uses_only_its_persisted_predecessor_holds() {
+    use crate::{
+        ConflictFenceSet, ModuleTransitionCheckpoint, ModuleTransitionState, RetentionHoldKind,
+        RetentionHoldRecord, RetentionHoldStore, RetentionTarget, SeaOrmSecurityEpochStore,
+    };
+
+    let database = Database::connect("sqlite::memory:")
+        .await
+        .expect("database");
+    let schema = SchemaManager::new(&database);
+    rustok_outbox::SysEventsMigration
+        .up(&schema)
+        .await
+        .expect("outbox");
+    for migration in crate::ModulesModule.migrations() {
+        migration.up(&schema).await.expect("module migration");
+    }
+
+    let store = SeaOrmArtifactInstallationStore::new(database.clone());
+    let initial = package(ArtifactPayloadKind::Rhai);
+    let mut candidate = initial.clone();
+    candidate.reference.digest = format!("sha256:{}", "7".repeat(64));
+    candidate.descriptor.version = "2.0.0".into();
+    let candidate_payload = b"let result = input.value; result + 1".to_vec();
+    candidate.descriptor.artifact_digest = sha256_digest(&candidate_payload);
+    candidate.payload = ArtifactPayloadSource::Bytes(candidate_payload);
+    let mut admitted = Vec::new();
+    for artifact in [&initial, &candidate] {
+        let registration = ModuleInstaller::new(
+            FixtureRegistry(artifact.clone()),
+            store.clone(),
+            InMemoryArtifactBlobStore::default(),
+            trust_verifier(),
+            trust_policy(),
+            AllowArtifactPermissionRegistrar,
+        )
+        .admit(admission_command(
+            artifact.reference.clone(),
+            ModuleInstallationScope::Platform,
+        ))
+        .await
+        .expect("artifact admission");
+        admitted.push(registration.installation_id);
+    }
+    let activate = |id| ArtifactActivationRequest {
+        installation_id: id,
+        scope: ModuleInstallationScope::Platform,
+        expected_revision: 1,
+        context: lifecycle_context(None),
+        reason: "fixture activation".into(),
+    };
+    store
+        .activate_artifact(activate(admitted[0]))
+        .await
+        .expect("activate predecessor");
+
+    let now = Utc::now();
+    let checkpoint = ModuleTransitionCheckpoint {
+        operation_id: Uuid::new_v4(),
+        revision: 1,
+        module_slug: candidate.descriptor.slug.clone(),
+        tenant_id: None,
+        predecessor_digest: Some(initial.descriptor.artifact_digest.clone()),
+        candidate_digest: candidate.descriptor.artifact_digest.clone(),
+        state: ModuleTransitionState::PreStaging,
+        security_epoch: SeaOrmSecurityEpochStore::current(&database)
+            .await
+            .expect("epoch"),
+        fences: ConflictFenceSet::new(vec![]),
+        recovery_attempt_count: 0,
+        created_at: now,
+        updated_at: now,
+    };
+    TransitionCheckpointStore::save_checkpoint_for_test(&database, &checkpoint)
+        .await
+        .expect("staged checkpoint");
+
+    RetentionHoldStore::insert_hold(
+        &database,
+        &RetentionHoldRecord {
+            hold_id: Uuid::new_v4(),
+            target: RetentionTarget::RecoveryPoint {
+                snapshot_id: Uuid::new_v4(),
+            },
+            kind: RetentionHoldKind::LegalHold {
+                reference: "unrelated legal protection".into(),
+            },
+            created_at: now,
+        },
+    )
+    .await
+    .expect("unrelated hold");
+    database
+        .execute_unprepared(
+            "UPDATE module_retention_holds SET kind = 'unreadable fixture' \
+         WHERE target_type = 'recovery_point'",
+        )
+        .await
+        .expect("simulate unrelated unreadable hold");
+    assert!(
+        RetentionHoldStore::load_active_ledger(&database)
+            .await
+            .is_err()
+    );
+
+    let result = store
+        .activate_artifact_governed(
+            activate(admitted[1]),
+            crate::installation::GovernedArtifactActivation {
+                operation_id: checkpoint.operation_id,
+                expected_candidate_digest: checkpoint.candidate_digest.clone(),
+                expected_predecessor_digest: checkpoint.predecessor_digest.clone(),
+                observation_duration: std::time::Duration::from_secs(30),
+            },
+        )
+        .await
+        .expect("unrelated hold does not block governed activation");
+    assert_eq!(result.operation_id, checkpoint.operation_id);
+    assert_eq!(result.predecessor_installation_id, Some(admitted[0]));
+
+    let observed = TransitionCheckpointStore::load_checkpoint(&database, checkpoint.operation_id)
+        .await
+        .expect("checkpoint read")
+        .expect("observing checkpoint");
+    assert_eq!(observed.revision, checkpoint.revision + 1);
+    assert!(matches!(
+        observed.state,
+        ModuleTransitionState::Observing { .. }
+    ));
+
+    let holds = database
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT target_type, target_identity FROM module_retention_holds WHERE \
+         CASE WHEN json_valid(kind) THEN json_extract(kind, '$.details.operation_id') END = ?1",
+            [checkpoint.operation_id.to_string().into()],
+        ))
+        .await
+        .expect("query exact durable rollout holds");
+    let targets = holds
+        .into_iter()
+        .map(|row| {
+            (
+                row.try_get::<String>("", "target_type").unwrap(),
+                row.try_get::<String>("", "target_identity").unwrap(),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        targets,
+        BTreeSet::from([
+            ("payload_cas".into(), initial.descriptor.artifact_digest),
+            ("oci_manifest".into(), initial.reference.digest),
+        ])
+    );
+    assert!(
+        RetentionHoldStore::load_active_ledger(&database)
+            .await
+            .is_err(),
+        "activation must leave unrelated records untouched"
+    );
+}
+
+#[tokio::test]
 async fn test_transition_rollback_operation_resolves_and_recovers_predecessor() {
     let database = Database::connect("sqlite::memory:")
         .await
