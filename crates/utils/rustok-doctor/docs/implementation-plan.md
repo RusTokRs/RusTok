@@ -414,9 +414,10 @@ target work and evidence, not functionality that already exists.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Latest implementation slice: bounded D05.2 production witness discovery
-  (see D05.2), separate from the six-file comparison corpus. Next: review the
-  discovery output and compare the admitted shapes with actual owner APIs
-  before any producer decision. D04 and D05.2 acceptance remain pending.
+  (see D05.2). No admitted starting shape was found in the parsed candidate
+  files. Next: map the actual event/cache owner contracts and decide which
+  additional shapes warrant a separate, test-only review. D04 and D05.2
+  acceptance remain pending.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1621,6 +1622,19 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   Doctor test-target compile check, scoped remediation gate (all-targets
   Clippy), and diff check passed. Tests were left to CI.
   Input main: `c6781ecacac1a4f88314604d93a836fc8ee33e83`.
+  CI run `50472610994` (Doctor job `155736936256`, integration
+  `d69354bc`) passed 488 Doctor tests (three ignored) and the separate
+  corpus observation. Discovery inventoried 6,099 eligible source paths
+  and parsed 1,678 text candidates with zero parse failures. None contained
+  an admitted starting operation, so no extra pairs were compared and no
+  files were deferred. This is a result for the current shapes and scope,
+  not evidence that the underlying defects do not exist. The new-hygiene
+  gate was skipped. Real near misses include deliberate fan-out through
+  `publisher.publish(event.clone()).await?` in `build_event_hub.rs`, and
+  the awaited, infallible `self.cache.invalidate(key)` in `cache_atomic.rs`.
+  Neither is evidence of a defect. Before extending the preview, map the
+  owner-backed receiver, input and effect contracts and keep these
+  non-matches as controls; do not broaden from method names alone.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
