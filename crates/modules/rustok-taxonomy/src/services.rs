@@ -1604,7 +1604,7 @@ fn normalize_aliases(aliases: &[String]) -> TaxonomyResult<Vec<String>> {
     Ok(normalized)
 }
 
-fn validate_route_key_length(value: &str, field: &str) -> TaxonomyResult<()> {
+pub(crate) fn validate_route_key_length(value: &str, field: &str) -> TaxonomyResult<()> {
     if value.chars().count() > TAXONOMY_ROUTE_KEY_MAX_CHARS {
         return Err(TaxonomyError::validation(format!(
             "{field} cannot exceed {TAXONOMY_ROUTE_KEY_MAX_CHARS} characters after normalization",

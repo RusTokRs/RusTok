@@ -1,9 +1,8 @@
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_taxonomy::{
-    ModuleTermCreateInput, ModuleTermUpdateInput, SetTaxonomyCategoryPlacementInput,
-    SetTaxonomyCategoryPresentationInput, TaxonomyModule, TaxonomyOwnerCategoryReader,
-    TaxonomyScopeType, TaxonomyService, TaxonomyTermKind, entities::taxonomy_term_translation,
-    update_module_term_in_tx,
+    ModuleTermCreateInput, SetTaxonomyCategoryPresentationInput, SyncModuleCategoryInput,
+    TaxonomyModule, TaxonomyOwnerCategoryReader, TaxonomyScopeType, TaxonomyService,
+    TaxonomyTermKind, entities::taxonomy_term_translation, sync_module_category_copy_in_tx,
 };
 use rustok_test_utils::db::setup_test_db;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
@@ -84,26 +83,8 @@ async fn category_owner_reader_batches_canonical_copy_hierarchy_and_presentation
     let tenant_id = Uuid::new_v4();
     let foreign_tenant_id = Uuid::new_v4();
 
-    let parent_id = create_term(
-        &service,
-        tenant_id,
-        TaxonomyTermKind::Category,
-        "forum",
-        "General",
-        "general",
-        Some("General discussion"),
-    )
-    .await;
-    let child_id = create_term(
-        &service,
-        tenant_id,
-        TaxonomyTermKind::Category,
-        "forum",
-        "Support",
-        "support",
-        Some("Support in English"),
-    )
-    .await;
+    let parent_id = Uuid::new_v4();
+    let child_id = Uuid::new_v4();
     let tag_id = create_term(
         &service,
         tenant_id,
@@ -130,45 +111,60 @@ async fn category_owner_reader_batches_canonical_copy_hierarchy_and_presentation
         .begin()
         .await
         .expect("transaction should start");
-    update_module_term_in_tx(
-        &txn,
-        tenant_id,
-        child_id,
-        &admin(),
-        TaxonomyTermKind::Category,
-        "forum",
-        ModuleTermUpdateInput {
-            locale: "ar".to_owned(),
-            name: Some("الدعم".to_owned()),
-            slug: Some("support-ar".to_owned()),
-        },
-    )
-    .await
-    .expect("Arabic category copy should be added");
-
-    taxonomy_term_translation::Entity::update_many()
-        .filter(taxonomy_term_translation::Column::TermId.eq(child_id))
-        .filter(taxonomy_term_translation::Column::Locale.eq("ar"))
-        .col_expr(
-            taxonomy_term_translation::Column::Description,
-            sea_orm::sea_query::Expr::value(Some("الدعم بالعربية".to_string())),
-        )
-        .exec(&txn)
-        .await
-        .expect("Arabic category description should be written");
-    txn.commit().await.expect("transaction should commit");
-    service
-        .set_category_placement(
-            tenant_id,
-            admin(),
+    for (category_id, parent_id, position, canonical_key, locale, name, slug, description) in [
+        (
+            parent_id,
+            None,
+            0,
+            "general",
+            "en",
+            "General",
+            "general",
+            "General discussion",
+        ),
+        (
             child_id,
-            SetTaxonomyCategoryPlacementInput {
-                parent_id: Some(parent_id),
-                position: 4,
+            Some(parent_id),
+            4,
+            "support",
+            "en",
+            "Support",
+            "support",
+            "Support in English",
+        ),
+        (
+            child_id,
+            Some(parent_id),
+            4,
+            "support",
+            "ar",
+            "الدعم",
+            "support-ar",
+            "الدعم بالعربية",
+        ),
+    ] {
+        sync_module_category_copy_in_tx(
+            &txn,
+            tenant_id,
+            SyncModuleCategoryInput {
+                category_id,
+                parent_id,
+                module_scope: "forum".into(),
+                position,
+                canonical_key: canonical_key.into(),
+                locale: locale.into(),
+                name: name.into(),
+                slug: slug.into(),
+                description: Some(description.into()),
+                aliases: vec![],
+                icon_key: None,
+                color: None,
             },
         )
         .await
-        .expect("Category placement should be written");
+        .expect("Module Category copy and placement should be written by the owner");
+    }
+    txn.commit().await.expect("transaction should commit");
     service
         .set_category_presentation(
             tenant_id,
