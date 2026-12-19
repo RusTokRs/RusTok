@@ -256,6 +256,12 @@ crate selectors return an operational error.
 Use `--severity P0|P1|P2` to filter by cumulative impact threshold,
 `--confidence high|heuristic` to select an evidence confidence, `--ignore-rule`
 for a comma-separated list of pattern IDs, and `--suggest-fixes` for guidance.
+Doctor reports findings for review; it does not automatically edit scanned
+sources or apply fixes.
+`--suggest-fixes` provides advice, and `--patch` writes an advisory patch
+without applying it. CI gates can fail the check, not rewrite program logic.
+A reviewer should confirm the owning contract and intended behavior before
+changing code.
 `--strict` fails on high-confidence findings at any severity and `--fail-on`
 accepts the same cumulative severity thresholds. A severity filter narrower
 than the requested failure threshold, or a heuristic-only filter combined

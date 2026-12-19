@@ -413,11 +413,11 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 test-only provenance for a retained
-  backend's generation-fenced cache read (see D05.2). Next: identify whether
-  the owner-owned locale cache's immediate filter can be modeled without
-  conflating deferred closures with the surrounding execution root.
-  D04 and D05.2 acceptance remain pending.
+- Latest implementation slice: D05.2 test-only observation for the
+  immediate locale-cache filter (see D05.2). Next: distinguish returns of
+  the filtered binding from returns of the pre-filter value in the owner
+  flow before proposing any advisory finding. D04 and D05.2 acceptance
+  remain pending; Doctor reports for review and does not apply fixes.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1715,6 +1715,24 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   capture/read/recheck triplet and verified its original source ranges.
   The existing paired corpus observation passed; the new-hygiene gate
   was skipped. No production detector was enabled.
+  Locale filter slice: the [locale owner](../../../../apps/server/src/middleware/locale.rs)
+  explicitly imports the [LocalCache port](../../../../crates/modules/rustok-cache/src/local.rs),
+  which returns an `Option` from its awaited `get`. Under that fixed owner
+  contract, the [immediate filter](https://doc.rust-lang.org/std/option/enum.Option.html#method.filter)
+  runs the predicate only for a hit. The prototype admits only three
+  consecutive owner locals: a successful `Some(version)` capture, a read
+  keyed by that tenant and version, and a direct `filter(|_| ...)` on its
+  result. Scoped lexical checks reject shadowed captures and a separate
+  reaching-definition query verifies the filter receiver resolves to that
+  exact awaited read. The closure root stays separate and no facts are
+  imported from a stored, async, or arbitrary filter closure. It does not
+  prove that the filtered result reaches every return or that the tenant
+  cache is globally fresh. Three test-only regressions cover the live
+  owner method, shadow/deferred cases and path, owner and cfg controls.
+  No rule IDs, warnings, or automatic changes to scanned source were added.
+  The locked Doctor test-target compile check, scoped remediation gate
+  (all-targets Clippy), and diff check passed. Tests were left to CI.
+  Input main: `4c140947a702a377f19b4cf75fc32a0f5f4c4ced`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
