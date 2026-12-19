@@ -1777,9 +1777,10 @@ fn email_disabled_production_override_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        EmailProvider, EventDeliveryProfile, GuardrailRolloutMode, RateLimitBackendKind,
-        RuntimeHostMode, RuntimeSettings, RustokSettings, TenantFallbackMode, TenantResolutionMode,
-        TenantRuntimeProfile, TenantSettings, TenantSettingsError,
+        CacheDeploymentMode, EmailProvider, EmailSettings, EventDeliveryProfile,
+        GuardrailRolloutMode, RateLimitBackendKind, RuntimeHostMode, RuntimeSettings,
+        RustokSettings, TenantFallbackMode, TenantResolutionMode, TenantRuntimeProfile,
+        TenantSettings, TenantSettingsError, validate_email_settings,
     };
     use std::sync::{Mutex, OnceLock};
 

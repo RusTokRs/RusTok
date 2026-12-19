@@ -1214,7 +1214,7 @@ mod tests {
         };
         use uuid::Uuid;
 
-        let app = index_http::routes(rustok_api::HostRuntimeContext::new(
+        let app = super::index_http::routes(rustok_api::HostRuntimeContext::new(
             sea_orm::DatabaseConnection::default(),
         ))
         .route(

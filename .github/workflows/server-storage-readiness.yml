@@ -38,7 +38,9 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: Test storage and registry readiness
+        with:
+          cache-on-failure: true
+      - name: Test storage, registry and event readiness
         run: |
           cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::storage_readiness_'
           cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::guarded_check_times_out'
