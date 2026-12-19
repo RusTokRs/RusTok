@@ -555,6 +555,40 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         },
         reason: "Restore into empty staging".into(),
     };
+    let target_values = || {
+        vec![
+            tenant_id.to_string().into(),
+            owner_id.to_string().into(),
+            target.namespace_instance_id.to_string().into(),
+        ]
+    };
+    let mut dirty_row = target_values();
+    dirty_row.push(now.into());
+    execute(
+        &db,
+        "INSERT INTO module_artifact_data VALUES (?1,?2,?3,'existing','true',4,1,?4)",
+        dirty_row,
+    )
+    .await;
+    assert_eq!(
+        service.restore(restore.clone()).await,
+        Err(ArtifactDataError::RestorePrecondition)
+    );
+    for sql in [
+        "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds \
+         WHERE holder_kind = 'restore'",
+        "SELECT count(*) AS value FROM module_artifact_data_snapshot_copy_intents \
+         WHERE operation_kind = 'restore'",
+    ] {
+        assert_eq!(scalar(&db, sql).await, 0);
+    }
+    execute(
+        &db,
+        "DELETE FROM module_artifact_data WHERE tenant_id=?1 AND data_owner_id=?2
+         AND namespace_instance_id=?3 AND data_key='existing'",
+        target_values(),
+    )
+    .await;
     assert!(matches!(
         service.restore(restore.clone()).await,
         Err(ArtifactDataError::SnapshotIntegrity)

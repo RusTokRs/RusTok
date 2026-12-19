@@ -399,10 +399,15 @@ async fn expired_rollout_holds_are_inactive_and_bounded_reaping_preserves_other_
     assert!(active.iter().any(|hold| hold.hold_id == audit_id));
     assert!(!active.iter().any(|hold| hold.hold_id == expired_id));
 
-    let report =
-        RetentionHoldStore::reap_expired_holds(&db, now, MAX_EXPIRED_RETENTION_HOLDS_PER_REAP)
-            .await
-            .expect("expired retention hold reap");
+    let (report, next) = RetentionHoldStore::reap_expired_holds(
+        &db,
+        now,
+        MAX_EXPIRED_RETENTION_HOLDS_PER_REAP,
+        None,
+    )
+    .await
+    .expect("expired retention hold reap");
+    assert!(next.is_none());
     assert_eq!(report.scanned, 3);
     assert_eq!(report.expired, 1);
     assert_eq!(report.deleted, 1);
@@ -414,6 +419,103 @@ async fn expired_rollout_holds_are_inactive_and_bounded_reaping_preserves_other_
     assert_eq!(active_records.len(), 2);
     assert!(active_records.iter().any(|hold| hold.hold_id == active_id));
     assert!(active_records.iter().any(|hold| hold.hold_id == audit_id));
+}
+
+#[tokio::test]
+async fn retention_reaper_pages_past_preserved_holds_and_restarts_at_cycle_end() {
+    let db = setup_db().await;
+    let now = Utc::now();
+    for (id, kind) in [
+        (
+            1,
+            RetentionHoldKind::LegalHold {
+                reference: "case-1".into(),
+            },
+        ),
+        (
+            2,
+            RetentionHoldKind::AuditTrail {
+                compliance_id: "audit-1".into(),
+            },
+        ),
+        (
+            3,
+            RetentionHoldKind::ActiveRolloutWindow {
+                operation_id: Uuid::new_v4(),
+                expires_at: now,
+            },
+        ),
+        (
+            4,
+            RetentionHoldKind::ActiveRolloutWindow {
+                operation_id: Uuid::new_v4(),
+                expires_at: now + Duration::nanoseconds(1),
+            },
+        ),
+        (
+            5,
+            RetentionHoldKind::ActiveRolloutWindow {
+                operation_id: Uuid::new_v4(),
+                expires_at: now - Duration::seconds(1),
+            },
+        ),
+    ] {
+        RetentionHoldStore::insert_hold(
+            &db,
+            &RetentionHoldRecord {
+                hold_id: Uuid::from_u128(id),
+                target: RetentionTarget::RecoveryPoint {
+                    snapshot_id: Uuid::new_v4(),
+                },
+                kind,
+                created_at: now,
+            },
+        )
+        .await
+        .expect("seed retention hold in rowid order");
+    }
+
+    // A row with unknown owner data must not prevent progress or get deleted.
+    db.execute_unprepared(
+        "UPDATE module_retention_holds SET kind = '{\"kind\":\"UnknownHold\"}' WHERE rowid = 2",
+    )
+    .await
+    .expect("seed unreadable hold");
+    for invalid in [0, MAX_EXPIRED_RETENTION_HOLDS_PER_REAP + 1] {
+        assert!(matches!(
+            RetentionHoldStore::reap_expired_holds(&db, now, invalid, None).await,
+            Err(rustok_modules::TransitionStoreError::InvalidRetentionHoldReapLimit(limit))
+                if invalid == limit
+        ));
+    }
+    let (first, next) = RetentionHoldStore::reap_expired_holds(&db, now, 2, None)
+        .await
+        .expect("scan protected and unreadable rows");
+    assert_eq!((first.scanned, first.expired, first.deleted), (2, 0, 0));
+    assert!(next.is_some());
+    let (second, next) = RetentionHoldStore::reap_expired_holds(&db, now, 2, next)
+        .await
+        .expect("scan two deadline boundary rows");
+    assert_eq!((second.scanned, second.expired, second.deleted), (2, 1, 1));
+    assert!(next.is_some());
+    let (last, next) = RetentionHoldStore::reap_expired_holds(&db, now, 2, next)
+        .await
+        .expect("scan final elapsed row");
+    assert_eq!((last.scanned, last.expired, last.deleted), (1, 1, 1));
+    assert!(next.is_none());
+
+    let (restarted, _) = RetentionHoldStore::reap_expired_holds(&db, now, 2, next)
+        .await
+        .expect("restart cycle with protected rows intact");
+    assert_eq!(
+        (restarted.scanned, restarted.expired, restarted.deleted),
+        (2, 0, 0)
+    );
+    assert!(
+        RetentionHoldStore::delete_hold(&db, Uuid::from_u128(4))
+            .await
+            .expect("future hold still present")
+    );
 }
 
 #[tokio::test]

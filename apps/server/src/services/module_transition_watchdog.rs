@@ -65,6 +65,7 @@ pub fn spawn_module_transition_watchdog_handle(
         // A restart begins a new cycle; failed pages are retried in place.
         let mut reaper_cursor = None;
         let mut checkpoint_cursor = None;
+        let mut retention_cursor = None;
 
         loop {
             if !may_admit_next_worker_operation(&stop_rx) {
@@ -135,18 +136,20 @@ pub fn spawn_module_transition_watchdog_handle(
                     if !may_admit_next_worker_operation(&stop_rx) {
                         break;
                     }
-                    match reap_expired_retention_holds(&db).await {
-                        Ok(report) if report.has_changes() => {
-                            info!(
-                                worker = "module_transition_watchdog",
-                                instance_id,
-                                scanned = report.scanned,
-                                expired = report.expired,
-                                deleted = report.deleted,
-                                "Reaped expired module retention holds"
-                            );
+                    match reap_expired_retention_holds(&db, retention_cursor).await {
+                        Ok((report, next_cursor)) => {
+                            retention_cursor = next_cursor;
+                            if report.has_changes() {
+                                info!(
+                                    worker = "module_transition_watchdog",
+                                    instance_id,
+                                    scanned = report.scanned,
+                                    expired = report.expired,
+                                    deleted = report.deleted,
+                                    "Reaped expired module retention holds"
+                                );
+                            }
                         }
-                        Ok(_) => {}
                         Err(_err) => {
                             error!(
                                 worker = "module_transition_watchdog",

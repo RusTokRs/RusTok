@@ -27,10 +27,10 @@ use crate::{
     ModuleBindingIdempotency, ModuleCommandContext, ModuleInstallationScope,
     ModuleRuntimeBindingKind, ModuleTransitionCheckpoint, ModuleTransitionCoordinator,
     ModuleTransitionFinalizeCommand, ModuleTransitionState, ModuleTransitionWatchdogCursor,
-    OwnerPlacementPolicy, ReleaseReadinessTarget, RetentionHoldReapReport, RetentionHoldStore,
-    SeaOrmArtifactInstallationStore, SeaOrmSecurityEpochStore, StartTransitionInput,
-    TransitionCheckpointStore, TransitionCoordinatorError, TransitionStoreError, UpdateMode,
-    data::uuid_from_row, evaluate_migration_preflight,
+    OwnerPlacementPolicy, ReleaseReadinessTarget, RetentionHoldReapCursor, RetentionHoldReapReport,
+    RetentionHoldStore, SeaOrmArtifactInstallationStore, SeaOrmSecurityEpochStore,
+    StartTransitionInput, TransitionCheckpointStore, TransitionCoordinatorError,
+    TransitionStoreError, UpdateMode, data::uuid_from_row, evaluate_migration_preflight,
 };
 
 const OPERATION_KIND: &str = "finalize";
@@ -1070,10 +1070,17 @@ pub async fn evaluate_transition_watchdog(
 /// time-bounded even when a transition is never finalized or rolled back.
 pub async fn reap_expired_retention_holds(
     db: &DatabaseConnection,
-) -> Result<RetentionHoldReapReport, ModuleTransitionServiceError> {
-    RetentionHoldStore::reap_expired_holds(db, Utc::now(), MAX_EXPIRED_RETENTION_HOLDS_PER_REAP)
-        .await
-        .map_err(store_error)
+    after: Option<RetentionHoldReapCursor>,
+) -> Result<(RetentionHoldReapReport, Option<RetentionHoldReapCursor>), ModuleTransitionServiceError>
+{
+    RetentionHoldStore::reap_expired_holds(
+        db,
+        Utc::now(),
+        MAX_EXPIRED_RETENTION_HOLDS_PER_REAP,
+        after,
+    )
+    .await
+    .map_err(store_error)
 }
 
 fn validate_governed_command(

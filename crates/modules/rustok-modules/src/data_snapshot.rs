@@ -4581,13 +4581,21 @@ async fn ensure_namespace_empty(
         "module_artifact_data_indexes",
         "module_artifact_data_index_contracts",
     ] {
-        let row = transaction.query_one_raw(Statement::from_sql_and_values(backend.db_backend(), format!(
-            "SELECT COUNT(*) AS row_count FROM {table} WHERE tenant_id = {} AND data_owner_id = {} AND namespace_instance_id = {}",
-            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)), scope_values(scope, backend)?)).await.map_err(snapshot_storage_error)?.ok_or(ArtifactDataError::RestorePrecondition)?;
-        let count: i64 = row
-            .try_get("", "row_count")
+        let row = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT 1 FROM {table} WHERE tenant_id = {} AND data_owner_id = {} \
+                     AND namespace_instance_id = {} LIMIT 1",
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                    backend.placeholder(3),
+                ),
+                scope_values(scope, backend)?,
+            ))
+            .await
             .map_err(snapshot_storage_error)?;
-        if count != 0 {
+        if row.is_some() {
             return Err(ArtifactDataError::RestorePrecondition);
         }
     }
