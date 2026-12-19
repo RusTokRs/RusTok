@@ -564,6 +564,53 @@ matched the standalone output. The new targeted CLI regression
 passed. Full CI, exhaustive corpus parity, and a production
 performance budget remain unverified.
 
+#### Production rollout: avoid the unused reactive delimiter pass
+
+Input main: `ae29538f8b3eea463de19aedde83b2dc154780bd`. D09.1 call-site
+review found that the lexical scanner indexed every delimiter for
+`P-LEPTOS-DEAD-SIGNAL` even though only its discarded-signal branch reads
+that index. Build it on the first qualifying read and reuse it for the
+rest of that file. Keep the same masked source, delimiter traversal,
+statement offset and finding policy. No rule IDs, behavior or application
+sources changed.
+
+Compared standalone `--release` binaries on the same host with Rust
+1.100.1, using `hygiene --path PATH --threads N --json`. Blog and Product
+use their `crates/modules/rustok-{blog,product}` directories. The synthetic
+directory has 32 UTF-8 Rust files, each with a function containing 900
+`total = total.saturating_add(1);` statements and Unicode comments, without
+a qualifying read. Each cell compares medians of three subprocesses per
+binary (wall time, files/second and peak process RSS). These measurements
+compare this change against its immediate base, not against D00; they
+are not a regression budget or a production SLO.
+
+| Workload | Workers | Seconds before → after | Files/s before → after | Peak MiB before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Blog | 1 | 0.990 → 0.839 | 292 → 344 | 24.8 → 24.9 |
+| Blog | 2 | 0.519 → 0.518 | 556 → 558 | 29.1 → 28.8 |
+| Blog | 4 | 0.489 → 0.374 | 591 → 772 | 36.8 → 36.4 |
+| Product | 1 | 1.666 → 1.679 | 192 → 190 | 35.1 → 34.8 |
+| Product | 2 | 1.424 → 1.428 | 224 → 223 | 42.4 → 42.1 |
+| Product | 4 | 1.043 → 0.886 | 306 → 360 | 59.2 → 58.8 |
+| Generated | 1 | 0.492 → 0.469 | 65 → 68 | 16.6 → 16.4 |
+| Generated | 2 | 0.495 → 0.289 | 65 → 111 | 20.4 → 20.0 |
+| Generated | 4 | 0.318 → 0.448 | 101 → 71 | 27.8 → 27.6 |
+
+The generated four-worker case was slower in the initial sample. A
+second run with ten pairs and alternating execution order did not
+repeat that result: median wall time 0.438 → 0.349 s and process CPU
+time 1.228 → 1.038 s. Do not treat either sample as a stable
+multithreaded speedup or slowdown.
+
+The report was byte-identical across versions and worker counts for each
+cohort: Blog 289 files / 30 findings, Product 319 / 163, and generated
+32 / 0. No selected file had incomplete AST coverage. The large-component
+regression checks inside/outside reactive reads with CRLF, Unicode
+literals and nested macros. Scoped tests: the new regression, the
+established hygiene examples and the PR gate exit-status regression.
+Full CI, the wider D09 stress corpus and an agreed performance budget
+remain open.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working
