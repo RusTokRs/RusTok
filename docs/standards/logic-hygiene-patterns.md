@@ -4934,6 +4934,12 @@ runtime behavior. These patterns are not blanket bans.
 - **Canonical review:** measure the cost on representative inputs. Keep the replacement order and cascading behavior. Distinct replacement strings alone do not prove that the passes can be merged.
 - **Evidence:** [Rust str::replace](https://doc.rust-lang.org/stable/std/primitive.str.html#method.replace). Clippy's [collapsible_str_replace](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#collapsible_str_replace) addresses a different same-replacement shape.
 
+### P-RUST-REPEATED-FILTER-NORMALIZATION — Normalize stable query text once per filter pass
+
+- **Category:** String traversal and allocation. **Failure:** trimming and lowercasing the same captured text in a per-item predicate repeats work and builds a temporary owned string each time.
+- **Canonical review:** check that the option is stable and these are standard string methods. Compute or lazily cache the same normalized term once per pass when it preserves Unicode versus ASCII handling, absence and empty-string behavior, and lazy evaluation.
+- **Evidence:** [Rust Unicode lowercasing](https://doc.rust-lang.org/stable/std/primitive.str.html#method.to_lowercase) and [ASCII lowercasing](https://doc.rust-lang.org/stable/std/primitive.str.html#method.to_ascii_lowercase). Clippy's [manual_ignore_case_cmp](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#manual_ignore_case_cmp) covers equality comparisons, not this per-item normalization.
+
 ### P-RUST-STRING-FORMAT-ALLOCATION — Avoid allocating a temporary String just to append it
 
 - **Category:** Allocation and formatting. **Failure:** `push_str(&format!(...))` or `s += &format!(...)` creates a temporary String before appending its bytes to an existing String.
@@ -5708,6 +5714,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-COUNT-FOR-EXISTENCE: detects iter().count() or iter().filter(...).count() in == 0, != 0, > 0 or reversed equivalent comparisons. Does not infer iterator purity or complexity.
 - P-RUST-REDUNDANT-WHITESPACE-ADAPTER: detects a direct filter whose sole predicate is negated is_empty() on the bound token after split_whitespace()/split_ascii_whitespace(), or a direct map(str::trim) after the Unicode split only. It does not follow transformed tokens or resolve custom method types.
 - P-RUST-CHAR-COUNT-FOR-LIMIT: detects direct chars().count() > N or N < chars().count() for positive unsuffixed or usize literals. It does not report already-bounded iterators, named limits, exact counts, or byte counts, and does not infer a runtime speedup.
+- P-RUST-REPEATED-FILTER-NORMALIZATION: reports the leading `captured_text.trim().to_lowercase()` or ASCII equivalent inside the leading `if let Some(..) = captured_option` of a direct `local.iter().filter(|row| { ... })` predicate. The capture must be a plain local distinct from the row parameter. AST evidence does not establish receiver types or invariance across iterations.
 - P-RUST-LITERAL-REPLACE-CHAIN: reports one candidate for a qualifying chain of four or more adjacent replace calls using distinct nonempty string patterns and distinct literal string replacements. The source check does not resolve receiver types or replay replacement order.
 - P-RUST-REPEATED-SORT: detects adjacent same-name local receiver calls to the same argument-free sort/sort_unstable method. Does not resolve receiver types or comparator effects.
 - P-RUST-SORT-FOR-EXTREMUM: detects the last three block statements forming a mutable explicitly typed Vec binding, its direct sort, and a tail into_iter().next()/next_back() expression. Does not infer tie or drop behavior.

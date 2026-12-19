@@ -1306,6 +1306,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Review whether searching by reference and cloning only the selected value preserves ownership, predicate behavior and drop timing. Keep an independent snapshot if required.",
             );
         }
+        if method == "filter"
+            && let Some(line) = repeated_filter_normalization(item)
+        {
+            self.add(
+                line,
+                RUST_REPEATED_FILTER_NORMALIZATION,
+                "Captured Text Normalized for Each Filter Item",
+                Severity::Medium,
+                "A direct iter().filter closure trims and lowercases an optional captured value for every item it tests. Standard string lowercasing builds an owned string even though the input is not the current item.",
+                "When the captured value is stable and these are standard string methods, consider normalizing it once per filter pass. Preserve Unicode versus ASCII handling, None and empty strings, and lazy evaluation when an empty iterator should do no work.",
+            );
+        }
         if method == "replace"
             && let Some((start, distinct)) = literal_string_replacement_run(item)
             && self.replacement_runs.insert((start.line, start.column))
@@ -3061,6 +3073,78 @@ fn sort_for_extremum(block: &syn::Block) -> Option<usize> {
 fn direct_iter(expression: &Expr) -> bool {
     matches!(strip_parens(expression), Expr::MethodCall(call)
         if call.method == "iter" && call.args.is_empty() && call.turbofish.is_none())
+}
+
+// Deliberately match only the leading if-let and its leading initializer.
+// An arbitrary statement, callback or row-dependent receiver is not evidence
+// of invariant normalization.
+fn repeated_filter_normalization(filter: &ExprMethodCall) -> Option<usize> {
+    let Expr::MethodCall(iter) = filter.receiver.as_ref() else {
+        return None;
+    };
+    let Expr::Closure(closure) = filter.args.first().filter(|_| filter.args.len() == 1)? else {
+        return None;
+    };
+    if !filter.attrs.is_empty()
+        || filter.turbofish.is_some()
+        || !iter.attrs.is_empty()
+        || !direct_iter(&filter.receiver)
+        || local_path_name(&iter.receiver).is_none()
+        || !closure.attrs.is_empty()
+        || closure.asyncness.is_some()
+    {
+        return None;
+    }
+    let row = closure
+        .inputs
+        .first()
+        .filter(|_| closure.inputs.len() == 1)?;
+    let row = plain_binding(row)?;
+    let Expr::Block(body) = closure.body.as_ref() else {
+        return None;
+    };
+    let syn::Stmt::Expr(Expr::If(guard), _) = body.block.stmts.first()? else {
+        return None;
+    };
+    let Expr::Let(condition) = guard.cond.as_ref() else {
+        return None;
+    };
+    let syn::Pat::TupleStruct(some) = condition.pat.as_ref() else {
+        return None;
+    };
+    let source = local_path_name(&condition.expr)?;
+    if source == row
+        || !body.attrs.is_empty()
+        || body.label.is_some()
+        || !guard.attrs.is_empty()
+        || !condition.attrs.is_empty()
+        || !some.attrs.is_empty()
+        || !some.path.is_ident("Some")
+        || some.elems.len() != 1
+    {
+        return None;
+    }
+    let binding = plain_binding(some.elems.first()?)?;
+    let syn::Stmt::Local(local) = guard.then_branch.stmts.first()? else {
+        return None;
+    };
+    let init = local.init.as_ref()?;
+    if !local.attrs.is_empty() || init.diverge.is_some() || plain_binding(&local.pat).is_none() {
+        return None;
+    }
+    let Expr::MethodCall(lower) = init.expr.as_ref() else {
+        return None;
+    };
+    let Expr::MethodCall(trim) = lower.receiver.as_ref() else {
+        return None;
+    };
+    ((lower.method == "to_lowercase" || lower.method == "to_ascii_lowercase")
+        && trim.method == "trim"
+        && [lower, trim]
+            .iter()
+            .all(|call| call.attrs.is_empty() && call.args.is_empty() && call.turbofish.is_none())
+        && local_path_name(&trim.receiver) == Some(binding))
+    .then(|| lower.method.span().start().line)
 }
 
 fn iterator_count(expression: &Expr) -> bool {

@@ -623,6 +623,50 @@ scanned files were unchanged, with complete AST coverage. Both focused
 tests passed. The warning is about repeated allocations, never a proof
 that changing the order or combining the passes preserves the output.
 
+#### Code quality: per-row normalization of a captured search term
+
+At input `8c065f548eaceb4e581e0989fcce0409afe0b639`, the Blog
+admin's `filter_blog_posts` (`crates/modules/rustok-blog/admin/src/core/presentation.rs:938`),
+Index's `filter_index_tables` (`crates/modules/rustok-index/admin/src/core.rs:714`),
+and Product's `filter_attribute_schemas` (`crates/modules/rustok-product/admin/src/core.rs:2739`)
+all normalize a stable `Option<&str>` search query inside the predicate,
+once per tested row with a query. Brand's `filter_brands` and Billing's
+`filter_rows` are already-hoisted controls. This does not judge which
+rows should match, change the filter, or recommend ASCII folding in
+place of Unicode folding.
+
+The isolated Clippy replay copied those three filter functions verbatim,
+using `String`-typed row fields and stubs only for the downstream column
+filter helpers. With Rust 1.100.1, compile that edition-2024 fixture using
+`clippy-driver --crate-type=lib --emit=metadata --edition=2024`, first at
+defaults and then with `-W clippy::all -W clippy::pedantic -W clippy::nursery
+-W clippy::manual_ignore_case_cmp -W clippy::unnecessary_to_owned
+-W clippy::iter_overeager_cloned`. Neither profile diagnosed query
+normalization. A local ASCII equality control
+`a.to_ascii_lowercase() == b.to_ascii_lowercase()` emitted
+`manual_ignore_case_cmp` in both profiles.
+In an optimized standalone Index replay with 5,000 rows and a nonempty
+absent term, the original made 15,000 allocation calls versus 10,001
+when only the query normalization was lazily cached. Both returned an
+empty result. The same fixture checked equivalent output for empty
+input, missing, blank, ASCII and non-ASCII queries; this is a local
+allocation measurement, not an application performance benchmark.
+
+`P-RUST-REPEATED-FILTER-NORMALIZATION` reports a review candidate at the
+lowercasing call only for the leading initializer of a leading
+`if let Some(..)` in a direct filter over a named iterable. It excludes
+normalization of the row or a row field, and branches that perform other
+work before normalization. It does not resolve custom iterator/string
+methods or prove capture stability. No automatic application edits.
+
+The scoped CLI replay of the Blog, Index, Product, Search and Translation
+admin sources plus the two
+controls reports 18 new candidates: Blog 1, Index 2, Product 4,
+Search 7 and Translation 4. Replay with `hygiene --path <admin-source>
+--rule P-RUST-REPEATED-FILTER-NORMALIZATION --json`: all seven files
+parse, and Brand/Billing have no candidates. The preceding default
+diagnostics are unchanged. The focused matcher and catalog tests pass.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.

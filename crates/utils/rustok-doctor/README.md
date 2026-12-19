@@ -96,7 +96,10 @@ whitespace split already makes redundant. These are local
 candidates; iterator effects, tie ordering, conversion validation and actual
 costs must be preserved. A separate string rule reports several consecutive
 literal replacements with distinct outputs, without suggesting that their
-order or cascading behavior can be changed.
+order or cascading behavior can be changed. The filter-normalization rule reports
+captured option text trimmed and lowercased anew for each row in a direct
+`iter().filter` closure. Row-derived terms and already-normalized captures
+are not reported by that rule.
 
 Native memory review also recognizes directly discarded Box/Rc/Arc into_raw results, immediately forgotten fresh owners, immediate raw ownership and ManuallyDrop round trips, repeated literal byte-array zero fills, and empty or literal-only unsafe blocks. The MaybeUninit proof rule distinguishes immediate uninit/assume_init from other initialization audit candidates. These checks do not resolve allocator contracts, pointer provenance, aliasing, type validity or arbitrary ownership flow.
 

@@ -2625,6 +2625,86 @@ fn run(value: &str, dynamic: &str) {
 }
 
 #[test]
+fn filter_normalization_reports_captured_text_not_row_values_or_hoisted_terms() {
+    let source = r#"
+struct Row { name: String, alias: Option<String> }
+
+fn search(rows: &[Row], query: Option<&str>) {
+    let _ = rows.iter().filter(|row| {
+        if let Some(q) = query {
+            let term = q.trim().to_lowercase(); // report here
+            return row.name.to_lowercase().contains(&term);
+        }
+        true
+    });
+    let _ = rows.iter().filter(|row| {
+        if let Some(query) = query {
+            let term = query.trim()
+                .to_ascii_lowercase(); // report here
+            return row.name.to_ascii_lowercase().contains(&term);
+        }
+        true
+    });
+    let normalized = query.map(|q| q.trim().to_lowercase());
+    let _ = rows.iter().filter(|row| {
+        if let Some(ref term) = normalized {
+            return row.name.to_lowercase().contains(term);
+        }
+        true
+    });
+    let _ = rows.iter().filter(|row| {
+        if let Some(q) = &row.alias {
+            let term = q.trim().to_lowercase();
+            return row.name.to_lowercase().contains(&term);
+        }
+        true
+    });
+    let _ = rows.iter().filter(|row| {
+        if let Some(q) = query {
+            let term = row.name.trim().to_lowercase();
+            return term.contains(q);
+        }
+        true
+    });
+    let options = [Some(" test "), None];
+    let _ = options.iter().filter(|row| {
+        if let Some(value) = row {
+            let term = value.trim().to_lowercase();
+            return !term.is_empty();
+        }
+        true
+    });
+    let _ = rows.iter().filter(|row| {
+        if let Some(q) = query {
+            if row.name.is_empty() {
+                return false;
+            }
+            let term = q.trim().to_lowercase();
+            return row.name.to_lowercase().contains(&term);
+        }
+        true
+    });
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report here").then_some(index + 1))
+        .collect();
+    let actual: Vec<_> = rustok_doctor::scan_source(Path::new("src/search.rs"), source)
+        .into_iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-REPEATED-FILTER-NORMALIZATION")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn ast_rust_engineering_reviews_iterator_and_conversion_candidates() {
     let source = r#"
 fn iterators() {
