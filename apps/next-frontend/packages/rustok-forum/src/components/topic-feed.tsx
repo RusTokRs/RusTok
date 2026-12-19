@@ -303,26 +303,24 @@ export function TopicFeed({
 
                     <div>
                       <h4 className="text-lg font-semibold text-foreground">
-                        {topic.title}
+                        {locale ? (
+                          <Link
+                            href={`/${locale}/forum/t/${topic.id}`}
+                            onClick={event => event.stopPropagation()}
+                            className="hover:underline"
+                          >{topic.title}</Link>
+                        ) : topic.title}
                       </h4>
-                      {locale ? (
-                        <Link
-                          // The topic page is mounted at the owner's canonical route prefix
-                          // `/[locale]/forum/t/…`. This read model carries the topic id and slug but
-                          // not the owner's short identity, so the link uses the UUID form the route
-                          // resolves instead of re-implementing route identity in the widget.
-                          href={`/${locale}/forum/t/${topic.id}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
-                          dir="ltr"
-                          title={forum('openTopicFullPage')}
-                        >
-                          t/{topic.slug} ↗
-                        </Link>
-                      ) : (
-                        <p className="mt-1 text-xs text-muted-foreground" dir="ltr">
-                          t/{topic.slug}
-                        </p>
+                      {onSelectTopic && (
+                        <button
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={event => {
+                            event.stopPropagation();
+                            onSelectTopic(topic.id);
+                          }}
+                          className="mt-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
+                        >{forum('previewTopic')}</button>
                       )}
                     </div>
 

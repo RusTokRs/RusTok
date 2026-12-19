@@ -82,7 +82,7 @@ forum-timeline-loaded =
         [one] { $count } post loaded
        *[other] { $count } posts loaded
     }
-forum-timeline-toEnd = Jump to the newest post
+forum-timeline-toEnd = Jump to the last loaded post
 forum-timeline-toTop = Jump to the first post
 forum-timeline-total =
     { $count ->
@@ -125,3 +125,7 @@ forum-thread-openHistoricalQuote = Open historical quote
 forum-thread-closeHistoricalQuote = Close historical quote
 forum-thread-loadingHistoricalQuote = Loading historical quote…
 forum-thread-historicalQuoteUnavailable = Historical quote unavailable
+
+forum-categories-subcategories = Subcategories
+forum-thread-contents = In this discussion
+forum-thread-inReplyToPost = In reply to post #{ $number }

@@ -5,6 +5,7 @@ use rustok_api::normalize_locale_tag;
 use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::RichTextHtml;
+use rustok_ui_leptos::{TableOfContents, TocItem};
 
 use super::category_overview::CategoryOverview;
 use super::composer::{ComposerSignal, ForumComposer};
@@ -19,12 +20,13 @@ pub enum ForumViewMode {
     Categories,
 }
 use crate::core::{
-    FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels,
-    forum_storefront_category_card_view_model, forum_storefront_quote_revision,
+    FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels, category_context,
+    category_href, forum_storefront_category_card_view_model, forum_storefront_quote_revision,
     forum_storefront_status_badge_class, forum_storefront_topic_accepts_reply, saved_quote_request,
-    topic_status_class, verified_reply_quote_revision, verified_saved_quote_view,
+    thread_post_numbers, thread_reply_anchor, topic_status_class, verified_reply_quote_revision,
+    verified_saved_quote_view,
 };
-use crate::i18n::{count_message, slug_message, t};
+use crate::i18n::{count_message, reply_parent_label, slug_message, t};
 use crate::model::{
     ForumCategoryListItem, ForumReplyDetail, ForumReplyPage, ForumTopicDetail, StorefrontForumData,
     StorefrontForumQuoteTargetKind, StorefrontForumSavedQuoteReference,
@@ -114,6 +116,7 @@ fn ScopedForumView(
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let selected_category_id = read_route_query_value(&route_context, "category");
     let selected_topic_id = read_route_query_value(&route_context, "topic");
+    let full_topic = selected_topic_id.is_some() && selected_category_id.is_none();
     let locale = route_context.locale.clone();
     let mutation_locale = route_context.locale.clone();
     let badge_label = t(locale.as_deref(), "forum.badge", "forum");
@@ -221,7 +224,7 @@ fn ScopedForumView(
 
     view! {
         <section class="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-8 shadow-sm">
-            <div class="max-w-4xl space-y-3">
+            <div class:hidden=full_topic class="max-w-4xl space-y-3">
                 <span class="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
                     <span class="h-2 w-2 rounded-full bg-amber-500"></span>
                     {badge_label}
@@ -240,7 +243,7 @@ fn ScopedForumView(
                         {format!("{}: {error}", mutation_error_label)}
                     </div>
                 })}
-                <ForumFeedControls selection read_state_available />
+                {(!full_topic).then(|| view! { <ForumFeedControls selection read_state_available /> })}
                 <Suspense fallback=|| view! {
                     <div class="grid gap-4 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]">
                         <div class="h-80 animate-pulse rounded-[1.5rem] bg-muted"></div>
@@ -315,7 +318,28 @@ fn ForumShowcase(
     } = data;
     provide_context(member_card_context(member_cards));
 
-    let showcase_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    let showcase_locale = route_context.locale.clone();
+    let full_topic = selected_topic_id.is_some() && selected_category_id.is_none();
+    let category_header = selected_category_id
+        .as_ref()
+        .and_then(|id| categories.items.iter().find(|item| &item.id == id))
+        .cloned();
+    let category_links = selected_category_id
+        .as_ref()
+        .or_else(|| selected_topic.as_ref().map(|topic| &topic.category_id))
+        .map(|id| {
+            let (mut ancestors, children) = category_context(&categories.items, id);
+            if full_topic {
+                ancestors.extend(categories.items.iter().find(|item| &item.id == id));
+            }
+            ForumCategoryLinks {
+                ancestors: ancestors.into_iter().cloned().collect(),
+                children: children.into_iter().cloned().collect(),
+            }
+        });
+    let category_locale = showcase_locale.clone();
+    let index_href = route_context.module_route_base("forum");
     let discussions_label = t(
         showcase_locale.as_deref(),
         "forum.view.discussions",
@@ -439,8 +463,9 @@ fn ForumShowcase(
 
     view! {
         <div class="space-y-6">
+            <ForumCategoryContext header=category_header links=category_links index_href locale=category_locale />
             // View Mode Switcher
-            <div class="flex items-center justify-end">
+            <div class:hidden=full_topic class="flex items-center justify-end">
                 <div class="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">
                     <button
                         type="button"
@@ -491,8 +516,8 @@ fn ForumShowcase(
                 }
                 ForumViewMode::Topics => {
                     view! {
-                        <div class="grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]">
-                            <ForumCategoryRail
+                        <div class=if full_topic { "mx-auto max-w-5xl" } else { "grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]" }>
+                            {(!full_topic).then(|| view! { <ForumCategoryRail
                                 items=categories.items.clone()
                                 total=categories.total
                                 selected_category_id=selected_category_id.clone()
@@ -507,8 +532,9 @@ fn ForumShowcase(
                                 paging_busy=topics_busy
                                 paging_error=topics_error
                                 on_load_more=load_more_topics
-                            />
+                            /> })}
                             <ForumThreadPanel
+                                full_topic
                                 topic=selected_topic.clone()
                                 replies=replies_page
                                 paging_busy=replies_busy
@@ -533,6 +559,70 @@ fn ForumShowcase(
             on_submitted=on_post_submitted
         />
     }
+}
+
+struct ForumCategoryLinks {
+    ancestors: Vec<ForumCategoryListItem>,
+    children: Vec<ForumCategoryListItem>,
+}
+
+#[component]
+fn ForumCategoryContext(
+    header: Option<ForumCategoryListItem>,
+    links: Option<ForumCategoryLinks>,
+    index_href: String,
+    locale: Option<String>,
+) -> impl IntoView {
+    let Some(ForumCategoryLinks {
+        ancestors,
+        children,
+    }) = links
+    else {
+        return ().into_any();
+    };
+    let categories_label = t(locale.as_deref(), "forum.categories.label", "Categories");
+    let index_label = t(locale.as_deref(), "forum.badge", "Forum");
+    let children_label = t(
+        locale.as_deref(),
+        "forum.categories.subcategories",
+        "Subcategories",
+    );
+    view! {
+        <div class="space-y-4">
+            <nav aria-label=categories_label class="flex flex-wrap gap-2 text-sm text-muted-foreground">
+                <a href=index_href class="hover:underline">{index_label}</a>
+                {ancestors.into_iter().filter_map(|category| {
+                    let href = category_href(&category.effective_locale, &category.slug)?;
+                    Some(view! {
+                        <span aria-hidden="true">"/"</span>
+                        <a href=href lang=category.effective_locale dir="auto" class="hover:underline">{category.name}</a>
+                    })
+                }).collect_view()}
+            </nav>
+            {header.map(|category| view! {
+                <div lang=category.effective_locale dir="auto">
+                    <h1 class="text-3xl font-semibold text-foreground">{category.name}</h1>
+                    <p class="mt-2 text-sm text-muted-foreground">{category.description}</p>
+                </div>
+            })}
+            {(!children.is_empty()).then(|| view! {
+                <section aria-labelledby="forum-subcategories" class="space-y-3">
+                    <h2 id="forum-subcategories" class="text-sm font-semibold text-foreground">{children_label}</h2>
+                    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {children.into_iter().filter_map(|category| {
+                            let href = category_href(&category.effective_locale, &category.slug)?;
+                            Some(view! {
+                                <a href=href lang=category.effective_locale dir="auto" class="rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
+                                    <span class="text-sm font-semibold">{category.name}</span>
+                                    <p class="mt-1 text-xs text-muted-foreground">{category.description}</p>
+                                </a>
+                            })
+                        }).collect_view()}
+                    </div>
+                </section>
+            })}
+        </div>
+    }.into_any()
 }
 
 #[component]
@@ -662,6 +752,7 @@ fn ForumCategoryRail(
 
 #[component]
 fn ForumThreadPanel(
+    full_topic: bool,
     topic: Option<ForumTopicDetail>,
     replies: RwSignal<ForumReplyPage>,
     replies_total: u64,
@@ -706,6 +797,18 @@ fn ForumThreadPanel(
         "Replies are closed for this topic.",
     );
     let body = topic.body.clone();
+    let outline_title = topic.title.clone();
+    let outline_label = t(
+        locale.as_deref(),
+        "forum.thread.contents",
+        "In this discussion",
+    );
+    let outline_replies = t(locale.as_deref(), "forum.thread.repliesTitle", "Replies");
+    let to_top_label = t(
+        locale.as_deref(),
+        "forum.timeline.toTop",
+        "Jump to the first post",
+    );
     let body_locale = topic.effective_locale.clone();
     let content_lang = forum_storefront_content_lang(topic.effective_locale.as_str());
     let pinned_label = t(locale.as_deref(), "forum.topic.pinned", "Pinned");
@@ -752,9 +855,13 @@ fn ForumThreadPanel(
     let paging_locale = locale.clone();
 
     view! {
-        <div class="relative flex gap-3 xl:sticky xl:top-6 xl:self-start">
-            <aside class="flex-1 space-y-4 rounded-[1.75rem] border border-border bg-card p-6 shadow-sm overflow-hidden">
-                <div class="space-y-3" id="forum-thread-top">
+        <div class=if full_topic { "grid gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]" } else { "relative flex gap-3 xl:sticky xl:top-6 xl:self-start" }>
+            <aside class=if full_topic {
+                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-6 lg:col-start-1 lg:row-start-1"
+            } else {
+                "min-w-0 flex-1 space-y-4 rounded-[1.75rem] border border-border bg-card p-6 overflow-hidden"
+            }>
+                <div class="scroll-mt-24 space-y-3" id="forum-thread-top" tabindex="-1">
                 <div class="flex flex-wrap items-center gap-2">
                     <span class=forum_storefront_status_badge_class(status_class)>
                         {crate::i18n::status_label(
@@ -777,12 +884,17 @@ fn ForumThreadPanel(
                     })}
                 </div>
                 <div>
-                    <h3
-                        data-forum-target-localized=""
-                        lang=content_lang.clone()
-                        dir="auto"
-                        class="text-2xl font-semibold text-card-foreground"
-                    >{topic.title}</h3>
+                    {if full_topic {
+                        view! {
+                            <h1 data-forum-target-localized="" lang=content_lang.clone() dir="auto"
+                                class="text-2xl font-semibold text-card-foreground">{topic.title}</h1>
+                        }.into_any()
+                    } else {
+                        view! {
+                            <h3 data-forum-target-localized="" lang=content_lang.clone() dir="auto"
+                                class="text-2xl font-semibold text-card-foreground">{topic.title}</h3>
+                        }.into_any()
+                    }}
                     <p
                         data-forum-route-identifier=""
                         dir="ltr"
@@ -863,7 +975,7 @@ fn ForumThreadPanel(
 
             <div class="rounded-[1.35rem] border border-border bg-background p-4">
                 <div class="flex items-center justify-between gap-3">
-                    <p class="text-sm font-semibold text-foreground">{replies_title}</p>
+                    <h2 id="forum-thread-replies" tabindex="-1" class="scroll-mt-24 text-sm font-semibold text-foreground">{replies_title}</h2>
                     <span class="text-xs text-muted-foreground">{replies_total_label}</span>
                 </div>
                 {move || {
@@ -884,21 +996,22 @@ fn ForumThreadPanel(
                         }
                         .into_any()
                     } else {
-                        view! {
-                            <div class="mt-4 space-y-3">
-                                {page
-                                    .items
-                                    .into_iter()
-                                    .map(|reply| view! {
+                        let numbers = thread_post_numbers(&page.items);
+                        let cards = page.items.iter().cloned().enumerate().map(|(index, reply)| {
+                            let parent_number = reply.parent_reply_id.as_deref().and_then(|id| numbers.get(id).copied());
+                            view! {
                                         <ReplyCard
                                             reply
+                                            post_number=index.saturating_add(2)
+                                            parent_number
                                             topic_id=topic_id.clone()
                                             topic_title=topic_title.clone()
                                             can_reply
                                         />
-                                    })
-                                    .collect_view()}
-                            </div>
+                            }
+                        }).collect_view();
+                        view! {
+                            <div class="mt-4 space-y-3">{cards}</div>
                         }
                         .into_any()
                     };
@@ -951,14 +1064,35 @@ fn ForumThreadPanel(
                     .into_any()
                 }}
             </div>
-            <div id="forum-thread-end"></div>
+            <div id="forum-thread-end" class="scroll-mt-24">
+                {full_topic.then(|| view! {
+                    <a href="#forum-thread-top" class="inline-flex text-xs text-muted-foreground hover:underline lg:hidden">
+                        {to_top_label}
+                    </a>
+                })}
+            </div>
         </aside>
 
         {move || {
-            let loaded = u64::try_from(replies.get().items.len())
-                .unwrap_or(u64::MAX)
-                .saturating_add(1);
-            view! { <TimelineScroller loaded_posts=loaded total_posts=replies_total.saturating_add(1) /> }
+            let page = replies.get();
+            let loaded = u64::try_from(page.items.len()).unwrap_or(u64::MAX).saturating_add(1);
+            let mut items = vec![TocItem::new("forum-thread-top", outline_title.clone(), 2)];
+            if !page.items.is_empty() {
+                items.push(TocItem::new("forum-thread-replies", outline_replies.clone(), 2));
+                items.extend(page.items.iter().enumerate().map(|(index, reply)| {
+                    TocItem::new(thread_reply_anchor(&reply.id), format!("#{}", index + 2), 3)
+                }));
+            }
+            view! {
+                <div class=if full_topic {
+                    "row-start-1 self-start space-y-3 lg:sticky lg:top-20 lg:col-start-2"
+                } else {
+                    "self-start space-y-3 lg:sticky lg:top-20"
+                }>
+                    {full_topic.then(|| view! { <TableOfContents items title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
+                    <TimelineScroller loaded_posts=loaded total_posts=replies_total.saturating_add(1) />
+                </div>
+            }
         }}
     </div>
     }.into_any()
@@ -967,6 +1101,8 @@ fn ForumThreadPanel(
 #[component]
 fn ReplyCard(
     reply: ForumReplyDetail,
+    post_number: usize,
+    parent_number: Option<usize>,
     topic_id: String,
     topic_title: String,
     can_reply: bool,
@@ -991,6 +1127,21 @@ fn ReplyCard(
     let source_cleanup = quote_source_active.clone();
     on_cleanup(move || source_cleanup.store(false, std::sync::atomic::Ordering::Release));
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    let reply_label = t(
+        route_context.locale.as_deref(),
+        "forum.thread.reply",
+        "Reply",
+    );
+    let parent_link = reply
+        .parent_reply_id
+        .as_ref()
+        .zip(parent_number)
+        .map(|(id, number)| {
+            (
+                format!("#{}", thread_reply_anchor(id)),
+                reply_parent_label(route_context.locale.as_deref(), number),
+            )
+        });
     let quote_label = t(
         route_context.locale.as_deref(),
         "forum.thread.quote",
@@ -1003,7 +1154,8 @@ fn ReplyCard(
     );
 
     view! {
-        <article class="rounded-[1.15rem] border border-border bg-card p-4">
+        <article id=thread_reply_anchor(&reply_id) tabindex="-1"
+            class="scroll-mt-24 rounded-[1.15rem] border border-border bg-card p-4 target:ring-2 target:ring-primary/40">
             <div class="flex items-center justify-between gap-3">
                 <span class=forum_storefront_status_badge_class(status_class)>
                 {crate::i18n::status_label(
@@ -1015,7 +1167,20 @@ fn ReplyCard(
                     <span dir="ltr" class="text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
                         {reply.effective_locale}
                     </span>
+                    <span class="text-xs text-muted-foreground">{format!("#{post_number}")}</span>
                     <ReportControl is_topic=false target_id=reply_id.clone() />
+                    {(can_reply && scope.can_write()).then(|| {
+                        let (reply_id, topic_id, topic_title) = (reply_id.clone(), topic_id.clone(), topic_title.clone());
+                        view! {
+                            <button type="button" class="rounded-lg border border-border px-2 py-0.5 text-xs hover:bg-muted"
+                                on:click=move |_| {
+                                    if scope.can_write() && let Some(composer) = composer {
+                                        let _ = composer.try_update(|state| state.open_reply(topic_id.clone(), topic_title.clone(), Some(reply_id.clone())));
+                                    }
+                                }
+                            >{reply_label.clone()}</button>
+                        }
+                    })}
                     {(can_reply && scope.can_write()).then(|| {
                         let reply_id = reply_id.clone();
                         let quoted_text = quoted_text.clone();
@@ -1097,6 +1262,9 @@ fn ReplyCard(
             <div class="mt-3">
                 <ForumAuthorBadge author_id />
             </div>
+            {parent_link.map(|(href, label)| view! {
+                <a href=href class="mt-2 inline-flex text-xs text-muted-foreground hover:underline">{label}</a>
+            })}
             <RichTextHtml
                 view=content
                 content_locale=content_locale

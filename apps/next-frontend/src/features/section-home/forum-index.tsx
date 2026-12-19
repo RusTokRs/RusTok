@@ -2,7 +2,7 @@ import { Suspense, type ReactNode } from 'react';
 import { PublishedSectionHome } from '@rustok/pages-frontend';
 import { ForumSection } from '@rustok/forum-frontend';
 import { getStorefrontTenantId, getStorefrontTenantSlug } from '@/shared/api/modules';
-import type { SectionQuery } from './routes';
+import { getSectionIndexHref, type SectionQuery } from './routes';
 
 export async function renderForumIndex(locale: string, resolvedSearchParams: SectionQuery, languageLinks?: ReactNode) {
   const tenantSlug = getStorefrontTenantSlug();
@@ -31,9 +31,11 @@ export async function renderForumIndex(locale: string, resolvedSearchParams: Sec
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
         {languageLinks}
         <ForumSection
+          key={JSON.stringify([locale, category, topic, reply, view])}
           tenantId={tenantId}
           tenantSlug={tenantSlug}
           locale={locale}
+          indexHref={await getSectionIndexHref("forum", locale)}
           initialCategoryId={category}
           initialTopicId={topic}
           initialReplyId={reply}

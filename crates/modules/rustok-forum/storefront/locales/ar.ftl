@@ -93,7 +93,7 @@ forum-timeline-loaded =
         [few] تم تحميل { $count } مشاركات
        *[other] تم تحميل { $count } مشاركة
     }
-forum-timeline-toEnd = الانتقال إلى أحدث مشاركة
+forum-timeline-toEnd = انتقل إلى آخر مشاركة محمّلة
 forum-timeline-toTop = الانتقال إلى أول مشاركة
 forum-timeline-total =
     { $count ->
@@ -137,3 +137,7 @@ forum-thread-openHistoricalQuote = فتح الاقتباس التاريخي
 forum-thread-closeHistoricalQuote = إغلاق الاقتباس التاريخي
 forum-thread-loadingHistoricalQuote = جارٍ تحميل الاقتباس التاريخي…
 forum-thread-historicalQuoteUnavailable = الاقتباس التاريخي غير متاح
+
+forum-categories-subcategories = التصنيفات الفرعية
+forum-thread-contents = في هذه المناقشة
+forum-thread-inReplyToPost = ردًا على المشاركة رقم { $number }

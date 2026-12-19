@@ -1,6 +1,8 @@
 'use client';
 
 import React from 'react';
+import Link from '@/shared/locale/shopper-navigation';
+import { forumCategoryLink } from './category-route';
 import type { ForumCategoryListItem } from '../api/forum';
 import { useTranslations } from '@rustok/next-fluent';
 
@@ -8,9 +10,8 @@ interface CategoryRailProps {
   categories: ForumCategoryListItem[];
   total: number;
   selectedCategoryId: string | null;
-  onSelectCategory?: (categoryId: string | null) => void;
   onSwitchToOverview?: () => void;
-  baseHref?: string;
+  indexHref: string;
 }
 
 function colorToBgClass(color?: string | null): string {
@@ -33,9 +34,8 @@ export function CategoryRail({
   categories,
   total,
   selectedCategoryId,
-  onSelectCategory,
   onSwitchToOverview,
-  baseHref = '/modules/forum',
+  indexHref,
 }: CategoryRailProps) {
   const forum = useTranslations('Forum');
   return (
@@ -67,9 +67,9 @@ export function CategoryRail({
 
       <div className="space-y-2">
         {/* All Categories Option */}
-        <button
-          type="button"
-          onClick={() => onSelectCategory?.(null)}
+        <Link
+          href={indexHref}
+          aria-current={!selectedCategoryId ? 'page' : undefined}
           className={`relative block w-full text-left overflow-hidden rounded-[1.35rem] border p-4 transition ${
             !selectedCategoryId
               ? 'border-primary/50 bg-primary/5 shadow-xs'
@@ -85,18 +85,17 @@ export function CategoryRail({
             <h4 className="text-sm font-semibold text-foreground">{forum('allTopics')}</h4>
             <p className="mt-1 text-xs text-muted-foreground">{forum('allTopicsHint')}</p>
           </div>
-        </button>
+        </Link>
 
         {categories.map((category) => {
           const isSelected = selectedCategoryId === category.id;
-          const accentColor = category.color || 'var(--primary)';
           const isSubcategory = Boolean(category.parentId);
 
           return (
-            <button
+            <Link
               key={category.id}
-              type="button"
-              onClick={() => onSelectCategory?.(category.id)}
+              href={forumCategoryLink(category, indexHref)}
+              aria-current={isSelected ? 'page' : undefined}
               className={`relative block w-full text-left overflow-hidden rounded-[1.35rem] border p-4 transition ${
                 isSubcategory ? 'ml-3 w-[calc(100%-0.75rem)] border-dashed' : ''
               } ${
@@ -129,7 +128,7 @@ export function CategoryRail({
                   </p>
                 )}
               </div>
-            </button>
+            </Link>
           );
         })}
       </div>

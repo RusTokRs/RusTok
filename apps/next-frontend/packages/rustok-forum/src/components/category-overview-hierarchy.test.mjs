@@ -58,5 +58,5 @@ test('a category no longer visible to the current viewer stops filtering the fee
   const section = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
   assert.match(section, /if \(!selectedCategoryId \|\| categoryPage\?\.key !== viewerKey\) return;/);
   assert.match(section, /categoryPage\.items\.some\(\(category\) => category\.id === selectedCategoryId\)/);
-  assert.match(section, /setSelectedCategoryId\(null\)/);
+  assert.match(section, /router\.replace\(indexHref\)/);
 });

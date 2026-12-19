@@ -3,6 +3,7 @@ import { ForumSection } from './components/forum-section';
 
 export type {
   ForumCategoryListItem,
+  StorefrontForumCategoryRouteResolution,
   ForumTopicListItem,
   ForumTopicDetail,
   ForumReplyDetail,
@@ -24,6 +25,7 @@ export {
   createForumReply,
   createForumTopic,
   resolveStorefrontTopicRoute,
+  resolveStorefrontCategoryRoute,
 } from './api/forum';
 
 export { ForumSection } from './components/forum-section';
@@ -56,3 +58,5 @@ registerStorefrontModule({
     />
   ),
 });
+
+export { forumCategoryHref } from './components/category-route';

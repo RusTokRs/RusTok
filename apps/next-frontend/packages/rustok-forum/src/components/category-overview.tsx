@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import Link from '@/shared/locale/shopper-navigation';
+import { forumCategoryLink } from './category-route';
 import type { ForumCategoryListItem } from '../api/forum';
 import { useTranslations } from '@rustok/next-fluent';
 import { buildCategoryOverviewHierarchy, filterCategoryOverviewHierarchy } from './category-overview-hierarchy';
@@ -8,14 +10,35 @@ import { buildCategoryOverviewHierarchy, filterCategoryOverviewHierarchy } from 
 interface CategoryOverviewProps {
   categories: ForumCategoryListItem[];
   total: number;
-  onSelectCategory: (categoryId: string) => void;
+  indexHref: string;
   className?: string;
+}
+
+function colorToBgClass(color?: string | null): string {
+  if (!color) return 'bg-primary';
+  const hex = color.trim().toLowerCase();
+  switch (hex) {
+    case '#3b82f6': return 'bg-blue-500';
+    case '#10b981': return 'bg-emerald-500';
+    case '#f59e0b': return 'bg-amber-500';
+    case '#ef4444': return 'bg-red-500';
+    case '#8b5cf6': return 'bg-violet-500';
+    case '#ec4899': return 'bg-pink-500';
+    case '#06b6d4': return 'bg-cyan-500';
+    case '#64748b': return 'bg-slate-500';
+    default: return 'bg-primary';
+  }
+}
+
+function colorToTextClass(color?: string | null): string {
+  const bg = colorToBgClass(color);
+  return bg.replace(/^bg-/, 'text-');
 }
 
 export function CategoryOverview({
   categories,
   total,
-  onSelectCategory,
+  indexHref,
   className = '',
 }: CategoryOverviewProps) {
   const forum = useTranslations('Forum');
@@ -95,27 +118,6 @@ export function CategoryOverview({
       ) : (
         <div className="grid gap-6 md:grid-cols-2">
           {filteredHierarchy.map(({ category, subcategories, totalTopicCount, totalReplyCount }) => {
-function colorToBgClass(color?: string | null): string {
-  if (!color) return 'bg-primary';
-  const hex = color.trim().toLowerCase();
-  switch (hex) {
-    case '#3b82f6': return 'bg-blue-500';
-    case '#10b981': return 'bg-emerald-500';
-    case '#f59e0b': return 'bg-amber-500';
-    case '#ef4444': return 'bg-red-500';
-    case '#8b5cf6': return 'bg-violet-500';
-    case '#ec4899': return 'bg-pink-500';
-    case '#06b6d4': return 'bg-cyan-500';
-    case '#64748b': return 'bg-slate-500';
-    default: return 'bg-primary';
-  }
-}
-
-function colorToTextClass(color?: string | null): string {
-  const bg = colorToBgClass(color);
-  return bg.replace(/^bg-/, 'text-');
-}
-
             const accentColor = category.color || '#3b82f6';
 
             return (
@@ -138,13 +140,12 @@ function colorToTextClass(color?: string | null): string {
                         {category.icon ? category.icon : category.name.slice(0, 2).toUpperCase()}
                       </div>
                       <div>
-                        <button
-                          type="button"
-                          onClick={() => onSelectCategory(category.id)}
+                        <Link
+                          href={forumCategoryLink(category, indexHref)}
                           className="text-left text-lg font-semibold text-card-foreground transition hover:text-primary"
                         >
                           {category.name}
-                        </button>
+                        </Link>
                         <div className="mt-0.5 flex items-center gap-2">
                           <span className="font-mono text-xs text-muted-foreground">
                             /{category.slug}
@@ -154,13 +155,12 @@ function colorToTextClass(color?: string | null): string {
                     </div>
 
                     {/* Quick Browse Button */}
-                    <button
-                      type="button"
-                      onClick={() => onSelectCategory(category.id)}
+                    <Link
+                      href={forumCategoryLink(category, indexHref)}
                       className="shrink-0 rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-muted"
                     >
                       {forum('browse')} →
-                    </button>
+                    </Link>
                   </div>
 
                   {/* Description */}
@@ -178,13 +178,9 @@ function colorToTextClass(color?: string | null): string {
                         {subcategories.map((sub) => {
                           const subColor = sub.color || accentColor;
                           return (
-                            <button
+                            <Link
                               key={sub.id}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onSelectCategory(sub.id);
-                              }}
+                              href={forumCategoryLink(sub, indexHref)}
                               className="group/sub inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
                             >
                               <span
@@ -194,7 +190,7 @@ function colorToTextClass(color?: string | null): string {
                               <span className="text-[10px] text-muted-foreground" title={forum('categoryTopicsTotal')} aria-label={`${sub.topicCount} ${forum('categoryTopicsTotal')}`}>
                                 {sub.topicCount}
                               </span>
-                            </button>
+                            </Link>
                           );
                         })}
                       </div>

@@ -2,6 +2,9 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from '@/shared/locale/shopper-navigation';
+import { TableOfContents } from '@/shared/ui/table-of-contents';
+import { forumCategoryContext, forumCategoryLink } from './category-route';
+import { forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -361,7 +364,7 @@ function TopicDetailContent({
     }
   };
 
-  const category = categories.find((c) => c.id === topic?.categoryId);
+  const { current: category, ancestors } = forumCategoryContext(categories, topic?.categoryId ?? null);
 
   if (!topic && (auth === null || loading)) {
     return (
@@ -406,6 +409,8 @@ function TopicDetailContent({
   }
 
   const canReply = canReplyToTopic(topic);
+  const { items: outline, postNumbers } = forumThreadOutline(replies, topic.title, forum('replies'));
+  const showTimeline = replies.length > 0 || Boolean(repliesCursor);
 
   return (
     <MemberCardProvider cards={memberCards}>
@@ -424,7 +429,7 @@ function TopicDetailContent({
         )}
         {/* Discourse/NodeBB Breadcrumbs & Header Navigation */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/60 pb-4">
-          <nav className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <nav aria-label={forum('categories')} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Link
               href={indexHref}
               className="inline-flex items-center gap-1.5 font-medium transition hover:text-foreground"
@@ -433,9 +438,15 @@ function TopicDetailContent({
               {forum('forumIndex')}
             </Link>
             <span>/</span>
+            {ancestors.map(parent => (
+              <React.Fragment key={parent.id}>
+                <Link href={forumCategoryLink(parent, indexHref)} className="hover:underline">{parent.name}</Link>
+                <span aria-hidden="true">/</span>
+              </React.Fragment>
+            ))}
             {category ? (
               <Link
-                href={`${indexHref}?category=${category.id}`}
+                href={forumCategoryLink(category, indexHref)}
                 className="font-medium text-foreground transition hover:underline"
               >
                 {category.name}
@@ -472,10 +483,10 @@ function TopicDetailContent({
         </div>
 
         {/* Main Thread Content & Timeline Scroller */}
-        <div className="relative flex gap-6">
-          <div className="flex-1 space-y-6">
+        <div className={`relative grid gap-6 ${showTimeline ? "lg:grid-cols-[minmax(0,1fr)_15rem]" : ""}`}>
+          <div className="min-w-0 space-y-6 lg:col-start-1 lg:row-start-1">
             {/* Topic Title and Status Pillbox */}
-            <div className="space-y-3">
+            <div id={THREAD_START} tabIndex={-1} className="scroll-mt-24 space-y-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                   <TopicStatusLabel status={topic.status} />
@@ -501,6 +512,17 @@ function TopicDetailContent({
               <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
                 {topic.title}
               </h1>
+
+              {topic.tags.length > 0 && (
+                <ul className="flex flex-wrap gap-1.5" aria-label={forum('tags')}>
+                  {topic.tags.map(tag => (
+                    <li key={tag} lang={topic.effectiveLocale} dir="auto"
+                      className="rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground">
+                      #{tag}
+                    </li>
+                  ))}
+                </ul>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
                 <div className="flex items-center gap-3">
@@ -568,15 +590,18 @@ function TopicDetailContent({
             {replies.length > 0 && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-semibold text-foreground">
+                  <h2 id={THREAD_REPLIES} tabIndex={-1} className="scroll-mt-24 text-lg font-semibold text-foreground">
                     {forum('replies')} ({repliesTotal})
-                  </h3>
+                  </h2>
                 </div>
 
-                {replies.map((reply, idx) => (
+                {replies.map((reply, idx) => {
+                  const parentNumber = reply.parentReplyId ? postNumbers.get(reply.parentReplyId) : undefined;
+                  return (
                   <article
                     key={reply.id}
-                    id={`reply-${idx}`}
+                    id={threadReplyAnchor(reply.id)}
+                    tabIndex={-1}
                     data-forum-post
                     data-thread-post-number={idx + 2}
                     data-target-kind="REPLY"
@@ -585,7 +610,7 @@ function TopicDetailContent({
                     data-quote-revision-id={reply.quoteRevisionId ?? undefined}
                     data-quote-document={JSON.stringify(reply.content.document)}
                     data-author-handle={getAuthorHandle(reply.authorId)}
-                            className="rounded-[1.75rem] border border-border bg-card p-6 shadow-sm data-[focused=true]:border-primary/60 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/40"
+                            className="scroll-mt-24 rounded-[1.75rem] border border-border bg-card p-6 shadow-sm target:ring-2 target:ring-primary/40 data-[focused=true]:border-primary/60 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/40"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
                       <div className="flex items-center gap-3">
@@ -599,6 +624,13 @@ function TopicDetailContent({
                       </span>
                     </div>
 
+                    {reply.parentReplyId && parentNumber !== undefined && (
+                      <a href={`#${threadReplyAnchor(reply.parentReplyId)}`}
+                        className="mt-3 inline-flex items-center gap-1 text-xs text-muted-foreground hover:underline">
+                        <ReplyIcon className="h-3 w-3" aria-hidden="true" />
+                        {forum('inReplyToPost', { number: parentNumber })}
+                      </a>
+                    )}
                     <div data-forum-quote-body className="prose prose-sm mt-4 max-w-none text-foreground dark:prose-invert">
                       <RichTextHtml view={reply.content} contentLocale={reply.effectiveLocale} />
                     </div>
@@ -623,7 +655,8 @@ function TopicDetailContent({
                       </div>
                     )}
                   </article>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -639,6 +672,16 @@ function TopicDetailContent({
               >
                 {loadingReplies ? forum('loading') : forum('loadMoreReplies')}
               </button>
+            )}
+
+            {showTimeline && (
+              <div className="flex justify-end lg:hidden">
+                <button type="button" onClick={() => navigation.jumpToPost(1)}
+                  disabled={navigation.isNavigating}
+                  className="rounded-xl border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50">
+                  {forum('jumpToBeginning')}
+                </button>
+              </div>
             )}
 
             {/* Quick Reply Trigger Bar */}
@@ -664,15 +707,16 @@ function TopicDetailContent({
             )}
           </div>
 
-          {/* Timeline Scroller */}
-          {(replies.length > 0 || repliesCursor) && (
-            <div className="hidden xl:block">
-              <div className="sticky top-20">
+          {showTimeline && (
+            <div className="row-start-1 min-w-0 lg:col-start-2">
+              <div className="space-y-3 lg:sticky lg:top-20">
+                <TableOfContents items={outline} sticky={false} title={forum('threadContents')} className="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]" />
                 <TimelineScroller
                   currentPost={navigation.currentPost}
                   totalPosts={threadPostTotal(replies.length, repliesTotal, Boolean(repliesCursor))}
                   onJumpToPost={navigation.jumpToPost}
                   isNavigating={navigation.isNavigating || loadingReplies}
+                  compact
                 />
               </div>
             </div>

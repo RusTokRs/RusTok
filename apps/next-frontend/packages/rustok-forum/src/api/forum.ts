@@ -652,3 +652,42 @@ export async function resolveStorefrontTopicRoute(options: {
   return result.data?.forumStorefrontTopicRouteDecision ?? null;
 }
 
+
+export interface StorefrontForumCategoryRouteResolution {
+  disposition: 'CANONICAL' | 'REDIRECT';
+  canonical: {
+    categoryId: string;
+    locale: string;
+    slug: string;
+    path: string;
+  };
+}
+
+const STOREFRONT_FORUM_CATEGORY_ROUTE_QUERY = `
+  query StorefrontForumCategoryRoute($tenantId: UUID, $locale: String!, $slug: String!) {
+    forumStorefrontCategoryRoute(tenantId: $tenantId, locale: $locale, slug: $slug) {
+      disposition
+      canonical { categoryId locale slug path }
+    }
+  }
+`;
+
+export async function resolveStorefrontCategoryRoute(options: {
+  tenantId?: string;
+  tenantSlug?: string;
+  token?: string;
+  locale: string;
+  slug: string;
+}, graphql: typeof storefrontGraphql = storefrontGraphql): Promise<StorefrontForumCategoryRouteResolution | null> {
+  const result = await graphql<{
+    forumStorefrontCategoryRoute: StorefrontForumCategoryRouteResolution | null;
+  }>({
+    query: STOREFRONT_FORUM_CATEGORY_ROUTE_QUERY,
+    tenant: options.tenantSlug,
+    token: options.token,
+    variables: { tenantId: options.tenantId, locale: options.locale, slug: options.slug },
+  });
+
+  assertGraphqlResult("forum category route", result);
+  return result.data?.forumStorefrontCategoryRoute ?? null;
+}

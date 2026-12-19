@@ -704,3 +704,8 @@ Blog-editorial-rssHelp = Add the feed address to your RSS reader to receive new 
 Blog-editorial-rssOpen = Open RSS feed
 Blog-editorial-noPinned = No pinned articles yet.
 Blog-editorial-unavailable = Blog articles are temporarily unavailable.
+
+Forum-tags = Tags
+Forum-threadContents = In this discussion
+Forum-inReplyToPost = In reply to post #{ $number }
+Forum-previewTopic = Preview topic

@@ -4,6 +4,7 @@ use leptos::prelude::*;
 use rustok_api::normalize_locale_tag;
 use rustok_ui_core::css_hex_accent_class;
 
+use crate::core::category_href;
 use crate::model::ForumCategoryListItem;
 
 fn forum_storefront_content_lang(locale: &str) -> String {
@@ -181,6 +182,25 @@ pub fn filter_category_hierarchy(
 }
 
 #[component]
+fn CategoryOverviewLink(
+    href: Option<String>,
+    category_id: String,
+    class: &'static str,
+    on_select: Callback<String>,
+    children: Children,
+) -> impl IntoView {
+    match href {
+        Some(href) => view! { <a href=href class=class>{children()}</a> }.into_any(),
+        None => view! {
+            <button type="button" class=class on:click=move |_| on_select.run(category_id.clone())>
+                {children()}
+            </button>
+        }
+        .into_any(),
+    }
+}
+
+#[component]
 pub fn CategoryOverview(
     items: Vec<ForumCategoryListItem>,
     total: u64,
@@ -259,8 +279,7 @@ pub fn CategoryOverview(
                                 let total_replies = node.total_reply_count;
                                 let cat_id = category.id.clone();
                                 let browse_id = category.id.clone();
-                                let on_select_title = on_select_category;
-                                let on_select_browse = on_select_category;
+                                let href = category_href(&category.effective_locale, &category.slug);
                                 let accent_class = css_hex_accent_class(category.color.as_deref());
                                 let icon_display = category.icon.clone().unwrap_or_else(|| {
                                     category.name.chars().take(2).collect::<String>().to_uppercase()
@@ -278,16 +297,14 @@ pub fn CategoryOverview(
                                                         {icon_display}
                                                     </div>
                                                     <div>
-                                                        <button
-                                                            type="button"
-                                                            on:click={
-                                                                let cat_id = cat_id.clone();
-                                                                move |_| on_select_title.run(cat_id.clone())
-                                                            }
+                                                        <CategoryOverviewLink
+                                                            href=href.clone()
+                                                            category_id=cat_id
+                                                            on_select=on_select_category
                                                             class="text-left text-lg font-semibold text-card-foreground transition hover:text-primary"
                                                         >
                                                             {category.name.clone()}
-                                                        </button>
+                                                        </CategoryOverviewLink>
                                                         <div class="mt-0.5 flex items-center gap-2">
                                                             <span class="font-mono text-xs text-muted-foreground">
                                                                 {format!("/{}", category.slug)}
@@ -296,16 +313,14 @@ pub fn CategoryOverview(
                                                     </div>
                                                 </div>
 
-                                                <button
-                                                    type="button"
-                                                    on:click={
-                                                        let browse_id = browse_id.clone();
-                                                        move |_| on_select_browse.run(browse_id.clone())
-                                                    }
+                                                <CategoryOverviewLink
+                                                    href
+                                                    category_id=browse_id
+                                                    on_select=on_select_category
                                                     class="shrink-0 rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-muted"
                                                 >
                                                     "Browse →"
-                                                </button>
+                                                </CategoryOverviewLink>
                                             </div>
 
                                             <p class="mt-3 text-sm leading-6 text-muted-foreground line-clamp-2">
@@ -324,15 +339,13 @@ pub fn CategoryOverview(
                                                                 let display_name = sub.display_name;
                                                                 let sub_id = category.id.clone();
                                                                 let sub_accent = css_hex_accent_class(category.color.as_deref());
-                                                                let on_select_sub = on_select_category;
+                                                                let href = category_href(&category.effective_locale, &category.slug);
 
                                                                 view! {
-                                                                    <button
-                                                                        type="button"
-                                                                        on:click={
-                                                                            let sub_id = sub_id.clone();
-                                                                            move |_| on_select_sub.run(sub_id.clone())
-                                                                        }
+                                                                    <CategoryOverviewLink
+                                                                        href
+                                                                        category_id=sub_id
+                                                                        on_select=on_select_category
                                                                         class="group/sub inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
                                                                     >
                                                                         <span class=format!("h-2 w-2 rounded-full transition-transform group-hover/sub:scale-125 {sub_accent}")></span>
@@ -340,7 +353,7 @@ pub fn CategoryOverview(
                                                                         <span class="text-[10px] text-muted-foreground">
                                                                             {category.topic_count}
                                                                         </span>
-                                                                    </button>
+                                                                    </CategoryOverviewLink>
                                                                 }
                                                             }).collect_view()}
                                                         </div>
@@ -380,6 +393,7 @@ pub fn CategoryOverview(
 #[cfg(test)]
 mod tests {
     use super::{build_category_hierarchy, filter_category_hierarchy};
+    use crate::core::category_href;
     use crate::model::ForumCategoryListItem;
 
     fn category(

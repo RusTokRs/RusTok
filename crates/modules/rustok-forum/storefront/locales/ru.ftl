@@ -86,7 +86,7 @@ forum-timeline-loaded =
         [few] загружено { $count } сообщения
        *[other] загружено { $count } сообщений
     }
-forum-timeline-toEnd = К последнему сообщению
+forum-timeline-toEnd = К последнему загруженному сообщению
 forum-timeline-toTop = К первому сообщению
 forum-timeline-total =
     { $count ->
@@ -134,3 +134,7 @@ forum-thread-openHistoricalQuote = Открыть историческую ци�
 forum-thread-closeHistoricalQuote = Закрыть историческую цитату
 forum-thread-loadingHistoricalQuote = Загрузка исторической цитаты…
 forum-thread-historicalQuoteUnavailable = Историческая цитата недоступна
+
+forum-categories-subcategories = Подкатегории
+forum-thread-contents = В этом обсуждении
+forum-thread-inReplyToPost = Ответ на сообщение №{ $number }
