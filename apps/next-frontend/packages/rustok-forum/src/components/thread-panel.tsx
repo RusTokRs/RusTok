@@ -10,6 +10,8 @@ import { useComposer } from '../context/composer-context';
 import { TopicStatusLabel } from './topic-status-label';
 import { canReplyToTopic } from './topic-reply-availability';
 import { focusForumReplyPost } from './reply-anchor';
+import { forumReplyHref } from './category-route';
+import { threadReplyAnchor } from './thread-outline';
 import { useTranslations } from '@rustok/next-fluent';
 import { threadPostTotal, type ThreadJump, type ThreadPostTarget } from './thread-navigation';
 import { useThreadNavigation } from './use-thread-navigation';
@@ -31,8 +33,7 @@ interface ThreadPanelProps {
   onNavigateReplies?: (target: ThreadPostTarget) => Promise<ThreadJump | null>;
   /** Reply id the incoming link addressed; scrolled to and marked once posts render. */
   focusReplyId?: string | null;
-  /** The linked reply stayed outside the loaded pages. */
-  focusReplyMissing?: boolean;
+  onContinueToReply?: (replyId: string) => void;
   /** Reports that the anchor was applied, so re-renders do not scroll again. */
   onFocusHandled?: () => void;
 }
@@ -52,7 +53,7 @@ export function ThreadPanel({
   onLoadMoreReplies,
   onNavigateReplies,
   focusReplyId = null,
-  focusReplyMissing = false,
+  onContinueToReply,
   onFocusHandled,
 }: ThreadPanelProps) {
   const forum = useTranslations('Forum');
@@ -63,18 +64,12 @@ export function ThreadPanel({
     hasMore: hasMoreReplies, loadReplies: onNavigateReplies,
   });
 
-  // A deep link addressed one reply: scroll to it once the posts are rendered. A reply outside
-  // the loaded pages is reported below rather than left to look like the whole thread.
+  const focusReplyMissing = focusReplyId !== null && !replies.some((reply) => reply.id === focusReplyId);
   useEffect(() => {
-    if (!focusReplyId) {
-      return undefined;
-    }
-    const clearHighlight = focusForumReplyPost(focusReplyId);
-    if (clearHighlight) {
+    if (focusReplyId && focusForumReplyPost(focusReplyId, navigation.postsRef.current)) {
       onFocusHandled?.();
     }
-    return clearHighlight ?? undefined;
-  }, [focusReplyId, replies, onFocusHandled]);
+  }, [focusReplyId, replies, navigation.postsRef, onFocusHandled]);
 
   if (!topic) {
     return (
@@ -198,11 +193,17 @@ export function ThreadPanel({
 
         {/* Replies Section */}
         <div className="space-y-3 pt-2">
-          {focusReplyMissing && (
-            <p className="rounded-xl border border-dashed border-border px-4 py-2 text-center text-[11px] text-muted-foreground">
+          {focusReplyMissing && focusReplyId && (hasMoreReplies ? (
+            <button type="button" disabled={isLoadingReplies}
+              onClick={() => onContinueToReply?.(focusReplyId)}
+              className="rounded-xl border border-border px-4 py-2 text-sm disabled:opacity-60">
+              {forum('continueToLinkedPost')}
+            </button>
+          ) : (
+            <p role="status" className="rounded-xl border border-dashed border-border px-4 py-2 text-center text-xs text-muted-foreground">
               {forum('linkedPostUnavailable')}
             </p>
-          )}
+          ))}
           <div className="flex items-center justify-between border-t border-border pt-4">
             <h4 className="text-sm font-semibold text-foreground">{forum('replies')}</h4>
             <span className="text-xs text-muted-foreground">
@@ -216,10 +217,12 @@ export function ThreadPanel({
             </p>
           ) : (
             <div className="space-y-3">
-              {replies.map((reply, index) => (
-                <article
+              {replies.map((reply, index) => {
+                const permalink = forumReplyHref(topic, reply.id);
+                return <article
                   key={reply.id}
-                  id={`reply-${index}`}
+                  id={threadReplyAnchor(reply.id)}
+                  tabIndex={-1}
                   data-forum-post
                   data-thread-post-number={index + 2}
                   data-target-kind="REPLY"
@@ -234,9 +237,10 @@ export function ThreadPanel({
                     <AuthorBadge authorId={reply.authorId} />
 
                     <div className="flex items-center gap-2">
-                      <span className="text-[10px] text-muted-foreground">
-                        #{index + 2}
-                      </span>
+                      {permalink ? (
+                        <a href={permalink} title={forum('replyPermalink')}
+                          className="text-xs text-muted-foreground hover:underline">#{index + 2}</a>
+                      ) : <span className="text-xs text-muted-foreground">#{index + 2}</span>}
                       {canReply && (
                         <button
                           type="button"
@@ -266,8 +270,8 @@ export function ThreadPanel({
                     references={reply.savedQuotes}
                     tenantId={tenantId} tenantSlug={tenantSlug} ready={quoteViewerReady} token={quoteViewerToken}
                   />
-                </article>
-              ))}
+                </article>;
+              })}
             </div>
           )}
           {navigation.navigationIncomplete && (

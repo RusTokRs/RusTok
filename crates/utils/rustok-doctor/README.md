@@ -31,6 +31,10 @@ Do not infer what a feature should do from a name, a familiar-looking
 query, or a historical fix. Behavior that depends on a product policy,
 permission, business state, or an evolving owner contract belongs in
 owner review or owner tests, not in new Doctor diagnostics or gates.
+New or broadened native checks also need a concrete RusToK witness and a
+comparison with the pinned compiler and Clippy. Do not reimplement a
+supplied lint or formatting check; preserve useful external observations
+through optional diagnostic imports instead.
 The ordinary `hygiene` report and its CI thresholds include only
 code-quality rules. This selection also applies to the matching baseline,
 all report formats, and patch/annotation output. No diagnostic IDs were
@@ -82,13 +86,20 @@ Native type-system review also detects exact repeated simple generic bounds (inc
 
 Native concurrency review also detects qualified unbounded channel constructors, immediate PoisonError::into_inner recovery on qualified standard lock acquisitions, runtime and OS thread construction in repeated loop regions, empty or spin-only async loop bodies, and a narrow immediate Result retry loop. These candidates do not prove absent backpressure, invalid protected state, unbounded concurrency, or lack of an operation-internal retry budget.
 
-Native lifecycle and failure review also recognizes qualified blocking calls and explicit panic/assertion sites in Drop bodies, direct abort or by-value timeout of a qualified spawn_blocking handle, direct ok() conversion of qualified standard filesystem results, and eager allocating unwrap_or fallbacks. These are local review candidates; deferred bodies, general cancellation ownership, external deadlines and error recovery require more context.
+Native lifecycle and failure review also recognizes qualified blocking calls and explicit panic/assertion sites in Drop bodies, direct abort or by-value timeout of a qualified spawn_blocking handle, and direct ok() conversion of qualified standard filesystem results. Eager fallback evaluation is imported from Clippy when requested, not scanned natively. These are local review candidates; deferred bodies, general cancellation ownership, external deadlines and error recovery require more context.
 
 Native iterator and transformation review also recognizes cloning before filtering, count comparisons used only for existence or for a literal
 Unicode scalar maximum, adjacent same-receiver sorts, local typed Vec sorting immediately before endpoint consumption, direct serde_json round trips, and formatted string-prefix rebuilding in loops. Intermediate Vec collection review includes direct chain/zip arguments and
-direct single-space joins of Unicode whitespace tokens. These are local
+direct single-space joins of Unicode whitespace tokens. The adapter rule
+also detects exact empty-token filters or standard trimming that a
+whitespace split already makes redundant. These are local
 candidates; iterator effects, tie ordering, conversion validation and actual
-costs must be preserved.
+costs must be preserved. A separate string rule reports several consecutive
+literal replacements with distinct outputs, without suggesting that their
+order or cascading behavior can be changed. The filter-normalization rule reports
+captured option text trimmed and lowercased anew for each row in a direct
+`iter().filter` closure. Row-derived terms and already-normalized captures
+are not reported by that rule.
 
 Native memory review also recognizes directly discarded Box/Rc/Arc into_raw results, immediately forgotten fresh owners, immediate raw ownership and ManuallyDrop round trips, repeated literal byte-array zero fills, and empty or literal-only unsafe blocks. The MaybeUninit proof rule distinguishes immediate uninit/assume_init from other initialization audit candidates. These checks do not resolve allocator contracts, pointer provenance, aliasing, type validity or arbitrary ownership flow.
 

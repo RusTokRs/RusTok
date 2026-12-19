@@ -9,10 +9,15 @@ export async function loadThreadReplyPages<T extends { id: string }>({
   items,
   nextCursor,
   target,
+  replyId,
+  onError,
   loadPage,
   isCurrent,
 }: ThreadReplyPage<T> & {
   target?: ThreadPostTarget;
+  replyId?: string;
+  /** Deep-link errors can preserve the last confirmed cursor for a retry. */
+  onError?: (error: unknown) => void;
   loadPage: (after: string) => Promise<ThreadReplyPage<T>>;
   isCurrent: () => boolean;
 }): Promise<ThreadReplyPage<T> | null> {
@@ -26,19 +31,26 @@ export async function loadThreadReplyPages<T extends { id: string }>({
   const merged = new Map(items.map((item) => [item.id, item]));
   const seen = new Set<string>();
   let cursor = nextCursor;
-  const budget = target === undefined ? 1 : MAX_THREAD_NAVIGATION_PAGES;
+  const budget = target === undefined && replyId === undefined ? 1 : MAX_THREAD_NAVIGATION_PAGES;
   for (let pages = 0; cursor && pages < budget; pages++) {
-    if (target !== undefined && target !== 'last' && merged.size + 1 >= target)
-      break;
     if (!isCurrent()) return null;
+    if (replyId !== undefined ? merged.has(replyId)
+        : target !== undefined && target !== 'last' && merged.size + 1 >= target) break;
     seen.add(cursor);
-    const page = await loadPage(cursor);
-    if (!isCurrent()) return null;
-    if (page.nextCursor !== null && seen.has(page.nextCursor)) {
-      throw new Error('Forum reply cursor did not advance');
+    try {
+      const page = await loadPage(cursor);
+      if (!isCurrent()) return null;
+      if (page.nextCursor !== null && seen.has(page.nextCursor)) {
+        throw new Error('Forum reply cursor did not advance');
+      }
+      for (const item of page.items) merged.set(item.id, item);
+      cursor = page.nextCursor;
+    } catch (error) {
+      if (!isCurrent()) return null;
+      if (!onError) throw error;
+      onError(error);
+      break;
     }
-    for (const item of page.items) merged.set(item.id, item);
-    cursor = page.nextCursor;
   }
   return isCurrent()
     ? { items: Array.from(merged.values()), nextCursor: cursor }

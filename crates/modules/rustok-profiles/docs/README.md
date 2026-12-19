@@ -20,6 +20,10 @@
 - profile aggregate: `profiles`, `profile_translations`, `profile_tags`;
 - `ProfileService`, `ProfilesReader`, `ProfileSummary`, and related DTO/enum contracts;
 - `ProfilePrivacyReadPort` and the owner-local `ProfilePrivacyService` base-row adapter;
+- mention lookup resolves a bounded handle batch from Profiles identity state
+  without loading localized copy or Taxonomy tags. It omits missing and
+  ineligible targets. The composing owner still revalidates the target on its
+  write transaction; PostgreSQL takes ordered share locks during that recheck;
 - bounded follower-policy composition through `SocialGraphPrivacyReadPort`;
 - profile media owner/tenant/image validation over Media owner results;
 - `MediaPublicImageProvider`, a transport-neutral `Arc<dyn MediaPublicImageReadPort>` wrapper supplied through schema/runtime extensions;

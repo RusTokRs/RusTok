@@ -86,7 +86,7 @@ forum-timeline-loaded =
         [few] загружено { $count } сообщения
        *[other] загружено { $count } сообщений
     }
-forum-timeline-toEnd = К последнему загруженному сообщению
+forum-timeline-toEnd = Перейти в конец
 forum-timeline-toTop = К первому сообщению
 forum-timeline-total =
     { $count ->
@@ -138,3 +138,8 @@ forum-thread-historicalQuoteUnavailable = Историческая цитата 
 forum-categories-subcategories = Подкатегории
 forum-thread-contents = В этом обсуждении
 forum-thread-inReplyToPost = Ответ на сообщение №{ $number }
+forum-thread-jumpIncomplete = Есть ещё ответы. Нажмите «Перейти в конец» ещё раз, чтобы продолжить.
+forum-thread-linkedReplyUnavailable = Ответ по этой ссылке недоступен.
+forum-thread-continueToReply = Продолжить поиск ответа
+forum-thread-replyPermalink = Ссылка на ответ
+forum-thread-cursorStalled = Не удалось перейти к следующей странице ответов.

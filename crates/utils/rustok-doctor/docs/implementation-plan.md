@@ -551,6 +551,122 @@ passed. A standalone output comparison checked seven cases including
 empty text, CRLF and Unicode whitespace. No scanned application code was
 modified.
 
+#### Code quality: redundant whitespace-token adapters
+
+Input main: `7cb35ace816dc2dffea5bde617ff9f3637c63a8d`. The heuristic
+`P-RUST-REDUNDANT-WHITESPACE-ADAPTER` only matches an exact nonempty
+predicate immediately after a standard Unicode or ASCII whitespace split,
+or a direct `map(str::trim)` after the Unicode split. It does not infer a
+custom method's types, follow mapped tokens, or treat ASCII-only splitting
+as equivalent to Unicode trimming.
+
+The default report adds three findings in Search
+(`analytics.rs:366`, `dictionaries.rs:881`, `suggestions.rs:492`).
+The delimiter splits in Translation, Page Builder and xtask stayed clear;
+other findings in the six files were identical, with complete AST coverage.
+The focused detector and catalog coverage tests passed. A standalone Rust
+comparison checked Unicode and ASCII input, including a non-breaking space
+that the ASCII split leaves in a token. No application source was changed.
+
+#### Native diagnostics must add signal beyond compiler lints
+
+Maintainer clarification, 2026-12-19, input main
+`5832e9d678a087bd9476856c26faffc3730c6a3c`. For a new or broadened native
+diagnostic, record a concrete RusToK witness (revision, file and anchor), a
+comparable intentional control, and a type-correct comparison against the
+repository-pinned compiler and Clippy. Check default lint settings and
+explicitly enable relevant opt-in lints when assessing overlap. Compare
+the actionable issue at the same source anchor, not merely lint names or
+the absence of default warnings. Record the version and options. When an
+existing compiler lint covers the issue, leave detection to that lint;
+Doctor may import its observation without implementing a second detector.
+Leave formatting to formatters. Synthetic-only evidence or a failed
+comparison does not qualify a rule for default reporting.
+
+**First overlap check.** Use `tests/fixtures/clippy_overlap.rs` as
+`src/lib.rs` in an isolated edition-2024 crate with
+`serde_json = "=1.0.157"`. Rust 1.100.1 / Clippy 0.1.100 produced no
+matching default warning at the sampled fallback expressions. With
+`-W clippy::all -W clippy::pedantic -W clippy::nursery -W clippy::or_fun_call`,
+`or_fun_call` covered the eager path clone in xtask, the eager JSON string
+fallback in Fly, and the format/Vec/String fallback controls. The positive
+`filter_next` control fired in both profiles. The same probe did not
+produce a corresponding Clippy warning on the Blog scalar count or the
+Blog/Search whitespace join, filter and trim expressions. This is bounded
+to those inputs and profiles, not a catalog-wide absence claim.
+
+The existing `P-RUST-EAGER-FALLBACK-ALLOCATION` ID is now compiler-owned
+and imported only from an explicit Cargo capture. The default scanner
+stopped duplicating the xtask and Fly witnesses. A real expanded capture
+imported the five `or_fun_call` observations once each, while the four
+native findings on the uncovered expressions remained. No workspace lint
+level, CI workflow, or application source was changed.
+
+#### Code quality: repeated whole-string literal replacements
+
+Input main: `e576bc47982b9746833f4ca2d8d1894cf03f5665`. The heuristic
+`P-RUST-LITERAL-REPLACE-CHAIN` identifies repeated whole-string work at
+`crates/modules/rustok-pages/src/search_projection.rs:431` and
+`crates/ui/rustok-ui/src/contracts.rs:254`. These chains use six distinct
+literal rewrites. A standard-library-only optimized Rust probe using
+the same chain made six allocation calls on 66,000 unchanged bytes.
+That establishes extra work on the sampled input, not a workload speedup.
+
+Clippy 0.1.100 / Rust 1.100.1 did not flag the real replacement expression
+under default settings or with `clippy::all`, `clippy::pedantic`,
+`clippy::nursery` and `clippy::collapsible_str_replace` enabled. The
+positive control `value.replace('-', "_").replace(' ', "_")` drew
+`collapsible_str_replace` in both configurations and remains outside
+Doctor's rule. The Pages SEO chain with a shared output and the shorter
+Page Builder chain also stayed unmarked. Existing findings in the four
+scanned files were unchanged, with complete AST coverage. Both focused
+tests passed. The warning is about repeated allocations, never a proof
+that changing the order or combining the passes preserves the output.
+
+#### Code quality: per-row normalization of a captured search term
+
+At input `8c065f548eaceb4e581e0989fcce0409afe0b639`, the Blog
+admin's `filter_blog_posts` (`crates/modules/rustok-blog/admin/src/core/presentation.rs:938`),
+Index's `filter_index_tables` (`crates/modules/rustok-index/admin/src/core.rs:714`),
+and Product's `filter_attribute_schemas` (`crates/modules/rustok-product/admin/src/core.rs:2739`)
+all normalize a stable `Option<&str>` search query inside the predicate,
+once per tested row with a query. Brand's `filter_brands` and Billing's
+`filter_rows` are already-hoisted controls. This does not judge which
+rows should match, change the filter, or recommend ASCII folding in
+place of Unicode folding.
+
+The isolated Clippy replay copied those three filter functions verbatim,
+using `String`-typed row fields and stubs only for the downstream column
+filter helpers. With Rust 1.100.1, compile that edition-2024 fixture using
+`clippy-driver --crate-type=lib --emit=metadata --edition=2024`, first at
+defaults and then with `-W clippy::all -W clippy::pedantic -W clippy::nursery
+-W clippy::manual_ignore_case_cmp -W clippy::unnecessary_to_owned
+-W clippy::iter_overeager_cloned`. Neither profile diagnosed query
+normalization. A local ASCII equality control
+`a.to_ascii_lowercase() == b.to_ascii_lowercase()` emitted
+`manual_ignore_case_cmp` in both profiles.
+In an optimized standalone Index replay with 5,000 rows and a nonempty
+absent term, the original made 15,000 allocation calls versus 10,001
+when only the query normalization was lazily cached. Both returned an
+empty result. The same fixture checked equivalent output for empty
+input, missing, blank, ASCII and non-ASCII queries; this is a local
+allocation measurement, not an application performance benchmark.
+
+`P-RUST-REPEATED-FILTER-NORMALIZATION` reports a review candidate at the
+lowercasing call only for the leading initializer of a leading
+`if let Some(..)` in a direct filter over a named iterable. It excludes
+normalization of the row or a row field, and branches that perform other
+work before normalization. It does not resolve custom iterator/string
+methods or prove capture stability. No automatic application edits.
+
+The scoped CLI replay of the Blog, Index, Product, Search and Translation
+admin sources plus the two
+controls reports 18 new candidates: Blog 1, Index 2, Product 4,
+Search 7 and Translation 4. Replay with `hygiene --path <admin-source>
+--rule P-RUST-REPEATED-FILTER-NORMALIZATION --json`: all seven files
+parse, and Brand/Billing have no candidates. The preceding default
+diagnostics are unchanged. The focused matcher and catalog tests pass.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.
@@ -1230,10 +1346,10 @@ Lexical depth and AST visitor context, bounded local read-use and direct receive
 | `P-RUST-ALLOCATING-TELEMETRY-HOTPATH` | `R::visit_macro` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-ASYNC-BUSY-WAIT` | `R::report_async_spin` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-ASYNC-MUTEX-OVERUSE` | `R::report_short_async_lock` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-BLOCKING-TASK-CANCELLATION` | `R::report_blocking_task_cancellation` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-BLOCKING-TASK-CANCELLATION` | `R::report_blocking_task_cancellation` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_io_failure`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-BLOCK-ON-IN-ASYNC` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-DROP-BLOCKING` | `R::visit_item_impl` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `examples::production_ast_visitors_exclude_nested_test_only_expressions`; +1 named references |
-| `P-RUST-DROP-PANIC` | `R::visit_item_impl` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `examples::production_ast_visitors_exclude_nested_test_only_expressions`; +1 named references |
+| `P-RUST-DROP-BLOCKING` | `R::visit_item_impl` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_io_failure`; `examples::production_ast_visitors_exclude_nested_test_only_expressions`; +1 named references |
+| `P-RUST-DROP-PANIC` | `R::visit_item_impl` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_io_failure`; `examples::production_ast_visitors_exclude_nested_test_only_expressions`; +1 named references |
 | `P-RUST-FFI-UNWIND-BOUNDARY` | `A::check_ffi_boundary` | `examples::ast_ffi_rule_only_flags_panic_risks_at_non_unwinding_boundaries`; `examples::production_ast_visitors_exclude_nested_test_only_expressions` |
 | `P-RUST-FILE-SYNC-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-FLUSH-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
@@ -1274,7 +1390,7 @@ Direct syntax or narrow safety contract; compiler/type/owner evidence needed for
 | `P-RUST-FORGOTTEN-FRESH-OWNER` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-FULL-STREAM-BUFFER` | `R::report_full_stream_buffer` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-HTTP-FULL-BODY-BUFFER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; +1 named references |
-| `P-RUST-IO-ERROR-DISCARDED` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-IO-ERROR-DISCARDED` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_io_failure`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-LIFETIME-ESCAPE-HACK` | `R::visit_expr_call` | `examples::ast_rust_engineering_reports_box_leak_but_not_other_box_ownership_transfers` |
 | `P-RUST-MAYBEUNINIT-PROOF` | `R::report_immediate_assume_init`, `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments`; `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization` |
 | `P-RUST-PIN-UNSAFE-PROJECTION` | `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments`; `examples::ast_rust_engineering_does_not_treat_slice_get_unchecked_mut_as_pin_projection` |
@@ -1335,9 +1451,11 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-RUST-CONSTANT-DEDUP-KEY` | `F::check_logic_method` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts`; +1 named references |
 | `P-RUST-GRPC-ERROR-STATUS-MISMATCH` | `F::check_error_mapping` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts` |
 | `P-RUST-COUNT-FOR-EXISTENCE` | `R::visit_expr_binary` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LITERAL-REPLACE-CHAIN` | `R::visit_expr_method_call` | `examples::literal_replace_chain_reports_once_at_first_replacement_and_avoids_clippy_overlap`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-WHITESPACE-ADAPTER` | `R::visit_expr_method_call` | `examples::whitespace_adapters_only_match_locally_redundant_operations`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-CHAR-COUNT-FOR-LIMIT` | `R::visit_expr_binary` | `examples::char_count_for_limit_only_reports_unbounded_strict_maximum_checks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-DURATION-UNIT-MISMATCH` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-EAGER-FALLBACK-ALLOCATION` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-EAGER-FALLBACK-ALLOCATION` | Cargo diagnostic adapter: `clippy::or_fun_call` | `cli::eager_fallback_is_imported_from_clippy_without_a_native_duplicate`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-EMPTY-LOOKUP-CONTRACT` | `R::check_input_independent_contract` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-ERROR-TYPE-ERASURE` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-IDENTITY-CONVERSION` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |

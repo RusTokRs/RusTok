@@ -12,8 +12,8 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    ProfileError, ProfileRecord, ProfileResult, ProfileService, ProfileStatus, ProfileSummary,
-    ProfileVisibility, entities,
+    ProfileRecord, ProfileResult, ProfileService, ProfileStatus, ProfileSummary, ProfileVisibility,
+    entities,
 };
 
 #[async_trait]
@@ -136,42 +136,19 @@ impl ProfileMentionReader for ProfileService {
         &self,
         tenant_id: Uuid,
         handles: &[String],
-        requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        _requested_locale: Option<&str>,
+        _tenant_default_locale: Option<&str>,
     ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
-        let records = self
-            .find_profile_records_by_handles(
-                tenant_id,
-                handles,
-                requested_locale,
-                tenant_default_locale,
-            )
+        let handles = normalize_mention_handles(tenant_id, handles)?;
+        if handles.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let rows = self
+            .load_mention_identity_rows(tenant_id, handles.iter().cloned())
             .await
-            .map_err(|error| match error {
-                ProfileError::ProfileByHandleNotFound(_) | ProfileError::ProfileNotFound(_) => {
-                    ProfileMentionReadError::TargetUnavailable
-                }
-                ProfileError::Database(_) => ProfileMentionReadError::StorageUnavailable,
-                _ => ProfileMentionReadError::LookupFailed,
-            })?;
-        Ok(records
-            .into_iter()
-            .filter_map(|(handle, record)| {
-                let identity = ProfileMentionTarget {
-                    tenant_id: record.tenant_id,
-                    user_id: record.user_id,
-                    handle: record.handle,
-                };
-                let target = admit_mention_target(
-                    tenant_id,
-                    &handle,
-                    record.status,
-                    record.visibility,
-                    identity,
-                )?;
-                Some((handle, target))
-            })
-            .collect())
+            .map_err(|_| ProfileMentionReadError::StorageUnavailable)?;
+        Ok(collect_mention_targets(tenant_id, &handles, rows))
     }
 }
 
@@ -183,20 +160,11 @@ impl ProfileMentionTransactionReader for ProfileService {
         tenant_id: Uuid,
         handles: &[String],
     ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
-        if tenant_id.is_nil() || handles.len() > crate::MAX_PROFILE_HANDLE_BATCH {
-            return Err(ProfileMentionReadError::LookupFailed);
-        }
-        let handles: BTreeSet<_> = handles
-            .iter()
-            .map(|handle| normalize_profile_handle(handle))
-            .collect::<Result<_, _>>()
-            .map_err(|_| ProfileMentionReadError::LookupFailed)?;
+        let handles = normalize_mention_handles(tenant_id, handles)?;
         if handles.is_empty() {
             return Ok(HashMap::new());
         }
 
-        // No translations or tags: the check fences only identity, status,
-        // and mention visibility on the caller's connection.
         let query = mention_identity_query(
             txn.get_database_backend(),
             tenant_id,
@@ -206,21 +174,32 @@ impl ProfileMentionTransactionReader for ProfileService {
             .all(txn)
             .await
             .map_err(|_| ProfileMentionReadError::StorageUnavailable)?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| {
-                let handle = handles.get(&row.handle)?;
-                let identity = ProfileMentionTarget {
-                    tenant_id: row.tenant_id,
-                    user_id: row.user_id,
-                    handle: row.handle,
-                };
-                let target =
-                    admit_mention_target(tenant_id, handle, row.status, row.visibility, identity)?;
-                Some((handle.clone(), target))
-            })
-            .collect())
+        Ok(collect_mention_targets(tenant_id, &handles, rows))
     }
+}
+
+fn normalize_mention_handles(
+    tenant_id: Uuid,
+    handles: &[String],
+) -> Result<BTreeSet<String>, ProfileMentionReadError> {
+    if tenant_id.is_nil() || handles.len() > crate::MAX_PROFILE_HANDLE_BATCH {
+        return Err(ProfileMentionReadError::LookupFailed);
+    }
+    handles
+        .iter()
+        .map(|handle| normalize_profile_handle(handle))
+        .collect::<Result<_, _>>()
+        .map_err(|_| ProfileMentionReadError::LookupFailed)
+}
+
+/// Read the owner identity without joining profile copy, tags or other modules.
+pub(crate) fn mention_identity_selection(
+    tenant_id: Uuid,
+    handles: impl IntoIterator<Item = String>,
+) -> Select<entities::profile::Entity> {
+    entities::profile::Entity::find()
+        .filter(entities::profile::Column::TenantId.eq(tenant_id))
+        .filter(entities::profile::Column::Handle.is_in(handles))
 }
 
 fn mention_identity_query(
@@ -228,16 +207,34 @@ fn mention_identity_query(
     tenant_id: Uuid,
     handles: impl IntoIterator<Item = String>,
 ) -> Result<Select<entities::profile::Entity>, ProfileMentionReadError> {
-    let query = entities::profile::Entity::find()
-        .filter(entities::profile::Column::TenantId.eq(tenant_id))
-        .filter(entities::profile::Column::Handle.is_in(handles))
-        // Lock all matching rows in the same order, regardless of input order.
+    // Lock all matching rows in the same order, regardless of input order.
+    let query = mention_identity_selection(tenant_id, handles)
         .order_by_asc(entities::profile::Column::UserId);
     match backend {
         DbBackend::Postgres => Ok(query.lock_shared()),
         DbBackend::Sqlite => Ok(query),
         _ => Err(ProfileMentionReadError::LookupFailed),
     }
+}
+
+fn collect_mention_targets(
+    tenant_id: Uuid,
+    handles: &BTreeSet<String>,
+    rows: Vec<entities::profile::Model>,
+) -> HashMap<String, ProfileMentionTarget> {
+    rows.into_iter()
+        .filter_map(|row| {
+            let handle = handles.get(&row.handle)?;
+            let identity = ProfileMentionTarget {
+                tenant_id: row.tenant_id,
+                user_id: row.user_id,
+                handle: row.handle,
+            };
+            let target =
+                admit_mention_target(tenant_id, handle, row.status, row.visibility, identity)?;
+            Some((handle.clone(), target))
+        })
+        .collect()
 }
 
 fn admit_mention_target(

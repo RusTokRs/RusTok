@@ -3,12 +3,21 @@ import type { ForumCategoryListItem } from '../api/forum';
 const ROUTE_LOCALE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
 const ROUTE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+function validForumRouteSegments(locale: string, slug: string): boolean {
+  return locale === locale.trim() && slug === slug.trim() &&
+    locale.length <= 64 && ROUTE_LOCALE.test(locale) && slug.length <= 255 && ROUTE_SLUG.test(slug);
+}
+
 export function forumCategoryHref(locale: string, slug: string): string | undefined {
-  if (locale !== locale.trim() || slug !== slug.trim() ||
-      locale.length > 64 || !ROUTE_LOCALE.test(locale) || slug.length > 255 || !ROUTE_SLUG.test(slug)) {
-    return undefined;
-  }
-  return `/${locale}/forum/c/${slug}`;
+  return validForumRouteSegments(locale, slug) ? `/${locale}/forum/c/${slug}` : undefined;
+}
+
+export function forumReplyHref(topic: { id: string; effectiveLocale: string; slug: string }, replyId: string): string | undefined {
+  const { id, effectiveLocale, slug } = topic;
+  if (!validForumRouteSegments(effectiveLocale, slug) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return undefined;
+  const shortId = id.replaceAll('-', '').toLowerCase().slice(0, 16);
+  return `/${effectiveLocale}/forum/t/${shortId}/${slug}?reply=${encodeURIComponent(replyId)}`;
 }
 
 /** Ancestors are drawn exclusively from the current viewer's category list. */

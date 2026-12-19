@@ -16,9 +16,18 @@ direct subcategories and topics. The topic page shows the topic's tags, a
 chronological discussion, parent-post links, and the shared Table of Contents.
 The outline covers the opening post and replies already returned by the
 authorized cursor; it never creates a link to a hidden or unloaded post.
-On the native storefront the end link targets the last loaded page, with a
-separate control for the next page. On Next.js the timeline can load forward
-to the end, bounded by the existing navigation limit.
+Both storefront timelines follow the authorized reply cursor when jumping to
+the end, up to 20 requests per gesture. If more replies remain, the reader
+can resume from the loaded page without starting again. Once the cursor is
+exhausted, the native storefront uses a plain in-page anchor. The separate
+next-page control still fetches only one page.
+
+The number on each reply links to the canonical topic with `?reply=<uuid>`.
+Both web storefronts focus only a reply admitted by the thread's current
+audience. They automatically search up to 20 additional pages, then offer to
+continue from the retained cursor. If the owner cursor is exhausted without
+a match, the linked reply is unavailable; the topic still renders. No reply
+lookup or change to the owner transport is needed.
 
 ## Responsibilities
 

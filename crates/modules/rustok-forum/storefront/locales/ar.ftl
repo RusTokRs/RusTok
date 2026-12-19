@@ -93,7 +93,7 @@ forum-timeline-loaded =
         [few] تم تحميل { $count } مشاركات
        *[other] تم تحميل { $count } مشاركة
     }
-forum-timeline-toEnd = انتقل إلى آخر مشاركة محمّلة
+forum-timeline-toEnd = انتقل إلى النهاية
 forum-timeline-toTop = الانتقال إلى أول مشاركة
 forum-timeline-total =
     { $count ->
@@ -141,3 +141,8 @@ forum-thread-historicalQuoteUnavailable = الاقتباس التاريخي غي
 forum-categories-subcategories = التصنيفات الفرعية
 forum-thread-contents = في هذه المناقشة
 forum-thread-inReplyToPost = ردًا على المشاركة رقم { $number }
+forum-thread-jumpIncomplete = هناك ردود أخرى. استخدم «انتقل إلى النهاية» مرة أخرى للمتابعة.
+forum-thread-linkedReplyUnavailable = الرد المشار إليه غير متاح.
+forum-thread-continueToReply = متابعة البحث عن الرد المرتبط
+forum-thread-replyPermalink = رابط الرد
+forum-thread-cursorStalled = تعذّر الانتقال إلى الصفحة التالية من الردود.

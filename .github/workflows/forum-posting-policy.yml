@@ -7,12 +7,16 @@ on:
       - "arena/**"
     paths:
       - "crates/modules/rustok-forum/**"
+      - "apps/next-frontend/packages/rustok-forum/**"
+      - "scripts/verify/verify-forum-reply-anchor-consumer.mjs"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/forum-posting-policy.yml"
   pull_request:
     paths:
       - "crates/modules/rustok-forum/**"
+      - "apps/next-frontend/packages/rustok-forum/**"
+      - "scripts/verify/verify-forum-reply-anchor-consumer.mjs"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/forum-posting-policy.yml"
@@ -45,6 +49,23 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  reply-navigation-next:
+    name: Forum Next.js reply navigation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+      - name: Test forum reply links and cursor navigation
+        run: |
+          node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/components/{storefront-navigation,thread-navigation,thread-paging}.test.mjs
+          node scripts/verify/verify-forum-reply-anchor-consumer.mjs
+
   posting-policy:
     name: Forum scoped Rust verification
     runs-on: ubuntu-latest
@@ -96,6 +117,10 @@ jobs:
         id: seo
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: cargo +1.100.1 test --locked -p rustok-forum --test canonical_route_seo_policy_contract 2>&1 | tee "$RUNNER_TEMP/forum-seo.log"
+      - name: Test forum storefront reply navigation
+        id: storefront
+        if: ${{ !cancelled() }}
+        run: cargo +1.100.1 test --locked -p rustok-forum-storefront --lib reply_cursor_walk 2>&1 | tee "$RUNNER_TEMP/forum-storefront.log"
       # Publish bounded diagnostics through the GitHub API, since Actions log
       # downloads can be inaccessible from restricted authoring environments.
       # This reports actual step outcomes and cannot turn a failed job green.
@@ -110,7 +135,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, subprocess
           steps = json.loads(os.environ["STEP_OUTCOMES"])
-          for key in ("format", "compile", "clippy", "units", "manifest", "creates", "seo"):
+          for key in ("format", "compile", "clippy", "units", "manifest", "creates", "seo", "storefront"):
               outcome = steps.get(key, {}).get("outcome", "skipped")
               log = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"forum-{key}.log"
               text = log.read_text(errors="replace") if log.exists() else "Command did not run."

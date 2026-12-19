@@ -82,7 +82,7 @@ forum-timeline-loaded =
         [one] { $count } post loaded
        *[other] { $count } posts loaded
     }
-forum-timeline-toEnd = Jump to the last loaded post
+forum-timeline-toEnd = Jump to end
 forum-timeline-toTop = Jump to the first post
 forum-timeline-total =
     { $count ->
@@ -129,3 +129,8 @@ forum-thread-historicalQuoteUnavailable = Historical quote unavailable
 forum-categories-subcategories = Subcategories
 forum-thread-contents = In this discussion
 forum-thread-inReplyToPost = In reply to post #{ $number }
+forum-thread-jumpIncomplete = More replies remain. Use Jump to end again to keep going.
+forum-thread-linkedReplyUnavailable = The linked reply is unavailable.
+forum-thread-continueToReply = Continue to linked reply
+forum-thread-replyPermalink = Link to reply
+forum-thread-cursorStalled = The replies cursor did not advance.

@@ -4,7 +4,6 @@ import { stripTypeScriptTypes } from 'node:module';
 import { compileFunction } from 'node:vm';
 import test from 'node:test';
 import { loadThreadReplyPages, threadJumpResult } from './thread-navigation.ts';
-import { isForumReplyId } from './reply-anchor.ts';
 
 const reply = (id) => ({ id, authorId: null });
 function deferred() {
@@ -46,8 +45,6 @@ function harness(surface, transport) {
     repliesPendingRef: { current: false },
     loadThreadReplyPages,
     threadJumpResult,
-    isForumReplyId,
-    focusReplyId: null,
     memberCards: [],
     fetchStorefrontReplies: transport,
     setLoadingReplies: (value) => busy.push(value),
@@ -59,7 +56,6 @@ function harness(surface, transport) {
     },
     setContentError: (value) => errors.push(value),
     setDetailsError: (value) => errors.push(value),
-    setAnchorMissing: () => assert.fail('no anchor'),
     loadMemberCards: async () => {},
     forum: (id) => id,
   };
@@ -211,3 +207,20 @@ test('both hosts wire scoped DOM positions, bounded navigation, and a localized 
   assert.match(timeline, /role="progressbar"/);
   assert.match(timeline, /disabled=\{isNavigating \|\| !onJumpToPost\}/);
 });
+
+
+for (const surface of ['forum-section', 'topic-detail-view']) {
+  test(`${surface}: a linked reply resumes from the last successful page after an error`, async () => {
+    const calls = [];
+    const h = harness(surface, async ({ after }) => {
+      calls.push(after);
+      if (after === 'a') return { items: [reply('second')], nextCursor: 'b' };
+      throw new Error('offline');
+    });
+    await h.load(undefined, 'linked');
+    assert.deepEqual(calls, ['a', 'b']);
+    assert.deepEqual(h.page().replies, [reply('first'), reply('second')]);
+    assert.equal(h.page().nextCursor, 'b');
+    assert.deepEqual(h.errors, ['errorLoad']);
+  });
+}

@@ -50,6 +50,7 @@ struct RustPatternVisitor<'a> {
     findings: Vec<AstFinding>,
     observations: Vec<(usize, &'static str, Option<EvidenceSpans>)>,
     reported: BTreeSet<(usize, &'static str)>,
+    replacement_runs: BTreeSet<(usize, usize)>,
     source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
     async_context: bool,
@@ -1305,6 +1306,32 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Review whether searching by reference and cloning only the selected value preserves ownership, predicate behavior and drop timing. Keep an independent snapshot if required.",
             );
         }
+        if method == "filter"
+            && let Some(line) = repeated_filter_normalization(item)
+        {
+            self.add(
+                line,
+                RUST_REPEATED_FILTER_NORMALIZATION,
+                "Captured Text Normalized for Each Filter Item",
+                Severity::Medium,
+                "A direct iter().filter closure trims and lowercases an optional captured value for every item it tests. Standard string lowercasing builds an owned string even though the input is not the current item.",
+                "When the captured value is stable and these are standard string methods, consider normalizing it once per filter pass. Preserve Unicode versus ASCII handling, None and empty strings, and lazy evaluation when an empty iterator should do no work.",
+            );
+        }
+        if method == "replace"
+            && let Some((start, distinct)) = literal_string_replacement_run(item)
+            && self.replacement_runs.insert((start.line, start.column))
+            && distinct
+        {
+            self.add(
+                start.line,
+                RUST_LITERAL_REPLACE_CHAIN,
+                "Repeated Whole-String Literal Replacements",
+                Severity::Medium,
+                "Several consecutive standard str::replace calls with distinct literals each build a fresh String, even on nonempty inputs with no matching patterns.",
+                "Measure this cost on representative input before changing the implementation. Preserve replacement order and cascading behavior; distinct literals do not establish that the replacements can be combined.",
+            );
+        }
         if matches!(method.as_str(), "sort_by_key" | "sort_unstable_by_key")
             && item.args.len() == 1
             && item.turbofish.is_none()
@@ -1383,6 +1410,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         {
             self.report_immediate_assume_init(item.span().start().line);
         }
+        if let Some(reason) = redundant_whitespace_adapter(item) {
+            self.add(
+                item.method.span().start().line,
+                RUST_REDUNDANT_WHITESPACE_ADAPTER,
+                "Redundant Adapter After Whitespace Split",
+                Severity::Medium,
+                reason,
+                "When the receiver is the standard str iterator, remove this adapter and retain the same split method. Do not remove trimming or empty checks after arbitrary delimiter splits or token transformations.",
+            );
+        }
         if method == "filter"
             && item.args.len() == 1
             && item.turbofish.is_none()
@@ -1439,24 +1476,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 Severity::Medium,
                 "A qualified standard filesystem operation is immediately converted to Option with ok(). Distinct I/O failures become indistinguishable from absence.",
                 "Preserve the Result or handle the expected error kind explicitly, propagating other failures. Keep intentional best-effort reads only under an explicit owner contract.",
-            );
-        }
-        if method == "unwrap_or"
-            && item.args.len() == 1
-            && item.turbofish.is_none()
-            && item.args.first().is_some_and(|fallback| {
-                eager_allocating_fallback(fallback)
-                    || eager_json_string_fallback(&item.receiver, fallback)
-                    || eager_canonicalize_fallback(&item.receiver, fallback)
-            })
-        {
-            self.add(
-                item.span().start().line,
-                RUST_EAGER_FALLBACK_ALLOCATION,
-                "Eager Allocating Fallback",
-                Severity::Medium,
-                "An unwrap_or call receives a visible allocating fallback expression. Rust evaluates this argument even if the original value is present or successful.",
-                "Consider unwrap_or_else with the appropriate Option or Result closure when allocation is required only on fallback. Preserve evaluation order, side effects and destructor timing.",
             );
         }
         if method == "unwrap_or_else"
@@ -2893,77 +2912,6 @@ fn is_blocking_spawn(expression: &Expr) -> bool {
                     if function.qself.is_none() && path_matches(&function.path, &["tokio::runtime::Handle::spawn_blocking"])))
 }
 
-fn eager_allocating_fallback(expression: &Expr) -> bool {
-    fresh_buffer(expression).is_some()
-        || matches!(strip_parens(expression), Expr::Macro(mac)
-            if path_matches(&mac.mac.path, &["format", "std::format", "alloc::format"])
-                && !mac.mac.tokens.is_empty())
-}
-
-fn eager_json_string_fallback(receiver: &Expr, fallback: &Expr) -> bool {
-    // Limit the unqualified Value spelling to an explicit serde_json result.
-    if !single_argument_call(receiver, &["serde_json::to_value"]) {
-        return false;
-    }
-    let Expr::Call(variant) = strip_parens(fallback) else {
-        return false;
-    };
-    let Expr::Path(path) = variant.func.as_ref() else {
-        return false;
-    };
-    if !variant.attrs.is_empty()
-        || path.qself.is_some()
-        || !path_matches(&path.path, &["serde_json::Value::String", "Value::String"])
-        || variant.args.len() != 1
-    {
-        return false;
-    }
-    matches!(
-        variant.args.first().map(strip_parens),
-        Some(Expr::MethodCall(owned))
-            if owned.attrs.is_empty()
-                && owned.args.is_empty()
-                && owned.turbofish.is_none()
-                && (owned.method == "to_string" || owned.method == "to_owned")
-                && matches!(strip_parens(&owned.receiver), Expr::Lit(literal)
-                    if literal.attrs.is_empty()
-                        && matches!(&literal.lit, Lit::Str(value) if !value.value().is_empty()))
-    )
-}
-
-fn eager_canonicalize_fallback(receiver: &Expr, fallback: &Expr) -> bool {
-    if conditional_expression(fallback)
-        || !single_argument_call(receiver, &["std::fs::canonicalize", "fs::canonicalize"])
-    {
-        return false;
-    }
-    let Expr::Call(call) = strip_parens(receiver) else {
-        return false;
-    };
-    let Some(argument) = call
-        .args
-        .first()
-        .filter(|argument| !conditional_expression(argument))
-    else {
-        return false;
-    };
-    let Expr::Reference(borrow) = strip_parens(argument) else {
-        return false;
-    };
-    if !borrow.attrs.is_empty() || borrow.mutability.is_some() {
-        return false;
-    }
-    let Some(path) = local_path_name(&borrow.expr) else {
-        return false;
-    };
-    matches!(strip_parens(fallback), Expr::MethodCall(clone)
-        if clone.attrs.is_empty()
-            && clone.method == "clone"
-            && clone.args.is_empty()
-            && clone.turbofish.is_none()
-            && local_path_name(&clone.receiver) == Some(path))
-}
-
 fn direct_poison_extractor(expression: &Expr) -> bool {
     matches!(strip_parens(expression), Expr::Path(path) if path.qself.is_none()
         && path_matches(&path.path, &["std::sync::PoisonError::into_inner", "PoisonError::into_inner"]))
@@ -3125,6 +3073,78 @@ fn sort_for_extremum(block: &syn::Block) -> Option<usize> {
 fn direct_iter(expression: &Expr) -> bool {
     matches!(strip_parens(expression), Expr::MethodCall(call)
         if call.method == "iter" && call.args.is_empty() && call.turbofish.is_none())
+}
+
+// Deliberately match only the leading if-let and its leading initializer.
+// An arbitrary statement, callback or row-dependent receiver is not evidence
+// of invariant normalization.
+fn repeated_filter_normalization(filter: &ExprMethodCall) -> Option<usize> {
+    let Expr::MethodCall(iter) = filter.receiver.as_ref() else {
+        return None;
+    };
+    let Expr::Closure(closure) = filter.args.first().filter(|_| filter.args.len() == 1)? else {
+        return None;
+    };
+    if !filter.attrs.is_empty()
+        || filter.turbofish.is_some()
+        || !iter.attrs.is_empty()
+        || !direct_iter(&filter.receiver)
+        || local_path_name(&iter.receiver).is_none()
+        || !closure.attrs.is_empty()
+        || closure.asyncness.is_some()
+    {
+        return None;
+    }
+    let row = closure
+        .inputs
+        .first()
+        .filter(|_| closure.inputs.len() == 1)?;
+    let row = plain_binding(row)?;
+    let Expr::Block(body) = closure.body.as_ref() else {
+        return None;
+    };
+    let syn::Stmt::Expr(Expr::If(guard), _) = body.block.stmts.first()? else {
+        return None;
+    };
+    let Expr::Let(condition) = guard.cond.as_ref() else {
+        return None;
+    };
+    let syn::Pat::TupleStruct(some) = condition.pat.as_ref() else {
+        return None;
+    };
+    let source = local_path_name(&condition.expr)?;
+    if source == row
+        || !body.attrs.is_empty()
+        || body.label.is_some()
+        || !guard.attrs.is_empty()
+        || !condition.attrs.is_empty()
+        || !some.attrs.is_empty()
+        || !some.path.is_ident("Some")
+        || some.elems.len() != 1
+    {
+        return None;
+    }
+    let binding = plain_binding(some.elems.first()?)?;
+    let syn::Stmt::Local(local) = guard.then_branch.stmts.first()? else {
+        return None;
+    };
+    let init = local.init.as_ref()?;
+    if !local.attrs.is_empty() || init.diverge.is_some() || plain_binding(&local.pat).is_none() {
+        return None;
+    }
+    let Expr::MethodCall(lower) = init.expr.as_ref() else {
+        return None;
+    };
+    let Expr::MethodCall(trim) = lower.receiver.as_ref() else {
+        return None;
+    };
+    ((lower.method == "to_lowercase" || lower.method == "to_ascii_lowercase")
+        && trim.method == "trim"
+        && [lower, trim]
+            .iter()
+            .all(|call| call.attrs.is_empty() && call.args.is_empty() && call.turbofish.is_none())
+        && local_path_name(&trim.receiver) == Some(binding))
+    .then(|| lower.method.span().start().line)
 }
 
 fn iterator_count(expression: &Expr) -> bool {
@@ -4347,6 +4367,116 @@ fn packed_repr_line(attributes: &[syn::Attribute]) -> Option<usize> {
             })
             .then(|| attribute.span().start().line)
     })
+}
+
+fn literal_string_replacement_run(
+    mut call: &ExprMethodCall,
+) -> Option<(proc_macro2::LineColumn, bool)> {
+    let mut patterns = BTreeSet::new();
+    let mut replacements = BTreeSet::new();
+    let mut distinct = true;
+    for count in 1..=16 {
+        if call.method != "replace"
+            || call.args.len() != 2
+            || call.turbofish.is_some()
+            || !call.attrs.is_empty()
+        {
+            return None;
+        }
+        let mut literals = call.args.iter().map(|arg| {
+            if conditional_expression(arg) {
+                return None;
+            }
+            match strip_parens(arg) {
+                Expr::Lit(literal) if literal.attrs.is_empty() => match &literal.lit {
+                    Lit::Str(value) => Some(value.value()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        });
+        let pattern = literals.next()??;
+        let replacement = literals.next()??;
+        if pattern.is_empty() {
+            return None;
+        }
+        distinct &= patterns.insert(pattern) & replacements.insert(replacement);
+        if !conditional_expression(&call.receiver)
+            && let Expr::MethodCall(previous) = strip_parens(&call.receiver)
+            && previous.method == "replace"
+        {
+            call = previous;
+            continue;
+        }
+        return (count >= 4).then(|| (call.method.span().start(), distinct));
+    }
+    None
+}
+
+fn redundant_whitespace_adapter(call: &ExprMethodCall) -> Option<&'static str> {
+    if (call.method != "filter" && call.method != "map")
+        || !call.attrs.is_empty()
+        || call.args.len() != 1
+        || call.turbofish.is_some()
+        || conditional_expression(&call.receiver)
+    {
+        return None;
+    }
+    let Expr::MethodCall(split) = strip_parens(&call.receiver) else {
+        return None;
+    };
+    if !split.attrs.is_empty() || !split.args.is_empty() || split.turbofish.is_some() {
+        return None;
+    }
+    let argument = call
+        .args
+        .first()
+        .filter(|arg| !conditional_expression(arg))?;
+    if call.method == "filter"
+        && (split.method == "split_whitespace" || split.method == "split_ascii_whitespace")
+        && nonempty_token_predicate(argument)
+    {
+        Some(
+            "The standard whitespace split produces no empty tokens, so this exact nonempty predicate cannot remove any.",
+        )
+    } else if call.method == "map"
+        && split.method == "split_whitespace"
+        && matches!(strip_parens(argument), Expr::Path(path)
+            if path.attrs.is_empty() && path.qself.is_none()
+                && path_matches(&path.path, &["str::trim", "std::primitive::str::trim", "core::primitive::str::trim"]))
+    {
+        Some(
+            "The standard Unicode whitespace split already excludes whitespace at each token boundary, so str::trim leaves each token unchanged.",
+        )
+    } else {
+        None
+    }
+}
+
+fn nonempty_token_predicate(expression: &Expr) -> bool {
+    let Expr::Closure(closure) = strip_parens(expression) else {
+        return false;
+    };
+    if !closure.attrs.is_empty()
+        || closure.inputs.len() != 1
+        || closure.asyncness.is_some()
+        || conditional_expression(&closure.body)
+    {
+        return false;
+    }
+    let Some(binding) = closure.inputs.first().and_then(plain_binding) else {
+        return false;
+    };
+    let Expr::Unary(negated) = strip_parens(&closure.body) else {
+        return false;
+    };
+    negated.attrs.is_empty()
+        && matches!(&negated.op, UnOp::Not(_))
+        && !conditional_expression(&negated.expr)
+        && matches!(strip_parens(&negated.expr), Expr::MethodCall(check)
+            if check.attrs.is_empty() && check.method == "is_empty"
+                && check.args.is_empty() && check.turbofish.is_none()
+                && local_path_name(&check.receiver) == Some(binding))
 }
 
 fn joins_temporary_whitespace_tokens(join: &ExprMethodCall, collect: &ExprMethodCall) -> bool {

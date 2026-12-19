@@ -2411,7 +2411,7 @@ fn synchronous() { while pending() { std::hint::spin_loop(); } }
 }
 
 #[test]
-fn ast_rust_engineering_reviews_drop_cancellation_and_fallbacks() {
+fn ast_rust_engineering_reviews_drop_cancellation_and_io_failure() {
     let source = r#"
 impl std::ops::Drop for Resource {
     fn drop(&mut self) {
@@ -2453,11 +2453,6 @@ fn fallbacks() {
     let ignored = std::fs::File::open(path).ok();
     let kept = std::fs::read_to_string(path)?;
     let custom = custom::fs::read(path).ok();
-    let eager = option.unwrap_or(Vec::with_capacity(64));
-    let eager_text = result.unwrap_or(format!("fallback {value}"));
-    let lazy = option.unwrap_or_else(|| Vec::with_capacity(64));
-    let cheap = option.unwrap_or(Vec::with_capacity(0));
-    let ordinary = option.unwrap_or(0);
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/lifecycle.rs"), source);
@@ -2486,10 +2481,6 @@ fn fallbacks() {
             "P-RUST-IO-ERROR-DISCARDED",
             &["let absent =", "let ignored ="][..],
         ),
-        (
-            "P-RUST-EAGER-FALLBACK-ALLOCATION",
-            &["let eager =", "let eager_text ="][..],
-        ),
     ] {
         let expected_lines: Vec<_> = source
             .lines()
@@ -2513,87 +2504,6 @@ fn fallbacks() {
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
-}
-
-#[test]
-fn eager_json_fallback_requires_nonempty_literal_and_serde_result() {
-    let source = r#"
-use serde_json::Value;
-fn fallbacks(kind: &str) {
-    let eager_imported = serde_json::to_value(kind).unwrap_or(Value::String("page".to_string()));
-    let eager_qualified = serde_json::to_value(kind).unwrap_or(serde_json::Value::String(("🧪").to_owned()));
-    let lazy = serde_json::to_value(kind).unwrap_or_else(|_| Value::String("page".to_string()));
-    let empty = serde_json::to_value(kind).unwrap_or(Value::String("".to_owned()));
-    let dynamic = serde_json::to_value(kind).unwrap_or(Value::String(kind.to_owned()));
-    let cheap = serde_json::to_value(kind).unwrap_or(Value::Null);
-    let unrelated = custom::to_value(kind).unwrap_or(Value::String("page".to_string()));
-    let custom_variant = serde_json::to_value(kind).unwrap_or(custom::Value::String("page".to_string()));
-}
-"#;
-    syn::parse_file(source).expect("valid Rust syntax");
-    let findings = rustok_doctor::scan_source(Path::new("src/json_fallback.rs"), source);
-    let expected: Vec<_> = source
-        .lines()
-        .enumerate()
-        .filter_map(|(index, line)| line.contains("let eager_").then_some(index + 1))
-        .collect();
-    let actual: Vec<_> = findings
-        .iter()
-        .filter(|finding| finding.pattern_id == "P-RUST-EAGER-FALLBACK-ALLOCATION")
-        .map(|finding| {
-            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
-            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
-            assert!(
-                finding
-                    .suggested_fix
-                    .as_deref()
-                    .is_some_and(|guidance| guidance.contains("unwrap_or_else"))
-            );
-            finding.line
-        })
-        .collect();
-    assert_eq!(actual, expected);
-}
-
-#[test]
-fn eager_path_fallback_requires_the_same_borrowed_local() {
-    let source = r#"
-use std::fs;
-use std::path::PathBuf;
-mod custom {
-    use std::{io, path::PathBuf};
-    pub fn canonicalize(path: &PathBuf) -> io::Result<PathBuf> {
-        Ok(path.clone())
-    }
-}
-struct Paths { path: PathBuf }
-fn fallbacks(path: PathBuf, other: PathBuf, paths: Paths) {
-    let eager_imported = fs::canonicalize(&path).unwrap_or(path.clone());
-    let eager_qualified = std::fs::canonicalize((&path)).unwrap_or((path).clone());
-    let lazy = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-    let other_path = fs::canonicalize(&path).unwrap_or(other.clone());
-    let other_call = custom::canonicalize(&path).unwrap_or(path.clone());
-    let other_method = fs::canonicalize(&path).unwrap_or(path.to_path_buf());
-    let projection = fs::canonicalize(&paths.path).unwrap_or(paths.path.clone());
-}
-"#;
-    syn::parse_file(source).expect("valid Rust syntax");
-    let findings = rustok_doctor::scan_source(Path::new("src/path_fallback.rs"), source);
-    let expected: Vec<_> = source
-        .lines()
-        .enumerate()
-        .filter_map(|(index, line)| line.contains("let eager_").then_some(index + 1))
-        .collect();
-    let actual: Vec<_> = findings
-        .iter()
-        .filter(|finding| finding.pattern_id == "P-RUST-EAGER-FALLBACK-ALLOCATION")
-        .map(|finding| {
-            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
-            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
-            finding.line
-        })
-        .collect();
-    assert_eq!(actual, expected);
 }
 
 #[test]
@@ -2623,6 +2533,168 @@ fn checks(text: &str, limit: usize) {
     let actual: Vec<_> = findings
         .iter()
         .filter(|finding| finding.pattern_id == "P-RUST-CHAR-COUNT-FOR-LIMIT")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn whitespace_adapters_only_match_locally_redundant_operations() {
+    let source = r#"
+fn run(value: &str, other: &str) {
+    let report_empty = value.split_whitespace().filter(|token| !token.is_empty());
+    let report_ascii = value.split_ascii_whitespace().filter(|token| (!token.is_empty()));
+    let report_trim = value.split_whitespace().map(str::trim).filter(|token| !token.is_empty());
+    let report_qualified = value.split_whitespace()
+        .map(core::primitive::str::trim); // report adapter
+    let delimiter = value.split(',').filter(|token| !token.is_empty());
+    let delimiter_trim = value.split(',').map(str::trim);
+    let ascii_trim = value.split_ascii_whitespace().map(str::trim);
+    let transformed = value.split_whitespace().map(custom_trim).filter(|token| !token.is_empty());
+    let captured = value.split_whitespace().filter(|_| !other.is_empty());
+    let length = value.split_whitespace().filter(|token| token.len() > 2);
+    let keep_empty = value.split_whitespace().filter(|token| token.is_empty());
+    let effects = value.split_whitespace().filter(|token| { record(token); !token.is_empty() });
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/whitespace.rs"), source);
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            (line.contains("let report_empty")
+                || line.contains("let report_ascii")
+                || line.contains("let report_trim")
+                || line.contains("// report adapter"))
+            .then_some(index + 1)
+        })
+        .collect();
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-REDUNDANT-WHITESPACE-ADAPTER")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn literal_replace_chain_reports_once_at_first_replacement_and_avoids_clippy_overlap() {
+    let source = r#"
+fn run(value: &str, dynamic: &str) {
+    let long = value
+        .replace("first", "second") // report chain
+        .replace("second", "third")
+        .replace("accent", "é")
+        .replace("other", "last")
+        .replace("yet", "else");
+    let short = value.replace("a", "1").replace("b", "2").replace("c", "3");
+    let shared_output = value
+        .replace("a", "1").replace("b", "2").replace("c", "3").replace("d", "4")
+        .replace("e", "4");
+    let dynamic_pattern = value.replace("a", "1").replace("b", "2").replace(dynamic, "3").replace("d", "4");
+    let dynamic_output = value.replace("a", "1").replace("b", "2").replace("c", dynamic).replace("d", "4");
+    let characters = value.replace('a', "1").replace('b', "2").replace('c', "3").replace('d', "4");
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/replacement.rs"), source);
+    let at = source
+        .lines()
+        .position(|line| line.contains("// report chain"))
+        .unwrap()
+        + 1;
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-LITERAL-REPLACE-CHAIN")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, [at]);
+}
+
+#[test]
+fn filter_normalization_reports_captured_text_not_row_values_or_hoisted_terms() {
+    let source = r#"
+struct Row { name: String, alias: Option<String> }
+
+fn search(rows: &[Row], query: Option<&str>) {
+    let _ = rows.iter().filter(|row| {
+        if let Some(q) = query {
+            let term = q.trim().to_lowercase(); // report here
+            return row.name.to_lowercase().contains(&term);
+        }
+        true
+    });
+    let _ = rows.iter().filter(|row| {
+        if let Some(query) = query {
+            let term = query.trim()
+                .to_ascii_lowercase(); // report here
+            return row.name.to_ascii_lowercase().contains(&term);
+        }
+        true
+    });
+    let normalized = query.map(|q| q.trim().to_lowercase());
+    let _ = rows.iter().filter(|row| {
+        if let Some(ref term) = normalized {
+            return row.name.to_lowercase().contains(term);
+        }
+        true
+    });
+    let _ = rows.iter().filter(|row| {
+        if let Some(q) = &row.alias {
+            let term = q.trim().to_lowercase();
+            return row.name.to_lowercase().contains(&term);
+        }
+        true
+    });
+    let _ = rows.iter().filter(|row| {
+        if let Some(q) = query {
+            let term = row.name.trim().to_lowercase();
+            return term.contains(q);
+        }
+        true
+    });
+    let options = [Some(" test "), None];
+    let _ = options.iter().filter(|row| {
+        if let Some(value) = row {
+            let term = value.trim().to_lowercase();
+            return !term.is_empty();
+        }
+        true
+    });
+    let _ = rows.iter().filter(|row| {
+        if let Some(q) = query {
+            if row.name.is_empty() {
+                return false;
+            }
+            let term = q.trim().to_lowercase();
+            return row.name.to_lowercase().contains(&term);
+        }
+        true
+    });
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report here").then_some(index + 1))
+        .collect();
+    let actual: Vec<_> = rustok_doctor::scan_source(Path::new("src/search.rs"), source)
+        .into_iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-REPEATED-FILTER-NORMALIZATION")
         .map(|finding| {
             assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
             assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);

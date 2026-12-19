@@ -237,6 +237,16 @@ fn host_runtime(
     fulfillment_port: Arc<dyn FulfillmentReadPort>,
 ) -> HostRuntimeContext {
     let event_bus = mock_transactional_event_bus();
+    host_runtime_without_product_commands(db, fulfillment_port, &event_bus).with_shared_value(
+        rustok_product::ProductCatalogCommandRuntime::in_process(db.clone(), event_bus),
+    )
+}
+
+fn host_runtime_without_product_commands(
+    db: &DatabaseConnection,
+    fulfillment_port: Arc<dyn FulfillmentReadPort>,
+    event_bus: &rustok_core::events::TransactionalEventBus,
+) -> HostRuntimeContext {
     let host = HostRuntimeContext::new(db.clone()).with_shared_value(event_bus.clone());
     #[cfg(feature = "marketplace-financial")]
     let host = host.with_shared_value(MarketplaceFinancialRuntime::in_process(db.clone()));
@@ -295,10 +305,6 @@ fn host_runtime(
         .with_shared_value(rustok_product::ProductCatalogReadRuntime::in_process(
             db.clone(),
             event_bus.clone(),
-        ))
-        .with_shared_value(rustok_product::ProductCatalogCommandRuntime::in_process(
-            db.clone(),
-            event_bus,
         ))
 }
 
@@ -418,6 +424,29 @@ async fn commerce_http_does_not_mount_without_a_selected_cart_storefront_port() 
             "CartStorefrontPort"
         ))
     ));
+}
+
+#[tokio::test]
+async fn commerce_http_requires_host_selected_product_commands() {
+    use rustok_commerce::controllers::{CommerceControllerError, axum_router};
+
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    let event_bus = mock_transactional_event_bus();
+    let host = host_runtime_without_product_commands(
+        &db,
+        Arc::new(ScriptedFulfillmentReadPort::recording()),
+        &event_bus,
+    );
+    assert!(matches!(
+        axum_router(&host),
+        Err(CommerceControllerError::MissingHostDependency(
+            "ProductCatalogCommandRuntime"
+        ))
+    ));
+    let host = host.with_shared_value(rustok_product::ProductCatalogCommandRuntime::in_process(
+        db, event_bus,
+    ));
+    assert!(axum_router(&host).is_ok());
 }
 
 struct RejectCartContextPatch {

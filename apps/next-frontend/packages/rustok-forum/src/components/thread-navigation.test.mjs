@@ -230,3 +230,31 @@ test('reading position handles tall posts, scrolling both ways, and logarithmic 
   );
   assert.ok(reads <= 15);
 });
+
+test('a linked reply beyond the budget continues from the retained cursor and stops at the UUID', async () => {
+  const calls = [];
+  const loadPage = async (after) => {
+    calls.push(after);
+    const n = Number(after);
+    return { items: [reply(n === 23 ? 'linked' : n)], nextCursor: String(n + 1) };
+  };
+  const walk = { replyId: 'linked', isCurrent: current, loadPage };
+  const first = await loadThreadReplyPages({ items: [], nextCursor: '1', ...walk });
+  assert.equal(first.nextCursor, String(MAX_THREAD_NAVIGATION_PAGES + 1));
+  assert.equal(first.items.some(({ id }) => id === 'linked'), false);
+  const resumed = await loadThreadReplyPages({ ...first, ...walk });
+  assert.equal(calls.length, 23);
+  assert.equal(resumed.items.at(-1).id, 'linked');
+  assert.equal(resumed.nextCursor, '24');
+  assert.deepEqual(await loadThreadReplyPages({ ...resumed, ...walk }), resumed);
+  assert.equal(calls.length, 23);
+});
+
+test('an absent linked reply exhausts only the visible cursor and does not invent a match', async () => {
+  const page = await loadThreadReplyPages({
+    items: [reply(1)], nextCursor: 'a', replyId: 'hidden', isCurrent: current,
+    loadPage: async () => ({ items: [reply(2)], nextCursor: null }),
+  });
+  assert.equal(page.nextCursor, null);
+  assert.deepEqual(page.items, [reply(1), reply(2)]);
+});

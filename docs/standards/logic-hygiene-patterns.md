@@ -3023,6 +3023,7 @@ on the owning package.
 | `P-RUST-STATIC-MUT-REFERENCE` | P0 high | A reference to `static mut` places aliasing requirements across potentially reentrant or concurrent access. Prefer an immutable `static` that holds a suitable atomic, mutex, or one-time initializer. | [Rust 2024 `static_mut_refs`](https://doc.rust-lang.org/edition-guide/rust-2024/static-mut-references.html) |
 | `P-RUST-AWAIT-HOLDING-REFCELL` | P1 heuristic | A dynamic borrow across suspension may conflict with reentrant access. An inner scope can compute an owned value and end the borrow before `.await`. Review explicit drops and the actual borrow lifetime. | [Clippy `await_holding_refcell_ref`](https://rust-lang.github.io/rust-clippy/master/index.html#await_holding_refcell_ref) |
 | `P-RUST-ARC-NONSEND-SYNC` | P2 heuristic | An atomic reference count leaves the inner type's thread-safety requirements in place. Use `Rc` for local ownership where the API permits it, or use an inner type with the required synchronization guarantees. | [Clippy `arc_with_non_send_sync`](https://rust-lang.github.io/rust-clippy/master/index.html#arc_with_non_send_sync) |
+| `P-RUST-EAGER-FALLBACK-ALLOCATION` | P2 heuristic | Review work done before the fallback is selected; defer it only if evaluation order and side effects permit. No allocation cost is inferred. | [Clippy `or_fun_call`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#or_fun_call) |
 | `P-RUST-LOSSY-NUMERIC-CAST` | P2 heuristic | Prove that the admitted inputs preserve width, sign, and precision. Use checked conversions or an exact representation at domain boundaries. | `clippy::cast_possible_truncation`, `clippy::cast_possible_wrap`, `clippy::cast_sign_loss`, `clippy::cast_precision_loss` |
 
 ---
@@ -4895,6 +4896,12 @@ runtime behavior. These patterns are not blanket bans.
 - **Canonical review:** preserve the scalar limit. A byte length at most `N` fits; more than `4 * N` bytes cannot fit. Use overflow-safe bounds and check ambiguous lengths with scalar counting or bounded traversal. Measure near-limit inputs before assuming a bounded traversal is faster.
 - **Evidence:** [Rust str::chars](https://doc.rust-lang.org/std/primitive.str.html#method.chars) and [char::len_utf8](https://doc.rust-lang.org/std/primitive.char.html#method.len_utf8).
 
+### P-RUST-REDUNDANT-WHITESPACE-ADAPTER — Do not re-normalize whitespace tokens
+
+- **Category:** Iterator transformations. **Failure:** a nonempty filter after a standard whitespace split cannot remove any tokens; trimming a token of the Unicode split cannot alter it.
+- **Canonical review:** keep the existing split method and remove only adapters made redundant by that standard iterator. Arbitrary delimiter splits can yield empty or padded tokens; ASCII splitting does not imply Unicode trimming is redundant.
+- **Evidence:** [Rust Unicode whitespace splitting](https://doc.rust-lang.org/stable/std/primitive.str.html#method.split_whitespace) and [ASCII whitespace splitting](https://doc.rust-lang.org/stable/std/primitive.str.html#method.split_ascii_whitespace).
+
 ### P-RUST-REPEATED-SORT — Avoid repeated sorting without an intervening need
 
 - **Category:** Collection processing. **Failure:** consecutive sorts can repeat comparisons and reorder equal elements unnecessarily.
@@ -4920,6 +4927,18 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Allocation and iteration. **Failure:** collecting an iterator into a temporary Vec or map only to count, search, fold, join string slices, or immediately iterate it again adds allocation and memory traffic.
 - **Canonical review:** use iterator consumers such as `count`, `any`, `find`, `fold`, or a fused iterator chain when they preserve the intended semantics. Keep materialization when it is needed for reuse, stable ordering, ownership, mutation, or an API boundary.
 - **Evidence:** [Clippy `needless_collect`](https://rust-lang.github.io/rust-clippy/master/index.html#needless_collect).
+
+### P-RUST-LITERAL-REPLACE-CHAIN — Review repeated whole-string allocations
+
+- **Category:** String traversal and allocation. **Failure:** a chain of standard `str::replace` calls constructs a fresh owned string at each pass, even when a nonempty input has no matching pattern.
+- **Canonical review:** measure the cost on representative inputs. Keep the replacement order and cascading behavior. Distinct replacement strings alone do not prove that the passes can be merged.
+- **Evidence:** [Rust str::replace](https://doc.rust-lang.org/stable/std/primitive.str.html#method.replace). Clippy's [collapsible_str_replace](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#collapsible_str_replace) addresses a different same-replacement shape.
+
+### P-RUST-REPEATED-FILTER-NORMALIZATION — Normalize stable query text once per filter pass
+
+- **Category:** String traversal and allocation. **Failure:** trimming and lowercasing the same captured text in a per-item predicate repeats work and builds a temporary owned string each time.
+- **Canonical review:** check that the option is stable and these are standard string methods. Compute or lazily cache the same normalized term once per pass when it preserves Unicode versus ASCII handling, absence and empty-string behavior, and lazy evaluation.
+- **Evidence:** [Rust Unicode lowercasing](https://doc.rust-lang.org/stable/std/primitive.str.html#method.to_lowercase) and [ASCII lowercasing](https://doc.rust-lang.org/stable/std/primitive.str.html#method.to_ascii_lowercase). Clippy's [manual_ignore_case_cmp](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#manual_ignore_case_cmp) covers equality comparisons, not this per-item normalization.
 
 ### P-RUST-STRING-FORMAT-ALLOCATION — Avoid allocating a temporary String just to append it
 
@@ -5690,11 +5709,13 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-DROP-PANIC: detects explicit standard-spelling panic, assertion, unreachable, todo, unimplemented and qualified panic_any sites in Drop bodies; skips deferred closures, async blocks and nested items. Unwrap/expect are separately reviewed by P-ZERO-PANIC-PROD.
 - P-RUST-BLOCKING-TASK-CANCELLATION: detects direct qualified spawn_blocking handles immediately aborted or passed by value to qualified Tokio timeout/timeout_at. It does not prove task execution began or that cancellation ownership was lost.
 - P-RUST-IO-ERROR-DISCARDED: detects direct ok() conversion on qualified standard filesystem calls. It does not prove an error is required to propagate at that boundary.
-- P-RUST-EAGER-FALLBACK-ALLOCATION: detects direct format! or positive-literal-capacity Vec/String constructors as unwrap_or arguments. A direct serde_json::to_value result also supports a JSON string fallback built by copying a nonempty string literal. A direct std::fs::canonicalize result also supports a fallback that clones the same borrowed local path. It does not measure actual allocations or decide whether eager side effects are intentional.
 
 - P-RUST-CLONE-BEFORE-FILTER: detects direct iter().cloned().filter(...) chains. Does not flag copied() or infer Clone cost.
 - P-RUST-COUNT-FOR-EXISTENCE: detects iter().count() or iter().filter(...).count() in == 0, != 0, > 0 or reversed equivalent comparisons. Does not infer iterator purity or complexity.
+- P-RUST-REDUNDANT-WHITESPACE-ADAPTER: detects a direct filter whose sole predicate is negated is_empty() on the bound token after split_whitespace()/split_ascii_whitespace(), or a direct map(str::trim) after the Unicode split only. It does not follow transformed tokens or resolve custom method types.
 - P-RUST-CHAR-COUNT-FOR-LIMIT: detects direct chars().count() > N or N < chars().count() for positive unsuffixed or usize literals. It does not report already-bounded iterators, named limits, exact counts, or byte counts, and does not infer a runtime speedup.
+- P-RUST-REPEATED-FILTER-NORMALIZATION: reports the leading `captured_text.trim().to_lowercase()` or ASCII equivalent inside the leading `if let Some(..) = captured_option` of a direct `local.iter().filter(|row| { ... })` predicate. The capture must be a plain local distinct from the row parameter. AST evidence does not establish receiver types or invariance across iterations.
+- P-RUST-LITERAL-REPLACE-CHAIN: reports one candidate for a qualifying chain of four or more adjacent replace calls using distinct nonempty string patterns and distinct literal string replacements. The source check does not resolve receiver types or replay replacement order.
 - P-RUST-REPEATED-SORT: detects adjacent same-name local receiver calls to the same argument-free sort/sort_unstable method. Does not resolve receiver types or comparator effects.
 - P-RUST-SORT-FOR-EXTREMUM: detects the last three block statements forming a mutable explicitly typed Vec binding, its direct sort, and a tail into_iter().next()/next_back() expression. Does not infer tie or drop behavior.
 - P-RUST-JSON-ROUND-TRIP: detects direct qualified serde_json from_value(to_value(...)?) and from_str/from_slice with borrowed matching serializer results using ?. Does not resolve schema or validation requirements.

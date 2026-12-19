@@ -123,6 +123,10 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["patterns"]["P-LINT-SUPPRESSION"], "source");
     assert_eq!(report["patterns"]["P-RUST-LOSSY-NUMERIC-CAST"], "compiler");
+    assert_eq!(
+        report["patterns"]["P-RUST-EAGER-FALLBACK-ALLOCATION"],
+        "compiler"
+    );
     for rule in [
         "P-RUST-UNBOUNDED-CHANNEL",
         "P-RUST-POISON-RECOVERY",
@@ -138,7 +142,6 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         "P-RUST-DROP-PANIC",
         "P-RUST-BLOCKING-TASK-CANCELLATION",
         "P-RUST-IO-ERROR-DISCARDED",
-        "P-RUST-EAGER-FALLBACK-ALLOCATION",
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
@@ -148,8 +151,11 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         "P-RUST-SORT-FOR-EXTREMUM",
         "P-RUST-COUNT-FOR-EXISTENCE",
         "P-RUST-CHAR-COUNT-FOR-LIMIT",
+        "P-RUST-REDUNDANT-WHITESPACE-ADAPTER",
         "P-RUST-JSON-ROUND-TRIP",
         "P-RUST-STRING-REBUILD-IN-LOOP",
+        "P-RUST-REPEATED-FILTER-NORMALIZATION",
+        "P-RUST-LITERAL-REPLACE-CHAIN",
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
@@ -334,6 +340,75 @@ fn workspace_scan_includes_operational_tools() {
     assert_eq!(report["scanned_files"], 1);
     assert_eq!(report["findings"][0]["pattern_id"], "P-LINT-SUPPRESSION");
     assert_eq!(report["findings"][0]["file"], "ops/operation.rs");
+}
+
+#[test]
+fn eager_fallback_is_imported_from_clippy_without_a_native_duplicate() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let file = Path::new("probe.rs");
+    let source = include_str!("fixtures/clippy_overlap.rs");
+    fs::write(root.join(file), source).unwrap();
+    let own = doctor(root, &["hygiene", "--path", "probe.rs", "--json"]);
+    assert!(own.status.success(), "{own:?}");
+    let native: Value = serde_json::from_slice(&own.stdout).unwrap();
+    assert_eq!(native["ast_parse_failures"], json!([]));
+    let native = native["findings"].as_array().unwrap();
+    for (id, count) in [
+        ("P-RUST-EAGER-FALLBACK-ALLOCATION", 0),
+        ("P-RUST-CHAR-COUNT-FOR-LIMIT", 1),
+        ("P-RUST-INTERMEDIATE-COLLECT", 1),
+        ("P-RUST-REDUNDANT-WHITESPACE-ADAPTER", 2),
+    ] {
+        assert_eq!(
+            native
+                .iter()
+                .filter(|finding| finding["pattern_id"] == id)
+                .count(),
+            count,
+            "{id}",
+        );
+    }
+
+    let markers = [
+        "// path_clone",
+        "// json_fallback",
+        "// format_fallback",
+        "// capacity_fallback",
+        "// string_capacity_fallback",
+    ];
+    let messages: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| markers.iter().any(|marker| line.ends_with(marker)))
+        .map(|(index, line)| compiler_message("clippy::or_fun_call", file, index + 1, 1, line))
+        .collect();
+    assert_eq!(messages.len(), markers.len());
+    write_cargo_capture(&root.join("cargo.jsonl"), &messages, Some(true));
+
+    let imported = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "probe.rs",
+            "--rule",
+            "P-RUST-EAGER-FALLBACK-ALLOCATION",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--json",
+        ],
+    );
+    assert!(imported.status.success(), "{imported:?}");
+    let report: Value = serde_json::from_slice(&imported.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), messages.len());
+    for finding in findings {
+        assert_eq!(finding["pattern_id"], "P-RUST-EAGER-FALLBACK-ALLOCATION");
+        assert_eq!(finding["confidence"], "heuristic");
+        assert_eq!(finding["evidence"]["kind"], "clippy");
+        assert_eq!(finding["evidence"]["code"], "clippy::or_fun_call");
+    }
 }
 
 #[test]

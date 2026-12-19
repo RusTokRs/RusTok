@@ -28,7 +28,7 @@ import { Composer } from './composer';
 import { QuoteTooltip } from './quote-tooltip';
 import { canReplyToTopic } from './topic-reply-availability';
 import { CategoryOverview } from './category-overview';
-import { isForumReplyId, MAX_ANCHOR_REPLY_PAGES } from './reply-anchor';
+import { isForumReplyId } from './reply-anchor';
 import { useTranslations } from '@rustok/next-fluent';
 import { loadThreadReplyPages, threadJumpResult, type ThreadPostTarget } from './thread-navigation';
 
@@ -111,6 +111,7 @@ export function ForumSection({
   const repliesPendingRef = useRef(false);
   // Do not keep walking reply pages after this surface is unmounted.
   useEffect(() => () => {
+    ++detailsRequest.current;
     ++repliesRequest.current;
     repliesPendingRef.current = false;
   }, []);
@@ -125,11 +126,11 @@ export function ForumSection({
 
   // One-shot deep-link anchor: `?reply=<uuid>` addresses one post inside the opened topic.
   const [replyAnchor, setReplyAnchor] = useState<{
-    topicId: string; replyId: string; visible: boolean;
+    detailKey: string; replyId: string;
   } | null>(null);
   const pendingAnchorRef = useRef<{ topicId: string; replyId: string } | null>(
     initialTopicId && isForumReplyId(initialReplyId)
-      ? { topicId: initialTopicId, replyId: initialReplyId }
+      ? { topicId: initialTopicId, replyId: initialReplyId.toLowerCase() }
       : null
   );
 
@@ -239,56 +240,55 @@ export function ForumSection({
       ]);
       if (request !== detailsRequest.current || detailKeyRef.current !== expectedKey) return;
       const pending = pendingAnchorRef.current;
-      let items = repliesData.items;
-      let cursor = repliesData.nextCursor;
-      if (pending?.topicId === topicId) {
-        let pages = 1;
-        while (cursor && pages < MAX_ANCHOR_REPLY_PAGES &&
-               !items.some((reply) => reply.id === pending.replyId)) {
-          const next = await fetchStorefrontReplies({
-            tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
-            token: token || undefined, topicId, locale, after: cursor,
-          });
-          items = items.concat(next.items);
-          cursor = next.nextCursor;
-          pages += 1;
-        }
-        if (request !== detailsRequest.current || detailKeyRef.current !== expectedKey) return;
+      const isCurrent = () => request === detailsRequest.current && detailKeyRef.current === expectedKey;
+      const replyId = topicData && pending?.topicId === topicId ? pending.replyId : undefined;
+      const page = replyId ? await loadThreadReplyPages({
+        ...repliesData, replyId, isCurrent,
+        loadPage: (after) => fetchStorefrontReplies({
+          tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+          token: token || undefined, topicId, locale, after,
+        }),
+        onError: () => setDetailsError(forum('errorLoad')),
+      }) : repliesData;
+      if (!page || !isCurrent()) return;
+      if (replyId) {
         pendingAnchorRef.current = null;
-        setReplyAnchor({
-          topicId, replyId: pending.replyId,
-          visible: items.some((reply) => reply.id === pending.replyId),
-        });
+        setReplyAnchor({ detailKey: expectedKey, replyId });
       }
-      setDetailPage({ key: expectedKey, topic: topicData, replies: items, nextCursor: cursor });
-      setDetailsError(null);
+      const { items, nextCursor } = page;
+      setDetailPage({ key: expectedKey, topic: topicData, replies: items, nextCursor });
       void loadMemberCards([...(topicData ? [topicData] : []), ...items]);
     } catch {
       if (request === detailsRequest.current && detailKeyRef.current === expectedKey) setDetailsError(forum('errorLoad'));
     }
   }, [auth, tenantId, tenantSlug, token, locale, viewerKey, loadMemberCards, forum]);
 
-  const loadMoreReplies = useCallback(async (target?: ThreadPostTarget) => {
+  const loadMoreReplies = useCallback(async (target?: ThreadPostTarget, replyId?: string) => {
     if (!selectedTopicId || !repliesCursor || repliesPendingRef.current) return null;
     const request = ++repliesRequest.current;
     const isCurrent = () => request === repliesRequest.current && detailKeyRef.current === detailKey;
     repliesPendingRef.current = true;
     setLoadingReplies(true);
+    let pageFailed = false;
     try {
       const data = await loadThreadReplyPages({
-        items: replies, nextCursor: repliesCursor, target, isCurrent,
+        items: replies, nextCursor: repliesCursor, target, replyId, isCurrent,
+        onError: replyId ? () => {
+          pageFailed = true;
+          setDetailsError(forum('errorLoad'));
+        } : undefined,
         loadPage: (after) => fetchStorefrontReplies({
           tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
           token: token || undefined, topicId: selectedTopicId, locale, after,
         }),
       });
       if (!data || !isCurrent()) return null;
+      if (!pageFailed) setDetailsError(null);
       setDetailPage((previous) => {
         if (previous?.key !== detailKey) return previous;
         const items = new Map([...previous.replies, ...data.items].map((item) => [item.id, item]));
         return { ...previous, replies: Array.from(items.values()), nextCursor: data.nextCursor };
       });
-      setDetailsError(null);
       void loadMemberCards(data.items.slice(replies.length));
       return target === undefined ? null : threadJumpResult(data, target);
     } catch {
@@ -506,16 +506,8 @@ export function ForumSection({
                 isLoadingReplies={loadingReplies}
                 onLoadMoreReplies={() => void loadMoreReplies()}
                 onNavigateReplies={loadMoreReplies}
-                focusReplyId={
-                  replyAnchor && replyAnchor.topicId === selectedTopicId && replyAnchor.visible
-                    ? replyAnchor.replyId
-                    : null
-                }
-                focusReplyMissing={
-                  replyAnchor !== null &&
-                  !replyAnchor.visible &&
-                  replyAnchor.topicId === selectedTopicId
-                }
+                focusReplyId={replyAnchor?.detailKey === detailKey ? replyAnchor.replyId : null}
+                onContinueToReply={(id) => void loadMoreReplies(undefined, id)}
                 onFocusHandled={() => setReplyAnchor(null)}
               />
             </div>
