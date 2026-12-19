@@ -146,6 +146,47 @@ that feature. Historical schema remains in the global migration plan.
 
 ## Verification
 
+### Opt-in Verus turn-limit pilot
+
+The [module-local pilot](../scripts/verify-agent-turn-limit.py) verifies the
+existing `agent_safety::effective_agent_turns` function used by
+`RigAgentDriver` to set the runtime turn budget. It extracts the exact Rust
+function and constant from the owner source into temporary verifier input;
+no alternate runtime implementation, production dependency or CI gate is
+introduced. Only the constant's visibility changes in the proof input.
+
+Run with Python 3, Rust 1.100.1 and the pinned
+[Verus release 0.2026.12.06.d8ac11a](https://github.com/verus-lang/verus/releases/tag/release%2F0.2026.12.06.d8ac11a)
+installed on PATH:
+
+```bash
+python3 crates/modules/rustok-ai/scripts/verify-agent-turn-limit.py
+# Or provide an explicit path to the installed verifier:
+python3 crates/modules/rustok-ai/scripts/verify-agent-turn-limit.py --verus /path/to/verus
+```
+
+The specification checks the inclusive bounds, exact in-range result, zero
+handling and saturation at the owner limit for every `usize` input. The
+ordinary Rust compiler evaluates boundary cases against the current cap of
+four. Two isolated negative controls remove the upper cap or always return
+one; each must fail an actual postcondition under `--no-cheating`. The
+extractor intentionally rejects changed declaration shapes rather than
+silently verifying stale code. Neither control modifies the checkout.
+
+Evidence on Linux x86-64 with the pinned versions: two items verified, zero
+errors; one Rust boundary test passed (seven input cases); both negative
+controls failed their postconditions. A preliminary probe of the actual
+`AgentCatalog::effective_permissions` intersection expression was rejected
+because Verus does not support the `BTreeSet::intersection` and
+`Iterator::cloned` adapter types/functions in this release. No unproved
+specification was added to bypass that limitation.
+
+This is evidence for the extracted pure function only, not verification of
+`RigAgentDriver`, RBAC, the AI crate, or the complete runtime. In particular,
+the verifier relies on its standard-library model for integer `clamp`. Do
+not promote this optional pilot to a platform gate or change authorization
+logic solely to accommodate the verifier without a separate decision.
+
 ### Opt-in live provider connectivity
 
 Live provider probes are intentionally excluded from default test gates. An
