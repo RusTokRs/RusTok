@@ -57,14 +57,19 @@ Local documentation for `apps/next-admin`.
   registry-backed target descriptors are read from GraphQL `seoTargets`, not from host-local slug mapping;
 - Transition cards delegate commands to the mounted workspace. Current checkpoint, selection and scope gate dispatch; transition reads cannot overwrite a newer selection, and explicit same-input retries retain their UUID until confirmation. Completion or uncertain failure triggers owner reconciliation. Toggle/install/uninstall/upgrade similarly retain UUIDs for identical input and revision within the mount; no cross-mount or automatic retry is introduced.
 - Platform composition commands use a synchronous in-flight scope guard across install/uninstall/upgrade and toggle; pre-command polling results cannot overwrite the build receipt. Recovery also uses a synchronous dispatch guard, retaining its existing exact same-command retry contract. Unconfirmed composition responses trigger owner reconciliation, not automatic replay; a failed active-build read does not establish absence.
-- The module workspace polls owner build state every five seconds while active and every thirty seconds while idle, including builds started by another operator. Leptos uses the same reconciliation cadence, with optional WebSocket hints.
+- Module polling and explicit refresh share one reconciliation path. It reads the owner build state every five seconds while active and every thirty seconds while idle, including builds started by another operator. After observing the build it rereads the registry and installed composition together, so completion does not leave the old installation list on screen. Failed composition reads preserve the last confirmed rows and block platform composition controls; build history failure does not block them. Leptos uses the same polling cadence, with optional WebSocket hints.
+- The static operator registry returns at most 100 entries without continuation
+  in both native and GraphQL transports; GraphQL also caps the installed
+  composition at 100. Absence from a saturated list is not proof that a module
+  is missing. Complete operator inventory needs revision-bound pagination
+  across both admin clients, separate from the enabled-slug navigation feed.
 - The module workspace uses one catalog publisher for filters, reconciliation and polling. Only the latest request in the same mounted API scope can publish; periodic polling does not overlap an active orchestration refresh or catalog read, and explicit reconciliation supersedes older reads.
 - the host module operator page reads `marketplaceRegistryFreshness` through
   `src/shared/api/modules.ts` and renders the same minimized operator evidence
   as Leptos; it does not read aggregate readiness or registry endpoints;
 - the shared module-toggle helper sends the owner-issued lifecycle revision with
-  a fresh UUID idempotency key and replaces its revision from the mutation
-  result; tenant, actor, permission, correlation, replay, and lifecycle error
+  a UUID idempotency key and validates the returned slug, requested enabled
+  state and lifecycle revision before confirming success; tenant, actor, permission, correlation, replay, and lifecycle error
   semantics remain authenticated server and owner responsibilities rather than
   Next-local state. After a committed toggle the list rereads the registry in
   the same tenant scope because an owner toggle can affect other entries;

@@ -16,6 +16,10 @@ import {
   type ModuleDeploymentSurface
 } from '@/shared/api/modules';
 import { ModulesList } from '@/features/modules/components/modules-list';
+import {
+  moduleOrchestrationErrors,
+  readModuleOrchestration
+} from './module-refresh';
 import type { GqlOpts } from '@/shared/api/graphql';
 import {
   Card,
@@ -44,15 +48,17 @@ async function loadModules(opts: GqlOpts) {
   }
 
   const [
-    modulesData,
+    orchestration,
     marketplaceModules,
     marketplaceRegistryFreshness,
-    installedModules,
-    activeBuildObservation,
-    buildHistory,
     deployment
   ] = await Promise.all([
-    safeLoad('module registry', () => listModules(opts), { modules: [] }),
+    readModuleOrchestration(
+      () => getActiveBuild(opts),
+      () => getBuildHistory(10, 0, opts),
+      () => listModules(opts),
+      () => listInstalledModules(opts)
+    ),
     safeLoad(
       'marketplace modules',
       () =>
@@ -72,26 +78,24 @@ async function loadModules(opts: GqlOpts) {
       () => listMarketplaceRegistryFreshness(opts),
       []
     ),
-    safeLoad('installed modules', () => listInstalledModules(opts), []),
-    safeLoad(
-      'active build',
-      async () => ({ build: await getActiveBuild(opts), known: true }),
-      { build: null, known: false }
-    ),
-    safeLoad('build history', () => getBuildHistory(10, 0, opts), []),
     getModuleDeployment(opts).catch(() => null)
   ]);
 
+  const { build, history, modules: composition } = orchestration;
   return {
-    modules: modulesData.modules,
+    modules:
+      composition.status === 'fulfilled' ? composition.value[0].modules : [],
     marketplaceModules,
     marketplaceRegistryFreshness,
-    installedModules,
-    activeBuild: activeBuildObservation.build,
-    activeBuildKnown: activeBuildObservation.known,
-    buildHistory,
+    installedModules:
+      composition.status === 'fulfilled' ? composition.value[1] : [],
+    activeBuild: build.status === 'fulfilled' ? build.value : null,
+    platformStateKnown:
+      build.status === 'fulfilled' && composition.status === 'fulfilled',
+    buildHistory: history.status === 'fulfilled' ? history.value : [],
     deployment,
-    loadErrors
+    loadErrors,
+    orchestrationErrors: moduleOrchestrationErrors(orchestration)
   };
 }
 

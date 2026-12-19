@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isModuleRefreshCurrent } from './module-refresh.ts';
+import {
+  isModuleRefreshCurrent,
+  readModuleOrchestration,
+  reconcileModuleRegistry
+} from './module-refresh.ts';
 
 test('only the current request in the same mounted scope may publish', async () => {
   const scope = { tenantSlug: 'shop' };
@@ -33,4 +37,68 @@ test('only the current request in the same mounted scope may publish', async () 
     false
   );
   assert.equal(isModuleRefreshCurrent(scope, null, newer, sequence), false);
+});
+
+test('completion polls read the installed projection after observing the build', async () => {
+  let complete;
+  let installed = ['previous'];
+  let registryRead = false;
+  const build = new Promise((resolve) => {
+    complete = resolve;
+  });
+  const result = readModuleOrchestration(
+    () => build,
+    async () => {
+      throw new Error('history unavailable');
+    },
+    async () => {
+      registryRead = true;
+      return installed.map((slug) => ({ moduleSlug: slug }));
+    },
+    async () => installed
+  );
+  assert.equal(registryRead, false);
+  installed = ['updated'];
+  complete(null);
+  const { build: observation, history, modules } = await result;
+  assert.deepEqual(observation, { status: 'fulfilled', value: null });
+  assert.equal(history.status, 'rejected');
+  assert.deepEqual(modules, {
+    status: 'fulfilled',
+    value: [[{ moduleSlug: 'updated' }], ['updated']]
+  });
+});
+
+test('a failed composition projection is not a confirmed empty installation', async () => {
+  const { build, modules } = await readModuleOrchestration(
+    async () => null,
+    async () => [],
+    async () => [],
+    async () => {
+      throw new Error('installed state unavailable');
+    }
+  );
+  assert.equal(build.status, 'fulfilled');
+  assert.equal(modules.status, 'rejected');
+});
+
+test('registry reconciliation preserves newer lifecycle state without retaining deleted rows', () => {
+  const old = {
+    moduleSlug: 'forum',
+    enabled: false,
+    lifecycleRevision: 3,
+    version: '1.0.0'
+  };
+  const changed = { ...old, enabled: true, lifecycleRevision: 4 };
+  const updated = { ...old, version: '1.1.0' };
+  const added = { ...old, moduleSlug: 'blog' };
+  assert.deepEqual(
+    reconcileModuleRegistry(
+      [changed, { ...old, moduleSlug: 'removed' }],
+      [updated, added]
+    ),
+    [{ ...changed, version: '1.1.0' }, added]
+  );
+  const newer = { ...updated, lifecycleRevision: 5 };
+  assert.deepEqual(reconcileModuleRegistry([changed], [newer]), [newer]);
 });

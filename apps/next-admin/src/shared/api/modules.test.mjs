@@ -27,7 +27,7 @@ const js =
     )
     .replace(/export async function /g, 'async function ')
     .replace(/export const /g, 'const ') +
-  '\nmodule.exports = { getTenantModuleSettings, fetchEnabledModules, fetchRegistryPublishRequestStatus, getModuleDependencyPreview, holdRegistryPublishRequest, rollbackModuleTransition, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
+  '\nmodule.exports = { getTenantModuleSettings, fetchEnabledModules, fetchRegistryPublishRequestStatus, getModuleDependencyPreview, holdRegistryPublishRequest, rollbackModuleTransition, toggleModule, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
 
 function client(
   graphqlResult = { rollbackModuleTransition: { operationId: 'operation' } },
@@ -484,6 +484,49 @@ test('settings read uses the exact owner and preserves first-save revision zero'
     await assert.rejects(
       client(data).api.getTenantModuleSettings('ai'),
       /unavailable/
+    );
+  }
+});
+
+test('toggle confirms only the requested owner state and returns its real receipt', async () => {
+  const receipt = {
+    moduleSlug: 'forum',
+    enabled: false,
+    settings: '{}',
+    revision: 6
+  };
+  const { api, graphqlCalls } = client({ toggleModule: receipt });
+  const result = await api.toggleModule('forum', false, 5, 'same-command', {
+    tenantId: 'tenant',
+    expectedSessionId: 'session'
+  });
+  assert.deepEqual(result, receipt);
+  assert.deepEqual(graphqlCalls[0][1], {
+    moduleSlug: 'forum',
+    enabled: false,
+    expectedRevision: 5,
+    idempotencyKey: 'same-command'
+  });
+  assert.deepEqual(graphqlCalls[0][4], {
+    tenantId: 'tenant',
+    expectedSessionId: 'session'
+  });
+  for (const invalid of [
+    null,
+    { ...receipt, moduleSlug: 'blog' },
+    { ...receipt, enabled: true },
+    { ...receipt, settings: null },
+    { ...receipt, revision: 4 },
+    { ...receipt, revision: 5.5 }
+  ]) {
+    await assert.rejects(
+      client({ toggleModule: invalid }).api.toggleModule(
+        'forum',
+        false,
+        5,
+        'same-command'
+      ),
+      /does not match the request/
     );
   }
 });

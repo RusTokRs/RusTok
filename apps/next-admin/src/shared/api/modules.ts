@@ -773,12 +773,7 @@ interface BuildHistoryResponse {
 }
 
 interface ToggleModuleResponse {
-  toggleModule: {
-    moduleSlug: string;
-    enabled: boolean;
-    settings: string;
-    revision: number;
-  };
+  toggleModule: TenantModule;
 }
 
 interface UpdateModuleSettingsResponse {
@@ -1132,8 +1127,8 @@ export async function toggleModule(
   expectedRevision: number,
   idempotencyKey: string,
   opts: GqlOpts = {}
-): Promise<ModuleInfo> {
-  const data = await graphqlRequest<
+): Promise<TenantModule> {
+  const data = await (opts.graphql ?? graphqlRequest)<
     {
       moduleSlug: string;
       enabled: boolean;
@@ -1149,20 +1144,20 @@ export async function toggleModule(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
-  return {
-    moduleSlug: data.toggleModule.moduleSlug,
-    name: data.toggleModule.moduleSlug,
-    description: '',
-    version: '',
-    kind: 'optional',
-    dependencies: [],
-    enabled: data.toggleModule.enabled,
-    lifecycleRevision: data.toggleModule.revision,
-    ownership: 'first_party',
-    trustLevel: 'verified',
-    recommendedAdminSurfaces: ['leptos-admin', 'next-admin'],
-    showcaseAdminSurfaces: []
-  };
+  const result = data.toggleModule;
+  if (
+    !result ||
+    result.moduleSlug !== slug ||
+    result.enabled !== enabled ||
+    typeof result.settings !== 'string' ||
+    !Number.isSafeInteger(result.revision) ||
+    result.revision < expectedRevision
+  ) {
+    throw new Error(
+      'Module toggle response is invalid or does not match the request'
+    );
+  }
+  return result;
 }
 
 export async function updateModuleSettings(
