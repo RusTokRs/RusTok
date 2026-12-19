@@ -5,9 +5,9 @@
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DeriveEntityModel,
-    DerivePrimaryKey, DeriveRelation, EntityTrait, EnumIter, FromQueryResult, PrimaryKeyTrait,
-    QueryFilter, Set, Statement,
+    ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction,
+    DeriveEntityModel, DerivePrimaryKey, DeriveRelation, EntityTrait, EnumIter, FromQueryResult,
+    PrimaryKeyTrait, QueryFilter, Set, Statement,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -39,6 +39,8 @@ pub enum TransitionStoreError {
     CorruptData(String),
     #[error("Retention hold reap limit `{0}` is outside the supported range")]
     InvalidRetentionHoldReapLimit(usize),
+    #[error("Retention hold scope changed while releasing operation `{0}`")]
+    RetentionHoldScopeChanged(Uuid),
 }
 
 // ============================================================================
@@ -752,26 +754,93 @@ impl RetentionHoldStore {
         Ok((report, next))
     }
 
-    /// Releases all rollout window holds for a given transition operation,
-    /// including an elapsed row that the bounded reaper has not deleted yet.
-    pub async fn release_holds_for_operation<C: ConnectionTrait>(
-        db: &C,
+    /// Releases only the selected operation's rollout holds, including elapsed
+    /// ones the reaper has not removed. The caller retains its transition fence
+    /// and commits the release with the checkpoint and command receipt.
+    pub async fn release_holds_for_operation(
+        transaction: &DatabaseTransaction,
         operation_id: Uuid,
     ) -> Result<u64, TransitionStoreError> {
-        let active = Self::list_holds(db).await?;
-        let mut released_count = 0;
-        for record in active {
-            let matches_op = match &record.kind {
-                RetentionHoldKind::ActiveRolloutWindow {
-                    operation_id: op, ..
-                } => *op == operation_id,
-                _ => false,
-            };
-            if matches_op && Self::delete_hold(db, record.hold_id).await? {
-                released_count += 1;
+        let backend = SupportedBackend::new(transaction.get_database_backend())
+            .map_err(sea_orm::DbErr::from)?;
+        let (operation, row_lock) = match backend {
+            SupportedBackend::Postgres => {
+                // A policy-filtered result cannot prove every hold was released.
+                // The table reference retains a relation lock until commit.
+                let visible = transaction
+                    .query_one_raw(Statement::from_string(
+                        backend.db_backend(),
+                        "SELECT NOT row_security_active('module_retention_holds'::regclass) AS visible \
+                         FROM (SELECT count(*) FROM module_retention_holds WHERE FALSE) AS locked"
+                            .to_string(),
+                    ))
+                    .await?
+                    .ok_or_else(|| sea_orm::DbErr::Custom("could not check retention hold visibility".into()))?;
+                if !visible.try_get::<bool>("", "visible")? {
+                    return Err(sea_orm::DbErr::Custom(
+                        "RLS prevents proving full operation retention visibility".into(),
+                    )
+                    .into());
+                }
+                (
+                    "CASE WHEN kind ->> 'kind' = 'ActiveRolloutWindow' \
+                     THEN kind #>> '{details,operation_id}' END",
+                    " FOR UPDATE",
+                )
+            }
+            SupportedBackend::Sqlite => (
+                "CASE WHEN json_valid(kind) THEN CASE WHEN json_extract(kind, '$.kind') = 'ActiveRolloutWindow' \
+                 THEN json_extract(kind, '$.details.operation_id') END END",
+                "",
+            ),
+        };
+        // The expression matches the owner index and the serde writer's stable
+        // tag and canonical UUID text. It never interprets unrelated rows as
+        // release candidates, even when their JSON cannot be decoded.
+        let predicate = format!("({operation}) = {}", backend.placeholder(1));
+        let identity = operation_id.to_string();
+        let rows = transaction
+            .query_all_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT hold_id, target_type, target_identity, target, kind, created_at \
+                     FROM module_retention_holds WHERE {predicate} ORDER BY hold_id{row_lock}"
+                ),
+                [identity.clone().into()],
+            ))
+            .await?;
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let count = u64::try_from(rows.len())
+            .map_err(|error| TransitionStoreError::CorruptData(error.to_string()))?;
+        for row in rows {
+            let model = retention_hold_entity::Model::from_query_result(&row, "")?;
+            let hold = retention_hold_from_model(model)?;
+            if !matches!(
+                hold.kind,
+                RetentionHoldKind::ActiveRolloutWindow { operation_id: owner, .. }
+                    if owner == operation_id
+            ) {
+                return Err(TransitionStoreError::CorruptData(
+                    "retention hold did not match its rollout operation".into(),
+                ));
             }
         }
-        Ok(released_count)
+        let deleted = transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("DELETE FROM module_retention_holds WHERE {predicate}"),
+                [identity.into()],
+            ))
+            .await?
+            .rows_affected();
+        if deleted != count {
+            return Err(TransitionStoreError::RetentionHoldScopeChanged(
+                operation_id,
+            ));
+        }
+        Ok(deleted)
     }
 }
 

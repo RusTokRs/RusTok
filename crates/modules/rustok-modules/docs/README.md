@@ -2240,6 +2240,14 @@ checks shutdown between checkpoint transactions as well as between pages.
 An admitted transaction is allowed to settle; an interrupted page retains
 its input cursor so unprocessed rows are not skipped on a retry.
 
+Explicit convergence and predecessor recovery release only rollout-window
+holds for the exact transition operation. The owner uses an operation index
+over the durable hold kind, verifies matching rows before deleting them, and
+commits the deletion with the fenced checkpoint and command receipt. Unrelated
+holds, including unreadable rows and indefinite protection on the same target,
+are not read as release candidates. An unreadable matching hold aborts the
+command rather than allowing a partial release.
+
 The retention reaper has an independent process-local cursor. Each tick reads
 at most 100 physical hold rows in primary-key order (SQLite rowid), including
 indefinite holds, and deletes only rollout-window holds whose deadlines have

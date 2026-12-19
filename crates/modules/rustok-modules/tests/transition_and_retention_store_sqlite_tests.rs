@@ -6,7 +6,7 @@ use rustok_modules::{
     ReleaseAdmissionIntentJournal, ReleaseAdmissionJournalError, RetentionHoldKind,
     RetentionHoldRecord, RetentionHoldStore, RetentionTarget, TransitionCheckpointStore,
 };
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, TransactionTrait};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -516,6 +516,130 @@ async fn retention_reaper_pages_past_preserved_holds_and_restarts_at_cycle_end()
             .await
             .expect("future hold still present")
     );
+}
+
+#[tokio::test]
+async fn release_rollout_holds_is_scoped_validated_and_transactional() {
+    let db = setup_db().await;
+    let operation = Uuid::new_v4();
+    let another_operation = Uuid::new_v4();
+    let now = Utc::now();
+    let target = RetentionTarget::RecoveryPoint {
+        snapshot_id: Uuid::new_v4(),
+    };
+    for (id, kind) in [
+        (
+            1,
+            RetentionHoldKind::ActiveRolloutWindow {
+                operation_id: operation,
+                expires_at: now - Duration::seconds(1),
+            },
+        ),
+        (
+            2,
+            RetentionHoldKind::ActiveRolloutWindow {
+                operation_id: operation,
+                expires_at: now + Duration::seconds(1),
+            },
+        ),
+        (
+            3,
+            RetentionHoldKind::ActiveRolloutWindow {
+                operation_id: another_operation,
+                expires_at: now + Duration::seconds(1),
+            },
+        ),
+        (
+            4,
+            RetentionHoldKind::LegalHold {
+                reference: "preserve shared target".into(),
+            },
+        ),
+        (
+            5,
+            RetentionHoldKind::AuditTrail {
+                compliance_id: "unreadable fixture".into(),
+            },
+        ),
+        (
+            6,
+            RetentionHoldKind::ActiveRolloutWindow {
+                operation_id: operation,
+                expires_at: now + Duration::seconds(1),
+            },
+        ),
+    ] {
+        RetentionHoldStore::insert_hold(
+            &db,
+            &RetentionHoldRecord {
+                hold_id: Uuid::from_u128(id),
+                target: target.clone(),
+                kind,
+                created_at: now,
+            },
+        )
+        .await
+        .expect("seed retention hold");
+    }
+    db.execute_unprepared(
+        "UPDATE module_retention_holds SET kind = 'not JSON' WHERE rowid = 5; \
+         UPDATE module_retention_holds \
+         SET kind = json_set(kind, '$.details.expires_at', 'invalid') WHERE rowid = 6",
+    )
+    .await
+    .expect("write malformed fixtures");
+
+    let tx = db.begin().await.expect("begin release");
+    assert!(matches!(
+        RetentionHoldStore::release_holds_for_operation(&tx, operation).await,
+        Err(rustok_modules::TransitionStoreError::CorruptData(_))
+    ));
+    tx.rollback()
+        .await
+        .expect("abort corrupt operation release");
+    assert!(
+        RetentionHoldStore::delete_hold(&db, Uuid::from_u128(6))
+            .await
+            .unwrap()
+    );
+
+    let tx = db.begin().await.expect("begin rollback rehearsal");
+    assert_eq!(
+        RetentionHoldStore::release_holds_for_operation(&tx, operation)
+            .await
+            .unwrap(),
+        2
+    );
+    tx.rollback()
+        .await
+        .expect("rollback leaves both holds present");
+
+    let tx = db.begin().await.expect("begin finalization");
+    assert_eq!(
+        RetentionHoldStore::release_holds_for_operation(&tx, operation)
+            .await
+            .unwrap(),
+        2
+    );
+    tx.commit().await.expect("commit both releases");
+
+    let tx = db.begin().await.expect("begin exact second release");
+    assert_eq!(
+        RetentionHoldStore::release_holds_for_operation(&tx, operation)
+            .await
+            .unwrap(),
+        0
+    );
+    tx.commit().await.expect("commit empty release");
+
+    for key in [3, 4, 5] {
+        assert!(
+            RetentionHoldStore::delete_hold(&db, Uuid::from_u128(key))
+                .await
+                .unwrap(),
+            "hold {key} must remain after release of a different operation"
+        );
+    }
 }
 
 #[tokio::test]
