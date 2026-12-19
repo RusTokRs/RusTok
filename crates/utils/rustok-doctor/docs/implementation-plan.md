@@ -910,6 +910,42 @@ and Order 6. Media's bounded scan stayed unflagged. Existing finding
 locations and all other diagnostics were retained, with no AST parse
 failures. The focused matcher and CLI rule-filter tests passed.
 
+#### Code quality: let Clippy own discarded map_err causes
+
+At `eca4357e33b38ea02c04488537d6555a00ca1acb`, Doctor's native
+`P-RUST-ERROR-CAUSE-DISCARDED` reported wildcard map_err closures
+returning literal strings or qualified fieldless variants. Translation
+uses such a variant at `crates/modules/rustok-translation/src/progress.rs:925`;
+Tenant uses a literal at
+`crates/modules/rustok-tenant/admin/src/transport/locale_policy.rs:106`.
+
+Use `tests/fixtures/clippy_error_cause.rs` as `src/lib.rs` in an
+isolated edition-2024 package. It preserves those typed call shapes with
+minimal local types and includes an error-preserving conversion as a
+negative control. With Rust/Clippy 1.100.1, the default capture has no
+`map_err_ignore`; explicitly enabling it with `clippy::all`,
+`pedantic` and `nursery` reports both variants and the literal,
+but not the negative control. Doctor now imports those actual
+diagnostics under the existing ID and no longer repeats the source
+pattern. Default package lint levels, production error mappings and
+redaction are not changed.
+
+Also sampled the standalone scan of files ending in `_evidence.rs`.
+That basename still acts as a legacy test hint even for some production
+files. Temporarily scanning nine such production files under normal
+names uncovered only the publication validation wildcard mapping
+(`crates/modules/rustok-modules/src/publication_evidence.rs:101`),
+also covered by opt-in Clippy in the isolated probe. No unique native
+finding justified changing test-fixture eligibility in this slice.
+Leave that cleanup parked until a distinct missed diagnostic warrants it.
+
+The scoped CLI comparison removed nine native warnings across
+Translation progress, Tenant locale transport and Cache invalidation;
+all other findings in the four checked files were unchanged. A real
+default Clippy capture imported zero such observations, and the
+explicitly enabled capture imported exactly three. The focused
+import, catalog and neighboring AST regressions passed.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.
@@ -1629,7 +1665,7 @@ Direct syntax or narrow safety contract; compiler/type/owner evidence needed for
 | `P-LOG-RAW-PRINT` | `L::check_rules` | `examples::identifies_direct_print_in_production_code`; `examples::allows_direct_print_in_cli_and_tests` |
 | `P-PTR-ARG` | `L::scan_crate_source_with_status` | `examples::identifies_overly_restrictive_pointer_arguments`; `examples::detects_pointer_argument_in_fulfillment_fixture` |
 | `P-RUST-DISCARDED-RAW-OWNER` | `R::visit_stmt` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-ERROR-CAUSE-DISCARDED` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ERROR-CAUSE-DISCARDED` | Cargo diagnostic adapter: `clippy::map_err_ignore` | `cli::ignored_error_cause_is_imported_without_a_native_duplicate`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-FORGOTTEN-FRESH-OWNER` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-FULL-STREAM-BUFFER` | `R::report_full_stream_buffer` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-HTTP-FULL-BODY-BUFFER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; +1 named references |

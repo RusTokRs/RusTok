@@ -1568,20 +1568,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         if method == "map_err"
             && item.args.len() == 1
-            && item.turbofish.is_none()
-            && item.args.first().is_some_and(constant_error_mapping)
-        {
-            self.add(
-                item.span().start().line,
-                RUST_ERROR_CAUSE_DISCARDED,
-                "Error Replaced by Constant Without Source",
-                Severity::Medium,
-                "A map_err closure explicitly ignores its error and returns a constant string or qualified fieldless variant. The original error is not retained by this expression.",
-                "Preserve the source or record the required cause at the owning boundary. A deliberate redaction or domain translation may be appropriate; do not leak sensitive details.",
-            );
-        }
-        if method == "map_err"
-            && item.args.len() == 1
             && item.args.first().is_some_and(stringifying_error)
         {
             self.add(
@@ -3922,38 +3908,6 @@ fn direct_forwarding_function(signature: &Signature, block: &syn::Block) -> bool
             && plain_binding(&argument.pat).is_some()
             && plain_binding(&argument.pat) == local_path_name(value))
         })
-}
-
-fn constant_error_mapping(expression: &Expr) -> bool {
-    let Expr::Closure(closure) = strip_parens(expression) else {
-        return false;
-    };
-    if !closure.attrs.is_empty()
-        || closure.asyncness.is_some()
-        || closure.inputs.len() != 1
-        || !matches!(closure.inputs.first(), Some(syn::Pat::Wild(_)))
-    {
-        return false;
-    }
-    match strip_parens(&closure.body) {
-        Expr::Lit(literal) => literal.attrs.is_empty() && matches!(&literal.lit, Lit::Str(_)),
-        Expr::Path(path) => {
-            path.attrs.is_empty()
-                && path.qself.is_none()
-                && path.path.segments.len() >= 2
-                && path
-                    .path
-                    .segments
-                    .iter()
-                    .all(|segment| matches!(&segment.arguments, PathArguments::None))
-                && path.path.segments.last().is_some_and(|segment| {
-                    let name = segment.ident.to_string();
-                    name.chars().next().is_some_and(char::is_uppercase)
-                        && name.chars().any(char::is_lowercase)
-                })
-        }
-        _ => false,
-    }
 }
 
 fn scalar_inspection(call: &ExprMethodCall) -> bool {

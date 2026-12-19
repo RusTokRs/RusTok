@@ -3020,6 +3020,7 @@ on the owning package.
 | `P-RUST-AWAIT-HOLDING-REFCELL` | P1 heuristic | A dynamic borrow across suspension may conflict with reentrant access. An inner scope can compute an owned value and end the borrow before `.await`. Review explicit drops and the actual borrow lifetime. | [Clippy `await_holding_refcell_ref`](https://rust-lang.github.io/rust-clippy/master/index.html#await_holding_refcell_ref) |
 | `P-RUST-ARC-NONSEND-SYNC` | P2 heuristic | An atomic reference count leaves the inner type's thread-safety requirements in place. Use `Rc` for local ownership where the API permits it, or use an inner type with the required synchronization guarantees. | [Clippy `arc_with_non_send_sync`](https://rust-lang.github.io/rust-clippy/master/index.html#arc_with_non_send_sync) |
 | `P-RUST-EAGER-FALLBACK-ALLOCATION` | P2 heuristic | Review work done before the fallback is selected; defer it only if evaluation order and side effects permit. No allocation cost is inferred. | [Clippy `or_fun_call`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#or_fun_call) |
+| `P-RUST-ERROR-CAUSE-DISCARDED` | P2 heuristic | Review ignored error causes while preserving intentional redaction. | [Clippy `map_err_ignore`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#map_err_ignore) |
 | `P-RUST-LOSSY-NUMERIC-CAST` | P2 heuristic | Prove that the admitted inputs preserve width, sign, and precision. Use checked conversions or an exact representation at domain boundaries. | `clippy::cast_possible_truncation`, `clippy::cast_possible_wrap`, `clippy::cast_sign_loss`, `clippy::cast_precision_loss` |
 
 ---
@@ -5531,6 +5532,7 @@ Nested conditional returns do not establish unconditional guards or first-item e
 
 - **Category:** Failure diagnostics. **Failure:** replacing an error with a constant while ignoring its cause loses distinctions and local diagnostic context.
 - **Canonical review:** retain source information or deliberately record and translate failures at the owning boundary. Preserve required redaction and do not leak secrets.
+- **Evidence:** [Clippy map_err_ignore](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#map_err_ignore), available to Doctor through `--cargo-diagnostics`, not a duplicate source rule.
 
 ### P-RUST-IGNORED-ARGUMENT-SUCCESS — Verify success reports against visible work
 
@@ -5842,7 +5844,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
 - P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.
-- P-RUST-ERROR-CAUSE-DISCARDED: detects map_err with a single wildcard-input closure returning a string literal or a qualified mixed-case path resembling a fieldless variant. Does not resolve the error type or redaction contract.
+- P-RUST-ERROR-CAUSE-DISCARDED: imports `clippy::map_err_ignore` when a Cargo capture enables it. A diagnostic does not establish that the internal cause should be exposed. The source heuristic was retired.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,

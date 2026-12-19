@@ -3621,14 +3621,6 @@ impl Store for Adapter {
     fn unrelated(&self, _: Data) -> Result<(), Error> { Ok(()) }
     fn remove(&self, key: Key) -> Result<(), Error> { backend::remove(key) }
 }
-fn errors() {
-    let constant = operation().map_err(|_| "failed");
-    let variant = operation().map_err(|_| DomainError::Unavailable);
-    let sourced = operation().map_err(|error| DomainError::from(error));
-    let recorded = operation().map_err(|error| { record(error); DomainError::Unavailable });
-    let dynamic = operation().map_err(|_| classify());
-    let generic = operation().map_err::<Other>(|_| DomainError::Unavailable);
-}
 #[cfg(test)]
 fn validate_fixture(_: Data) -> bool { true }
 "#;
@@ -3655,10 +3647,6 @@ fn validate_fixture(_: Data) -> bool { true }
         (
             "P-RUST-IGNORED-ARGUMENT-SUCCESS",
             &["fn save(", "fn update("][..],
-        ),
-        (
-            "P-RUST-ERROR-CAUSE-DISCARDED",
-            &["let constant =", "let variant ="][..],
         ),
     ] {
         let expected_lines: Vec<_> = source

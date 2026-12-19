@@ -153,6 +153,14 @@ fn lint(code: &str, message: &Diagnostic) -> Option<Lint> {
             message: "Clippy flagged a RefCell borrow that may remain active across suspension and conflict with reentrant access.",
             fix: "End the borrow in an inner lexical scope before suspension. Check its actual lifetime when an explicit drop is present.",
         },
+        "clippy::map_err_ignore" => Lint {
+            rule: RUST_ERROR_CAUSE_DISCARDED,
+            name: "Error mapping ignores its source",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            message: "Clippy found that a map_err closure ignores its source error. This does not establish that the public error should contain the original cause.",
+            fix: "Review whether the cause should be retained or recorded at the owning boundary. Preserve intentional redaction and do not expose sensitive details.",
+        },
         "clippy::or_fun_call" => Lint {
             rule: RUST_EAGER_FALLBACK_ALLOCATION,
             name: "Eager work in a fallback",

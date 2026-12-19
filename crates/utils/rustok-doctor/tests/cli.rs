@@ -232,10 +232,13 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         "P-RUST-CONSTANT-VALIDATION",
         "P-RUST-EMPTY-LOOKUP-CONTRACT",
         "P-RUST-PASSTHROUGH-FUNCTION",
-        "P-RUST-ERROR-CAUSE-DISCARDED",
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
+    assert_eq!(
+        report["patterns"]["P-RUST-ERROR-CAUSE-DISCARDED"],
+        "compiler"
+    );
     assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
     for rule in [
         "P-RUST-LARGE-STACK-ALLOCATION",
@@ -414,6 +417,64 @@ fn eager_fallback_is_imported_from_clippy_without_a_native_duplicate() {
         assert_eq!(finding["confidence"], "heuristic");
         assert_eq!(finding["evidence"]["kind"], "clippy");
         assert_eq!(finding["evidence"]["code"], "clippy::or_fun_call");
+    }
+}
+
+#[test]
+fn ignored_error_cause_is_imported_without_a_native_duplicate() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let file = Path::new("probe.rs");
+    let source = include_str!("fixtures/clippy_error_cause.rs");
+    let rule = "P-RUST-ERROR-CAUSE-DISCARDED";
+    let code = "clippy::map_err_ignore";
+    fs::write(root.join(file), source).unwrap();
+    let native = doctor(root, &["hygiene", "--path", "probe.rs", "--json"]);
+    assert!(native.status.success(), "{native:?}");
+    let native: Value = serde_json::from_slice(&native.stdout).unwrap();
+    assert!(
+        native["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| finding["pattern_id"] != rule)
+    );
+
+    let messages: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains("// import"))
+        .map(|(index, line)| compiler_message(code, file, index + 1, 1, line))
+        .collect();
+    assert_eq!(messages.len(), 3);
+    let mut duplicates = messages.clone();
+    duplicates.extend(messages.iter().cloned());
+    write_cargo_capture(&root.join("cargo.jsonl"), &duplicates, Some(true));
+
+    let imported = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "probe.rs",
+            "--rule",
+            rule,
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--json",
+        ],
+    );
+    assert!(imported.status.success(), "{imported:?}");
+    let imported: Value = serde_json::from_slice(&imported.stdout).unwrap();
+    let findings = imported["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), messages.len());
+    for finding in findings {
+        assert_eq!(finding["pattern_id"], rule);
+        assert_eq!(finding["confidence"], "heuristic");
+        assert_eq!(finding["evidence"]["kind"], "clippy");
+        assert_eq!(finding["evidence"]["code"], code);
+        let line = finding["line"].as_u64().unwrap() as usize;
+        assert!(source.lines().nth(line - 1).unwrap().ends_with("// import"));
     }
 }
 

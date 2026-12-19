@@ -150,7 +150,7 @@ Native I/O review additionally recognizes adjacent literal-URL reqwest GET reque
 
 Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures, and a narrow contains-before-push deduplication loop. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
 
-Native contract review additionally recognizes constant boolean validation/admission predicates with explicitly ignored inputs, unconditional empty lookup results, private direct forwarding functions, and constant map_err replacements that discard the source. Ignored-input unit success review also covers narrow operation-shaped implementation methods. Intentional no-op providers, redaction, adapter boundaries and owner contracts still require review.
+Native contract review additionally recognizes constant boolean validation/admission predicates with explicitly ignored inputs, unconditional empty lookup results, and private direct forwarding functions. Error-discarding map_err closures are imported from Clippy, not scanned natively. Ignored-input unit success review also covers narrow operation-shaped implementation methods. Intentional no-op providers, redaction, adapter boundaries and owner contracts still require review.
 
 Native logical review also recognizes direct self-comparisons, repeated and complementary simple predicates, repeated adjacent else-if conditions, same-name branch tails, discarded validation-like call results and arithmetic, opposite result guard outcomes, immediately shadowed configuration reads, and adjacent literal assignments to the same name. These remain heuristic: custom operators, intentional recovery, unit-returning validators, configuration precedence, and general state-transition ordering require owner evidence.
 
@@ -324,6 +324,11 @@ For a focused report, add e.g.
 The capture is produced separately with the intended Cargo command,
 crate, target, features and lint flags. An empty imported result is
 not proof that those files or lints were evaluated.
+
+For error-discard review, enable `-W clippy::map_err_ignore` in the
+scoped capture. Doctor reports it as `P-RUST-ERROR-CAUSE-DISCARDED`.
+Review deliberate redaction in context; discarding the internal error
+does not by itself justify exposing it publicly.
 
 The option accepts one complete Cargo JSON stream. Use a fresh capture of
 the working tree before running a gate. `--changed` and `--diff REF` select
