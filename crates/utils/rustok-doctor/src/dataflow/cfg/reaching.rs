@@ -15,7 +15,8 @@ pub(crate) use solver::{
 };
 #[cfg(test)]
 pub(crate) use solver::{
-    visit_matched_value_origins, visit_named_call_origins, visit_ordered_operations,
+    visit_discarded_await_origins, visit_matched_value_origins, visit_named_call_origins,
+    visit_ordered_operations,
     visit_ordered_operations_returning_local, visit_rechecked_cache_reads, visit_results_before_success,
     visit_returns_after_calls, visit_selected_field_origins, visit_success_before_mutations,
     visit_unclassified_retries,

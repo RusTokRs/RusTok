@@ -965,7 +965,7 @@ fn resource_reused(statement: &Stmt, receiver: &Ident) -> bool {
         && matches!(call.method.to_string().as_str(), "write" | "write_all" | "send" | "read" | "read_exact"))
 }
 
-fn result_spawn(expr: &Expr) -> bool {
+pub(in crate::hygiene) fn result_spawn(expr: &Expr) -> bool {
     let Expr::Call(call) = strip_parens(expr) else {
         return false;
     };
@@ -992,20 +992,23 @@ fn result_spawn(expr: &Expr) -> bool {
 }
 
 fn singly_joined(statement: &Stmt) -> Option<&Ident> {
-    let expr = discarded(statement)?;
+    name(singly_joined_handle(discarded(statement)?)?)
+}
+
+pub(in crate::hygiene) fn singly_joined_handle(expr: &Expr) -> Option<&Expr> {
     let Expr::Try(tried) = strip_parens(expr) else {
         return None;
     };
     if !tried.attrs.is_empty() {
         return None;
-    }
+    };
     let Expr::Await(awaited) = strip_parens(&tried.expr) else {
         return None;
     };
     if !awaited.attrs.is_empty() {
         return None;
-    }
-    name(&awaited.base)
+    };
+    Some(&awaited.base)
 }
 
 fn counter_direction(statement: &Stmt) -> Option<(&Ident, bool)> {

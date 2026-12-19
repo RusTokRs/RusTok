@@ -413,12 +413,12 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest D05.2 checkpoint: no owner-backed positive was found for the
-  pre-filter return review threshold. Keep the prototype test-only; revisit
-  it if an owner supplies a representative positive. Next: review the
-  existing spawned-task inner-result rule against real supervision and
-  shutdown contracts before widening its flow coverage. Doctor reports for
-  review and does not apply fixes. D04 and D05.2 acceptance remain pending.
+- Latest D05.2 slice: test-only provenance for a discarded inner result of
+  a spawned task (see D05.2). Next: compare it with legacy on more owner
+  task-supervision inputs and look for a real dropped inner result before
+  switching producers. The locale review threshold remains test-only with
+  no representative positive. Doctor reports for review and does not apply
+  fixes; D04 and D05.2 acceptance remain pending.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1825,6 +1825,26 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   the owner deliberately distinguishes a failed join from an ordinary
   startup rejection during shutdown. Use those contracts as separate
   controls; do not infer a lost task error from the count of question marks.
+  Spawned-result slice: a test-only preview for
+  `P-RUST-JOIN-INNER-RESULT-DISCARDED` links a singly propagated
+  `handle.await?` in a discarded statement or wildcard local to the exact
+  root-local `tokio::spawn` declaration with a Result-shaped async tail.
+  It shares the legacy source and join shape policy, but allows intervening
+  statements only when the reaching definition remains unique and known
+  and dominates the join. Replacement, shadowing, opaque effects and
+  deferred roots do not establish provenance. Double propagation, returning
+  or consuming the inner result, and non-Result-shaped or unrecognized
+  spawns are outside the candidate shape. A returned inner result and an
+  intentionally ignored startup rejection remain live owner controls.
+  This is syntactic evidence, not type resolution or a judgment on task
+  cancellation or shutdown policy. A wildcard discard can be deliberate;
+  compare the reviewer value against rustc's existing unused-result
+  diagnostics before proposing any public changes. Four regressions cover the legacy
+  adjacent positive, new separated wildcard, negative paths and the two
+  owner controls. The locked Doctor test-target compile check, scoped
+  remediation gate (all-targets Clippy), and diff check passed. Tests were
+  left to CI. No production producer, rule catalog or autofix changed.
+  Input main: `8e69b058248bb9d0445ed0e24a8af4f18551c39c`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
