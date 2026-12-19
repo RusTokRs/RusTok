@@ -3,7 +3,8 @@ use std::sync::Arc;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_taxonomy::{
     CreateTaxonomyTermInput, ModuleTermCreateInput, TaxonomyModule, TaxonomyOwnerReader,
-    TaxonomyScopeType, TaxonomyService, TaxonomyTermKind,
+    TaxonomyOwnerSnapshot, TaxonomyScopeType, TaxonomyService, TaxonomyTermKind,
+    in_process_taxonomy_owner,
 };
 use rustok_taxonomy_ports::TaxonomyTermNamesReadPort;
 use rustok_test_utils::db::setup_test_db;
@@ -229,30 +230,43 @@ async fn transaction_owner_reader_preserves_mixed_scope_and_rejects_foreign_tena
 
 #[tokio::test]
 async fn owner_reads_resolve_uncommitted_terms_on_the_caller_transaction() {
-    let (db, service) = setup().await;
+    let (db, _) = setup().await;
+    let owner = in_process_taxonomy_owner(db.clone(), None);
     let tenant_id = Uuid::new_v4();
     let txn = db.begin().await.unwrap();
-    let ids = service
-        .ensure_terms_for_module_in_tx(
+    let ids = owner
+        .ensure_module_tags_in_tx(
             &txn,
             tenant_id,
-            TaxonomyTermKind::Tag,
             "product",
             "en",
-            &["Uncommitted Tag".to_string()],
+            &["Uncommitted Tag".to_string(), "Uncommitted Tag".to_string()],
         )
         .await
         .unwrap();
-    let names = service
-        .resolve_term_names_in(&txn, tenant_id, &ids, "en", None)
+    assert_eq!(ids.len(), 1);
+    let names = owner
+        .read_term_names_on(
+            TaxonomyOwnerSnapshot::Transaction(&txn),
+            tenant_id,
+            &ids,
+            "fr",
+            Some("en"),
+        )
         .await
         .unwrap();
     assert_eq!(
         names.get(&ids[0]).map(String::as_str),
         Some("Uncommitted Tag")
     );
-    let foreign = service
-        .resolve_term_names_in(&txn, Uuid::new_v4(), &ids, "en", None)
+    let foreign = owner
+        .read_term_names_on(
+            TaxonomyOwnerSnapshot::Transaction(&txn),
+            Uuid::new_v4(),
+            &ids,
+            "en",
+            None,
+        )
         .await
         .unwrap();
     assert!(foreign.is_empty());
@@ -291,8 +305,14 @@ async fn owner_reads_resolve_uncommitted_terms_on_the_caller_transaction() {
         );
     }
     txn.rollback().await.unwrap();
-    let after = service
-        .resolve_term_names(tenant_id, &ids, "en", None)
+    let after = owner
+        .read_term_names_on(
+            TaxonomyOwnerSnapshot::Connection(&db),
+            tenant_id,
+            &ids,
+            "en",
+            None,
+        )
         .await
         .unwrap();
     assert!(after.is_empty());

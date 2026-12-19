@@ -9,7 +9,6 @@ use rustok_blog_ports::{
     BlogEditorialDraftPort, EditorialDraft, EditorialDraftRevision, SaveEditorialDraft,
     editorial_draft_permissions,
 };
-use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use super::ai_integration::{Admission, Integration};
@@ -32,14 +31,12 @@ fn embedded_drafts(runtime: &HostRuntimeContext) -> Option<Arc<dyn AiBlogDraftPo
     Some(Arc::new(EmbeddedBlogDrafts {
         admission,
         owner: (factory.0)(runtime)?,
-        db: runtime.db_clone(),
     }))
 }
 
 struct EmbeddedBlogDrafts {
     admission: Admission,
     owner: Arc<dyn BlogEditorialDraftPort>,
-    db: DatabaseConnection,
 }
 
 impl EmbeddedBlogDrafts {
@@ -50,18 +47,10 @@ impl EmbeddedBlogDrafts {
         target_present: bool,
     ) -> Result<PortContext, PortError> {
         let required = editorial_draft_permissions(target_present);
-        let (tenant, user) = self
+        let role = self
             .admission
-            .admit_request(&context, permissions, &required)
+            .admit_request_with_role(&context, permissions, &required)
             .await?;
-        let role = rustok_rbac::resolve_persisted_role_slug_on(&self.db, tenant, user)
-            .await
-            .map_err(|_| {
-                PortError::unavailable(
-                    "blog.editorial_scope_unavailable",
-                    "Blog scope is unavailable",
-                )
-            })?;
         context.roles = vec![role];
         context.claims = required.iter().map(ToString::to_string).collect();
         Ok(context)

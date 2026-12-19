@@ -199,6 +199,36 @@ impl SeaOrmModulePolicyRevisionConsumer {
         Ok((context, policy, state))
     }
 
+    /// Check the named module in the locked serving composition and tenant
+    /// policy. The resolver supplies verified package inputs, not the decision.
+    pub async fn lock_enabled_static_module_in_transaction(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        registry: &ModuleRegistry,
+        module_slug: &str,
+        resolve_inputs: impl FnOnce(crate::ModuleCompositionSnapshot) -> Result<
+            (Vec<String>, Vec<crate::ModuleEffectivePolicyCoRequisite>),
+            ModuleLifecycleDbWriterError,
+        >,
+    ) -> Result<bool, ModuleLifecycleDbWriterError> {
+        let (selected, policy, _) = self
+            .lock_active_static_policy_in_transaction(transaction, tenant_id, registry, |snapshot| {
+                let selected = snapshot
+                    .manifest
+                    .get("modules")
+                    .and_then(serde_json::Value::as_object)
+                    .ok_or_else(|| ModuleLifecycleDbWriterError::Configuration(
+                        "serving composition has an invalid module selection".into(),
+                    ))?
+                    .contains_key(module_slug);
+                let (defaults, corequisites) = resolve_inputs(snapshot)?;
+                Ok((selected, defaults, corequisites))
+            })
+            .await?;
+        Ok(selected && policy.decision(module_slug).enabled)
+    }
+
     /// Applies a predecessor-bound transition on an owner-open transaction.
     ///
     /// Owner state mutation, outbox append, and cursor advancement can therefore

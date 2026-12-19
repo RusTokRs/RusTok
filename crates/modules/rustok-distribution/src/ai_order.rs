@@ -7,11 +7,11 @@ use rustok_ai::order_status_reader::{
 use rustok_api::{
     HostRuntimeContext, Permission, PortActorKind, PortContext, PortError,
     SharedStaticModuleSettingsReader, has_effective_permission,
-    module_policy::SharedModuleEffectivePolicyReader,
+    module_policy::{SharedActiveModuleCompositionReader, SharedModuleEffectivePolicyReader},
 };
-use rustok_core::{PermissionScope, SecurityContext, UserRole};
-use rustok_order::{InProcessOrderStatusReader, OrderStatusRequest};
-use sea_orm::DatabaseConnection;
+use rustok_order::{
+    OrderStatusRequest, TenantOrderStatusReadPort, tenant_order_status_reader_from_host,
+};
 use uuid::Uuid;
 
 pub(crate) fn register(
@@ -29,21 +29,21 @@ pub(crate) fn register(
 fn embedded_reader(context: &HostRuntimeContext) -> Option<Arc<dyn AiOrderStatusReader>> {
     let policy = context.shared_get::<SharedModuleEffectivePolicyReader>()?;
     let settings = context.shared_get::<SharedStaticModuleSettingsReader>()?;
-    let db = context.db_clone();
-    let owner = InProcessOrderStatusReader::new(db.clone());
+    let composition = context.shared_get::<SharedActiveModuleCompositionReader>()?;
+    let owner = tenant_order_status_reader_from_host(context)?;
     Some(Arc::new(EmbeddedOrderStatusReader {
         policy,
         settings,
+        composition,
         owner,
-        db,
     }))
 }
 
 struct EmbeddedOrderStatusReader {
     policy: SharedModuleEffectivePolicyReader,
     settings: SharedStaticModuleSettingsReader,
-    owner: InProcessOrderStatusReader,
-    db: DatabaseConnection,
+    composition: SharedActiveModuleCompositionReader,
+    owner: Arc<dyn TenantOrderStatusReadPort>,
 }
 
 #[async_trait::async_trait]
@@ -60,7 +60,7 @@ impl AiOrderStatusReader for EmbeddedOrderStatusReader {
                 "Tenant-wide Order read permission is required",
             )
         };
-        let user_id = Uuid::parse_str(&context.actor.id)
+        Uuid::parse_str(&context.actor.id)
             .ok()
             .filter(|id| !id.is_nil() && context.actor.kind == PortActorKind::User)
             .ok_or_else(deny)?;
@@ -95,18 +95,42 @@ impl AiOrderStatusReader for EmbeddedOrderStatusReader {
 
         // Only the admitted manifest may supply an inherited default. A
         // previously installed pair must first pass the maintenance cutover.
-        let composition = rustok_modules::ModuleControlPlane::new(self.db.clone())
-            .composition()
-            .active_snapshot()
+        let transition = || {
+            PortError::unavailable(
+                "ai_order.transition_required",
+                "Unresolved AI Order integration settings",
+            )
+        };
+        let composition = match self
+            .composition
+            .0
+            .integration_profile("order", "ai_order_connector", ORDER_STATUS_DEFAULT)
             .await
-            .map_err(|_| {
-                PortError::unavailable("ai_order.composition_unavailable", "No serving composition")
-            })?;
-        let manifest = &composition.manifest;
-        if !manifest["modules"]["ai"].is_object()
-            || !manifest["modules"]["order"].is_object()
-            || manifest["modules"].get("ai_order_connector").is_some()
         {
+            Ok(profile) => profile,
+            Err(error) if error.code == "modules.integration_defaults_invalid" => {
+                if self
+                    .settings
+                    .0
+                    .settings(tenant_id, "ai_order_connector")
+                    .await?
+                    .is_some()
+                {
+                    return Err(transition());
+                }
+                return Err(PortError::unavailable(
+                    "ai_order.profile_invalid",
+                    "Invalid AI Order status default",
+                ));
+            }
+            Err(_) => {
+                return Err(PortError::unavailable(
+                    "ai_order.composition_unavailable",
+                    "No serving composition",
+                ));
+            }
+        };
+        if !composition.ai_selected || !composition.owner_selected || composition.retired_selected {
             return Err(PortError::unavailable(
                 "ai_order.composition_incompatible",
                 "AI Order status requires an admitted owner-only composition",
@@ -121,27 +145,9 @@ impl AiOrderStatusReader for EmbeddedOrderStatusReader {
             .await?
             .is_some()
         {
-            return Err(PortError::unavailable(
-                "ai_order.transition_required",
-                "Unresolved AI Order integration settings",
-            ));
+            return Err(transition());
         }
-        let defaults = &manifest["settings"]["integration_defaults"];
-        if !defaults.is_null() && !defaults.is_object() {
-            return Err(PortError::unavailable(
-                "ai_order.profile_invalid",
-                "Invalid integration defaults",
-            ));
-        }
-        let inherited = match defaults.get(ORDER_STATUS_DEFAULT) {
-            None => false,
-            Some(value) => value.as_bool().ok_or_else(|| {
-                PortError::unavailable(
-                    "ai_order.profile_invalid",
-                    "Invalid AI Order status default",
-                )
-            })?,
-        };
+        let inherited = composition.default_enabled.unwrap_or(false);
         let settings = self.settings.0.settings(tenant_id, "ai").await?;
         if !order_status_enabled(settings.as_ref().map(|row| &row.settings), inherited)? {
             return Err(PortError::unavailable(
@@ -150,40 +156,22 @@ impl AiOrderStatusReader for EmbeddedOrderStatusReader {
             ));
         }
 
-        // A customer's Orders:Read grant is own-row only. Resolve the persisted
-        // role instead of inferring staff status from a list of permissions.
-        let role = rustok_rbac::resolve_persisted_role_slug_on(&self.db, tenant_id, user_id)
-            .await
-            .map_err(|_| {
-                PortError::unavailable(
-                    "ai_order.scope_unavailable",
-                    "Order read scope is unavailable",
-                )
-            })?
-            .parse::<UserRole>()
-            .unwrap_or(UserRole::Customer);
-        let current = rustok_rbac::resolve_persisted_permissions_on(&self.db, &tenant_id, &user_id)
-            .await
-            .map_err(|_| {
-                PortError::unavailable(
-                    "ai_order.grants_unavailable",
-                    "Order read permissions are unavailable",
-                )
-            })?;
-        if !has_effective_permission(&current, &required) {
-            return Err(deny());
-        }
-        let scope =
-            SecurityContext::from_permissions(role, Some(user_id), permissions.iter().copied())
-                .get_scope(required.resource, required.action);
-        if scope != PermissionScope::All {
-            return Err(deny());
-        }
-
         let status = self
             .owner
-            .read_order_status(context, OrderStatusRequest { order_id })
-            .await?;
+            .read_tenant_order_status(context, permissions, OrderStatusRequest { order_id })
+            .await
+            .map_err(|error| match error.code.as_str() {
+                "order.tenant_status_permission_denied" => deny(),
+                "rbac.persisted_role_unavailable" => PortError::unavailable(
+                    "ai_order.scope_unavailable",
+                    "Order read scope is unavailable",
+                ),
+                "rbac.persisted_grants_unavailable" => PortError::unavailable(
+                    "ai_order.grants_unavailable",
+                    "Order read permissions are unavailable",
+                ),
+                _ => error,
+            })?;
         Ok(AiOrderStatusSnapshot {
             order_id: status.order_id,
             status: status.status,

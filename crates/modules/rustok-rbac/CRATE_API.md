@@ -11,6 +11,11 @@
     Consumer imports live in [`rustok-rbac-ports`](ports/README.md);
     provider construction remains in `rustok-rbac`.
   - `RbacPermissionDecisionProvider` wrapping authoritative `PermissionResolver`.
+- **Persisted user authority**: `DatabasePersistedUserAuthorityReader::shared`
+  binds the owner reader for trusted background callers. It reads uncached
+  grants for one exact tenant and user; if role is requested, both facts
+  come from a single read snapshot. It is not a replacement for an
+  authenticated principal or a transaction-bound write authorization.
 - **Permission Resolution & Evaluation**:
   - `PermissionResolver`, `RuntimePermissionResolver`, `RelationPermissionStore`
   - `RelationPermissionStore::load_permissions_for_user` requires a coherent

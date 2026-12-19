@@ -218,33 +218,41 @@ async fn lock_static_module_policy_snapshot_in_transaction(
 
     ModuleControlPlane::new(db.clone())
         .policy_revision_consumer()
-        .lock_active_static_policy_in_transaction(tx, tenant_id, registry, |owner_snapshot| {
-            let snapshot =
-                super::platform_composition::PlatformCompositionService::snapshot_from_owner(
-                    owner_snapshot,
-                )
-                .map_err(|error| ModuleLifecycleDbWriterError::Configuration(error.to_string()))?;
-            let defaults = snapshot.manifest.settings.default_enabled.clone();
-            let corequisites =
-                crate::modules::ManifestManager::module_policy_corequisites(&snapshot.manifest)
-                    .map_err(|error| ModuleLifecycleDbWriterError::Configuration(error.to_string()))?
-                    .into_iter()
-                    .flat_map(|(module_slug, required_modules)| {
-                        required_modules.into_iter().map(
-                            move |(required_module_slug, version_requirement)| {
-                                rustok_modules::ModuleEffectivePolicyCoRequisite {
-                                    module_slug: module_slug.clone(),
-                                    required_module_slug,
-                                    version_requirement,
-                                }
-                            },
-                        )
-                    })
-                    .collect();
-            Ok((snapshot, defaults, corequisites))
-        })
+        .lock_active_static_policy_in_transaction(tx, tenant_id, registry, resolve_locked_static_policy_inputs)
         .await
         .map_err(|error| Error::Message(format!("module policy lock failed: {error}")))
+}
+
+fn resolve_locked_static_policy_inputs(
+    owner_snapshot: rustok_modules::ModuleCompositionSnapshot,
+) -> Result<(
+    super::platform_composition::PlatformCompositionSnapshot,
+    Vec<String>,
+    Vec<rustok_modules::ModuleEffectivePolicyCoRequisite>,
+), ModuleLifecycleDbWriterError> {
+    let snapshot =
+        super::platform_composition::PlatformCompositionService::snapshot_from_owner(
+            owner_snapshot,
+        )
+        .map_err(|error| ModuleLifecycleDbWriterError::Configuration(error.to_string()))?;
+    let defaults = snapshot.manifest.settings.default_enabled.clone();
+    let corequisites =
+        crate::modules::ManifestManager::module_policy_corequisites(&snapshot.manifest)
+            .map_err(|error| ModuleLifecycleDbWriterError::Configuration(error.to_string()))?
+            .into_iter()
+            .flat_map(|(module_slug, required_modules)| {
+                required_modules.into_iter().map(
+                    move |(required_module_slug, version_requirement)| {
+                        rustok_modules::ModuleEffectivePolicyCoRequisite {
+                            module_slug: module_slug.clone(),
+                            required_module_slug,
+                            version_requirement,
+                        }
+                    },
+                )
+            })
+            .collect();
+    Ok((snapshot, defaults, corequisites))
 }
 
 /// Begin a Flex owner transaction with the tenant-parent fence only.
@@ -353,39 +361,15 @@ pub(super) async fn begin_governed_flex_write(
     }
 }
 
-/// Blog scheduled publication uses the same tenant and Modules fences as
-/// other governed owner commands. Retain them through the Blog outbox commit.
 #[cfg(feature = "mod-blog")]
-pub(crate) struct BlogScheduledPublishAdmission {
-    pub db: DatabaseConnection,
-    pub registry: ModuleRegistry,
-}
-
-#[cfg(feature = "mod-blog")]
-#[async_trait]
-impl rustok_blog::services::ScheduledPublishAdmission for BlogScheduledPublishAdmission {
-    async fn admit(
-        &self,
-        transaction: &sea_orm::DatabaseTransaction,
-        tenant_id: uuid::Uuid,
-    ) -> rustok_blog::BlogResult<()> {
-        use rustok_blog::BlogError;
-        if !rustok_auth::lock_active_auth_tenant(transaction, tenant_id).await? {
-            return Err(BlogError::Forbidden("Blog tenant is unavailable".into()));
-        }
-        let (snapshot, policy, _) = lock_static_module_policy_snapshot_in_transaction(
-            &self.db, transaction, &self.registry, tenant_id,
-        )
-        .await
-        .map_err(|error| {
-            tracing::warn!(tenant_id = %tenant_id, error = %error, "Blog scheduled policy unavailable");
-            BlogError::invariant("Blog scheduled publication policy unavailable")
-        })?;
-        if !snapshot.manifest.modules.contains_key("blog") || !policy.decision("blog").enabled {
-            return Err(BlogError::Forbidden("Blog is not enabled for this tenant".into()));
-        }
-        Ok(())
-    }
+pub(crate) fn blog_scheduled_publish_admission(
+    db: DatabaseConnection,
+    registry: ModuleRegistry,
+) -> rustok_blog::services::SharedScheduledPublishAdmission {
+    rustok_distribution::blog_scheduled_publish_admission(db, registry, |snapshot| {
+        let (_, defaults, corequisites) = resolve_locked_static_policy_inputs(snapshot)?;
+        Ok((defaults, corequisites))
+    })
 }
 
 /// Product executes this adapter on its own receipt-bound mutation transaction.

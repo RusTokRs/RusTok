@@ -527,9 +527,12 @@ pub fn attach_commerce_provider_registries(
     };
 
     #[cfg(feature = "mod-product")]
-    let product_taxonomy = Some(rustok_distribution::in_process_product_taxonomy_port(
-        server.db_clone(),
-    ));
+    let product_taxonomy = Some(
+        host.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>()
+            .or_else(|| server.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>())
+            .map(|factory| (factory.0)(server.db_clone()))
+            .unwrap_or_else(|| rustok_distribution::in_process_product_taxonomy_port(server.db_clone())),
+    );
 
     #[cfg(feature = "mod-product")]
     let host = {
@@ -989,6 +992,39 @@ mod product_catalog_read_port_tests {
             host.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
                 .is_some()
         );
+    }
+
+    #[tokio::test]
+    async fn uses_host_selected_product_taxonomy_factory_before_server_default() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use rustok_product::ports::{ProductTaxonomyPortFactory, SharedProductTaxonomyPort};
+
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+        fn selected_factory(db: sea_orm::DatabaseConnection) -> SharedProductTaxonomyPort {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+            rustok_distribution::in_process_product_taxonomy_port(db)
+        }
+
+        fn server_factory(_: sea_orm::DatabaseConnection) -> SharedProductTaxonomyPort {
+            panic!("the selected host factory must take precedence");
+        }
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        server.shared_insert(ProductTaxonomyPortFactory(server_factory));
+        server.shared_insert(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
+            db.clone(),
+        ))));
+        let host = rustok_api::HostRuntimeContext::new(db)
+            .with_shared_value(ProductTaxonomyPortFactory(selected_factory));
+
+        let attached = attach_commerce_provider_registries(host, &server).unwrap();
+
+        assert_eq!(CALLS.load(Ordering::Relaxed), 1);
+        assert!(attached.shared_get::<rustok_product::ProductCatalogReadRuntime>().is_some());
+        assert!(attached.shared_get::<rustok_product::ProductCatalogCommandRuntime>().is_some());
     }
 
     #[tokio::test]

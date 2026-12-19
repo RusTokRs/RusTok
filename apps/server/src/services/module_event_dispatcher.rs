@@ -755,6 +755,18 @@ pub fn build_shared_runtime_extensions_with_host_providers(
         static_settings_reader,
     ));
 
+    #[cfg(feature = "mod-ai")]
+    {
+        if !extensions.contains::<rustok_api::module_policy::SharedActiveModuleCompositionReader>() {
+            extensions.insert(rustok_modules::DatabaseActiveModuleCompositionReader::shared(
+                db.clone(),
+            ));
+        }
+        if !extensions.contains::<rustok_api::tenant_rbac::SharedPersistedUserAuthorityReader>() {
+            extensions.insert(rustok_rbac::DatabasePersistedUserAuthorityReader::shared(db.clone()));
+        }
+    }
+
     // Canonical route resolution is owned by content orchestration, which
     // dispatches to Blog and Forum owner tables. SEO receives the port here.
     #[cfg(all(

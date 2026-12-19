@@ -130,16 +130,16 @@ async fn binding_checks_owner_policy_and_persists_a_localized_asset() {
     let mut extensions = crate::build_runtime_extensions(&registry).unwrap();
     assert!(super::register(&mut extensions).is_err());
     let factory = extensions.get::<SharedGeneratedImageSinkFactory>().unwrap();
-    let incomplete = extensions
-        .apply_to_host_runtime(HostRuntimeContext::new(db.clone()))
-        .with_shared_value(storage.clone())
-        .with_shared_value(fixtures::settings(&db));
+    let incomplete = fixtures::owner_readers(
+        extensions.apply_to_host_runtime(HostRuntimeContext::new(db.clone()))
+            .with_shared_value(storage.clone()),
+        &db,
+    );
     assert!((factory.0)(&incomplete).is_none());
     let host = incomplete.with_shared_value(SharedModuleEffectivePolicyReader(policy.clone()));
     assert!(
         (factory.0)(
-            &HostRuntimeContext::new(db.clone())
-                .with_shared_value(fixtures::settings(&db))
+            &fixtures::owner_readers(HostRuntimeContext::new(db.clone()), &db)
                 .with_shared_value(SharedModuleEffectivePolicyReader(policy.clone()))
         )
         .is_none()

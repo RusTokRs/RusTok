@@ -20,3 +20,9 @@ Registration does not certify embedded provenance or authorize the host to
 replace Order/Inventory transactional paths. Local checkout compensation, stock
 effects and commits stay with their current owner and transaction. This is a
 trusted native registration contract, not a new remote transport.
+
+For AI enrichment, `TenantOrderStatusReadPort` exposes only the read-only status
+projection. The owner requires a current tenant-wide Order read grant and an
+authenticated user. Own-row grants never admit this port. The caller's
+authenticated permission snapshot narrows, but never replaces, persisted
+RBAC authority. This is not the checkout execution contract.

@@ -16,6 +16,8 @@ mod category_presentation;
 #[cfg(feature = "server")]
 pub mod dto;
 #[cfg(feature = "server")]
+mod embedded_owner;
+#[cfg(feature = "server")]
 pub mod entities;
 #[cfg(feature = "server")]
 pub mod error;
@@ -84,6 +86,11 @@ pub use dto::{
     TaxonomyCategoryMediaId, TaxonomyCategoryPlacement, TaxonomyCategoryPresentation,
     TaxonomyModuleCategoryImageTarget, TaxonomyScopeType, TaxonomyTermKind, TaxonomyTermListItem,
     TaxonomyTermResponse, TaxonomyTranslationApplyResult, UpdateTaxonomyTermInput,
+};
+#[cfg(feature = "server")]
+pub use embedded_owner::{
+    EmbeddedTaxonomyOwnerPort, TaxonomyOwnerSnapshot, in_process_taxonomy_owner,
+    lock_module_category_revision_in_tx,
 };
 #[cfg(feature = "server")]
 pub use error::{TaxonomyError, TaxonomyResult};

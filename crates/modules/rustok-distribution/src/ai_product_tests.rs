@@ -135,7 +135,7 @@ async fn registered_factory_preserves_owner_profiles_and_enforces_tenant_permiss
     let factory = extensions.get::<SharedAiProductCatalogFactory>().unwrap();
     let db = Database::connect("sqlite::memory:").await.unwrap();
     fixtures::prepare(&db, "product", "ai.product_catalog").await;
-    let host = HostRuntimeContext::new(db.clone()).with_shared_value(fixtures::settings(&db));
+    let host = fixtures::owner_readers(HostRuntimeContext::new(db.clone()), &db);
     let policy = Arc::new(TenantPolicy {
         product: AtomicBool::new(true),
     });
@@ -167,6 +167,19 @@ async fn registered_factory_preserves_owner_profiles_and_enforces_tenant_permiss
         .with_shared_value(ProductCatalogReadRuntime::external(fixture.clone()))
         .with_shared_value(ProductCatalogCommandRuntime::external(owner));
     assert!((factory.0)(&external).unwrap().writer.is_some());
+    let missing_authority = HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_modules::DatabaseStaticModuleSettingsReader::shared(db.clone()))
+        .with_shared_value(rustok_modules::DatabaseActiveModuleCompositionReader::shared(db.clone()))
+        .with_shared_value(SharedModuleEffectivePolicyReader(policy.clone()))
+        .with_shared_value(ProductCatalogReadRuntime::external(fixture.clone()));
+    assert!((factory.0)(&missing_authority).is_none());
+    let missing_composition = HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_modules::DatabaseStaticModuleSettingsReader::shared(db.clone()))
+        .with_shared_value(rustok_rbac::DatabasePersistedUserAuthorityReader::shared(db.clone()))
+        .with_shared_value(SharedModuleEffectivePolicyReader(policy.clone()))
+        .with_shared_value(ProductCatalogReadRuntime::external(fixture.clone()));
+    assert!((factory.0)(&missing_composition).is_none());
+
     let selected = host
         .with_shared_value(ProductCatalogReadRuntime::new(
             fixture.clone(),

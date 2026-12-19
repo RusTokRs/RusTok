@@ -83,6 +83,29 @@ impl std::fmt::Debug for SharedTenantRbacCatalog {
     }
 }
 
+/// Uncached authorization snapshot for a user in one exact tenant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersistedUserAuthority {
+    pub permissions: Vec<crate::Permission>,
+    pub role_slug: Option<String>,
+}
+
+/// RBAC owner read for trusted host consumers such as background AI work.
+/// When requested, role and grants describe the same database snapshot. It
+/// does not authenticate a principal or fence a later command.
+#[async_trait::async_trait]
+pub trait PersistedUserAuthorityReader: Send + Sync {
+    async fn read(
+        &self,
+        tenant_id: Uuid,
+        user_id: Uuid,
+        include_role: bool,
+    ) -> Result<PersistedUserAuthority, crate::PortError>;
+}
+
+#[derive(Clone)]
+pub struct SharedPersistedUserAuthorityReader(pub Arc<dyn PersistedUserAuthorityReader>);
+
 #[cfg(test)]
 mod tests {
     use super::*;

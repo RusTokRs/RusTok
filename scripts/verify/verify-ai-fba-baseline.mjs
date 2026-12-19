@@ -101,8 +101,14 @@ const orderStatusReader = read(orderDependency.source);
 hasAll(orderStatusReader, ['trait AiOrderStatusReader', 'async fn read_order_status'], 'AI order status contract');
 hasNone(orderStatusReader, ['CheckoutCompletionPort', 'complete_checkout', 'rustok_order::'], 'AI order status contract');
 const orderBinding = read(orderDependency.adapter_source);
-hasAll(orderBinding, ['resolve_persisted_permissions_on', 'SharedStaticModuleSettingsReader', 'order_status_enabled', 'InProcessOrderStatusReader', 'resolve_persisted_role_slug_on',
-  'PermissionScope::All', 'Permission::ORDERS_READ', 'SharedModuleEffectivePolicyReader'], 'Order binding owner admission');
+hasAll(orderBinding, ['SharedStaticModuleSettingsReader', 'SharedActiveModuleCompositionReader',
+  'order_status_enabled', 'TenantOrderStatusReadPort', 'tenant_order_status_reader_from_host',
+  'Permission::ORDERS_READ', 'SharedModuleEffectivePolicyReader'], 'Order binding owner contracts');
+hasNone(orderBinding, ['resolve_persisted_permissions_on', 'resolve_persisted_role_slug_on',
+  'InProcessOrderStatusReader', '.active_snapshot()'], 'Order binding does not inspect owner persistence');
+const orderOwner = read('crates/modules/rustok-order/src/tenant_status.rs');
+hasAll(orderOwner, ['SharedPersistedUserAuthorityReader', 'PermissionScope::All',
+  'has_effective_permission(&authority.permissions', 'Permission::ORDERS_READ'], 'Order tenant-wide status admission');
 
 const authRegistryPath = 'crates/modules/rustok-auth/contracts/auth-fba-registry.json';
 const authRegistry = json(authRegistryPath);

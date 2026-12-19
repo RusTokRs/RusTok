@@ -61,11 +61,21 @@ supplies those storage migrations.
 The `rustok-distribution` library test
 `selected_taxonomy_composes_without_content` passed with only `mod-taxonomy`
 enabled. It verified the composition with Taxonomy and Outbox registered.
-Distribution composes the native Product and Groups adapters from Taxonomy's
-public owner methods and each consumer's local contract. Taxonomy builds
-independently of both consumer runtimes. Their shared database
-operations still execute on the caller's transaction. Moving those operations
-across processes requires a separate consistency contract.
+Distribution composes the native Product and Groups adapters from each
+consumer's local contract and Taxonomy's `EmbeddedTaxonomyOwnerPort`. Taxonomy
+owns term-name resolution, tag creation, category projections and presentation
+preparation; Distribution no longer constructs the concrete Taxonomy service.
+Product keeps strict hierarchy projection and Groups retains its existing
+projection rules. Category writes use the Taxonomy-owned hierarchy → term →
+revision lock sequence. Name reads after a write, category CAS and mutation
+continue on the caller's transaction. Neither this port nor a selected native
+factory implies equivalent remote support.
+
+Explicit Product and Groups factories remain selected over the embedded
+baseline; the server's Product catalog composition uses the registered factory
+as well. Existing rollback, locale and scoped-category integration tests
+continue to exercise these calls. The new server factory-precedence regression
+is source coverage; execution remains pending.
 [Native Taxonomy composition](../../../../DECISIONS/2026-11-25-taxonomy-native-composition.md)
 
 Distribution's focused SQLite tests passed for the Product same-ID category

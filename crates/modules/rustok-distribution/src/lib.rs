@@ -46,7 +46,7 @@ pub mod pricing_index;
 #[cfg(feature = "mod-blog")]
 mod static_write_admission;
 #[cfg(feature = "mod-blog")]
-pub use static_write_admission::attach_standalone_blog_admission;
+pub use static_write_admission::{attach_standalone_blog_admission, blog_scheduled_publish_admission};
 #[cfg(feature = "mod-product")]
 pub mod product_index;
 #[cfg(feature = "mod-product")]
@@ -153,7 +153,10 @@ pub fn build_runtime_extensions(
         ));
     }
     #[cfg(all(feature = "mod-groups", feature = "mod-taxonomy"))]
-    if registry.contains("groups") && registry.contains("taxonomy") {
+    if registry.contains("groups")
+        && registry.contains("taxonomy")
+        && !extensions.contains::<rustok_groups::ports::GroupTaxonomyPortFactory>()
+    {
         extensions.insert(rustok_groups::ports::GroupTaxonomyPortFactory(
             groups_taxonomy_port::in_process_group_taxonomy_port,
         ));

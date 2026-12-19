@@ -13,6 +13,7 @@ use crate::services::{
     OrderCheckoutIdentityError, OrderCheckoutIdentityJournal, RecordOrderCheckoutIdentity,
 };
 use crate::{OrderError, OrderResponse, OrderService, OrderStatusKind};
+pub use rustok_order_ports::{OrderStatusRequest, OrderStatusSnapshot};
 
 const ORDER_PORT_BOUNDARY: &str = "order_port";
 
@@ -1102,11 +1103,6 @@ pub struct CheckoutResultByOperationRequest {
     pub checkout_operation_id: Uuid,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct OrderStatusRequest {
-    pub order_id: Uuid,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CheckoutCompletionSnapshot {
     pub order_id: Uuid,
@@ -1114,29 +1110,6 @@ pub struct CheckoutCompletionSnapshot {
     pub currency_code: String,
     pub total: Decimal,
     pub payment_collection_id: Option<Uuid>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct OrderStatusSnapshot {
-    pub order_id: Uuid,
-    pub status: String,
-    pub paid: bool,
-    pub shipped: bool,
-    pub delivered: bool,
-    pub total_amount: Decimal,
-}
-
-impl OrderStatusSnapshot {
-    pub fn from_response(response: &OrderResponse) -> Self {
-        Self {
-            order_id: response.id,
-            status: response.status.clone(),
-            paid: response.paid_at.is_some(),
-            shipped: response.shipped_at.is_some(),
-            delivered: response.delivered_at.is_some(),
-            total_amount: response.total_amount,
-        }
-    }
 }
 
 impl CheckoutCompletionSnapshot {
