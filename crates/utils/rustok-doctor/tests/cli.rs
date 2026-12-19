@@ -232,10 +232,13 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         "P-RUST-CONSTANT-VALIDATION",
         "P-RUST-EMPTY-LOOKUP-CONTRACT",
         "P-RUST-PASSTHROUGH-FUNCTION",
-        "P-RUST-ERROR-CAUSE-DISCARDED",
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
+    assert_eq!(
+        report["patterns"]["P-RUST-ERROR-CAUSE-DISCARDED"],
+        "compiler"
+    );
     assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
     for rule in [
         "P-RUST-LARGE-STACK-ALLOCATION",
@@ -418,6 +421,64 @@ fn eager_fallback_is_imported_from_clippy_without_a_native_duplicate() {
 }
 
 #[test]
+fn ignored_error_cause_is_imported_without_a_native_duplicate() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let file = Path::new("probe.rs");
+    let source = include_str!("fixtures/clippy_error_cause.rs");
+    let rule = "P-RUST-ERROR-CAUSE-DISCARDED";
+    let code = "clippy::map_err_ignore";
+    fs::write(root.join(file), source).unwrap();
+    let native = doctor(root, &["hygiene", "--path", "probe.rs", "--json"]);
+    assert!(native.status.success(), "{native:?}");
+    let native: Value = serde_json::from_slice(&native.stdout).unwrap();
+    assert!(
+        native["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| finding["pattern_id"] != rule)
+    );
+
+    let messages: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains("// import"))
+        .map(|(index, line)| compiler_message(code, file, index + 1, 1, line))
+        .collect();
+    assert_eq!(messages.len(), 3);
+    let mut duplicates = messages.clone();
+    duplicates.extend(messages.iter().cloned());
+    write_cargo_capture(&root.join("cargo.jsonl"), &duplicates, Some(true));
+
+    let imported = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "probe.rs",
+            "--rule",
+            rule,
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--json",
+        ],
+    );
+    assert!(imported.status.success(), "{imported:?}");
+    let imported: Value = serde_json::from_slice(&imported.stdout).unwrap();
+    let findings = imported["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), messages.len());
+    for finding in findings {
+        assert_eq!(finding["pattern_id"], rule);
+        assert_eq!(finding["confidence"], "heuristic");
+        assert_eq!(finding["evidence"]["kind"], "clippy");
+        assert_eq!(finding["evidence"]["code"], code);
+        let line = finding["line"].as_u64().unwrap() as usize;
+        assert!(source.lines().nth(line - 1).unwrap().ends_with("// import"));
+    }
+}
+
+#[test]
 fn string_map_err_reports_only_compiler_confirmed_mismatches() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -431,13 +492,16 @@ fn incomplete(r: Result<(), u8>) { let _result = r.map_err(Error::Validation); }
 "#;
     let id = "P-MAP-ERR-STRING-CONVERSION-MISMATCH";
     fs::write(root.join(file), source).unwrap();
-    let scan = doctor(
-        root,
-        &["hygiene", "--path", "probe.rs", "--rule", id, "--json"],
-    );
+    let scan = doctor(root, &["hygiene", "--path", "probe.rs", "--json"]);
     assert!(scan.status.success(), "{scan:?}");
     let scan: Value = serde_json::from_slice(&scan.stdout).unwrap();
-    assert_eq!(scan["findings"], json!([]));
+    assert!(
+        scan["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| finding["pattern_id"] != id)
+    );
     let diagnostics = [
         (3, "Result::<T, E>::map_err", "String"),
         (4, "Option::<T>::map", "String"),
@@ -1555,6 +1619,79 @@ fn rule_filter_constrains_report_and_baseline_counts() {
         json!(["P-RUST-CHAR-COUNT-FOR-LIMIT", "P-ZERO-INCLUDE"])
     );
     assert_eq!(multi["findings"], default["findings"]);
+}
+
+#[test]
+fn compiler_rule_filter_requires_a_capture_instead_of_reporting_zero() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let file = Path::new("probe.rs");
+    let source = "include!(\"old.rs\");";
+    fs::write(root.join(file), source).unwrap();
+    let compiler = "P-MAP-ERR-STRING-CONVERSION-MISMATCH";
+    let clippy = "P-RUST-EAGER-FALLBACK-ALLOCATION";
+    let native = "P-ZERO-INCLUDE";
+    let mixed = format!("{native},{clippy},{compiler}");
+    for (selector, ids) in [
+        (compiler, compiler.to_owned()),
+        (clippy, clippy.to_owned()),
+        (mixed.as_str(), format!("{compiler}, {clippy}")),
+    ] {
+        let output = doctor(
+            root,
+            &[
+                "hygiene", "--path", "probe.rs", "--rule", selector, "--json",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!(
+                "--rule {ids}: compiler rules require --cargo-diagnostics FILE"
+            )),
+            "{output:?}"
+        );
+    }
+    for selection in [&["--staged"][..], &["--changed", "--only-new"][..]] {
+        let mut args = vec!["hygiene", "--rule", compiler];
+        args.extend_from_slice(selection);
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("compiler rules cannot be selected with --staged or --only-new"),
+            "{output:?}"
+        );
+    }
+
+    let native_scan = doctor(
+        root,
+        &["hygiene", "--path", "probe.rs", "--rule", native, "--json"],
+    );
+    assert!(native_scan.status.success(), "{native_scan:?}");
+    let native_scan: Value = serde_json::from_slice(&native_scan.stdout).unwrap();
+    assert_eq!(native_scan["total_findings"], 1);
+
+    write_cargo_capture(&root.join("cargo.jsonl"), &[], Some(true));
+    let imported = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "probe.rs",
+            "--rule",
+            &mixed,
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--json",
+        ],
+    );
+    assert!(imported.status.success(), "{imported:?}");
+    let imported: Value = serde_json::from_slice(&imported.stdout).unwrap();
+    assert_eq!(imported["cargo_diagnostics"]["build_succeeded"], true);
+    assert_eq!(imported["findings"], native_scan["findings"]);
+    assert_eq!(imported["rule_filter"], json!([compiler, clippy, native]));
 }
 
 #[test]

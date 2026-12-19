@@ -177,7 +177,7 @@ pub(crate) mod rule {
         RUST_DURATION_UNIT_MISMATCH = "P-RUST-DURATION-UNIT-MISMATCH" => Source, CodeQuality,
         RUST_EAGER_FALLBACK_ALLOCATION = "P-RUST-EAGER-FALLBACK-ALLOCATION" => Compiler, CodeQuality,
         RUST_EMPTY_LOOKUP_CONTRACT = "P-RUST-EMPTY-LOOKUP-CONTRACT" => Source, ContractReview,
-        RUST_ERROR_CAUSE_DISCARDED = "P-RUST-ERROR-CAUSE-DISCARDED" => Source, CodeQuality,
+        RUST_ERROR_CAUSE_DISCARDED = "P-RUST-ERROR-CAUSE-DISCARDED" => Compiler, CodeQuality,
         RUST_ERROR_TYPE_ERASURE = "P-RUST-ERROR-TYPE-ERASURE" => Source, CodeQuality,
         RUST_FFI_UNWIND_BOUNDARY = "P-RUST-FFI-UNWIND-BOUNDARY" => Source, CodeQuality,
 
@@ -291,6 +291,12 @@ pub(crate) mod rule {
 
 pub(crate) fn executable_rule(id: &str) -> bool {
     rule::ACTIVE.iter().any(|rule| rule.id == id)
+}
+
+pub(crate) fn compiler_rule(id: &str) -> bool {
+    rule::ACTIVE
+        .iter()
+        .any(|rule| rule.id == id && rule.coverage == Coverage::Compiler)
 }
 
 pub(crate) fn code_quality_rule(id: &str) -> bool {

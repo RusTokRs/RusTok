@@ -3,7 +3,7 @@ import type { ForumQuoteReference } from '../api/forum';
 
 export type DraftIdentity = { userId: string; tenantId: string };
 export type DraftScope = DraftIdentity & { tenant: string };
-export type TopicDraft = { title: string; document: RichTextDocument; quotes: ForumQuoteReference[] };
+export type TopicDraft = { title: string; document: RichTextDocument; quotes: ForumQuoteReference[]; tagText?: string };
 export type ReplyDraft = TopicDraft & { parentReplyId: string | null };
 
 const STORAGE_KEY_PREFIX = 'rustok_forum_draft_';
@@ -70,7 +70,8 @@ export function parseTopicDraft(raw: string): TopicDraft {
   }
   const draft = parsed as Record<string, unknown>;
   const document = draft.document;
-  if (typeof draft.title !== 'string' || !document || typeof document !== 'object' ||
+  if ((draft.tagText !== undefined && typeof draft.tagText !== 'string') ||
+      typeof draft.title !== 'string' || !document || typeof document !== 'object' ||
       !validateRichTextDocument(document, getRichTextProfile('discussion'), { allowEmpty: true }).valid ||
       !Array.isArray(draft.quotes) ||
       !draft.quotes.every((value: unknown) => {
@@ -89,7 +90,13 @@ export function parseTopicDraft(raw: string): TopicDraft {
     title: draft.title,
     document: document as RichTextDocument,
     quotes: draft.quotes as ForumQuoteReference[],
+    ...(typeof draft.tagText === 'string' ? { tagText: draft.tagText } : {}),
   };
+}
+
+/** Parse the form's comma separators; Forum owns taxonomy and validation. */
+export function parseComposerTags(raw: string): string[] {
+  return raw.split(/[,،]/u).map((tag) => tag.trim()).filter(Boolean);
 }
 
 /** A reply draft must identify the same parent as its storage namespace.
@@ -101,6 +108,7 @@ export function parseReplyDraft(raw: string, parentReplyId: string | null): Repl
   if (saved.parentReplyId !== parentReplyId) {
     throw new Error('Saved reply draft parent does not match the selected reply');
   }
+  if (draft.tagText !== undefined) throw new Error('Reply drafts cannot contain topic tags');
   return { ...draft, parentReplyId };
 }
 

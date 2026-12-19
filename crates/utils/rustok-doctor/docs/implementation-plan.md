@@ -464,6 +464,66 @@ This scope takes priority over older migration and replay tasks below.
   Next, work only on source-quality checks with actionable evidence and
   real positive and negative controls.
 
+#### Production rollout: verify rule batches, not every catalog entry
+
+Checkpoint 2026-12-19, input main
+`ac0860d75bfbf5db2fc58c48873cd9833e733e2f`. The first usable scope
+is the shipped code-quality report and the existing PR check for
+new source findings. Do not wait for the full redesign, or treat
+owner guidance as a detector backlog. `coverage --json` counted 809
+catalog entries: 220 source, 10 compiler, 579 owner-review. Seventy
+source rules are contract-review only, so 150 source rules are
+eligible for an ordinary quality report without a compiler capture.
+These are catalog sizes, not claims of independent validation.
+
+Use a rule family per review batch. Run the exact IDs together via
+`--rule` and compare against individual reports only in release
+smoke tests. Source rule batches may use `--changed --only-new` for
+a focused advisory. A compiler batch requires a scoped capture.
+Keep owner checks in the owner's own review and tests. The
+[overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
+is the first check before widening any family.
+
+**First release-shaped smoke.** Build only Doctor with
+`cargo build --locked --release -p rustok-doctor --bin rustok-doctor`
+on Rust 1.100.1. Use the
+[seven-rule batch](README.md#checking-a-rule-batch-before-release)
+on Blog, Navigation and Product Bundles. Release JSON was byte-identical
+at 1/2/4 workers and the combined findings exactly matched the union
+of the individual reports for each crate. No selected file had a
+parse failure. Times are one local wall-clock measurement per worker
+setting, including Cargo metadata, not a budget or a production SLO.
+
+| Crate | Selected Rust files | Findings to review | Seconds at 1 / 2 / 4 workers |
+| --- | ---: | ---: | --- |
+| Blog | 289 | 10 | 1.848 / 0.979 / 0.788 |
+| Navigation | 45 | 3 | 0.377 / 0.329 / 0.420 |
+| Product Bundles | 28 | 2 | 0.307 / 0.492 / 0.352 |
+
+Peak RSS across these invocations was about 47 MiB. Separate smoke on
+six positive source files in Forms, Pages, Fly, Search, Blog admin
+and Product admin exercised all seven rule IDs (16 observations).
+Neither set was a triage of every finding or a full repository scan.
+
+**Gate check.** The current PR workflow already runs source-only
+`hygiene --diff BASE --only-new --strict --suggest-fixes
+--github-annotations`, independently of the advisory batches. Its
+local command passed against `b2da3473dcfb4efe4aba9f93736754994fd65e7b`
+on the real Product Relations diff (one Rust file, zero new
+findings or parse failures). Three focused CLI tests verified
+parallel baseline/patch stability, rejection of a newly flagged
+include and a non-green exit on incomplete AST. No workflow was
+changed or dispatched and no full test suite was run.
+
+**Next release work, by batch:** (1) review high-confidence P0/P1
+findings and baseline false positives on a bounded set of recent
+real PR diffs; (2) recheck the release CLI and xtask entry point,
+output stability and failure behavior on a larger corpus under the
+same build and machine; (3) record remaining limits and require
+maintainer agreement before changing required checks or expanding
+gate scope. Keep traces, compiler observations and contract review
+opt-in. This checkpoint does not close D09 or enable a new gate.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working
@@ -569,6 +629,12 @@ comparison checked Unicode and ASCII input, including a non-breaking space
 that the ASCII split leaves in a token. No application source was changed.
 
 #### Native diagnostics must add signal beyond compiler lints
+
+Keep the [verified compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
+and the corresponding catalog rule entry current. The register is the
+first lookup for duplicate shapes; this plan retains the witnesses and
+replay details. Do not rediscover a recorded overlap from scratch.
+
 
 Maintainer clarification, 2026-12-19, input main
 `5832e9d678a087bd9476856c26faffc3730c6a3c`. For a new or broadened native
@@ -843,6 +909,108 @@ produces exactly two Doctor findings: single-line and multiline
 `Result::map`, an `Option::map` on the same line as a valid
 `map_err`, and the numeric constructor are not classified. The
 focused import and catalog regressions passed; no full CI was run.
+
+#### Report correctness: compiler-only rules require their input
+
+At input `c7cba49c56a8a170651df07812a76466ca8ff5a7`, a focused
+`P-MAP-ERR-STRING-CONVERSION-MISMATCH` report on the isolated bad
+mapping fixture returned success and zero findings without a capture.
+Importing the actual Cargo JSON for the same file returned two E0631
+findings and a failed-build exit. A missing capture is not a clean
+result for a selected compiler rule.
+
+Explicit `--rule` selections now consult the catalog and require
+`--cargo-diagnostics` whenever they contain a compiler ID. This includes
+mixed source/compiler selections, which must not silently return
+partial results. The command lists the missing compiler IDs and does
+not write a report. A compiler-focused report cannot be combined with
+`--staged` or `--only-new`. Doctor still does not start Cargo and cannot
+infer coverage from a capture without diagnostics for a file. Default
+source-only scans, source-only selectors, and existing CI gates are
+unchanged.
+
+The replay now exits 2 without a report when the capture is missing.
+With the same real Cargo capture, the report and two findings are
+unchanged. Three ordinary Server, Events and Blog reports are
+byte-identical to the baseline. Four focused CLI regressions passed.
+
+#### Code quality: Unicode maximum comparisons using named bounds
+
+The initial check covered literal upper bounds only. At
+`cf37ea7a624311008e0eb52b5ddf56b5f2283470`, Forms
+(`crates/ui/rustok-ui-forms/src/validation.rs:43`) compares a
+full Unicode scalar count with its `max: usize` parameter, while
+Navigation (`crates/modules/rustok-navigation/src/services/menu.rs:733,748`)
+uses named constants for the same computation. The Bundle checks,
+Blog's qualified tag limit, and the Core table search guard
+use the same direct comparison. The rule does not decide which
+numeric limit is correct.
+
+Replay the copied Forms `max_length` and Navigation name/title
+functions in an edition-2024 freestanding fixture with the original
+string and limit types and stub error constructors. Rust 1.100.1
+Clippy did not report their full scalar counts at defaults or with
+`-W clippy::all -W clippy::pedantic -W clippy::nursery
+-W clippy::bytes_count_to_len -W clippy::iter_count`. A separate
+`str.bytes().count()` control emitted `bytes_count_to_len` in both
+profiles. Media's bounded filename scan and Forms' exact count
+used for both bounds are real negative controls.
+
+With 512 KiB of two-byte scalars and a runtime maximum of 255, one
+optimized standalone run observed about 48 us for the full count
+and 0.56 us for `chars().nth(max).is_some()`. At exactly 255 scalars,
+the full count took about 32 ns and the bounded probe about 110 ns.
+The probe agreed on empty, ASCII, multibyte and combining text at
+limits including 0 and `usize::MAX`. This is not an application
+benchmark or a blanket prescription to replace `count`.
+
+The existing rule now includes plain paths and simple
+`crate::`/`self::`/`super::`-relative paths alongside literals.
+It does not infer the bound's value or report casts, field reads,
+calls, associated constants on an arbitrary type, or a previously
+bounded iterator. No production validator is changed.
+
+The scoped CLI comparison across nine files gained 17 named-bound
+findings: Forms 1, Navigation 2, Bundles 2, Blog 4, Core 1, Pages 1,
+and Order 6. Media's bounded scan stayed unflagged. Existing finding
+locations and all other diagnostics were retained, with no AST parse
+failures. The focused matcher and CLI rule-filter tests passed.
+
+#### Code quality: let Clippy own discarded map_err causes
+
+At `eca4357e33b38ea02c04488537d6555a00ca1acb`, Doctor's native
+`P-RUST-ERROR-CAUSE-DISCARDED` reported wildcard map_err closures
+returning literal strings or qualified fieldless variants. Translation
+uses such a variant at `crates/modules/rustok-translation/src/progress.rs:925`;
+Tenant uses a literal at
+`crates/modules/rustok-tenant/admin/src/transport/locale_policy.rs:106`.
+
+Use `tests/fixtures/clippy_error_cause.rs` as `src/lib.rs` in an
+isolated edition-2024 package. It preserves those typed call shapes with
+minimal local types and includes an error-preserving conversion as a
+negative control. With Rust/Clippy 1.100.1, the default capture has no
+`map_err_ignore`; explicitly enabling it with `clippy::all`,
+`pedantic` and `nursery` reports both variants and the literal,
+but not the negative control. Doctor now imports those actual
+diagnostics under the existing ID and no longer repeats the source
+pattern. Default package lint levels, production error mappings and
+redaction are not changed.
+
+Also sampled the standalone scan of files ending in `_evidence.rs`.
+That basename still acts as a legacy test hint even for some production
+files. Temporarily scanning nine such production files under normal
+names uncovered only the publication validation wildcard mapping
+(`crates/modules/rustok-modules/src/publication_evidence.rs:101`),
+also covered by opt-in Clippy in the isolated probe. No unique native
+finding justified changing test-fixture eligibility in this slice.
+Leave that cleanup parked until a distinct missed diagnostic warrants it.
+
+The scoped CLI comparison removed nine native warnings across
+Translation progress, Tenant locale transport and Cache invalidation;
+all other findings in the four checked files were unchanged. A real
+default Clippy capture imported zero such observations, and the
+explicitly enabled capture imported exactly three. The focused
+import, catalog and neighboring AST regressions passed.
 
 ### Evidence-first continuation and parked checks
 
@@ -1563,7 +1731,7 @@ Direct syntax or narrow safety contract; compiler/type/owner evidence needed for
 | `P-LOG-RAW-PRINT` | `L::check_rules` | `examples::identifies_direct_print_in_production_code`; `examples::allows_direct_print_in_cli_and_tests` |
 | `P-PTR-ARG` | `L::scan_crate_source_with_status` | `examples::identifies_overly_restrictive_pointer_arguments`; `examples::detects_pointer_argument_in_fulfillment_fixture` |
 | `P-RUST-DISCARDED-RAW-OWNER` | `R::visit_stmt` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-ERROR-CAUSE-DISCARDED` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ERROR-CAUSE-DISCARDED` | Cargo diagnostic adapter: `clippy::map_err_ignore` | `cli::ignored_error_cause_is_imported_without_a_native_duplicate`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-FORGOTTEN-FRESH-OWNER` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-FULL-STREAM-BUFFER` | `R::report_full_stream_buffer` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-HTTP-FULL-BODY-BUFFER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; +1 named references |

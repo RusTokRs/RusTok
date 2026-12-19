@@ -130,7 +130,7 @@ pub async fn create_storefront_topic_graphql(
                 category_id: draft.category_id,
                 title: draft.title,
                 body,
-                tags: Vec::new(),
+                tags: draft.tags,
                 quotes: composer_quote_inputs(&draft.quotes)?,
             },
         },

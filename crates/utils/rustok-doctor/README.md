@@ -34,7 +34,9 @@ owner review or owner tests, not in new Doctor diagnostics or gates.
 New or broadened native checks also need a concrete RusToK witness and a
 comparison with the pinned compiler and Clippy. Do not reimplement a
 supplied lint or formatting check; preserve useful external observations
-through optional diagnostic imports instead.
+through optional diagnostic imports instead. See the
+[verified compiler overlap register](../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
+for exact lint names, tested cases, and what Doctor still owns.
 The ordinary `hygiene` report and its CI thresholds include only
 code-quality rules. This selection also applies to the matching baseline,
 all report formats, and patch/annotation output. No diagnostic IDs were
@@ -89,7 +91,7 @@ Native concurrency review also detects qualified unbounded channel constructors,
 Native lifecycle and failure review also recognizes qualified blocking calls and explicit panic/assertion sites in Drop bodies, direct abort or by-value timeout of a qualified spawn_blocking handle, and direct ok() conversion of qualified standard filesystem results. Eager fallback evaluation is imported from Clippy when requested, not scanned natively. Incompatible String-taking `map_err` functions are likewise imported only when confirmed by rustc. These are local review candidates; deferred bodies, general cancellation ownership, external deadlines and error recovery require more context.
 
 Native iterator and transformation review also recognizes cloning before filtering, count comparisons used only for existence or for a literal
-Unicode scalar maximum, adjacent same-receiver sorts, local typed Vec sorting immediately before endpoint consumption, direct serde_json round trips, and formatted string-prefix rebuilding in loops. Intermediate Vec collection review includes direct chain/zip arguments and
+Unicode scalar maximum (literal or simple named bound), adjacent same-receiver sorts, local typed Vec sorting immediately before endpoint consumption, direct serde_json round trips, and formatted string-prefix rebuilding in loops. Intermediate Vec collection review includes direct chain/zip arguments and
 direct single-space joins of Unicode whitespace tokens. It also covers a
 named delimiter split immediately checked for a small fixed number of
 parts when the checked branch or predicate then reads the parts. The adapter rule
@@ -118,7 +120,7 @@ Native I/O review additionally recognizes adjacent literal-URL reqwest GET reque
 
 Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures, and a narrow contains-before-push deduplication loop. A repeated lookup rule flags first-statement key searches that revisit a captured collection for each mapped item. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
 
-Native contract review additionally recognizes constant boolean validation/admission predicates with explicitly ignored inputs, unconditional empty lookup results, private direct forwarding functions, and constant map_err replacements that discard the source. Ignored-input unit success review also covers narrow operation-shaped implementation methods. Intentional no-op providers, redaction, adapter boundaries and owner contracts still require review.
+Native contract review additionally recognizes constant boolean validation/admission predicates with explicitly ignored inputs, unconditional empty lookup results, and private direct forwarding functions. Error-discarding map_err closures are imported from Clippy, not scanned natively. Ignored-input unit success review also covers narrow operation-shaped implementation methods. Intentional no-op providers, redaction, adapter boundaries and owner contracts still require review.
 
 Native logical review also recognizes direct self-comparisons, repeated and complementary simple predicates, repeated adjacent else-if conditions, same-name branch tails, discarded validation-like call results and arithmetic, opposite result guard outcomes, immediately shadowed configuration reads, and adjacent literal assignments to the same name. These remain heuristic: custom operators, intentional recovery, unit-returning validators, configuration precedence, and general state-transition ordering require owner evidence.
 
@@ -149,8 +151,9 @@ ordinary diff report available for reviewing existing findings.
 catalog with its source, compiler, or owner review status.
 
 Pass `--cargo-diagnostics FILE` to include selected rustc and Clippy findings
-from a Cargo JSON capture of the working tree. Doctor reads the capture
-without running a build. See the [capture workflow](docs/README.md#importing-cargo-diagnostics).
+from a Cargo JSON capture of the working tree. Selecting any compiler rule
+with `--rule` requires that file. Doctor reads the capture without running
+a build. See the [capture workflow](docs/README.md#importing-cargo-diagnostics).
 
 `hotspots` ranks Rust files by line count and labels test files. Generated
 and vendored files are counted separately in the exclusions. Use `--json`

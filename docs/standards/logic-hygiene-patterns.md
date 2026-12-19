@@ -3020,7 +3020,32 @@ on the owning package.
 | `P-RUST-AWAIT-HOLDING-REFCELL` | P1 heuristic | A dynamic borrow across suspension may conflict with reentrant access. An inner scope can compute an owned value and end the borrow before `.await`. Review explicit drops and the actual borrow lifetime. | [Clippy `await_holding_refcell_ref`](https://rust-lang.github.io/rust-clippy/master/index.html#await_holding_refcell_ref) |
 | `P-RUST-ARC-NONSEND-SYNC` | P2 heuristic | An atomic reference count leaves the inner type's thread-safety requirements in place. Use `Rc` for local ownership where the API permits it, or use an inner type with the required synchronization guarantees. | [Clippy `arc_with_non_send_sync`](https://rust-lang.github.io/rust-clippy/master/index.html#arc_with_non_send_sync) |
 | `P-RUST-EAGER-FALLBACK-ALLOCATION` | P2 heuristic | Review work done before the fallback is selected; defer it only if evaluation order and side effects permit. No allocation cost is inferred. | [Clippy `or_fun_call`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#or_fun_call) |
+| `P-RUST-ERROR-CAUSE-DISCARDED` | P2 heuristic | Review ignored error causes while preserving intentional redaction. | [Clippy `map_err_ignore`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#map_err_ignore) |
+| `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | P1 high | A String-taking error mapper is incompatible with the error passed by Result::map_err. Review the actual conversion. | [rustc E0631](https://doc.rust-lang.org/error_codes/E0631.html), limited to the Result::map_err bound and String-taking signature notes |
 | `P-RUST-LOSSY-NUMERIC-CAST` | P2 heuristic | Prove that the admitted inputs preserve width, sign, and precision. Use checked conversions or an exact representation at domain boundaries. | `clippy::cast_possible_truncation`, `clippy::cast_possible_wrap`, `clippy::cast_sign_loss`, `clippy::cast_precision_loss` |
+
+### Verified compiler overlap
+
+Check this register before adding or broadening a native rule. It records
+the tested **source shape**, the compiler diagnostic that already covers it,
+and what Doctor should still report. A lint that was off by default is
+still an overlap when explicitly enabled. The linked checkpoints retain
+the RusToK witnesses or controls, pinned toolchain, profiles and outcome.
+
+| Tested source shape | Verified diagnostic | Doctor decision | Replay evidence |
+| --- | --- | --- | --- |
+| Eager fallback in `unwrap_or` (owned path clone, JSON String, formatting, collection reservation) | Opt-in [Clippy `or_fun_call`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#or_fun_call) | Compiler-owned `P-RUST-EAGER-FALLBACK-ALLOCATION`. Import the observation; do not restore the source matcher or infer an allocation. | [xtask and Fly witnesses, typed replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#native-diagnostics-must-add-signal-beyond-compiler-lints) |
+| Ignored cause in `map_err(\|_\| ...)` (constant variant or literal string) | Opt-in [Clippy `map_err_ignore`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#map_err_ignore) | Compiler-owned `P-RUST-ERROR-CAUSE-DISCARDED`. Import only; do not restore the wildcard source matcher or assume redaction is wrong. | [Translation and Tenant witnesses, Cargo replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-let-clippy-own-discarded-map_err-causes) |
+| `map_err(Constructor)` with a String-taking constructor and a different source error | [rustc E0631](https://doc.rust-lang.org/error_codes/E0631.html) | Compiler-owned `P-MAP-ERR-STRING-CONVERSION-MISMATCH`. Require the actual map_err bound and String signature notes; a constructor name is not evidence of a mismatch. | [Events and Server negative controls, rustc replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-remove-name-only-warnings-for-error-mapping) |
+| Consecutive `replace` calls using the same replacement | Default [Clippy `collapsible_str_replace`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#collapsible_str_replace) on the typed same-output control | Leave that shape to Clippy. Doctor's `P-RUST-LITERAL-REPLACE-CHAIN` remains distinct: at least four distinct patterns and distinct replacements. | [Pages/UI witnesses and same-output control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-repeated-whole-string-literal-replacements) |
+| `split(...).collect::<Vec<_>>().len()` with no other consumer | Opt-in [Clippy `needless_collect`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_collect) | Older direct length-only coverage overlaps; do not expand it. The fixed-part-count extension requires a separate read of the parts. | [Forms/Forum witnesses and length-only control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-unbounded-split-work-before-a-fixed-part-count) |
+| ASCII lowercase on both operands of an equality check | Default [Clippy `manual_ignore_case_cmp`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#manual_ignore_case_cmp) | Leave equality to Clippy. `P-RUST-REPEATED-FILTER-NORMALIZATION` reports repeated normalization of a captured query per item, not equality syntax. | [Blog, Index and Product witnesses and equality control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-per-row-normalization-of-a-captured-search-term) |
+| `str.bytes().count()` | Default [Clippy `bytes_count_to_len`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#bytes_count_to_len) | Leave byte counts to Clippy. `P-RUST-CHAR-COUNT-FOR-LIMIT` reports full Unicode scalar counts before an upper-bound check, never byte counts. | [Forms and Navigation witnesses and byte-count control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-unicode-maximum-comparisons-using-named-bounds) |
+
+When a new overlap is verified, update this register and the corresponding
+rule entry. Record the exact lint or rustc code, default versus opt-in result,
+and the boundary of the overlap. Reopen a compiler-owned shape only with
+a new real witness for a gap under the pinned compiler and relevant lints.
 
 ---
 
@@ -5531,6 +5556,7 @@ Nested conditional returns do not establish unconditional guards or first-item e
 
 - **Category:** Failure diagnostics. **Failure:** replacing an error with a constant while ignoring its cause loses distinctions and local diagnostic context.
 - **Canonical review:** retain source information or deliberately record and translate failures at the owning boundary. Preserve required redaction and do not leak secrets.
+- **Evidence:** [Clippy map_err_ignore](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#map_err_ignore), available to Doctor through `--cargo-diagnostics`, not a duplicate source rule.
 
 ### P-RUST-IGNORED-ARGUMENT-SUCCESS — Verify success reports against visible work
 
@@ -5722,7 +5748,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-CLONE-BEFORE-FILTER: detects direct iter().cloned().filter(...) chains. Does not flag copied() or infer Clone cost.
 - P-RUST-COUNT-FOR-EXISTENCE: detects iter().count() or iter().filter(...).count() in == 0, != 0, > 0 or reversed equivalent comparisons. Does not infer iterator purity or complexity.
 - P-RUST-REDUNDANT-WHITESPACE-ADAPTER: detects a direct filter whose sole predicate is negated is_empty() on the bound token after split_whitespace()/split_ascii_whitespace(), or a direct map(str::trim) after the Unicode split only. It does not follow transformed tokens or resolve custom method types.
-- P-RUST-CHAR-COUNT-FOR-LIMIT: detects direct chars().count() > N or N < chars().count() for positive unsuffixed or usize literals. It does not report already-bounded iterators, named limits, exact counts, or byte counts, and does not infer a runtime speedup.
+- P-RUST-CHAR-COUNT-FOR-LIMIT: detects direct chars().count() > N or N < chars().count() for positive unsuffixed or usize literals, plain named limits, and simple crate/self/super paths. Already-bounded iterators, exact counts, byte counts and computed bound expressions are not reported. This advisory does not infer a runtime speedup.
 - P-RUST-JSON-CLONE-FOR-STATUS: reports a direct zero-argument clone of a local, one dereference of a local, or one field feeding qualified serde_json::from_value followed directly by is_ok() or is_err(). It excludes cases that consume the decoded value or use a computed clone receiver.
 - P-RUST-REPEATED-LINEAR-LOOKUP: reports a leading local binding in a direct iterator map/filter_map closure when it searches a captured local via iter().find() and compares keys rooted in the inner and outer parameters. The shape permits a short chain consuming the search result and excludes method calls inside the equality and index lookups.
 - P-RUST-REPEATED-FILTER-NORMALIZATION: reports the leading `captured_text.trim().to_lowercase()` or ASCII equivalent inside the leading `if let Some(..) = captured_option` of a direct `local.iter().filter(|row| { ... })` predicate. The capture must be a plain local distinct from the row parameter. AST evidence does not establish receiver types or invariance across iterations.
@@ -5842,7 +5868,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
 - P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.
-- P-RUST-ERROR-CAUSE-DISCARDED: detects map_err with a single wildcard-input closure returning a string literal or a qualified mixed-case path resembling a fieldless variant. Does not resolve the error type or redaction contract.
+- P-RUST-ERROR-CAUSE-DISCARDED: imports `clippy::map_err_ignore` when a Cargo capture enables it. A diagnostic does not establish that the internal cause should be exposed. The source heuristic was retired.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,

@@ -68,6 +68,9 @@ jobs:
       - name: Test forum tag selection forwarding
         run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,components/topic-feed-selection}.test.mjs
 
+      - name: Test forum topic composer drafts and tags
+        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/context/draft-storage.test.mjs
+
   posting-policy:
     name: Forum scoped Rust verification
     runs-on: ubuntu-latest
@@ -123,6 +126,12 @@ jobs:
         id: storefront
         if: ${{ !cancelled() }}
         run: cargo +1.100.1 test --locked -p rustok-forum-storefront --lib reply_cursor_walk 2>&1 | tee "$RUNNER_TEMP/forum-storefront.log"
+      - name: Test forum storefront topic composer tags
+        id: composer
+        if: ${{ !cancelled() }}
+        run: |
+          cargo +1.100.1 test --locked -p rustok-forum-storefront --lib composer 2>&1 | tee "$RUNNER_TEMP/forum-composer.log"
+          cargo +1.100.1 check --locked -p rustok-forum-storefront --features ssr 2>&1 | tee -a "$RUNNER_TEMP/forum-composer.log"
       - name: Test forum tag selection and audience pagination
         id: tags
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -143,7 +152,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, subprocess
           steps = json.loads(os.environ["STEP_OUTCOMES"])
-          for key in ("format", "compile", "clippy", "units", "manifest", "creates", "seo", "storefront", "tags"):
+          for key in ("format", "compile", "clippy", "units", "manifest", "creates", "seo", "storefront", "composer", "tags"):
               outcome = steps.get(key, {}).get("outcome", "skipped")
               log = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"forum-{key}.log"
               text = log.read_text(errors="replace") if log.exists() else "Command did not run."

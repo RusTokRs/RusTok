@@ -151,7 +151,7 @@ async fn storefront_topic_create_native(
                     slug: None,
                     body,
                     metadata: serde_json::Value::Object(serde_json::Map::new()),
-                    tags: Vec::new(),
+                    tags: draft.tags,
                     channel_slugs: None,
                     quotes: composer_quotes(draft.quotes)?,
                 },

@@ -2578,7 +2578,15 @@ fn checks(text: &str, limit: usize) {
     let bounded = text.chars().take(513).count() > 512;
     let exact = text.chars().count();
     let equal = text.chars().count() == 512;
-    let dynamic = text.chars().count() > limit;
+    let report_named = text.chars().count() > limit;
+    let report_named_reverse = (limit) < text.chars().count();
+    let report_module_constant = text.chars().count() > crate::limits::MAX_LENGTH;
+    let computed = text.chars().count() > limit();
+    let cast = text.chars().count() > (settings.max as usize);
+    let field = text.chars().count() > settings.max;
+    let associated = text.chars().count() > usize::MAX;
+    let named_bounded = text.chars().take(limit).count() > limit;
+    let named_minimum = text.chars().count() < limit;
     let bytes = text.bytes().count() > 512;
     let zero = text.chars().count() > 0;
     let filter = text.chars().filter(char::is_ascii).count() > 512;
@@ -3613,14 +3621,6 @@ impl Store for Adapter {
     fn unrelated(&self, _: Data) -> Result<(), Error> { Ok(()) }
     fn remove(&self, key: Key) -> Result<(), Error> { backend::remove(key) }
 }
-fn errors() {
-    let constant = operation().map_err(|_| "failed");
-    let variant = operation().map_err(|_| DomainError::Unavailable);
-    let sourced = operation().map_err(|error| DomainError::from(error));
-    let recorded = operation().map_err(|error| { record(error); DomainError::Unavailable });
-    let dynamic = operation().map_err(|_| classify());
-    let generic = operation().map_err::<Other>(|_| DomainError::Unavailable);
-}
 #[cfg(test)]
 fn validate_fixture(_: Data) -> bool { true }
 "#;
@@ -3647,10 +3647,6 @@ fn validate_fixture(_: Data) -> bool { true }
         (
             "P-RUST-IGNORED-ARGUMENT-SUCCESS",
             &["fn save(", "fn update("][..],
-        ),
-        (
-            "P-RUST-ERROR-CAUSE-DISCARDED",
-            &["let constant =", "let variant ="][..],
         ),
     ] {
         let expected_lines: Vec<_> = source

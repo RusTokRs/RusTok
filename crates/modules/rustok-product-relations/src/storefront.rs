@@ -15,15 +15,14 @@ use rustok_product::{
     ProductCatalogReadPort, ProductStatus, StorefrontProductListImage, StorefrontProductListPrice,
     StorefrontProductProjectionRequest, StorefrontProductProjectionSubject, dto::ProductResponse,
 };
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{DatabaseConnection, FromQueryResult, Statement};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
 use crate::dto::RelationType;
-use crate::entities::product_relation::{Column, Entity};
 
-const MAX_CANDIDATES: u64 = 12;
+const MAX_CANDIDATES: u32 = 12;
 const MAX_CARDS: usize = 8;
 const MAX_PARALLEL: usize = 4;
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -125,30 +124,70 @@ async fn read_published(
     Ok(result)
 }
 
-async fn read_candidates(
+#[derive(Debug, Default, PartialEq, Eq)]
+struct RecommendationCandidates {
+    related: Vec<Uuid>,
+    accessories: Vec<Uuid>,
+}
+
+#[derive(FromQueryResult)]
+struct CandidateRow {
+    related_product_id: Uuid,
+    is_accessory: bool,
+}
+
+async fn read_candidate_groups(
     db: &DatabaseConnection,
     tenant_id: Uuid,
     product_id: Uuid,
-    relation_type: RelationType,
-) -> Result<Vec<Uuid>, PortError> {
-    Entity::find()
-        .select_only()
-        .column(Column::RelatedProductId)
-        .filter(Column::TenantId.eq(tenant_id))
-        .filter(Column::ProductId.eq(product_id))
-        .filter(Column::RelationType.eq(relation_type.as_str()))
-        .order_by_asc(Column::Position)
-        .order_by_asc(Column::Id)
-        .limit(MAX_CANDIDATES)
-        .into_tuple::<Uuid>()
-        .all(db)
-        .await
-        .map_err(|_| {
-            PortError::unavailable(
-                "product_relations.read_failed",
-                "Related products are temporarily unavailable",
-            )
-        })
+    include_accessories: bool,
+) -> Result<RecommendationCandidates, PortError> {
+    // One statement keeps both groups on the same local snapshot while each
+    // branch can use the ordered lookup index and stop at its own limit.
+    // The compatibility path binds NULL for the accessory type, so it matches no rows.
+    let rows = CandidateRow::find_by_statement(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "WITH related AS (
+             SELECT related_product_id, position, id FROM product_relations
+             WHERE tenant_id = $1 AND product_id = $2 AND relation_type = $3
+             ORDER BY position, id LIMIT $5
+         ), accessories AS (
+             SELECT related_product_id, position, id FROM product_relations
+             WHERE tenant_id = $1 AND product_id = $2 AND relation_type = $4
+             ORDER BY position, id LIMIT $5
+         )
+         SELECT related_product_id, FALSE AS is_accessory, position, id FROM related
+         UNION ALL
+         SELECT related_product_id, TRUE AS is_accessory, position, id FROM accessories
+         ORDER BY is_accessory, position, id",
+        [
+            tenant_id.into(),
+            product_id.into(),
+            RelationType::Related.as_str().into(),
+            include_accessories
+                .then_some(RelationType::Accessory.as_str().to_owned())
+                .into(),
+            i64::from(MAX_CANDIDATES).into(),
+        ],
+    ))
+    .all(db)
+    .await
+    .map_err(|_| {
+        PortError::unavailable(
+            "product_relations.read_failed",
+            "Related products are temporarily unavailable",
+        )
+    })?;
+
+    let mut groups = RecommendationCandidates::default();
+    for row in rows {
+        if row.is_accessory {
+            groups.accessories.push(row.related_product_id);
+        } else {
+            groups.related.push(row.related_product_id);
+        }
+    }
+    Ok(groups)
 }
 
 fn ordered_cards(ids: &[Uuid], cards: &HashMap<Uuid, RelatedProduct>) -> Vec<RelatedProduct> {
@@ -174,6 +213,8 @@ pub async fn read_related_products(
 
 /// Requires a storefront-admitted caller. Reads both curated groups under one
 /// budget, sharing the source check and target lookups without mixing ranks.
+/// Both candidate groups come from one Relations snapshot; Product admission
+/// and presentation still come from the deployment-selected Product owner.
 pub async fn read_product_recommendations(
     db: DatabaseConnection,
     catalog: Arc<dyn ProductCatalogReadPort>,
@@ -214,12 +255,10 @@ async fn read_recommendations(
         .min(TIMEOUT);
     let deadline = Instant::now() + budget;
     timeout_at(deadline, async {
-        let related = read_candidates(&db, tenant_id, product_id, RelationType::Related).await?;
-        let accessories = if include_accessories {
-            read_candidates(&db, tenant_id, product_id, RelationType::Accessory).await?
-        } else {
-            Vec::new()
-        };
+        let RecommendationCandidates {
+            related,
+            accessories,
+        } = read_candidate_groups(&db, tenant_id, product_id, include_accessories).await?;
         if (related.is_empty() && accessories.is_empty())
             || read_published(
                 catalog.as_ref(),
@@ -286,9 +325,10 @@ async fn read_recommendations(
     .map_err(|_| timeout_error())?
 }
 
-/// Price a bounded set of complete, already admitted cards at one unit, using
-/// Pricing's normal effective resolver. This is an observation, never a quote
-/// promise or a fallback to compatibility/base rows.
+/// Price a bounded set of already admitted cards at one unit, using Pricing's
+/// normal effective resolver. A card receives a minimum only when every one
+/// of its sellable SKUs has an effective price. This is an observation, never
+/// a quote promise or a fallback to compatibility/base rows.
 pub async fn attach_effective_recommendation_prices(
     recommendations: &mut ProductRecommendations,
     pricing: &dyn PricingReadPort,
@@ -401,11 +441,13 @@ fn recommendation_price_minima(
         return Err(inconsistent_recommendation_prices());
     }
     let mut best = HashMap::<Uuid, (Uuid, StorefrontProductListPrice)>::new();
+    let mut unpriced_products = HashSet::new();
     for item in snapshot.items {
         if expected.remove(&item.variant_id) != Some(item.product_id) {
             return Err(inconsistent_recommendation_prices());
         }
         let Some(price) = item.price else {
+            unpriced_products.insert(item.product_id);
             continue;
         };
         if price.currency_code != request_scope.currency_code || price.amount.is_sign_negative() {
@@ -428,6 +470,7 @@ fn recommendation_price_minima(
             best.insert(item.product_id, (item.variant_id, entry));
         }
     }
+    best.retain(|product_id, _| !unpriced_products.contains(product_id));
     Ok(best
         .into_iter()
         .map(|(id, (_, price))| (id, price))
@@ -437,6 +480,208 @@ fn recommendation_price_minima(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sea_orm::ConnectionTrait;
+
+    #[tokio::test]
+    async fn sqlite_candidate_groups_apply_independent_limits_and_scope() {
+        use sea_orm::{Database, DbBackend};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE product_relations (
+                id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, product_id TEXT NOT NULL,
+                related_product_id TEXT NOT NULL, relation_type TEXT NOT NULL, position INT NOT NULL
+            )",
+        )
+        .await
+        .unwrap();
+        let tenant_id = Uuid::new_v4();
+        let product_id = Uuid::new_v4();
+        for (relation_type, offset) in [("related", 100), ("accessory", 200), ("alternative", 300)]
+        {
+            for i in (0..15).rev() {
+                let target = Uuid::from_u128(offset + i as u128);
+                db.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "INSERT INTO product_relations VALUES ($1, $2, $3, $4, $5, $6)",
+                    [
+                        Uuid::new_v4().into(),
+                        tenant_id.into(),
+                        product_id.into(),
+                        target.into(),
+                        relation_type.into(),
+                        i.into(),
+                    ],
+                ))
+                .await
+                .unwrap();
+            }
+        }
+        for (tenant, product) in [(Uuid::new_v4(), product_id), (tenant_id, Uuid::new_v4())] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO product_relations VALUES ($1, $2, $3, $4, 'related', 0)",
+                [
+                    Uuid::new_v4().into(),
+                    tenant.into(),
+                    product.into(),
+                    Uuid::new_v4().into(),
+                ],
+            ))
+            .await
+            .unwrap();
+        }
+
+        let groups = read_candidate_groups(&db, tenant_id, product_id, true)
+            .await
+            .unwrap();
+        let expected = |offset| {
+            (0..u128::from(MAX_CANDIDATES))
+                .map(|i| Uuid::from_u128(offset + i))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(groups.related, expected(100));
+        assert_eq!(groups.accessories, expected(200));
+
+        let related_only = read_candidate_groups(&db, tenant_id, product_id, false)
+            .await
+            .unwrap();
+        assert_eq!(related_only.related, groups.related);
+        assert!(related_only.accessories.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a disposable PostgreSQL database"]
+    async fn postgres_candidate_groups_share_one_statement_snapshot() {
+        use sea_orm::{ConnectOptions, Database, DbBackend, TransactionTrait};
+
+        let url =
+            std::env::var("RUSTOK_RELATIONS_TEST_POSTGRES_URL").expect("disposable PostgreSQL URL");
+        let admin = Database::connect(&url).await.unwrap();
+        let schema = format!("relation_snapshot_{}", Uuid::new_v4().simple());
+        admin
+            .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
+        let mut options = ConnectOptions::new(url);
+        options.set_schema_search_path(&schema).max_connections(4);
+        let db = Database::connect(options).await.unwrap();
+
+        // Pause inside the Related projection after its SQL snapshot is taken.
+        // The helper exists only in this test schema and is never part of storage.
+        db.execute_unprepared(
+            "CREATE TABLE relation_fixture (
+                id UUID PRIMARY KEY, tenant_id UUID NOT NULL, product_id UUID NOT NULL,
+                related_product_id UUID NOT NULL, relation_type TEXT NOT NULL, position INT NOT NULL
+            );
+            CREATE FUNCTION wait_for_fixture_writer(target UUID) RETURNS UUID
+                LANGUAGE plpgsql VOLATILE AS $$
+                BEGIN
+                    PERFORM pg_advisory_xact_lock(527412191);
+                    RETURN target;
+                END;
+                $$;
+            CREATE VIEW product_relations AS
+                SELECT id, tenant_id, product_id, relation_type, position,
+                       CASE WHEN relation_type = 'related'
+                            THEN wait_for_fixture_writer(related_product_id)
+                            ELSE related_product_id END AS related_product_id
+                FROM relation_fixture;",
+        )
+        .await
+        .unwrap();
+
+        let tenant_id = Uuid::new_v4();
+        let product_id = Uuid::new_v4();
+        let old_related = Uuid::new_v4();
+        let old_accessory = Uuid::new_v4();
+        let new_related = Uuid::new_v4();
+        let new_accessory = Uuid::new_v4();
+        for (kind, target) in [("related", old_related), ("accessory", old_accessory)] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO relation_fixture VALUES ($1, $2, $3, $4, $5, 0)",
+                [
+                    Uuid::new_v4().into(),
+                    tenant_id.into(),
+                    product_id.into(),
+                    target.into(),
+                    kind.into(),
+                ],
+            ))
+            .await
+            .unwrap();
+        }
+
+        let writer = db.begin().await.unwrap();
+        writer
+            .execute_unprepared("SELECT pg_advisory_xact_lock(527412191)")
+            .await
+            .unwrap();
+        writer
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE relation_fixture
+             SET related_product_id = CASE WHEN relation_type = 'related' THEN $1 ELSE $2 END",
+                [new_related.into(), new_accessory.into()],
+            ))
+            .await
+            .unwrap();
+
+        let reader = tokio::spawn({
+            let db = db.clone();
+            async move {
+                read_candidate_groups(&db, tenant_id, product_id, true)
+                    .await
+                    .unwrap()
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let row = db
+                    .query_one_raw(Statement::from_string(
+                        DbBackend::Postgres,
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
+                        AND classid = 0 AND objid = 527412191 AND NOT granted) AS waiting",
+                    ))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                if row.try_get::<bool>("", "waiting").unwrap() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("reader reached the Related query inside its statement snapshot");
+
+        writer.commit().await.unwrap();
+        let original = reader.await.unwrap();
+        let current = read_candidate_groups(&db, tenant_id, product_id, true)
+            .await
+            .unwrap();
+        db.close().await.unwrap();
+        admin
+            .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            original,
+            RecommendationCandidates {
+                related: vec![old_related],
+                accessories: vec![old_accessory],
+            }
+        );
+        assert_eq!(
+            current,
+            RecommendationCandidates {
+                related: vec![new_related],
+                accessories: vec![new_accessory],
+            }
+        );
+    }
 
     fn projection(tenant_id: Uuid, product_id: Uuid) -> ProductResponse {
         serde_json::from_value(serde_json::json!({
@@ -570,6 +815,22 @@ mod tests {
         let price = &minima[&product];
         assert_eq!(price.amount.to_string(), "5.99");
         assert_eq!(price.compare_at_amount.unwrap().to_string(), "6.99");
+
+        // A complete response can still lack an effective price for one of a
+        // Product's sellable SKUs. The other SKU must not become its minimum.
+        let mut missing_price = snapshot.clone();
+        missing_price.items[1].price = None;
+        missing_price.items[2] = ProductPriceResolutionSnapshot {
+            product_id: unpriced_product,
+            ..effective(unpriced_sku, "3.00", "4.00")
+        };
+        let mut reversed = missing_price.clone();
+        reversed.items.reverse();
+        for response in [missing_price, reversed] {
+            let minima = recommendation_price_minima(response, &scope, expected.clone()).unwrap();
+            assert!(!minima.contains_key(&product));
+            assert_eq!(minima[&unpriced_product].amount.to_string(), "3.00");
+        }
 
         let mut mismatched = snapshot.clone();
         mismatched.items[0].price.as_mut().unwrap().currency_code = "USD".into();

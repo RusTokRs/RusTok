@@ -495,6 +495,7 @@ Forum-topicContent = Текст темы
 Forum-topicFeed = Лента тем
 Forum-topicNotFound = Тема не найдена
 Forum-topicNotFoundHint = Такая тема не существует или она была удалена.
+Forum-composerTagsLabel = Теги (необязательно, через запятую)
 Forum-topicTitlePlaceholder = Заголовок темы...
 Forum-total = всего
 Forum-write = Режим текста

@@ -18,6 +18,10 @@ ID in a catalog table; a prose reference alone is not an entry. A missing catalo
 for an active rule returns exit code 2. Source and compiler findings still
 require the evidence applicable to their actual scope.
 
+The [verified compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
+records which source shapes Clippy or rustc already check and links to the
+RusToK replays. Check it before adding or expanding a native rule.
+
 ## Selecting files
 
 Run commands from the repository root. With no target option, Doctor inspects
@@ -49,9 +53,35 @@ cargo xtask doctor hygiene --changed --only-new --rule P-RUST-CHAR-COUNT-FOR-LIM
 it does not change file selection, AST coverage, or the default rule scope.
 A focused JSON report includes `rule_filter` with the selected IDs.
 Contract-dependent IDs still need `--include-contract-review`.
+If any selected ID is cataloged as `compiler`, including in a mixed
+selection, provide `--cargo-diagnostics FILE`. Without it Doctor exits
+with code 2 and lists the compiler IDs instead of emitting an empty or
+partial report. Compiler rules cannot be selected with `--staged` or
+`--only-new`; use a working-tree report. Source-only selections and
+ordinary reports without a rule filter are unchanged.
+
 `--rule` is for review, not for gating or patch output: it cannot be combined
 with `--strict`, `--fail-on`, `--patch`, `--github-annotations`, or
 `--ignore-rule`.
+
+### Checking a rule batch before release
+
+The first source-quality batch covers string traversal, intermediate
+collections, JSON cloning and repeated lookup. Run it as a single scan
+per crate (not a loop over rule IDs). The same allowance and current
+source scope apply as in the normal report.
+
+```sh
+rules=P-RUST-CHAR-COUNT-FOR-LIMIT,P-RUST-INTERMEDIATE-COLLECT,P-RUST-JSON-CLONE-FOR-STATUS,P-RUST-LITERAL-REPLACE-CHAIN,P-RUST-REDUNDANT-WHITESPACE-ADAPTER,P-RUST-REPEATED-FILTER-NORMALIZATION,P-RUST-REPEATED-LINEAR-LOOKUP
+for package in blog navigation product-bundles; do
+  cargo xtask doctor hygiene --crate "$package" --rule "$rules" --threads 2 --json
+done
+```
+
+Omit `--rule` for the whole default code-quality report on the chosen
+crate. Keep the existing PR gate separate; a focused review is not a
+gate. The [rollout checkpoint](implementation-plan.md#production-rollout-verify-rule-batches-not-every-catalog-entry)
+records the batch replay and remaining release work.
 
 ## Checking new findings
 
@@ -143,7 +173,7 @@ Native I/O review additionally recognizes adjacent literal-URL reqwest GET reque
 
 Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures, and a narrow contains-before-push deduplication loop. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
 
-Native contract review additionally recognizes constant boolean validation/admission predicates with explicitly ignored inputs, unconditional empty lookup results, private direct forwarding functions, and constant map_err replacements that discard the source. Ignored-input unit success review also covers narrow operation-shaped implementation methods. Intentional no-op providers, redaction, adapter boundaries and owner contracts still require review.
+Native contract review additionally recognizes constant boolean validation/admission predicates with explicitly ignored inputs, unconditional empty lookup results, and private direct forwarding functions. Error-discarding map_err closures are imported from Clippy, not scanned natively. Ignored-input unit success review also covers narrow operation-shaped implementation methods. Intentional no-op providers, redaction, adapter boundaries and owner contracts still require review.
 
 Native logical review also recognizes direct self-comparisons, repeated and complementary simple predicates, repeated adjacent else-if conditions, same-name branch tails, discarded validation-like call results and arithmetic, opposite result guard outcomes, immediately shadowed configuration reads, and adjacent literal assignments to the same name. These remain heuristic: custom operators, intentional recovery, unit-returning validators, configuration precedence, and general state-transition ordering require owner evidence.
 
@@ -311,6 +341,17 @@ To include eager fallback diagnostics, enable `-W clippy::or_fun_call`
 in the scoped capture. Doctor reports those observations under
 `P-RUST-EAGER-FALLBACK-ALLOCATION`; a source-only report does not
 duplicate them.
+
+For a focused report, add e.g.
+`--rule P-MAP-ERR-STRING-CONVERSION-MISMATCH --cargo-diagnostics FILE`.
+The capture is produced separately with the intended Cargo command,
+crate, target, features and lint flags. An empty imported result is
+not proof that those files or lints were evaluated.
+
+For error-discard review, enable `-W clippy::map_err_ignore` in the
+scoped capture. Doctor reports it as `P-RUST-ERROR-CAUSE-DISCARDED`.
+Review deliberate redaction in context; discarding the internal error
+does not by itself justify exposing it publicly.
 
 The option accepts one complete Cargo JSON stream. Use a fresh capture of
 the working tree before running a gate. `--changed` and `--diff REF` select

@@ -15,6 +15,7 @@ import {
   FileEdit,
 } from 'lucide-react';
 import { useComposer } from '../context/composer-context';
+import { parseComposerTags } from '../context/draft-storage';
 import { getClientAuth } from '@/shared/lib/auth';
 import {
   createForumReply,
@@ -43,6 +44,7 @@ export function Composer({
     minimize,
     expand,
     setTitle,
+    setTagText,
     setDocument,
     selectCategory,
     removeQuote,
@@ -218,7 +220,7 @@ export function Composer({
             categoryId: cId,
             title: state.title.trim(),
             body: state.document,
-            tags: [],
+            tags: parseComposerTags(state.tagText),
             quotes: state.quotes.map((q) => ({
               targetKind: q.targetKind,
               targetId: q.targetId,
@@ -308,6 +310,16 @@ export function Composer({
                   </option>
                 ))}
               </select>
+              <label className="grid gap-1 text-xs text-muted-foreground sm:col-span-2">
+                {forum('composerTagsLabel')}
+                <input
+                  type="text"
+                  value={state.tagText}
+                  disabled={state.isSubmitting}
+                  onChange={(e) => setTagText(e.target.value)}
+                  className="rounded-xl border border-border bg-background px-3.5 py-2 text-sm text-foreground outline-none transition focus:border-primary focus:ring-1 focus:ring-primary"
+                />
+              </label>
             </div>
           )}
 

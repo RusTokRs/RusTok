@@ -7,6 +7,7 @@ use crate::dto::{
 };
 use crate::error::BundleResult;
 
+/// Detail reads resolve the tenant-scoped bundle and all of its composition in one snapshot.
 #[async_trait]
 pub trait BundlePort: Send + Sync {
     async fn get_bundle(

@@ -688,6 +688,7 @@ pub struct ComposerState {
     pub category_id: Option<String>,
     pub parent_reply_id: Option<String>,
     pub title: String,
+    pub tag_text: String,
     pub content: String,
     pub quotes: Vec<ComposerQuote>,
     pub is_submitting: bool,
@@ -705,6 +706,7 @@ enum ComposerTarget {
 #[derive(Clone, Debug, Default)]
 struct ComposerDraft {
     title: String,
+    tag_text: String,
     content: String,
     quotes: Vec<ComposerQuote>,
 }
@@ -761,6 +763,7 @@ impl ComposerState {
             self.target(),
             ComposerDraft {
                 title: self.title.clone(),
+                tag_text: self.tag_text.clone(),
                 content: self.content.clone(),
                 quotes: self.quotes.clone(),
             },
@@ -770,6 +773,7 @@ impl ComposerState {
     fn restore_draft(&mut self) {
         let draft = self.drafts.remove(&self.target()).unwrap_or_default();
         self.title = draft.title;
+        self.tag_text = draft.tag_text;
         self.content = draft.content;
         self.quotes = draft.quotes;
         self.error = None;
@@ -793,6 +797,12 @@ impl ComposerState {
         }
     }
 
+    pub(crate) fn set_tag_text(&mut self, value: String) {
+        if self.is_open && !self.is_submitting && self.mode == ComposerMode::Topic {
+            self.tag_text = value;
+        }
+    }
+
     pub(crate) fn begin_submission(&mut self, locale: String) -> Option<ComposerSubmission> {
         if !self.can_submit() {
             return None;
@@ -803,6 +813,13 @@ impl ComposerState {
             ComposerMode::Topic => ComposerSubmission::Topic(CreateStorefrontForumTopicDraft {
                 category_id: self.category_id.clone().unwrap_or_default(),
                 title: self.title.trim().to_string(),
+                tags: self
+                    .tag_text
+                    .split([',', '،'])
+                    .map(str::trim)
+                    .filter(|tag| !tag.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
                 body_text,
                 locale,
                 quotes,
@@ -921,6 +938,7 @@ impl ComposerState {
         self.invalidate_quote_lookups();
         self.drafts.remove(&self.target());
         self.title.clear();
+        self.tag_text.clear();
         self.content.clear();
         self.quotes.clear();
         self.error = None;
@@ -1236,6 +1254,35 @@ mod composer_tests {
         assert_eq!(state.content, "typed before selecting a category");
         assert_eq!(state.title, "draft title");
         assert!(state.begin_submission("en".into()).is_some());
+    }
+
+    #[test]
+    fn topic_tags_follow_the_draft_and_freeze_with_submission() {
+        let mut state = ComposerState::default();
+        state.open_topic(None);
+        state.title = "New topic".into();
+        state.content = "Draft body".into();
+        state.set_tag_text(" Rust, , release notes ، مراجعة ".into());
+        state.select_category(Some("releases".into()));
+        state.open_topic(Some("other".into()));
+        assert!(state.tag_text.is_empty());
+        state.set_tag_text("other".into());
+        state.select_category(Some("releases".into()));
+        let Some(ComposerSubmission::Topic(draft)) = state.begin_submission("en".into()) else {
+            panic!("a complete topic should produce a create command");
+        };
+        assert_eq!(draft.tags, ["Rust", "release notes", "مراجعة"]);
+        state.set_tag_text("late edit".into());
+        state.fail_submission("temporary failure".into());
+        assert_eq!(state.tag_text, " Rust, , release notes ، مراجعة ");
+        state.reset();
+        state.open_reply("topic".into(), "Topic".into(), None);
+        state.set_tag_text("wrong mode".into());
+        assert!(state.tag_text.is_empty());
+        state.open_topic(Some("other".into()));
+        assert_eq!(state.tag_text, "other");
+        state.open_topic(Some("releases".into()));
+        assert!(state.tag_text.is_empty());
     }
 
     #[test]

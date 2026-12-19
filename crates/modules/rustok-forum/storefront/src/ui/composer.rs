@@ -51,6 +51,11 @@ pub fn ForumComposer(
         "forum.composer.topicTitlePlaceholder",
         "Topic title...",
     );
+    let tags_label = t(
+        route_locale.as_deref(),
+        "forum.composer.tagsLabel",
+        "Tags (optional, separated by commas)",
+    );
     let category_placeholder = t(
         route_locale.as_deref(),
         "forum.composer.categoryPlaceholder",
@@ -109,24 +114,44 @@ pub fn ForumComposer(
         "The forum rejected this post",
     );
 
+    // A structural change can replace the drawer, but typing must not
+    // recreate it and drop focus or interrupt IME composition.
+    let drawer = Memo::new(move |_| {
+        composer.with(|state| {
+            (
+                state.is_open,
+                state.is_minimized,
+                state.mode.clone(),
+                state.topic_title.clone(),
+                if state.is_minimized {
+                    state.title.clone()
+                } else {
+                    String::new()
+                },
+                state.quotes.clone(),
+                state.error.clone(),
+                state.is_submitting,
+            )
+        })
+    });
+
     view! {
         {move || {
-            let state = composer.get();
-            if !state.is_open {
+            let (is_open, is_minimized, mode, topic_title, draft_title, quotes, error, is_submitting) =
+                drawer.get();
+            if !is_open {
                 return view! { <div class="hidden"></div> }.into_any();
             }
 
-            if state.is_minimized {
-                let draft_title = match state.mode {
-                    ComposerMode::Reply => state
-                        .topic_title
-                        .clone()
+            if is_minimized {
+                let draft_title = match mode {
+                    ComposerMode::Reply => topic_title
                         .unwrap_or_else(|| reply_label.clone()),
                     ComposerMode::Topic => {
-                        if state.title.trim().is_empty() {
+                        if draft_title.trim().is_empty() {
                             new_topic_label.clone()
                         } else {
-                            state.title.clone()
+                            draft_title
                         }
                     }
                 };
@@ -161,17 +186,16 @@ pub fn ForumComposer(
                 }.into_any();
             }
 
-            let mode_title = match state.mode {
-                ComposerMode::Reply => match state.topic_title.as_deref() {
+            let mode_title = match mode {
+                ComposerMode::Reply => match topic_title.as_deref() {
                     Some(topic_title) => format!("{}: {topic_title}", reply_label.clone()),
                     None => reply_label.clone(),
                 },
                 ComposerMode::Topic => new_topic_label.clone(),
             };
 
-            let is_topic = state.mode == ComposerMode::Topic;
+            let is_topic = mode == ComposerMode::Topic;
             let categories_clone = categories.clone();
-            let quotes = state.quotes.clone();
 
             view! {
                 <div class="fixed inset-x-0 bottom-0 z-50 flex justify-center p-2 sm:p-4 pointer-events-none">
@@ -246,6 +270,19 @@ pub fn ForumComposer(
                                                 <option value=cat.id.clone()>{cat.name}</option>
                                             }).collect_view()}
                                         </select>
+                                        <label class="grid gap-1 text-xs text-muted-foreground sm:col-span-2">
+                                            {tags_label.clone()}
+                                            <input
+                                                type="text"
+                                                disabled=move || composer.with(|c| c.is_submitting)
+                                                prop:value=move || composer.with(|c| c.tag_text.clone())
+                                                on:input=move |ev| {
+                                                    let value = event_target_value(&ev);
+                                                    composer.update(|c| c.set_tag_text(value));
+                                                }
+                                                class="rounded-xl border border-border bg-background px-3.5 py-2 text-sm text-foreground outline-none transition focus:border-primary focus:ring-1 focus:ring-primary"
+                                            />
+                                        </label>
                                     </div>
                                 }
                             })}
@@ -358,7 +395,7 @@ pub fn ForumComposer(
                             // A rejected write stays visible: the composer does not
                             // reset or fake success, and the owner keeps the detailed
                             // reason server-side because transport errors are redacted.
-                            {state.error.clone().map(|error| view! {
+                            {error.map(|error| view! {
                                 <div class="border-t border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
                                     {format!("{}: {error}", submit_failed_label.clone())}
                                 </div>
@@ -418,7 +455,7 @@ pub fn ForumComposer(
                                             }
                                         }
                                     >
-                                        {if state.is_submitting {
+                                        {if is_submitting {
                                             submitting_label.clone()
                                         } else if is_topic {
                                             submit_topic_label.clone()

@@ -263,12 +263,74 @@ async fn bundle_listing_bounds_far_pages_and_breaks_creation_time_ties() {
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL via RUSTOK_BUNDLE_TEST_POSTGRES_URL"]
 async fn postgres_bundle_list_keeps_composition_on_one_snapshot() {
+    run_postgres_bundle_snapshot(BundleRead::List).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL via RUSTOK_BUNDLE_TEST_POSTGRES_URL"]
+async fn postgres_bundle_detail_by_id_keeps_composition_on_one_snapshot() {
+    run_postgres_bundle_snapshot(BundleRead::Id).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL via RUSTOK_BUNDLE_TEST_POSTGRES_URL"]
+async fn postgres_bundle_detail_by_slug_keeps_composition_on_one_snapshot() {
+    run_postgres_bundle_snapshot(BundleRead::Slug).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL via RUSTOK_BUNDLE_TEST_POSTGRES_URL"]
+async fn postgres_bundle_detail_by_owner_keeps_composition_on_one_snapshot() {
+    run_postgres_bundle_snapshot(BundleRead::Owner).await;
+}
+
+#[derive(Clone, Copy)]
+enum BundleRead {
+    List,
+    Id,
+    Slug,
+    Owner,
+}
+
+async fn read_snapshot_fixture(
+    service: &BundleService,
+    read: BundleRead,
+    tenant: Uuid,
+    bundle: Uuid,
+    owner: Uuid,
+) -> rustok_product_bundles::dto::BundleDto {
+    match read {
+        BundleRead::List => {
+            let page = service
+                .list_bundles(tenant, BundleFilter::default(), 1, 20, Some("en"))
+                .await
+                .unwrap();
+            assert_eq!(page.total, 1);
+            page.items.into_iter().next().expect("single bundle")
+        }
+        BundleRead::Id => service
+            .get_bundle(tenant, bundle, Some("en"))
+            .await
+            .unwrap(),
+        BundleRead::Slug => service
+            .get_bundle_by_slug(tenant, "snapshot-bundle", Some("en"))
+            .await
+            .unwrap(),
+        BundleRead::Owner => service
+            .get_owned_bundle_for_product(tenant, owner, Some("en"))
+            .await
+            .unwrap()
+            .expect("bundle for the owner product"),
+    }
+}
+
+async fn run_postgres_bundle_snapshot(read: BundleRead) {
     use sea_orm::ConnectOptions;
 
     let url = std::env::var("RUSTOK_BUNDLE_TEST_POSTGRES_URL").expect("disposable PostgreSQL URL");
     assert!(url.starts_with("postgres://") || url.starts_with("postgresql://"));
     let admin = Database::connect(&url).await.unwrap();
-    let schema = format!("bundle_list_{}", Uuid::new_v4().simple());
+    let schema = format!("bundle_read_{}", Uuid::new_v4().simple());
     admin
         .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
         .await
@@ -276,7 +338,7 @@ async fn postgres_bundle_list_keeps_composition_on_one_snapshot() {
 
     let mut options = ConnectOptions::new(url);
     options.set_schema_search_path(&schema).max_connections(5);
-    let result = tokio::spawn(assert_postgres_bundle_list_snapshot(options)).await;
+    let result = tokio::spawn(assert_postgres_bundle_snapshot(options, read)).await;
 
     admin
         .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
@@ -285,7 +347,7 @@ async fn postgres_bundle_list_keeps_composition_on_one_snapshot() {
     result.expect("isolated PostgreSQL snapshot scenario");
 }
 
-async fn assert_postgres_bundle_list_snapshot(options: sea_orm::ConnectOptions) {
+async fn assert_postgres_bundle_snapshot(options: sea_orm::ConnectOptions, path: BundleRead) {
     use rustok_product_bundles::migrations::Migrator;
     use sea_orm::TransactionTrait;
     use sea_orm_migration::MigratorTrait;
@@ -303,10 +365,11 @@ async fn assert_postgres_bundle_list_snapshot(options: sea_orm::ConnectOptions) 
 
     let tenant = Uuid::new_v4();
     let product = Uuid::new_v4();
+    let owner = Uuid::new_v4();
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Postgres,
-        "INSERT INTO products (tenant_id, id) VALUES ($1, $2)",
-        [tenant.into(), product.into()],
+        "INSERT INTO products (tenant_id, id) VALUES ($1, $2), ($1, $3)",
+        [tenant.into(), product.into(), owner.into()],
     ))
     .await
     .unwrap();
@@ -315,7 +378,7 @@ async fn assert_postgres_bundle_list_snapshot(options: sea_orm::ConnectOptions) 
         .create_bundle(
             tenant,
             CreateBundleInput {
-                bundle_product_id: None,
+                bundle_product_id: Some(owner),
                 slug: "snapshot-bundle".into(),
                 bundle_type: None,
                 status: Some("active".into()),
@@ -345,13 +408,10 @@ async fn assert_postgres_bundle_list_snapshot(options: sea_orm::ConnectOptions) 
         .execute_unprepared("LOCK TABLE product_bundle_translations IN ACCESS EXCLUSIVE MODE")
         .await
         .unwrap();
+    let bundle_id = created.id;
     let read = tokio::spawn({
         let service = service.clone();
-        async move {
-            service
-                .list_bundles(tenant, BundleFilter::default(), 1, 20, Some("en"))
-                .await
-        }
+        async move { read_snapshot_fixture(&service, path, tenant, bundle_id, owner).await }
     });
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -376,7 +436,7 @@ async fn assert_postgres_bundle_list_snapshot(options: sea_orm::ConnectOptions) 
         }
     })
     .await
-    .expect("the page read must finish selecting parents before waiting on translations");
+    .expect("the bundle read must finish selecting the base row before waiting on translations");
 
     for sql in [
         "UPDATE product_bundles SET status = 'archived' WHERE id = $1",
@@ -394,18 +454,11 @@ async fn assert_postgres_bundle_list_snapshot(options: sea_orm::ConnectOptions) 
     }
     writer.commit().await.unwrap();
 
-    let in_flight = tokio::time::timeout(Duration::from_secs(5), read)
+    let before = tokio::time::timeout(Duration::from_secs(5), read)
         .await
-        .expect("the settled writer releases the page read")
-        .unwrap()
+        .expect("the settled writer releases the bundle read")
         .unwrap();
-    let fresh = service
-        .list_bundles(tenant, BundleFilter::default(), 1, 20, Some("en"))
-        .await
-        .unwrap();
-    assert_eq!((in_flight.total, fresh.total), (1, 1));
-    let before = &in_flight.items[0];
-    let after = &fresh.items[0];
+    let after = read_snapshot_fixture(&service, path, tenant, bundle_id, owner).await;
     assert_eq!(
         (
             before.status.as_str(),

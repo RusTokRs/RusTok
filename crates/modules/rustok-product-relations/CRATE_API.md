@@ -117,7 +117,9 @@ the deployment-selected Product read port. The compatibility query only reads Re
 `storefront::read_product_recommendations` reads Related and Accessory in a single
 two-second budget, with at most 12 candidates and eight public cards per group and
 up to four concurrent target reads shared by both groups. Each group keeps its
-own order. A target authored in both groups is read once. Product admits the source
+own order. Candidate edges for both groups come from one Relations statement snapshot;
+Product admission is a separate owner read. A target authored in both groups is
+read once. Product admits the source
 and each target; relation metadata, costs and unpublished records never enter
 this projection. A failed owner call propagates a typed error, not a fabricated
 or unscoped fallback. Commerce GraphQL exposes the projection as
@@ -128,11 +130,12 @@ through the existing Product and Media presentation contract.
 
 The grouped recommendations query accepts optional `currencyCode`. When Pricing
 is enabled for the effective tenant and current channel, an explicit currency
-can add a `priceFrom` observation at quantity one. Only a complete set of the
-Product owner's sellable variants qualifies for a minimum, and the amount and
-compare-at values come from the same Pricing result. There is no fallback to
-legacy Product prices or another currency. Unknown prices leave otherwise
-visible cards in place.
+can add a `priceFrom` observation at quantity one. A minimum is shown only if
+every sellable variant admitted by Product has an effective price in the
+same Pricing snapshot. The amount and compare-at values come from the winning
+variant in that snapshot. An absent price on any sellable variant leaves that
+card visible without `priceFrom`; it does not hide valid prices on other cards.
+There is no fallback to legacy Product prices or another currency.
 
 On the Product page, changing the display currency refreshes the optional
 recommendation price observation without resetting the selected SKU, quantity

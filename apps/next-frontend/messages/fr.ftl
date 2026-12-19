@@ -486,6 +486,7 @@ Forum-topicContent = Contenu du sujet
 Forum-topicFeed = Liste des sujets
 Forum-topicNotFound = Sujet introuvable
 Forum-topicNotFoundHint = Cette discussion n’existe pas ou a été supprimée.
+Forum-composerTagsLabel = Étiquettes (facultatives, séparées par des virgules)
 Forum-topicTitlePlaceholder = Titre du sujet…
 Forum-total = au total
 Forum-write = Rédiger

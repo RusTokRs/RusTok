@@ -20,7 +20,7 @@ Product Relation mutations currently complete in the owner transaction with a du
 
 ## Entry points
 
-- [`ProductRelationsPort`](src/ports.rs): Service and application port for relationship management.
+- [`ProductRelationsPort`](src/ports/mod.rs): Service and application port for relationship management.
 - [`ProductRelationService`](src/services/relation_service.rs): Domain service orchestrating validation, persistence, and ordering normalization.
 - [`ProductRelationsModule`](src/module.rs): Platform module registration and migration provider.
 
@@ -31,7 +31,8 @@ For detailed architecture and implementation notes, see [`docs/`](docs/).
 
 The Product detail embeds this module’s storefront presentation on Next.js and
 Leptos. It shows the directed **Accessory** and **Related** groups authored in Product Relations,
-each in its own saved order. Only Product-authorized public records for the current
+each in its own saved order. Both candidate groups are selected from one Relations
+snapshot. Only Product-authorized public records for the current
 tenant, locale and channel qualify. The block does not depend on Cart and is
 hidden when the module is disabled or there are no visible links.
 
@@ -41,11 +42,12 @@ rather than a standalone public route.
 
 The grouped recommendations query accepts optional `currencyCode`. When Pricing
 is enabled for the effective tenant and current channel, an explicit currency
-can add a `priceFrom` observation at quantity one. Only a complete set of the
-Product owner's sellable variants qualifies for a minimum, and the amount and
-compare-at values come from the same Pricing result. There is no fallback to
-legacy Product prices or another currency. Unknown prices leave otherwise
-visible cards in place.
+can add a `priceFrom` observation at quantity one. A minimum is shown only if
+every sellable variant admitted by Product has an effective price in the
+same Pricing snapshot. The amount and compare-at values come from the winning
+variant in that snapshot. An absent price on any sellable variant leaves that
+card visible without `priceFrom`; it does not hide valid prices on other cards.
+There is no fallback to legacy Product prices or another currency.
 
 On the Product page, changing the display currency refreshes the optional
 recommendation price observation without resetting the selected SKU, quantity

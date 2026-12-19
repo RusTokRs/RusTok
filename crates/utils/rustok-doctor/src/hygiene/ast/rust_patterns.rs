@@ -1568,20 +1568,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         if method == "map_err"
             && item.args.len() == 1
-            && item.turbofish.is_none()
-            && item.args.first().is_some_and(constant_error_mapping)
-        {
-            self.add(
-                item.span().start().line,
-                RUST_ERROR_CAUSE_DISCARDED,
-                "Error Replaced by Constant Without Source",
-                Severity::Medium,
-                "A map_err closure explicitly ignores its error and returns a constant string or qualified fieldless variant. The original error is not retained by this expression.",
-                "Preserve the source or record the required cause at the owning boundary. A deliberate redaction or domain translation may be appropriate; do not leak sensitive details.",
-            );
-        }
-        if method == "map_err"
-            && item.args.len() == 1
             && item.args.first().is_some_and(stringifying_error)
         {
             self.add(
@@ -2382,7 +2368,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 RUST_CHAR_COUNT_FOR_LIMIT,
                 "Full Character Count Used Only for a Maximum",
                 Severity::Medium,
-                "A direct chars().count() computes the entire Unicode scalar count only to test whether it exceeds a literal maximum.",
+                "A direct chars().count() computes the entire Unicode scalar count only to test whether it exceeds the upper bound.",
                 "Keep the same Unicode scalar limit. For long inputs, consider overflow-safe UTF-8 byte-length bounds or a bounded character scan, and measure near the limit before replacing count().",
             );
         }
@@ -3348,13 +3334,7 @@ fn iterator_count(expression: &Expr) -> bool {
 }
 
 fn full_char_count_over_limit(count: &Expr, limit: &Expr) -> bool {
-    if conditional_expression(count)
-        || !unsigned_literal(limit)
-            .is_some_and(|(value, suffix)| value > 0 && matches!(suffix, "" | "usize"))
-    {
-        return false;
-    }
-    matches!(strip_parens(count), Expr::MethodCall(count)
+    let full_count = matches!(strip_parens(count), Expr::MethodCall(count)
         if count.attrs.is_empty()
             && count.method == "count"
             && count.args.is_empty()
@@ -3364,7 +3344,21 @@ fn full_char_count_over_limit(count: &Expr, limit: &Expr) -> bool {
                 if chars.attrs.is_empty()
                     && chars.method == "chars"
                     && chars.args.is_empty()
-                    && chars.turbofish.is_none()))
+                    && chars.turbofish.is_none()));
+    if !full_count || conditional_expression(count) || conditional_expression(limit) {
+        return false;
+    }
+
+    // Reading a named bound does not require changing the source's scalar
+    // counting units. Leave computed bounds to review.
+    unsigned_literal(limit)
+        .is_some_and(|(value, suffix)| value > 0 && matches!(suffix, "" | "usize"))
+        || matches!(strip_parens(limit), Expr::Path(path)
+        if path.attrs.is_empty() && path.qself.is_none() && path.path.leading_colon.is_none()
+            && (path.path.get_ident().is_some()
+                || path.path.segments.first().is_some_and(|root| {
+                    root.ident == "crate" || root.ident == "self" || root.ident == "super"
+                }) && path.path.segments.iter().all(|segment| segment.arguments.is_empty())))
 }
 
 fn json_clone_for_status(status: &ExprMethodCall) -> Option<usize> {
@@ -3914,38 +3908,6 @@ fn direct_forwarding_function(signature: &Signature, block: &syn::Block) -> bool
             && plain_binding(&argument.pat).is_some()
             && plain_binding(&argument.pat) == local_path_name(value))
         })
-}
-
-fn constant_error_mapping(expression: &Expr) -> bool {
-    let Expr::Closure(closure) = strip_parens(expression) else {
-        return false;
-    };
-    if !closure.attrs.is_empty()
-        || closure.asyncness.is_some()
-        || closure.inputs.len() != 1
-        || !matches!(closure.inputs.first(), Some(syn::Pat::Wild(_)))
-    {
-        return false;
-    }
-    match strip_parens(&closure.body) {
-        Expr::Lit(literal) => literal.attrs.is_empty() && matches!(&literal.lit, Lit::Str(_)),
-        Expr::Path(path) => {
-            path.attrs.is_empty()
-                && path.qself.is_none()
-                && path.path.segments.len() >= 2
-                && path
-                    .path
-                    .segments
-                    .iter()
-                    .all(|segment| matches!(&segment.arguments, PathArguments::None))
-                && path.path.segments.last().is_some_and(|segment| {
-                    let name = segment.ident.to_string();
-                    name.chars().next().is_some_and(char::is_uppercase)
-                        && name.chars().any(char::is_lowercase)
-                })
-        }
-        _ => false,
-    }
 }
 
 fn scalar_inspection(call: &ExprMethodCall) -> bool {
