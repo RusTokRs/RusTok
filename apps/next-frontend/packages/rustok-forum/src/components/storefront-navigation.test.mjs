@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedReturnHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
+import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadOutline, threadReplyAnchor } from './thread-outline.ts';
 
@@ -70,7 +70,8 @@ test('the category host forwards tag selection through render and canonical redi
   assert.match(source, /normalizeForumTagId\(typeof tag === 'string'/);
   assert.match(source, /forumTagHref\(href, tagId\)/);
   assert.match(source, /forumSearchHref\(forumTagHref\(href, tagId\), query\)/);
-  assert.match(source, /renderForumIndex\(locale, \{ category: canonical\.categoryId, tag: tagId, search: query \}\)/);
+  assert.match(source, /forumFeedTabHref\(.+, activeTab\)/);
+  assert.match(source, /renderForumIndex\(locale, \{ category: canonical\.categoryId, tag: tagId, search: query, tab: activeTab \}\)/);
 });
 
 test('search links keep category and tag scope without interpreting user text as query parameters', () => {
@@ -80,6 +81,8 @@ test('search links keep category and tag scope without interpreting user text as
   assert.equal(result.pathname, '/ru/forum/c/releases');
   assert.equal(result.hash, '#feed');
   assert.deepEqual([...result.searchParams], [['tag', id], ['search', 'R&D + #релиз']]);
+  assert.equal(forumFeedTabHref(base, 'solved'), `/ru/forum/c/releases?tag=${id}&search=old&search=stale&tab=solved#feed`);
+  assert.equal(forumFeedTabHref(base, 'top&reply=other'), base);
   assert.equal(forumSearchHref('/ru/forum/c/releases', '  '), '/ru/forum/c/releases');
   assert.equal(normalizeForumSearch('İ'.repeat(100)), 'İ'.repeat(100));
   assert.equal(normalizeForumSearch('İ'.repeat(101)), undefined);

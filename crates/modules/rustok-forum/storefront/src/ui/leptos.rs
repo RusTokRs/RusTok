@@ -26,8 +26,8 @@ pub enum ForumViewMode {
 use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels, category_context,
     category_href, forum_query_uuid, forum_storefront_category_card_view_model,
-    forum_storefront_feed_href, forum_storefront_feed_return_href, forum_storefront_quote_revision,
-    forum_storefront_search_href, forum_storefront_search_query,
+    forum_storefront_feed_href, forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
+    forum_storefront_quote_revision, forum_storefront_search_href, forum_storefront_search_query,
     forum_storefront_status_badge_class, forum_storefront_tag_href,
     forum_storefront_topic_accepts_reply, saved_quote_request, thread_post_numbers,
     thread_reply_anchor, thread_reply_index, topic_href, topic_status_class,
@@ -391,6 +391,7 @@ fn ForumShowcase(
         "Back to discussions",
     );
     let tag_id = topic_selection.tag_id;
+    let feed_tab = topic_selection.mode().query_value();
     let search = StoredValue::new(topic_selection.search.clone());
     let category_href = category_header
         .as_ref()
@@ -404,7 +405,10 @@ fn ForumShowcase(
             .as_deref()
             .and_then(forum_storefront_search_query)
             .map(|query| {
-                let href = forum_storefront_feed_href(feed_href, tag_id, Some(query));
+                let href = forum_storefront_feed_tab_href(
+                    &forum_storefront_feed_href(feed_href, tag_id, Some(query)),
+                    feed_tab,
+                );
                 let label = t(
                     showcase_locale.as_deref(),
                     "forum.feed.searchLink",
@@ -426,7 +430,10 @@ fn ForumShowcase(
             "forum.feed.clearTag",
             "Clear tag",
         );
-        let href = forum_storefront_search_href(feed_href, topic_selection.search.as_deref());
+        let href = forum_storefront_feed_tab_href(
+            &forum_storefront_search_href(feed_href, topic_selection.search.as_deref()),
+            feed_tab,
+        );
         view! {
             <p class="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
                 <span>{title}</span>

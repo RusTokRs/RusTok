@@ -199,6 +199,17 @@ pub fn forum_storefront_search_href(href: &str, value: Option<&str>) -> String {
     }
 }
 
+/// Add a recognized feed tab to an already admitted local URL.
+pub fn forum_storefront_feed_tab_href(href: &str, value: Option<&str>) -> String {
+    match value
+        .and_then(ForumTopicFeedMode::from_query)
+        .and_then(ForumTopicFeedMode::query_value)
+    {
+        Some(tab) => apply_ui_query_pairs(href, &[("tab", Some(tab.to_owned()))]),
+        None => href.to_owned(),
+    }
+}
+
 /// Compose the public feed filters without copying cursors or personal state.
 pub(crate) fn forum_storefront_feed_href(
     href: &str,
@@ -627,6 +638,20 @@ mod tests {
             format!("{path}?search=release+notes")
         );
         assert_eq!(forum_storefront_feed_href(path, None, None), path);
+    }
+
+    #[test]
+    fn forum_search_navigation_shares_a_valid_feed_tab() {
+        let href = "/ru/forum/c/general?search=R%26D#feed";
+        assert_eq!(
+            forum_storefront_feed_tab_href(href, Some("solved")),
+            "/ru/forum/c/general?search=R%26D&tab=solved#feed"
+        );
+        assert_eq!(forum_storefront_feed_tab_href(href, Some("latest")), href);
+        assert_eq!(
+            forum_storefront_feed_tab_href(href, Some("top&reply=other")),
+            href
+        );
     }
 
     #[test]

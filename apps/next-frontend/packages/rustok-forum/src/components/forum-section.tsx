@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link, { useStorefrontRouter } from '@/shared/locale/shopper-navigation';
-import { forumCategoryContext, forumCategoryLink, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
+import { forumCategoryContext, forumCategoryLink, forumFeedTabHref, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
 import {
   fetchAllStorefrontCategories,
   fetchStorefrontTopics,
@@ -86,7 +86,7 @@ export function ForumSection({
   const { current: category, ancestors, children } = forumCategoryContext(categories, selectedCategoryId);
   const categoryHref = category ? forumCategoryLink(category, indexHref) : indexHref;
   const searchHref = (!selectedCategoryId || category) && normalizeForumSearch(normalizedSearchQuery)
-    ? forumSearchHref(forumTagHref(categoryHref, tagId), normalizedSearchQuery)
+    ? forumFeedTabHref(forumSearchHref(forumTagHref(categoryHref, tagId), normalizedSearchQuery), activeTab)
     : undefined;
   const categoriesTotal = categoryPage?.key === viewerKey ? categoryPage.total : 0;
   const [topicPage, setTopicPage] = useState<{
@@ -455,7 +455,7 @@ export function ForumSection({
           {tagId && (
             <p className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
               <span>{forum('tagFilter')}</span>
-              <Link href={forumSearchHref(categoryHref, normalizedSearchQuery)} className="text-primary underline">{forum('clearTag')}</Link>
+              <Link href={forumFeedTabHref(forumSearchHref(categoryHref, normalizedSearchQuery), activeTab)} className="text-primary underline">{forum('clearTag')}</Link>
             </p>
           )}
 

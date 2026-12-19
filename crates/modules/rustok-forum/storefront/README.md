@@ -42,8 +42,8 @@ overview, breadcrumbs, and subcategories. A category alias redirect preserves th
 search query on the admitted path. Clearing the tag keeps the current category
 and search query. It returns to the section home when neither is selected.
 
-“Link to this search” reopens the query and retains the current category and
-tag, if selected. The URL does not carry the reader's personal read state or
+“Link to this search” reopens the query and retains the current category,
+tag, and feed tab, if selected. The URL does not carry the reader's personal read state or
 a page cursor. Results are filtered for the viewer who opens the link.
 
 A topic opened from a filtered list carries the category, tag, search, and

@@ -35,7 +35,12 @@ export function forumFeedReturnHref(indexHref: string, context: ForumFeedContext
   if (!category && !tag && !search && !tab) return undefined;
   const href = category ? setForumQueryParam(indexHref, 'category', category) : indexHref;
   const filtered = forumSearchHref(forumTagHref(href, tag), search);
-  return tab ? setForumQueryParam(filtered, 'tab', tab) : filtered;
+  return forumFeedTabHref(filtered, tab);
+}
+
+export function forumFeedTabHref(href: string, value: string | null | undefined): string {
+  const tab = normalizeForumFeedTab(value);
+  return tab === 'latest' ? href : setForumQueryParam(href, 'tab', tab);
 }
 
 export function forumTopicShareHref(currentUrl: string): string {

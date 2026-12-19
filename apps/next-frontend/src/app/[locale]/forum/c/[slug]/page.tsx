@@ -1,6 +1,6 @@
 import { cookies } from 'next/headers';
 import { notFound, permanentRedirect } from 'next/navigation';
-import { forumCategoryHref, forumSearchHref, forumTagHref, normalizeForumSearch, normalizeForumTagId, resolveStorefrontCategoryRoute } from '@rustok/forum-frontend';
+import { forumCategoryHref, forumFeedTabHref, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId, resolveStorefrontCategoryRoute } from '@rustok/forum-frontend';
 import { renderForumIndex } from '@/features/section-home/forum-index';
 import { getStorefrontTenantId, getStorefrontTenantSlug } from '@/shared/api/modules';
 import { ADMIN_TENANT_KEY, ADMIN_TOKEN_KEY } from '@/shared/lib/auth';
@@ -12,11 +12,12 @@ export const dynamic = 'force-dynamic';
 
 export default async function ForumCategoryPage({ params, searchParams }: {
   params: Promise<{ locale: string; slug: string }>;
-  searchParams: Promise<{ tag?: string | string[]; search?: string | string[] }>;
+  searchParams: Promise<{ tag?: string | string[]; search?: string | string[]; tab?: string | string[] }>;
 }) {
-  const [{ locale, slug }, { tag, search }] = await Promise.all([params, searchParams]);
+  const [{ locale, slug }, { tag, search, tab }] = await Promise.all([params, searchParams]);
   const tagId = normalizeForumTagId(typeof tag === 'string' ? tag : undefined);
   const query = normalizeForumSearch(typeof search === 'string' ? search : undefined);
+  const activeTab = normalizeForumFeedTab(typeof tab === 'string' ? tab : undefined);
   const tenantSlug = getStorefrontTenantSlug();
   const jar = await cookies();
   const token = !tenantSlug || (jar.get(ADMIN_TENANT_KEY)?.value ?? 'demo') === tenantSlug
@@ -37,9 +38,9 @@ export default async function ForumCategoryPage({ params, searchParams }: {
   }
   if (disposition === 'REDIRECT' || href !== forumCategoryHref(locale, slug)) {
     const mode = await readStorefrontLocaleMode();
-    const target = forumSearchHref(forumTagHref(href, tagId), query);
+    const target = forumFeedTabHref(forumSearchHref(forumTagHref(href, tagId), query), activeTab);
     permanentRedirect(mode === 'shopper' ? cleanStorefrontHref(target, locale) : target);
   }
 
-  return renderForumIndex(locale, { category: canonical.categoryId, tag: tagId, search: query });
+  return renderForumIndex(locale, { category: canonical.categoryId, tag: tagId, search: query, tab: activeTab });
 }
