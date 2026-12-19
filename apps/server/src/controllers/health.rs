@@ -149,6 +149,27 @@ impl PendingReadinessCheck {
         F: FnOnce() -> Fut + Send + 'static,
         Fut: std::future::Future<Output = std::result::Result<(), String>> + Send + 'static,
     {
+        Self::guarded_with_own_budget(circuits, name, kind, criticality, move || async move {
+            match tokio::time::timeout(HEALTH_CHECK_TIMEOUT, check()).await {
+                Ok(result) => result,
+                Err(_) => Err("health check timed out".to_string()),
+            }
+        })
+    }
+
+    /// Keep circuit accounting, but let a multi-stage check enforce its own
+    /// I/O timeouts. The overall readiness deadline still applies.
+    fn guarded_with_own_budget<F, Fut>(
+        circuits: &ReadinessCircuitRegistry,
+        name: impl Into<String>,
+        kind: &'static str,
+        criticality: DependencyCriticality,
+        check: F,
+    ) -> Self
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = std::result::Result<(), String>> + Send + 'static,
+    {
         let circuits = circuits.clone();
         let name = name.into();
         Self::new(name.clone(), kind, criticality, async move {
@@ -416,18 +437,7 @@ async fn collect_readiness(
                 move || async move { crate::services::email::check_email_backend(&ctx).await },
             ));
         }
-        {
-            let ctx = ctx.clone();
-            pending.push(PendingReadinessCheck::guarded(
-                &circuits,
-                "storage",
-                "dependency",
-                DependencyCriticality::NonCritical,
-                move || async move {
-                    crate::services::storage_health_probe::check_storage_backend(&ctx).await
-                },
-            ));
-        }
+        pending.push(pending_storage_check(&circuits, ctx.clone()));
     } else {
         checks.push(ReadinessCheck {
             name: "host_mode".to_string(),
@@ -489,6 +499,22 @@ async fn collect_readiness(
         deadline,
     )
     .await
+}
+
+fn pending_storage_check(
+    circuits: &ReadinessCircuitRegistry,
+    ctx: ServerRuntimeContext,
+) -> PendingReadinessCheck {
+    // The storage probe separately bounds admission, write/read and cleanup.
+    // The standard two-second timer could publish a failure while a healthy
+    // owned probe was still verifying deletion of its staging object.
+    PendingReadinessCheck::guarded_with_own_budget(
+        circuits,
+        "storage",
+        "dependency",
+        DependencyCriticality::NonCritical,
+        move || async move { crate::services::storage_health_probe::check_storage_backend(&ctx).await },
+    )
 }
 
 async fn finish_readiness_checks(
@@ -1352,10 +1378,7 @@ where
     {
         result.clone()
     } else {
-        let result = match tokio::time::timeout(HEALTH_CHECK_TIMEOUT, check_fn()).await {
-            Ok(result) => result,
-            Err(_) => Err("health check timed out".to_string()),
-        };
+        let result = check_fn().await;
         circuit.record_observation(&mut state, name, result.clone());
         result
     };
@@ -1959,6 +1982,52 @@ mod tests {
                     "registry-only host does not initialize storage"
                 );
             }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn storage_readiness_observes_cleanup_within_the_overall_deadline() {
+        use object_store::throttle::{ThrottleConfig, ThrottledStore};
+        use rustok_storage::StorageRuntime;
+
+        for (delete_delay, expected_status, expected_reason) in [
+            (Duration::from_millis(1250), ReadinessStatus::Ok, None),
+            (
+                Duration::from_secs(3),
+                ReadinessStatus::Degraded,
+                Some("storage health probe cleanup failed"),
+            ),
+        ] {
+            let ctx = ServerRuntimeContext::new(
+                sea_orm::DatabaseConnection::default(),
+                RustokSettings::default(),
+            );
+            let mut storage = StorageRuntime::in_memory();
+            storage.objects = Arc::new(ThrottledStore::new(
+                storage.objects,
+                ThrottleConfig {
+                    wait_put_per_call: Duration::from_millis(1250),
+                    wait_delete_per_call: delete_delay,
+                    ..ThrottleConfig::default()
+                },
+            ));
+            ctx.shared_insert(storage);
+
+            let start = tokio::time::Instant::now();
+            let checks = run_readiness_checks(
+                vec![pending_storage_check(
+                    &ReadinessCircuitRegistry::default(),
+                    ctx,
+                )],
+                start + READINESS_TIMEOUT,
+            )
+            .await;
+
+            assert_eq!(checks.len(), 1);
+            assert_eq!(checks[0].status, expected_status);
+            assert_eq!(checks[0].reason.as_deref(), expected_reason);
+            assert!(start.elapsed() > HEALTH_CHECK_TIMEOUT);
+            assert!(start.elapsed() < READINESS_TIMEOUT);
         }
     }
 
@@ -2647,19 +2716,17 @@ mod tests {
         assert!(state.open_until.is_none());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn guarded_check_times_out_and_degrades_non_critical_dependency() {
         let circuits = ReadinessCircuitRegistry::default();
-        let result = run_guarded_check(
+        let result = PendingReadinessCheck::guarded(
             &circuits,
             "slow_non_critical",
-            DependencyCriticality::NonCritical,
             "dependency",
-            || async {
-                tokio::time::sleep(HEALTH_CHECK_TIMEOUT + Duration::from_millis(50)).await;
-                Ok(())
-            },
+            DependencyCriticality::NonCritical,
+            std::future::pending,
         )
+        .future
         .await;
 
         assert_eq!(result.status, ReadinessStatus::Degraded);

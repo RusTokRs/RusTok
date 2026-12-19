@@ -543,4 +543,8 @@ For readiness checks, the following are used:
 - in-process circuit breaker;
 - fail-fast behavior on open circuit.
 
-This prevents `/health/ready` from hanging on problematic dependency.
+Most checks have a two-second execution timeout. Storage instead uses the
+shared probe's separate admission, write/read, and cleanup timeouts. That lets
+readiness report the actual cleanup result rather than timing out a healthy
+probe after two seconds. The five-second overall readiness deadline still
+applies; an admitted storage probe can finish cleanup after the response.
