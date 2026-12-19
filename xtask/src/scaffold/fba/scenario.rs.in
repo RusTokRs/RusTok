@@ -12,9 +12,9 @@ use rustok_api::PortErrorKind;
 // @publication
 use rustok_api::{PortActor, PortContext};
 // @end-publication
-use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait};
+use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
 // @publication
-use sea_orm::EntityTrait;
+use sea_orm::{DatabaseConnection, EntityTrait};
 // @end-publication
 use uuid::Uuid;
 

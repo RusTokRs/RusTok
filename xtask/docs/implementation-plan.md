@@ -66,6 +66,19 @@ fixture is not independent package release or publication evidence.
 Cache, Search, Index and Events consumer migration and selected lifecycle
 composition remain open.
 
+**Local P1 evidence, 2026-12-19.** `cargo xtask module verify-scaffold
+--offline --record-ports-only` passed 3/3 affected profiles in disposable
+source snapshot `0b520de1e642ed46a4384ade53d6be56d080183234761a3b65422bc84ab38348`.
+Both aliases produced identical previews. The generated private and embedded
+owners passed permission, tenant, locale and revision checks; the published
+port also passed write replay and conflict checks. The existing service
+profile built with gRPC and passed its embedded SQLite scenario. A separate
+Cargo workspace compiled against only the ports package with the repository's
+pinned Fluent inputs; the resolved dependency tree excluded the owner runtime,
+the listed storage drivers and gRPC. No generated source required manual repair.
+The separate-process PostgreSQL RPC case was skipped (two empty disposable
+PostgreSQL databases required). This is not a full matrix or deployment result.
+
 **Acceptance for newly generated modules**
 
 - [ ] Gate 2. Compare both CLI aliases and their dry-run diffs. Apply the

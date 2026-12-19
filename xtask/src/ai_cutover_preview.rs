@@ -305,7 +305,7 @@ fn plan(source: &str, target: &str, evidence: &str) -> Result<Preview> {
                     .insert(
                         *field,
                         Decision {
-                            retired_slug: *slug,
+                            retired_slug: slug,
                             expected_retired_revision: row.revision,
                             intent,
                         }

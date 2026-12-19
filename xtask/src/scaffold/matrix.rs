@@ -64,7 +64,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     matrix.cargo("build", &["-p", "xtask", "--locked"])?;
     if record_ports_only {
         matrix.record_ports(&scratch.root)?;
-        println!("Scaffold record ports matrix passed: private, embedded, and service (3/3).");
+        println!(
+            "Scaffold record ports matrix passed (3/3 local profiles). The separate-process PostgreSQL RPC test is opt-in."
+        );
     } else {
         matrix.run(&scratch.root)?;
         println!(
