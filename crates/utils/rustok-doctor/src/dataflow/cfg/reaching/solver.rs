@@ -1848,10 +1848,11 @@ pub(crate) fn visit_selected_field_origins<'ast>(
 type LocalPaths = BTreeMap<*const syn::ExprPath, usize>;
 
 #[cfg(test)]
-fn value_operand(
+fn local_operand(
     analysis: &Analysis<'_>,
     paths: &LocalPaths,
     expr: &syn::Expr,
+    access: Access,
     work: &mut QueryBudget,
 ) -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::GraphError> {
     work.charge(128)?;
@@ -1859,11 +1860,169 @@ fn value_operand(
     let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
     let occurrence = &analysis.root.uses[index];
     let Resolution::Local(binding) = occurrence.resolution else { return Ok(None); };
-    if occurrence.access != Access::Value { return Ok(None); }
+    if occurrence.access != access { return Ok(None); }
     let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
     let UseLink::Reached { definitions, .. } = &analysis.uses[index] else { return Ok(None); };
     let [definition] = definitions.as_slice() else { return Ok(None); };
     Ok(Some((binding, *definition, node)))
+}
+
+#[cfg(test)]
+fn value_operand(
+    analysis: &Analysis<'_>,
+    paths: &LocalPaths,
+    expr: &syn::Expr,
+    work: &mut QueryBudget,
+) -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::GraphError> {
+    local_operand(analysis, paths, expr, Access::Value, work)
+}
+
+/// Project an awaited read and a direct if-check of two outputs of the
+/// same local declaration. The consumer owns the expected tuple slots and
+/// operation shapes. This yields syntactic provenance, not a proof that a
+/// generation is current or that every return is guarded.
+#[cfg(test)]
+pub(crate) fn visit_rechecked_cache_reads(
+    file: &syn::File,
+    mut read_key: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut check_token: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut capture: impl FnMut(&syn::Local, &syn::Expr, &syn::Expr) -> bool,
+    mut visit: impl FnMut(&syn::Local, &syn::Expr, &syn::Expr, bool),
+) -> bool {
+    use super::{DefinitionKind, NodeKind};
+
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        let observed = (|| -> Result<bool, super::GraphError> {
+            work.charge(analysis.root.uses.len())?;
+            let paths: LocalPaths = analysis.root.uses.iter().enumerate()
+                .map(|(index, usage)| (usage.path, index)).collect();
+            let mut reads = BTreeMap::<NodeId, Vec<_>>::new();
+            let mut conditions = BTreeSet::new();
+            let mut partial = false;
+            for (index, node) in analysis.graph.nodes.iter().enumerate() {
+                work.charge(1)?;
+                let id = NodeId(index);
+                match &node.kind {
+                    NodeKind::IfFalse(owner) => {
+                        work.charge(128)?;
+                        if let Some(condition) = transparent(&owner.cond, 128) {
+                            conditions.insert(std::ptr::from_ref(condition));
+                        }
+                    }
+                    NodeKind::Await(awaited) if solution.at(id).is_some_and(State::is_reachable) => {
+                        work.charge(128)?;
+                        let Some(key) = read_key(awaited) else { continue; };
+                        let Some((binding, definition, usage)) =
+                            local_operand(analysis, &paths, key, Access::SharedBorrow, &mut work)?
+                        else {
+                            partial = true;
+                            continue;
+                        };
+                        let definition = &analysis.definitions[definition.0];
+                        if definition.kind == DefinitionKind::Declaration {
+                            reads.entry(definition.node).or_default().push((id, *awaited, key, usage, binding));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if reads.is_empty() {
+                return Ok(partial);
+            }
+            for (index, node) in analysis.graph.nodes.iter().enumerate() {
+                work.charge(1)?;
+                let id = NodeId(index);
+                let NodeKind::Condition(check) = &node.kind else { continue; };
+                if !conditions.contains(&std::ptr::from_ref(*check))
+                    || !solution.at(id).is_some_and(State::is_reachable)
+                {
+                    continue;
+                }
+                work.charge(128)?;
+                let Some(token) = check_token(check) else { continue; };
+                let Some((token_binding, definition, token_usage)) =
+                    value_operand(analysis, &paths, token, &mut work)?
+                else {
+                    partial = true;
+                    continue;
+                };
+                let definition = &analysis.definitions[definition.0];
+                if definition.kind != DefinitionKind::Declaration { continue; }
+                let Some(from_capture) = reads.get(&definition.node) else { continue; };
+                let Some(node) = analysis.graph.node(definition.node) else {
+                    return Err(super::GraphError::InvalidNode);
+                };
+                let NodeKind::Bind(local) = &node.kind else { continue; };
+                for &(read_node, awaited, key, key_usage, key_binding) in from_capture {
+                    work.charge(128)?;
+                    if token_binding == key_binding || !capture(local, key, token) {
+                        continue;
+                    }
+                    if !analysis.graph.dominates(definition.node, key_usage, &mut work)?
+                        || !analysis.graph.dominates(key_usage, read_node, &mut work)?
+                        || !analysis.graph.dominates(read_node, token_usage, &mut work)?
+                        || !analysis.graph.dominates(token_usage, id, &mut work)?
+                        || analysis.graph.definition_may_repeat(
+                            read_node, definition.node, token_usage, &mut work,
+                        )?
+                    {
+                        continue;
+                    }
+                    // Stop if another unmodeled effect separates this
+                    // specific await from the token's use in the check.
+                    if cache_read_barrier_before_check(analysis, read_node, token_usage, &mut work)? {
+                        partial = true;
+                        continue;
+                    }
+                    let conditional = root.optional || [awaited, *check, key, token].iter()
+                        .any(|expr| analysis.root.optional_expressions.contains(&std::ptr::from_ref(*expr)));
+                    visit(local, awaited, check, conditional);
+                }
+            }
+            Ok(partial)
+        })();
+        match observed {
+            Ok(partial) => incomplete |= partial,
+            Err(_) => return true,
+        }
+    }
+    incomplete
+}
+
+// Restrict the gap to the last selected await and the first token
+// use. Traversing beyond that use would incorrectly treat a check call
+// or other next-iteration effects as intervening along a loop backedge.
+#[cfg(test)]
+fn cache_read_barrier_before_check(
+    analysis: &Analysis<'_>,
+    from: NodeId,
+    to: NodeId,
+    work: &mut QueryBudget,
+) -> Result<bool, super::GraphError> {
+    let before_check = analysis.graph.reachable(from, Some(to), work)?;
+    work.charge(analysis.graph.nodes.len())?;
+    let mut seen = vec![false; analysis.graph.nodes.len()];
+    let mut pending = vec![to];
+    seen[to.0] = true;
+    while let Some(node) = pending.pop() {
+        work.charge(1)?;
+        if node == from { continue; }
+        if node != to && analysis.barriers[node.0] { return Ok(true); }
+        for edge in analysis.graph.predecessors(node)? {
+            work.charge(1)?;
+            let previous = edge.target;
+            if before_check[previous.0] && !seen[previous.0] {
+                seen[previous.0] = true;
+                pending.push(previous);
+            }
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

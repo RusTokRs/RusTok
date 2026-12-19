@@ -1,6 +1,8 @@
 use crate::catalog::{Rule, rule::*};
 
 mod ast;
+#[cfg(test)]
+mod cache_generation_preview;
 mod sql;
 mod validation_preview;
 mod parity_preview;

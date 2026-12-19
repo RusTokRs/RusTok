@@ -413,11 +413,11 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 event/cache owner contracts and live
-  negative controls (see D05.2). Next: prototype non-diagnostic provenance
-  for a generation-fenced cache read and its post-await token check. Do not
-  turn it into a new stale-data rule or broaden event publication by names
-  alone. D04 and D05.2 acceptance remain pending.
+- Latest implementation slice: D05.2 test-only provenance for a retained
+  backend's generation-fenced cache read (see D05.2). Next: identify whether
+  the owner-owned locale cache's immediate filter can be modeled without
+  conflating deferred closures with the surrounding execution root.
+  D04 and D05.2 acceptance remain pending.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1692,6 +1692,23 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   incomplete modeled observations, or invalid evidence. Production
   discovery still shortlisted zero files; the new-hygiene gate was
   skipped. No production parity or producer switch is approved.
+  Generation-read slice: a test-only projection links the two distinct
+  bindings of the same `key_snapshot` tuple declaration to the borrowed
+  physical key of `self.inner.get(&key).await` and the token used by a
+  direct `if self.snapshot_is_current(token)`. The generic query consumes
+  the existing root-local definitions and check/read dominance, then
+  bounds the search for effects to the last selected await and first token
+  use. A subsequent loop iteration must not be mistaken for an intervening
+  effect. The shape adapter does not resolve receiver types or infer that
+  other returns are guarded, that aliases preserve values, or that a
+  remote namespace is current. The locale filter closure remains outside
+  this slice. No public catalog entry or finding is emitted.
+  Three regressions cover the real `GenerationAwareCacheBackend::get`
+  retry loop, changed or wrong tuple slots, unrelated aliases, order and
+  intervening effects, cfg/test scope and deferred checks. The locked
+  Doctor test-target compile check, scoped remediation gate (all-targets
+  Clippy) and diff check passed. Tests were left to CI.
+  Input main: `576ccdb76165fcef61a872dbf062c78d552af7e4`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
