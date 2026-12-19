@@ -66,8 +66,9 @@ identity and the current standalone service until the cutover checks pass.
 - Native migrations: `m20261209_000001_create_digital_key_stock`,
   `m20261210_000001_add_invoice_sales_channel`,
   `m20261210_000002_add_invoice_paid_at`, and
-  `m20261212_000002_create_digital_key_unit_disclosures`, and
-  `m20261219_000002_create_digital_key_posting_queue` (additive, pre-activation).
+  `m20261212_000002_create_digital_key_unit_disclosures`,
+  `m20261219_000002_create_digital_key_posting_queue`, and
+  `m20261219_000003_create_digital_key_financial_facts` (additive, pre-activation).
 - Rollback eligibility: `DeniedMaintenanceOnly`. Disabling the optional
   feature preserves data. Destructive schema rollback is denied.
 - Recovery invariants: retain the deployment keyring, fingerprint secret,
@@ -77,9 +78,17 @@ identity and the current standalone service until the cutover checks pass.
 
 ## Remaining delivery work
 
-- Receive and reconcile verified financial documents from the sales and payment
-  owners. The allocation invoice currently carries shipment references and a
-  nullable payment date. The following facts are still needed:
+- Connect verified financial sources to the
+  [line evidence API](../CRATE_API.md#sale-and-refund-evidence). It accepts a
+  paid digital line's exact capture and partial refunds, validates tenant,
+  store and OAuth client, and stores them without touching inventory or
+  Accounting. Both PostgreSQL and SQLite exercise source replay, line and
+  currency isolation, and the total refunded bound; the PostgreSQL scenario
+  races two partial refunds. The existing fulfillment payload does not supply
+  these facts. Magento's current adapter records a paid timestamp only in its
+  payment confirmation observer; the DigiSeller adapter reads product, status,
+  quantity and pay time, not verified per-line financial amounts. Neither is
+  enrolled for financial intake yet. Missing capabilities include:
 
   | Stage | Source evidence needed |
   | --- | --- |
@@ -125,8 +134,9 @@ identity and the current standalone service until the cutover checks pass.
     infrastructure. Verify retry after mail failure without allocating
     new keys. Durable order data, events and notification queues carry
     references and status only.
-- Deliver verified **financial** facts to Accounting durably for automatic
-  posting and reconciliation. The stock-cost queue already handles receipts
+- Reconcile captured minor units against provider documents before admitting
+  **financial** facts to Accounting. The owner inbox is not a journal and
+  intentionally does not trigger a posting. The stock-cost queue already handles receipts
   and issues; neither movement proves revenue, settlement or refund.
 - Rerun the full host pilot for the new posting queue migration and settings
   binding before enabling it in a deployment. Existing SQLite and PostgreSQL

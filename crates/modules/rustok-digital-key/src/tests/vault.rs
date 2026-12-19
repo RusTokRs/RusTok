@@ -739,3 +739,272 @@ FIXTURE-KEY
         );
     }
 }
+
+#[tokio::test]
+async fn financial_evidence_is_tied_to_one_line_and_refunds_cannot_overspend_it() {
+    check_financial_evidence(setup().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an empty, disposable PostgreSQL database"]
+async fn postgres_financial_evidence_is_tied_to_one_line_and_refunds_cannot_overspend_it() {
+    let url = std::env::var("RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL")
+        .expect("disposable PostgreSQL required");
+    let db = Database::connect(url).await.unwrap();
+    assert_eq!(db.get_database_backend(), sea_orm::DbBackend::Postgres);
+    check_financial_evidence(setup_on(db).await).await;
+}
+
+async fn check_financial_evidence(
+    (db, vault, tenant, other): (DatabaseConnection, Vault, Uuid, Uuid),
+) {
+    use crate::services::financial_evidence::{
+        FinancialEvidence, FinancialEvidenceQuery, FinancialKind,
+    };
+    let client = Uuid::new_v4();
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut request = invoice("mixed", 2);
+    request.lines.push(InvoiceLine {
+        line_id: "2".into(),
+        pool: "GAME-2".into(),
+        quantity: 1,
+    });
+    let receipt = vault
+        .submit(tenant, client, request, None)
+        .await
+        .unwrap()
+        .id;
+    let capture = FinancialEvidence {
+        kind: FinancialKind::Capture,
+        line_id: "1".into(),
+        source_event: "capture-1".into(),
+        source_line: "invoice-item-1".into(),
+        occurred_at: now,
+        currency: " usd ".into(),
+        amount_minor: 100,
+        quantity: Some(2),
+        capture_id: None,
+    };
+    let record = |evidence| vault.record_financial_evidence(tenant, client, "1", receipt, evidence);
+    assert!(
+        matches!(
+            record(capture.clone()).await,
+            Err(DigitalKeyError::Conflict)
+        ),
+        "unpaid receipt"
+    );
+    let mut paid = invoice("mixed", 2);
+    paid.lines.push(InvoiceLine {
+        line_id: "2".into(),
+        pool: "GAME-2".into(),
+        quantity: 1,
+    });
+    paid.paid_at = Some(now);
+    assert_eq!(
+        vault.submit(tenant, client, paid, None).await.unwrap().id,
+        receipt
+    );
+    for (actor_tenant, actor_client, store) in [
+        (other, client, "1"),
+        (tenant, Uuid::new_v4(), "1"),
+        (tenant, client, "wrong"),
+    ] {
+        assert!(matches!(
+            vault
+                .record_financial_evidence(
+                    actor_tenant,
+                    actor_client,
+                    store,
+                    receipt,
+                    capture.clone()
+                )
+                .await,
+            Err(DigitalKeyError::NotFound)
+        ));
+    }
+    assert!(matches!(
+        record(FinancialEvidence {
+            quantity: Some(1),
+            ..capture.clone()
+        })
+        .await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    let capture_id = record(capture.clone()).await.unwrap();
+    assert_eq!(
+        record(FinancialEvidence {
+            currency: "USD".into(),
+            ..capture.clone()
+        })
+        .await
+        .unwrap(),
+        capture_id
+    );
+    assert!(matches!(
+        record(FinancialEvidence {
+            amount_minor: 101,
+            ..capture.clone()
+        })
+        .await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    assert!(matches!(
+        record(FinancialEvidence {
+            source_event: "another-capture".into(),
+            ..capture.clone()
+        })
+        .await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    let other_line = record(FinancialEvidence {
+        line_id: "2".into(),
+        source_line: "invoice-item-2".into(),
+        quantity: Some(1),
+        amount_minor: 900,
+        ..capture.clone()
+    })
+    .await
+    .unwrap();
+    assert_ne!(other_line, capture_id);
+    let refund = FinancialEvidence {
+        kind: FinancialKind::Refund,
+        source_event: "refund-1".into(),
+        source_line: "memo-item-1".into(),
+        currency: "USD".into(),
+        amount_minor: 60,
+        quantity: None,
+        capture_id: Some(capture_id),
+        ..capture.clone()
+    };
+    for invalid in [
+        FinancialEvidence {
+            capture_id: Some(other_line),
+            ..refund.clone()
+        },
+        FinancialEvidence {
+            currency: "EUR".into(),
+            ..refund.clone()
+        },
+        FinancialEvidence {
+            occurred_at: now - 1,
+            ..refund.clone()
+        },
+    ] {
+        assert!(matches!(
+            record(invalid).await,
+            Err(DigitalKeyError::Conflict)
+        ));
+    }
+    let refund_two = FinancialEvidence {
+        source_event: "refund-2".into(),
+        ..refund.clone()
+    };
+    let (a, b) = if db.get_database_backend() == sea_orm::DbBackend::Postgres {
+        tokio::join!(record(refund.clone()), record(refund_two.clone()))
+    } else {
+        (
+            record(refund.clone()).await,
+            record(refund_two.clone()).await,
+        )
+    };
+    let (recorded, losing, refund_id) = match (a, b) {
+        (Ok(id), Err(DigitalKeyError::Conflict)) => (refund, refund_two, id),
+        (Err(DigitalKeyError::Conflict), Ok(id)) => (refund_two, refund, id),
+        other => panic!("expected exactly one 60-minor-unit refund: {other:?}"),
+    };
+    assert_eq!(record(recorded.clone()).await.unwrap(), refund_id);
+    assert_eq!(
+        vault
+            .read_financial_evidence(tenant, receipt, capture_id)
+            .await
+            .unwrap()
+            .refunded_minor,
+        60
+    );
+    record(FinancialEvidence {
+        amount_minor: 40,
+        ..losing
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        record(FinancialEvidence {
+            source_event: "refund-overflow".into(),
+            amount_minor: 1,
+            ..recorded
+        })
+        .await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    assert_eq!(
+        vault
+            .read_financial_evidence(tenant, receipt, capture_id)
+            .await
+            .unwrap()
+            .refunded_minor,
+        100
+    );
+    assert_eq!(
+        vault
+            .read_financial_evidence(tenant, receipt, other_line)
+            .await
+            .unwrap()
+            .refunded_minor,
+        0
+    );
+    assert!(matches!(
+        vault
+            .read_financial_evidence(other, receipt, capture_id)
+            .await,
+        Err(DigitalKeyError::NotFound)
+    ));
+    let first = vault
+        .list_financial_evidence(
+            tenant,
+            receipt,
+            FinancialEvidenceQuery {
+                before_id: None,
+                limit: Some(2),
+            },
+        )
+        .await
+        .unwrap();
+    let next = vault
+        .list_financial_evidence(
+            tenant,
+            receipt,
+            FinancialEvidenceQuery {
+                before_id: first.next_before_id,
+                limit: Some(2),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.facts.len(), 2);
+    assert_eq!(next.facts.len(), 2);
+    assert!(next.next_before_id.is_none());
+    assert!(
+        first
+            .facts
+            .iter()
+            .all(|row| row.recorded_at >= now && next.facts.iter().all(|old| old.id != row.id))
+    );
+    assert!(
+        vault
+            .list_financial_evidence(other, receipt, Default::default())
+            .await
+            .unwrap()
+            .facts
+            .is_empty()
+    );
+    let row = db
+        .query_one_raw(statement(
+            &db,
+            "SELECT COUNT(*) AS count FROM digital_key_posting_queue",
+            [],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get_by::<i64, _>("count").unwrap(), 0);
+}

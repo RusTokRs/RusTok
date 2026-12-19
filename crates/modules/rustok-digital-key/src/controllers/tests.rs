@@ -51,6 +51,34 @@ struct TestBridge {
 
 impl TestBridge {
     async fn request(&self, client: Uuid, path: &str, body: &'static str) -> Response<Body> {
+        self.request_with_financial_scope(client, path, body, false, false)
+            .await
+    }
+
+    async fn request_with_financial_scope(
+        &self,
+        client: Uuid,
+        path: &str,
+        body: &'static str,
+        grant: bool,
+        scope: bool,
+    ) -> Response<Body> {
+        let mut permissions = vec![
+            Permission::DIGITAL_KEYS_CREATE,
+            Permission::DIGITAL_KEYS_READ,
+            Permission::DIGITAL_KEYS_RESOLVE,
+        ];
+        let mut scopes = vec![
+            "digital_keys:create".into(),
+            "digital_keys:read".into(),
+            "digital_keys:resolve".into(),
+        ];
+        if grant {
+            permissions.push(Permission::DIGITAL_KEYS_UPDATE);
+        }
+        if scope {
+            scopes.push("digital_keys:update".into());
+        }
         let request = Request::post(path)
             .header(header::AUTHORIZATION, "Bearer test")
             .header(header::CONTENT_TYPE, "application/json")
@@ -67,16 +95,8 @@ impl TestBridge {
                 user_id: Uuid::new_v4(),
                 session_id: Uuid::nil(),
                 tenant_id: self.tenant,
-                permissions: vec![
-                    Permission::DIGITAL_KEYS_CREATE,
-                    Permission::DIGITAL_KEYS_READ,
-                    Permission::DIGITAL_KEYS_RESOLVE,
-                ],
-                scopes: vec![
-                    "digital_keys:create".into(),
-                    "digital_keys:read".into(),
-                    "digital_keys:resolve".into(),
-                ],
+                permissions,
+                scopes,
                 client_id: Some(client),
                 grant_type: "client_credentials".into(),
             }))
@@ -155,6 +175,81 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         client,
         other_client,
     };
+    let invoice = bridge.request(bridge.client, "/api/digital-keys/invoices",
+        r#"{"store_id":"1","invoice_id":"financial","invoice_number":"F100","order_id":"O-F","paid_at":1000,"lines":[{"line_id":"A","pool":"POOL","quantity":1}]}"#).await;
+    assert_eq!(invoice.status(), StatusCode::OK);
+    let invoice: serde_json::Value =
+        serde_json::from_slice(&to_bytes(invoice.into_body(), 1024).await.unwrap()).unwrap();
+    let path = format!(
+        "/api/digital-keys/invoices/{}/financial-facts",
+        invoice["id"].as_str().unwrap()
+    );
+    let capture = r#"{"kind":"capture","line_id":"A","source_event":"payment-100","source_line":"item-A","occurred_at":1000,"currency":"USD","amount_minor":1000,"quantity":1}"#;
+    for (client, grant, scope, expected) in [
+        (bridge.client, false, false, StatusCode::FORBIDDEN),
+        (bridge.client, true, false, StatusCode::FORBIDDEN),
+        (bridge.client, false, true, StatusCode::FORBIDDEN),
+        (bridge.other_client, true, true, StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(
+            bridge
+                .request_with_financial_scope(client, &path, capture, grant, scope)
+                .await
+                .status(),
+            expected
+        );
+    }
+    let accepted = bridge
+        .request_with_financial_scope(bridge.client, &path, capture, true, true)
+        .await;
+    assert_eq!(accepted.status(), StatusCode::OK);
+    let fact: serde_json::Value =
+        serde_json::from_slice(&to_bytes(accepted.into_body(), 1024).await.unwrap()).unwrap();
+    let fact_path = format!("{path}/{}", fact["id"].as_str().unwrap());
+    for (permissions, expected) in [
+        (vec![Permission::DIGITAL_KEYS_READ], StatusCode::FORBIDDEN),
+        (
+            vec![Permission::DIGITAL_KEYS_READ, Permission::ACCOUNTING_READ],
+            StatusCode::OK,
+        ),
+    ] {
+        let req = Request::get(&fact_path)
+            .header(header::AUTHORIZATION, "Bearer fixture")
+            .extension(TenantContextExtension(TenantContext {
+                id: tenant,
+                name: "Test".into(),
+                slug: "test".into(),
+                domain: None,
+                settings: serde_json::json!({}),
+                default_locale: "en".into(),
+                is_active: true,
+            }))
+            .extension(AuthContextExtension(AuthContext {
+                user_id: Uuid::new_v4(),
+                session_id: Uuid::new_v4(),
+                tenant_id: tenant,
+                permissions,
+                scopes: vec![],
+                client_id: None,
+                grant_type: "direct".into(),
+            }))
+            .extension(AuthPrincipalContextExtension(AuthPrincipalContext::new(
+                AuthPrincipalKind::DirectUser,
+            )))
+            .body(Body::empty())
+            .unwrap();
+        let response = bridge.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), expected);
+        if expected == StatusCode::OK {
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            let body: serde_json::Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap())
+                    .unwrap();
+            assert_eq!(body["line_id"], "A");
+            assert_eq!(body["amount_minor"], 1000);
+        }
+    }
+
     let availability = "/api/digital-keys/availability";
     for (app, request, expected) in [
         (client, "{}", serde_json::json!({"POOL": 1, "EMPTY": 0})),

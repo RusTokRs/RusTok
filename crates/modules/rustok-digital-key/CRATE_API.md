@@ -184,3 +184,41 @@ automatic job state, optional journal UUID and a stable reason, for
 `receive` or `issue`. It requires an authenticated direct operator with
 `digital_keys:read` and `accounting:read` while both modules are enabled.
 A missing job is not found; querying never enqueues or replays work.
+
+## Sale and refund evidence
+
+`POST /api/digital-keys/invoices/{id}/financial-facts` records a source fact,
+not an Accounting posting. It requires a bound service principal with the
+`digital_keys:update` permission **and** OAuth scope. An existing bridge with
+only fulfillment scopes cannot submit it. The receipt and line must belong to
+that exact tenant, client and configured store. The existing paid timestamp is
+a prerequisite for a capture, but it does not prove a financial amount.
+
+Both kinds take `line_id`, `source_event`, `source_line`, `occurred_at`
+(Unix milliseconds), `currency` and a positive integer `amount_minor`.
+Preserve provider-issued, stable event and line references; do not use
+customer metadata or generate replacement refs on retry. The bridge must send
+the exact total for the referenced digital line, not a whole-order amount.
+
+- `kind: "capture"` also takes the exact `quantity` of that paid invoice
+  line. This version admits one capture per line; it does not infer a split
+  across several payments or allocate charges for physical items.
+- `kind: "refund"` takes the recorded `capture_id`, not a quantity. It must
+  be on the same line and currency and cannot predate the capture. Concurrent
+  partial refunds share the captured balance and cannot exceed it.
+- Repeating the same kind and source event/line pair for the same bridge
+  returns the original UUID if the fact is unchanged. Changed evidence is a
+  conflict, not an update. Refunds do not return issued keys to stock.
+
+A direct operator with `digital_keys:read` and `accounting:read` can read
+`GET /api/digital-keys/invoices/{id}/financial-facts` and
+`GET /api/digital-keys/invoices/{id}/financial-facts/{fact_id}`. The list
+accepts `before_id` and `limit` (default 50, maximum 100). Responses are
+tenant-scoped and not cacheable. Source occurrence time and local receipt
+time are distinct. A capture's `refunded_minor` is an aggregate of accepted
+refunds, not a mutable source amount.
+
+This API does not independently query a payment provider. Only a trusted
+adapter that has verified its source documents should receive the write scope.
+It does not enqueue a financial posting; tax, discounts, settlements and
+chargebacks need their own source evidence and acceptance.

@@ -34,7 +34,13 @@ use crate::{
     error::DigitalKeyError,
     integrations::DocumentPostingProvider,
     ports::StockOperation,
-    services::{Crypto, MAX_IMPORT_BYTES, StockPostingError, Vault},
+    services::{
+        Crypto, MAX_IMPORT_BYTES, StockPostingError, Vault,
+        financial_evidence::{
+            FinancialEvidence, FinancialEvidencePage, FinancialEvidenceQuery,
+            RecordedFinancialEvidence,
+        },
+    },
 };
 
 mod supplier;
@@ -114,6 +120,14 @@ fn router(state: HttpState) -> Router {
         .route("/api/digital-keys/invoices", post(submit).get(invoices))
         .route("/api/digital-keys/invoices/lookup", post(lookup_invoice))
         .route("/api/digital-keys/invoices/{id}", get(invoice))
+        .route(
+            "/api/digital-keys/invoices/{id}/financial-facts",
+            post(record_financial_evidence).get(list_financial_evidence),
+        )
+        .route(
+            "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}",
+            get(read_financial_evidence),
+        )
         .route("/api/digital-keys/invoices/{id}/reject", post(reject))
         .route("/api/digital-keys/invoices/{id}/approve", post(approve))
         .route("/api/digital-keys/invoices/{id}/disclose", post(disclose))
@@ -317,6 +331,106 @@ async fn submit(
             .await
             .map_err(SupplierError::into_http)?,
     ))
+}
+
+async fn record_financial_evidence(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path(invoice): Path<Uuid>,
+    input: Result<Json<FinancialEvidence>, JsonRejection>,
+) -> HttpResult<Json<Receipt>> {
+    let client = state
+        .admit(
+            &tenant,
+            &auth,
+            principal,
+            Access::Bridge(Permission::DIGITAL_KEYS_UPDATE),
+            &headers,
+        )
+        .await?;
+    let store = state.stores.get(&client).ok_or_else(deny)?;
+    let Json(evidence) = input.map_err(|_| {
+        error(DigitalKeyError::Invalid(
+            "invalid financial evidence request",
+        ))
+    })?;
+    let id = state
+        .vault
+        .record_financial_evidence(tenant.id, client, &store.store_id, invoice, evidence)
+        .await
+        .map_err(error)?;
+    Ok(Json(Receipt { id }))
+}
+
+async fn list_financial_evidence(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path(invoice): Path<Uuid>,
+    query: Result<Query<FinancialEvidenceQuery>, QueryRejection>,
+) -> HttpResult<([(HeaderName, HeaderValue); 1], Json<FinancialEvidencePage>)> {
+    admit_financial_reader(&state, &tenant, &auth, principal, &headers).await?;
+    let Query(query) =
+        query.map_err(|_| error(DigitalKeyError::Invalid("invalid financial evidence page")))?;
+    let page = state
+        .vault
+        .list_financial_evidence(tenant.id, invoice, query)
+        .await
+        .map_err(error)?;
+    Ok((
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        Json(page),
+    ))
+}
+
+async fn read_financial_evidence(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path((invoice, fact)): Path<(Uuid, Uuid)>,
+) -> HttpResult<(
+    [(HeaderName, HeaderValue); 1],
+    Json<RecordedFinancialEvidence>,
+)> {
+    admit_financial_reader(&state, &tenant, &auth, principal, &headers).await?;
+    let evidence = state
+        .vault
+        .read_financial_evidence(tenant.id, invoice, fact)
+        .await
+        .map_err(error)?;
+    Ok((
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        Json(evidence),
+    ))
+}
+
+async fn admit_financial_reader(
+    state: &HttpState,
+    tenant: &TenantContext,
+    auth: &AuthContext,
+    principal: AuthPrincipalContext,
+    headers: &HeaderMap,
+) -> HttpResult<()> {
+    state
+        .admit(
+            tenant,
+            auth,
+            principal,
+            Access::Operator(Permission::DIGITAL_KEYS_READ),
+            headers,
+        )
+        .await?;
+    if !has_effective_permission(&auth.permissions, &Permission::ACCOUNTING_READ) {
+        return Err(deny());
+    }
+    Ok(())
 }
 
 async fn import_template(

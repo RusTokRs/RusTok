@@ -2,6 +2,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, Value};
 
 mod accounting;
 mod crypto;
+pub(crate) mod financial_evidence;
 mod import;
 mod invoices;
 pub(crate) mod posting_queue;

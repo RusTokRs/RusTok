@@ -1605,8 +1605,14 @@ PostgreSQL check also races two scheduler claims for one due job. The
 setting is off by default. Full host re-verification of this migration and
 worker binding remains open.
 
-**Full Digital Case follow-through.** Track financial evidence reconciliation
-in the [Digital Keys owner plan](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#remaining-delivery-work).
+**Financial reconciliation checkpoint.** The
+[Digital Keys line evidence contract](../../crates/modules/rustok-digital-key/CRATE_API.md#sale-and-refund-evidence)
+now accepts a scoped source capture and partial refunds without using an
+order total or creating an Accounting posting. Currency, exact line binding,
+source replay and the shared refund limit have SQLite and PostgreSQL evidence.
+Verified Magento/DigiSeller source mapping, financial posting, and settlement
+and chargeback reconciliation are open in the
+[Digital Keys owner plan](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#remaining-delivery-work).
 Keep staging Magento/DigiSeller and mail/recovery acceptance distinct from
 local PostgreSQL and operator interface fixtures. A read or a UI refresh
 must never trigger posting.
