@@ -238,10 +238,9 @@ impl OAuthAppTranslationService {
         let description = normalize_description(request.description);
 
         let txn = self.db.begin().await?;
-        let app = oauth_apps::Entity::find_by_id(app_id)
-            .filter(oauth_apps::Column::TenantId.eq(tenant_id))
-            .lock_exclusive()
-            .one(&txn)
+        // Reuse the owner fence: PostgreSQL locks the app row and SQLite
+        // reserves its writer before any read establishes a snapshot.
+        let app = super::oauth_app::lock_oauth_app_for_mutation(&txn, app_id, tenant_id)
             .await?
             .ok_or(OAuthAppTranslationError::AppNotFound(app_id))?;
         if oauth_apps::translation_lifecycle(&app) != OAuthAppTranslationLifecycle::Active {
@@ -681,3 +680,91 @@ WHERE source_translation.tenant_id = ?
   AND app.is_active = TRUE
   AND app.revoked_at IS NULL
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::tenants;
+    use crate::services::oauth_app::{CreateOAuthAppInput, OAuthAppService};
+    use rustok_migrations::SqliteTestMigrator;
+    use rustok_test_utils::db::setup_test_db_with_migrations;
+    use sea_orm::ActiveModelTrait;
+
+    #[tokio::test]
+    async fn sqlite_translation_apply_reserves_the_owner_write_fence() {
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("OAuth copy", "oauth-copy")
+            .insert(&db)
+            .await
+            .expect("tenant");
+        let created = oauth_apps::scope_runtime_copy_locale(
+            "en".into(),
+            OAuthAppService::create_app(
+                &db,
+                tenant.id,
+                CreateOAuthAppInput {
+                    name: "OAuth app".into(),
+                    slug: "oauth-fence".into(),
+                    description: None,
+                    app_type: "third_party".into(),
+                    icon_url: None,
+                    redirect_uris: vec!["https://example.test/callback".into()],
+                    scopes: vec!["openid".into()],
+                    grant_types: vec!["authorization_code".into()],
+                    granted_permissions: Vec::new(),
+                },
+            ),
+        )
+        .await
+        .expect("OAuth app");
+        db.execute_unprepared("CREATE TABLE oauth_test_write_fences (count INTEGER NOT NULL)")
+            .await
+            .expect("fence counter");
+        db.execute_unprepared(
+            "CREATE TRIGGER oauth_test_record_write_fence
+             AFTER UPDATE OF updated_at ON oauth_apps
+             BEGIN INSERT INTO oauth_test_write_fences (count) VALUES (1); END",
+        )
+        .await
+        .expect("observe the write fence, which leaves app values unchanged");
+
+        let app_id = created.app.id;
+        let service = OAuthAppTranslationService::new(db.clone());
+        let before = service
+            .read_exact_locale(tenant.id, app_id, "en", "fr")
+            .await
+            .expect("read before apply");
+        let updated = service
+            .apply_exact_locale_inner(
+                tenant.id,
+                app_id,
+                OAuthAppTranslationApply {
+                    source_locale: "en".into(),
+                    target_locale: "fr".into(),
+                    name: "Application OAuth".into(),
+                    description: None,
+                    expected_resource_revision: before.resource_revision,
+                    expected_source_revision: before.source_revision,
+                    expected_target_revision: before.target_revision,
+                },
+                None,
+            )
+            .await
+            .expect("apply translation");
+        assert_eq!(updated.target.name, "Application OAuth");
+        let fence_count = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT COUNT(*) AS fences FROM oauth_test_write_fences",
+            ))
+            .await
+            .expect("read fence counter")
+            .expect("aggregate row")
+            .try_get::<i64>("", "fences")
+            .expect("decode fence counter");
+        assert_eq!(
+            fence_count, 1,
+            "SQLite apply must reserve the owner write fence"
+        );
+    }
+}

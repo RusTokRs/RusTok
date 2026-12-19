@@ -5,20 +5,19 @@ use support::test_auth_config;
 
 use std::{error::Error, io, sync::Arc, time::Duration};
 
-use rustok_api::{Permission, PortActor, PortContext, PortErrorKind, TenantLocale};
-use rustok_auth::{
-    AuthAdminMutationContext, AuthModule, CreateOAuthAppCommand, OAuthAdminPort,
-    OAuthAppCreationResult, OAuthAppMutationRecord, OAuthAppSecretResult, UpdateOAuthAppCommand,
-};
-use rustok_core::{ModuleRegistry, UserRole};
+use rustok_api::{PortActor, PortContext, PortErrorKind, TenantLocale};
+use rustok_auth::AuthModule;
+use rustok_core::ModuleRegistry;
 use rustok_migrations::Migrator;
 use rustok_server::{
     auth::AuthConfig,
     common::settings::RustokSettings,
+    models::oauth_apps,
     services::{
-        auth_admin_mutation_provider::ServerAuthAdminMutationProvider,
         module_event_dispatcher::build_shared_runtime_extensions_with_host_providers,
-        rbac_request_scope::{RbacRequestScope, with_rbac_request_scope},
+        oauth_app::{
+            CreateOAuthAppInput, CreateOAuthAppResult, OAuthAppService, UpdateOAuthAppInput,
+        },
         server_runtime_context::ServerRuntimeContext,
     },
 };
@@ -75,21 +74,26 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let other_tenant_id = Uuid::new_v4();
     let backfill_tenant_id = Uuid::new_v4();
-    let actor_id = Uuid::new_v4();
-    let other_actor_id = Uuid::new_v4();
+    let commit_order_tenant_id = Uuid::new_v4();
     seed_tenant(&seed_connection, tenant_id, "oauth-translation").await?;
     seed_tenant(&seed_connection, other_tenant_id, "oauth-isolation").await?;
     seed_tenant(&seed_connection, backfill_tenant_id, "oauth-backfill").await?;
 
     verify_translation_journal_backfill(&seed_connection, backfill_tenant_id).await?;
+    seed_tenant(
+        &seed_connection,
+        commit_order_tenant_id,
+        "oauth-commit-order",
+    )
+    .await?;
+    verify_translation_journal_commit_order(&seed_connection, commit_order_tenant_id).await?;
 
-    let owner_runtime =
-        ServerRuntimeContext::new(seed_connection.clone(), RustokSettings::default());
-    let owner = ServerAuthAdminMutationProvider::new(&owner_runtime, auth_config.clone());
+    // Exercise durable OAuth owner mutations, then observe their effects
+    // through the registered Translation provider. Admin request admission
+    // is a separate contract; do not fabricate an authenticated RBAC scope.
     let created = create_app(
-        &owner,
+        &seed_connection,
         tenant_id,
-        actor_id,
         "en",
         "OAuth Source",
         "Primary source description",
@@ -99,9 +103,8 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     let app_id = created.app.id;
 
     let other_created = create_app(
-        &owner,
+        &seed_connection,
         other_tenant_id,
-        other_actor_id,
         "en",
         "Other Tenant OAuth",
         "Other tenant description",
@@ -241,7 +244,9 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         .into());
     }
 
-    rotate_secret(&owner, tenant_id, actor_id, app_id, "en").await?;
+    OAuthAppService::rotate_secret(&seed_connection, tenant_id, app_id)
+        .await
+        .map_err(|error| test_error(format!("rotate fixture OAuth app secret: {error}")))?;
     let after_secret_rotation = seed_provider
         .read_resource(
             read_context(tenant_id, "after-secret-rotation"),
@@ -269,9 +274,8 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     }
 
     update_app(
-        &owner,
+        &seed_connection,
         tenant_id,
-        actor_id,
         app_id,
         "en",
         "OAuth Source v2",
@@ -455,9 +459,8 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         .ok_or_else(|| test_error("first frozen OAuth cursor is missing"))?;
 
     update_app(
-        &owner,
+        &seed_connection,
         tenant_id,
-        actor_id,
         app_id,
         "en",
         "OAuth Source late",
@@ -527,7 +530,9 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
 
     let pre_revoke_revision = late_snapshot.summary.resource_revision.clone();
     let pre_revoke_source_revision = late_snapshot.source_revision.clone();
-    revoke_app(&owner, tenant_id, actor_id, app_id, "en").await?;
+    OAuthAppService::revoke_app(&seed_connection, tenant_id, app_id)
+        .await
+        .map_err(|error| test_error(format!("revoke fixture OAuth app: {error}")))?;
 
     let archived_snapshot = seed_provider
         .read_resource(read_context(tenant_id, "archived-read"), read_request)
@@ -612,11 +617,19 @@ async fn verify_translation_journal_backfill(
     tenant_id: Uuid,
 ) -> TestResult<()> {
     let auth_config = test_auth_config();
-    let migration = rustok_auth::migrations::migrations()
-        .into_iter()
+    let migrations = rustok_auth::migrations::migrations();
+    let migration = migrations
+        .iter()
         .find(|migration| migration.name() == "m20260913_000010_add_oauth_app_translation_target")
         .ok_or_else(|| test_error("OAuth application Translation migration is missing"))?;
+    let order_migration = migrations
+        .iter()
+        .find(|migration| {
+            migration.name() == "m20261219_000001_order_oauth_translation_change_commits"
+        })
+        .ok_or_else(|| test_error("OAuth Translation commit ordering migration is missing"))?;
     let manager = SchemaManager::new(database);
+    order_migration.down(&manager).await?;
     migration.down(&manager).await?;
 
     let app_id = Uuid::new_v4();
@@ -670,6 +683,23 @@ async fn verify_translation_journal_backfill(
         ))
         .into());
     }
+    let legacy_cursor = changes.next_cursor;
+    order_migration.up(&manager).await?;
+    let continued = provider
+        .read_changes(
+            read_context(tenant_id, "legacy-cursor-after-commit-order-migration"),
+            TranslationTargetChangesRequest {
+                after: legacy_cursor.clone(),
+                limit: 10,
+            },
+        )
+        .await?;
+    if !continued.changes.is_empty() || continued.next_cursor != legacy_cursor {
+        return Err(test_error(format!(
+            "OAuth commit ordering migration changed an existing cursor: {continued:?}"
+        ))
+        .into());
+    }
     verify_exact_read_snapshot(
         database,
         provider,
@@ -678,6 +708,107 @@ async fn verify_translation_journal_backfill(
         changes.changes[0].identity.clone(),
     )
     .await
+}
+
+async fn verify_translation_journal_commit_order(
+    database: &DatabaseConnection,
+    tenant_id: Uuid,
+) -> TestResult<()> {
+    let earlier_app = create_app(
+        database,
+        tenant_id,
+        "en",
+        "Earlier allocation",
+        "Earlier",
+        "earlier",
+    )
+    .await?
+    .app
+    .id;
+    let later_app = create_app(
+        database,
+        tenant_id,
+        "en",
+        "Later allocation",
+        "Later",
+        "later",
+    )
+    .await?
+    .app
+    .id;
+    let provider = registered_provider(database.clone(), test_auth_config())?;
+    let poll = |after| {
+        provider.read_changes(
+            read_context(tenant_id, "commit-order-read"),
+            TranslationTargetChangesRequest { after, limit: 10 },
+        )
+    };
+    let before = poll(None).await?;
+    let before_cursor = before
+        .next_cursor
+        .ok_or_else(|| test_error("OAuth seed changes should have a terminal cursor"))?;
+
+    async fn append_uncommitted(
+        transaction: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        app_id: Uuid,
+        revision: &str,
+    ) -> TestResult<i64> {
+        let row = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO oauth_app_translation_change_journal
+                   (operation_id, tenant_id, app_id, resource_revision, lifecycle)
+                 VALUES ($1, $2, $3, $4, 'active') RETURNING change_seq",
+                [
+                    Uuid::new_v4().into(),
+                    tenant_id.into(),
+                    app_id.into(),
+                    revision.into(),
+                ],
+            ))
+            .await?
+            .ok_or_else(|| test_error("fixture journal insert did not return a position"))?;
+        Ok(row.try_get("", "change_seq")?)
+    }
+
+    // Allocate on two connections, then publish the second reservation first.
+    // The consumer actually advances its cursor before the first transaction commits.
+    let earlier = database.begin().await?;
+    let earlier_position =
+        append_uncommitted(&earlier, tenant_id, earlier_app, "later-commit").await?;
+    let later = database.begin().await?;
+    let later_position = append_uncommitted(&later, tenant_id, later_app, "earlier-commit").await?;
+    if earlier_position >= later_position {
+        return Err(test_error("fixture did not allocate OAuth positions in order").into());
+    }
+    later.commit().await?;
+    let first = poll(Some(before_cursor)).await?;
+    if first.changes.len() != 1
+        || first.changes[0].identity.resource_id.as_str() != later_app.to_string()
+    {
+        return Err(
+            test_error(format!("unexpected first committed OAuth entry: {first:?}")).into(),
+        );
+    }
+    let first_cursor = first
+        .next_cursor
+        .ok_or_else(|| test_error("first committed OAuth entry has no cursor"))?;
+    earlier.commit().await?;
+    let second = poll(Some(first_cursor.clone())).await?;
+    if second.changes.len() != 1
+        || second.changes[0].identity.resource_id.as_str() != earlier_app.to_string()
+        || second.changes[0].resource_revision.as_str() != "later-commit"
+        || second
+            .next_cursor
+            .as_ref()
+            .is_none_or(|cursor| cursor == &first_cursor)
+    {
+        return Err(test_error(format!(
+            "OAuth cursor skipped or misordered the earlier allocation that committed last: {second:?}"
+        )).into());
+    }
+    Ok(())
 }
 
 async fn verify_exact_read_snapshot(
@@ -803,16 +934,14 @@ fn registered_provider(
 }
 
 async fn create_app(
-    owner: &ServerAuthAdminMutationProvider,
+    db: &DatabaseConnection,
     tenant_id: Uuid,
-    actor_id: Uuid,
     locale: &str,
     name: &str,
     description: &str,
     slug: &str,
-) -> TestResult<OAuthAppCreationResult> {
-    let context = owner_context(tenant_id, actor_id, locale, "create");
-    let command = CreateOAuthAppCommand {
+) -> TestResult<CreateOAuthAppResult> {
+    let input = CreateOAuthAppInput {
         name: name.to_string(),
         slug: format!("{slug}-{}", tenant_id.simple()),
         description: Some(description.to_string()),
@@ -826,25 +955,23 @@ async fn create_app(
         grant_types: vec!["authorization_code".to_string()],
         granted_permissions: Vec::new(),
     };
-    Ok(with_rbac_request_scope(
-        Some(admin_scope(tenant_id, actor_id)),
-        owner.create_oauth_app(&context, command),
+    Ok(oauth_apps::scope_runtime_copy_locale(
+        locale.to_string(),
+        OAuthAppService::create_app(db, tenant_id, input),
     )
-    .await?)
+    .await
+    .map_err(|error| test_error(format!("create fixture OAuth app: {error}")))?)
 }
 
 async fn update_app(
-    owner: &ServerAuthAdminMutationProvider,
+    db: &DatabaseConnection,
     tenant_id: Uuid,
-    actor_id: Uuid,
     app_id: Uuid,
     locale: &str,
     name: &str,
     description: &str,
-) -> TestResult<OAuthAppMutationRecord> {
-    let context = owner_context(tenant_id, actor_id, locale, "update");
-    let command = UpdateOAuthAppCommand {
-        id: app_id,
+) -> TestResult<oauth_apps::Model> {
+    let input = UpdateOAuthAppInput {
         name: name.to_string(),
         description: Some(description.to_string()),
         icon_url: None,
@@ -856,66 +983,12 @@ async fn update_app(
         grant_types: vec!["authorization_code".to_string()],
         granted_permissions: Vec::new(),
     };
-    Ok(with_rbac_request_scope(
-        Some(admin_scope(tenant_id, actor_id)),
-        owner.update_oauth_app(&context, command),
+    Ok(oauth_apps::scope_runtime_copy_locale(
+        locale.to_string(),
+        OAuthAppService::update_app(db, tenant_id, app_id, input),
     )
-    .await?)
-}
-
-async fn rotate_secret(
-    owner: &ServerAuthAdminMutationProvider,
-    tenant_id: Uuid,
-    actor_id: Uuid,
-    app_id: Uuid,
-    locale: &str,
-) -> TestResult<OAuthAppSecretResult> {
-    let context = owner_context(tenant_id, actor_id, locale, "rotate-secret");
-    Ok(with_rbac_request_scope(
-        Some(admin_scope(tenant_id, actor_id)),
-        owner.rotate_oauth_app_secret(&context, app_id),
-    )
-    .await?)
-}
-
-async fn revoke_app(
-    owner: &ServerAuthAdminMutationProvider,
-    tenant_id: Uuid,
-    actor_id: Uuid,
-    app_id: Uuid,
-    locale: &str,
-) -> TestResult<OAuthAppMutationRecord> {
-    let context = owner_context(tenant_id, actor_id, locale, "revoke");
-    Ok(with_rbac_request_scope(
-        Some(admin_scope(tenant_id, actor_id)),
-        owner.revoke_oauth_app(&context, app_id),
-    )
-    .await?)
-}
-
-fn admin_scope(tenant_id: Uuid, actor_id: Uuid) -> RbacRequestScope {
-    RbacRequestScope::new(
-        tenant_id,
-        actor_id,
-        vec![Permission::SETTINGS_MANAGE],
-        UserRole::Admin,
-    )
-}
-
-fn owner_context(
-    tenant_id: Uuid,
-    actor_id: Uuid,
-    locale: &str,
-    suffix: &str,
-) -> AuthAdminMutationContext {
-    AuthAdminMutationContext {
-        actor_id,
-        tenant_id,
-        request_id: Some(format!("oauth-owner-postgres-{suffix}")),
-        locale: Some(locale.to_string()),
-        principal_kind: Some(rustok_api::AuthPrincipalKind::DirectUser),
-        credential_authority: rustok_auth::CredentialAuthority::TrustedInternal,
-    }
+    .await
+    .map_err(|error| test_error(format!("update fixture OAuth app: {error}")))?)
 }
 
 fn patch_from_snapshot(

@@ -1582,9 +1582,11 @@ namespace revision lock. Structured values, logical object metadata,
 materialized indexes, and the
 index contract form the canonical manifest; object bytes are copied to private
 snapshot-owned keys and re-hashed before the snapshot becomes `ready`. Restore
-re-verifies that manifest and every object, then uses one transaction for the
-empty-target guard, namespace CAS, restored rows, audit operation, and outbox
-event. It cannot clear a purge tombstone, overwrite live data, or expose a
+rejects an occupied target before reserving a source hold or copy: the first
+record, object, index row, or index contract in that exact scope is sufficient.
+It re-verifies the manifest and every object, then uses one transaction for
+the repeated empty-target guard, namespace CAS, restored rows, audit operation,
+and outbox event. It cannot clear a purge tombstone, overwrite live data, or expose a
 physical storage key to an artifact. Snapshot retention is revision-CAS state:
 authorized commands can extend its deadline and apply or release legal hold,
 but cannot shorten retention. The bounded collector requires separate host
@@ -2237,6 +2239,24 @@ This bounds rows loaded per tick, not database scan time or fleet-wide work. The
 checks shutdown between checkpoint transactions as well as between pages.
 An admitted transaction is allowed to settle; an interrupted page retains
 its input cursor so unprocessed rows are not skipped on a retry.
+
+Explicit convergence and predecessor recovery release only rollout-window
+holds for the exact transition operation. The owner uses an operation index
+over the durable hold kind, verifies matching rows before deleting them, and
+commits the deletion with the fenced checkpoint and command receipt. Unrelated
+holds, including unreadable rows and indefinite protection on the same target,
+are not read as release candidates. An unreadable matching hold aborts the
+command rather than allowing a partial release.
+
+The retention reaper has an independent process-local cursor. Each tick reads
+at most 100 physical hold rows in primary-key order (SQLite rowid), including
+indefinite holds, and deletes only rollout-window holds whose deadlines have
+elapsed. A change to the stored kind between reading and deleting prevents
+deletion. An unreadable hold stays in place and is logged without blocking
+later rows. A full non-deleting page still advances; a short page or worker
+restart returns to the start. Insertion behind the cursor is picked up on a
+later cycle. This maintenance does not delete the underlying artifact bytes
+or change which holds are active during an owner collection check.
 
 ## Verification
 

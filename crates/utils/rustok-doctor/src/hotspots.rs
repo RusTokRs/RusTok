@@ -3,6 +3,44 @@ use std::path::Path;
 
 use crate::{discovery, report};
 
+fn generated_marker(comment: &str) -> bool {
+    let comment = comment.to_ascii_lowercase();
+    ["@generated", "do not edit", "automatically generated"]
+        .iter()
+        .any(|marker| comment.contains(marker))
+}
+
+fn comment_start(text: &str) -> bool {
+    text.starts_with("//") || text.starts_with("/*") || text.starts_with('*')
+}
+
+fn generated_header(source: &str) -> bool {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let len = source.split_inclusive('\n').take(20).map(str::len).sum();
+    let header = &source[..len];
+    // Ordinary headers need neither lexical views nor scanning the body.
+    if !header
+        .lines()
+        .map(str::trim_start)
+        .any(|text| comment_start(text) && generated_marker(text))
+    {
+        return false;
+    }
+
+    // A raw or multiline string can look like a comment on its own line.
+    // The marker must be on the actual leading comment, not in code or
+    // literal text. The lexical views keep byte offsets aligned.
+    crate::source::lex(header).lines().iter().any(|line| {
+        let text = line.original.trim_start();
+        let start = line.original.len() - text.len();
+        comment_start(text)
+            && line
+                .comment
+                .get(start..)
+                .is_some_and(|comment| comment_start(comment) && generated_marker(comment))
+    })
+}
+
 pub(crate) fn run(
     root: &Path,
     targets: &[discovery::Target],
@@ -27,15 +65,7 @@ pub(crate) fn run(
             continue;
         }
         let source = discovery::read(root, target)?;
-        let generated = source.lines().take(20).any(|line| {
-            let line = line.to_ascii_lowercase();
-            let trimmed = line.trim_start();
-            (trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*'))
-                && (line.contains("@generated")
-                    || line.contains("do not edit")
-                    || line.contains("automatically generated"))
-        });
-        if generated {
+        if generated_header(&source) {
             excluded_generated += 1;
             continue;
         }

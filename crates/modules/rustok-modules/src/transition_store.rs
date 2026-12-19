@@ -5,9 +5,9 @@
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DeriveEntityModel,
-    DerivePrimaryKey, DeriveRelation, EntityTrait, EnumIter, FromQueryResult, PrimaryKeyTrait,
-    QueryFilter, Set, Statement,
+    ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction,
+    DeriveEntityModel, DerivePrimaryKey, DeriveRelation, EntityTrait, EnumIter, FromQueryResult,
+    PrimaryKeyTrait, QueryFilter, Set, Statement,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -39,6 +39,8 @@ pub enum TransitionStoreError {
     CorruptData(String),
     #[error("Retention hold reap limit `{0}` is outside the supported range")]
     InvalidRetentionHoldReapLimit(usize),
+    #[error("Retention hold scope changed while releasing operation `{0}`")]
+    RetentionHoldScopeChanged(Uuid),
 }
 
 // ============================================================================
@@ -546,6 +548,10 @@ fn checkpoint_from_model(
 // Retention Hold Store
 // ============================================================================
 
+/// Process-local position in the retention watchdog's scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetentionHoldReapCursor(WatchdogPosition);
+
 pub struct RetentionHoldStore;
 
 impl RetentionHoldStore {
@@ -590,25 +596,7 @@ impl RetentionHoldStore {
         db: &C,
     ) -> Result<Vec<RetentionHoldRecord>, TransitionStoreError> {
         let models = retention_hold_entity::Entity::find().all(db).await?;
-        let mut records = Vec::with_capacity(models.len());
-
-        for m in models {
-            let target: RetentionTarget = serde_json::from_value(m.target).map_err(|e| {
-                TransitionStoreError::CorruptData(format!("Invalid target JSON: {e}"))
-            })?;
-            let kind: RetentionHoldKind = serde_json::from_value(m.kind).map_err(|e| {
-                TransitionStoreError::CorruptData(format!("Invalid kind JSON: {e}"))
-            })?;
-
-            records.push(RetentionHoldRecord {
-                hold_id: m.hold_id,
-                target,
-                kind,
-                created_at: m.created_at,
-            });
-        }
-
-        Ok(records)
+        models.into_iter().map(retention_hold_from_model).collect()
     }
 
     /// Loads retention holds that still protect their targets now. Expired
@@ -642,56 +630,243 @@ impl RetentionHoldStore {
         Ok(ledger)
     }
 
-    /// Deletes a bounded number of expired rollout-window holds. Indefinite
-    /// investigation, audit, legal, and standby holds are never reaped by
-    /// time; their owners must release them explicitly.
+    /// Reaps one bounded primary-key page. Indefinite and unreadable holds
+    /// are preserved. A full page continues from its last scanned row even
+    /// if nothing was eligible; a short page finishes the cycle.
     pub async fn reap_expired_holds<C: ConnectionTrait>(
         db: &C,
         now: DateTime<Utc>,
         limit: usize,
-    ) -> Result<RetentionHoldReapReport, TransitionStoreError> {
+        after: Option<RetentionHoldReapCursor>,
+    ) -> Result<(RetentionHoldReapReport, Option<RetentionHoldReapCursor>), TransitionStoreError>
+    {
         if limit == 0 || limit > MAX_EXPIRED_RETENTION_HOLDS_PER_REAP {
             return Err(TransitionStoreError::InvalidRetentionHoldReapLimit(limit));
         }
-        let records = Self::list_holds(db).await?;
-        let expired = records
-            .iter()
-            .filter(|record| record.is_expired_at(now))
-            .collect::<Vec<_>>();
-        let mut deleted = 0;
-        for record in expired.iter().take(limit) {
-            if Self::delete_hold(db, record.hold_id).await? {
-                deleted += 1;
+        let backend =
+            SupportedBackend::new(db.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+        let (key, sqlite_projection) = match backend {
+            SupportedBackend::Postgres => ("hold_id", ""),
+            SupportedBackend::Sqlite => (
+                "rowid",
+                ", CAST(hold_id AS BLOB) AS storage_id, CAST(kind AS TEXT) AS storage_kind",
+            ),
+        };
+        let mut values = Vec::<sea_orm::Value>::new();
+        let predicate = match after {
+            None => String::new(),
+            Some(RetentionHoldReapCursor(position)) => {
+                match (backend, position) {
+                    (SupportedBackend::Postgres, WatchdogPosition::Postgres(id)) => {
+                        values.push(id.into());
+                    }
+                    (SupportedBackend::Sqlite, WatchdogPosition::Sqlite(row_id)) => {
+                        values.push(row_id.into());
+                    }
+                    _ => {
+                        return Err(sea_orm::DbErr::Custom(
+                            "retention reaper cursor belongs to another database backend".into(),
+                        )
+                        .into());
+                    }
+                }
+                format!("WHERE {key} > {}", backend.placeholder(1))
+            }
+        };
+        let rows = db
+            .query_all_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT {key} AS reap_position, hold_id, target_type, target_identity, \
+                     target, kind, created_at{sqlite_projection} FROM module_retention_holds \
+                     {predicate} ORDER BY {key} LIMIT {limit}"
+                ),
+                values,
+            ))
+            .await?;
+
+        let mut report = RetentionHoldReapReport {
+            scanned: rows.len(),
+            ..Default::default()
+        };
+        let next = if rows.len() == limit {
+            rows.last()
+                .map(|row| {
+                    let position = match backend {
+                        SupportedBackend::Postgres => {
+                            WatchdogPosition::Postgres(row.try_get("", "reap_position")?)
+                        }
+                        SupportedBackend::Sqlite => {
+                            WatchdogPosition::Sqlite(row.try_get("", "reap_position")?)
+                        }
+                    };
+                    Ok::<_, sea_orm::DbErr>(RetentionHoldReapCursor(position))
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        for row in rows {
+            let hold = retention_hold_entity::Model::from_query_result(&row, "")
+                .map_err(TransitionStoreError::from)
+                .and_then(|model| {
+                    let stored_kind = model.kind.clone();
+                    retention_hold_from_model(model).map(|hold| (hold, stored_kind))
+                });
+            let Ok((hold, stored_kind)) = hold else {
+                warn_unreadable_retention_hold(backend.uuid_from_row(&row, "hold_id").ok());
+                continue;
+            };
+            if !hold.is_expired_at(now) {
+                continue;
+            }
+            report.expired += 1;
+            // Bind the expiry evidence to the DELETE. A concurrent change
+            // of hold kind, or reuse of a SQLite rowid, is not deletable.
+            let (sql, values) = match backend {
+                SupportedBackend::Postgres => (
+                    "DELETE FROM module_retention_holds WHERE hold_id = $1 AND kind = $2",
+                    vec![hold.hold_id.into(), stored_kind.into()],
+                ),
+                SupportedBackend::Sqlite => (
+                    "DELETE FROM module_retention_holds WHERE rowid = ?1 \
+                     AND CAST(hold_id AS BLOB) = ?2 AND CAST(kind AS TEXT) = ?3",
+                    vec![
+                        row.try_get::<i64>("", "reap_position")?.into(),
+                        row.try_get::<Vec<u8>>("", "storage_id")?.into(),
+                        row.try_get::<String>("", "storage_kind")?.into(),
+                    ],
+                ),
+            };
+            if db
+                .execute_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    sql,
+                    values,
+                ))
+                .await?
+                .rows_affected()
+                != 0
+            {
+                report.deleted += 1;
             }
         }
-        Ok(RetentionHoldReapReport {
-            scanned: records.len(),
-            expired: expired.len(),
-            deleted,
-        })
+        Ok((report, next))
     }
 
-    /// Releases all rollout window holds for a given transition operation,
-    /// including an elapsed row that the bounded reaper has not deleted yet.
-    pub async fn release_holds_for_operation<C: ConnectionTrait>(
-        db: &C,
+    /// Releases only the selected operation's rollout holds, including elapsed
+    /// ones the reaper has not removed. The caller retains its transition fence
+    /// and commits the release with the checkpoint and command receipt.
+    pub async fn release_holds_for_operation(
+        transaction: &DatabaseTransaction,
         operation_id: Uuid,
     ) -> Result<u64, TransitionStoreError> {
-        let active = Self::list_holds(db).await?;
-        let mut released_count = 0;
-        for record in active {
-            let matches_op = match &record.kind {
-                RetentionHoldKind::ActiveRolloutWindow {
-                    operation_id: op, ..
-                } => *op == operation_id,
-                _ => false,
-            };
-            if matches_op && Self::delete_hold(db, record.hold_id).await? {
-                released_count += 1;
+        let backend = SupportedBackend::new(transaction.get_database_backend())
+            .map_err(sea_orm::DbErr::from)?;
+        let (operation, row_lock) = match backend {
+            SupportedBackend::Postgres => {
+                // A policy-filtered result cannot prove every hold was released.
+                // The table reference retains a relation lock until commit.
+                let visible = transaction
+                    .query_one_raw(Statement::from_string(
+                        backend.db_backend(),
+                        "SELECT NOT row_security_active('module_retention_holds'::regclass) AS visible \
+                         FROM (SELECT count(*) FROM module_retention_holds WHERE FALSE) AS locked"
+                            .to_string(),
+                    ))
+                    .await?
+                    .ok_or_else(|| sea_orm::DbErr::Custom("could not check retention hold visibility".into()))?;
+                if !visible.try_get::<bool>("", "visible")? {
+                    return Err(sea_orm::DbErr::Custom(
+                        "RLS prevents proving full operation retention visibility".into(),
+                    )
+                    .into());
+                }
+                (
+                    "CASE WHEN kind ->> 'kind' = 'ActiveRolloutWindow' \
+                     THEN kind #>> '{details,operation_id}' END",
+                    " FOR UPDATE",
+                )
+            }
+            SupportedBackend::Sqlite => (
+                "CASE WHEN json_valid(kind) THEN CASE WHEN json_extract(kind, '$.kind') = 'ActiveRolloutWindow' \
+                 THEN json_extract(kind, '$.details.operation_id') END END",
+                "",
+            ),
+        };
+        // The expression matches the owner index and the serde writer's stable
+        // tag and canonical UUID text. It never interprets unrelated rows as
+        // release candidates, even when their JSON cannot be decoded.
+        let predicate = format!("({operation}) = {}", backend.placeholder(1));
+        let identity = operation_id.to_string();
+        let rows = transaction
+            .query_all_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT hold_id, target_type, target_identity, target, kind, created_at \
+                     FROM module_retention_holds WHERE {predicate} ORDER BY hold_id{row_lock}"
+                ),
+                [identity.clone().into()],
+            ))
+            .await?;
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let count = u64::try_from(rows.len())
+            .map_err(|error| TransitionStoreError::CorruptData(error.to_string()))?;
+        for row in rows {
+            let model = retention_hold_entity::Model::from_query_result(&row, "")?;
+            let hold = retention_hold_from_model(model)?;
+            if !matches!(
+                hold.kind,
+                RetentionHoldKind::ActiveRolloutWindow { operation_id: owner, .. }
+                    if owner == operation_id
+            ) {
+                return Err(TransitionStoreError::CorruptData(
+                    "retention hold did not match its rollout operation".into(),
+                ));
             }
         }
-        Ok(released_count)
+        let deleted = transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("DELETE FROM module_retention_holds WHERE {predicate}"),
+                [identity.into()],
+            ))
+            .await?
+            .rows_affected();
+        if deleted != count {
+            return Err(TransitionStoreError::RetentionHoldScopeChanged(
+                operation_id,
+            ));
+        }
+        Ok(deleted)
     }
+}
+
+fn retention_hold_from_model(
+    model: retention_hold_entity::Model,
+) -> Result<RetentionHoldRecord, TransitionStoreError> {
+    let target = serde_json::from_value(model.target).map_err(|error| {
+        TransitionStoreError::CorruptData(format!("Invalid target JSON: {error}"))
+    })?;
+    let kind = serde_json::from_value(model.kind).map_err(|error| {
+        TransitionStoreError::CorruptData(format!("Invalid kind JSON: {error}"))
+    })?;
+    Ok(RetentionHoldRecord {
+        hold_id: model.hold_id,
+        target,
+        kind,
+        created_at: model.created_at,
+    })
+}
+
+fn warn_unreadable_retention_hold(hold_id: Option<Uuid>) {
+    tracing::warn!(
+        ?hold_id,
+        error_code = "module_retention_reaper_invalid_hold",
+        "Retention reaper preserved an unreadable hold"
+    );
 }
 
 #[cfg(test)]

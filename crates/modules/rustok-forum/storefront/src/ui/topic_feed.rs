@@ -5,7 +5,7 @@ use rustok_ui_core::UiRouteContext;
 use super::composer::ComposerSignal;
 use super::member_card::ForumAuthorBadge;
 use crate::core::ForumTopicFeedMode;
-use crate::core::forum_storefront_topic_card_view_model;
+use crate::core::{forum_storefront_topic_card_view_model, forum_storefront_topic_feed_href};
 use crate::i18n::{count_message, slug_message, t};
 use crate::model::{ForumTopicPage, ForumTopicSelection};
 use crate::transport::ForumAuth;
@@ -24,6 +24,7 @@ pub fn ForumTopicFeed(
     paging_error: ReadSignal<Option<String>>,
     on_load_more: Callback<()>,
     selection: RwSignal<ForumTopicSelection>,
+    applied_selection: ForumTopicSelection,
 ) -> impl IntoView {
     let scope = use_context::<ForumAuth>();
     let composer = use_context::<ComposerSignal>();
@@ -36,6 +37,9 @@ pub fn ForumTopicFeed(
         .unwrap_or_else(|| "forum".to_string());
     let module_route_base = route_context.module_route_base(route_segment.as_str());
 
+    let feed_tag = applied_selection.tag_id.map(|id| id.to_string());
+    let feed_tab = applied_selection.mode().query_value();
+    let feed_search = applied_selection.search;
     let feed_label = t(locale.as_deref(), "forum.feed.label", "Topic feed");
     let feed_title = t(locale.as_deref(), "forum.feed.title", "Discussions");
     let empty_title = t(
@@ -157,6 +161,13 @@ pub fn ForumTopicFeed(
                                     selected_topic_id.as_deref(),
                                     slug_label.as_str(),
                                 );
+                                let href = forum_storefront_topic_feed_href(
+                                    &card.href,
+                                    selected_category_id.as_deref(),
+                                    feed_tag.as_deref(),
+                                    feed_search.as_deref(),
+                                    feed_tab,
+                                );
                                 let content_lang = forum_storefront_content_lang(card.effective_locale.as_str());
                                 let unread_label = if card.unread_count > 0 {
                                     count_message(
@@ -174,7 +185,7 @@ pub fn ForumTopicFeed(
                                             "block rounded-[1.5rem] border p-5 transition {}",
                                             card.container_class
                                         )
-                                        href=card.href
+                                        href=href
                                     >
                                         <div class="flex flex-wrap items-start justify-between gap-4">
                                             <div class="space-y-3">

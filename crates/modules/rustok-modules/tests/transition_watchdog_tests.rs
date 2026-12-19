@@ -162,9 +162,10 @@ async fn test_watchdog_expired_window_requires_intervention_and_expires_rollout_
             .any(|hold| hold.hold_id == rollout_hold_id)
     );
 
-    let report = reap_expired_retention_holds(&db)
+    let (report, next) = reap_expired_retention_holds(&db, None)
         .await
         .expect("reap expired retention holds");
+    assert!(next.is_none());
     assert_eq!(report.scanned, 2);
     assert_eq!(report.expired, 1);
     assert_eq!(report.deleted, 1);

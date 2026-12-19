@@ -208,6 +208,72 @@ pub(crate) fn forum_storefront_feed_href(
     forum_storefront_search_href(&forum_storefront_tag_href(href, tag), search)
 }
 
+/// Feed return context is separate from topic admission and the reply anchor.
+pub fn forum_storefront_topic_feed_href(
+    href: &str,
+    category: Option<&str>,
+    tag: Option<&str>,
+    search: Option<&str>,
+    tab: Option<&str>,
+) -> String {
+    let (category, tag, search) = forum_feed_return_values(category, tag, search);
+    let params = [
+        ("feedCategory", category),
+        ("feedTag", tag),
+        ("feedSearch", search),
+        (
+            "feedTab",
+            tab.and_then(ForumTopicFeedMode::from_query)
+                .and_then(ForumTopicFeedMode::query_value)
+                .map(str::to_owned),
+        ),
+    ];
+    if params.iter().all(|(_, value)| value.is_none()) {
+        href.to_owned()
+    } else {
+        apply_ui_query_pairs(href, &params)
+    }
+}
+
+pub(crate) fn forum_storefront_feed_return_href(
+    index_href: &str,
+    category: Option<&str>,
+    tag: Option<&str>,
+    search: Option<&str>,
+    tab: Option<&str>,
+) -> Option<String> {
+    let (category, tag, search) = forum_feed_return_values(category, tag, search);
+    let tab = tab
+        .and_then(ForumTopicFeedMode::from_query)
+        .and_then(ForumTopicFeedMode::query_value)
+        .map(str::to_owned);
+    (category.is_some() || tag.is_some() || search.is_some() || tab.is_some()).then(|| {
+        apply_ui_query_pairs(
+            index_href,
+            &[
+                ("category", category),
+                ("tag", tag),
+                ("search", search),
+                ("tab", tab),
+            ],
+        )
+    })
+}
+
+fn forum_feed_return_values(
+    category: Option<&str>,
+    tag: Option<&str>,
+    search: Option<&str>,
+) -> (Option<String>, Option<String>, Option<String>) {
+    (
+        category.and_then(forum_query_uuid).map(|id| id.to_string()),
+        tag.and_then(forum_query_uuid).map(|id| id.to_string()),
+        search
+            .and_then(forum_storefront_search_query)
+            .map(str::to_owned),
+    )
+}
+
 /// Derive navigation only from categories already admitted for this viewer.
 pub(crate) fn category_context<'a>(
     categories: &'a [crate::model::ForumCategoryListItem],
@@ -505,6 +571,48 @@ pub fn forum_storefront_topic_accepts_reply(status: &str, is_locked: bool) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forum_topic_feed_return_is_independent_of_the_reply_anchor() {
+        let category = "550e8400-e29b-41d4-a716-446655440000";
+        let tag = "11111111-2222-7333-8444-555555555555";
+        let search = "release & #notes";
+        let path = format!("/ru/forum/t/550e8400e29b41d4/releases?reply={tag}");
+        assert_eq!(
+            forum_storefront_topic_feed_href(
+                &path,
+                Some(category),
+                Some(tag),
+                Some(search),
+                Some("top")
+            ),
+            format!(
+                "{path}&feedCategory={category}&feedTag={tag}&feedSearch=release+%26+%23notes&feedTab=top"
+            )
+        );
+        assert_eq!(
+            forum_storefront_feed_return_href(
+                "/ru/forum",
+                Some(category),
+                Some(tag),
+                Some(search),
+                Some("top")
+            ),
+            Some(format!(
+                "/ru/forum?category={category}&tag={tag}&search=release+%26+%23notes&tab=top"
+            ))
+        );
+        assert_eq!(
+            forum_storefront_feed_return_href(
+                "/ru/forum",
+                Some("//external"),
+                Some("not-a-tag"),
+                None,
+                Some("unread&topic=other"),
+            ),
+            None
+        );
+    }
 
     #[test]
     fn forum_search_navigation_combines_tag_and_search_when_switching_categories() {
@@ -1412,8 +1520,32 @@ pub enum ForumTopicFeedMode {
     Solved,
 }
 
+impl ForumTopicFeedMode {
+    pub fn from_query(value: &str) -> Option<Self> {
+        match value {
+            "latest" => Some(Self::Latest),
+            "top" => Some(Self::Top),
+            "solved" => Some(Self::Solved),
+            "unread" => Some(Self::Unread),
+            _ => None,
+        }
+    }
+
+    pub fn query_value(self) -> Option<&'static str> {
+        match self {
+            Self::Latest => None,
+            Self::Top => Some("top"),
+            Self::Solved => Some("solved"),
+            Self::Unread => Some("unread"),
+        }
+    }
+}
+
 impl crate::model::ForumTopicSelection {
     pub(crate) fn has_explicit_filter(&self) -> bool {
+        if self.mode() != ForumTopicFeedMode::Latest {
+            return true;
+        }
         self.tag_id.is_some() || self.search.as_deref().is_some_and(|s| !s.trim().is_empty())
     }
 

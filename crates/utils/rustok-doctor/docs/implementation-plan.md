@@ -704,6 +704,108 @@ existing scoped tests also passed for CRLF/no final newline, path rejection
 before reports, symlink versus index behavior, parallel baseline and
 empty output files. Full CI and broader D09 acceptance remain open.
 
+#### Production rollout: verify generated headers and Git snapshots
+
+Input main: `01b71605e0e0af6472d17460cbef0f86502ea0a9`. In
+`hotspots`, a raw string containing a line that looked like
+`// @generated` could hide handwritten Rust, while a UTF-8 BOM could hide
+a real leading comment. Check lexical comments only in the first 20
+physical lines, and build lexical views only when that prefix has a
+candidate. Target discovery, vendor boundaries and hygiene rules are
+unchanged.
+
+Reproduced both failures with a two-file synthetic control. The expanded
+CLI regression covers raw and multiline strings, BOM/CRLF, block comments,
+line 20 versus line 21, trailing comments, vendor directory boundaries,
+and build-cache exclusions. `--path`, `--changed`, and `--diff HEAD`
+read the working tree; `--staged` uses the index. The test deliberately
+gives the same paths different header classes in those two snapshots.
+
+The old and new release binaries produced byte-identical complete
+`hotspots --all` JSON on 7,723 selected RusToK files: 7,720 ranked,
+three generated exclusions and no vendored files in that selection.
+Explicit scans confirmed the SeaORM OAuth translations entity, server
+module registry and CLI registry remained excluded. The false exclusion
+and BOM defects were reproduced in fixtures, not found in those real
+headers. Three targeted CLI tests passed; the wider D09 corpus and
+full CI remain open.
+
+#### Production rollout: respect nested manifests in a PR baseline
+
+Input main: `f508565a9ce4ee448d173ad35281c301f33e175f`. A development-only
+dependency change caused `--only-new` to rescan all Rust below the enclosing
+manifest, including nested crates with unchanged own manifest contexts. In
+a two-crate fixture this returned exit 2 for an unrelated old parse failure
+in both snapshots, hiding the distinction from a new blocking dependency
+finding. Stop manifest-only expansion at the nearest unchanged nested
+manifest. Still scan directly changed Rust and scopes whose own manifest
+context changes, including added or removed manifests.
+
+The focused fixture now returns exit 1 for the same
+`P-DEV-DEP-PROD-LEAK` without the unrelated AST errors. Regression coverage
+checks both `--diff HEAD` and `--changed`, added and removed nested
+manifests, an independently changed crate below an unchanged manifest,
+and a directly modified Rust file with an incomplete baseline. Rename and
+baseline-cause regressions also passed (four targeted CLI tests total).
+
+In a disposable copy of Product, add `pretty_assertions = "1"` to the
+outer `[dev-dependencies]` only and run the pinned release CLI with
+`--diff HEAD --only-new --strict --json --threads 4`. The real source
+selection fell from 319 to 213 files,
+with no new findings or incomplete parses in either run. Existing
+baseline matches fell from 163 to
+62 because unchanged inner crates no longer
+participated. The manifest edit was a selection probe, not an application
+change. No rule IDs, gate thresholds or CI workflow changed; broader D09
+acceptance remains open.
+
+#### Production rollout: handle removed directories replaced by files
+
+Input main: `08b8333b73c4fcd7f61c932bc17baac5f81c1565`. A directory
+present in the base but replaced by a regular file made metadata
+lookups for its old Cargo manifest or Rust files fail with
+`NotADirectory`. A manifest-only `--only-new` scan stopped before
+reporting still-relevant source findings. Treat that lookup result as
+an absent path, as with `NotFound`. Other I/O errors and malformed
+manifests still stop the scan.
+
+The regression checks an old nested manifest and a manifest-less
+subdirectory in the same change. The surviving file still triggers
+`P-DEV-DEP-PROD-LEAK` (exit 1, previously exit 2). It checks
+`--changed` and `--diff HEAD` before and after staging, and
+`--diff HEAD^` after commit. Five targeted CLI tests passed.
+
+In an isolated snapshot of the real Product sources, add
+`pretty_assertions = "1"` to the outer `[dev-dependencies]` and
+replace `admin/` and `examples/` with plain files. Under
+`--diff HEAD --only-new --strict --json`, the prior binary stopped on
+the retired admin manifest (exit 2). The new report covers 212 Rust
+files, omits 60 baseline matches and reports no new findings or
+incomplete parses (exit 0). JSON matches across one and four workers
+and against the ordinary directory deletion control. No product
+files, rules, gate thresholds or CI workflow changed.
+
+#### Production rollout: verify report parity across Git snapshots
+
+Input main: `0e6583916c5fc290d3873a43ed3a92e3a0af36a8`. A temporary
+repository puts different findings at the same path in the index and
+working tree, retains one old finding with a shifted line, and adds an
+untracked finding. The fixture runs `--staged`, `--diff HEAD`, and
+`--changed`, including `--only-new` for both working-tree selectors.
+A blocking include and an advisory lint suppression exercise both
+severity paths in the same report. The test checks exact findings in
+JSON and CSV, Markdown row locations, one advisory patch note per
+suggestion, and byte equality of all four outputs with one and four
+workers. Patches are checked against the selected snapshots with
+`git apply --check` (and `--cached` for the index) without applying them.
+
+In a separate isolated fixture, the standalone binary and `xtask doctor`
+returned identical exit status, stdout, stderr and output files for all
+five selections, both in structured-report mode and with GitHub
+annotations. The new fixture and three related CLI regressions passed.
+No application source was scanned or changed. Rules, gates and CI
+configuration are unchanged; broader D09 acceptance remains open.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

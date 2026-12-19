@@ -56,9 +56,10 @@ registerStorefrontModule({
       initialTagId={typeof searchParams.tag === 'string' ? searchParams.tag : null}
       initialReplyId={typeof searchParams.reply === 'string' ? searchParams.reply : null}
       initialSearch={typeof searchParams.search === 'string' ? searchParams.search : null}
+      initialTab={typeof searchParams.tab === 'string' ? searchParams.tab : null}
       initialView={searchParams.view === 'categories' ? 'categories' : 'topics'}
     />
   ),
 });
 
-export { forumCategoryHref, forumSearchHref, forumTagHref, normalizeForumSearch, normalizeForumTagId } from './components/category-route';
+export { forumCategoryHref, forumFeedReturnHref, forumSearchHref, forumTagHref, forumTopicFeedHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './components/category-route';

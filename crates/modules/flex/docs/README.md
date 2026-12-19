@@ -11,6 +11,12 @@ ordering, safety metadata and shared generation-table prerequisites remain intac
 > Not implemented → [`implementation-plan.md`](./implementation-plan.md)
 
 > `FieldDefinition.is_localized` determines where a value is stored. Standalone schema copy uses `flex_schema_translations`. Standalone entries keep shared values in `flex_entries.data` and locale values in `flex_entry_localized_values`. Attached fields follow the donor's storage contract. Donors on shared attached storage use `flex_attached_localized_values`; Accounting stores document annotations in its own document fields table.
+
+For PostgreSQL schema-copy changes, the journal publishes its final cursor
+position in commit order under a tenant-scoped fence. Existing positions remain
+unchanged; consumers whose state was already stale must reconcile their copy
+from the owner. The journal writer needs `UPDATE` in addition to `INSERT`; this
+does not add ChangeCursor support on SQLite.
 > Cleanup/backfill of residual inline locale-aware payloads must be done via migrations; the runtime path must not read donor/base-row inline localized JSON as a canonical fallback.
 > Authoring accepts only a valid normalized locale and reads only that exact row. Presentation fallback belongs exclusively to read resolution and must never seed a locale or become input to a write.
 

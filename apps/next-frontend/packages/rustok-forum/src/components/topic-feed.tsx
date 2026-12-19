@@ -20,6 +20,7 @@ import { TopicStatusLabel } from './topic-status-label';
 import { useTranslations } from '@rustok/next-fluent';
 
 import type { TopicFilterTab } from './topic-feed-selection';
+import { forumTopicFeedHref } from './category-route';
 
 interface TopicFeedProps {
   /** The first page is still in flight; the empty state must not claim there is nothing. */
@@ -32,6 +33,7 @@ interface TopicFeedProps {
   activeTab: TopicFilterTab;
   searchQuery: string;
   searchHref?: string;
+  tagId?: string;
   onSearchChange: (query: string) => void;
   onTabChange: (tab: TopicFilterTab) => void;
   isAuthenticated: boolean;
@@ -51,6 +53,7 @@ export function TopicFeed({
   activeTab,
   searchQuery,
   searchHref,
+  tagId,
   onSearchChange,
   onTabChange,
   isAuthenticated,
@@ -313,7 +316,9 @@ export function TopicFeed({
                       <h4 className="text-lg font-semibold text-foreground">
                         {locale ? (
                           <Link
-                            href={`/${locale}/forum/t/${topic.id}`}
+                            href={forumTopicFeedHref(`/${locale}/forum/t/${topic.id}`, {
+                              category: selectedCategoryId, tag: tagId, search: searchQuery, tab: activeTab,
+                            })}
                             onClick={event => event.stopPropagation()}
                             className="hover:underline"
                           >{topic.title}</Link>

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link, { useStorefrontRouter } from '@/shared/locale/shopper-navigation';
-import { forumCategoryContext, forumCategoryLink, forumSearchHref, forumTagHref, normalizeForumSearch, normalizeForumTagId } from './category-route';
+import { forumCategoryContext, forumCategoryLink, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
 import {
   fetchAllStorefrontCategories,
   fetchStorefrontTopics,
@@ -42,6 +42,7 @@ interface ForumSectionProps {
   initialTopicId?: string | null;
   initialTagId?: string | null;
   initialSearch?: string | null;
+  initialTab?: string | null;
   /** Reply id from `?reply=` on a notification or mention deep link. */
   initialReplyId?: string | null;
   initialView?: 'topics' | 'categories';
@@ -58,6 +59,7 @@ export function ForumSection({
   initialReplyId = null,
   initialTagId = null,
   initialSearch = null,
+  initialTab = null,
   initialView = 'topics',
 }: ForumSectionProps) {
   const forum = useTranslations('Forum');
@@ -67,7 +69,7 @@ export function ForumSection({
   // The key is kept in component memory only. It never becomes an HTML attribute or cache key.
   const viewerKey = `${tenantId ?? ''}:${tenantSlug ?? ''}:${locale}:${token}`;
   const [activeView, setActiveView] = useState<'topics' | 'categories'>(initialView);
-  const [activeTab, setActiveTab] = useState<TopicFilterTab>('latest');
+  const [activeTab, setActiveTab] = useState<TopicFilterTab>(() => normalizeForumFeedTab(initialTab));
   const [searchQuery, setSearchQuery] = useState(() => normalizeForumSearch(initialSearch) ?? '');
   const normalizedSearchQuery = searchQuery.trim();
   const selectedCategoryId = initialCategoryId;
@@ -502,6 +504,7 @@ export function ForumSection({
                 activeTab={activeTab}
                 searchQuery={searchQuery}
                 searchHref={searchHref}
+                tagId={tagId}
                 onSearchChange={setSearchQuery}
                 onTabChange={setActiveTab}
                 isAuthenticated={Boolean(token)}

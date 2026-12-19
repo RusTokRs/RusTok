@@ -1544,6 +1544,167 @@ fn changed_and_diff_select_complete_working_tree_files() {
 }
 
 #[test]
+fn git_snapshot_reports_keep_rule_batches_and_baselines_in_sync() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::create_dir(root.join("reports")).unwrap();
+    let existing = "include!(\"existing.rs\");\n";
+    let clean = "fn sample() {}\n";
+    let notice = "#[allow(clippy::too_many_arguments)]\nfn sample() {}\n";
+    let include = |name| format!("include!(\"{name}.rs\");\n");
+    fs::write(root.join("fixture.rs"), existing).unwrap();
+    fs::write(root.join("notice.rs"), clean).unwrap();
+    fs::write(root.join("third.rs"), clean).unwrap();
+    git(root, &["add", "--", "*.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    let staged = format!("{existing}{}", include("index"));
+    fs::write(root.join("fixture.rs"), staged).unwrap();
+    fs::write(root.join("notice.rs"), notice).unwrap();
+    fs::write(root.join("third.rs"), include("third")).unwrap();
+    git(root, &["add", "--", "*.rs"]);
+
+    let working = format!("\n{existing}{}", include("working"));
+    fs::write(root.join("fixture.rs"), &working).unwrap();
+    fs::write(root.join("untracked.rs"), include("untracked")).unwrap();
+    let index = || command(root, "git", &["diff", "--cached", "--raw"]).stdout;
+    let original_index = index();
+
+    for (selector, staged, working_untracked, only_new) in [
+        (&["--staged"][..], true, false, false),
+        (&["--diff", "HEAD"][..], false, false, false),
+        (&["--changed"][..], false, true, false),
+        (&["--diff", "HEAD", "--only-new"][..], false, false, true),
+        (&["--changed", "--only-new"][..], false, true, true),
+    ] {
+        let run = |threads| {
+            let args = [
+                selector,
+                &[
+                    "--strict",
+                    "--threads",
+                    threads,
+                    "--json",
+                    "--csv",
+                    "reports/out.csv",
+                    "--markdown-report",
+                    "reports/out.md",
+                    "--patch",
+                    "reports/out.patch",
+                ],
+            ]
+            .concat();
+            let output = doctor(root, &args);
+            assert_eq!(output.status.code(), Some(1), "{selector:?}: {output:?}");
+            let reports = ["csv", "md", "patch"]
+                .map(|ext| fs::read(root.join(format!("reports/out.{ext}"))).unwrap());
+            (output.stdout, reports)
+        };
+
+        let (json, [csv, markdown, patch]) = run("1");
+        let (parallel_json, parallel_reports) = run("4");
+        assert_eq!(json, parallel_json);
+        assert_eq!([&csv, &markdown, &patch], parallel_reports.each_ref());
+        let report: Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(report["scanned_files"], 3 + usize::from(working_untracked));
+        assert_eq!(report["ast_parse_failures"], json!([]));
+        assert_eq!(report["scope"], "code_quality");
+        if only_new {
+            assert_eq!(report["baseline"]["existing_findings"], 1);
+        } else {
+            assert!(report["baseline"].is_null());
+        }
+
+        let include_id = "P-ZERO-INCLUDE";
+        let notice_id = "P-LINT-SUPPRESSION";
+        let index_or_working_line = if staged { 2 } else { 3 };
+        let mut expected = vec![
+            ("fixture.rs", index_or_working_line, include_id),
+            ("notice.rs", 1, notice_id),
+            ("third.rs", 1, include_id),
+        ];
+        if !only_new {
+            expected.push(("fixture.rs", index_or_working_line - 1, include_id));
+        }
+        if working_untracked {
+            expected.push(("untracked.rs", 1, include_id));
+        }
+        expected.sort_unstable();
+        let findings = report["findings"].as_array().unwrap();
+        assert_eq!(report["total_findings"], expected.len());
+        let mut json_locations = findings
+            .iter()
+            .map(|item| {
+                (
+                    item["file"].as_str().unwrap(),
+                    item["line"].as_u64().unwrap(),
+                    item["pattern_id"].as_str().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        json_locations.sort_unstable();
+        assert_eq!(json_locations, expected);
+        let text = if staged { "index.rs" } else { "working.rs" };
+        assert!(findings.iter().any(|item| {
+            item["file"] == "fixture.rs" && item["content"] == format!("include!(\"{text}\");")
+        }));
+
+        let mut reader = csv::Reader::from_reader(csv.as_slice());
+        let records = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        let mut csv_locations = records
+            .iter()
+            .map(|item| (&item[3], item[4].parse::<u64>().unwrap(), &item[0]))
+            .collect::<Vec<_>>();
+        csv_locations.sort_unstable();
+        assert_eq!(csv_locations, expected);
+        let patch = std::str::from_utf8(&patch).unwrap();
+        let markdown = std::str::from_utf8(&markdown).unwrap();
+        assert_eq!(
+            markdown
+                .lines()
+                .filter(|line| line.starts_with("| `") && line.contains(".rs:"))
+                .count(),
+            expected.len()
+        );
+        assert_eq!(
+            patch
+                .lines()
+                .filter(|line| line.starts_with("+// REMEDIATION"))
+                .count(),
+            findings
+                .iter()
+                .filter(|item| item["suggested_fix"].is_string())
+                .count()
+        );
+        for &(file, line, _) in &expected {
+            assert!(markdown.contains(&format!("| `{file}:{line}` |")));
+        }
+        if staged {
+            git(root, &["apply", "--cached", "--check", "reports/out.patch"]);
+        } else {
+            git(root, &["apply", "--check", "reports/out.patch"]);
+        }
+    }
+
+    assert_eq!(index(), original_index);
+    assert_eq!(
+        fs::read_to_string(root.join("fixture.rs")).unwrap(),
+        working
+    );
+}
+
+#[test]
 fn git_selectors_reject_unmerged_rust_and_manifests_even_with_clean_working_content() {
     for (name, base, ours, theirs) in [
         (
@@ -1949,6 +2110,148 @@ fn only_new_follows_renames_and_uses_the_base_manifest() {
     assert_eq!(report["total_findings"], 1);
     assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
     assert_eq!(report["findings"][0]["file"], "src/old file.rs");
+}
+
+#[test]
+fn manifest_only_baseline_stops_at_unchanged_nested_crates() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let regular = "[dependencies]\nhelper = '1'\n";
+    let dev = "[dev-dependencies]\nhelper = '1'\n";
+    let affected = [
+        "owner",
+        "owner/added",
+        "owner/removed",
+        "owner/shield/changed",
+    ];
+    for path in affected {
+        let path = root.join(path);
+        fs::create_dir_all(path.join("src")).unwrap();
+        fs::write(path.join("src/lib.rs"), "use helper::Thing;\n").unwrap();
+        if !path.ends_with("added") {
+            fs::write(path.join("Cargo.toml"), regular).unwrap();
+        }
+    }
+    fs::create_dir_all(root.join("owner/shield/src")).unwrap();
+    fs::write(root.join("owner/shield/Cargo.toml"), regular).unwrap();
+    fs::write(root.join("owner/shield/src/legacy.rs"), "fn incomplete(").unwrap();
+    git(root, &["add", "--", "owner"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for path in ["owner", "owner/added", "owner/shield/changed"] {
+        fs::write(root.join(path).join("Cargo.toml"), dev).unwrap();
+    }
+    git(root, &["add", "--", "owner/added/Cargo.toml"]);
+    fs::remove_file(root.join("owner/removed/Cargo.toml")).unwrap();
+
+    for flags in [&["--diff", "HEAD"][..], &["--changed"]] {
+        let args = [flags, &["--only-new", "--strict", "--json"]].concat();
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["scanned_files"], affected.len());
+        assert_eq!(report["ast_parse_failures"], json!([]));
+        assert_eq!(report["total_findings"], affected.len());
+        let mut files = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| {
+                assert_eq!(finding["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+                finding["file"].as_str().unwrap().to_owned()
+            })
+            .collect::<Vec<_>>();
+        let mut expected = affected.map(|dir| format!("{dir}/src/lib.rs"));
+        files.sort();
+        expected.sort();
+        assert_eq!(files, expected);
+    }
+
+    // A changed source is selected independently of the manifest-only expansion.
+    fs::write(root.join("owner/shield/src/legacy.rs"), "fn now_valid() {}").unwrap();
+    let output = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], affected.len() + 1);
+    let failures = report["ast_parse_failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0]["file"], "owner/shield/src/legacy.rs");
+    assert_eq!(failures[0]["baseline"], true);
+}
+
+#[test]
+fn manifest_only_baseline_skips_removed_directories_replaced_with_files() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let regular = "[dependencies]\nhelper = '1'\n";
+    for path in ["owner/src", "owner/retired/src", "owner/folded"] {
+        fs::create_dir_all(root.join(path)).unwrap();
+        fs::write(root.join(path).join("lib.rs"), "use helper::Thing;\n").unwrap();
+    }
+    for path in ["owner", "owner/retired"] {
+        fs::write(root.join(path).join("Cargo.toml"), regular).unwrap();
+    }
+
+    let commit = |message| {
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Doctor Test",
+                "-c",
+                "user.email=doctor@example.invalid",
+                "commit",
+                "-qm",
+                message,
+            ],
+        );
+    };
+    git(root, &["add", "--", "owner"]);
+    commit("baseline");
+
+    for path in ["owner/retired", "owner/folded"] {
+        fs::remove_dir_all(root.join(path)).unwrap();
+        fs::write(root.join(path), "retired scope\n").unwrap();
+    }
+    fs::write(
+        root.join("owner/Cargo.toml"),
+        "[dev-dependencies]\nhelper = '1'\n",
+    )
+    .unwrap();
+
+    let assert_report = |selector: &[&str]| {
+        let args = [selector, &["--only-new", "--strict", "--json"]].concat();
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["scanned_files"], 1);
+        assert_eq!(report["ast_parse_failures"], json!([]));
+        assert_eq!(report["total_findings"], 1);
+        assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+        assert_eq!(report["findings"][0]["file"], "owner/src/lib.rs");
+    };
+    assert_report(&["--changed"]);
+    assert_report(&["--diff", "HEAD"]);
+    git(root, &["add", "--all", "--", "owner"]);
+    assert_report(&["--changed"]);
+    assert_report(&["--diff", "HEAD"]);
+    commit("replace retired directories with plain files");
+    assert_report(&["--diff", "HEAD^"]);
 }
 
 #[test]
@@ -2482,6 +2785,111 @@ fn hotspots_rank_selected_files_and_exclude_generated_and_vendored() {
         doctor(root, &["hotspots", "--top", "0"]).status.code(),
         Some(2)
     );
+}
+
+#[test]
+fn hotspots_use_lexical_headers_with_the_selected_snapshot() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for dir in [
+        "src",
+        "vendored-extra",
+        "vendor_tools",
+        "target",
+        "node_modules",
+    ] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    fs::write(root.join(".gitignore"), "/target/\n/node_modules/\n").unwrap();
+    let fixtures = [
+        (
+            "src/raw.rs",
+            "const TEXT: &str = r#\"\r\n// @generated\r\n\"#;\r\n".to_owned(),
+        ),
+        (
+            "src/cooked.rs",
+            "const TEXT: &str = \"\n// Do not edit\n\";\n".to_owned(),
+        ),
+        (
+            "src/bom.rs",
+            "\u{feff}// @GENERATED\r\nfn generated() {}\r\n".to_owned(),
+        ),
+        (
+            "src/block.rs",
+            "/* header\n * Automatically generated\n */\n".to_owned(),
+        ),
+        (
+            "src/twenty.rs",
+            format!("{}// @generated\n", "\n".repeat(19)),
+        ),
+        ("src/late.rs", format!("{}// @generated\n", "\n".repeat(20))),
+        (
+            "src/inline.rs",
+            "const VALUE: u8 = 0; // Do not edit\n".to_owned(),
+        ),
+        ("vendored-extra/copied.rs", "fn copied() {}\n".to_owned()),
+        ("vendor_tools/owned.rs", "fn owned() {}\n".to_owned()),
+        ("target/ignored.rs", "// @generated\n".to_owned()),
+        ("node_modules/ignored.rs", "// @generated\n".to_owned()),
+    ];
+    for (path, contents) in fixtures {
+        fs::write(root.join(path), contents).unwrap();
+    }
+    git(
+        root,
+        &["add", "--", "src", "vendored-extra", "vendor_tools"],
+    );
+    fs::write(root.join("src/raw.rs"), "// @generated\n").unwrap();
+    fs::write(root.join("src/bom.rs"), "fn handwritten() {}\n").unwrap();
+
+    let read = |flags: &[&str]| {
+        let output = doctor(
+            root,
+            &[&["hotspots", "--top", "20", "--json"], flags].concat(),
+        );
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["selected_files"], 9);
+        assert_eq!(report["ranked_files"], 5);
+        assert_eq!(report["excluded_vendor"], 1);
+        assert_eq!(report["excluded_generated"], 3);
+        report["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["file"].as_str().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let expected_worktree: std::collections::BTreeSet<_> = [
+        "src/bom.rs",
+        "src/cooked.rs",
+        "src/inline.rs",
+        "src/late.rs",
+        "vendor_tools/owned.rs",
+    ]
+    .map(str::to_owned)
+    .into();
+    for flags in [&["--path", "."][..], &["--changed"], &["--diff", "HEAD"]] {
+        assert_eq!(read(flags), expected_worktree);
+    }
+    let mut expected_index = expected_worktree;
+    expected_index.remove("src/bom.rs");
+    expected_index.insert("src/raw.rs".to_owned());
+    assert_eq!(read(&["--staged"]), expected_index);
 }
 
 #[test]

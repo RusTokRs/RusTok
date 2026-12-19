@@ -257,8 +257,8 @@ pub use transition_service::{
     evaluate_transition_watchdog, reap_expired_retention_holds,
 };
 pub use transition_store::{
-    MODULE_TRANSITION_WATCHDOG_PAGE_SIZE, ModuleTransitionWatchdogCursor, RetentionHoldStore,
-    TransitionCheckpointStore, TransitionStoreError,
+    MODULE_TRANSITION_WATCHDOG_PAGE_SIZE, ModuleTransitionWatchdogCursor, RetentionHoldReapCursor,
+    RetentionHoldStore, TransitionCheckpointStore, TransitionStoreError,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use wave_rollout::{
