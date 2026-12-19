@@ -392,10 +392,15 @@ async fn admit_product_buyer_request(
     if tenant_id.is_nil() || request.tenant_id != tenant_id {
         return Err(());
     }
-    let enabled = rustok_api::is_tenant_module_enabled(host.db(), tenant_id, "commerce")
-        .await
-        .map_err(|_| ())?;
-    if !enabled {
+    // Like the mounted GraphQL path, use the Modules owner's effective policy.
+    // Stored tenant overrides alone omit deployment defaults and dependencies.
+    let reader = host
+        .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
+        .ok_or(())?;
+    let policy = reader.0.resolve(tenant_id).await.map_err(|_| ())?;
+    if !policy.decisions.iter().any(|decision| {
+        decision.module_slug == "commerce" && decision.enabled
+    }) {
         return Err(());
     }
     let channel_enabled =

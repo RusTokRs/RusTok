@@ -216,6 +216,201 @@ async fn run_contract(url: &str) -> TestResult<()> {
     Ok(())
 }
 
+async fn verify_capacity_quote_transports(
+    db_url: &str,
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    product: Uuid,
+    ids: &std::collections::BTreeSet<Uuid>,
+    selected: Uuid,
+    peer_sku: Uuid,
+    buyer_variants: &[rustok_product::VariantResponse],
+) -> TestResult<()> {
+    use std::collections::BTreeMap;
+
+    let registry = build_registry();
+    let mut manifest = ManifestManager::load()?;
+    manifest.modules.retain(|slug, _| registry.contains(slug));
+    manifest.settings.default_enabled.retain(|slug| registry.contains(slug));
+    manifest.build.server.embed_admin = false;
+    manifest.build.server.embed_storefront = true;
+    ManifestManager::validate(&manifest)?;
+    ManifestManager::validate_with_registry(&manifest, &registry)?;
+    let snapshot = PlatformCompositionService::manifest_snapshot_json(&manifest)?;
+    ModuleControlPlane::new(db.clone()).composition()
+        .ensure_active_snapshot(&snapshot, "product-quote-capacity-host").await?;
+
+    let events = TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(db.clone())));
+    let service = ChannelService::new(db.clone()).with_index_events(events);
+    let channel = service.create_channel(CreateChannelInput {
+        tenant_id: tenant,
+        slug: CHANNEL.into(),
+        name: "Capacity fixture channel".into(),
+        settings: None,
+    }).await?;
+    service.set_default_channel_for_tenant(tenant, channel.id).await?;
+    service.add_target(channel.id, CreateChannelTargetInput {
+        target_type: "web_domain".into(),
+        value: HOST.into(),
+        is_primary: true,
+        settings: None,
+    }).await?;
+
+    let mut settings = RustokSettings::default();
+    settings.tenant.profile = TenantRuntimeProfile::Development;
+    settings.tenant.resolution = TenantResolutionMode::Host;
+    settings.events.delivery_profile = EventDeliveryProfile::Outbox;
+    let browser = std::env::var("RUSTOK_PRODUCT_QUOTE_CAPACITY_BROWSER").as_deref() == Ok("1");
+    if browser {
+        settings.runtime.request_trust.forwarded_headers_mode = ForwardedHeadersMode::TrustedOnly;
+        settings.runtime.request_trust.trusted_proxy_cidrs = vec!["127.0.0.1/32".into()];
+        settings.rate_limit.burst = 120;
+    }
+    let ctx = ServerRuntimeContext::new(db.clone(), settings.clone());
+    let auth = support::test_auth_config();
+    let router = build_application_router(settings.runtime.host_mode, &settings)
+        .with_state(ServerAuthRuntime::new(ctx.clone(), auth.clone()));
+    let run = tokio::time::timeout(Duration::from_secs(if browser { 300 } else { 90 }), async {
+        initialize_server_context(&ctx, "test-only-mac-root", db_url).await?;
+        let app = bootstrap_application_router(router, ctx.clone(), auth, json!({}), settings).await?;
+        let post = |path: &'static str, payload: Value| {
+            let app = &app;
+            async move {
+                let request = Request::post(path)
+                    .header("host", HOST)
+                    .header("accept-language", "en")
+                    .header("content-type", "application/json")
+                    .header("accept", "application/json")
+                    .body(Body::from(payload.to_string()))?;
+                let (status, body) = response(app, request, 512 * 1024).await?;
+                Ok::<_, Box<dyn Error + Send + Sync>>((status, body))
+            }
+        };
+        let gql = json!({
+            "query": "query($id: UUID!, $channel: UUID!) { storefrontPricingProduct(id: $id, locale: \"en\", currencyCode: \"USD\", quantity: 1, channelId: $channel, channelSlug: \"beta\") { id resolutionContext { currencyCode quantity channelId channelSlug } variants { id effectivePrice { currencyCode amount } } } }",
+            "variables": {"id": product, "channel": channel.id},
+        });
+        let native_path = "/api/fn/product/storefront-buyer-quote";
+        let native = |variant_ids: Vec<Uuid>| json!({"request": {
+            "product_id": product, "variant_id": selected, "variant_ids": variant_ids, "locale": "en",
+            "pricing": {"currencyCode": "USD", "quantity": 1, "channelId": channel.id,
+                        "channelSlug": CHANNEL, "regionId": null, "priceListId": null},
+        }});
+        let ordered: Vec<_> = ids.iter().copied().collect();
+        let quote_lines = |quote: &Value| -> TestResult<BTreeMap<Uuid, u32>> {
+            assert_eq!(quote["id"], json!(product));
+            assert_eq!(quote["resolutionContext"]["channelId"], json!(channel.id));
+            assert_eq!(quote["resolutionContext"]["currencyCode"], "USD");
+            assert_eq!(quote["resolutionContext"]["quantity"], 1);
+            let mut prices = BTreeMap::new();
+            for variant in quote["variants"].as_array().ok_or("missing HTTP quote variants")? {
+                let id = Uuid::parse_str(variant["id"].as_str().ok_or("missing quoted SKU ID")?)?;
+                let price = &variant["effectivePrice"];
+                assert_eq!(price["currencyCode"], "USD");
+                let amount = price["amount"].as_str().ok_or("missing quote amount")?;
+                let (whole, fraction) = amount.split_once('.').unwrap_or((amount, ""));
+                assert!(fraction.bytes().all(|digit| digit == b'0'));
+                assert!(prices.insert(id, whole.parse::<u32>()?).is_none());
+            }
+            assert_eq!(prices.keys().copied().collect::<std::collections::BTreeSet<_>>(), *ids);
+            assert!(prices.iter().all(|(id, price)| *price == if *id == selected { 37 } else { 19 }));
+            Ok(prices)
+        };
+        assert!(
+            !rustok_api::is_tenant_module_enabled(db, tenant, "commerce").await?,
+            "fixture must exercise default-effective Commerce, not a tenant override",
+        );
+        let (status, body) = post("/api/graphql", gql.clone()).await?;
+        assert_eq!(status, StatusCode::OK);
+        let graphql: Value = serde_json::from_str(&body)?;
+        assert!(graphql.get("errors").is_none(), "Pricing GraphQL errors: {:?}", graphql.get("errors"));
+        let graphql = quote_lines(&graphql["data"]["storefrontPricingProduct"])?;
+        let (status, body) = post(native_path, native(ordered.clone())).await?;
+        assert_eq!(status, StatusCode::OK, "native quote: {}", body.chars().take(600).collect::<String>());
+        assert_eq!(quote_lines(&serde_json::from_str(&body)?)?, graphql);
+
+        let mut partial = ordered.clone();
+        partial.retain(|id| *id != selected);
+        // Keep the selected SKU present: this should hit the owner membership check,
+        // not the request's cheaper "selected SKU must be listed" precondition.
+        let omitted = partial.pop().ok_or("missing removable SKU")?;
+        partial.push(selected);
+        assert_eq!(partial.len(), 255);
+        let mut replacement = ordered.clone();
+        *replacement.iter_mut().find(|id| **id == omitted).ok_or("missing replacement SKU")? = peer_sku;
+        let mut oversized = ordered.clone();
+        oversized.push(peer_sku);
+        for (name, input) in [("partial", partial), ("wrong Product", replacement), ("oversized", oversized)] {
+            let (status, body) = post(native_path, native(input)).await?;
+            assert!(!status.is_success(), "native {name} quote returned success");
+            assert!(serde_json::from_str::<Value>(&body).ok()
+                .is_none_or(|value| value.get("variants").is_none()));
+        }
+        eprintln!("capacity HTTP quote parity: 256 exact prices; native partial, substituted and oversized requests refused");
+        let disabled = service.bind_module(channel.id, rustok_channel::BindChannelModuleInput {
+            module_slug: "commerce".into(),
+            is_enabled: false,
+            settings: None,
+        }).await?;
+        let (status, body) = post("/api/graphql", gql.clone()).await?;
+        assert_eq!(status, StatusCode::OK);
+        let denial: Value = serde_json::from_str(&body)?;
+        assert!(denial["data"]["storefrontPricingProduct"].is_null());
+        assert_eq!(denial["errors"][0]["extensions"]["code"], "MODULE_NOT_ENABLED");
+        let (status, body) = post(native_path, native(ordered.clone())).await?;
+        assert!(!status.is_success(), "native quote survived Channel denial");
+        assert!(serde_json::from_str::<Value>(&body).ok()
+            .is_none_or(|value| value.get("variants").is_none()));
+
+        // Removing only the Channel override restores the deployment default;
+        // no tenant-level module enablement is installed during the test.
+        service.remove_module_binding(channel.id, disabled.id).await?;
+        let (status, body) = post("/api/graphql", gql).await?;
+        assert_eq!(status, StatusCode::OK);
+        let restored: Value = serde_json::from_str(&body)?;
+        assert!(restored.get("errors").is_none());
+        assert_eq!(quote_lines(&restored["data"]["storefrontPricingProduct"])?, graphql);
+        let (status, body) = post(native_path, native(ordered)).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(quote_lines(&serde_json::from_str(&body)?)?, graphql);
+        eprintln!("capacity HTTP channel policy: both routes deny after disable and restore all 256 prices after removal");
+        if browser {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let origin = format!("http://{}", listener.local_addr()?);
+            let (stop, shutdown) = tokio::sync::oneshot::channel::<()>();
+            let server = tokio::spawn(async move {
+                axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+                    .with_graceful_shutdown(async { drop(shutdown.await) })
+                    .await
+            });
+            let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../next-frontend");
+            let result = Command::new("node")
+                .kill_on_drop(true)
+                .current_dir(frontend)
+                .arg("tests/product-quote-capacity-browser.mjs")
+                .arg(origin)
+                .arg(HOST)
+                .arg(json!({
+                    "product": product,
+                    "selected": selected,
+                    "color": COLOR,
+                    "variants": buyer_variants.iter().map(|sku| json!({
+                        "id": sku.id, "sku": sku.sku,
+                    })).collect::<Vec<_>>(),
+                }).to_string())
+                .status().await;
+            drop(stop);
+            server.await??;
+            assert!(result?.success(), "mounted quote browser run failed");
+        }
+        Ok::<_, Box<dyn Error + Send + Sync>>(())
+    }).await;
+    let shutdown = shutdown_runtime_workers(&ctx).await;
+    run??;
+    shutdown?;
+    Ok(())
+}
+
 async fn seed_catalog_fixture(db: &DatabaseConnection) -> TestResult<(Uuid, Uuid)> {
     let tenant = Uuid::new_v4();
     let product = Uuid::new_v4();

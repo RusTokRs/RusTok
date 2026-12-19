@@ -25,7 +25,7 @@ pub(super) mod client {
     use super::*;
     use crate::core::buyer::{BuyerQuoteCycle, ProductBuyerSnapshot};
     use rustok_cart_storefront::BuyerCartController;
-    use wasm_bindgen::JsCast;
+    use web_sys::wasm_bindgen::JsCast;
 
     #[derive(Clone)]
     struct Display {

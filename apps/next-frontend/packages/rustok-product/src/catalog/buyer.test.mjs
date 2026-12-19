@@ -141,6 +141,67 @@ test("sparse tuples stay partial or unavailable; no first SKU or Cartesian subst
   assert.equal(selection(catalog).variant.id, id(3));
 });
 
+test("sparse 600-combination catalog preserves exact selection and price membership at 256 SKUs", () => {
+  const catalog = product();
+  catalog.variantAxes = [20, 10, 3].map((count, axisIndex) => ({
+    ...axis(10 + axisIndex, 0, 1),
+    position: axisIndex,
+    allowedValues: Array.from({ length: count }, (_, position) => ({
+      optionId: id(200 + 100 * axisIndex + position),
+      value: `Option ${position}`,
+      position,
+    })),
+  }));
+  const variants = Array.from({ length: 600 }, (_, index) => {
+    const combination = (index * 7) % 600;
+    const coordinates = [
+      Math.floor(combination / 30),
+      Math.floor(combination / 3) % 10,
+      combination % 3,
+    ];
+    const axisValues = catalog.variantAxes.map((axis, axisIndex) => ({
+      attributeId: axis.attributeId,
+      optionId: axis.allowedValues[coordinates[axisIndex]].optionId,
+    }));
+    return {
+      ...variant(1000 + index, 11, 21),
+      axisValues,
+      combinationIdentity: axisValues
+        .map(({ attributeId, optionId }) => `${attributeId}:${optionId}`)
+        .join(";"),
+    };
+  });
+  const choices = ({ axisValues }) =>
+    Object.fromEntries(axisValues.map(({ attributeId, optionId }) => [attributeId, optionId]));
+
+  for (const count of [255, 256]) {
+    catalog.variants = variants.slice(0, count);
+    const last = catalog.variants.at(-1);
+    assert.equal(buyer.selectBuyerTuple(catalog, choices(last)).variant.id, last.id);
+    assert.equal(buyer.selectBuyerTuple(catalog, choices(variants[count])).status, "unavailable");
+
+    const complete = quote(catalog);
+    buyer.assertBuyerQuote(catalog, complete, request);
+    assert.throws(() => buyer.assertBuyerQuote(catalog, {
+      ...complete,
+      variants: complete.variants.slice(0, -1),
+    }, request), { code: "quote" });
+    // Same cardinality but a different SKU is not complete membership either.
+    assert.throws(() => buyer.assertBuyerQuote(catalog, {
+      ...complete,
+      variants: [
+        ...complete.variants.slice(0, -1),
+        { id: variants[count].id, effectivePrice: price },
+      ],
+    }, request), { code: "quote" });
+  }
+
+  for (const count of [257, 600]) {
+    catalog.variants = variants.slice(0, count);
+    assert.throws(() => buyer.assertBuyerProduct(catalog), { code: "projection" });
+  }
+});
+
 test("variant swatches use one exact deliverable attachment shared by all compatible tuples", () => {
   const catalog = product();
   const attachment = (number, url) => ({ id: id(number), mediaId: id(88), url, position: 0 });

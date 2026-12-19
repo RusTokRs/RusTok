@@ -4,6 +4,8 @@
  * See the LICENSE file in the project root for full license terms.
  */
 
+"use server";
+
 import type { StorefrontProductListPrice } from "@rustok/product-frontend";
 import { fetchEnabledModules } from "@/shared/api/modules";
 import { storefrontGraphql } from "@/shared/lib/graphql.server";

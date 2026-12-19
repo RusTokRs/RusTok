@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.tsx",
     "./card-view": "./src/components/product-card-view.tsx",
+    "./detail-view": "./src/components/product-detail-view.tsx",
     "./catalog-read": "./src/api/products.ts"
   },
   "license": "BUSL-1.1",

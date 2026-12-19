@@ -8,7 +8,7 @@
 import {
   ProductDetailView,
   type ProductDetailViewProps,
-} from "@rustok/product-frontend";
+} from "@rustok/product-frontend/detail-view";
 import { useCallback, type ReactNode } from "react";
 import {
   RecommendationCurrencyProvider,

@@ -1096,6 +1096,95 @@ mod tests {
     }
 
     #[test]
+    fn sparse_600_combination_catalog_preserves_quote_membership_at_variant_limit() {
+        let mut catalog = product();
+        let axis_fixture = catalog.variant_axes[0].clone();
+        let variant_fixture = catalog.variants[0].clone();
+        catalog.variant_axes = [20, 10, 3]
+            .into_iter()
+            .enumerate()
+            .map(|(axis, count)| {
+                let mut config = axis_fixture.clone();
+                config.id = id(100 + axis as u32);
+                config.attribute_id = id(10 + axis as u32);
+                config.allowed_values = (0..count)
+                    .map(|value| {
+                        let mut option = axis_fixture.allowed_values[0].clone();
+                        option.option_id = id(200 + 100 * axis as u32 + value);
+                        option.value = format!("Option {value}");
+                        option.position = value as i32;
+                        option
+                    })
+                    .collect();
+                config
+            })
+            .collect();
+
+        // Step around the grid rather than taking the first contiguous block.
+        let variants: Vec<_> = (0..600)
+            .map(|index| {
+                let combination = (index * 7) % 600;
+                let coordinates = [combination / 30, combination / 3 % 10, combination % 3];
+                let mut variant = variant_fixture.clone();
+                variant.id = id(1000 + index as u32);
+                variant.axis_values = catalog
+                    .variant_axes
+                    .iter()
+                    .zip(coordinates)
+                    .map(|(axis, option)| {
+                        let mut value = variant_fixture.axis_values[0].clone();
+                        value.attribute_id = axis.attribute_id.clone();
+                        value.option_id = axis.allowed_values[option].option_id.clone();
+                        value
+                    })
+                    .collect();
+                variant.combination_identity = Some(
+                    tuple(&variant)
+                        .iter()
+                        .map(|(axis, option)| format!("{axis}:{option}"))
+                        .collect::<Vec<_>>()
+                        .join(";"),
+                );
+                variant
+            })
+            .collect();
+
+        let mut quote_at_limit = None;
+        for count in [255, 256] {
+            catalog.variants = variants[..count].to_vec();
+            let last = &catalog.variants[count - 1];
+            let route = UiRouteContext {
+                query: BTreeMap::from([("variant_id".into(), last.id.clone())]),
+                ..Default::default()
+            };
+            let mut input = build_input(&catalog, &route, &route_input(&route).unwrap()).unwrap();
+            input.request.currency_code = Some("USD".into());
+            assert_eq!(input.values, tuple(last));
+            assert!(selected_variant(&catalog, &tuple(&variants[count])).is_none());
+            let quote = quote_request(&catalog, &input).unwrap().unwrap();
+            assert_eq!(quote.variant_id, last.id);
+            assert_eq!(
+                quote.variant_ids,
+                catalog
+                    .variants
+                    .iter()
+                    .map(|sku| sku.id.clone())
+                    .collect::<Vec<_>>()
+            );
+            validate_quote_request(&quote).unwrap();
+            quote_at_limit = Some(quote);
+        }
+
+        let mut quote = quote_at_limit.unwrap();
+        quote.variant_ids.push(variants[256].id.clone());
+        assert_eq!(validate_quote_request(&quote), Err(BuyerError::Request));
+        for count in [257, 600] {
+            catalog.variants = variants[..count].to_vec();
+            assert_eq!(validate_product(&catalog), Err(BuyerError::Projection));
+        }
+    }
+
+    #[test]
     fn quantity_steps_are_bounded_and_invalid_input_only_recovers_upward() {
         use QuantityStep::{Decrease, Increase};
 

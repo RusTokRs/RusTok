@@ -972,15 +972,17 @@ pub async fn load_variant_display_titles<C: ConnectionTrait>(
         .map(|(index, _)| sql_placeholder(backend, index + 5))
         .collect::<Vec<_>>()
         .join(", ");
-    // SQLite binds anonymous `?` markers in textual order and the locale joins
-    // appear before the tenant predicate; PostgreSQL binds numbered placeholders.
-    let mut values = match backend {
-        DbBackend::Sqlite => vec![
-            locale.into(),
-            fallback_locale.into(),
-            tenant_id.into(),
-            product_id.into(),
-        ],
+    // Bound the owner tuple before dictionary/locale joins. Without the
+    // PostgreSQL planner fence, a low cardinality estimate can multiply all
+    // eligible options by the SKU set before it joins the actual assignments.
+    let materialized = if backend == DbBackend::Postgres {
+        "MATERIALIZED "
+    } else {
+        ""
+    };
+    let mut values: Vec<sea_orm::Value> = match backend {
+        // SQLite's anonymous markers follow the CTE and then the locale joins.
+        DbBackend::Sqlite => vec![tenant_id.into(), product_id.into()],
         _ => vec![
             tenant_id.into(),
             locale.into(),
@@ -988,35 +990,42 @@ pub async fn load_variant_display_titles<C: ConnectionTrait>(
             product_id.into(),
         ],
     };
-    for id in variant_ids {
-        values.push((*id).into());
+    values.extend(variant_ids.iter().map(|id| (*id).into()));
+    if backend == DbBackend::Sqlite {
+        values.extend([locale.into(), fallback_locale.into()]);
     }
     let rows = VariantTitlePartRow::find_by_statement(Statement::from_sql_and_values(
         backend,
         format!(
             r#"
-            SELECT pvav.variant_id,
+            WITH selected_axis_options AS {materialized}(
+                SELECT pvav.tenant_id, pvav.variant_id, axis.position, axis.id AS axis_id,
+                       pvao.option_id
+                FROM product_variant_attribute_values pvav
+                JOIN product_variants pv
+                  ON pv.id = pvav.variant_id AND pv.tenant_id = pvav.tenant_id
+                JOIN product_variant_axes axis
+                  ON axis.tenant_id = pvav.tenant_id
+                 AND axis.product_id = pv.product_id
+                 AND axis.attribute_id = pvav.attribute_id
+                JOIN product_variant_attribute_value_options pvao
+                  ON pvao.tenant_id = pvav.tenant_id AND pvao.value_id = pvav.id
+                WHERE pvav.tenant_id = {tenant_ph}
+                  AND pvav.detached_at IS NULL
+                  AND axis.product_id = {product_ph}
+                  AND pvav.variant_id IN ({variant_placeholders})
+            )
+            SELECT selected.variant_id,
                    COALESCE(paot.label, fallback_paot.label, pao.code) AS label
-            FROM product_variant_attribute_values pvav
-            JOIN product_variants pv
-              ON pv.id = pvav.variant_id AND pv.tenant_id = pvav.tenant_id
-            JOIN product_variant_axes axis
-              ON axis.tenant_id = pvav.tenant_id
-             AND axis.product_id = pv.product_id
-             AND axis.attribute_id = pvav.attribute_id
-            JOIN product_variant_attribute_value_options pvao
-              ON pvao.tenant_id = pvav.tenant_id AND pvao.value_id = pvav.id
+            FROM selected_axis_options selected
             JOIN product_attribute_options pao
-              ON pao.id = pvao.option_id AND pao.tenant_id = pvav.tenant_id
+              ON pao.id = selected.option_id AND pao.tenant_id = selected.tenant_id
             LEFT JOIN product_attribute_option_translations paot
               ON paot.option_id = pao.id AND paot.locale = {locale_ph}
             LEFT JOIN product_attribute_option_translations fallback_paot
               ON fallback_paot.option_id = pao.id AND fallback_paot.locale = {fallback_ph}
-            WHERE pvav.tenant_id = {tenant_ph}
-              AND pvav.detached_at IS NULL
-              AND axis.product_id = {product_ph}
-              AND pvav.variant_id IN ({variant_placeholders})
-            ORDER BY pvav.variant_id ASC, axis.position ASC, axis.id ASC, pvao.option_id ASC
+            ORDER BY selected.variant_id ASC, selected.position ASC, selected.axis_id ASC,
+                     selected.option_id ASC
             "#,
             locale_ph = sql_placeholder(backend, 2),
             fallback_ph = sql_placeholder(backend, 3),

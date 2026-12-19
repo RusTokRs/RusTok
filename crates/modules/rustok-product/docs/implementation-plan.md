@@ -816,8 +816,17 @@ The English controls saved drafts; the Russian scenarios received the
 explicit permission denial, then saved their drafts with the same titles
 and two selected SKUs. PostgreSQL confirmed the exact allowed Size values
 and SKU tuples on all four drafts and that the shared Size dictionary
-still held exactly its three original options. This does not verify draft
-or pending-write recovery across reload.
+still held exactly its three original options.
+
+**Shared option reload checkpoint (2026-12-18).** Four Chromium cases on
+`d1d253aa53` with the local fixture changes passed on Next and Leptos.
+Both Russian cases let the owner commit an option, dropped the successful
+reply to the editor, and reloaded the page. The fresh category form
+showed exactly one instance of the saved option without re-sending
+the write. PostgreSQL confirmed one localized option per host and the
+exact two allowed SKU tuples in the drafts re-entered explicitly after
+reload. Unsaved draft fields were not restored automatically; this
+does not cover recovering a request that never reached the owner.
 
 ### 4. Bring mobile selection to parity (deferred)
 
@@ -840,6 +849,15 @@ for a separate mobile initiative if it resumes.
       dictionary. Test that editing product A cannot change product B or expose
       private choices in global discovery. Preserve existing order references.
 
+**Product-local subset checkpoint (2026-12-19).** A server integration test
+on `9dd2d437eb` with the local fixture change passed against PostgreSQL.
+Reducing the allowed Size values of one product from Small/Large to Small
+kept both of its SKUs and did not change the second product's revision,
+configuration or Blue/Large SKU. The shared Large dictionary entry stayed
+active. Use a product-local subset when only the selection differs; introduce
+private option identity only for a concrete requirement to hide the value
+itself. This check does not cover private discovery or order references.
+
 ### 6. Measure capacity before increasing limits
 
 - [ ] Distinguish the owner limits (32 axes, 256 choices per axis, 256 variants)
@@ -849,6 +867,98 @@ for a separate mobile initiative if it resumes.
       sizes, latency and reconfiguration lock time. Check creation, preview,
       receipts, index replay, buyer selection and quote limits together.
       Never treat a partial page as complete membership or truncate a request.
+
+**Buyer capacity checkpoint (2026-12-19).** On `9dd2d437eb` with local
+tests, Leptos buyer core passed 7 tests and Next storefront buyer passed 52.
+Both admitted 255 and 256 persisted tuples from a 20 × 10 × 3 option grid,
+selected the final actual SKU, and did not invent the next unpersisted tuple.
+Both refused projections with 257 or 600 SKUs. Leptos sent the full admitted
+SKU list into the quote request and refused a 257-ID request. Next accepted a
+complete quote and refused one missing or substituting a SKU. These are client
+core checks, not mounted or PostgreSQL capacity measurements. Owner writes,
+preview/receipts, replay, read sizes, latency and lock time remain open.
+
+**Owner capacity checkpoint (2026-12-19).** On `9dd2d437eb` plus the
+local fixture, real Product commands on disposable PostgreSQL 16.13 created
+255 and 256 distinct SKUs from the same 600-combination grid. Preview
+returned every persisted SKU. The receipt replay returned the same applied
+configuration with a single Product revision increment and no SKU identity
+changes. Appending SKU 257 left the Product unchanged; creates with 257 or
+600 SKUs left the Product and Variant row counts unchanged. One unoptimized
+local run measured create/preview/apply at 10348/27/14661 ms (255) and
+3175/15/1027 ms (256); preview JSON was 198038 and 198814 bytes. The wide
+variation is not a capacity curve or a lock-duration measurement.
+
+**Lock diagnostic (2026-12-19).** A separate unoptimized PostgreSQL run
+with statement timing passed. The shared schema lock and Product row lock
+were held through commit for approximately 13.88 s at 255 SKUs and 0.85 s at
+256. This estimates time held, not time waiting to acquire either lock.
+The two auto-title label reads (before/after the reorder) took 6.65/6.67 s
+in the slow case and 193/192 ms in the other; commit itself took 351/295 ms.
+Both cases ran in fixed order on a fresh local database. These observations
+identify the query to profile, not a 255-SKU limit or a production percentile.
+A separate `auto_explain` run reproduced the slow path. For the before
+and after title reads at 255 SKUs the planner estimated 2 rows, returned 765,
+and performed 7.61 million option-assignment index probes with 16.0 million
+shared buffer hits per call. The join expanded dictionary options against
+variants before matching their actual assignments. At 256 SKUs, later in
+the run, the same before/after reads used 89,856 probes with 334,790 hits.
+This is evidence of a bad join order, not of a threshold at 255 SKUs.
+**Title query change (2026-12-19).** Materialize the selected owner
+assignments on PostgreSQL before joining dictionary labels. A separate
+unoptimized, fresh-database run of the same fixed-order PostgreSQL scenario
+passed: create/preview/apply was 2930/20/551 ms (255 SKUs) and
+2849/35/742 ms (256 SKUs), versus 11085/30/15513 and 3162/16/1082 ms in
+the instrumented baseline. Preview JSON was unchanged in size. Every SKU
+retained its identity and had the expected reordered display title and
+stored English title. One captured 765-row title read took 27.7 ms,
+with 765 assignment-option index probes and 14,714 shared buffer hits,
+versus 7.61 million probes and 16.0 million hits in the slow baseline.
+This is one local comparison, not a production percentile. A SQLite
+query comparison also preserved locale fallback, axis order and
+owner/detached filtering. All 14 Rust projection tests passed with
+`rustok-api/server`, including localized/default titles and preserving authored
+names on reorder.
+
+**Index replay checkpoint (2026-12-19).** PostgreSQL passed the native
+Index source load for 255 and 256 SKUs before/after the reorder: every SKU
+advanced its source revision without changing the indexed fields or canonical
+axis terms. A cursor scan with 127-row pages returned the same full 256-SKU
+membership and mutations as the targeted load. The PostgreSQL Index store
+applied one representative predecessor and successor, recognized exact
+redelivery of the successor, and ignored the predecessor under a new
+delivery key. This verifies the in-process source and store, not transport
+through an external event broker.
+
+**Pricing capacity checkpoint (2026-12-19).** With real Pricing and
+published Product read ports on disposable PostgreSQL, 255 and 256
+published SKUs returned the exact same membership from both owners
+after the reorder. Every price matched its SKU: USD 19 except
+the last fixture SKU, USD 37. Pricing rejected 257 IDs before lookup and
+rejected replacing one of the 256 IDs with a real SKU from another Product.
+One local run took 7/6 ms in Pricing and 106/117 ms in the Product projection
+(255/256). These are in-process port timings, not HTTP request latency.
+**Mounted quote checkpoint (2026-12-19).** The production Axum router on
+disposable PostgreSQL returned the same 256 SKU prices from
+`storefrontPricingProduct` GraphQL and the native Leptos quote route.
+Leptos refused incomplete (255), wrong-Product replacement (256), and
+oversized (257) requests without returning a quote. The first run exposed
+that Leptos required explicit tenant-module intent even when Commerce
+was effectively enabled by deployment defaults. It now reads the same
+Modules owner policy as GraphQL and still checks the live Channel.
+The passing fixture asserts there is no explicit tenant enablement.
+A separate run used the real Channel owner and its Outbox to disable
+Commerce on the serving Channel. Both routes stopped returning quotes;
+removing only that binding restored the same 256 prices on both routes,
+without a tenant enablement override. This mounts both server transports,
+not Chromium or their full browser UIs.
+
+**Browser capacity checkpoint (2026-12-19).** Chromium against Next and
+the PostgreSQL fixture selected the last of 256 real SKUs at USD 37,
+switched to a compatible color at USD 19, then changed quantity to two
+and received the exact 256-SKU quote again. No Cart write was made.
+The native Leptos document returned HTTP 504 at the 30-second request budget
+before reaching the buyer UI. The combined browser test remains open.
 
 ### 7. Evaluate numeric choices and units
 

@@ -86,7 +86,7 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                     let variant = snapshot.product.variants.iter().find(|variant| Some(&variant.id) == selected.as_ref());
                     let index = crate::core::variant_gallery_index(&snapshot.product, variant);
                     let id = crate::core::gallery_radio_id(&snapshot.product.id, index);
-                    use wasm_bindgen::JsCast;
+                    use web_sys::wasm_bindgen::JsCast;
                     if let Some(radio) = web_sys::window()
                         .and_then(|window| window.document())
                         .and_then(|document| document.get_element_by_id(&id))
