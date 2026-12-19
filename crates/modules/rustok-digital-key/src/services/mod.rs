@@ -4,7 +4,9 @@ mod accounting;
 mod crypto;
 mod import;
 mod invoices;
+pub(crate) mod posting_queue;
 mod stock;
+pub(crate) use accounting::StockPostingError;
 
 pub(crate) use crypto::Crypto;
 pub(crate) use import::MAX_IMPORT_BYTES;
@@ -13,11 +15,23 @@ pub(crate) use import::MAX_IMPORT_BYTES;
 pub(crate) struct Vault {
     db: DatabaseConnection,
     crypto: Option<Crypto>,
+    posting_settings: Option<rustok_api::SharedStaticModuleSettingsTransactionReader>,
 }
 
 impl Vault {
     pub fn new(db: DatabaseConnection, crypto: Option<Crypto>) -> Self {
-        Self { db, crypto }
+        Self {
+            db,
+            crypto,
+            posting_settings: None,
+        }
+    }
+    pub fn with_posting_settings(
+        mut self,
+        settings: Option<rustok_api::SharedStaticModuleSettingsTransactionReader>,
+    ) -> Self {
+        self.posting_settings = settings;
+        self
     }
 }
 

@@ -151,13 +151,13 @@ pub fn build_runtime_extensions(
         ai_media::register(&mut extensions)?;
     }
     #[cfg(all(feature = "mod-digital_key", feature = "mod-accounting"))]
-    if registry.contains("digital_key")
-        && registry.contains("accounting")
-        && !extensions.contains::<rustok_digital_key::integrations::DocumentPostingProvider>()
-    {
-        extensions.insert(rustok_digital_key::integrations::DocumentPostingProvider(
-            rustok_accounting::in_process_document_posting_port,
-        ));
+    if registry.contains("digital_key") && registry.contains("accounting") {
+        if !extensions.contains::<rustok_digital_key::integrations::DocumentPostingProvider>() {
+            extensions.insert(rustok_digital_key::integrations::DocumentPostingProvider(
+                rustok_accounting::in_process_document_posting_port,
+            ));
+        }
+        rustok_digital_key::integrations::register_stock_posting_worker(&mut extensions);
     }
     #[cfg(all(feature = "mod-groups", feature = "mod-taxonomy"))]
     if registry.contains("groups")

@@ -165,3 +165,22 @@ receipt, and `DIGITAL_KEYS_CONFLICT` for replay mismatches or conflicting
 state. `DIGITAL_KEYS_PENDING` and `DIGITAL_KEYS_INSUFFICIENT_STOCK` indicate
 operator-actionable states. `DIGITAL_KEYS_UNAVAILABLE` covers unavailable
 storage, policy, or secret resolution. Public failures omit input values.
+
+## Automatic stock posting
+
+The native `digital_key.auto_post_stock` setting defaults to false. With
+both modules installed, only newly committed stock movements made under
+explicit opt-in can enqueue work. The queue contains the tenant, movement,
+source UUID and authenticated human initiator, if any. It carries no keys,
+buyer data or payment facts. The scheduled job rechecks module and settings
+admission; disabling automation parks pending work and does not backfill old
+stock when enabled again. An attempt already admitted to Accounting may
+finish; disabling does not reverse a committed journal. An issue waits for enrolled receipt jobs for its
+batches. Accounting's existing posting rules and document replay identity
+remain authoritative for both manual and automatic processing.
+
+`GET /api/digital-keys/accounting/{operation}/{id}` returns the tenant's
+automatic job state, optional journal UUID and a stable reason, for
+`receive` or `issue`. It requires an authenticated direct operator with
+`digital_keys:read` and `accounting:read` while both modules are enabled.
+A missing job is not found; querying never enqueues or replays work.

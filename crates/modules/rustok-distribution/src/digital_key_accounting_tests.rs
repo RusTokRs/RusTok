@@ -54,6 +54,12 @@ fn document_posting_provider_requires_both_selected_owners() {
     ] {
         let extensions = build_runtime_extensions(&registry).unwrap();
         assert_eq!(extensions.contains::<DocumentPostingProvider>(), expected);
+        assert_eq!(
+            extensions
+                .get::<rustok_runtime::ModuleWorkRegistrations>()
+                .is_some_and(|workers| !workers.is_empty()),
+            expected,
+        );
     }
 }
 
@@ -248,8 +254,8 @@ async fn pending_stock_fixture(
     ).await;
     insert_fixture(db,
         "INSERT INTO digital_key_units (tenant_id,id,batch_id,pool,fingerprint,key_id,nonce,ciphertext)
-         VALUES ($1,$2,$3,'keys','fixture','fixture','fixture','fixture')",
-        [tenant.into(), Uuid::new_v4().into(), batch.into()],
+         VALUES ($1,$2,$3,'keys',$4,$4,'fixture','fixture')",
+        [tenant.into(), Uuid::new_v4().into(), batch.into(), batch.to_string().into()],
     ).await;
     (batch, invoice)
 }
@@ -640,4 +646,325 @@ async fn verify_posting(db: DatabaseConnection) {
             .unwrap();
         assert_eq!(summary.entries.len(), 1);
     }
+}
+
+struct AutoStockSettings(AtomicBool);
+
+impl AutoStockSettings {
+    fn snapshot(&self) -> rustok_api::StaticModuleSettingsSnapshot {
+        rustok_api::StaticModuleSettingsSnapshot {
+            enabled: None,
+            settings: serde_json::json!({"auto_post_stock": self.0.load(Ordering::SeqCst)}),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl rustok_api::StaticModuleSettingsReader for AutoStockSettings {
+    async fn settings(
+        &self,
+        _: Uuid,
+        slug: &str,
+    ) -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, PortError> {
+        assert_eq!(slug, "digital_key");
+        Ok(Some(self.snapshot()))
+    }
+}
+
+#[async_trait::async_trait]
+impl rustok_api::StaticModuleSettingsTransactionReader for AutoStockSettings {
+    async fn settings_in_tx(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        _: Uuid,
+        slug: &str,
+    ) -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, PortError> {
+        assert_eq!(slug, "digital_key");
+        Ok(Some(self.snapshot()))
+    }
+}
+
+#[tokio::test]
+async fn auto_stock_posting_holds_and_replays_committed_manual_journal() {
+    verify_auto_posting(Database::connect("sqlite::memory:").await.unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an empty, disposable PostgreSQL database"]
+async fn postgres_auto_stock_posting_holds_and_replays_committed_manual_journal() {
+    let url = std::env::var("RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL")
+        .expect("set RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL to an empty disposable database");
+    let db = Database::connect(url).await.unwrap();
+    assert_eq!(db.get_database_backend(), sea_orm::DbBackend::Postgres);
+    verify_auto_posting(db).await;
+}
+
+async fn verify_auto_posting(db: DatabaseConnection) {
+    use rustok_runtime::{ModuleWorkRegistrations, ModuleWorkScheduler};
+    let tenant = Uuid::new_v4();
+    let operator = Uuid::new_v4();
+    db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY NOT NULL)")
+        .await
+        .unwrap();
+    insert_fixture(&db, "INSERT INTO tenants (id) VALUES ($1)", [tenant.into()]).await;
+    for migration in DigitalKeyModule
+        .migrations()
+        .into_iter()
+        .chain(AccountingModule.migrations())
+    {
+        migration.up(&SchemaManager::new(&db)).await.unwrap();
+    }
+    let registry = ModuleRegistry::new()
+        .register(DigitalKeyModule)
+        .register(AccountingModule);
+    let policy = Arc::new(TenantPolicy::new(false));
+    let settings = Arc::new(AutoStockSettings(AtomicBool::new(false)));
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(SharedModuleEffectivePolicyReader(policy.clone()))
+        .with_shared_value(rustok_api::SharedStaticModuleSettingsReader(
+            settings.clone(),
+        ))
+        .with_shared_value(rustok_api::SharedStaticModuleSettingsTransactionReader(
+            settings.clone(),
+        ));
+    let extensions = build_runtime_extensions(&registry).unwrap();
+    let workers = extensions.get::<ModuleWorkRegistrations>().unwrap().clone();
+    let host = extensions.apply_to_host_runtime(host);
+    let app = axum_router(&host).unwrap();
+    let approve = |id| {
+        send(
+            &app,
+            tenant,
+            operator,
+            vec![Permission::DIGITAL_KEYS_EXECUTE],
+            Request::post(format!("/api/digital-keys/invoices/{id}/approve")),
+        )
+    };
+    let scheduler = ModuleWorkScheduler::new();
+    workers.register_all(&host, &scheduler).await.unwrap();
+
+    let (_, old_invoice) = pending_stock_fixture(&db, tenant, operator).await;
+    assert_eq!(approve(old_invoice).await.0, StatusCode::OK);
+    settings.0.store(true, Ordering::SeqCst);
+    assert_eq!(approve(old_invoice).await.0, StatusCode::OK);
+    assert_eq!(
+        scheduler.run_once().await.unwrap(),
+        0,
+        "opt-in and old request replay must not backfill"
+    );
+
+    let (_, invoice) = pending_stock_fixture(&db, tenant, operator).await;
+    assert_eq!(
+        approve(invoice).await.0,
+        StatusCode::OK,
+        "Accounting disabled must not block stock"
+    );
+    assert_eq!(scheduler.run_once().await.unwrap(), 1);
+    let queued = || {
+        db.query_one_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "SELECT last_outcome,terminal,journal_id,initiated_by FROM digital_key_posting_queue WHERE tenant_id=$1 AND document_id=$2",
+        [tenant.into(),invoice.into()],
+    ))
+    };
+    let due = || {
+        db.execute_unprepared("UPDATE digital_key_posting_queue SET due_at=0 WHERE terminal=FALSE")
+    };
+    let row = queued().await.unwrap().unwrap();
+    assert_eq!(
+        row.try_get_by::<String, _>("last_outcome").unwrap(),
+        "held_by_policy"
+    );
+    assert_eq!(row.try_get_by::<Uuid, _>("initiated_by").unwrap(), operator);
+    assert!(!row.try_get_by::<bool, _>("terminal").unwrap());
+
+    policy.accounting.store(true, Ordering::SeqCst);
+    due().await.unwrap();
+    assert_eq!(scheduler.run_once().await.unwrap(), 1);
+    assert_eq!(
+        queued()
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get_by::<String, _>("last_outcome")
+            .unwrap(),
+        "rule_unavailable"
+    );
+
+    let journal = AccountingJournalService::new(db.clone());
+    let context = |key| {
+        PortContext::new(tenant.to_string(), PortActor::service("fixture"), "en", key)
+            .with_idempotency_key(key)
+            .with_deadline(Duration::from_secs(5))
+    };
+    for (code, account_type) in [
+        ("stock", AccountType::Asset),
+        ("expense", AccountType::Expense),
+        ("payable", AccountType::Liability),
+    ] {
+        journal
+            .create_account(
+                context(code),
+                CreateAccountInput {
+                    code: code.into(),
+                    name: code.into(),
+                    account_type,
+                    currency_code: None,
+                    track_party: None,
+                    track_contract: None,
+                    track_item: None,
+                    track_warehouse: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    journal
+        .create_posting_rule(
+            context("issue-rule"),
+            PostingRule {
+                document_type: "digital_key".into(),
+                operation_type: "issue".into(),
+                debit_account_code: "expense".into(),
+                credit_account_code: "stock".into(),
+                description_template: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let manual_actor = Uuid::new_v4();
+    let (status, manual) = post_stock(
+        &app,
+        tenant,
+        manual_actor,
+        vec![
+            Permission::DIGITAL_KEYS_EXECUTE,
+            Permission::ACCOUNTING_UPDATE,
+        ],
+        "issue",
+        invoice,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    due().await.unwrap();
+    assert_eq!(scheduler.run_once().await.unwrap(), 1);
+    let manual_id = Uuid::parse_str(manual["id"].as_str().unwrap()).unwrap();
+    let row = queued().await.unwrap().unwrap();
+    assert!(row.try_get_by::<bool, _>("terminal").unwrap());
+    assert_eq!(row.try_get_by::<Uuid, _>("journal_id").unwrap(), manual_id);
+    assert_eq!(
+        journal
+            .read_transaction(context("read"), manual_id)
+            .await
+            .unwrap()
+            .initiated_by_user_id,
+        Some(manual_actor)
+    );
+
+    let status = |id, permissions| {
+        send(
+            &app,
+            tenant,
+            operator,
+            permissions,
+            Request::get(format!("/api/digital-keys/accounting/issue/{id}")),
+        )
+    };
+    let read = || vec![Permission::DIGITAL_KEYS_READ, Permission::ACCOUNTING_READ];
+    assert_eq!(
+        status(invoice, read()).await,
+        (
+            StatusCode::OK,
+            serde_json::json!({
+                "state": "posted", "journal_id": manual_id, "reason": null
+            })
+        )
+    );
+    assert_eq!(
+        status(invoice, vec![Permission::DIGITAL_KEYS_READ]).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(status(old_invoice, read()).await.0, StatusCode::NOT_FOUND);
+
+    let (second_batch, second) = pending_stock_fixture(&db, tenant, operator).await;
+    insert_fixture(
+        &db,
+        "INSERT INTO digital_key_posting_queue (id,tenant_id,operation,document_id,due_at)
+         VALUES ($1,$2,'receive',$3,$4)",
+        [
+            Uuid::new_v4().into(),
+            tenant.into(),
+            second_batch.into(),
+            i64::MAX.into(),
+        ],
+    )
+    .await;
+    assert_eq!(approve(second).await.0, StatusCode::OK);
+    assert_eq!(scheduler.run_once().await.unwrap(), 1);
+    assert_eq!(status(second, read()).await.1["reason"], "receipt_pending");
+    journal
+        .create_posting_rule(
+            context("receive-rule"),
+            PostingRule {
+                document_type: "digital_key".into(),
+                operation_type: "receive".into(),
+                debit_account_code: "stock".into(),
+                credit_account_code: "payable".into(),
+                description_template: None,
+            },
+        )
+        .await
+        .unwrap();
+    db.execute_unprepared(
+        "UPDATE digital_key_posting_queue SET due_at=0 WHERE operation='receive'",
+    )
+    .await
+    .unwrap();
+    assert_eq!(scheduler.run_once().await.unwrap(), 1);
+    due().await.unwrap();
+    let (one, two) = tokio::join!(scheduler.run_once(), scheduler.run_once());
+    assert_eq!(
+        one.unwrap() + two.unwrap(),
+        1,
+        "one due row must have one lease"
+    );
+    let entries = journal
+        .list_transactions(
+            context("read"),
+            JournalListQuery {
+                document_type: Some("digital_key".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .entries;
+    assert_eq!(entries.len(), 3);
+    let automated = entries
+        .iter()
+        .find(|row| row.document_id == Some(second))
+        .unwrap();
+    assert_eq!(automated.initiated_by_user_id, Some(operator));
+
+    // Simulate process loss after Accounting commits but before the work acknowledgment.
+    insert_fixture(&db,
+        "UPDATE digital_key_posting_queue SET terminal=FALSE,journal_id=NULL,due_at=0,lease_token=$1,lease_until=0 WHERE tenant_id=$2 AND document_id=$3",
+        [Uuid::new_v4().into(),tenant.into(),second.into()]).await;
+    assert_eq!(scheduler.run_once().await.unwrap(), 1);
+    let (status, replay) = post_stock(
+        &app,
+        tenant,
+        manual_actor,
+        vec![
+            Permission::DIGITAL_KEYS_EXECUTE,
+            Permission::ACCOUNTING_UPDATE,
+        ],
+        "issue",
+        second,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replay["id"], automated.id.to_string());
+    assert_eq!(scheduler.run_once().await.unwrap(), 0);
 }

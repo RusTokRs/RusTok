@@ -12,6 +12,9 @@ recommended_admin_surfaces = ["leptos-admin", "next-admin"]
 category = "commerce"
 tags = ["digital_key"]
 
+[settings]
+auto_post_stock = { type = "boolean", default = false, description = "Queue new stock receipts and write-offs for Accounting. Posting waits for both modules to be enabled and does not backfill old movements." }
+
 [crate]
 entry_type = "DigitalKeyModule"
 

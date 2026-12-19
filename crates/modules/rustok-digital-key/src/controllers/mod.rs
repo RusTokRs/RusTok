@@ -14,12 +14,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use rustok_accounting_ports::{
-    AccountingDocumentPostingPort, PostingRuleAmount, PostingRuleRequest,
-};
+use rustok_accounting_ports::AccountingDocumentPostingPort;
 use rustok_api::{
-    HostRuntimeContext, ModuleEffectivePolicyView, Permission, PortActor, PortContext,
-    PortErrorKind,
+    HostRuntimeContext, ModuleEffectivePolicyView, Permission, PortErrorKind,
     context::{AuthContext, AuthPrincipalContext, TenantContext},
     has_effective_permission,
     module_policy::SharedModuleEffectivePolicyReader,
@@ -37,7 +34,7 @@ use crate::{
     error::DigitalKeyError,
     integrations::DocumentPostingProvider,
     ports::StockOperation,
-    services::{Crypto, MAX_IMPORT_BYTES, Vault},
+    services::{Crypto, MAX_IMPORT_BYTES, StockPostingError, Vault},
 };
 
 mod supplier;
@@ -99,13 +96,16 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<Router, DigitalKeyErr
 }
 
 fn http_state(runtime: &HostRuntimeContext) -> Result<HttpState, DigitalKeyError> {
+    let accounting = runtime
+        .shared_get::<DocumentPostingProvider>()
+        .map(|factory| (factory.0)(runtime.db_clone()));
+    let posting_settings = accounting.as_ref().and_then(|_| runtime.shared_get());
     Ok(HttpState {
-        vault: Vault::new(runtime.db_clone(), Crypto::from_host(runtime)?),
+        vault: Vault::new(runtime.db_clone(), Crypto::from_host(runtime)?)
+            .with_posting_settings(posting_settings),
         policy: runtime.shared_get::<SharedModuleEffectivePolicyReader>(),
         stores: Arc::new(store_bindings()?),
-        accounting: runtime
-            .shared_get::<DocumentPostingProvider>()
-            .map(|factory| (factory.0)(runtime.db_clone())),
+        accounting,
     })
 }
 
@@ -123,7 +123,7 @@ fn router(state: HttpState) -> Router {
         .route("/api/digital-keys/units/{id}/reveal", post(reveal_unit))
         .route(
             "/api/digital-keys/accounting/{operation}/{id}",
-            post(post_stock),
+            post(post_stock).get(stock_posting_status),
         )
         .route("/api/digital-keys/availability", post(availability))
         .route("/api/digital-keys/pool-report", post(pool_report))
@@ -772,6 +772,36 @@ fn secret_response<T>(secret: T) -> SecretResponse<T> {
     )
 }
 
+async fn stock_posting_status(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path((operation, id)): Path<(StockOperation, Uuid)>,
+) -> HttpResult<Json<crate::services::posting_queue::AutoPostingStatus>> {
+    let (_, view) = state
+        .admit_with_policy(
+            &tenant,
+            &auth,
+            principal,
+            Access::Operator(Permission::DIGITAL_KEYS_READ),
+            &headers,
+        )
+        .await?;
+    if !has_effective_permission(&auth.permissions, &Permission::ACCOUNTING_READ)
+        || !enabled(&view, "accounting")
+    {
+        return Err(deny());
+    }
+    let status = state
+        .vault
+        .auto_posting_status(tenant.id, operation, id)
+        .await
+        .map_err(error)?;
+    Ok(Json(status))
+}
+
 async fn post_stock(
     State(state): State<HttpState>,
     tenant: TenantContext,
@@ -802,40 +832,22 @@ async fn post_stock(
     if !enabled(&view, "accounting") {
         return Err(deny());
     }
-    let amounts = state
+    let journal_id = state
         .vault
-        .posting_amounts(tenant.id, operation, id)
-        .await
-        .map_err(error)?;
-    let document_key = format!("digital_key:{}:{id}", operation.operation_type());
-    let context = PortContext::new(
-        tenant.id.to_string(),
-        PortActor::service("digital_key"),
-        &tenant.default_locale,
-        &document_key,
-    )
-    .with_idempotency_key(document_key)
-    .with_deadline(std::time::Duration::from_secs(5));
-    let request = PostingRuleRequest {
-        document_type: "digital_key".into(),
-        operation_type: operation.operation_type().into(),
-        document_id: id,
-        amounts: amounts
-            .into_iter()
-            .map(|(currency_code, amount_minor)| PostingRuleAmount {
-                currency_code,
-                amount_minor,
-                party_id: None,
-                contract_id: None,
-                item_id: None,
-                warehouse_id: None,
-            })
-            .collect(),
-    };
-    let journal_id = accounting
-        .post_document(context, request, Some(initiated_by))
+        .post_stock_document(
+            accounting.as_ref(),
+            tenant.id,
+            operation,
+            id,
+            Some(initiated_by),
+            &tenant.default_locale,
+        )
         .await
         .map_err(|failure| {
+            let failure = match failure {
+                StockPostingError::Source(failure) => return error(failure),
+                StockPostingError::Owner(failure) => failure,
+            };
             let (status, message) = match failure.kind {
                 PortErrorKind::NotFound | PortErrorKind::Validation => (
                     StatusCode::UNPROCESSABLE_ENTITY,

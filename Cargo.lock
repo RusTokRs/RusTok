@@ -14330,6 +14330,7 @@ dependencies = [
  "rustok-accounting-ports",
  "rustok-api",
  "rustok-core",
+ "rustok-runtime",
  "rustok-secrets",
  "rustok-web",
  "sea-orm",

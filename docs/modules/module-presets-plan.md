@@ -1596,8 +1596,17 @@ Next.js grid tests and the Leptos SSR library suite passed for the new slice.
 The full server pilot shown above is evidence for its pinned revision, not a
 rerun after the new journal migration.
 
-**Full Digital Case follow-through.** Track automatic posting and financial
-evidence reconciliation in the [Digital Keys owner plan](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#remaining-delivery-work).
+**Automatic stock posting checkpoint.** The owner now records receipt and
+issue jobs atomically with new opted-in stock operations, then uses the
+existing scheduler and selected Accounting port. SQLite and PostgreSQL
+fixtures cover a held job, missing rule, ordered receipt/issue, manual
+posting before the worker, and replay after lost acknowledgement. The
+PostgreSQL check also races two scheduler claims for one due job. The
+setting is off by default. Full host re-verification of this migration and
+worker binding remains open.
+
+**Full Digital Case follow-through.** Track financial evidence reconciliation
+in the [Digital Keys owner plan](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#remaining-delivery-work).
 Keep staging Magento/DigiSeller and mail/recovery acceptance distinct from
 local PostgreSQL and operator interface fixtures. A read or a UI refresh
 must never trigger posting.

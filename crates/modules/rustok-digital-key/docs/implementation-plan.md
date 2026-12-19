@@ -15,6 +15,25 @@ write-offs while journal access is enabled. Each visible page sends its
 distinct batch and issue receipt IDs to Accounting without modifying stock
 filters, row identity or pagination.
 
+### Automatic stock posting
+
+When both owners are selected, the native host can opt a tenant into
+`digital_key.auto_post_stock` (default: false). A newly committed receipt
+or issue records a durable [posting job](../src/services/posting_queue.rs)
+in its stock transaction. Existing stock, reads, replays of stock commands
+and module activation do not enroll old movements. The module work scheduler
+uses the selected Accounting provider and rechecks both owners and the
+tenant setting on each attempt. A temporarily disabled provider parks the
+existing job without blocking stock operations.
+
+A queued issue waits for any earlier enrolled receipt of its allocated
+batches. A missing posting rule is retried; a conflict stays visible rather
+than starting a new posting identity. Manual and automatic calls share the
+same document key and preserve the first journal ID and initiator. The
+operator can read job status from the [HTTP contract](../CRATE_API.md#automatic-stock-posting).
+No automatic revenue, settlements, fees or refunds are inferred from key
+allocation or cost.
+
 ### Optional DigiSeller connector
 
 The Digital Case manifest selects the optional
@@ -47,7 +66,8 @@ identity and the current standalone service until the cutover checks pass.
 - Native migrations: `m20261209_000001_create_digital_key_stock`,
   `m20261210_000001_add_invoice_sales_channel`,
   `m20261210_000002_add_invoice_paid_at`, and
-  `m20261212_000002_create_digital_key_unit_disclosures` (additive, pre-activation).
+  `m20261212_000002_create_digital_key_unit_disclosures`, and
+  `m20261219_000002_create_digital_key_posting_queue` (additive, pre-activation).
 - Rollback eligibility: `DeniedMaintenanceOnly`. Disabling the optional
   feature preserves data. Destructive schema rollback is denied.
 - Recovery invariants: retain the deployment keyring, fingerprint secret,
@@ -72,7 +92,13 @@ identity and the current standalone service until the cutover checks pass.
 
   Accounting owns journal lines. Verified sale, settlement and refund evidence
   must come from the corresponding business owners or channel records. Missing
-  amounts do not establish revenue or realized margin.
+  amounts do not establish revenue or realized margin. Start with one verified
+  sale or refund linked to a digital line. The native
+  [Payment order port](../../rustok-payment/ports/src/order_read.rs) accepts an
+  internal Order UUID and returns payment and refund data at order scope, not
+  a digital-line allocation. Do not pass an external order ID as that UUID
+  or apportion a mixed order from its total. Keep the external Digital Case
+  profile independent of the native Order and Payment implementations.
   Magento supplies item-level amounts in the
   [invoice](https://developer.adobe.com/commerce/webapi/rest/tutorials/inventory/create-invoice)
   and refund details in the
@@ -99,9 +125,12 @@ identity and the current standalone service until the cutover checks pass.
     infrastructure. Verify retry after mail failure without allocating
     new keys. Durable order data, events and notification queues carry
     references and status only.
-- Deliver committed stock and financial facts to Accounting durably for automatic
-  posting when enabled. Preserve the same document identities when replaying or
-  reconciling entries previously posted by an operator.
+- Deliver verified **financial** facts to Accounting durably for automatic
+  posting and reconciliation. The stock-cost queue already handles receipts
+  and issues; neither movement proves revenue, settlement or refund.
+- Rerun the full host pilot for the new posting queue migration and settings
+  binding before enabling it in a deployment. Existing SQLite and PostgreSQL
+  fixtures use the real scheduler and journal with controlled tenant settings.
 
 ## Verification
 

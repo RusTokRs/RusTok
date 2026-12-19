@@ -616,3 +616,126 @@ pub(crate) fn xlsx(cell: &str) -> Bytes {
     }
     Bytes::from(writer.finish().unwrap().into_inner())
 }
+
+struct TestPostingSetting;
+
+#[async_trait::async_trait]
+impl rustok_api::StaticModuleSettingsTransactionReader for TestPostingSetting {
+    async fn settings_in_tx(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        _: Uuid,
+        slug: &str,
+    ) -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, rustok_api::PortError> {
+        assert_eq!(slug, "digital_key");
+        Ok(Some(rustok_api::StaticModuleSettingsSnapshot {
+            enabled: None,
+            settings: serde_json::json!({"auto_post_stock": true}),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn opted_stock_and_posting_intent_commit_together() {
+    let (db, vault, tenant, _) = setup().await;
+    let vault = vault.with_posting_settings(Some(
+        rustok_api::SharedStaticModuleSettingsTransactionReader(std::sync::Arc::new(
+            TestPostingSetting,
+        )),
+    ));
+    let operator = Uuid::new_v4();
+    let batch_id = Uuid::new_v4();
+    let input = || batch(batch_id, ImportFormat::Csv);
+    let csv = || {
+        Bytes::from_static(
+            b"product_key
+FIXTURE-KEY
+",
+        )
+    };
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_test_intent BEFORE INSERT ON digital_key_posting_queue
+         BEGIN SELECT RAISE(ABORT, 'fixture rejected stock intent'); END",
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        vault.import(tenant, operator, input(), csv()).await,
+        Err(DigitalKeyError::Storage)
+    ));
+    assert!(
+        vault
+            .units(tenant, Default::default())
+            .await
+            .unwrap()
+            .units
+            .is_empty()
+    );
+    db.execute_unprepared("DROP TRIGGER reject_test_intent")
+        .await
+        .unwrap();
+    assert_eq!(
+        vault
+            .import(tenant, operator, input(), csv())
+            .await
+            .unwrap()
+            .id,
+        batch_id
+    );
+    assert_eq!(
+        vault
+            .import(tenant, operator, input(), csv())
+            .await
+            .unwrap()
+            .id,
+        batch_id
+    );
+
+    let client = Uuid::new_v4();
+    let order = vault
+        .submit(tenant, client, invoice("pending-auto", 1), None)
+        .await
+        .unwrap()
+        .id;
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_test_issue BEFORE INSERT ON digital_key_posting_queue
+         WHEN NEW.operation='issue'
+         BEGIN SELECT RAISE(ABORT, 'fixture rejected issue intent'); END",
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        vault.approve(tenant, operator, order).await,
+        Err(DigitalKeyError::Storage)
+    ));
+    assert!(
+        vault.units(tenant, Default::default()).await.unwrap().units[0]
+            .issued_at
+            .is_none()
+    );
+    db.execute_unprepared("DROP TRIGGER reject_test_issue")
+        .await
+        .unwrap();
+    // In the bridge path the client identifies the service, not a human initiator.
+    vault
+        .prepare_delivery(tenant, client, order, true)
+        .await
+        .unwrap();
+
+    let rows = db.query_all_raw(statement(&db,
+        "SELECT operation,document_id,initiated_by FROM digital_key_posting_queue WHERE tenant_id=$1 ORDER BY operation",
+        [tenant.into()],
+    )).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, operation, document, actor) in [
+        (&rows[0], "issue", order, None),
+        (&rows[1], "receive", batch_id, Some(operator)),
+    ] {
+        assert_eq!(row.try_get_by::<String, _>("operation").unwrap(), operation);
+        assert_eq!(row.try_get_by::<Uuid, _>("document_id").unwrap(), document);
+        assert_eq!(
+            row.try_get_by::<Option<Uuid>, _>("initiated_by").unwrap(),
+            actor
+        );
+    }
+}

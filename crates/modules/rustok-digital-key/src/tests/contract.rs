@@ -23,6 +23,7 @@ fn native_contract_matches_the_declared_module() {
             "m20261210_000001_add_invoice_sales_channel",
             "m20261210_000002_add_invoice_paid_at",
             "m20261212_000002_create_digital_key_unit_disclosures",
+            "m20261219_000002_create_digital_key_posting_queue",
         ]
     );
     let dependencies = module.migration_dependencies();

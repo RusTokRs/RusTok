@@ -1,5 +1,9 @@
 use std::collections::BTreeMap;
 
+use rustok_accounting_ports::{
+    AccountingDocumentPostingPort, PostingRuleAmount, PostingRuleRequest,
+};
+use rustok_api::{PortActor, PortContext, PortError};
 use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
@@ -69,5 +73,58 @@ impl Vault {
             ));
         }
         Ok(totals)
+    }
+}
+
+pub(crate) enum StockPostingError {
+    Source(DigitalKeyError),
+    Owner(PortError),
+}
+
+impl Vault {
+    /// Manual and automatic posting use the same owner request and replay identity.
+    pub(crate) async fn post_stock_document(
+        &self,
+        provider: &dyn AccountingDocumentPostingPort,
+        tenant: Uuid,
+        operation: StockOperation,
+        id: Uuid,
+        initiated_by: Option<Uuid>,
+        locale: &str,
+    ) -> Result<Uuid, StockPostingError> {
+        let amounts = self
+            .posting_amounts(tenant, operation, id)
+            .await
+            .map_err(StockPostingError::Source)?;
+        let operation = operation.operation_type();
+        let key = format!("digital_key:{operation}:{id}");
+        let context = PortContext::new(
+            tenant.to_string(),
+            PortActor::service("digital_key"),
+            locale,
+            &key,
+        )
+        .with_idempotency_key(key)
+        .with_deadline(std::time::Duration::from_secs(5));
+        let request = PostingRuleRequest {
+            document_type: "digital_key".into(),
+            operation_type: operation.into(),
+            document_id: id,
+            amounts: amounts
+                .into_iter()
+                .map(|(currency_code, amount_minor)| PostingRuleAmount {
+                    currency_code,
+                    amount_minor,
+                    party_id: None,
+                    contract_id: None,
+                    item_id: None,
+                    warehouse_id: None,
+                })
+                .collect(),
+        };
+        provider
+            .post_document(context, request, initiated_by)
+            .await
+            .map_err(StockPostingError::Owner)
     }
 }

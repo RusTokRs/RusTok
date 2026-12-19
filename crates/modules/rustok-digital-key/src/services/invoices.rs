@@ -117,7 +117,19 @@ impl Vault {
         actor: Uuid,
         id: Uuid,
     ) -> Result<Receipt, DigitalKeyError> {
+        self.approve_with_initiator(tenant, actor, id, Some(actor))
+            .await
+    }
+
+    async fn approve_with_initiator(
+        &self,
+        tenant: Uuid,
+        actor: Uuid,
+        id: Uuid,
+        initiated_by: Option<Uuid>,
+    ) -> Result<Receipt, DigitalKeyError> {
         let tx = self.db.begin().await?;
+        let auto_post = self.auto_post_before_stock_write(&tx, tenant).await?;
         let admitted = tx
             .query_one_raw(statement(
                 &tx,
@@ -160,6 +172,16 @@ impl Vault {
                 if assigned.rows_affected() != line.quantity as u64 {
                     return Err(DigitalKeyError::InsufficientStock);
                 }
+            }
+            if self.auto_post_for_movement(&tx, tenant, auto_post).await? {
+                super::posting_queue::enqueue(
+                    &tx,
+                    tenant,
+                    crate::ports::StockOperation::Issue,
+                    id,
+                    initiated_by,
+                )
+                .await?;
             }
         } else {
             let invoice = invoice_row(&tx, tenant, id).await?;
@@ -297,7 +319,8 @@ impl Vault {
         self.crypto.as_ref().ok_or(DigitalKeyError::Crypto)?;
         owned_invoice(&self.db, tenant, client, id).await?;
         if issue_on_delivery {
-            self.approve(tenant, client, id).await?;
+            self.approve_with_initiator(tenant, client, id, None)
+                .await?;
         }
         self.disclose_to(tenant, client, id, true).await
     }

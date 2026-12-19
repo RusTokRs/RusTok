@@ -29,6 +29,7 @@ rust_decimal = { workspace = true, optional = true }
 rustok-accounting-ports = { workspace = true, optional = true }
 rustok-api.workspace = true
 rustok-core.workspace = true
+rustok-runtime = { workspace = true, optional = true }
 rustok-secrets = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
@@ -54,6 +55,7 @@ server = ["rustok-api/server", "rustok-api/runtime",
     "dep:quick-xml",
     "dep:rust_decimal",
     "dep:rustok-accounting-ports",
+    "dep:rustok-runtime",
     "dep:rustok-secrets",
     "dep:rustok-web",
     "dep:sea-orm",

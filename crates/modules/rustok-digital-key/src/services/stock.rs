@@ -201,6 +201,7 @@ impl Vault {
         .map_err(|_| DigitalKeyError::Storage)?;
         let digest = fingerprint(&key, tenant, b"digital_key.batch:", &fingerprint_payload)?;
         let tx = self.db.begin().await?;
+        let auto_post = self.auto_post_before_stock_write(&tx, tenant).await?;
         let inserted = tx.execute_raw(statement(&tx,
             "INSERT INTO digital_key_batches
                 (tenant_id, id, received_at, recorded_by, source, location, pool, currency, unit_cost, fingerprint, quantity)
@@ -255,6 +256,16 @@ impl Vault {
                 if result.rows_affected() != 1 {
                     return Err(DigitalKeyError::Conflict);
                 }
+            }
+            if batch.unit_cost > 0 && self.auto_post_for_movement(&tx, tenant, auto_post).await? {
+                super::posting_queue::enqueue(
+                    &tx,
+                    tenant,
+                    crate::ports::StockOperation::Receive,
+                    batch_id,
+                    Some(actor),
+                )
+                .await?;
             }
         }
         tx.commit().await?;
