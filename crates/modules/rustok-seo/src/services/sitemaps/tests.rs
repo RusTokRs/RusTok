@@ -196,6 +196,24 @@ fn sitemap_exclusion_patterns_match_full_routes_with_wildcards() {
     assert!(sitemap_route_excluded("/en/private/account", &patterns));
     assert!(sitemap_route_excluded("/de/secret", &patterns));
     assert!(!sitemap_route_excluded("/en/public/account", &patterns));
+
+    for (pattern, route, expected) in [
+        ("*/archive", "/en/archive/archive", true),
+        ("/en/*/archive", "/en/archive/archive", true),
+        ("/en/*каталог**/archive", "/en/каталог/archive/archive", true),
+        ("*/archive", "/en/archive/tag", false),
+        ("/en*archive*/tag", "/en/tag/archive", false),
+        ("/en*/en", "/en", false),
+        ("/en*/en", "/en/en", true),
+        ("***", "/en/archive", true),
+        ("  ", "/en/archive", false),
+    ] {
+        assert_eq!(
+            sitemap_route_excluded(route, &[pattern.to_owned()]),
+            expected,
+            "{pattern:?} against {route:?}",
+        );
+    }
 }
 
 #[test]

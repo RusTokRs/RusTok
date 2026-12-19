@@ -533,7 +533,7 @@ mod tests {
         StaticModuleSettingsReader, StaticModuleSettingsSnapshot, TenantContext,
     };
     use rustok_core::events::TransactionalEventBus;
-    use rustok_core::{MemoryTransport, ModuleRuntimeExtensions, RusToKModule};
+    use rustok_core::{MemoryTransport, ModuleRuntimeExtensions};
     use rustok_forum::{
         CategoryService, CreateCategoryInput, CreateTopicInput, TopicService,
         migrations as forum_migrations,
@@ -840,19 +840,7 @@ mod tests {
     }
 
     fn test_runtime_extensions(db: DatabaseConnection) -> Arc<ModuleRuntimeExtensions> {
-        let mut extensions = ModuleRuntimeExtensions::default();
-        rustok_pages::PagesModule
-            .register_runtime_extensions(&mut extensions)
-            .expect("register pages extensions");
-        rustok_product::ProductModule
-            .register_runtime_extensions(&mut extensions)
-            .expect("register product extensions");
-        rustok_blog::BlogModule
-            .register_runtime_extensions(&mut extensions)
-            .expect("register blog extensions");
-        rustok_forum::ForumModule
-            .register_runtime_extensions(&mut extensions)
-            .expect("register forum extensions");
+        let mut extensions = crate::services::test_owner_runtime_extensions();
         extensions.insert(rustok_content::SharedCanonicalRouteResolver(Arc::new(
             rustok_content_orchestration::OwnerCanonicalRouteResolver::new(db.clone()),
         )));

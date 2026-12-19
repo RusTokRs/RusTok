@@ -1036,31 +1036,25 @@ pub(super) fn sitemap_route_excluded(route: &str, patterns: &[String]) -> bool {
         if pattern.is_empty() {
             return false;
         }
-        if !pattern.contains('*') {
+        let Some((prefix, tail)) = pattern.split_once('*') else {
             return route == pattern;
-        }
-
-        let starts_with_wildcard = pattern.starts_with('*');
-        let ends_with_wildcard = pattern.ends_with('*');
-        let mut remaining = route;
-        let mut first_segment = true;
-        let mut found_segment = false;
-        for segment in pattern.split('*').filter(|segment| !segment.is_empty()) {
-            let position = if first_segment && !starts_with_wildcard {
-                if !remaining.starts_with(segment) {
-                    return false;
-                }
-                0
-            } else if let Some(position) = remaining.find(segment) {
-                position
-            } else {
+        };
+        let Some(remaining) = route.strip_prefix(prefix) else {
+            return false;
+        };
+        let (middle, suffix) = tail.rsplit_once('*').unwrap_or(("", tail));
+        // Reserve the anchored suffix before consuming interior pieces. Its
+        // first occurrence is not necessarily the one at the end of the route.
+        let Some(mut remaining) = remaining.strip_suffix(suffix) else {
+            return false;
+        };
+        for segment in middle.split('*').filter(|segment| !segment.is_empty()) {
+            let Some((_, rest)) = remaining.split_once(segment) else {
                 return false;
             };
-            remaining = &remaining[position + segment.len()..];
-            first_segment = false;
-            found_segment = true;
+            remaining = rest;
         }
-        ends_with_wildcard || (found_segment && remaining.is_empty())
+        true
     })
 }
 
