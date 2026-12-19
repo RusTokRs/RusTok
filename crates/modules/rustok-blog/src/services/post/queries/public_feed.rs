@@ -384,7 +384,7 @@ impl PostService {
 
 /// Shared candidate set for reader-facing lists. Exclude untranslated rows
 /// before applying limits so they do not consume a public result slot.
-fn published_listing(tenant_id: Uuid) -> Select<blog_post::Entity> {
+pub(super) fn published_listing(tenant_id: Uuid) -> Select<blog_post::Entity> {
     let translated_post_ids = Query::select()
         .column(blog_post_translation::Column::PostId)
         .from(blog_post_translation::Entity)
