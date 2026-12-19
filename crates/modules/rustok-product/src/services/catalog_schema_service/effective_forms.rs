@@ -1,6 +1,17 @@
 use super::*;
 use crate::ports::{AsTaxonomyConnection, ProductTaxonomyCategorySnapshot, ProductTaxonomyPort};
 
+/// Select the hierarchy read without giving a remote adapter transactional write authority.
+#[derive(Clone, Copy)]
+pub(crate) enum ProductFormHierarchy<'a> {
+    Embedded(&'a dyn ProductTaxonomyPort),
+    Published {
+        port: &'a dyn rustok_taxonomy_ports::ProductCategoryParentsReadPort,
+        context: Option<&'a rustok_api::PortContext>,
+        deadline: Option<std::time::Instant>,
+    },
+}
+
 const EFFECTIVE_ATTRIBUTE_DEFINITION_BATCH_SIZE: usize = 500;
 
 #[derive(FromQueryResult)]
@@ -208,6 +219,18 @@ impl ProductCatalogSchemaService {
     where
         C: ConnectionTrait + AsTaxonomyConnection,
     {
+        Self::load_effective_form_for_product_in_with_hierarchy(db, ProductFormHierarchy::Embedded(taxonomy_port), tenant_id, product_id).await
+    }
+
+    pub(crate) async fn load_effective_form_for_product_in_with_hierarchy<C>(
+        db: &C,
+        hierarchy: ProductFormHierarchy<'_>,
+        tenant_id: Uuid,
+        product_id: Uuid,
+    ) -> CommerceResult<Option<EffectiveProductForm>>
+    where
+        C: ConnectionTrait + AsTaxonomyConnection,
+    {
         let product = ProductPrimaryCategoryRow::find_by_statement(Statement::from_sql_and_values(
             db.get_database_backend(),
             "SELECT primary_category_id FROM products WHERE tenant_id = $1 AND id = $2",
@@ -231,9 +254,9 @@ impl ProductCatalogSchemaService {
             .map(|row| row.attribute_id)
             .collect::<Vec<_>>();
 
-        Self::load_effective_form_for_category_in(
+        Self::load_effective_form_for_category_in_with_hierarchy(
             db,
-            taxonomy_port,
+            hierarchy,
             tenant_id,
             primary_category_id,
             &existing_value_attribute_ids,
@@ -269,7 +292,20 @@ impl ProductCatalogSchemaService {
     where
         C: ConnectionTrait + AsTaxonomyConnection,
     {
-        let categories = Self::load_category_schema_map(db, taxonomy_port, tenant_id).await?;
+        Self::load_effective_form_for_category_in_with_hierarchy(db, ProductFormHierarchy::Embedded(taxonomy_port), tenant_id, category_id, existing_value_attribute_ids).await
+    }
+
+    pub(crate) async fn load_effective_form_for_category_in_with_hierarchy<C>(
+        db: &C,
+        hierarchy: ProductFormHierarchy<'_>,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        existing_value_attribute_ids: &[Uuid],
+    ) -> CommerceResult<EffectiveProductForm>
+    where
+        C: ConnectionTrait + AsTaxonomyConnection,
+    {
+        let categories = Self::load_category_schema_map_with_hierarchy(db, hierarchy, tenant_id).await?;
         let schemas = Self::load_attribute_schema_map(db, tenant_id).await?;
         let mut form = resolve_checked_category_form(
             category_id,
@@ -378,6 +414,17 @@ impl ProductCatalogSchemaService {
     where
         C: ConnectionTrait + AsTaxonomyConnection,
     {
+        Self::load_category_schema_map_with_hierarchy(db, ProductFormHierarchy::Embedded(taxonomy_port), tenant_id).await
+    }
+
+    pub(crate) async fn load_category_schema_map_with_hierarchy<C>(
+        db: &C,
+        hierarchy: ProductFormHierarchy<'_>,
+        tenant_id: Uuid,
+    ) -> CommerceResult<HashMap<Uuid, CatalogCategorySchema>>
+    where
+        C: ConnectionTrait + AsTaxonomyConnection,
+    {
         let category_rows = CategorySchemaRow::find_by_statement(Statement::from_sql_and_values(
             db.get_database_backend(),
             r#"
@@ -400,15 +447,38 @@ impl ProductCatalogSchemaService {
             .iter()
             .map(|row| row.category_id)
             .collect::<Vec<_>>();
-        let taxonomy_parent_map = load_taxonomy_category_parent_map(
-            db,
-            taxonomy_port,
-            tenant_id,
-            &category_ids,
-            rustok_api::PLATFORM_FALLBACK_LOCALE,
-            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
-        )
-        .await?;
+        let taxonomy_parent_map = match hierarchy {
+            ProductFormHierarchy::Embedded(taxonomy_port) => load_taxonomy_category_parent_map(
+                db,
+                taxonomy_port,
+                tenant_id,
+                &category_ids,
+                rustok_api::PLATFORM_FALLBACK_LOCALE,
+                Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
+            )
+            .await?,
+            ProductFormHierarchy::Published { port, context, deadline } => {
+                if category_ids.is_empty() {
+                    HashMap::new()
+                } else {
+                    let context = context.ok_or_else(|| {
+                        CommerceError::Core(rustok_core::error::Error::External(
+                            "Product storefront form requires a trusted Taxonomy read context".into(),
+                        ))
+                    })?;
+                    if context.tenant_id.parse::<Uuid>().ok() != Some(tenant_id) {
+                        return Err(CommerceError::Core(rustok_core::error::Error::Forbidden(
+                            "Product storefront form tenant scope does not match".into(),
+                        )));
+                    }
+                    let parents = crate::services::catalog::helpers::read_remote_category_parent_map(
+                        port, context, category_ids.clone(), deadline,
+                    ).await?;
+                    let expected = category_ids.iter().copied().collect::<HashSet<_>>();
+                    validate_category_parent_map(&expected, parents.into_iter().collect())?
+                }
+            }
+        };
 
         let local_rows = CategoryAttributeRow::find_by_statement(Statement::from_sql_and_values(
             db.get_database_backend(),
@@ -716,6 +786,13 @@ fn taxonomy_category_parent_map(
         }
     }
 
+    validate_category_parent_map(&expected_ids, parent_map)
+}
+
+fn validate_category_parent_map(
+    expected_ids: &HashSet<Uuid>,
+    parent_map: HashMap<Uuid, Option<Uuid>>,
+) -> CommerceResult<HashMap<Uuid, Option<Uuid>>> {
     if parent_map.len() != expected_ids.len()
         || expected_ids
             .iter()
@@ -1091,5 +1168,32 @@ mod tests {
             result,
             Err(CommerceError::Core(rustok_core::error::Error::Internal(_)))
         ));
+    }
+}
+
+#[cfg(test)]
+mod published_form_hierarchy_tests {
+    use super::*;
+
+    #[test]
+    fn published_form_requires_exact_complete_acyclic_hierarchy() {
+        let root = Uuid::from_u128(1);
+        let child = Uuid::from_u128(2);
+        let unrelated = Uuid::from_u128(3);
+        let expected = HashSet::from([root, child]);
+        let valid = HashMap::from([(root, None), (child, Some(root))]);
+
+        assert_eq!(
+            validate_category_parent_map(&expected, valid.clone()).unwrap(),
+            valid
+        );
+        for malformed in [
+            HashMap::from([(root, None)]),
+            HashMap::from([(root, None), (unrelated, Some(root))]),
+            HashMap::from([(root, None), (child, Some(unrelated))]),
+            HashMap::from([(root, Some(child)), (child, Some(root))]),
+        ] {
+            assert!(validate_category_parent_map(&expected, malformed).is_err());
+        }
     }
 }

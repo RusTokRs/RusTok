@@ -1264,3 +1264,77 @@ async fn run_truncation_checks() -> Result<(), Box<dyn std::error::Error>> {
     })
     .await
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL admin access"]
+async fn storefront_category_form_matches_embedded_and_published_hierarchy() {
+    use rustok_product::{StorefrontProductProjectionRequest, StorefrontProductProjectionSubject};
+    use rustok_taxonomy_ports::{
+        ProductCategoryParentsReadPort, TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM,
+    };
+
+    struct PublishedHierarchy(bool);
+
+    #[async_trait]
+    impl ProductCategoryParentsReadPort for PublishedHierarchy {
+        async fn read_product_category_parents(
+            &self,
+            scope: PortContext,
+            ids: Vec<Uuid>,
+        ) -> Result<BTreeMap<Uuid, Option<Uuid>>, PortError> {
+            rustok_taxonomy_ports::authorize_product_category_parents_read(&scope)?;
+            assert_eq!(scope.tenant_id, TENANT_A.to_string());
+            assert_eq!(scope.claims, [TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM]);
+            assert_eq!(ids, [CATEGORY_A]);
+            assert!(scope.deadline_ms.is_some_and(|budget| budget > 0 && budget <= 5_000));
+            Ok(if self.0 { BTreeMap::new() } else { BTreeMap::from([(CATEGORY_A, None)]) })
+        }
+    }
+
+    with_product_postgres_database("rustok_storefront_category_form", |db| async move {
+        seed_catalog(&db).await?;
+        db.execute_unprepared(&format!(
+            r#"INSERT INTO category_attributes
+                (id, tenant_id, category_id, attribute_id, visibility_overrides)
+               VALUES ('{}', '{TENANT_A}', '{CATEGORY_A}', '{ATTR_COLOR}', '{{"show_on_storefront": false}}')"#,
+            Uuid::from_u128(0x10000000_0000_0000_0000_000000000801),
+        ))
+        .await?;
+        let embedded = service(&db);
+        let published = CatalogService::new(db.clone(), mock_transactional_event_bus())
+            .with_category_parents_port(Arc::new(PublishedHierarchy(false)));
+        let broken = service(&db).with_category_parents_port(Arc::new(PublishedHierarchy(true)));
+        let scope = PortContext::new(
+            TENANT_A.to_string(),
+            PortActor::service("storefront-form-fixture"),
+            "en-US",
+            "storefront-form-parity",
+        ).with_deadline(std::time::Duration::from_secs(5));
+        for subject in [
+            StorefrontProductProjectionSubject::ProductId { product_id: product(3) },
+            StorefrontProductProjectionSubject::Handle { handle: "table-3".into() },
+        ] {
+            let request = StorefrontProductProjectionRequest {
+                subject,
+                locale: Some("en-US".into()),
+                fallback_locale: None,
+                public_channel_slug: None,
+            };
+            let in_process = embedded
+                .read_storefront_product_projection(scope.clone(), request.clone()).await?
+                .expect("published fixture should be visible");
+            let external = published
+                .read_storefront_product_projection(scope.clone(), request.clone()).await?
+                .expect("published fixture should be visible");
+            assert_eq!(external.id, in_process.id);
+            assert_eq!(
+                serde_json::to_value(&external.storefront_attributes)?,
+                serde_json::to_value(&in_process.storefront_attributes)?,
+            );
+            assert!(external.storefront_attributes.iter().any(|attr| attr.code == "waterproof"));
+            assert!(!external.storefront_attributes.iter().any(|attr| attr.code == "color"));
+            assert!(broken.read_storefront_product_projection(scope.clone(), request).await.is_err());
+        }
+        Ok(())
+    }).await.expect("storefront forms must preserve visibility with either Taxonomy read");
+}

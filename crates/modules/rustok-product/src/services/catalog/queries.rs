@@ -721,6 +721,22 @@ impl CatalogService {
         fallback_locale: Option<&str>,
         public_channel_slug: Option<&str>,
     ) -> CommerceResult<Option<ProductResponse>> {
+        self.get_published_product_by_id_with_locale_fallback_in_context(
+            tenant_id, product_id, locale, fallback_locale, public_channel_slug, None,
+        ).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn get_published_product_by_id_with_locale_fallback_in_context(
+        &self,
+        tenant_id: Uuid,
+        product_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        public_channel_slug: Option<&str>,
+        context: Option<&rustok_api::PortContext>,
+    ) -> CommerceResult<Option<ProductResponse>> {
+        let started = std::time::Instant::now();
         let fallback_locale = fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE);
         // Refuse hidden products before loading bounded dependent projections.
         let visible = entities::product::Entity::find_by_id(product_id)
@@ -774,10 +790,19 @@ impl CatalogService {
         // reach the storefront and formats every value, so a consumer renders a table and nothing
         // else.
         let taxonomy_port = self.taxonomy();
+        use crate::services::catalog_schema_service::effective_forms::ProductFormHierarchy;
+        let hierarchy = match self.category_parents_port.as_deref() {
+            Some(port) => ProductFormHierarchy::Published {
+                port,
+                context,
+                deadline: catalog_sql_deadline(started, context.and_then(|scope| scope.deadline_ms)),
+            },
+            None => ProductFormHierarchy::Embedded(taxonomy_port.as_ref()),
+        };
         product.storefront_attributes =
             super::storefront_attributes::load_storefront_product_attributes(
                 &self.db,
-                taxonomy_port.as_ref(),
+                hierarchy,
                 tenant_id,
                 product_id,
                 locale,
@@ -801,6 +826,21 @@ impl CatalogService {
         fallback_locale: Option<&str>,
         public_channel_slug: Option<&str>,
     ) -> CommerceResult<Option<ProductResponse>> {
+        self.get_published_product_by_handle_with_locale_fallback_in_context(
+            tenant_id, handle, locale, fallback_locale, public_channel_slug, None,
+        ).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn get_published_product_by_handle_with_locale_fallback_in_context(
+        &self,
+        tenant_id: Uuid,
+        handle: &str,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        public_channel_slug: Option<&str>,
+        context: Option<&rustok_api::PortContext>,
+    ) -> CommerceResult<Option<ProductResponse>> {
         let fallback_locale = fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE);
         let Some(product_id) = find_published_product_id_by_handle(
             &self.db,
@@ -815,12 +855,13 @@ impl CatalogService {
             return Ok(None);
         };
 
-        self.get_published_product_by_id_with_locale_fallback(
+        self.get_published_product_by_id_with_locale_fallback_in_context(
             tenant_id,
             product_id,
             locale,
             Some(fallback_locale),
             public_channel_slug,
+            context,
         )
         .await
     }

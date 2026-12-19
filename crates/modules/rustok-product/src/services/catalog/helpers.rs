@@ -383,13 +383,25 @@ pub(super) async fn load_remote_category_filter_subtree(
     category_id: Uuid,
     deadline: Option<std::time::Instant>,
 ) -> CommerceResult<Vec<Uuid>> {
-    use rustok_api::{PortActor, PortErrorKind};
-    use rustok_core::error::Error as CoreError;
-
     let rows = load_category_filter_rows(conn, tenant_id, category_id).await?;
     if rows.is_empty() {
         return Ok(Vec::new());
     }
+    let parents = read_remote_category_parent_map(
+        port, context, rows.iter().map(|row| row.id).collect(), deadline,
+    ).await?;
+    category_filter_subtree_from_taxonomy(category_id, rows, &parents.into_iter().collect())
+}
+
+pub(crate) async fn read_remote_category_parent_map(
+    port: &dyn rustok_taxonomy_ports::ProductCategoryParentsReadPort,
+    context: &rustok_api::PortContext,
+    ids: Vec<Uuid>,
+    deadline: Option<std::time::Instant>,
+) -> CommerceResult<std::collections::BTreeMap<Uuid, Option<Uuid>>> {
+    use rustok_api::{PortActor, PortErrorKind};
+    use rustok_core::error::Error as CoreError;
+
     let remaining = deadline.map_or(0, |deadline| {
         deadline
             .saturating_duration_since(std::time::Instant::now())
@@ -405,27 +417,28 @@ pub(super) async fn load_remote_category_filter_subtree(
         vec![rustok_taxonomy_ports::TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM.to_string()];
     hierarchy_context.roles.clear();
     hierarchy_context.deadline_ms = Some(remaining);
-    let ids = rows.iter().map(|row| row.id).collect();
-    let parents = port
-        .read_product_category_parents(hierarchy_context, ids)
-        .await
-        .map_err(|error| match error.kind {
-            PortErrorKind::Timeout => {
-                CommerceError::Database(DbErr::Custom(CATALOG_READ_SQL_DEADLINE.into()))
-            }
-            PortErrorKind::Forbidden => {
-                CoreError::Forbidden("Taxonomy category hierarchy access denied".into()).into()
-            }
-            PortErrorKind::Unavailable => {
-                CoreError::External("Taxonomy category hierarchy unavailable".into()).into()
-            }
-            PortErrorKind::Conflict => {
-                CommerceError::Conflict("Taxonomy category hierarchy is inconsistent".into())
-            }
-            _ => CoreError::Internal("Taxonomy category hierarchy could not be read safely".into())
-                .into(),
-        })?;
-    category_filter_subtree_from_taxonomy(category_id, rows, &parents.into_iter().collect())
+    tokio::time::timeout(
+        std::time::Duration::from_millis(remaining),
+        port.read_product_category_parents(hierarchy_context, ids),
+    )
+    .await
+    .map_err(|_| DbErr::Custom(CATALOG_READ_SQL_DEADLINE.into()))?
+    .map_err(|error| match error.kind {
+        PortErrorKind::Timeout => {
+            CommerceError::Database(DbErr::Custom(CATALOG_READ_SQL_DEADLINE.into()))
+        }
+        PortErrorKind::Forbidden => {
+            CoreError::Forbidden("Taxonomy category hierarchy access denied".into()).into()
+        }
+        PortErrorKind::Unavailable => {
+            CoreError::External("Taxonomy category hierarchy unavailable".into()).into()
+        }
+        PortErrorKind::Conflict => {
+            CommerceError::Conflict("Taxonomy category hierarchy is inconsistent".into())
+        }
+        _ => CoreError::Internal("Taxonomy category hierarchy could not be read safely".into())
+            .into(),
+    })
 }
 
 /// Applies the storefront/admin subtree policy after the strict Taxonomy owner read.

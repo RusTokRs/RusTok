@@ -1852,6 +1852,51 @@ only in the provider database. Inference used a deterministic local model fixtur
 This is local execution evidence for the AI business request. The combined
 deployment capture remains open.
 
+### Standalone storefront SKU diagnostic (2026-12-19)
+
+The Product service and independent gRPC probe built on `a7c5e3eece`.
+The same running service passed schema preflight on disposable PostgreSQL
+and all six probe reads for an active control Product without Product-level
+attribute values. An active Product in the same fixture with a primary
+category and one Product value passed the two ordinary projections, then
+returned `product.dependency_unavailable` at the storefront SKU projection.
+
+Storefront attribute visibility resolves the effective category form via
+`ProductTaxonomyPort::load_scoped_categories`. The standalone host binds the
+separate Taxonomy term-name and category-parent read ports, but does not bind
+the embedded scoped-category capability used by this form resolver. The
+read fails closed instead of returning attributes without their category
+visibility rules.
+
+**Follow-up (2026-12-19, local changes on `3fc25e59bb`).** The storefront
+detail now uses the selected published Taxonomy category-parent port with
+the same Product effective-form and attribute projection as the embedded
+reader. PostgreSQL verified equal serialized attributes when reading by
+ID or handle, including a category-level hidden Color, a visible attribute,
+and refusal of incomplete hierarchy data without falling back locally.
+With Product and Taxonomy running separately against two test databases,
+the categorized Product passed all six authenticated gRPC probe reads.
+Stopping Taxonomy reproduced the expected storefront SKU dependency
+refusal. This is local read-path evidence, not the retained deployment
+packet or a claim about write parity, pricing/stock or network latency.
+
+### Buyer price and stock across Product profiles (2026-12-19)
+
+On the same disposable PostgreSQL fixture, the canonical Pricing resolver
+returned USD 19 both with embedded Product identities and with identities
+from a separate authenticated Product process. The storefront Product
+detail did not match: embedded reported 5 available units, in stock, and
+one base price; standalone reported 0, out of stock, and no base price.
+That zero is absence of the selected Inventory capability, not a proven
+empty location. This was an owner-port/runtime comparison, not a mounted
+checkout or an independently deployed Pricing or Inventory verification.
+
+Close stock parity through an owner-scoped, bounded Inventory batch read for
+the storefront's admitted tenant, channel, and SKUs. Keep a confirmed zero
+distinct from a missing provider or incomplete reply. Do not query another
+owner's tables, add per-SKU RPC fanout, or change reservation/write behavior
+to make this read pass. Recheck the purchaser-facing step in both modes.
+
 ## Open results
 
 1. Run the source guard before separate-process execution:

@@ -38,6 +38,22 @@ const LIST_LEGACY_STOREFRONT_PRODUCTS_OPERATION: &str = "list_legacy_storefront_
 const LIST_ADMIN_PRODUCTS_OPERATION: &str = "list_admin_products";
 const LIST_LEGACY_ADMIN_PRODUCTS_OPERATION: &str = "list_legacy_admin_products";
 
+fn map_storefront_detail_error(
+    context: &PortContext,
+    operation: &'static str,
+    error: crate::error::CommerceError,
+) -> PortError {
+    use crate::services::catalog::helpers::is_catalog_read_sql_timeout;
+    use crate::error::CommerceError;
+    match &error {
+        CommerceError::Database(cause) if is_catalog_read_sql_timeout(cause) => PortError::timeout(
+            "product.storefront_detail_deadline",
+            "Product storefront detail deadline elapsed",
+        ),
+        _ => product_error_to_port_error(context, operation, error),
+    }
+}
+
 pub use rustok_product_ports::ProductCatalogReadPort;
 
 #[async_trait]
@@ -463,27 +479,29 @@ impl ProductCatalogReadPort for crate::CatalogService {
         let locale = locale.as_deref().unwrap_or(context.locale.as_str());
         let result = match subject {
             StorefrontProductProjectionSubject::ProductId { product_id } => {
-                self.get_published_product_by_id_with_locale_fallback(
+                self.get_published_product_by_id_with_locale_fallback_in_context(
                     tenant_id,
                     product_id,
                     locale,
                     fallback_locale.as_deref(),
                     public_channel_slug.as_deref(),
+                    Some(&context),
                 )
                 .await
             }
             StorefrontProductProjectionSubject::Handle { handle } => {
-                self.get_published_product_by_handle_with_locale_fallback(
+                self.get_published_product_by_handle_with_locale_fallback_in_context(
                     tenant_id,
                     handle.as_str(),
                     locale,
                     fallback_locale.as_deref(),
                     public_channel_slug.as_deref(),
+                    Some(&context),
                 )
                 .await
             }
         };
-        result.map_err(|error| product_error_to_port_error(&context, owner_operation, error))
+        result.map_err(|error| map_storefront_detail_error(&context, owner_operation, error))
     }
 
     async fn read_storefront_variant_product_projection(
@@ -506,15 +524,16 @@ impl ProductCatalogReadPort for crate::CatalogService {
 
         let locale = request.locale.as_deref().unwrap_or(context.locale.as_str());
         let product = self
-            .get_published_product_by_id_with_locale_fallback(
+            .get_published_product_by_id_with_locale_fallback_in_context(
                 tenant_id,
                 variant.product_id,
                 locale,
                 request.fallback_locale.as_deref(),
                 request.public_channel_slug.as_deref(),
+                Some(&context),
             )
             .await
-            .map_err(|error| product_error_to_port_error(&context, owner_operation, error))?;
+            .map_err(|error| map_storefront_detail_error(&context, owner_operation, error))?;
 
         Ok(product.and_then(|product| {
             product
