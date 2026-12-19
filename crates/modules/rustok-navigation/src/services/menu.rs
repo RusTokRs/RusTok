@@ -4,8 +4,9 @@ use std::pin::Pin;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, QueryFilter, QueryOrder, TransactionTrait, sea_query::Expr,
+    AccessMode, ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection,
+    DatabaseTransaction, DbBackend, EntityTrait, IsolationLevel, QueryFilter, QueryOrder,
+    TransactionTrait, sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -43,6 +44,29 @@ pub(crate) struct ApplyExactMenuTranslationInput {
 pub(crate) struct MenuTranslationApplyResult {
     pub resource_revision: i64,
     pub target_revision: i64,
+}
+
+/// Keep a resolved binding, the menu name and every item title on one read snapshot.
+pub(super) async fn begin_menu_read_snapshot(
+    db: &DatabaseConnection,
+) -> NavigationResult<DatabaseTransaction> {
+    Ok(match db.get_database_backend() {
+        DbBackend::Postgres | DbBackend::MySql => {
+            db.begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?
+        }
+        // SQLite retains the first read's snapshot for the transaction.
+        DbBackend::Sqlite => db.begin().await?,
+        backend => {
+            return Err(sea_orm::DbErr::Custom(format!(
+                "Navigation read snapshots are unsupported on {backend:?}",
+            ))
+            .into());
+        }
+    })
 }
 
 pub struct MenuService {
@@ -140,14 +164,11 @@ impl MenuService {
         )
         .await?;
 
+        let response = self
+            .read_menu_in(&txn, tenant_id, menu_id, effective_locale)
+            .await?;
         txn.commit().await?;
-        self.get(
-            tenant_id,
-            SecurityContext::system(),
-            menu_id,
-            &effective_locale,
-        )
-        .await
+        Ok(response)
     }
 
     fn create_menu_item_in_tx<'a>(
@@ -435,17 +456,35 @@ impl MenuService {
         menu_id: Uuid,
         effective_locale: &str,
     ) -> NavigationResult<MenuResponse> {
-        if tenant_id.is_nil() {
-            return Err(NavigationError::validation("Tenant ID must not be nil"));
-        }
-        if menu_id.is_nil() {
-            return Err(NavigationError::validation("Menu ID must not be nil"));
-        }
-        enforce_scope(&security, Resource::Navigation, Action::Read)?;
-        let effective_locale = normalize_effective_locale(effective_locale)?;
+        let locale = validate_menu_read(tenant_id, &security, menu_id, effective_locale)?;
+        let txn = begin_menu_read_snapshot(&self.db).await?;
+        let menu = self.read_menu_in(&txn, tenant_id, menu_id, locale).await?;
+        txn.commit().await?;
+        Ok(menu)
+    }
+
+    pub(super) async fn get_in(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        menu_id: Uuid,
+        effective_locale: &str,
+    ) -> NavigationResult<MenuResponse> {
+        let locale = validate_menu_read(tenant_id, security, menu_id, effective_locale)?;
+        self.read_menu_in(txn, tenant_id, menu_id, locale).await
+    }
+
+    async fn read_menu_in(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        menu_id: Uuid,
+        effective_locale: String,
+    ) -> NavigationResult<MenuResponse> {
         let menu = menu::Entity::find_by_id(menu_id)
             .filter(menu::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(txn)
             .await?
             .ok_or_else(|| NavigationError::menu_not_found(menu_id))?;
 
@@ -453,7 +492,7 @@ impl MenuService {
             .filter(menu_translation::Column::TenantId.eq(tenant_id))
             .filter(menu_translation::Column::MenuId.eq(menu.id))
             .order_by_asc(menu_translation::Column::Locale)
-            .all(&self.db)
+            .all(txn)
             .await?;
         let available_locales = translations
             .iter()
@@ -465,7 +504,7 @@ impl MenuService {
             .map(|translation| translation.name.clone())
             .ok_or_else(|| menu_locale_not_found(menu.id, &effective_locale))?;
         let items = self
-            .load_menu_items(tenant_id, menu.id, &effective_locale)
+            .load_menu_items(txn, tenant_id, menu.id, &effective_locale)
             .await?;
 
         Ok(MenuResponse {
@@ -480,6 +519,7 @@ impl MenuService {
 
     async fn load_menu_items(
         &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         menu_id: Uuid,
         effective_locale: &str,
@@ -495,7 +535,7 @@ impl MenuService {
             .filter(menu_item::Column::MenuId.eq(menu_id))
             .order_by_asc(menu_item::Column::Position)
             .order_by_asc(menu_item::Column::CreatedAt)
-            .all(&self.db)
+            .all(txn)
             .await?;
         if items.is_empty() {
             return Ok(Vec::new());
@@ -507,7 +547,7 @@ impl MenuService {
             .filter(menu_item_translation::Column::MenuId.eq(menu_id))
             .filter(menu_item_translation::Column::MenuItemId.is_in(item_ids))
             .filter(menu_item_translation::Column::Locale.eq(effective_locale))
-            .all(&self.db)
+            .all(txn)
             .await?;
         let titles_by_item = translations
             .into_iter()
@@ -534,6 +574,22 @@ impl MenuService {
         }
         Ok(tree)
     }
+}
+
+fn validate_menu_read(
+    tenant_id: Uuid,
+    security: &SecurityContext,
+    menu_id: Uuid,
+    effective_locale: &str,
+) -> NavigationResult<String> {
+    if tenant_id.is_nil() {
+        return Err(NavigationError::validation("Tenant ID must not be nil"));
+    }
+    if menu_id.is_nil() {
+        return Err(NavigationError::validation("Menu ID must not be nil"));
+    }
+    enforce_scope(security, Resource::Navigation, Action::Read)?;
+    normalize_effective_locale(effective_locale)
 }
 
 #[derive(Debug)]

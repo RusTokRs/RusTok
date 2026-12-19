@@ -36,13 +36,13 @@ impl TestDatabase {
     async fn setup() -> TestResult<Self> {
         let database_url = std::env::var(POSTGRES_URL_ENV)
             .map_err(|_| test_error(format!("{POSTGRES_URL_ENV} must be configured")))?;
-        let control = connect(&database_url).await?;
+        let control = connect(&database_url, 8).await?;
         let schema_name = format!("navigation_translation_{}", Uuid::new_v4().simple());
         control
             .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema_name}""#))
             .await?;
 
-        let migration = scoped_connection(&database_url, &schema_name).await?;
+        let migration = scoped_connection(&database_url, &schema_name, 8).await?;
         migration
             .execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY NOT NULL)")
             .await?;
@@ -71,7 +71,7 @@ impl TestDatabase {
     }
 
     async fn connection(&self) -> TestResult<DatabaseConnection> {
-        scoped_connection(&self.database_url, &self.schema_name).await
+        scoped_connection(&self.database_url, &self.schema_name, 8).await
     }
 
     async fn cleanup(self) -> TestResult<()> {
@@ -105,6 +105,93 @@ async fn navigation_translation_cursor_follows_commit_order() -> TestResult<()> 
     let cleanup = database.cleanup().await;
     result?;
     cleanup
+}
+
+#[tokio::test]
+#[ignore = "requires RUSTOK_NAVIGATION_TEST_POSTGRES_URL"]
+async fn public_menu_read_keeps_name_and_item_titles_in_one_snapshot() -> TestResult<()> {
+    let database = TestDatabase::setup().await?;
+    let result = run_menu_read_snapshot_contract(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn run_menu_read_snapshot_contract(database: &TestDatabase) -> TestResult<()> {
+    let reader = scoped_connection(&database.database_url, &database.schema_name, 1).await?;
+    reader
+        .execute_unprepared("SET default_transaction_isolation = 'read committed'")
+        .await?;
+    let service = MenuService::new(reader.clone());
+    let tenant_id = Uuid::new_v4();
+    let menu = service
+        .create(tenant_id, SecurityContext::system(), "en", source_menu_input())
+        .await?;
+    let menu_id = menu.id;
+    let writer_db = database.connection().await?;
+    let writer = writer_db.begin().await?;
+    writer
+        .execute_unprepared("LOCK TABLE menu_item_translations IN ACCESS EXCLUSIVE MODE")
+        .await?;
+
+    let read = || service.get(tenant_id, SecurityContext::public_read(), menu_id, "en");
+    let (observed, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::try_join!(
+            async { Ok::<_, Box<dyn Error + Send + Sync>>(read().await?) },
+            async {
+                loop {
+                    let blocked: bool = writer
+                        .query_one_raw(Statement::from_string(
+                            DatabaseBackend::Postgres,
+                            "SELECT EXISTS (
+                                 SELECT 1 FROM pg_stat_activity
+                                 WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                             ) AS blocked",
+                        ))
+                        .await?
+                        .ok_or_else(|| test_error("missing PostgreSQL lock observation"))?
+                        .try_get("", "blocked")?;
+                    if blocked {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+
+                // Both changes commit together, after the reader reached the item titles.
+                let renamed = writer
+                    .execute_raw(Statement::from_sql_and_values(
+                        DatabaseBackend::Postgres,
+                        "UPDATE menu_translations SET name = 'New navigation'
+                         WHERE tenant_id = $1 AND menu_id = $2 AND locale = 'en'",
+                        [tenant_id.into(), menu_id.into()],
+                    ))
+                    .await?;
+                assert_eq!(renamed.rows_affected(), 1);
+                let retitled = writer
+                    .execute_raw(Statement::from_sql_and_values(
+                        DatabaseBackend::Postgres,
+                        "UPDATE menu_item_translations SET title = 'New ' || title
+                         WHERE tenant_id = $1 AND menu_id = $2 AND locale = 'en'",
+                        [tenant_id.into(), menu_id.into()],
+                    ))
+                    .await?;
+                assert_eq!(retitled.rows_affected(), 3);
+                writer.commit().await?;
+                Ok(())
+            }
+        )
+    })
+    .await??;
+
+    assert_eq!(observed.name, "Main navigation");
+    assert_eq!(observed.items[0].title, "Home");
+    assert_eq!(observed.items[1].children[0].title, "Sale");
+    let fresh = read().await?;
+    assert_eq!(fresh.name, "New navigation");
+    assert_eq!(fresh.items[0].title, "New Home");
+    assert_eq!(fresh.items[1].children[0].title, "New Sale");
+    reader.close().await?;
+    Ok(())
 }
 
 async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
@@ -437,10 +524,10 @@ fn apply_context(tenant_id: Uuid, suffix: &str, idempotency_key: &str) -> PortCo
     read_context(tenant_id, suffix).with_idempotency_key(idempotency_key)
 }
 
-async fn connect(database_url: &str) -> TestResult<DatabaseConnection> {
+async fn connect(database_url: &str, max_connections: u32) -> TestResult<DatabaseConnection> {
     let mut options = ConnectOptions::new(database_url.to_string());
     options
-        .max_connections(8)
+        .max_connections(max_connections)
         .min_connections(1)
         .connect_timeout(Duration::from_secs(5))
         .acquire_timeout(Duration::from_secs(5))
@@ -451,11 +538,12 @@ async fn connect(database_url: &str) -> TestResult<DatabaseConnection> {
 async fn scoped_connection(
     database_url: &str,
     schema_name: &str,
+    max_connections: u32,
 ) -> TestResult<DatabaseConnection> {
     let separator = if database_url.contains('?') { '&' } else { '?' };
     let scoped_url =
         format!("{database_url}{separator}options=-csearch_path%3D{schema_name}%2Cpublic");
-    connect(&scoped_url).await
+    connect(&scoped_url, max_connections).await
 }
 
 fn test_error(message: impl Into<String>) -> io::Error {

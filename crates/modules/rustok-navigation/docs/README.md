@@ -61,6 +61,7 @@ outbox event, so the journal must not be treated as one.
 Owner-run compilation, migrations, GraphQL schema generation and transport checks are required before release. The focused Translation target checks are:
 
 - `cargo test -p rustok-navigation translation_target --lib`
+- `RUSTOK_NAVIGATION_TEST_POSTGRES_URL='<disposable PostgreSQL URL>' cargo test --locked -p rustok-navigation --test translation_target_postgres public_menu_read_keeps_name_and_item_titles_in_one_snapshot -- --ignored --exact`
 - `cargo clippy -p rustok-navigation -p rustok-translation-targets --lib -- -D warnings`
 
 ## Related Documents
