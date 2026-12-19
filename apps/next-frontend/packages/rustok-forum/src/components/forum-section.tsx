@@ -74,7 +74,7 @@ export function ForumSection({
   const normalizedSearchQuery = searchQuery.trim();
   const selectedCategoryId = initialCategoryId;
   const tagId = normalizeForumTagId(initialTagId);
-  const searchIndexHref = forumSearchHref(forumTagHref(indexHref, tagId), normalizedSearchQuery);
+  const searchIndexHref = forumFeedTabHref(forumSearchHref(forumTagHref(indexHref, tagId), normalizedSearchQuery), activeTab);
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(initialTopicId);
   const feedKey = JSON.stringify([viewerKey, selectedCategoryId, tagId, activeTab, normalizedSearchQuery]);
   const detailKey = `${viewerKey}:${selectedTopicId ?? ''}`;
@@ -390,7 +390,7 @@ export function ForumSection({
               {category && ancestors.length > 0 && (
                 <nav aria-label={forum('categories')} className="flex flex-wrap gap-2 text-sm text-muted-foreground">
                   {ancestors.map(parent => (
-                    <Link key={parent.id} href={forumCategoryLink(parent, indexHref, tagId, normalizedSearchQuery)} className="hover:underline">
+                    <Link key={parent.id} href={forumCategoryLink(parent, indexHref, tagId, normalizedSearchQuery, activeTab)} className="hover:underline">
                       {parent.name} <span aria-hidden="true">/</span>
                     </Link>
                   ))}
@@ -442,7 +442,7 @@ export function ForumSection({
               <h2 id="forum-subcategories" className="text-sm font-semibold text-foreground">{forum('subcategories')}</h2>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {children.map(child => (
-                  <Link key={child.id} href={forumCategoryLink(child, indexHref, tagId, normalizedSearchQuery)} lang={child.effectiveLocale} dir="auto"
+                  <Link key={child.id} href={forumCategoryLink(child, indexHref, tagId, normalizedSearchQuery, activeTab)} lang={child.effectiveLocale} dir="auto"
                     className="rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
                     <span className="text-sm font-semibold">{child.name}</span>
                     {child.description && <p className="mt-1 text-xs text-muted-foreground">{child.description}</p>}
@@ -482,6 +482,7 @@ export function ForumSection({
                 indexHref={indexHref}
                 tagId={tagId}
                 search={normalizedSearchQuery}
+                tab={activeTab}
               />
             </div>
           ) : (
@@ -493,6 +494,7 @@ export function ForumSection({
                 indexHref={indexHref}
                 tagId={tagId}
                 search={normalizedSearchQuery}
+                tab={activeTab}
                 onSwitchToOverview={() => setActiveView('categories')}
               />
 

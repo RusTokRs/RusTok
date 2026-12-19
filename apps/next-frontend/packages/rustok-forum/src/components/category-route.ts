@@ -128,9 +128,9 @@ export function forumCategoryContext(items: ForumCategoryListItem[], id: string 
 }
 
 export function forumCategoryLink(
-  category: ForumCategoryListItem, indexHref: string, tagId?: string, search?: string,
+  category: ForumCategoryListItem, indexHref: string, tagId?: string, search?: string, tab?: TopicFilterTab,
 ): string {
   const href = forumCategoryHref(category.effectiveLocale, category.slug) ??
     `${indexHref}?category=${encodeURIComponent(category.id)}`;
-  return forumSearchHref(forumTagHref(href, tagId), search);
+  return forumFeedTabHref(forumSearchHref(forumTagHref(href, tagId), search), tab);
 }

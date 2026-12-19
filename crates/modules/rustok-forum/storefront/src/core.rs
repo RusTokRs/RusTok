@@ -111,6 +111,7 @@ pub fn forum_storefront_category_card_view_model(
     selected_category_id: Option<&str>,
     tag_id: Option<Uuid>,
     search: Option<&str>,
+    tab: Option<&str>,
     labels: &ForumStorefrontCategoryRailLabels,
 ) -> ForumStorefrontCategoryCardViewModel {
     let is_active = selected_category_id == Some(item.id.as_str());
@@ -121,6 +122,7 @@ pub fn forum_storefront_category_card_view_model(
                 .unwrap_or(module_route_base),
             tag_id,
             search,
+            tab,
         ),
         is_active,
         container_class: forum_storefront_category_card_class(is_active),
@@ -215,8 +217,10 @@ pub(crate) fn forum_storefront_feed_href(
     href: &str,
     tag: Option<Uuid>,
     search: Option<&str>,
+    tab: Option<&str>,
 ) -> String {
-    forum_storefront_search_href(&forum_storefront_tag_href(href, tag), search)
+    let href = forum_storefront_search_href(&forum_storefront_tag_href(href, tag), search);
+    forum_storefront_feed_tab_href(&href, tab)
 }
 
 /// Feed return context is separate from topic admission and the reply anchor.
@@ -630,14 +634,14 @@ mod tests {
         let path = "/ru/forum/c/releases";
         let tag = forum_query_uuid("550e8400-e29b-41d4-a716-446655440000").unwrap();
         assert_eq!(
-            forum_storefront_feed_href(path, Some(tag), Some(" R&D ")),
-            format!("{path}?tag={tag}&search=R%26D")
+            forum_storefront_feed_href(path, Some(tag), Some(" R&D "), Some("solved")),
+            format!("{path}?tag={tag}&search=R%26D&tab=solved")
         );
         assert_eq!(
-            forum_storefront_feed_href(path, None, Some(" release notes ")),
+            forum_storefront_feed_href(path, None, Some(" release notes "), None),
             format!("{path}?search=release+notes")
         );
-        assert_eq!(forum_storefront_feed_href(path, None, None), path);
+        assert_eq!(forum_storefront_feed_href(path, None, None, Some("latest")), path);
     }
 
     #[test]

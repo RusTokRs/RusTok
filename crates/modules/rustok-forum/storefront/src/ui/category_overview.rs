@@ -206,6 +206,7 @@ pub fn CategoryOverview(
     total: u64,
     tag_id: Option<uuid::Uuid>,
     search: StoredValue<Option<String>>,
+    feed_tab: Option<&'static str>,
     on_select_category: Callback<String>,
 ) -> impl IntoView {
     let (search_query, set_search_query) = signal(String::new());
@@ -282,7 +283,7 @@ pub fn CategoryOverview(
                                 let cat_id = category.id.clone();
                                 let browse_id = category.id.clone();
                                 let href = category_href(&category.effective_locale, &category.slug)
-                                    .map(|href| search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref())));
+                                    .map(|href| search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref(), feed_tab)));
                                 let accent_class = css_hex_accent_class(category.color.as_deref());
                                 let icon_display = category.icon.clone().unwrap_or_else(|| {
                                     category.name.chars().take(2).collect::<String>().to_uppercase()
@@ -343,7 +344,7 @@ pub fn CategoryOverview(
                                                                 let sub_id = category.id.clone();
                                                                 let sub_accent = css_hex_accent_class(category.color.as_deref());
                                                                 let href = category_href(&category.effective_locale, &category.slug)
-                                                                    .map(|href| search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref())));
+                                                                    .map(|href| search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref(), feed_tab)));
 
                                                                 view! {
                                                                     <CategoryOverviewLink

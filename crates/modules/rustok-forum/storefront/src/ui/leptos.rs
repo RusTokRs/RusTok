@@ -405,10 +405,7 @@ fn ForumShowcase(
             .as_deref()
             .and_then(forum_storefront_search_query)
             .map(|query| {
-                let href = forum_storefront_feed_tab_href(
-                    &forum_storefront_feed_href(feed_href, tag_id, Some(query)),
-                    feed_tab,
-                );
+                let href = forum_storefront_feed_href(feed_href, tag_id, Some(query), feed_tab);
                 let label = t(
                     showcase_locale.as_deref(),
                     "forum.feed.searchLink",
@@ -722,7 +719,7 @@ fn ForumShowcase(
             {feed_return_href.map(|href| view! {
                 <a href=href class="inline-flex text-sm text-primary underline">{back_label}</a>
             })}
-            <ForumCategoryContext header=category_header links=category_links index_href tag_id search locale=category_locale />
+            <ForumCategoryContext header=category_header links=category_links index_href tag_id search feed_tab locale=category_locale />
             {tag_filter}
             {search_link}
             // View Mode Switcher
@@ -770,6 +767,7 @@ fn ForumShowcase(
                             total=overview_total
                             tag_id
                             search
+                            feed_tab
                             on_select_category=Callback::new(move |category_id: String| {
                                 set_view_mode.set(ForumViewMode::Topics);
                                 on_select_category.run(category_id);
@@ -785,6 +783,7 @@ fn ForumShowcase(
                                 total=categories.total
                                 tag_id
                                 search
+                                feed_tab
                                 selected_category_id=selected_category_id.clone()
                                 on_switch_to_overview=Callback::new(move |_| set_view_mode.set(ForumViewMode::Categories))
                             />
@@ -845,6 +844,7 @@ fn ForumCategoryContext(
     index_href: String,
     tag_id: Option<uuid::Uuid>,
     search: StoredValue<Option<String>>,
+    feed_tab: Option<&'static str>,
     locale: Option<String>,
 ) -> impl IntoView {
     let Some(ForumCategoryLinks {
@@ -856,8 +856,9 @@ fn ForumCategoryContext(
     };
     let categories_label = t(locale.as_deref(), "forum.categories.label", "Categories");
     let index_label = t(locale.as_deref(), "forum.badge", "Forum");
-    let filtered_index_href = search
-        .with_value(|query| forum_storefront_feed_href(&index_href, tag_id, query.as_deref()));
+    let filtered_index_href = search.with_value(|query| {
+        forum_storefront_feed_href(&index_href, tag_id, query.as_deref(), feed_tab)
+    });
     let children_label = t(
         locale.as_deref(),
         "forum.categories.subcategories",
@@ -869,7 +870,7 @@ fn ForumCategoryContext(
                 <a href=filtered_index_href class="hover:underline">{index_label}</a>
                 {ancestors.into_iter().filter_map(|category| {
                     let href = category_href(&category.effective_locale, &category.slug)?;
-                    let href = search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref()));
+                    let href = search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref(), feed_tab));
                     Some(view! {
                         <span aria-hidden="true">"/"</span>
                         <a href=href lang=category.effective_locale dir="auto" class="hover:underline">{category.name}</a>
@@ -888,7 +889,7 @@ fn ForumCategoryContext(
                     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         {children.into_iter().filter_map(|category| {
                             let href = category_href(&category.effective_locale, &category.slug)?;
-                            let href = search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref()));
+                            let href = search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref(), feed_tab));
                             Some(view! {
                                 <a href=href lang=category.effective_locale dir="auto" class="rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
                                     <span class="text-sm font-semibold">{category.name}</span>
@@ -910,6 +911,7 @@ fn ForumCategoryRail(
     selected_category_id: Option<String>,
     tag_id: Option<uuid::Uuid>,
     search: StoredValue<Option<String>>,
+    feed_tab: Option<&'static str>,
     on_switch_to_overview: Callback<()>,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
@@ -981,6 +983,7 @@ fn ForumCategoryRail(
                         selected_category_id.as_deref(),
                         tag_id,
                         query.as_deref(),
+                        feed_tab,
                         &labels,
                     ));
                     view! {

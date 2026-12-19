@@ -5,7 +5,7 @@ Next.js storefront package for RusToK community forum discussions, topic feeds, 
 ## Features
 
 A tagged feed can be narrowed by category or subcategory. Category links and
-alias redirects retain the validated tag and search query. Clearing the tag
+alias redirects retain the validated tag, search query, and selected tab. Clearing the tag
 leaves the current category and search query intact.
 
 “Link to this search” reopens the query and retains the current category,

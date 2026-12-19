@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import Link from '@/shared/locale/shopper-navigation';
 import { forumCategoryLink } from './category-route';
+import type { TopicFilterTab } from './topic-feed-selection';
 import type { ForumCategoryListItem } from '../api/forum';
 import { useTranslations } from '@rustok/next-fluent';
 import { buildCategoryOverviewHierarchy, filterCategoryOverviewHierarchy } from './category-overview-hierarchy';
@@ -13,6 +14,7 @@ interface CategoryOverviewProps {
   indexHref: string;
   tagId?: string;
   search?: string;
+  tab?: TopicFilterTab;
   className?: string;
 }
 
@@ -43,6 +45,7 @@ export function CategoryOverview({
   indexHref,
   tagId,
   search,
+  tab,
   className = '',
 }: CategoryOverviewProps) {
   const forum = useTranslations('Forum');
@@ -145,7 +148,7 @@ export function CategoryOverview({
                       </div>
                       <div>
                         <Link
-                          href={forumCategoryLink(category, indexHref, tagId, search)}
+                          href={forumCategoryLink(category, indexHref, tagId, search, tab)}
                           className="text-left text-lg font-semibold text-card-foreground transition hover:text-primary"
                         >
                           {category.name}
@@ -160,7 +163,7 @@ export function CategoryOverview({
 
                     {/* Quick Browse Button */}
                     <Link
-                      href={forumCategoryLink(category, indexHref, tagId, search)}
+                      href={forumCategoryLink(category, indexHref, tagId, search, tab)}
                       className="shrink-0 rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-muted"
                     >
                       {forum('browse')} →
@@ -184,7 +187,7 @@ export function CategoryOverview({
                           return (
                             <Link
                               key={sub.id}
-                              href={forumCategoryLink(sub, indexHref, tagId, search)}
+                              href={forumCategoryLink(sub, indexHref, tagId, search, tab)}
                               className="group/sub inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
                             >
                               <span
