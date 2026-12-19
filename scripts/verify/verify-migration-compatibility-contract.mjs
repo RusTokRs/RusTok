@@ -32,7 +32,8 @@ function requireMarkers(relativePath, markers) {
   if (!requireFile(relativePath)) return;
   const source = read(relativePath);
   for (const marker of markers) {
-    if (!source.includes(marker)) failures.push(`${relativePath}: missing marker ${marker}`);
+    const present = marker instanceof RegExp ? marker.test(source) : source.includes(marker);
+    if (!present) failures.push(`${relativePath}: missing marker ${marker}`);
   }
 }
 
@@ -126,12 +127,15 @@ requireMarkers(smokeScript, [
 forbidMarkers(smokeScript, ["-p migration ", "|| true", "postgres://postgres:postgres@localhost:5432/postgres"]);
 
 requireMarkers("crates/utils/rustok-migrations/src/bin/export_migration_plan.rs", [
-  "Migrator::inventory()?",
+  "let (output, schema) = parse_arguments()?;",
+  "let mut schema = InstallationSchema::Standard;",
+  "schema = InstallationSchema::Iggy;",
+  "schema.inventory()?",
   "serde_json::to_string_pretty(&plan)?",
   '"--output"',
 ]);
 requireMarkers("crates/utils/rustok-migrations/src/lib.rs", [
-  "MigrationInventory::compose(platform_migrations(), &module_migration_sources())",
+  /MigrationInventory::compose\(\s*platform_migrations\(self\),\s*&module_migration_sources\(self\),?\s*\)/,
   "&rustok_iggy_connector::IggyConnectorModule",
 ]);
 requireMarkers("crates/utils/rustok-migrations/src/inventory.rs", [

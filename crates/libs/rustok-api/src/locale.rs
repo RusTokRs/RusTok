@@ -323,10 +323,16 @@ mod tests {
     }
 
     #[test]
-    fn locale_candidates_preserve_priority_and_add_language_fallback() {
-        let candidates = build_locale_candidates([Some("pt-BR"), Some("en"), Some("pt_br")], true);
+    fn locale_candidates_preserve_priority_across_the_shared_locale_chain() {
+        let locales = [Some("pt-BR"), Some("en"), Some("pt_br")];
 
-        assert_eq!(candidates, vec!["pt-BR", "pt", "en"]);
+        // Exact locale first, then the inferred script before primary-language
+        // fallback. The canonical alias must not add another copy of the chain.
+        assert_eq!(
+            build_locale_candidates(locales, true),
+            ["pt-BR", "pt-Latn-BR", "pt-Latn", "pt", "en"]
+        );
+        assert_eq!(build_locale_candidates(locales, false), ["pt-BR", "en"]);
     }
 
     #[test]

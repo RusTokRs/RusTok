@@ -117,13 +117,22 @@ requireMarkers("crates/utils/rustok-migrations/src/bin/rustok_migrate.rs", [
   'command == "status"',
   "only up and status are allowed",
   'env::var("DATABASE_URL")',
-  "StepRunner::connect(&database_url, inventory.into_migrations()).await?",
+  "let inventory = installation_inventory(&database, requested).await?;",
+  "database.close().await?;",
+  "StepRunner::connect(database_url, inventory.into_migrations()).await?",
   "StepRunner::connect_phase(",
   "while let Some(name) = runner.apply_next().await?",
   "let close = runner.close().await;",
-  "<Migrator as MigratorTrait>::get_pending_migrations_read_only(&database).await?",
+  "let pending = pending_installation_migrations(&database).await?;",
   '"{APPLIED_STEP_PREFIX}{name}"',
   'for forbidden in ["down", "fresh", "reset", "refresh"]',
+]);
+// A read-only status check must use the schema selected by the database's journal.
+requireMarkers("crates/utils/rustok-migrations/src/lib.rs", [
+  "pub async fn pending_installation_migrations(",
+  "let inventory = installation_inventory(db, None).await?;",
+  "let plan = CheckedMigrationPlan::from_inventory(Ok(inventory))?;",
+  "MigratorTraitSelf::get_pending_migrations_read_only(&plan, db).await",
 ]);
 // The delegated runner is the only place that may apply steps, so its
 // serialization and journal invariants are guarded directly here: a single
