@@ -849,15 +849,7 @@ fn iso_century_leap_years_and_fractional_rollover_are_strict() {
 
 #[test]
 fn nested_datetime_retains_temporal_value_and_explicit_options() {
-    const SOURCE: &str = r#"
-zone = { DATETIME(DATETIME($instant, timeStyle: "medium", timeZone: "Asia/Tokyo", hourCycle: "h23"), timeZone: "UTC") }
-inherited = { DATETIME(DATETIME($instant, timeStyle: "short", timeZone: "Asia/Tokyo", hourCycle: "h23")) }
-style = { DATETIME(DATETIME($instant), timeStyle: "medium", hourCycle: "h23") }
-calendar = { DATETIME(DATETIME($instant, dateStyle: "long", calendar: "buddhist"), calendar: "gregory") }
-civil = { DATETIME(DATETIME($civil, dateStyle: "long"), dateStyle: "medium") }
-wall-zone = { DATETIME(DATETIME($wall, timeStyle: "medium", timeZone: "Asia/Tokyo", hourCycle: "h23"), timeZone: "UTC") }
-missing-time = { DATETIME(DATETIME($civil), timeStyle: "short") }
-"#;
+    const SOURCE: &str = include_str!("fixtures/nested_datetime.ftl");
     const BUNDLES: &[(&str, &str)] = &[("en-GB", SOURCE)];
     let eager = UiMessages::new("en-GB", BUNDLES);
     let lazy = LazyUiMessages::new("en-GB", BUNDLES);

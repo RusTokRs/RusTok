@@ -199,7 +199,10 @@ for (const marker of [
   'html.replace("<script", script_opening.as_str())',
   '.replace("<style", style_opening.as_str())',
   "immutable bundled index document",
-  "if !is_document",
+  "let response_bytes = if is_document && let Some(nonce) = csp_nonce",
+  "let opaque_tag = (!is_document).then(",
+  "if let Some(tag) = opaque_tag",
+  "fn document_asset_response_is_never_cached_and_typed_as_html",
 ]) {
   requireMarker(appRouter, marker, appRouterFile);
 }

@@ -373,14 +373,17 @@ forbidMarkers("apps/next-frontend/packages/search/src/index.tsx", [
   "React.CSSProperties",
   "background:",
 ]);
-requireMarkers("apps/next-admin/src/widgets/data-table/data-table.tsx", [
-  "<TableHead key={header.id} colSpan={header.colSpan}>",
-  "<TableCell key={cell.id}>",
-]);
-forbidMarkers("apps/next-admin/src/widgets/data-table/data-table.tsx", [
+const adminTable = "apps/next-admin/src/widgets/data-table/data-table.tsx";
+const adminTableSource = forbidMarkers(adminTable, [
   "style=",
   "getCommonPinningStyles",
 ]);
+for (const [pattern, description] of [
+  [/<TableHead\s+key=\{header\.id\}\s+colSpan=\{header\.colSpan\}(?=\s|>)/, "keyed TableHead with its column span"],
+  [/<TableCell\s+key=\{cell\.id\}(?=\s|>)/, "keyed TableCell"],
+]) {
+  if (!pattern.test(adminTableSource)) failures.push(`${adminTable}: missing ${description}`);
+}
 forbidMarkers("apps/next-admin/src/shared/lib/data-table.ts", [
   "getCommonPinningStyles",
   "React.CSSProperties",

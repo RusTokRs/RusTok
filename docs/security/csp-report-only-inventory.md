@@ -96,6 +96,12 @@ The strict parent-document policy is therefore the current executable behavior, 
 
 `docs/security/csp-inline-style-attribute-exceptions.json` is empty. Its gate observes exactly **0 Rust-hosted style attributes across 0 files** with a non-increasing `0/0` ratchet.
 
+The source gate distinguishes the existing development-only GraphQL Playground
+policy from the host policy. It recognizes that constant only while its sole
+policy selection still requires the exact GET route, non-production mode and a
+response nonce, and the GraphQL handler independently rejects production.
+This does not register any Rust-hosted markup exception.
+
 ### Next/React boundary
 
 `docs/security/csp-next-style-exceptions.json` registers exactly one runtime stylesheet element in `PageBuilderContent`. Its gate currently observes:

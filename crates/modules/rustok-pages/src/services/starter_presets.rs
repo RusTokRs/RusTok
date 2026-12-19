@@ -584,10 +584,9 @@ fn link_card_button(id: &str, label: &str, href: &str) -> Value {
 }
 
 /// Pricing amount and period as sibling Fly text components. The renderer
-/// escapes `content`, so an HTML `<span>` would be shown as literal text; a
-/// JSON style map on the period would also become an inline `style` attribute
-/// under a policy that refuses them. Two components keep both semantics in the
-/// canonical component tree.
+/// escapes `content`, so HTML in the text would be shown literally. Keeping
+/// the style on the period component lets static publication compile it into
+/// the stylesheet instead of relying on inline attributes in public HTML.
 fn price_node(id: &str, amount: &str) -> Value {
     json!({
         "id": id,
@@ -702,8 +701,38 @@ fn faq_accordion_node(id: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fly::{RegistrySet, ValidationLimits, validate_project};
+    use fly::{
+        PageCommand, PageLocator, PageMetadata, RegistrySet, ValidationLimits, apply_page_command,
+        validate_project,
+    };
+    use rustok_page_builder::{
+        StaticLandingArtifact, sanitize_static_landing_project,
+        static_landing::StaticLandingCompiler,
+    };
     use std::collections::HashSet;
+
+    fn publish_starter_fixture(project: Value) -> StaticLandingArtifact {
+        let mut document = GrapesJsCodec::decode_value(project).unwrap();
+        // A starter supplies the body; an author sets the public title and route before publish.
+        let metadata = PageMetadata {
+            title: Some("Public starter example".into()),
+            slug: Some("starter-example".into()),
+            ..PageMetadata::default()
+        };
+        apply_page_command(
+            &mut document,
+            &PageCommand::Patch {
+                locator: PageLocator::by_index(0),
+                patch: metadata.into_page_patch(),
+            },
+        )
+        .unwrap();
+        let project = GrapesJsCodec::encode_value(&document).unwrap();
+        let sanitized = sanitize_static_landing_project(&project).unwrap();
+        StaticLandingCompiler::default()
+            .compile_publish(sanitized.project_data())
+            .unwrap()
+    }
 
     fn assert_no_raw_html_content(value: &Value) {
         match value {
@@ -741,6 +770,19 @@ mod tests {
     }
 
     #[test]
+    fn pricing_starter_publishes_separate_price_text_without_inline_styles() {
+        let project = instantiate_starter_preset("saas_landing", "Pricing").unwrap();
+        let artifact = publish_starter_fixture(project);
+        let html = &artifact.pages[0].body_html;
+
+        for amount in ["$29", "$99"] {
+            assert!(html.contains(&format!(">{amount}</span>")), "{html}");
+        }
+        assert_eq!(html.matches("> / month</span>").count(), 2, "{html}");
+        assert!(!html.contains(" style="), "{html}");
+    }
+
+    #[test]
     fn starter_catalog_has_all_canonical_presets() {
         let starters = page_starters();
         assert_eq!(starters.len(), 7);
@@ -756,16 +798,9 @@ mod tests {
 
     #[test]
     fn editorial_starter_publishes_empty_ordered_blog_slots() {
-        use rustok_page_builder::{
-            blog_editorial_slot::{BLOG_EDITORIAL_ATTRIBUTE, BlogEditorialSlot},
-            sanitize_static_landing_project,
-            static_landing::StaticLandingCompiler,
-        };
+        use rustok_page_builder::blog_editorial_slot::{BLOG_EDITORIAL_ATTRIBUTE, BlogEditorialSlot};
         let project = instantiate_starter_preset("editorial_blog", "Stories").unwrap();
-        let sanitized = sanitize_static_landing_project(&project).unwrap();
-        let artifact = StaticLandingCompiler::default()
-            .compile_publish(sanitized.project_data())
-            .unwrap();
+        let artifact = publish_starter_fixture(project);
         let html = &artifact.pages[0].body_html;
         let mut previous = 0;
         for slot in [BlogEditorialSlot::Featured, BlogEditorialSlot::Categories, BlogEditorialSlot::Latest] {
@@ -798,14 +833,10 @@ mod tests {
 
     #[test]
     fn ecommerce_starter_preserves_one_inert_catalog_slot_in_static_publish() {
-        use rustok_page_builder::{
-            sanitize_static_landing_project, shop_catalog_slot::may_contain_shop_catalog_slot,
-            static_landing::StaticLandingCompiler,
-        };
+        use rustok_page_builder::shop_catalog_slot::may_contain_shop_catalog_slot;
 
         let project = instantiate_starter_preset("ecommerce_showcase", "Store").unwrap();
-        let sanitized = sanitize_static_landing_project(&project).unwrap();
-        let artifact = StaticLandingCompiler::default().compile_publish(sanitized.project_data()).unwrap();
+        let artifact = publish_starter_fixture(project);
         let html = &artifact.pages[0].body_html;
         assert!(may_contain_shop_catalog_slot(html), "{html}");
         assert_eq!(html.matches("data-rustok-shop-catalog=\"v1\"").count(), 1);
@@ -814,10 +845,7 @@ mod tests {
 
     #[test]
     fn reviewed_static_shop_markup_preserves_each_catalog_marker() {
-        use rustok_page_builder::{
-            sanitize_static_landing_project, shop_catalog_slot::ShopCatalogSlot,
-            static_landing::StaticLandingCompiler,
-        };
+        use rustok_page_builder::shop_catalog_slot::ShopCatalogSlot;
 
         let mut nodes = vec![json!({"id":"heading","type":"heading","tagName":"h1","content":"Store"})];
         nodes.extend(ShopCatalogSlot::ALL.into_iter().map(|slot| {
@@ -825,9 +853,7 @@ mod tests {
         }));
         let document = wrap_page_document("Store", nodes).unwrap();
         let project = GrapesJsCodec::encode_value(&document).unwrap();
-        let sanitized = sanitize_static_landing_project(&project).unwrap();
-        let artifact = StaticLandingCompiler::default()
-            .compile_publish(sanitized.project_data()).unwrap();
+        let artifact = publish_starter_fixture(project);
         let html = &artifact.pages[0].body_html;
         for slot in ShopCatalogSlot::ALL {
             let token = format!("data-rustok-shop-catalog=\"{}\"", slot.marker());
