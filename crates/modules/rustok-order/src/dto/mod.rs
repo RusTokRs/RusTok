@@ -1,6 +1,4 @@
-mod order;
-
-pub use order::{
+pub use rustok_order_ports::{
     ApplyOrderChangeInput, CancelOrderChangeInput, CancelOrderInput, CancelOrderReturnInput,
     CompleteOrderReturnInput, CreateOrderAdjustmentInput, CreateOrderChangeInput, CreateOrderInput,
     CreateOrderLineItemInput, CreateOrderReturnInput, CreateOrderReturnItemInput,

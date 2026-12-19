@@ -19,6 +19,7 @@ workspace = true
 default = ["runtime"]
 migrations = ["dep:async-trait", "dep:rust_decimal", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
 runtime = [
+    "dep:rustok-payment-ports",
     "migrations",
     "dep:chrono",
     "dep:rustok-api",
@@ -37,6 +38,7 @@ server = ["runtime", "dep:anyhow", "dep:axum", "rustok-api/server"]
 stripe = ["runtime", "dep:hmac", "dep:reqwest", "dep:secrecy"]
 
 [dependencies]
+rustok-payment-ports = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }

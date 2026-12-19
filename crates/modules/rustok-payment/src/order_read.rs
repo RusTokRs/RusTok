@@ -3,55 +3,19 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use sea_orm::DatabaseConnection;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    ListRefundsInput, PaymentCollectionResponse, PaymentError, PaymentService, RefundResponse,
+    ListRefundsInput, PaymentCollectionResponse, PaymentError, PaymentService,
 };
 
 const PAYMENT_ORDER_READ_OWNER: &str = "rustok_payment";
 const PAYMENT_ORDER_READ_BOUNDARY: &str = "payment_order_read_port";
 
-#[async_trait]
-pub trait PaymentOrderReadPort: Send + Sync {
-    async fn find_latest_collection_by_order(
-        &self,
-        context: PortContext,
-        request: LatestPaymentCollectionByOrderRequest,
-    ) -> Result<Option<PaymentCollectionResponse>, PortError>;
-
-    async fn list_refunds_by_order(
-        &self,
-        context: PortContext,
-        _request: ListRefundsByOrderRequest,
-    ) -> Result<PaymentOrderRefundPage, PortError> {
-        context.require_policy(PortCallPolicy::read())?;
-        Err(PortError::unavailable(
-            "payment.order_refund_read_unavailable",
-            "payment order refund read capability is unavailable",
-        ))
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct LatestPaymentCollectionByOrderRequest {
-    pub order_id: Uuid,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ListRefundsByOrderRequest {
-    pub order_id: Uuid,
-    pub page: u64,
-    pub per_page: u64,
-    pub status: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PaymentOrderRefundPage {
-    pub items: Vec<RefundResponse>,
-    pub total: u64,
-}
+pub use rustok_payment_ports::{
+    LatestPaymentCollectionByOrderRequest, ListRefundsByOrderRequest, PaymentOrderReadPort,
+    PaymentOrderRefundPage,
+};
 
 pub struct InProcessPaymentOrderReadPort {
     inner: PaymentService,

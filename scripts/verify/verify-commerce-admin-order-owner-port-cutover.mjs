@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { readOwnerPortSource } from "./lib/order-payment-port-source.mjs";
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,7 +9,8 @@ const configuredRoot = process.env.RUSTOK_VERIFY_REPO_ROOT?.trim();
 const root = configuredRoot
   ? pathToFileURL(`${path.resolve(configuredRoot)}${path.sep}`)
   : new URL('../../', import.meta.url);
-const read = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8');
+const readDirect = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8');
+const read = (file) => readOwnerPortSource(readDirect, file);
 
 const adminModule = read('crates/modules/rustok-commerce/src/controllers/admin/mod.rs');
 const mountedOrders = read(
@@ -73,7 +75,7 @@ for (const [source, value, label] of [
   [serverComposition, 'host\n            .shared_get::<rustok_order::OrderAdminCommandRuntime>()', 'host-selected Order command preference'],
   [serverComposition, '.or_else(|| server.shared_get::<rustok_order::OrderAdminCommandRuntime>())', 'server-shared Order command fallback'],
   [serverComposition, 'rustok_order::OrderAdminCommandRuntime::in_process(', 'built-in Order command fallback'],
-  [serverComposition, 'host\n            .shared_get::<rustok_payment::PaymentOrderReadRuntime>()', 'host-selected Payment read preference'],
+  [serverComposition, '.or_else(|| host.shared_get::<rustok_payment::PaymentOrderReadRuntime>())', 'host-selected Payment read preference'],
   [serverComposition, '.or_else(|| server.shared_get::<rustok_payment::PaymentOrderReadRuntime>())', 'server-shared Payment read fallback'],
   [serverComposition, 'rustok_payment::PaymentOrderReadRuntime::in_process(server.db_clone())', 'built-in Payment read fallback'],
 ]) requireText(source, value, label);

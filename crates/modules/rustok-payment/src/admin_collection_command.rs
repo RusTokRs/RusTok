@@ -4,13 +4,12 @@ use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use sea_orm::DatabaseConnection;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 use validator::Validate;
 
 use crate::dto::{
-    AuthorizePaymentInput, CancelPaymentInput, CapturePaymentInput, PaymentCollectionResponse,
+    AuthorizePaymentInput, CapturePaymentInput, PaymentCollectionResponse,
     PaymentCollectionStatusKind,
 };
 use crate::providers::{
@@ -26,44 +25,10 @@ use crate::{
 const ADMIN_COLLECTION_COMMAND_BOUNDARY: &str = "payment_admin_collection_command_port";
 const UNKNOWN_PROVIDER_ID: &str = "payment-provider";
 
-#[async_trait]
-pub trait PaymentAdminCollectionCommandPort: Send + Sync {
-    async fn authorize_payment_collection(
-        &self,
-        context: PortContext,
-        request: AuthorizeAdminPaymentCollectionRequest,
-    ) -> Result<PaymentCollectionResponse, PortError>;
-
-    async fn capture_payment_collection(
-        &self,
-        context: PortContext,
-        request: CaptureAdminPaymentCollectionRequest,
-    ) -> Result<PaymentCollectionResponse, PortError>;
-
-    async fn cancel_payment_collection(
-        &self,
-        context: PortContext,
-        request: CancelAdminPaymentCollectionRequest,
-    ) -> Result<PaymentCollectionResponse, PortError>;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AuthorizeAdminPaymentCollectionRequest {
-    pub collection_id: Uuid,
-    pub input: AuthorizePaymentInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CaptureAdminPaymentCollectionRequest {
-    pub collection_id: Uuid,
-    pub input: CapturePaymentInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CancelAdminPaymentCollectionRequest {
-    pub collection_id: Uuid,
-    pub input: CancelPaymentInput,
-}
+pub use rustok_payment_ports::{
+    AuthorizeAdminPaymentCollectionRequest, CancelAdminPaymentCollectionRequest,
+    CaptureAdminPaymentCollectionRequest, PaymentAdminCollectionCommandPort,
+};
 
 pub struct InProcessPaymentAdminCollectionCommandPort {
     payment_service: PaymentService,

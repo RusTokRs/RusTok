@@ -1,5 +1,9 @@
 # rustok-order / CRATE_API
 
+Native Commerce owner adapters register through [`rustok-order-ports`](ports/README.md).
+The existing engine imports remain compatibility re-exports; runtime composition and
+embedded persistence remain outside the contract crate.
+
 ## Public Modules
 - `analytics`: Dashboard order statistics snapshot helpers.
 - `checkout_order_recovery`: Recovery adapter for staged checkout order adoption.

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 
+import { readOwnerPortSource } from "./lib/order-payment-port-source.mjs";
 import { readFileSync } from 'node:fs';
 
-const read = (path) => readFileSync(path, 'utf8');
+const readDirect = (path) => readFileSync(path, 'utf8');
+const read = (file) => readOwnerPortSource(readDirect, file);
 const portPath = 'crates/modules/rustok-order/src/post_order_command.rs';
 const servicePath = 'crates/modules/rustok-order/src/services/order.rs';
 const libPath = 'crates/modules/rustok-order/src/lib.rs';

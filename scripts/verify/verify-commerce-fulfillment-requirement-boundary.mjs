@@ -24,7 +24,7 @@ const cartService = read('crates/modules/rustok-cart/src/services/cart.rs');
 const cartMarketplace = read(
   'crates/modules/rustok-cart/src/services/marketplace_snapshot.rs',
 );
-const order = read('crates/modules/rustok-order/src/dto/order.rs');
+const order = read('crates/modules/rustok-order/ports/src/dto.rs');
 const orderEntity = read(
   'crates/modules/rustok-order/src/entities/order_line_item.rs',
 );
@@ -227,8 +227,8 @@ const serverCommerceRuntime = read(
   'apps/server/src/services/commerce_provider_runtime.rs',
 );
 for (const marker of [
-  'shared_get::<rustok_commerce::graphql_runtime::CommercePaymentReadRuntime>()',
-  'shared_get::<rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime>()',
+  'shared_get::<CommercePaymentReadRuntime>()',
+  'shared_get::<CommercePaymentCommandRuntime>()',
 ])
   requireText(
     serverCommerceRuntime,

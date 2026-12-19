@@ -1,0 +1,24 @@
+[package]
+name = "rustok-order-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Transport-neutral RusToK Order owner contracts for Commerce"
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+rust_decimal.workspace = true
+rustok-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+utoipa = { workspace = true, features = ["uuid", "chrono", "decimal"] }
+uuid.workspace = true
+validator.workspace = true

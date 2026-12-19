@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { readOwnerPortSource } from "./lib/order-payment-port-source.mjs";
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,7 +9,8 @@ const configuredRoot = process.env.RUSTOK_VERIFY_REPO_ROOT?.trim();
 const root = configuredRoot
   ? pathToFileURL(`${path.resolve(configuredRoot)}${path.sep}`)
   : new URL('../../', import.meta.url);
-const read = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8');
+const readDirect = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8');
+const read = (file) => readOwnerPortSource(readDirect, file);
 const failures = [];
 
 const paths = {
@@ -156,10 +158,10 @@ for (const marker of [
 ]) requireText(sources.graphqlRuntime, marker, `${paths.graphqlRuntime}: host/runtime bridge`);
 
 for (const marker of [
-  'require_shared::<rustok_payment::PaymentAdminReadRuntime>(',
-  'require_shared::<rustok_payment::PaymentOrderReadRuntime>(',
-  'require_shared::<rustok_payment::PaymentCartReadRuntime>(',
-  'rustok_commerce::graphql_runtime::CommercePaymentReadRuntime::new(',
+  'require_host_runtime::<rustok_payment::PaymentAdminReadRuntime>(',
+  'require_host_runtime::<rustok_payment::PaymentOrderReadRuntime>(',
+  'require_host_runtime::<rustok_payment::PaymentCartReadRuntime>(',
+  'CommercePaymentReadRuntime::new(',
 ]) requireText(sources.hostComposition, marker, `${paths.hostComposition}: Payment read runtime composition`);
 
 for (const marker of [

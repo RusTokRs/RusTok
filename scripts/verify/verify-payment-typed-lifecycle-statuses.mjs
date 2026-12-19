@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const root = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
-const dto = read('crates/modules/rustok-payment/src/dto/payment.rs');
+const dto = read('crates/modules/rustok-payment/ports/src/dto.rs');
 const service = read('crates/modules/rustok-payment/src/services/payment.rs');
 const refundCreation = read('crates/modules/rustok-payment/src/services/refund_creation.rs');
 const execution = read('crates/modules/rustok-payment/src/checkout_execution.rs');

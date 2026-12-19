@@ -131,8 +131,8 @@ mod-groups    = ["dep:rustok-groups", "rustok-groups/graphql", "rustok-distribut
 mod-region    = ["dep:rustok-region", "dep:rustok-translation-targets", "rustok-distribution/mod-region", "rustok-migrations/region-schema"]
 mod-pricing   = ["dep:rustok-pricing", "mod-product", "rustok-distribution/mod-pricing"]
 mod-inventory = ["dep:rustok-inventory", "mod-product", "rustok-distribution/mod-inventory"]
-mod-order     = ["dep:rustok-order", "rustok-distribution/mod-order", "rustok-admin?/ui-order", "checkout-schema"]
-mod-payment   = ["dep:rustok-payment", "rustok-payment/server", "rustok-distribution/mod-payment", "checkout-schema"]
+mod-order     = ["dep:rustok-order", "dep:rustok-order-ports", "rustok-distribution/mod-order", "rustok-admin?/ui-order", "checkout-schema"]
+mod-payment   = ["dep:rustok-payment", "dep:rustok-payment-ports", "rustok-payment/server", "rustok-distribution/mod-payment", "checkout-schema"]
 payment-stripe = ["mod-payment", "rustok-payment/stripe"]
 mod-fulfillment = ["dep:rustok-fulfillment", "dep:rustok-translation-targets", "rustok-distribution/mod-fulfillment", "checkout-schema"]
 mod-commerce  = ["dep:rustok-commerce", "dep:rustok-customer-ports", "dep:rustok-fulfillment-ports", "mod-cart", "mod-product", "mod-region", "mod-pricing", "mod-inventory", "mod-order", "mod-payment", "mod-fulfillment", "rustok-distribution/mod-commerce", "rustok-admin?/ui-commerce", "rustok-storefront?/ui-commerce", "product-relations-schema"]
@@ -227,7 +227,9 @@ rustok-groups = { path = "../../crates/modules/rustok-groups", default-features 
 rustok-region    = { workspace = true, optional = true }
 rustok-pricing   = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
+rustok-order-ports = { workspace = true, optional = true }
 rustok-order = { workspace = true, optional = true, features = ["server"] }
+rustok-payment-ports = { workspace = true, optional = true }
 rustok-payment   = { workspace = true, optional = true }
 rustok-secrets.workspace = true
 rustok-fulfillment = { workspace = true, optional = true }

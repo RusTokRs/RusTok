@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 
+import { readOwnerPortSource } from "./lib/order-payment-port-source.mjs";
 import { readFileSync } from 'node:fs';
 
-const read = (path) => readFileSync(path, 'utf8');
+const readDirect = (path) => readFileSync(path, 'utf8');
+const read = (file) => readOwnerPortSource(readDirect, file);
 const expect = (condition, message) => {
   if (!condition) throw new Error(message);
 };

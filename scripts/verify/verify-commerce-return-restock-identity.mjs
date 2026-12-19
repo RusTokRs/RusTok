@@ -21,6 +21,7 @@ export const sourceFiles = {
     "crates/modules/rustok-commerce/src/services/return_completion_orchestration.rs",
   recovery: "crates/modules/rustok-commerce/src/services/return_completion_recovery.rs",
   order: "crates/modules/rustok-order/src/order_read.rs",
+  orderContract: "crates/modules/rustok-order/ports/src/order_read.rs",
   query: "crates/modules/rustok-order/src/order_line_inventory.rs",
   service: "crates/modules/rustok-order/src/services/order.rs",
   exports: "crates/modules/rustok-order/src/lib.rs",
@@ -278,11 +279,11 @@ export function verifyCommerceReturnRestockIdentity({
       "has_terminal_disposition",
     ), marker, "one existing terminal-fact predicate");
 
-  require(sources.order, /async fn read_order_line_inventory_bindings\(\s*&self,\s*context:\s*PortContext,\s*request:\s*ReadOrderLineInventoryBindingsRequest\s*,?\s*\)\s*->\s*Result<OrderLineInventoryBindingsSnapshot,\s*PortError>;/, "mandatory existing owner read capability");
-  require(sources.order, "pub const MAX_ORDER_LINE_INVENTORY_BINDINGS: usize = 1024", "bounded owner projection");
-  const bindingDto = sources.order.slice(
-    sources.order.indexOf("pub struct OrderLineInventoryBinding {"),
-    sources.order.indexOf("pub struct OrderLineInventoryBindingsSnapshot {"),
+  require(sources.orderContract, /async fn read_order_line_inventory_bindings\(\s*&self,\s*context:\s*PortContext,\s*request:\s*ReadOrderLineInventoryBindingsRequest\s*,?\s*\)\s*->\s*Result<OrderLineInventoryBindingsSnapshot,\s*PortError>;/, "mandatory existing owner read capability");
+  require(sources.orderContract, "pub const MAX_ORDER_LINE_INVENTORY_BINDINGS: usize = 1024", "bounded owner projection");
+  const bindingDto = sources.orderContract.slice(
+    sources.orderContract.indexOf("pub struct OrderLineInventoryBinding {"),
+    sources.orderContract.indexOf("pub struct OrderLineInventoryBindingsSnapshot {"),
   );
   require(bindingDto, '#[serde(deserialize_with = "deserialize_saved_variant_id")]', "SKU-less null requires explicit field presence");
   require(bindingDto, "Option::<Uuid>::deserialize(deserializer)", "required nullable saved Variant decode");

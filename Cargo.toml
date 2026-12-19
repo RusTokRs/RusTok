@@ -40,6 +40,7 @@ members = [
     "crates/modules/rustok-cart/ports",
     "crates/modules/rustok-taxonomy/ports",
     "crates/modules/rustok-cart/storefront",
+    "crates/modules/rustok-payment/ports",
     "crates/modules/rustok-payment/storefront",
     "crates/modules/rustok-fulfillment/ports",
     "crates/modules/rustok-fulfillment/admin",
@@ -54,6 +55,7 @@ members = [
     "crates/modules/rustok-region/admin",
     "crates/modules/rustok-region/storefront",
     "crates/modules/rustok-order/admin",
+    "crates/modules/rustok-order/ports",
     "crates/modules/rustok-order/storefront",
     "crates/modules/rustok-pricing/ports",
     "crates/modules/rustok-pricing/admin",
@@ -420,8 +422,10 @@ rustok-tax = { path = "crates/modules/rustok-tax" }
 rustok-inventory = { path = "crates/modules/rustok-inventory" }
 rustok-inventory-ports = { path = "crates/modules/rustok-inventory/ports" }
 rustok-order = { path = "crates/modules/rustok-order", default-features = false }
+rustok-order-ports = { path = "crates/modules/rustok-order/ports" }
 rustok-order-storefront = { path = "crates/modules/rustok-order/storefront" }
 rustok-payment = { path = "crates/modules/rustok-payment" }
+rustok-payment-ports = { path = "crates/modules/rustok-payment/ports" }
 rustok-payment-storefront = { path = "crates/modules/rustok-payment/storefront" }
 rustok-fulfillment = { path = "crates/modules/rustok-fulfillment" }
 rustok-fulfillment-ports = { path = "crates/modules/rustok-fulfillment/ports" }
