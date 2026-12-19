@@ -85,11 +85,23 @@ requireText(
   "product_catalog_command_runtime: rustok_product::ProductCatalogCommandRuntime",
   "Commerce HTTP runtime must store the host-composed Product command runtime",
 );
-requireText(
-  commerceHttp,
-  "Commerce HTTP routes require ProductCatalogCommandRuntime in HostRuntimeContext",
-  "Commerce HTTP mount must fail closed when Product command runtime is missing",
-);
+const fromHostStart = commerceHttp.indexOf("fn from_host(");
+const routerStart = commerceHttp.indexOf("pub fn axum_router(", fromHostStart + 1);
+if (fromHostStart < 0 || routerStart < 0) {
+  fail("Commerce HTTP mount must construct state from the host");
+} else {
+  const fromHost = commerceHttp.slice(fromHostStart, routerStart).replace(/\s+/g, "");
+  const router = commerceHttp.slice(routerStart).replace(/\s+/g, "");
+  const requiredRuntime = /letproduct_catalog_command_runtime=runtime\.shared_get::<rustok_product::ProductCatalogCommandRuntime>\(\)\.ok_or\(CommerceControllerError::MissingHostDependency\("ProductCatalogCommandRuntime",?\),?\)\?;/;
+  if (!requiredRuntime.test(fromHost)) {
+    fail("Commerce HTTP state must reject a missing host-selected Product command runtime");
+  }
+  requireText(
+    router,
+    "letstate=CommerceHttpRuntime::from_host(runtime)?;",
+    "Commerce HTTP mount must propagate errors from its host-selected state",
+  );
+}
 
 const adminProducts = read("crates/modules/rustok-commerce/src/controllers/admin/products.rs");
 forbidText(
@@ -150,10 +162,6 @@ if (sharedProducts.includes("CatalogService::new(")) {
   fail("unmounted Product read/lifecycle direct construction must stay removed after the 2026-11-17 audit");
 }
 
-if (!process.exitCode) {
-  console.log("commerce product command-port guard: source contract OK");
-}
-
 const syntheticIdentity = sharedProducts.includes('fn admin_product_command_idempotency_key<T: Serialize>(');
 if (syntheticIdentity) {
   fail('synthetic payload-derived Product command identity helper remains');
@@ -162,4 +170,8 @@ if (syntheticIdentity) {
 const callerIdentityUses = (adminProducts.match(/admin_product_command_idempotency_key\(&headers\)\?/g) || []).length;
 if (callerIdentityUses !== 2) {
   fail('expected two caller-owned Product create/update identity uses, found ' + callerIdentityUses);
+}
+
+if (!process.exitCode) {
+  console.log("commerce product command-port guard: source contract OK");
 }
