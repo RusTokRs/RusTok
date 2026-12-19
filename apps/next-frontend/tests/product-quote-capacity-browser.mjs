@@ -76,6 +76,29 @@ try {
     const origin = native ? `http://${host}:${upstream.port}` : `http://${host}:${port}`;
     const path = native ? '/en/modules/products' : '/en/products/capacity-256';
     const page = await browser.newPage({ locale: 'en-US' });
+    const quoteDiagnostics = [];
+    if (native) {
+      const isQuote = (url) => new URL(url).pathname.includes('storefront-buyer-quote');
+      page.on('requestfailed', (request) => {
+        if (isQuote(request.url())) quoteDiagnostics.push({ failure: request.failure()?.errorText });
+      });
+      page.on('response', async (response) => {
+        const request = response.request();
+        if (!isQuote(request.url())) return;
+        const entry = { method: request.method(), status: response.status() };
+        quoteDiagnostics.push(entry);
+        try {
+          const payload = request.postDataJSON()?.request;
+          entry.quantity = payload?.pricing?.quantity;
+          entry.variantCount = payload?.variant_ids?.length;
+          const body = await response.json();
+          entry.returnedVariants = body.variants?.length;
+          entry.code = body.code ?? body.extensions?.code;
+          if (!response.ok()) entry.message = String(body.message ?? '').slice(0, 250);
+        } catch { /* No JSON body on a non-JSON transport failure. */ }
+      });
+    }
+
     const price = (amount) => page.getByText(new RegExp(`^(?:USD\\s*|\\$)?${amount}(?:\\.0+)?(?:\\s*USD)?$`));
     try {
       const start = performance.now();
@@ -143,6 +166,7 @@ try {
       console.log(`capacity Chromium ${site}: last SKU $37, compatible SKU $19, re-quote at quantity 2 with 256 prices`);
     } catch (error) {
       const status = await page.locator('#product-buyer-status').textContent({ timeout: 500 }).catch(() => '(missing)');
+      if (quoteDiagnostics.length) console.error("Native quote diagnostics:", JSON.stringify(quoteDiagnostics));
       failures.push(new Error(`${site} browser quote did not complete; buyer status: ${status}`, { cause: error }));
     } finally {
       await page.close();
