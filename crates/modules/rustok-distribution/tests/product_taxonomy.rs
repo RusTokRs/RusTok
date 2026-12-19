@@ -193,6 +193,161 @@ async fn setup_database() -> TestResult<DatabaseConnection> {
 }
 
 #[tokio::test]
+async fn product_tag_reuse_preserves_owner_identity_across_commits() -> TestResult<()> {
+    let db = setup_database().await?;
+    let tenant = Uuid::new_v4();
+    let port = in_process_product_taxonomy_port(db.clone());
+    let txn = db.begin().await?;
+    let first = port
+        .ensure_product_tags_in_tx(&txn, tenant, "en", &["Outdoor Gear".into()])
+        .await?;
+    assert_eq!(first.len(), 1);
+    txn.commit().await?;
+
+    let txn = db.begin().await?;
+    let repeated = port
+        .ensure_product_tags_in_tx(
+            &txn,
+            tenant,
+            "en",
+            &[" Outdoor Gear ".into(), "Outdoor Gear".into()],
+        )
+        .await?;
+    assert_eq!(repeated, first);
+    let names = port
+        .resolve_term_names_in_tx(&txn, tenant, &repeated, "fr", Some("en"))
+        .await?;
+    assert_eq!(
+        names.get(&first[0]).map(String::as_str),
+        Some("Outdoor Gear")
+    );
+    txn.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn product_tag_insert_failure_rolls_back_the_new_taxonomy_term() -> TestResult<()> {
+    use rustok_product::{
+        dto::UpdateProductInput,
+        entities::{product, product_tag, product_translation},
+        services::CatalogService,
+    };
+    use rustok_taxonomy::entities::taxonomy_term;
+    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Schema, Set};
+
+    let db = setup_database().await?;
+    let manager = SchemaManager::new(&db);
+    let schema = Schema::new(db.get_database_backend());
+    manager
+        .create_table(schema.create_table_from_entity(product::Entity))
+        .await?;
+    manager
+        .create_table(schema.create_table_from_entity(product_translation::Entity))
+        .await?;
+    manager
+        .create_table(schema.create_table_from_entity(product_tag::Entity))
+        .await?;
+
+    let tenant = Uuid::new_v4();
+    let product_id = Uuid::new_v4();
+    let now = chrono::Utc::now();
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO tenants (id) VALUES ($1)",
+        [tenant.into()],
+    ))
+    .await?;
+    product::ActiveModel {
+        id: Set(product_id),
+        tenant_id: Set(tenant),
+        status: Set(product::ProductStatus::Draft),
+        metadata: Set(serde_json::json!({})),
+        revision: Set(1),
+        created_at: Set(now.into()),
+        updated_at: Set(now.into()),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await?;
+
+    let port = in_process_product_taxonomy_port(db.clone());
+    let txn = db.begin().await?;
+    let existing = port
+        .ensure_product_tags_in_tx(&txn, tenant, "en", &["Existing".into()])
+        .await?;
+    assert_eq!(existing.len(), 1);
+    product_tag::ActiveModel {
+        product_id: Set(product_id),
+        term_id: Set(existing[0]),
+        tenant_id: Set(tenant),
+        created_at: Set(now.into()),
+    }
+    .insert(&txn)
+    .await?;
+    txn.commit().await?;
+
+    // Distinguish a real failure after Taxonomy wrote from any earlier refusal.
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_product_tag BEFORE INSERT ON product_tags BEGIN
+            SELECT CASE WHEN EXISTS (
+                SELECT 1 FROM taxonomy_terms
+                WHERE id = NEW.term_id AND tenant_id = NEW.tenant_id
+                  AND scope_value = 'product' AND canonical_key = 'rolled-back'
+            )
+            THEN RAISE(ABORT, 'fixture rejected Product tag after Taxonomy insert')
+            ELSE RAISE(ABORT, 'fixture did not observe the new Taxonomy term')
+            END;
+        END;",
+    )
+    .await?;
+
+    let catalog =
+        CatalogService::new(db.clone(), mock_transactional_event_bus()).with_taxonomy_port(port);
+    let error = catalog
+        .update_product(
+            tenant,
+            Uuid::new_v4(),
+            product_id,
+            UpdateProductInput {
+                expected_revision: Some(1),
+                tags: Some(vec!["Rolled Back".into()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, CommerceError::Database(db_error) if db_error.to_string().contains("fixture rejected Product tag after Taxonomy insert")),
+        "{error:?}"
+    );
+
+    let current = product::Entity::find_by_id(product_id)
+        .one(&db)
+        .await?
+        .expect("draft remains");
+    assert_eq!(current.revision, 1);
+    let links = product_tag::Entity::find()
+        .filter(product_tag::Column::TenantId.eq(tenant))
+        .filter(product_tag::Column::ProductId.eq(product_id))
+        .all(&db)
+        .await?;
+    assert_eq!(
+        links.iter().map(|link| link.term_id).collect::<Vec<_>>(),
+        existing
+    );
+    let terms = taxonomy_term::Entity::find()
+        .filter(taxonomy_term::Column::TenantId.eq(tenant))
+        .filter(taxonomy_term::Column::ScopeValue.eq("product"))
+        .all(&db)
+        .await?;
+    assert_eq!(
+        terms.iter().map(|term| term.id).collect::<Vec<_>>(),
+        existing
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn product_category_schema_and_service_use_canonical_same_id_taxonomy() -> TestResult<()> {
     let db = setup_database().await?;
     let tenant_id = Uuid::new_v4();
