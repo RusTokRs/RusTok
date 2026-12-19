@@ -1040,18 +1040,18 @@ fn ordered_mutations_preview(path: &Path, original: &str) -> (Vec<super::parity_
     (witnesses, flow_incomplete || incomplete.get())
 }
 
-// D05.2: review propagated event/cache effects with the same ordered
-// operation query as mutations. This preview does not publish findings.
 #[cfg(test)]
-fn ordered_state_effects_preview(
-    path: &Path,
+type StateEffectSink<'a> = dyn FnMut(crate::catalog::Rule, &Expr, &Expr, bool) + 'a;
+
+// Share source projection between the two D05.2 observations. The
+// caller supplies the existing legacy eligibility map, not a second scan.
+#[cfg(test)]
+fn observe_state_effects(
     original: &str,
+    observed: &super::parity_preview::Observed,
+    project: impl FnOnce(&syn::File, &mut StateEffectSink<'_>) -> bool,
 ) -> (Vec<super::parity_preview::Witness>, bool) {
-    use super::{
-        ast,
-        parity_preview::{Observed, Witness},
-    };
-    use std::cell::Cell;
+    use super::parity_preview::Witness;
 
     let Ok(file) = syn::parse_file(original) else {
         return (Vec::new(), true);
@@ -1059,89 +1059,85 @@ fn ordered_state_effects_preview(
     let Some(map) = SourceMap::new(original, &file) else {
         return (Vec::new(), true);
     };
-    let observed = Observed::scan(path, original);
     let starts: Vec<_> = std::iter::once(0)
         .chain(original.match_indices('\n').map(|(offset, _)| offset + 1))
         .collect();
-    let incomplete = Cell::new(observed.parse_failed);
+    let mut incomplete = observed.parse_failed;
     let mut witnesses = Vec::new();
-    let flow_incomplete = dataflow::visit_ordered_operations(
-        &file,
-        ast::select_ordered_state_effect,
-        |first, second, same_receiver, conditional| {
-            let Some(rule) = ast::ordered_state_effect_rule(first, second, same_receiver) else {
-                return;
-            };
-            let (Some(source), Some(sink)) = (map.range(first.span()), map.range(second.span()))
-            else {
-                incomplete.set(true);
-                return;
-            };
-            let anchor = sink.start;
-            let line = starts.partition_point(|start| *start <= anchor);
-            witnesses.push(Witness {
-                key: (rule.id(), line),
-                source,
-                sink,
-                anchor,
-                excluded: !observed.ast.contains(&line),
-                conditional,
-                guard_uncertain: None,
-            });
-        },
-    );
+    let flow_incomplete = project(&file, &mut |rule, first, last, conditional| {
+        let (Some(source), Some(sink)) = (map.range(first.span()), map.range(last.span())) else {
+            incomplete = true;
+            return;
+        };
+        let anchor = sink.start;
+        let line = starts.partition_point(|start| *start <= anchor);
+        witnesses.push(Witness {
+            key: (rule.id(), line),
+            source,
+            sink,
+            anchor,
+            excluded: !observed.ast.contains(&line),
+            conditional,
+            guard_uncertain: None,
+        });
+    });
     witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
     witnesses.dedup();
-    (witnesses, flow_incomplete || incomplete.get())
+    (witnesses, flow_incomplete || incomplete)
+}
+
+// D05.2: review propagated event/cache effects with the same ordered
+// operation query as mutations. This preview does not publish findings.
+#[cfg(test)]
+pub(super) fn observe_ordered_state_effects(
+    original: &str,
+    observed: &super::parity_preview::Observed,
+) -> (Vec<super::parity_preview::Witness>, bool) {
+    use super::ast;
+
+    observe_state_effects(original, observed, |file, emit| {
+        dataflow::visit_ordered_operations(
+            file,
+            ast::select_ordered_state_effect,
+            |first, second, same_receiver, conditional| {
+                if let Some(rule) = ast::ordered_state_effect_rule(first, second, same_receiver) {
+                    emit(rule, first, second, conditional);
+                }
+            },
+        )
+    })
 }
 
 // D05.2: a lookup/mutation pair followed by returning the lookup's exact
 // local declaration. This is predecessor provenance, not a freshness proof.
 #[cfg(test)]
-fn cached_predecessor_preview(
-    path: &Path,
+pub(super) fn observe_cached_predecessor(
     original: &str,
+    observed: &super::parity_preview::Observed,
 ) -> (Vec<super::parity_preview::Witness>, bool) {
     use crate::catalog::rule::RUST_CACHED_PRE_MUTATION_RETURNED;
 
-    let Ok(file) = syn::parse_file(original) else {
-        return (Vec::new(), true);
-    };
-    let Some(map) = SourceMap::new(original, &file) else {
-        return (Vec::new(), true);
-    };
-    let observed = super::parity_preview::Observed::scan(path, original);
-    let starts: Vec<_> = std::iter::once(0)
-        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1))
-        .collect();
-    let incomplete = std::cell::Cell::new(observed.parse_failed);
-    let mut witnesses = Vec::new();
-    let flow_incomplete = dataflow::visit_ordered_operations_returning_local(
-        &file,
-        super::ast::select_cached_predecessor_effect,
-        super::ast::cached_predecessor_pair,
-        super::ast::cached_predecessor_return,
-        |lookup, _mutation, exit, conditional| {
-            let (Some(source), Some(sink)) = (map.range(lookup.span()), map.range(exit.span())) else {
-                incomplete.set(true);
-                return;
-            };
-            let anchor = sink.start;
-            let line = starts.partition_point(|start| *start <= anchor);
-            witnesses.push(super::parity_preview::Witness {
-                key: (RUST_CACHED_PRE_MUTATION_RETURNED.id(), line),
-                source,
-                sink,
-                anchor,
-                excluded: !observed.ast.contains(&line),
-                conditional,
-                guard_uncertain: None,
-            });
-        },
-    );
-    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
-    witnesses.dedup();
-    (witnesses, flow_incomplete || incomplete.get())
+    observe_state_effects(original, observed, |file, emit| {
+        dataflow::visit_ordered_operations_returning_local(
+            file,
+            super::ast::select_cached_predecessor_effect,
+            super::ast::cached_predecessor_pair,
+            super::ast::cached_predecessor_return,
+            |lookup, _mutation, exit, conditional| {
+                emit(RUST_CACHED_PRE_MUTATION_RETURNED, lookup, exit, conditional);
+            },
+        )
+    })
+}
+
+#[cfg(test)]
+fn ordered_state_effects_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    observe_ordered_state_effects(original, &super::parity_preview::Observed::scan(path, original))
+}
+
+#[cfg(test)]
+fn cached_predecessor_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    observe_cached_predecessor(original, &super::parity_preview::Observed::scan(path, original))
 }
 
 // D05.2: a success-shaped named field write before a distinct fallible

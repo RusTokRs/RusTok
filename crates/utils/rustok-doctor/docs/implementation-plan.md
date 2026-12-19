@@ -413,10 +413,10 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 cached-predecessor return CFG preview
-  (see D05.2). D04 corpus review and scoped acceptance remain pending. Next:
-  reconcile the D05.2 event/cache previews with legacy on representative
-  inputs before any activation; record intentional deltas separately.
+- Latest implementation slice: D05.2 event/cache line-key corpus comparison
+  (see D05.2). D04 and D05.2 acceptance remain pending. Next: review the
+  D05.2 corpus output, classify observed deltas, and find actual production
+  positives before making any producer decision.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1577,6 +1577,29 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   parity review are pending. The legacy producer, rule catalog and D04
   approval set are unchanged.
   Input main: `eb5f65df87fcd10a9f0ceccc3d5b374766c6b375`.
+  CI run `50470751943` (Doctor job `155731266502`, integration
+  `cd15d9ad`) passed all three cached-predecessor regressions and the
+  Doctor suite (484 passed, three ignored). The separate D04 corpus
+  observation passed; the new-hygiene gate was skipped.
+  Event/cache comparison slice: the existing observation-only
+  `compare_selected_repository_corpus` now also compares the four D05.2
+  event/cache rule IDs on a separate fixed corpus of build event fan-out,
+  cache invalidation, committed mutation, duplicate observation and an
+  outbox test-path control. It reuses one legacy scan per file and reports
+  shared line keys, legacy-only and preview-only keys, unresolved legacy
+  observations, exclusions, cfg and multiplicity. Original UTF-8 byte
+  ranges remain in the report. An incomplete projection does not turn a
+  missing legacy key into an intentional removal. The three comparison
+  regressions include positive, excluded, conditional same-line and
+  invalid/incomplete controls. No CI workflow, D04 approval set, or
+  published analyzer was changed. The built legacy CLI found zero public
+  findings for the four rule IDs in its `hygiene --all --json --threads 4`
+  scan (7,707 files, one AST parse failure). This baseline is neither a
+  guarantee of absence nor a substitute for the paired observation. The
+  locked Doctor test-target compile check, scoped remediation gate
+  (all-targets Clippy), and diff check passed. Tests were not run locally;
+  paired corpus execution is pending CI. Input main:
+  `d9e8bb602e0c75412f5e47344c766fd15823c63f`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
