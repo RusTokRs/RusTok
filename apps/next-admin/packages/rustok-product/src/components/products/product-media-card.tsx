@@ -98,9 +98,8 @@ export function ProductMediaCard({
     ProductMediaLibraryItem[] | null
   >(null);
   const [mediaLoading, setMediaLoading] = React.useState(false);
-  const [selectedMedia, setSelectedMedia] = React.useState<
-    ProductMediaLibraryItem | null
-  >(null);
+  const [selectedMedia, setSelectedMedia] =
+    React.useState<ProductMediaLibraryItem | null>(null);
 
   const openAddDialog = () => {
     if (disabled || isBusy) return;
@@ -113,7 +112,9 @@ export function ProductMediaCard({
         .then((items) => setMediaItems(items))
         .catch(() => {
           setMediaItems(null);
-          toast.error('Could not load the Media library. Enter an asset UUID or reopen to retry.');
+          toast.error(
+            'Could not load the Media library. Enter an asset UUID or reopen to retry.'
+          );
         })
         .finally(() => setMediaLoading(false));
     }
@@ -133,24 +134,32 @@ export function ProductMediaCard({
     }
     setEditingImageId(image.id);
     setEditAltInput(
-      image.translations.find((entry) => entry.locale === activeLocale)?.altText ?? ''
+      image.translations.find((entry) => entry.locale === activeLocale)
+        ?.altText ?? ''
     );
     setEditLocale(activeLocale);
     setEditDialogOpen(true);
   };
 
   const handleUpdateAlt = async () => {
-    if (!onUpdateImage || !editingImageId || !editLocale || disabled || isEditing) return;
+    if (
+      !onUpdateImage ||
+      !editingImageId ||
+      !editLocale ||
+      disabled ||
+      isEditing
+    )
+      return;
     if (Array.from(editAltInput).length > 255 || editAltInput.includes('\0')) {
       toast.error('Alt text must contain at most 255 characters and no NUL.');
       return;
     }
     setIsEditing(true);
     try {
-      await onUpdateImage(
-        editingImageId,
-        { altText: editAltInput.trim(), locale: editLocale }
-      );
+      await onUpdateImage(editingImageId, {
+        altText: editAltInput.trim(),
+        locale: editLocale
+      });
       setEditDialogOpen(false);
       setEditingImageId(null);
     } catch (err) {
@@ -163,8 +172,9 @@ export function ProductMediaCard({
   };
 
   const sortedImages = React.useMemo(() => {
-    return [...images].sort((a, b) =>
-      a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    return [...images].sort(
+      (a, b) =>
+        a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
     );
   }, [images]);
 
@@ -213,10 +223,16 @@ export function ProductMediaCard({
 
   const handleMove = async (index: number, targetIndex: number) => {
     if (
-      !onReorderImages || disabled || isBusy || targetIndex === index ||
-      index < 0 || targetIndex < 0 ||
-      index >= sortedImages.length || targetIndex >= sortedImages.length
-    ) return;
+      !onReorderImages ||
+      disabled ||
+      isBusy ||
+      targetIndex === index ||
+      index < 0 ||
+      targetIndex < 0 ||
+      index >= sortedImages.length ||
+      targetIndex >= sortedImages.length
+    )
+      return;
 
     const orderedIds = sortedImages.map((image) => image.id);
     const [moved] = orderedIds.splice(index, 1);
@@ -269,8 +285,8 @@ export function ProductMediaCard({
             <ImageIcon className='h-8 w-8 opacity-40' />
             <p className='text-xs font-medium'>No product images added yet</p>
             <p className='max-w-xs text-[11px] opacity-75'>
-              Upload files in Media, then attach assets by UUID to showcase
-              your product in the catalog.
+              Upload files in Media, then attach assets by UUID to showcase your
+              product in the catalog.
             </p>
           </div>
         ) : (
@@ -312,7 +328,7 @@ export function ProductMediaCard({
                     size='sm'
                     disabled={disabled || isBusy}
                     onClick={() => void handleMove(index, 0)}
-                    className='m-2 h-auto min-h-7 whitespace-normal text-xs'
+                    className='m-2 h-auto min-h-7 text-xs whitespace-normal'
                   >
                     <Star aria-hidden='true' className='size-3' />
                     {gallery('makeCover')}
@@ -325,7 +341,9 @@ export function ProductMediaCard({
                       type='button'
                       variant='ghost'
                       size='icon'
-                      disabled={index === 0 || disabled || isBusy || !onReorderImages}
+                      disabled={
+                        index === 0 || disabled || isBusy || !onReorderImages
+                      }
                       onClick={() => void handleMove(index, index - 1)}
                       className='text-muted-foreground hover:text-foreground h-6 w-6 rounded'
                       title='Move left'
@@ -336,7 +354,12 @@ export function ProductMediaCard({
                       type='button'
                       variant='ghost'
                       size='icon'
-                      disabled={index === sortedImages.length - 1 || disabled || isBusy || !onReorderImages}
+                      disabled={
+                        index === sortedImages.length - 1 ||
+                        disabled ||
+                        isBusy ||
+                        !onReorderImages
+                      }
                       onClick={() => void handleMove(index, index + 1)}
                       className='text-muted-foreground hover:text-foreground h-6 w-6 rounded'
                       title='Move right'
@@ -464,9 +487,13 @@ export function ProductMediaCard({
                   id='img-attach-as-cover'
                   checked={attachAsCover}
                   disabled={disabled || isBusy}
-                  onCheckedChange={(checked) => setAttachAsCover(checked === true)}
+                  onCheckedChange={(checked) =>
+                    setAttachAsCover(checked === true)
+                  }
                 />
-                <Label htmlFor='img-attach-as-cover'>{gallery('attachAsCover')}</Label>
+                <Label htmlFor='img-attach-as-cover'>
+                  {gallery('attachAsCover')}
+                </Label>
               </div>
             )}
           </div>
@@ -506,8 +533,9 @@ export function ProductMediaCard({
             <div className='space-y-1.5'>
               <Label htmlFor='edit-image-locale'>Locale</Label>
               <Input id='edit-image-locale' value={editLocale} readOnly />
-              <p className='text-xs text-muted-foreground'>
-                Change the product language before opening this editor to edit another translation.
+              <p className='text-muted-foreground text-xs'>
+                Change the product language before opening this editor to edit
+                another translation.
               </p>
             </div>
             <div className='space-y-1.5'>

@@ -100,9 +100,12 @@ test('malformed invitation choices cannot select a role or change the default', 
   ]) {
     assert.throws(() => readInviteRoleChoices(choices));
     assert.equal(prepareInvite(invite.email, role.id, choices), null);
-    assert.deepEqual(prepareInvite(invite.email, DEFAULT_INVITE_ROLE, choices), {
-      email: invite.email
-    });
+    assert.deepEqual(
+      prepareInvite(invite.email, DEFAULT_INVITE_ROLE, choices),
+      {
+        email: invite.email
+      }
+    );
   }
 });
 
@@ -190,7 +193,10 @@ test('revocation requires a receipt for the same invitation with a real revocati
     false
   );
   assert.equal(
-    isConfirmedRevocation({ ...receipt, consumedAt: receipt.revokedAt }, invite),
+    isConfirmedRevocation(
+      { ...receipt, consumedAt: receipt.revokedAt },
+      invite
+    ),
     false
   );
 });

@@ -1,4 +1,7 @@
-import type { IggyConnectorConfiguration, IggyConnectorInput } from '../api/iggy-connector';
+import type {
+  IggyConnectorConfiguration,
+  IggyConnectorInput
+} from '../api/iggy-connector';
 
 export const CONNECTOR_MODES = ['bundled', 'external'] as const;
 
@@ -16,7 +19,8 @@ export function parseAddresses(value: string): string[] {
 export function bundledState(configuration: IggyConnectorConfiguration) {
   if (!configuration.bundledSupported) return 'unsupported';
   if (!configuration.bundledAvailable) return 'missing';
-  if (configuration.desiredMode === 'bundled' && configuration.restartRequired) return 'pending';
+  if (configuration.desiredMode === 'bundled' && configuration.restartRequired)
+    return 'pending';
   return configuration.activeMode === 'bundled' ? 'enabled' : 'disabled';
 }
 
@@ -24,8 +28,10 @@ export function canEnableBundled(
   configuration: IggyConnectorConfiguration,
   state: ReturnType<typeof bundledState>
 ): boolean {
-  return state === 'disabled'
-    || (state === 'enabled' && configuration.desiredMode !== 'bundled');
+  return (
+    state === 'disabled' ||
+    (state === 'enabled' && configuration.desiredMode !== 'bundled')
+  );
 }
 
 export function isReadyForProfile(
@@ -33,9 +39,11 @@ export function isReadyForProfile(
   mode: string,
   hasExternalEdits: boolean
 ): boolean {
-  return configuration.configured
-    && configuration.desiredMode === mode
-    && (mode !== 'external' || !hasExternalEdits);
+  return (
+    configuration.configured &&
+    configuration.desiredMode === mode &&
+    (mode !== 'external' || !hasExternalEdits)
+  );
 }
 
 export function readinessKey(configuration: IggyConnectorConfiguration) {

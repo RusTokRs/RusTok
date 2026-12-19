@@ -19,12 +19,14 @@ export function changedPermissionSet(
 ): string[] | undefined {
   const previous = new Set(original);
   const next = new Set(selected);
-  if (previous.size === next.size && [...next].every((id) => previous.has(id))) {
+  if (
+    previous.size === next.size &&
+    [...next].every((id) => previous.has(id))
+  ) {
     return undefined;
   }
   return [...next];
 }
-
 
 /** Include active and dormant persisted grants when editing an existing role. */
 export function rolePermissionSelection(

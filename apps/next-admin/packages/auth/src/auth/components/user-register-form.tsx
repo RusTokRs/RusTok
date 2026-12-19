@@ -45,8 +45,11 @@ export default function UserRegisterForm() {
     setIsLoading(false);
     toast.error(
       t(
-        outcome.kind === 'rejected' ? 'errorFailed' :
-        outcome.kind === 'rate-limited' ? 'credentialRateLimited' : 'sessionUnavailable'
+        outcome.kind === 'rejected'
+          ? 'errorFailed'
+          : outcome.kind === 'rate-limited'
+            ? 'credentialRateLimited'
+            : 'sessionUnavailable'
       )
     );
   };

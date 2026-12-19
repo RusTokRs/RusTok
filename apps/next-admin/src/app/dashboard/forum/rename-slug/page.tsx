@@ -6,7 +6,6 @@ export const metadata = {
 };
 
 export default function ForumTopicSlugRenamePage() {
-
   return (
     <PageContainer
       scrollable

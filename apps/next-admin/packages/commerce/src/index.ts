@@ -51,13 +51,21 @@ export {
   PaymentsTable,
   PAYMENT_STATUS_OPTIONS
 } from './components/payments-table';
-export { RefundsTable, REFUND_STATUS_OPTIONS } from './components/refunds-table';
+export {
+  RefundsTable,
+  REFUND_STATUS_OPTIONS
+} from './components/refunds-table';
 export {
   FulfillmentsTable,
   FULFILLMENT_STATUS_OPTIONS
 } from './components/fulfillments-table';
 
-export { OrdersList, FulfillmentsList, RefundsList, PaymentsList } from './pages/commerce-lists';
+export {
+  OrdersList,
+  FulfillmentsList,
+  RefundsList,
+  PaymentsList
+} from './pages/commerce-lists';
 export { OrderDetail } from './pages/order-detail';
 
 export { CheckoutReconciliationTemplate } from './components/CheckoutReconciliationTemplate';

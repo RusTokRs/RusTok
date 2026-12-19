@@ -1,4 +1,7 @@
-import { canonicalizeLocale, matchSupportedLocale as matchCatalogLocale } from '@rustok/next-fluent/utils';
+import {
+  canonicalizeLocale,
+  matchSupportedLocale as matchCatalogLocale
+} from '@rustok/next-fluent/utils';
 
 import { acceptedLanguageRanges } from './accept-language';
 
@@ -20,8 +23,13 @@ export function matchSupportedLocale(
   // Preserve the owner's raw and canonical 64-byte identity bounds before
   // using the shared next-fluent catalog matcher. Quoted cookie syntax is not
   // a locale identifier at this boundary.
-  if (!value || value.length > 64 || new TextEncoder().encode(value).byteLength > 64
-      || value.trim().startsWith('"')) return undefined;
+  if (
+    !value ||
+    value.length > 64 ||
+    new TextEncoder().encode(value).byteLength > 64 ||
+    value.trim().startsWith('"')
+  )
+    return undefined;
   const canonical = canonicalizeLocale(value);
   if (!canonical || canonical.length > 64) return undefined;
   const matched = matchCatalogLocale(canonical, locales);
@@ -44,7 +52,8 @@ export function resolveEffectiveLocale({
   effectiveHeader?: string | null;
   acceptLanguage?: string | null;
 }): Locale {
-  const explicit = matchSupportedLocale(query) ??
+  const explicit =
+    matchSupportedLocale(query) ??
     matchSupportedLocale(cookie) ??
     matchSupportedLocale(effectiveHeader);
   if (explicit) return explicit;

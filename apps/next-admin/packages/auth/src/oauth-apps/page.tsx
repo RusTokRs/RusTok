@@ -19,7 +19,8 @@ import { Button } from '@/shared/ui/shadcn/button';
 export default function OAuthAppsPage() {
   const { scope, graphqlScope, loading } = useDashboardSessionScope();
   if (loading) return <p role='status'>Loading app connections…</p>;
-  if (!graphqlScope) return <p role='alert'>Sign in to manage app connections.</p>;
+  if (!graphqlScope)
+    return <p role='alert'>Sign in to manage app connections.</p>;
   return <OAuthAppsWorkspace key={scope?.key} session={graphqlScope} />;
 }
 
@@ -105,9 +106,7 @@ function OAuthAppsWorkspace({ session }: { session: OAuthAppSession }) {
             rotate client credentials.
           </p>
         </div>
-        <Button onClick={() => setCreateOpen(true)}>
-          Create New App
-        </Button>
+        <Button onClick={() => setCreateOpen(true)}>Create New App</Button>
       </div>
 
       <AccessSigningPanel session={session} />

@@ -18,11 +18,13 @@ type NavMessage = keyof AppMessages & `app.nav.${string}`;
 
 /** Owner-registered navigation labels must be defined without variables. */
 export type NavLabelKey = keyof {
-  [Key in NavMessage as AppMessages[Key] extends Record<string, never>
-    ? Key extends `app.nav.${infer Label}`
-      ? Label
+  [
+    Key in NavMessage as AppMessages[Key] extends Record<string, never>
+      ? Key extends `app.nav.${infer Label}`
+        ? Label
+        : never
       : never
-    : never]: AppMessages[Key];
+  ]: AppMessages[Key];
 };
 
 export interface NavItem {

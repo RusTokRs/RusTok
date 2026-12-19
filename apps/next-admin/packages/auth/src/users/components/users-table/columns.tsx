@@ -13,7 +13,10 @@ import { useTranslations } from '@rustok/next-fluent/client';
 
 import { USER_DIRECTORY_STATUSES } from '../../model/user-status';
 
-type StatusOption = { value: (typeof USER_DIRECTORY_STATUSES)[number]; label: string };
+type StatusOption = {
+  value: (typeof USER_DIRECTORY_STATUSES)[number];
+  label: string;
+};
 
 const SelectHeader: React.FC<{ table: any }> = ({ table }) => {
   const t = useTranslations('users');
@@ -192,19 +195,28 @@ export function createColumns(
   return [
     ...userColumns.map((column) => {
       if (column.id === 'role') {
-        return { ...column, meta: { ...column.meta, placeholder: roleFilterLabel } };
+        return {
+          ...column,
+          meta: { ...column.meta, placeholder: roleFilterLabel }
+        };
       }
       if (column.id === 'status') {
         return {
           ...column,
-          meta: { ...column.meta, label: statusFilterLabel, options: statusOptions }
+          meta: {
+            ...column.meta,
+            label: statusFilterLabel,
+            options: statusOptions
+          }
         };
       }
       return column;
     }),
     {
       id: 'actions',
-      cell: ({ row }) => <CellAction data={row.original} onRoleAssigned={onRoleAssigned} />,
+      cell: ({ row }) => (
+        <CellAction data={row.original} onRoleAssigned={onRoleAssigned} />
+      ),
       size: 50
     }
   ];

@@ -60,7 +60,10 @@ export async function getEventsStatus(
   const data = await graphqlRequest<
     Record<string, never>,
     { eventsStatus: EventsStatus }
-  >(EVENTS_STATUS_QUERY, {}, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(EVENTS_STATUS_QUERY, {}, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
   return data.eventsStatus;
 }
 
@@ -70,7 +73,10 @@ export async function getEventDeliveryConfiguration(
   const data = await graphqlRequest<
     Record<string, never>,
     { eventDeliveryConfiguration: EventDeliveryConfiguration }
-  >(EVENT_DELIVERY_CONFIGURATION_QUERY, {}, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(EVENT_DELIVERY_CONFIGURATION_QUERY, {}, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
   return data.eventDeliveryConfiguration;
 }
 

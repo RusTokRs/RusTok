@@ -55,7 +55,10 @@ export async function getIggyConnectorConfiguration(
   const data = await graphqlRequest<
     Record<string, never>,
     { iggyConnectorConfiguration: IggyConnectorConfiguration }
-  >(CONFIGURATION_QUERY, {}, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(CONFIGURATION_QUERY, {}, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
   return data.iggyConnectorConfiguration;
 }
 
@@ -76,6 +79,9 @@ export async function saveIggyConnectorConfiguration(
         'desiredMode' | 'configured' | 'restartRequired'
       >;
     }
-  >(UPDATE_MUTATION, { input }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(UPDATE_MUTATION, { input }, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
   return data.updateIggyConnectorConfiguration;
 }

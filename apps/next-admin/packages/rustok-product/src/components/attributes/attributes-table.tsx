@@ -17,7 +17,8 @@ interface AttributesTableProps {
   attributes: ProductAttributeSummary[];
   retryScope: string;
   onCreateOption: (
-    payload: CreateProductAttributeOptionPayload, idempotencyKey: string
+    payload: CreateProductAttributeOptionPayload,
+    idempotencyKey: string
   ) => Promise<void>;
 }
 

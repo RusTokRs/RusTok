@@ -41,8 +41,10 @@ async function mountRuntime(
     );
   if (options.snapshotOnRequestOnly) {
     // Suppress only the unsolicited announcements, not the real snapshot handler.
-    const startup = /  announce\(\);\s+setTimeout\(announce, 0\);\s+setTimeout\(announce, 100\);\s*\}\)\(\);\s*$/;
-    if (!startup.test(runtimeSource)) throw new Error('Canvas bootstrap fixture has drifted');
+    const startup =
+      /  announce\(\);\s+setTimeout\(announce, 0\);\s+setTimeout\(announce, 100\);\s*\}\)\(\);\s*$/;
+    if (!startup.test(runtimeSource))
+      throw new Error('Canvas bootstrap fixture has drifted');
     runtimeSource = runtimeSource.replace(startup, '})();');
   }
 
@@ -122,7 +124,12 @@ async function mountRuntime(
       }
       if (!frameFirst) iframe.srcdoc = srcdoc;
     },
-    { adapterSource, runtimeSource, canvasBody, frameFirst: options.snapshotOnRequestOnly ?? false }
+    {
+      adapterSource,
+      runtimeSource,
+      canvasBody,
+      frameFirst: options.snapshotOnRequestOnly ?? false
+    }
   );
 
   await expect(page.locator('#fly-root')).toHaveAttribute(
@@ -162,7 +169,9 @@ async function geometrySnapshotCount(page: Page) {
   );
 }
 
-test('late mount, remount and iframe load request a canvas snapshot', async ({ page }) => {
+test('late mount, remount and iframe load request a canvas snapshot', async ({
+  page
+}) => {
   await mountRuntime(page, '<div data-fly-component-id="late-target"></div>', {
     snapshotOnRequestOnly: true
   });
@@ -171,28 +180,45 @@ test('late mount, remount and iframe load request a canvas snapshot', async ({ p
   await page.evaluate(() => {
     const root = document.querySelector('#fly-root');
     if (!root) throw new Error('Fly root unavailable');
-    const api = (globalThis as typeof globalThis & {
-      FlyBrowser?: { mount(root: Element): { stop(): void } }
-    }).FlyBrowser;
+    const api = (
+      globalThis as typeof globalThis & {
+        FlyBrowser?: { mount(root: Element): { stop(): void } };
+      }
+    ).FlyBrowser;
     if (!api) throw new Error('Fly browser API unavailable');
     api.mount(root).stop();
     api.mount(root);
   });
-  await expect(page.locator('#fly-root')).toHaveAttribute('data-fly-canvas-connected', 'true');
-  await expect.poll(() => geometrySnapshotCount(page)).toBeGreaterThan(firstCount);
+  await expect(page.locator('#fly-root')).toHaveAttribute(
+    'data-fly-canvas-connected',
+    'true'
+  );
+  await expect
+    .poll(() => geometrySnapshotCount(page))
+    .toBeGreaterThan(firstCount);
 
   const frame = page.locator('#canvas-a-frame');
-  const readyCount = () => page.evaluate(() => (
-    globalThis as typeof globalThis & { __flyRuntimeEvents?: RuntimeEvent[] }
-  ).__flyRuntimeEvents?.filter((event) => event.messageType === 'ready').length ?? 0);
+  const readyCount = () =>
+    page.evaluate(
+      () =>
+        (
+          globalThis as typeof globalThis & {
+            __flyRuntimeEvents?: RuntimeEvent[];
+          }
+        ).__flyRuntimeEvents?.filter((event) => event.messageType === 'ready')
+          .length ?? 0
+    );
   const readyBeforeReload = await readyCount();
   const beforeReload = await geometrySnapshotCount(page);
   await frame.evaluate((element) => {
-    if (!(element instanceof HTMLIFrameElement)) throw new Error('Fly iframe unavailable');
+    if (!(element instanceof HTMLIFrameElement))
+      throw new Error('Fly iframe unavailable');
     element.srcdoc += '<!-- Force a fresh iframe document. -->';
   });
   await expect.poll(readyCount).toBeGreaterThan(readyBeforeReload);
-  await expect.poll(() => geometrySnapshotCount(page)).toBeGreaterThan(beforeReload);
+  await expect
+    .poll(() => geometrySnapshotCount(page))
+    .toBeGreaterThan(beforeReload);
 });
 
 async function installDeferredFetch(page: Page) {
@@ -363,7 +389,8 @@ test('captured iframe pointer leaving its viewport cancels a host-owned drag', a
     const targetElement = element as HTMLElement;
     targetElement.addEventListener(
       'pointerdown',
-      (event) => targetElement.setPointerCapture((event as PointerEvent).pointerId),
+      (event) =>
+        targetElement.setPointerCapture((event as PointerEvent).pointerId),
       { once: true }
     );
   });
@@ -433,15 +460,21 @@ test('horizontal flex drop targets use the row axis instead of the vertical defa
   await expect
     .poll(() =>
       page.evaluate(
-        () => (globalThis as typeof globalThis & { __flyRequests?: unknown[] })
-          .__flyRequests?.length ?? 0
+        () =>
+          (globalThis as typeof globalThis & { __flyRequests?: unknown[] })
+            .__flyRequests?.length ?? 0
       )
     )
     .toBe(1);
   const requests = await page.evaluate(
-    () => (globalThis as typeof globalThis & {
-      __flyRequests?: Array<{ body?: { intent?: string; payload?: Record<string, unknown> } }>;
-    }).__flyRequests ?? []
+    () =>
+      (
+        globalThis as typeof globalThis & {
+          __flyRequests?: Array<{
+            body?: { intent?: string; payload?: Record<string, unknown> };
+          }>;
+        }
+      ).__flyRequests ?? []
   );
   expect(requests[0]).toMatchObject({
     body: {
@@ -509,15 +542,21 @@ test('reverse horizontal flex order reverses before and after drop edges', async
   await expect
     .poll(() =>
       page.evaluate(
-        () => (globalThis as typeof globalThis & { __flyRequests?: unknown[] })
-          .__flyRequests?.length ?? 0
+        () =>
+          (globalThis as typeof globalThis & { __flyRequests?: unknown[] })
+            .__flyRequests?.length ?? 0
       )
     )
     .toBe(1);
   const requests = await page.evaluate(
-    () => (globalThis as typeof globalThis & {
-      __flyRequests?: Array<{ body?: { intent?: string; payload?: Record<string, unknown> } }>;
-    }).__flyRequests ?? []
+    () =>
+      (
+        globalThis as typeof globalThis & {
+          __flyRequests?: Array<{
+            body?: { intent?: string; payload?: Record<string, unknown> };
+          }>;
+        }
+      ).__flyRequests ?? []
   );
   expect(requests[0]).toMatchObject({
     body: {
@@ -536,7 +575,9 @@ test('reverse horizontal flex order reverses before and after drop edges', async
   });
 });
 
-test('vertical-rl block drops follow the right-to-left block order', async ({ page }) => {
+test('vertical-rl block drops follow the right-to-left block order', async ({
+  page
+}) => {
   await mountRuntime(
     page,
     `
@@ -550,36 +591,52 @@ test('vertical-rl block drops follow the right-to-left block order', async ({ pa
   );
   await installDeferredFetch(page);
   await page.locator('#begin-drag').click();
-  await expect(page.locator('#fly-root')).toHaveAttribute('data-fly-dragging', 'block');
+  await expect(page.locator('#fly-root')).toHaveAttribute(
+    'data-fly-dragging',
+    'block'
+  );
 
   // The left edge is the block end in vertical-rl. The same point was
   // treated as the vertical midpoint before the writing-mode-aware axes.
-  await page.frameLocator('#canvas-a-frame').locator('#vertical-target').evaluate((element) => {
-    const rect = element.getBoundingClientRect();
-    element.dispatchEvent(new PointerEvent('pointerup', {
-      bubbles: true,
-      clientX: rect.left + 2,
-      clientY: rect.top + rect.height / 2,
-      pointerType: 'mouse',
-      isPrimary: true,
-      pointerId: 9
-    }));
-  });
+  await page
+    .frameLocator('#canvas-a-frame')
+    .locator('#vertical-target')
+    .evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      element.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          clientX: rect.left + 2,
+          clientY: rect.top + rect.height / 2,
+          pointerType: 'mouse',
+          isPrimary: true,
+          pointerId: 9
+        })
+      );
+    });
 
-  await expect.poll(() => page.evaluate(() => (
-    globalThis as typeof globalThis & { __flyRequests?: unknown[] }
-  ).__flyRequests?.[0])).toMatchObject({
-    body: {
-      intent: 'drop',
-      payload: {
-        target_component_id: 'vertical-target',
-        position: 'after'
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (globalThis as typeof globalThis & { __flyRequests?: unknown[] })
+            .__flyRequests?.[0]
+      )
+    )
+    .toMatchObject({
+      body: {
+        intent: 'drop',
+        payload: {
+          target_component_id: 'vertical-target',
+          position: 'after'
+        }
       }
-    }
-  });
+    });
 
   await page.evaluate(() => {
-    (globalThis as typeof globalThis & { __resolveFlyFetch?: () => void }).__resolveFlyFetch?.();
+    (
+      globalThis as typeof globalThis & { __resolveFlyFetch?: () => void }
+    ).__resolveFlyFetch?.();
   });
 });
 
@@ -775,8 +832,9 @@ test('geometry snapshots fail closed when the canvas resource limit is exceeded'
   );
 });
 
-
-test('a geometry limit cancels the drag and recovery does not resume it', async ({ page }) => {
+test('a geometry limit cancels the drag and recovery does not resume it', async ({
+  page
+}) => {
   await mountRuntime(
     page,
     '<div id="target" data-fly-component-id="target" style="width:160px;height:120px"></div>',
@@ -786,7 +844,9 @@ test('a geometry limit cancels the drag and recovery does not resume it', async 
   const root = page.locator('#fly-root');
   const begin = page.locator('#begin-drag');
   const target = page.frameLocator('#canvas-a-frame').locator('#target');
-  const resourceStatus = root.locator('[data-fly-browser-status="resource-limit"]');
+  const resourceStatus = root.locator(
+    '[data-fly-browser-status="resource-limit"]'
+  );
   await begin.click();
   await expect(root).toHaveAttribute('data-fly-dragging', 'block');
 
@@ -797,7 +857,10 @@ test('a geometry limit cancels the drag and recovery does not resume it', async 
     doc.body.append(extra);
     doc.defaultView?.dispatchEvent(new Event('resize'));
   });
-  await expect(root).toHaveAttribute('data-fly-resource-limited', 'geometry_components');
+  await expect(root).toHaveAttribute(
+    'data-fly-resource-limited',
+    'geometry_components'
+  );
   await expect(resourceStatus).toContainText('geometry_components');
   await expect(root).not.toHaveAttribute('data-fly-dragging', 'block');
 
@@ -808,19 +871,26 @@ test('a geometry limit cancels the drag and recovery does not resume it', async 
     doc.querySelector('[data-fly-component-id="over-limit"]')?.remove();
     doc.defaultView?.dispatchEvent(new Event('resize'));
   });
-  await expect(root).not.toHaveAttribute('data-fly-resource-limited', 'geometry_components');
+  await expect(root).not.toHaveAttribute(
+    'data-fly-resource-limited',
+    'geometry_components'
+  );
   await expect(resourceStatus).toHaveCount(0);
 
   await target.dispatchEvent('pointerup', {
     clientX: 20,
     clientY: 20,
     pointerType: 'mouse',
-    isPrimary: true,
+    isPrimary: true
   });
-  await target.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
-  const requests = await page.evaluate(() => (
-    globalThis as typeof globalThis & { __flyRequests?: unknown[] }
-  ).__flyRequests ?? []);
+  await target.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
+  );
+  const requests = await page.evaluate(
+    () =>
+      (globalThis as typeof globalThis & { __flyRequests?: unknown[] })
+        .__flyRequests ?? []
+  );
   expect(requests).toEqual([]);
 
   await begin.click();

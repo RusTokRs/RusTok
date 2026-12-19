@@ -44,7 +44,10 @@ function formatDateTime(value: string | null | undefined): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 }
 
-function formatAmount(amount: string | null | undefined, currency: string): string {
+function formatAmount(
+  amount: string | null | undefined,
+  currency: string
+): string {
   if (amount === null || amount === undefined || amount === '') return '—';
   return `${amount} ${currency}`;
 }
@@ -126,7 +129,13 @@ function NeutralStatusBadge({ status }: { status: string }) {
   );
 }
 
-function InfoRow({ label, children }: { label: string; children: React.ReactNode }) {
+function InfoRow({
+  label,
+  children
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className='flex flex-col gap-1'>
       <span className='text-muted-foreground text-[11px] font-medium tracking-wide uppercase'>
@@ -145,7 +154,9 @@ const lineItemColumns: DataTableStaticColumn<AdminOrderLineItem>[] = [
       <div className='flex flex-col'>
         <span className='text-foreground text-sm font-medium'>{row.title}</span>
         {row.sku ? (
-          <span className='text-muted-foreground font-mono text-[10px]'>{row.sku}</span>
+          <span className='text-muted-foreground font-mono text-[10px]'>
+            {row.sku}
+          </span>
         ) : null}
       </div>
     )
@@ -154,7 +165,9 @@ const lineItemColumns: DataTableStaticColumn<AdminOrderLineItem>[] = [
     id: 'quantity',
     header: 'Qty',
     cellClassName: 'w-16 text-center',
-    cell: (row) => <span className='text-foreground text-sm'>{row.quantity}</span>
+    cell: (row) => (
+      <span className='text-foreground text-sm'>{row.quantity}</span>
+    )
   },
   {
     id: 'unitPrice',
@@ -200,7 +213,9 @@ const paymentColumns: DataTableStaticColumn<AdminPayment>[] = [
     header: 'Provider',
     cell: (row) => (
       <div className='flex flex-col'>
-        <span className='text-foreground text-sm font-medium'>{row.providerId}</span>
+        <span className='text-foreground text-sm font-medium'>
+          {row.providerId}
+        </span>
         <span className='text-muted-foreground font-mono text-[10px]'>
           {row.providerPaymentId}
         </span>
@@ -256,7 +271,9 @@ const refundColumns: DataTableStaticColumn<AdminRefund>[] = [
     id: 'id',
     header: 'Refund',
     cell: (row) => (
-      <span className='text-foreground font-mono text-xs'>{shortId(row.id)}</span>
+      <span className='text-foreground font-mono text-xs'>
+        {shortId(row.id)}
+      </span>
     )
   },
   {
@@ -305,19 +322,25 @@ const fulfillmentItemColumns: DataTableStaticColumn<AdminFulfillmentItem>[] = [
     id: 'quantity',
     header: 'Ordered',
     cellClassName: 'w-20 text-center',
-    cell: (row) => <span className='text-foreground text-sm'>{row.quantity}</span>
+    cell: (row) => (
+      <span className='text-foreground text-sm'>{row.quantity}</span>
+    )
   },
   {
     id: 'shippedQuantity',
     header: 'Shipped',
     cellClassName: 'w-20 text-center',
-    cell: (row) => <span className='text-foreground text-sm'>{row.shippedQuantity}</span>
+    cell: (row) => (
+      <span className='text-foreground text-sm'>{row.shippedQuantity}</span>
+    )
   },
   {
     id: 'deliveredQuantity',
     header: 'Delivered',
     cellClassName: 'w-20 text-center',
-    cell: (row) => <span className='text-foreground text-sm'>{row.deliveredQuantity}</span>
+    cell: (row) => (
+      <span className='text-foreground text-sm'>{row.deliveredQuantity}</span>
+    )
   }
 ];
 
@@ -332,7 +355,10 @@ function OrderSummaryCard({ order }: { order: AdminOrder }) {
   ];
 
   const amounts: Array<{ label: string; value: string; strong?: boolean }> = [
-    { label: 'Subtotal', value: formatAmount(order.subtotalAmount, order.currencyCode) },
+    {
+      label: 'Subtotal',
+      value: formatAmount(order.subtotalAmount, order.currencyCode)
+    },
     {
       label: 'Shipping',
       value: formatAmount(order.shippingTotal, order.currencyCode)
@@ -357,20 +383,28 @@ function OrderSummaryCard({ order }: { order: AdminOrder }) {
       <Card>
         <CardHeader>
           <CardTitle className='text-base'>Summary</CardTitle>
-          <CardDescription>Customer, channel and order amounts.</CardDescription>
+          <CardDescription>
+            Customer, channel and order amounts.
+          </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-6'>
           <div className='grid grid-cols-2 gap-4'>
             <InfoRow label='Customer'>
-              <span className='font-mono text-xs'>{shortId(order.customerId)}</span>
+              <span className='font-mono text-xs'>
+                {shortId(order.customerId)}
+              </span>
             </InfoRow>
             <InfoRow label='Channel'>
               {order.channelSlug ?? shortId(order.channelId)}
             </InfoRow>
-            <InfoRow label='Payment method'>{order.paymentMethod ?? '—'}</InfoRow>
+            <InfoRow label='Payment method'>
+              {order.paymentMethod ?? '—'}
+            </InfoRow>
             <InfoRow label='Carrier'>{order.carrier ?? '—'}</InfoRow>
             <InfoRow label='Tracking number'>
-              <span className='font-mono text-xs'>{order.trackingNumber ?? '—'}</span>
+              <span className='font-mono text-xs'>
+                {order.trackingNumber ?? '—'}
+              </span>
             </InfoRow>
             <InfoRow label='Order ID'>
               <span className='font-mono text-xs'>{order.id}</span>
@@ -427,7 +461,9 @@ function OrderSummaryCard({ order }: { order: AdminOrder }) {
               key={entry.label}
               className='flex items-center justify-between gap-4'
             >
-              <span className='text-muted-foreground text-sm'>{entry.label}</span>
+              <span className='text-muted-foreground text-sm'>
+                {entry.label}
+              </span>
               <span
                 className={
                   entry.value
@@ -593,15 +629,27 @@ export function OrderDetailView({ detail }: { detail: AdminOrderDetail }) {
                   </span>
                 </InfoRow>
                 <InfoRow label='Authorized / captured'>
-                  {formatAmount(paymentCollection.authorizedAmount, paymentCollection.currencyCode)}
+                  {formatAmount(
+                    paymentCollection.authorizedAmount,
+                    paymentCollection.currencyCode
+                  )}
                   {' / '}
-                  {formatAmount(paymentCollection.capturedAmount, paymentCollection.currencyCode)}
+                  {formatAmount(
+                    paymentCollection.capturedAmount,
+                    paymentCollection.currencyCode
+                  )}
                 </InfoRow>
                 <InfoRow label='Collected'>
-                  {formatAmount(paymentCollection.amount, paymentCollection.currencyCode)}
+                  {formatAmount(
+                    paymentCollection.amount,
+                    paymentCollection.currencyCode
+                  )}
                 </InfoRow>
                 <InfoRow label='Refunded'>
-                  {formatAmount(paymentCollection.refundedAmount, paymentCollection.currencyCode)}
+                  {formatAmount(
+                    paymentCollection.refundedAmount,
+                    paymentCollection.currencyCode
+                  )}
                 </InfoRow>
                 <InfoRow label='Created'>
                   {formatDateTime(paymentCollection.createdAt)}

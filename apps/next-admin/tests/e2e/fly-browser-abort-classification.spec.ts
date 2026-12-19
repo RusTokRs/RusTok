@@ -143,9 +143,13 @@ test('expected aborts stay separate from network failures', async ({
         // underlying transport never settles. Keep native-like abort for timeout.
         if (endpoint !== '/timeout') return new Promise<Response>(() => {});
         return new Promise<Response>((_resolve, reject) => {
-          signal.addEventListener('abort', () => {
-            reject(new DOMException('Aborted', 'AbortError'));
-          }, { once: true });
+          signal.addEventListener(
+            'abort',
+            () => {
+              reject(new DOMException('Aborted', 'AbortError'));
+            },
+            { once: true }
+          );
         });
       };
 

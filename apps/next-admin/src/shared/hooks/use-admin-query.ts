@@ -23,11 +23,13 @@ export function useAdminQuery<T>(
     let active = true;
     void load().then(
       (data) => {
-        if (active) setSettled({ load, revision, result: { status: 'ready', data } });
+        if (active)
+          setSettled({ load, revision, result: { status: 'ready', data } });
       },
       (error: unknown) => {
         if (!active) return;
-        const message = error instanceof Error ? error.message : 'Request failed';
+        const message =
+          error instanceof Error ? error.message : 'Request failed';
         setSettled({ load, revision, result: { status: 'error', message } });
       }
     );

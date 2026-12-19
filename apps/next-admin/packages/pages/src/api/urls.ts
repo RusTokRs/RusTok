@@ -25,9 +25,16 @@ export function builderUrlForPage(
 }
 
 /** Opens the one Fly editor owner in a separate tab, at an observed tenant revision. */
-export function builderUrlForStarter(builderBaseUrl: string, key: string, revision: string): string {
+export function builderUrlForStarter(
+  builderBaseUrl: string,
+  key: string,
+  revision: string
+): string {
   const base = builderBaseUrl.replace(/\/+$/, '');
-  const query = new URLSearchParams({ pages_starter_key: key, pages_starter_revision: revision });
+  const query = new URLSearchParams({
+    pages_starter_key: key,
+    pages_starter_revision: revision
+  });
   return `${base}/modules/pages?${query.toString()}`;
 }
 
@@ -38,14 +45,25 @@ export function builderUrlForStarterRecovery(builderBaseUrl: string): string {
 }
 
 /** Opens the owner admin's read-only publication comparison for an exact layout and locale. */
-export function builderUrlForLayoutUsage(builderBaseUrl: string, key: string, locale: string): string {
+export function builderUrlForLayoutUsage(
+  builderBaseUrl: string,
+  key: string,
+  locale: string
+): string {
   const base = builderBaseUrl.replace(/\/+$/, '');
-  const query = new URLSearchParams({ pages_layout_usage_key: key, pages_layout_usage_locale: locale });
+  const query = new URLSearchParams({
+    pages_layout_usage_key: key,
+    pages_layout_usage_locale: locale
+  });
   return `${base}/modules/pages?${query.toString()}#layout-published-usage`;
 }
 
 /** Open the native Pages layout assignment form without unmounting the source editor. */
-export function builderUrlForLayoutAssignment(builderBaseUrl: string, pageId: string, uiLocale: string): string {
+export function builderUrlForLayoutAssignment(
+  builderBaseUrl: string,
+  pageId: string,
+  uiLocale: string
+): string {
   const base = builderBaseUrl.replace(/\/+$/, '');
   const query = new URLSearchParams({ ui_locale: uiLocale });
   return `${base}/api/admin/pages/${encodeURIComponent(pageId)}/layout-assignment?${query.toString()}`;

@@ -338,7 +338,6 @@ export function setInitialAssignment(
   ];
 }
 
-
 /** Build a sparse variant PATCH; unchanged Inventory/Pricing snapshots are never replayed. */
 export function buildVariantUpdatePatch(
   current: ProductVariant,
@@ -367,7 +366,10 @@ export function buildVariantUpdatePatch(
       patch.shippingProfileSlug = shippingProfileSlug;
     }
   }
-  if (draft.imageId !== undefined && draft.imageId !== (current.imageId ?? null)) {
+  if (
+    draft.imageId !== undefined &&
+    draft.imageId !== (current.imageId ?? null)
+  ) {
     patch.imageId = draft.imageId;
   }
   if (draft.inventoryQuantity !== current.inventoryQuantity) {
@@ -385,7 +387,8 @@ export function buildVariantUpdatePatch(
       return (
         price.currencyCode === next.currencyCode &&
         price.amount === next.amount &&
-        (price.compareAtAmount ?? null) === (next.compareAtAmount?.trim() || null)
+        (price.compareAtAmount ?? null) ===
+          (next.compareAtAmount?.trim() || null)
       );
     });
   if (!samePrices) {

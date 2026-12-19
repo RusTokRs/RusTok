@@ -202,21 +202,35 @@ test('deleteMedia dispatches deletion mutation with tenantId and asset ID', asyn
 });
 
 test('image picker excludes foreign, non-image, private and unsafe Media rows', async () => {
-  const { mediaImageCandidates } = await import('./components/media-image-candidates.ts');
+  const { mediaImageCandidates } =
+    await import('./components/media-image-candidates.ts');
   const id = '00000000-0000-4000-8000-000000000001';
-  const base = { id, tenantId: 'owner', mimeType: 'image/png', publicUrl: '/api/media/public/images/example' };
+  const base = {
+    id,
+    tenantId: 'owner',
+    mimeType: 'image/png',
+    publicUrl: '/api/media/public/images/example'
+  };
   const cdn = { ...base, publicUrl: 'https://cdn.example/image.png' };
-  assert.deepEqual(mediaImageCandidates([
-    base,
-    cdn,
-    { ...base, tenantId: 'different' },
-    { ...base, mimeType: 'application/pdf' },
-    { ...base, publicUrl: 'tenant/private/logo.png' },
-    { ...base, publicUrl: '//unexpected.example/logo.png' },
-    { ...base, publicUrl: 'https://demo:password@unexpected.example/logo.png' },
-  ], 'owner'), [base, cdn]);
+  assert.deepEqual(
+    mediaImageCandidates(
+      [
+        base,
+        cdn,
+        { ...base, tenantId: 'different' },
+        { ...base, mimeType: 'application/pdf' },
+        { ...base, publicUrl: 'tenant/private/logo.png' },
+        { ...base, publicUrl: '//unexpected.example/logo.png' },
+        {
+          ...base,
+          publicUrl: 'https://demo:password@unexpected.example/logo.png'
+        }
+      ],
+      'owner'
+    ),
+    [base, cdn]
+  );
 });
-
 
 test('image picker requests owner-filtered pagination and ordinary library paging stays unfiltered', async () => {
   const calls = [];
@@ -225,33 +239,52 @@ test('image picker requests owner-filtered pagination and ordinary library pagin
     return { media: { items: [], total: 3 } };
   });
   const session = { tenantId: '00000000-0000-0000-0000-000000000001' };
-  const page = await api.listMedia(session, { page: 2, perPage: 2, publicImagesOnly: true, filenameSearch: '  Герб_100%!  ' });
+  const page = await api.listMedia(session, {
+    page: 2,
+    perPage: 2,
+    publicImagesOnly: true,
+    filenameSearch: '  Герб_100%!  '
+  });
   assert.equal(page.total, 3);
   assert.match(calls[0].document, /publicImagesOnly: \$publicImagesOnly/);
   assert.deepEqual(calls[0].variables, {
     tenantId: session.tenantId,
     pagination: { offset: 2, limit: 2 },
     publicImagesOnly: true,
-    filenameSearch: 'Герб_100%!',
+    filenameSearch: 'Герб_100%!'
   });
   await api.listMedia(session, { filenameSearch: '  ' });
   assert.equal(Object.hasOwn(calls[1].variables, 'publicImagesOnly'), false);
   assert.equal(Object.hasOwn(calls[1].variables, 'filenameSearch'), false);
 });
 
-
 test('library links and picker share the same safe owner delivery URL policy', async () => {
-  const { isMediaPublicUrl } = await import('./components/media-image-candidates.ts');
-  for (const url of ['', 'private/path.png', '//example.org/a', 'javascript:alert(1)', '/\\example.org/a', 'https://user:pass@example.org/a', '/with space']) {
+  const { isMediaPublicUrl } =
+    await import('./components/media-image-candidates.ts');
+  for (const url of [
+    '',
+    'private/path.png',
+    '//example.org/a',
+    'javascript:alert(1)',
+    '/\\example.org/a',
+    'https://user:pass@example.org/a',
+    '/with space'
+  ]) {
     assert.equal(isMediaPublicUrl(url), false, url);
   }
-  for (const url of ['/api/media/public/images/id/checksum', 'https://cdn.example.org/image.png']) {
+  for (const url of [
+    '/api/media/public/images/id/checksum',
+    'https://cdn.example.org/image.png'
+  ]) {
     assert.equal(isMediaPublicUrl(url), true, url);
   }
 });
 
 test('library uses scoped server pages and serializes row deletion', () => {
-  const source = readFileSync(new URL('./pages/media-page.tsx', import.meta.url), 'utf8');
+  const source = readFileSync(
+    new URL('./pages/media-page.tsx', import.meta.url),
+    'utf8'
+  );
   assert.match(source, /loadMediaPage\(opts, \{ page, perPage: PAGE_SIZE \}\)/);
   assert.match(source, /Math\.ceil\(total \/ PAGE_SIZE\)/);
   assert.match(source, /<DataTablePaginationBar/);
@@ -262,19 +295,33 @@ test('library uses scoped server pages and serializes row deletion', () => {
   assert.match(source, /isMediaPublicUrl\(item\.publicUrl\)/);
 });
 
-
 test('out-of-range media pages reread the first page with the exact filters', async () => {
   const calls = [];
-  const opts = { tenantId: '00000000-0000-0000-0000-000000000001', expectedSessionId: 'session', tenantSlug: 'demo' };
+  const opts = {
+    tenantId: '00000000-0000-0000-0000-000000000001',
+    expectedSessionId: 'session',
+    tenantSlug: 'demo'
+  };
   const api = createApiModule(async (query, vars, token, slug, options) => {
     calls.push({ vars, slug, options });
     return { media: { items: [], total: calls.length === 1 ? 1 : 2 } };
   });
-  const result = await api.loadMediaPage(opts, { page: 4, perPage: 12, publicImagesOnly: true, filenameSearch: 'logo' });
+  const result = await api.loadMediaPage(opts, {
+    page: 4,
+    perPage: 12,
+    publicImagesOnly: true,
+    filenameSearch: 'logo'
+  });
   assert.equal(result.page, 1);
   assert.equal(result.library.total, 2);
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls.map(({ vars }) => vars.pagination), [{ offset: 36, limit: 12 }, { offset: 0, limit: 12 }]);
+  assert.deepEqual(
+    calls.map(({ vars }) => vars.pagination),
+    [
+      { offset: 36, limit: 12 },
+      { offset: 0, limit: 12 }
+    ]
+  );
   for (const call of calls) {
     assert.equal(call.vars.publicImagesOnly, true);
     assert.equal(call.vars.filenameSearch, 'logo');
@@ -285,21 +332,48 @@ test('out-of-range media pages reread the first page with the exact filters', as
 
 test('invalid pagination is rejected before GraphQL dispatch', async () => {
   let called = false;
-  const api = createApiModule(async () => { called = true; });
+  const api = createApiModule(async () => {
+    called = true;
+  });
   const opts = { tenantId: 'tenant' };
-  for (const pagination of [{ page: NaN }, { perPage: Infinity }, { page: 1.5 }, { page: Number.MAX_SAFE_INTEGER }]) {
-    await assert.rejects(() => api.listMedia(opts, pagination), /Invalid Media pagination/);
+  for (const pagination of [
+    { page: NaN },
+    { perPage: Infinity },
+    { page: 1.5 },
+    { page: Number.MAX_SAFE_INTEGER }
+  ]) {
+    await assert.rejects(
+      () => api.listMedia(opts, pagination),
+      /Invalid Media pagination/
+    );
   }
   assert.equal(called, false);
 });
 
 test('malformed or foreign library results and malformed mutation results fail closed', async () => {
   const opts = { tenantId: 'tenant' };
-  for (const media of [null, { items: [], total: -1 }, { items: [], total: NaN }, { items: [{ id: 'asset', tenantId: 'other' }], total: 1 }]) {
+  for (const media of [
+    null,
+    { items: [], total: -1 },
+    { items: [], total: NaN },
+    { items: [{ id: 'asset', tenantId: 'other' }], total: 1 }
+  ]) {
     const api = createApiModule(async () => ({ media }));
-    await assert.rejects(() => api.listMedia(opts), /Invalid Media library response/);
+    await assert.rejects(
+      () => api.listMedia(opts),
+      /Invalid Media library response/
+    );
   }
-  const api = createApiModule(async () => ({ mediaUsage: { fileCount: -1, totalBytes: 1 }, deleteMedia: 'true' }));
-  await assert.rejects(() => api.mediaUsage(opts), /Invalid Media usage response/);
-  await assert.rejects(() => api.deleteMedia('asset', opts), /Invalid Media deletion response/);
+  const api = createApiModule(async () => ({
+    mediaUsage: { fileCount: -1, totalBytes: 1 },
+    deleteMedia: 'true'
+  }));
+  await assert.rejects(
+    () => api.mediaUsage(opts),
+    /Invalid Media usage response/
+  );
+  await assert.rejects(
+    () => api.deleteMedia('asset', opts),
+    /Invalid Media deletion response/
+  );
 });

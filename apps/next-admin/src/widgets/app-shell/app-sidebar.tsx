@@ -104,9 +104,13 @@ export default function AppSidebar() {
 
   React.useEffect(() => {}, [isOpen]);
 
-  const { signOut, isSigningOut } = useConfirmedSignOut(session?.user.rustokSessionId);
+  const { signOut, isSigningOut } = useConfirmedSignOut(
+    session?.user.rustokSessionId
+  );
 
-  const { observation: { profile } } = useDashboardProfile();
+  const {
+    observation: { profile }
+  } = useDashboardProfile();
   const avatarUser = session?.user
     ? {
         email: profile?.email ?? session.user.email ?? '',
@@ -230,7 +234,12 @@ export default function AppSidebar() {
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => { void signOut(); }} disabled={isSigningOut}>
+                <DropdownMenuItem
+                  onClick={() => {
+                    void signOut();
+                  }}
+                  disabled={isSigningOut}
+                >
                   <IconLogout className='mr-2 h-4 w-4' />
                   {tMenu(isSigningOut ? 'signingOut' : 'signOut')}
                 </DropdownMenuItem>

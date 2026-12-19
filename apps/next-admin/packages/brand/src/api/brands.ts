@@ -131,7 +131,11 @@ export async function listBrands(
     },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: locale || opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: locale || opts.locale
+    }
   );
 
   return data.brands;
@@ -154,7 +158,11 @@ export async function listCategoryBrands(
     },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: locale || opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: locale || opts.locale
+    }
   );
 
   return data.categoryBrands;
@@ -182,7 +190,11 @@ export async function createBrand(
     },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return requireOwnerResult(data.createBrand, 'Brand creation');
@@ -212,7 +224,11 @@ export async function updateBrand(
     },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return requireOwnerResult(data.updateBrand, 'Brand update');

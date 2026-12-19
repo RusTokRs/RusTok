@@ -15,7 +15,9 @@
     "isolatedModules": true,
     "jsx": "react-jsx",
     "paths": {
-      "@rustok/next-fluent/client": ["./node_modules/@rustok/next-fluent/dist/client"],
+      "@rustok/next-fluent/client": [
+        "./node_modules/@rustok/next-fluent/dist/client"
+      ],
       "lucide-react": ["./node_modules/lucide-react"],
       "@/*": ["./src/*"],
       "@iu/*": ["../../UI/next/components/*"],
@@ -25,24 +27,50 @@
       "@rustok/brand-admin/api": ["./packages/brand/src/api/index.ts"],
       "@rustok/brand-admin/register": ["./packages/brand/src/register.ts"],
       "@rustok/digital-key-admin": ["./packages/digital-key/src/index.ts"],
-      "@rustok/digital-key-admin/register": ["./packages/digital-key/src/register.ts"],
-      "@rustok/product-bundles-admin": ["./packages/product-bundles/src/index.ts"],
-      "@rustok/product-bundles-admin/api": ["./packages/product-bundles/src/api/index.ts"],
-      "@rustok/product-bundles-admin/register": ["./packages/product-bundles/src/register.ts"],
-      "@rustok/product-bundles-admin/editor": ["./packages/product-bundles/src/editor.ts"],
-      "@rustok/product-relations-admin": ["./packages/product-relations/src/index.ts"],
-      "@rustok/product-relations-admin/api": ["./packages/product-relations/src/api/index.ts"],
-      "@rustok/product-relations-admin/register": ["./packages/product-relations/src/register.ts"],
-      "@rustok/product-relations-admin/editor": ["./packages/product-relations/src/editor.ts"],
+      "@rustok/digital-key-admin/register": [
+        "./packages/digital-key/src/register.ts"
+      ],
+      "@rustok/product-bundles-admin": [
+        "./packages/product-bundles/src/index.ts"
+      ],
+      "@rustok/product-bundles-admin/api": [
+        "./packages/product-bundles/src/api/index.ts"
+      ],
+      "@rustok/product-bundles-admin/register": [
+        "./packages/product-bundles/src/register.ts"
+      ],
+      "@rustok/product-bundles-admin/editor": [
+        "./packages/product-bundles/src/editor.ts"
+      ],
+      "@rustok/product-relations-admin": [
+        "./packages/product-relations/src/index.ts"
+      ],
+      "@rustok/product-relations-admin/api": [
+        "./packages/product-relations/src/api/index.ts"
+      ],
+      "@rustok/product-relations-admin/register": [
+        "./packages/product-relations/src/register.ts"
+      ],
+      "@rustok/product-relations-admin/editor": [
+        "./packages/product-relations/src/editor.ts"
+      ],
       "@rustok/forms-admin": ["./packages/forms/src/index.ts"],
       "@rustok/mcp-admin/access": ["./packages/rustok-mcp/src/access.tsx"],
       "@rustok/mcp-admin/register": ["./packages/rustok-mcp/src/register.ts"],
-      "@rustok/mcp-admin/workspace": ["./packages/rustok-mcp/src/workspace.tsx"],
+      "@rustok/mcp-admin/workspace": [
+        "./packages/rustok-mcp/src/workspace.tsx"
+      ],
       "@rustok/media-admin": ["./packages/media/src/index.ts"],
       "@rustok/pages-admin": ["./packages/pages/src/index.ts"],
       "@rustok/seo-admin": ["./packages/seo/src/index.ts"],
       "@rustok/seo-admin/register": ["./packages/seo/src/register.ts"],
       "@rustok/auth-admin": ["./packages/auth/src/index.ts"],
+      "@rustok/auth-admin/sign-in": [
+        "./packages/auth/src/auth/components/sign-in-view.tsx"
+      ],
+      "@rustok/auth-admin/sign-up": [
+        "./packages/auth/src/auth/components/sign-up-view.tsx"
+      ],
       "@rustok/auth-admin/register": ["./packages/auth/src/register.ts"],
       "@/shared/*": ["./src/shared/*"],
       "@/entities/*": ["./src/entities/*"],

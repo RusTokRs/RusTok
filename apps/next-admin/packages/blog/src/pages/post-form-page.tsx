@@ -29,7 +29,12 @@ export default function PostFormPage({
     [expectedSessionId, tenantSlug, tenantId, locale]
   );
   const load = useCallback(async () => {
-    if (!opts.expectedSessionId || !opts.tenantSlug || !opts.tenantId || !actorId) {
+    if (
+      !opts.expectedSessionId ||
+      !opts.tenantSlug ||
+      !opts.tenantId ||
+      !actorId
+    ) {
       throw new Error('Sign in to manage blog posts.');
     }
     return postId ? getPost(postId, opts) : null;

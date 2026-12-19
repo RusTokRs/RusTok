@@ -6,7 +6,10 @@ import { useCallback } from 'react';
 import { useDashboardProfile } from '@/entities/user/dashboard-profile';
 import { useSession } from 'next-auth/react';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
-import { useDashboardSessionScope, type DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
+import {
+  useDashboardSessionScope,
+  type DashboardSessionScope
+} from '@/shared/hooks/use-dashboard-session-scope';
 import { graphqlRequest } from '@/shared/api/graphql';
 import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
 import { Badge } from '@/shared/ui/shadcn/badge';
@@ -75,11 +78,27 @@ async function loadOverviewData(scope: DashboardSessionScope) {
   const { tenantSlug, tenantId, sessionId } = scope;
   const options = { tenantId, expectedSessionId: sessionId };
   const [statsData, activityData] = await Promise.all([
-    graphqlRequest<undefined, DashboardStatsResponse>(DASHBOARD_STATS_QUERY, undefined, undefined, tenantSlug, options),
-    graphqlRequest<{ limit: number }, RecentActivityResponse>(RECENT_ACTIVITY_QUERY, { limit: 8 }, undefined, tenantSlug, options)
+    graphqlRequest<undefined, DashboardStatsResponse>(
+      DASHBOARD_STATS_QUERY,
+      undefined,
+      undefined,
+      tenantSlug,
+      options
+    ),
+    graphqlRequest<{ limit: number }, RecentActivityResponse>(
+      RECENT_ACTIVITY_QUERY,
+      { limit: 8 },
+      undefined,
+      tenantSlug,
+      options
+    )
   ]);
-  if (!statsData.dashboardStats) throw new Error('Dashboard statistics are unavailable.');
-  return { stats: statsData.dashboardStats, recentActivity: activityData.recentActivity };
+  if (!statsData.dashboardStats)
+    throw new Error('Dashboard statistics are unavailable.');
+  return {
+    stats: statsData.dashboardStats,
+    recentActivity: activityData.recentActivity
+  };
 }
 
 function formatTimeAgo(value: string): string {
@@ -104,20 +123,27 @@ function formatTimeAgo(value: string): string {
 }
 
 export default function DashboardPage() {
-  const canOpenUsers = useAdminCapabilityDecisions().get(usersDirectoryCapability)?.status === 'allowed';
+  const canOpenUsers =
+    useAdminCapabilityDecisions().get(usersDirectoryCapability)?.status ===
+    'allowed';
   const { scope, loading } = useDashboardSessionScope();
   const { data: session } = useSession();
   const { enabledModules } = useEnabledModulesContext();
-  const { observation: { profile } } = useDashboardProfile();
-  const userName = profile?.name?.trim() || profile?.email || session?.user?.email || 'Admin';
+  const {
+    observation: { profile }
+  } = useDashboardProfile();
+  const userName =
+    profile?.name?.trim() || profile?.email || session?.user?.email || 'Admin';
   const load = useCallback(async () => {
     if (!scope) throw new Error('No active admin session');
     return loadOverviewData(scope);
   }, [scope]);
   const { result } = useAdminQuery(load);
-  if (loading || result.status === 'loading') return <p role='status'>Loading dashboard…</p>;
+  if (loading || result.status === 'loading')
+    return <p role='status'>Loading dashboard…</p>;
   if (result.status === 'error' || !scope) {
-    const error = result.status === 'error' ? result.message : 'No active admin session';
+    const error =
+      result.status === 'error' ? result.message : 'No active admin session';
     return (
       <PageContainer
         pageTitle={`Welcome back, ${userName}`}

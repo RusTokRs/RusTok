@@ -18,12 +18,16 @@ import {
   type ForumTopicMoveReceipt
 } from '../core/topic-move';
 
-type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug' | 'expectedSessionId'>;
+type ClientGqlOpts = Pick<
+  GqlOpts,
+  'tenantId' | 'tenantSlug' | 'expectedSessionId'
+>;
 
 const COPY = {
   en: {
     title: 'Move topic',
-    subtitle: 'Move a thread to another category without changing its topic or reply identities.',
+    subtitle:
+      'Move a thread to another category without changing its topic or reply identities.',
     topic: 'Topic',
     chooseTopic: 'Choose a topic',
     category: 'Destination category',
@@ -36,14 +40,16 @@ const COPY = {
     sourceCategory: 'Source category',
     targetCategory: 'Destination category',
     movedReplies: 'Published replies retained',
-    warning: 'The move changes the category only. Topic and reply identities remain unchanged.',
+    warning:
+      'The move changes the category only. Topic and reply identities remain unchanged.',
     noTopics: 'No topics are available to move.',
     noCategories: 'No other category is available.',
     failure: 'Unable to move the topic.'
   },
   ru: {
     title: 'Перемещение темы',
-    subtitle: 'Перенесите обсуждение в другую категорию без изменения идентификаторов темы и ответов.',
+    subtitle:
+      'Перенесите обсуждение в другую категорию без изменения идентификаторов темы и ответов.',
     topic: 'Тема',
     chooseTopic: 'Выберите тему',
     category: 'Целевая категория',
@@ -56,7 +62,8 @@ const COPY = {
     sourceCategory: 'Исходная категория',
     targetCategory: 'Целевая категория',
     movedReplies: 'Сохранено опубликованных ответов',
-    warning: 'Меняется только категория. Идентификаторы темы и ответов сохраняются.',
+    warning:
+      'Меняется только категория. Идентификаторы темы и ответов сохраняются.',
     noTopics: 'Нет тем, доступных для перемещения.',
     noCategories: 'Нет другой категории, доступной для перемещения.',
     failure: 'Не удалось переместить тему.'
@@ -88,11 +95,15 @@ export function ForumTopicMove({
     [topicId, topics]
   );
   const availableCategories = useMemo(
-    () => categories.filter((category) => category.id !== selectedTopic?.categoryId),
+    () =>
+      categories.filter(
+        (category) => category.id !== selectedTopic?.categoryId
+      ),
     [categories, selectedTopic?.categoryId]
   );
   const selectedCategory = useMemo(
-    () => availableCategories.find((category) => category.id === targetCategoryId),
+    () =>
+      availableCategories.find((category) => category.id === targetCategoryId),
     [availableCategories, targetCategoryId]
   );
 
@@ -182,7 +193,9 @@ export function ForumTopicMove({
                       setTargetCategoryId(event.target.value);
                       commandShapeChanged();
                     }}
-                    disabled={!selectedTopic || availableCategories.length === 0}
+                    disabled={
+                      !selectedTopic || availableCategories.length === 0
+                    }
                   >
                     <option value=''>{copy.chooseCategory}</option>
                     {availableCategories.map((category) => (
@@ -209,10 +222,14 @@ export function ForumTopicMove({
                   {copy.warning}
                 </p>
                 {topics.length === 0 ? (
-                  <p className='text-muted-foreground text-sm'>{copy.noTopics}</p>
+                  <p className='text-muted-foreground text-sm'>
+                    {copy.noTopics}
+                  </p>
                 ) : null}
                 {availableCategories.length === 0 ? (
-                  <p className='text-muted-foreground text-sm'>{copy.noCategories}</p>
+                  <p className='text-muted-foreground text-sm'>
+                    {copy.noCategories}
+                  </p>
                 ) : null}
               </div>
 
@@ -220,13 +237,17 @@ export function ForumTopicMove({
                 <p className='text-muted-foreground text-xs font-semibold tracking-wider uppercase'>
                   {copy.retryIdentity}
                 </p>
-                <p className='mt-3 font-mono text-xs break-all'>{operationId}</p>
+                <p className='mt-3 font-mono text-xs break-all'>
+                  {operationId}
+                </p>
                 {selectedTopic ? (
                   <>
                     <p className='text-muted-foreground mt-5 text-xs font-semibold tracking-wider uppercase'>
                       {copy.sourceCategory}
                     </p>
-                    <p className='mt-2 font-mono text-xs break-all'>{selectedTopic.categoryId}</p>
+                    <p className='mt-2 font-mono text-xs break-all'>
+                      {selectedTopic.categoryId}
+                    </p>
                   </>
                 ) : null}
                 {selectedCategory ? (
@@ -234,7 +255,9 @@ export function ForumTopicMove({
                     <p className='text-muted-foreground mt-4 text-xs font-semibold tracking-wider uppercase'>
                       {copy.targetCategory}
                     </p>
-                    <p className='mt-2 font-mono text-xs break-all'>{selectedCategory.id}</p>
+                    <p className='mt-2 font-mono text-xs break-all'>
+                      {selectedCategory.id}
+                    </p>
                   </>
                 ) : null}
                 <Button

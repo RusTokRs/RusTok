@@ -5,7 +5,10 @@ import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 
 const shellSource = await readFile(
-  new URL('../../../src/widgets/data-table/data-table-shell.tsx', import.meta.url),
+  new URL(
+    '../../../src/widgets/data-table/data-table-shell.tsx',
+    import.meta.url
+  ),
   'utf8'
 );
 const hookSource = await readFile(
@@ -13,7 +16,10 @@ const hookSource = await readFile(
   'utf8'
 );
 const paginationSource = await readFile(
-  new URL('../../../src/widgets/data-table/data-table-pagination.tsx', import.meta.url),
+  new URL(
+    '../../../src/widgets/data-table/data-table-pagination.tsx',
+    import.meta.url
+  ),
   'utf8'
 );
 
@@ -27,9 +33,15 @@ test('server data table forwards its resolved page size into useDataTable defaul
 });
 
 test('server pagination passes the owner total to the localized counter', () => {
-  assert.match(shellSource, /rowCount: clientPagination \? undefined : rowCount/);
+  assert.match(
+    shellSource,
+    /rowCount: clientPagination \? undefined : rowCount/
+  );
   assert.match(paginationSource, /const total = table\.getRowCount\(\)/);
-  assert.match(paginationSource, /createPagination\(pageIndex \+ 1, pageSize, total\)/);
+  assert.match(
+    paginationSource,
+    /createPagination\(pageIndex \+ 1, pageSize, total\)/
+  );
   assert.match(
     paginationSource,
     /t\('range',\s*\{\s*from: fromIndex\(pageWindow\),\s*to: toIndex\(pageWindow\),\s*total\s*\}\)/
@@ -40,8 +52,14 @@ test('server pagination passes the owner total to the localized counter', () => 
 test('server page navigation retains the owner default size when it only changes pages', () => {
   assert.match(shellSource, /resolvedPagination\?\.pageSize \?\? pageSize/);
   assert.match(shellSource, /serverPagination: resolvedPagination/);
-  assert.match(hookSource, /serverPagination \?\? \{ pageIndex: page - 1, pageSize: perPage \}/);
-  assert.match(hookSource, /if \(next\.pageSize !== pagination\.pageSize\) void setPerPage\(next\.pageSize\)/);
+  assert.match(
+    hookSource,
+    /serverPagination \?\? \{ pageIndex: page - 1, pageSize: perPage \}/
+  );
+  assert.match(
+    hookSource,
+    /if \(next\.pageSize !== pagination\.pageSize\) void setPerPage\(next\.pageSize\)/
+  );
 });
 
 test('text filter values restored from the URL remain scalar strings', () => {
@@ -50,18 +68,27 @@ test('text filter values restored from the URL remain scalar strings', () => {
 });
 
 const productTableSource = await readFile(
-  new URL('./components/products/product-table/product-table.tsx', import.meta.url),
+  new URL(
+    './components/products/product-table/product-table.tsx',
+    import.meta.url
+  ),
   'utf8'
 );
 const catalogFilterSource = await readFile(
-  new URL('./components/products/product-table/product-catalog-filters.tsx', import.meta.url),
+  new URL(
+    './components/products/product-table/product-catalog-filters.tsx',
+    import.meta.url
+  ),
   'utf8'
 );
 
 test('product catalog page selection is keyed by canonical product identity', () => {
   assert.match(productTableSource, /getRowId=\{\(product\) => product\.id\}/);
   assert.match(productTableSource, /defaultPageSize=\{perPage\}/);
-  assert.match(shellSource, /getRowId\?: \(row: TData, index: number\) => string/);
+  assert.match(
+    shellSource,
+    /getRowId\?: \(row: TData, index: number\) => string/
+  );
   assert.match(shellSource, /getRowId,\s*routeQuery,\s*pageCount,/);
 });
 
@@ -82,7 +109,8 @@ test('overlapping local filter navigations and browser history cannot replay sta
   const writes = [];
   const filterNavigationVersion = { current: 2 };
   const debounce = vm.runInNewContext(
-    stripTypeScriptTypes(hookSource.slice(start, end)) + '\ndebouncedSetFilterValues;',
+    stripTypeScriptTypes(hookSource.slice(start, end)) +
+      '\ndebouncedSetFilterValues;',
     {
       useDebouncedCallback: (callback) => callback,
       publishTableQuery: (values) => writes.push(values),
@@ -99,22 +127,39 @@ test('overlapping local filter navigations and browser history cannot replay sta
     hookSource,
     /pendingLocalRouteSignatures\.current\.indexOf\(currentRouteSignature\)/
   );
-  assert.match(hookSource, /const pendingRouteWrites = pendingLocalRouteSignatures\.current/);
-  assert.match(hookSource, /pendingRouteWrites\.push\(expectedRouteSignature\)/);
+  assert.match(
+    hookSource,
+    /const pendingRouteWrites = pendingLocalRouteSignatures\.current/
+  );
+  assert.match(
+    hookSource,
+    /pendingRouteWrites\.push\(expectedRouteSignature\)/
+  );
   assert.match(hookSource, /pendingRouteWrites\.length > 0/);
   assert.match(
     hookSource,
     /pendingRouteWrites\[pendingRouteWrites\.length - 1\] !==\s+expectedRouteSignature/
   );
-  assert.match(hookSource, /pendingLocalColumnFilterSignature = React\.useRef<string \| null>\(null\)/);
-  assert.match(hookSource, /pendingLocalColumnFilterSignature\.current\s*=\s*columnFiltersSignature\(next\)/);
-  assert.match(hookSource, /pendingLocalColumnFilterSignature\.current !== null/);
+  assert.match(
+    hookSource,
+    /pendingLocalColumnFilterSignature = React\.useRef<string \| null>\(null\)/
+  );
+  assert.match(
+    hookSource,
+    /pendingLocalColumnFilterSignature\.current\s*=\s*columnFiltersSignature\(next\)/
+  );
+  assert.match(
+    hookSource,
+    /pendingLocalColumnFilterSignature\.current !== null/
+  );
   assert.match(
     hookSource,
     /pendingLocalColumnFilterSignature\.current ===\s*columnFiltersSignature\(initialColumnFilters\)/
   );
-  assert.match(hookSource, /no-op URL write has no route response to acknowledge it/);
-
+  assert.match(
+    hookSource,
+    /no-op URL write has no route response to acknowledge it/
+  );
 
   assert.match(
     hookSource,
@@ -148,12 +193,24 @@ test('overlapping local filter navigations and browser history cannot replay sta
   assert.match(hookSource, /filterValues,\s*page,\s*perPage/);
   assert.match(hookSource, /currentRouteQuery = routeQuery/);
 
-  assert.match(hookSource, /pendingLocalRouteSignatures\.current\.indexOf\(currentRouteSignature\)/);
-  const mergeStart = hookSource.indexOf('function mergeTableStateIntoRouteQuery(');
-  const mergeEnd = hookSource.indexOf('function tableStateSignature(', mergeStart);
-  assert.ok(mergeStart >= 0 && mergeEnd > mergeStart, 'load the shared route merge');
+  assert.match(
+    hookSource,
+    /pendingLocalRouteSignatures\.current\.indexOf\(currentRouteSignature\)/
+  );
+  const mergeStart = hookSource.indexOf(
+    'function mergeTableStateIntoRouteQuery('
+  );
+  const mergeEnd = hookSource.indexOf(
+    'function tableStateSignature(',
+    mergeStart
+  );
+  assert.ok(
+    mergeStart >= 0 && mergeEnd > mergeStart,
+    'load the shared route merge'
+  );
   const merge = vm.runInNewContext(
-    stripTypeScriptTypes(hookSource.slice(mergeStart, mergeEnd)) + '\nmergeTableStateIntoRouteQuery;',
+    stripTypeScriptTypes(hookSource.slice(mergeStart, mergeEnd)) +
+      '\nmergeTableStateIntoRouteQuery;',
     { PAGE_KEY: 'page', PER_PAGE_KEY: 'perPage', SORT_KEY: 'sort' }
   );
   assert.equal(merge({ page: '4' }, {}, 1, 20, 20, []).page, '1');

@@ -115,9 +115,12 @@ test('an unchanged variant image is omitted from a price patch', async () => {
   );
   await save();
   assert.deepEqual(state.writes, [
-    ['variant', {
-      prices: [{ currencyCode: 'USD', amount: '12.5', compareAtAmount: null }]
-    }]
+    [
+      'variant',
+      {
+        prices: [{ currencyCode: 'USD', amount: '12.5', compareAtAmount: null }]
+      }
+    ]
   ]);
   assert.equal(state.open, false);
 });

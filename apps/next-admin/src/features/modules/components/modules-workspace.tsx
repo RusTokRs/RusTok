@@ -161,7 +161,9 @@ function ModuleDeploymentPanel({
               </dd>
             </div>
             <div>
-              <dt className='font-medium'>{t('deployment.configured.profile')}</dt>
+              <dt className='font-medium'>
+                {t('deployment.configured.profile')}
+              </dt>
               <dd>
                 <code>{deployment.configuredProfile}</code>
               </dd>
@@ -188,14 +190,19 @@ export function ModulesWorkspace() {
     return loadModules(graphqlScope);
   }, [graphqlScope]);
   const { result } = useAdminQuery(load);
-  if (loading || result.status === 'loading') return <p role='status'>Loading modules…</p>;
+  if (loading || result.status === 'loading')
+    return <p role='status'>Loading modules…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!graphqlScope) return null;
   const { deployment, ...modules } = result.data;
   return (
     <div className='space-y-6' key={scope?.key}>
       <ModuleDeploymentPanel deployment={deployment} />
-      <ModulesList adminSurface='next-admin' apiOpts={graphqlScope} {...modules} />
+      <ModulesList
+        adminSurface='next-admin'
+        apiOpts={graphqlScope}
+        {...modules}
+      />
     </div>
   );
 }

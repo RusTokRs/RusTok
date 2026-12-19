@@ -19,7 +19,10 @@ import {
   type ModerationInput
 } from '../api/moderation';
 import type { GqlOpts } from '../api/posts';
-import { indexedDbModerationStorage, ModerationJournal } from '../model/creation-journal';
+import {
+  indexedDbModerationStorage,
+  ModerationJournal
+} from '../model/creation-journal';
 
 const PER_PAGE = 20;
 const STATUSES = [
@@ -69,7 +72,13 @@ export function BlogModerationPanel({
     // The old tab journal is only a migration source, not a fallback.
     void (async () => {
       try {
-        const journal = await ModerationJournal.open(indexedDbModerationStorage, window.sessionStorage, actorId, tenantId, postId);
+        const journal = await ModerationJournal.open(
+          indexedDbModerationStorage,
+          window.sessionStorage,
+          actorId,
+          tenantId,
+          postId
+        );
         if (!active) return;
         journalRef.current = journal;
         setPending(journal.request);
@@ -122,11 +131,31 @@ export function BlogModerationPanel({
 
   const moderate = async (input?: Omit<ModerationInput, 'commandId'>) => {
     const journal = journalRef.current;
-    if (pendingIdRef.current !== null || !journal || journalFailed || !expectedSessionId || !tenantSlug || !tenantId) return;
+    if (
+      pendingIdRef.current !== null ||
+      !journal ||
+      journalFailed ||
+      !expectedSessionId ||
+      !tenantSlug ||
+      !tenantId
+    )
+      return;
     const retained = journal.request;
     // A different decision must never replace an unresolved command.
     if ((retained && input) || (!retained && !input)) return;
-    if (input && (loading || loadError || !data || queueRef.current !== data || !data.items.some((comment) => comment.id === input.id && comment.revision === input.expectedRevision))) return;
+    if (
+      input &&
+      (loading ||
+        loadError ||
+        !data ||
+        queueRef.current !== data ||
+        !data.items.some(
+          (comment) =>
+            comment.id === input.id &&
+            comment.revision === input.expectedRevision
+        ))
+    )
+      return;
     const candidate = retained ?? input;
     if (!candidate) return;
     // Fence clicks synchronously before IndexedDB yields to another task.
@@ -151,7 +180,11 @@ export function BlogModerationPanel({
       // A retired screen must not clear the journal of a reopened screen,
       // even when both instances retained the same logical command.
       try {
-        if (!await journal.acknowledgeIfCurrent(journalRef.current) || journalRef.current !== journal) return;
+        if (
+          !(await journal.acknowledgeIfCurrent(journalRef.current)) ||
+          journalRef.current !== journal
+        )
+          return;
       } catch {
         if (journalRef.current === journal) setJournalFailed(true);
         return;
@@ -159,13 +192,15 @@ export function BlogModerationPanel({
       queueRef.current = null;
       setData(null);
       setPending(undefined);
-      if (outcome === 'stale_revision') toast.error(t('moderation.staleRevision'));
+      if (outcome === 'stale_revision')
+        toast.error(t('moderation.staleRevision'));
       else if (outcome === 'rejected') toast.error(t('moderation.rejected'));
       else toast.success(t('moderation.updated'));
       setLoading(true);
       setRevision((value) => value + 1);
     } catch {
-      if (journalRef.current === journal) toast.error(t('moderation.outcomeUnknown'));
+      if (journalRef.current === journal)
+        toast.error(t('moderation.outcomeUnknown'));
     } finally {
       if (journalRef.current === journal) {
         pendingIdRef.current = null;
@@ -174,7 +209,11 @@ export function BlogModerationPanel({
     }
   };
 
-  const actionsDisabled = !journalReady || journalFailed || pending !== undefined || pendingId !== null;
+  const actionsDisabled =
+    !journalReady ||
+    journalFailed ||
+    pending !== undefined ||
+    pendingId !== null;
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
 
@@ -186,12 +225,19 @@ export function BlogModerationPanel({
       </CardHeader>
       <CardContent className='space-y-4'>
         {journalFailed && (
-          <p role='alert' className='text-destructive text-sm'>{t('moderation.journalError')}</p>
+          <p role='alert' className='text-destructive text-sm'>
+            {t('moderation.journalError')}
+          </p>
         )}
         {pending && !journalFailed && (
           <div role='status' className='space-y-2'>
             <p className='text-sm'>{t('moderation.outcomeUnknown')}</p>
-            <Button type='button' variant='outline' disabled={pendingId !== null || !journalReady} onClick={() => void moderate()}>
+            <Button
+              type='button'
+              variant='outline'
+              disabled={pendingId !== null || !journalReady}
+              onClick={() => void moderate()}
+            >
               {t('moderation.retry')}
             </Button>
           </div>
@@ -236,7 +282,14 @@ export function BlogModerationPanel({
                     variant='outline'
                     size='sm'
                     disabled={actionsDisabled}
-                    onClick={() => void moderate({ id: comment.id, expectedRevision: comment.revision, status: action.value, locale })}
+                    onClick={() =>
+                      void moderate({
+                        id: comment.id,
+                        expectedRevision: comment.revision,
+                        status: action.value,
+                        locale
+                      })
+                    }
                   >
                     {pendingId === comment.id
                       ? t('moderation.saving')

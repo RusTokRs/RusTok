@@ -101,7 +101,12 @@ export type ProductVariantDeleteRequest = {
 export type ProductImageAddRequest = {
   id: string;
   scope: ProductWriteScope;
-  input: { mediaId: string; position?: number; altText?: string; locale?: string };
+  input: {
+    mediaId: string;
+    position?: number;
+    altText?: string;
+    locale?: string;
+  };
 };
 export type ProductImageUpdateRequest = {
   id: string;
@@ -120,10 +125,7 @@ export type ProductImageReorderRequest = {
   scope: ProductWriteScope;
 };
 export type ProductImageWriteOperation =
-  | 'image_add'
-  | 'image_update'
-  | 'image_delete'
-  | 'image_reorder';
+  'image_add' | 'image_update' | 'image_delete' | 'image_reorder';
 
 export type ProductWriteRequests = {
   definition: AttributeDefinitionWriteRequest;
@@ -278,11 +280,19 @@ export class ProductWriteAttempt {
           : null;
       case 'variant_update':
         return handlers.variant_update
-          ? this.execute('variant_update', attempt.request, handlers.variant_update)
+          ? this.execute(
+              'variant_update',
+              attempt.request,
+              handlers.variant_update
+            )
           : null;
       case 'variant_delete':
         return handlers.variant_delete
-          ? this.execute('variant_delete', attempt.request, handlers.variant_delete)
+          ? this.execute(
+              'variant_delete',
+              attempt.request,
+              handlers.variant_delete
+            )
           : null;
       case 'image_add':
         return handlers.image_add
@@ -298,7 +308,11 @@ export class ProductWriteAttempt {
           : null;
       case 'image_reorder':
         return handlers.image_reorder
-          ? this.execute('image_reorder', attempt.request, handlers.image_reorder)
+          ? this.execute(
+              'image_reorder',
+              attempt.request,
+              handlers.image_reorder
+            )
           : null;
     }
   }

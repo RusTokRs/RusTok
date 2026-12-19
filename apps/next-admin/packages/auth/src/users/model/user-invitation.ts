@@ -81,7 +81,9 @@ export function prepareInvite(
   if (!mailbox) return null;
   if (selectedRole === DEFAULT_INVITE_ROLE) return { email: mailbox };
   try {
-    const selected = readInviteRoleChoices(choices).find((role) => role.id === selectedRole);
+    const selected = readInviteRoleChoices(choices).find(
+      (role) => role.id === selectedRole
+    );
     return selected
       ? { email: mailbox, roleTarget: { id: selected.id, slug: selected.slug } }
       : null;

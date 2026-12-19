@@ -89,9 +89,7 @@ export function buildProductAttributeValueBatches(
     if (patches.length > 0) batches.set(locale, patches);
   }
 
-  const sharedPatches = Array.from(
-    state.dirtyNonLocalizedAttributeIds
-  )
+  const sharedPatches = Array.from(state.dirtyNonLocalizedAttributeIds)
     .sort(compareStrings)
     .filter((id) => !allowedAttributeIds || allowedAttributeIds.has(id))
     .map((id) => state.nonLocalizedValues[id])

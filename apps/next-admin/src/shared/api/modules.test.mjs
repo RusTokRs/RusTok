@@ -38,7 +38,9 @@ function client(
   const mockModule = { exports: {} };
   const fetch = async (url, options) => {
     requests.push({ url, ...options });
-    return reply ? reply() : { ok: true, json: async () => ({ accepted: true }) };
+    return reply
+      ? reply()
+      : { ok: true, json: async () => ({ accepted: true }) };
   };
   const graphqlRequest = async (...args) => {
     graphqlCalls.push(args);
@@ -48,7 +50,8 @@ function client(
   const require = (name) => {
     if (name === './graphql') return { graphqlRequest };
     if (name === './http') return { readHttpError };
-    if (name === './auth-session') return { notifyAdminSessionState, RUSTOK_EXPECTED_SESSION_ID_HEADER };
+    if (name === './auth-session')
+      return { notifyAdminSessionState, RUSTOK_EXPECTED_SESSION_ID_HEADER };
     assert.fail(`unexpected require: ${name}`);
   };
   const crypto = { randomUUID: () => 'generated-key' };
@@ -67,8 +70,19 @@ function client(
 }
 
 const navigationSnapshot = `sha256:${'a'.repeat(64)}`;
-function navigationPage(enabledSlugs, totalCount = enabledSlugs.length, hasNextPage = false, snapshot = navigationSnapshot) {
-  return { moduleNavigation: { enabledSlugs, snapshot, pageInfo: { totalCount, hasNextPage } } };
+function navigationPage(
+  enabledSlugs,
+  totalCount = enabledSlugs.length,
+  hasNextPage = false,
+  snapshot = navigationSnapshot
+) {
+  return {
+    moduleNavigation: {
+      enabledSlugs,
+      snapshot,
+      pageInfo: { totalCount, hasNextPage }
+    }
+  };
 }
 
 test('availability rejects malformed, duplicate or incomplete slug batches', async () => {
@@ -85,8 +99,14 @@ test('availability rejects malformed, duplicate or incomplete slug batches', asy
   ]) {
     await assert.rejects(client(reply).api.fetchEnabledModules(), /Invalid/);
   }
-  assert.deepEqual(await client(navigationPage(['forum'])).api.fetchEnabledModules(), ['forum']);
-  assert.deepEqual(await client(navigationPage([])).api.fetchEnabledModules(), []);
+  assert.deepEqual(
+    await client(navigationPage(['forum'])).api.fetchEnabledModules(),
+    ['forum']
+  );
+  assert.deepEqual(
+    await client(navigationPage([])).api.fetchEnabledModules(),
+    []
+  );
 });
 
 test('navigation reads more than 100 modules using only its tenant-scoped pages', async () => {
@@ -95,7 +115,10 @@ test('navigation reads more than 100 modules using only its tenant-scoped pages'
     'utf8'
   );
   assert.match(server, /limit\.unwrap_or\(100\)\.clamp\(1, 100\)/);
-  assert.match(server, /async fn module_effective_policy[\s\S]*?ensure_modules_read_permission\(ctx\)/);
+  assert.match(
+    server,
+    /async fn module_effective_policy[\s\S]*?ensure_modules_read_permission\(ctx\)/
+  );
   const modules = Array.from({ length: 121 }, (_, index) => `module_${index}`);
   const calls = [];
   const { api } = client();
@@ -107,19 +130,33 @@ test('navigation reads more than 100 modules using only its tenant-scoped pages'
     graphql: async (...args) => {
       calls.push(args);
       const offset = args[1].pagination.offset;
-      return navigationPage(modules.slice(offset, offset + 100), 121, offset === 0);
+      return navigationPage(
+        modules.slice(offset, offset + 100),
+        121,
+        offset === 0
+      );
     }
   });
   assert.deepEqual(result, modules);
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls.map(call => call[1]), [
-    { pagination: { offset: 0, limit: 100 }, snapshot: null },
-    { pagination: { offset: 100, limit: 100 }, snapshot: navigationSnapshot }
-  ]);
-  assert.ok(calls.every(call => call[0].includes('moduleNavigation(') &&
-    !call[0].includes('moduleEffectivePolicy') && call[2] === 'token' &&
-    call[3] === 'tenant' && call[4].tenantId === 'tenant-id' &&
-    call[4].expectedSessionId === 'session-id'));
+  assert.deepEqual(
+    calls.map((call) => call[1]),
+    [
+      { pagination: { offset: 0, limit: 100 }, snapshot: null },
+      { pagination: { offset: 100, limit: 100 }, snapshot: navigationSnapshot }
+    ]
+  );
+  assert.ok(
+    calls.every(
+      (call) =>
+        call[0].includes('moduleNavigation(') &&
+        !call[0].includes('moduleEffectivePolicy') &&
+        call[2] === 'token' &&
+        call[3] === 'tenant' &&
+        call[4].tenantId === 'tenant-id' &&
+        call[4].expectedSessionId === 'session-id'
+    )
+  );
 });
 
 test('navigation never returns a mixed or partial result when a later page changes or fails', async () => {
@@ -132,13 +169,15 @@ test('navigation never returns a mixed or partial result when a later page chang
     navigationPage([], 101, false),
     new Error('navigation changed')
   ]) {
-    await assert.rejects(api.fetchEnabledModules({
-      graphql: async (_query, { pagination }) => {
-        if (pagination.offset === 0) return navigationPage(first, 101, true);
-        if (second instanceof Error) throw second;
-        return second;
-      }
-    }));
+    await assert.rejects(
+      api.fetchEnabledModules({
+        graphql: async (_query, { pagination }) => {
+          if (pagination.offset === 0) return navigationPage(first, 101, true);
+          if (second instanceof Error) throw second;
+          return second;
+        }
+      })
+    );
   }
 });
 
@@ -199,7 +238,11 @@ test('settings write forwards its frozen request and transport scope and validat
 
 test('registry status and decisions preserve the request identity and replay key', async () => {
   const { api, requests } = client();
-  const opts = { expectedSessionId: '11111111-1111-4111-8111-111111111111', tenantId: 'tenant-id', tenantSlug: 'tenant' };
+  const opts = {
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
+    tenantId: 'tenant-id',
+    tenantSlug: 'tenant'
+  };
   const requestId = 'rpr_' + 'a'.repeat(64);
   await api.fetchRegistryPublishRequestStatus(requestId, opts);
   await api.holdRegistryPublishRequest(
@@ -218,18 +261,24 @@ test('registry status and decisions preserve the request identity and replay key
     opts,
     '22222222-2222-4222-8222-222222222222'
   );
-  assert.equal(
-    requests[0].url,
-    '/api/rustok/registry/publish/' + requestId
-  );
+  assert.equal(requests[0].url, '/api/rustok/registry/publish/' + requestId);
   assert.equal(
     requests[1].url,
     '/api/rustok/registry/publish/' + requestId + '/hold'
   );
-  assert.equal(requests[1].headers['Idempotency-Key'], '22222222-2222-4222-8222-222222222222');
-  assert.equal(requests[2].headers['Idempotency-Key'], '22222222-2222-4222-8222-222222222222');
+  assert.equal(
+    requests[1].headers['Idempotency-Key'],
+    '22222222-2222-4222-8222-222222222222'
+  );
+  assert.equal(
+    requests[2].headers['Idempotency-Key'],
+    '22222222-2222-4222-8222-222222222222'
+  );
   assert.equal(requests[1].headers.Authorization, undefined);
-  assert.equal(requests[1].headers[RUSTOK_EXPECTED_SESSION_ID_HEADER], opts.expectedSessionId);
+  assert.equal(
+    requests[1].headers[RUSTOK_EXPECTED_SESSION_ID_HEADER],
+    opts.expectedSessionId
+  );
   assert.deepEqual(JSON.parse(requests[1].body), {
     schema_version: 1,
     dry_run: false,
@@ -259,7 +308,11 @@ test('transition rollback sends the owner operation and the supplied replay key'
 
 test('yank and unyank registry release post to their canonical REST endpoints with payload', async () => {
   const { api, requests } = client();
-  const opts = { expectedSessionId: '11111111-1111-4111-8111-111111111111', tenantId: 'tenant-id', tenantSlug: 'tenant-456' };
+  const opts = {
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
+    tenantId: 'tenant-id',
+    tenantSlug: 'tenant-456'
+  };
 
   await api.yankRegistryRelease(
     'mod-a',
@@ -308,26 +361,47 @@ test('yank and unyank registry release post to their canonical REST endpoints wi
   });
 });
 
-
 test('registry signals the dispatched session on a marked 401 without replaying the write', async () => {
   const first = '11111111-1111-4111-8111-111111111111';
   const next = '22222222-2222-4222-8222-222222222222';
-  const opts = { expectedSessionId: first, tenantId: 'tenant-id', tenantSlug: 'tenant' };
+  const opts = {
+    expectedSessionId: first,
+    tenantId: 'tenant-id',
+    tenantSlug: 'tenant'
+  };
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   globalThis.window = {};
   let notices = 0;
-  const unsubscribe = subscribeAdminSessionState(first, () => { notices++; });
-  const unsubscribeNext = subscribeAdminSessionState(next, () => assert.fail('wrong lineage'));
+  const unsubscribe = subscribeAdminSessionState(first, () => {
+    notices++;
+  });
+  const unsubscribeNext = subscribeAdminSessionState(next, () =>
+    assert.fail('wrong lineage')
+  );
   const requestId = 'rpr_' + 'a'.repeat(64);
   try {
     const { api, requests } = client(undefined, () => {
       opts.expectedSessionId = next;
-      return Response.json({ code: 'UNAUTHORIZED' }, {
-        status: 401,
-        headers: { [ADMIN_SESSION_STATE_HEADER]: ADMIN_SESSION_SIGN_IN_REQUIRED }
-      });
+      return Response.json(
+        { code: 'UNAUTHORIZED' },
+        {
+          status: 401,
+          headers: {
+            [ADMIN_SESSION_STATE_HEADER]: ADMIN_SESSION_SIGN_IN_REQUIRED
+          }
+        }
+      );
     });
-    await assert.rejects(api.holdRegistryPublishRequest(requestId, undefined, undefined, false, opts, first));
+    await assert.rejects(
+      api.holdRegistryPublishRequest(
+        requestId,
+        undefined,
+        undefined,
+        false,
+        opts,
+        first
+      )
+    );
     assert.equal(notices, 1);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].headers[RUSTOK_EXPECTED_SESSION_ID_HEADER], first);
@@ -335,7 +409,8 @@ test('registry signals the dispatched session on a marked 401 without replaying 
   } finally {
     unsubscribe();
     unsubscribeNext();
-    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    if (originalWindow)
+      Object.defineProperty(globalThis, 'window', originalWindow);
     else delete globalThis.window;
   }
 });
@@ -350,7 +425,12 @@ test('native install preview requests only explicit module dependencies', async 
   };
   const { api, graphqlCalls } = client({ moduleDependencyPreview: plan });
   assert.deepEqual(
-    await api.getModuleDependencyPreview('blog', 'INSTALL', { token: 'token' }, '0.1.0'),
+    await api.getModuleDependencyPreview(
+      'blog',
+      'INSTALL',
+      { token: 'token' },
+      '0.1.0'
+    ),
     plan
   );
   assert.equal(graphqlCalls.length, 1);
@@ -358,22 +438,35 @@ test('native install preview requests only explicit module dependencies', async 
   assert.match(document, /^\s*query ModuleDependencyPreview/);
   assert.match(document, /\bmissingDependencies\b/);
   assert.doesNotMatch(document, /\b(?:addedConnectors|removedConnectors)\b/);
-  assert.deepEqual(variables, { slug: 'blog', action: 'INSTALL', version: '0.1.0' });
+  assert.deepEqual(variables, {
+    slug: 'blog',
+    action: 'INSTALL',
+    version: '0.1.0'
+  });
 });
 
 test('settings read uses the exact owner and preserves first-save revision zero', async () => {
   const tenantModuleSettings = {
-    moduleSlug: 'ai', settings: '{}', enabled: true, revision: 0
+    moduleSlug: 'ai',
+    settings: '{}',
+    enabled: true,
+    revision: 0
   };
-  const settingsSchema = [{
-    key: 'order_status', type: 'string', defaultValue: 'inherit',
-    options: ['inherit', 'enabled', 'disabled']
-  }];
+  const settingsSchema = [
+    {
+      key: 'order_status',
+      type: 'string',
+      defaultValue: 'inherit',
+      options: ['inherit', 'enabled', 'disabled']
+    }
+  ];
   const { api, graphqlCalls } = client({
-    tenantModuleSettings, marketplaceModule: { slug: 'ai', settingsSchema }
+    tenantModuleSettings,
+    marketplaceModule: { slug: 'ai', settingsSchema }
   });
   const result = await api.getTenantModuleSettings('ai', {
-    tenantId: 'tenant', expectedSessionId: 'session'
+    tenantId: 'tenant',
+    expectedSessionId: 'session'
   });
   assert.deepEqual(result, { ...tenantModuleSettings, settingsSchema });
   const [document, variables, , , scope] = graphqlCalls[0];
@@ -383,8 +476,14 @@ test('settings read uses the exact owner and preserves first-save revision zero'
   assert.deepEqual(scope, { tenantId: 'tenant', expectedSessionId: 'session' });
   for (const data of [
     { tenantModuleSettings: { ...tenantModuleSettings, moduleSlug: 'blog' } },
-    { tenantModuleSettings, marketplaceModule: { slug: 'blog', settingsSchema } }
+    {
+      tenantModuleSettings,
+      marketplaceModule: { slug: 'blog', settingsSchema }
+    }
   ]) {
-    await assert.rejects(client(data).api.getTenantModuleSettings('ai'), /unavailable/);
+    await assert.rejects(
+      client(data).api.getTenantModuleSettings('ai'),
+      /unavailable/
+    );
   }
 });

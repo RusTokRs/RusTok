@@ -23,7 +23,10 @@ import ar from '../locales/ar.json';
 import en from '../locales/en.json';
 import ru from '../locales/ru.json';
 
-type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug' | 'expectedSessionId'>;
+type ClientGqlOpts = Pick<
+  GqlOpts,
+  'tenantId' | 'tenantSlug' | 'expectedSessionId'
+>;
 
 function forumTopicMergeCopy(locale: string) {
   const normalizedLocale = locale.toLowerCase();
@@ -128,117 +131,121 @@ export function ForumTopicMerge({
             onSubmit={submit}
           >
             <fieldset disabled={submission.submitting} className='contents'>
-            <div className='space-y-5'>
-              <div className='grid gap-5 md:grid-cols-2'>
-                <label className='space-y-2 text-sm font-medium'>
-                  <span className='block'>{copy.source}</span>
-                  <select
-                    className='bg-background w-full rounded-md border px-3 py-2'
-                    value={sourceTopicId}
+              <div className='space-y-5'>
+                <div className='grid gap-5 md:grid-cols-2'>
+                  <label className='space-y-2 text-sm font-medium'>
+                    <span className='block'>{copy.source}</span>
+                    <select
+                      className='bg-background w-full rounded-md border px-3 py-2'
+                      value={sourceTopicId}
+                      onChange={(event) => {
+                        setSourceTopicId(event.target.value);
+                        setWinner(undefined);
+                        commandShapeChanged();
+                      }}
+                    >
+                      <option value=''>{copy.choose}</option>
+                      {topics
+                        .filter((topic) => topic.id !== targetTopicId)
+                        .map((topic) => (
+                          <option key={topic.id} value={topic.id}>
+                            {forumTopicMergeCandidateLabel(topic)}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className='space-y-2 text-sm font-medium'>
+                    <span className='block'>{copy.target}</span>
+                    <select
+                      className='bg-background w-full rounded-md border px-3 py-2'
+                      value={targetTopicId}
+                      onChange={(event) => {
+                        setTargetTopicId(event.target.value);
+                        setWinner(undefined);
+                        commandShapeChanged();
+                      }}
+                    >
+                      <option value=''>{copy.choose}</option>
+                      {topics
+                        .filter((topic) => topic.id !== sourceTopicId)
+                        .map((topic) => (
+                          <option key={topic.id} value={topic.id}>
+                            {forumTopicMergeCandidateLabel(topic)}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                </div>
+
+                <label className='block space-y-2 text-sm font-medium'>
+                  <span className='block'>{copy.reason}</span>
+                  <textarea
+                    className='bg-background min-h-28 w-full rounded-md border px-3 py-2'
+                    maxLength={500}
+                    placeholder={copy.reasonPlaceholder}
+                    value={reason}
                     onChange={(event) => {
-                      setSourceTopicId(event.target.value);
-                      setWinner(undefined);
+                      setReason(event.target.value);
                       commandShapeChanged();
                     }}
-                  >
-                    <option value=''>{copy.choose}</option>
-                    {topics
-                      .filter((topic) => topic.id !== targetTopicId)
-                      .map((topic) => (
-                        <option key={topic.id} value={topic.id}>
-                          {forumTopicMergeCandidateLabel(topic)}
-                        </option>
-                      ))}
-                  </select>
+                  />
                 </label>
-                <label className='space-y-2 text-sm font-medium'>
-                  <span className='block'>{copy.target}</span>
-                  <select
-                    className='bg-background w-full rounded-md border px-3 py-2'
-                    value={targetTopicId}
-                    onChange={(event) => {
-                      setTargetTopicId(event.target.value);
-                      setWinner(undefined);
-                      commandShapeChanged();
-                    }}
-                  >
-                    <option value=''>{copy.choose}</option>
-                    {topics
-                      .filter((topic) => topic.id !== sourceTopicId)
-                      .map((topic) => (
-                        <option key={topic.id} value={topic.id}>
-                          {forumTopicMergeCandidateLabel(topic)}
-                        </option>
-                      ))}
-                  </select>
-                </label>
+
+                {needsWinner ? (
+                  <fieldset className='space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4'>
+                    <legend className='px-1 text-sm font-semibold'>
+                      {copy.winner}
+                    </legend>
+                    <label className='flex items-center gap-3 text-sm'>
+                      <input
+                        type='radio'
+                        name='solution-winner'
+                        checked={winner === 'source'}
+                        onChange={() => {
+                          setWinner('source');
+                          commandShapeChanged();
+                        }}
+                      />
+                      {copy.sourceWinner}
+                    </label>
+                    <label className='flex items-center gap-3 text-sm'>
+                      <input
+                        type='radio'
+                        name='solution-winner'
+                        checked={winner === 'target'}
+                        onChange={() => {
+                          setWinner('target');
+                          commandShapeChanged();
+                        }}
+                      />
+                      {copy.targetWinner}
+                    </label>
+                  </fieldset>
+                ) : null}
+
+                <p className='border-destructive/20 bg-destructive/5 text-muted-foreground rounded-lg border px-4 py-3 text-sm'>
+                  {copy.warning}
+                </p>
               </div>
 
-              <label className='block space-y-2 text-sm font-medium'>
-                <span className='block'>{copy.reason}</span>
-                <textarea
-                  className='bg-background min-h-28 w-full rounded-md border px-3 py-2'
-                  maxLength={500}
-                  placeholder={copy.reasonPlaceholder}
-                  value={reason}
-                  onChange={(event) => {
-                    setReason(event.target.value);
-                    commandShapeChanged();
-                  }}
-                />
-              </label>
-
-              {needsWinner ? (
-                <fieldset className='space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4'>
-                  <legend className='px-1 text-sm font-semibold'>
-                    {copy.winner}
-                  </legend>
-                  <label className='flex items-center gap-3 text-sm'>
-                    <input
-                      type='radio'
-                      name='solution-winner'
-                      checked={winner === 'source'}
-                      onChange={() => {
-                        setWinner('source');
-                        commandShapeChanged();
-                      }}
-                    />
-                    {copy.sourceWinner}
-                  </label>
-                  <label className='flex items-center gap-3 text-sm'>
-                    <input
-                      type='radio'
-                      name='solution-winner'
-                      checked={winner === 'target'}
-                      onChange={() => {
-                        setWinner('target');
-                        commandShapeChanged();
-                      }}
-                    />
-                    {copy.targetWinner}
-                  </label>
-                </fieldset>
-              ) : null}
-
-              <p className='border-destructive/20 bg-destructive/5 text-muted-foreground rounded-lg border px-4 py-3 text-sm'>
-                {copy.warning}
-              </p>
-            </div>
-
-            <aside className='bg-muted/20 rounded-xl border p-5 xl:sticky xl:top-6 xl:self-start'>
-              <p className='text-muted-foreground text-xs font-semibold tracking-wider uppercase'>
-                {copy.retryIdentity}
-              </p>
-              <p dir='ltr' className='mt-3 font-mono text-xs break-all'>
-                {operationId}
-              </p>
-              <p className='text-muted-foreground mt-4 text-xs leading-5'>
-                {copy.retryHint}
-              </p>
-              <Button className='mt-6 w-full' type='submit' disabled={submission.submitting}>
-                {submission.submitting ? copy.pending : copy.submit}
-              </Button>
-            </aside>
+              <aside className='bg-muted/20 rounded-xl border p-5 xl:sticky xl:top-6 xl:self-start'>
+                <p className='text-muted-foreground text-xs font-semibold tracking-wider uppercase'>
+                  {copy.retryIdentity}
+                </p>
+                <p dir='ltr' className='mt-3 font-mono text-xs break-all'>
+                  {operationId}
+                </p>
+                <p className='text-muted-foreground mt-4 text-xs leading-5'>
+                  {copy.retryHint}
+                </p>
+                <Button
+                  className='mt-6 w-full'
+                  type='submit'
+                  disabled={submission.submitting}
+                >
+                  {submission.submitting ? copy.pending : copy.submit}
+                </Button>
+              </aside>
             </fieldset>
           </form>
         </CardContent>

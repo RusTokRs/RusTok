@@ -189,15 +189,23 @@ test('empty or invalid discussion documents never reach the owner write', async 
 
 test('callbacks from replaced or unmounted frames cannot overwrite the owner draft', () => {
   const callbackStart = source.indexOf('  function onFrameChange(');
-  const callbackEnd = source.indexOf('\n\n  async function submit(', callbackStart);
-  const callbackSource = stripTypeScriptTypes(source.slice(callbackStart, callbackEnd));
+  const callbackEnd = source.indexOf(
+    '\n\n  async function submit(',
+    callbackStart
+  );
+  const callbackSource = stripTypeScriptTypes(
+    source.slice(callbackStart, callbackEnd)
+  );
   const mountedRef = { current: true };
   const frameEpochRef = { current: 4 };
   const received = [];
-  const createCallback = (frameEpoch) => compileFunction(
-    `${callbackSource}\nreturn onFrameChange;`,
-    ['mountedRef', 'frameEpochRef', 'frameEpoch', 'updateDocument']
-  )(mountedRef, frameEpochRef, frameEpoch, (value) => received.push(value));
+  const createCallback = (frameEpoch) =>
+    compileFunction(`${callbackSource}\nreturn onFrameChange;`, [
+      'mountedRef',
+      'frameEpochRef',
+      'frameEpoch',
+      'updateDocument'
+    ])(mountedRef, frameEpochRef, frameEpoch, (value) => received.push(value));
 
   const old = createCallback(4);
   old(document('Current frame'));
@@ -207,5 +215,8 @@ test('callbacks from replaced or unmounted frames cannot overwrite the owner dra
   current(document('New frame'));
   mountedRef.current = false;
   current(document('Unmounted frame'));
-  assert.deepEqual(received, [document('Current frame'), document('New frame')]);
+  assert.deepEqual(received, [
+    document('Current frame'),
+    document('New frame')
+  ]);
 });

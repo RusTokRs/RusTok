@@ -14,10 +14,11 @@ const baseConfig = {
   outputFileTracingRoot: path.resolve(__dirname, '../..'),
 
   async rewrites() {
-    const apiBaseUrl =
-      (process.env.RUSTOK_API_URL ??
-        process.env.NEXT_PUBLIC_API_URL ??
-        'http://localhost:5150').replace(/\/+$/, '');
+    const apiBaseUrl = (
+      process.env.RUSTOK_API_URL ??
+      process.env.NEXT_PUBLIC_API_URL ??
+      'http://localhost:5150'
+    ).replace(/\/+$/, '');
     return [
       {
         source: '/api/graphql',

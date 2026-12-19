@@ -178,9 +178,22 @@ export const columns: ColumnDef<StockFeatures, ProductListItem, any>[] = [
 ];
 
 /** Keep the shared column contract and bind owner actions only on the mounted catalog. */
-export function catalogColumns(blocked: boolean, onOperation: (operation: CatalogOperation, ids: string[]) => Promise<boolean>): typeof columns {
-  return columns.map((column) => column.id === 'actions' ? {
-    ...column,
-    cell: ({ row }) => <CellAction data={row.original} blocked={blocked} onOperation={onOperation} />
-  } : column);
+export function catalogColumns(
+  blocked: boolean,
+  onOperation: (operation: CatalogOperation, ids: string[]) => Promise<boolean>
+): typeof columns {
+  return columns.map((column) =>
+    column.id === 'actions'
+      ? {
+          ...column,
+          cell: ({ row }) => (
+            <CellAction
+              data={row.original}
+              blocked={blocked}
+              onOperation={onOperation}
+            />
+          )
+        }
+      : column
+  );
 }

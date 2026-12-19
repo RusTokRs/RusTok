@@ -195,7 +195,10 @@ for (const [name, overrides] of [
   ['new', { isNew: true }],
   ['missing owner callback', { onChangeStatus: undefined }],
   ['loading variant recovery', { variantRecoveryReady: false }],
-  ['unavailable variant recovery', { variantRecoveryError: 'Recovery unavailable' }],
+  [
+    'unavailable variant recovery',
+    { variantRecoveryError: 'Recovery unavailable' }
+  ],
   ['pending variant operation', { pendingVariantOperation: 'variant_update' }]
 ]) {
   test(`status handler refuses a ${name} editor`, async () => {
@@ -301,10 +304,7 @@ test('editor initialization restores recovery before enabling writes, including 
 
 test('all host editor mounts bind the route resource, and a missing Product exposes recovery only', () => {
   const route = readFileSync(
-    new URL(
-      './pages/product-editor-workspace.tsx',
-      import.meta.url
-    ),
+    new URL('./pages/product-editor-workspace.tsx', import.meta.url),
     'utf8'
   );
   assert.equal((route.match(/<ProductEditorPage\b/g) || []).length, 3);
@@ -315,9 +315,18 @@ test('all host editor mounts bind the route resource, and a missing Product expo
     route.indexOf('  if (!product) {'),
     route.indexOf('  const effectiveForm = result.data')
   );
-  assert.match(route, /const hasProductRecovery = isProductEditorIntent\(editorIntent\)/);
-  assert.match(route, /const hasVariantRecovery = isProductEditorIntent\(variantIntent\)/);
-  assert.match(missing, /if \(!hasProductRecovery && !hasVariantRecovery\)\s*\{\s*return <p role='alert'>\{productReadFailed \? 'Product data could not be loaded\.' : 'Product not found\.'\}<\/p>/);
+  assert.match(
+    route,
+    /const hasProductRecovery = isProductEditorIntent\(editorIntent\)/
+  );
+  assert.match(
+    route,
+    /const hasVariantRecovery = isProductEditorIntent\(variantIntent\)/
+  );
+  assert.match(
+    missing,
+    /if \(!hasProductRecovery && !hasVariantRecovery\)\s*\{\s*return\s*\(?\s*<p role='alert'>\s*\{productReadFailed\s*\?\s*'Product data could not be loaded\.'\s*:\s*'Product not found\.'\}\s*<\/p>/
+  );
   assert.match(missing, /\brecoveryOnly\b/);
   assert.match(missing, /onDeleteProduct=\{deleteProductAction\}/);
 });
@@ -329,10 +338,15 @@ test('product editor loads exact-locale EAV values and retains all dirty locale 
   assert.match(editor, /buildProductAttributeValueBatches/);
   assert.match(editor, /attributeValuesReady/);
   assert.match(actions, /async function fetchProductAttributeValuesAction/);
-  assert.match(productRoute, /fetchAttributeValues=\{fetchProductAttributeValuesAction\}/);
-  assert.match(productRoute, /initialAttributeValuesLoaded=\{attributeValuesLoaded\}/);
+  assert.match(
+    productRoute,
+    /fetchAttributeValues=\{fetchProductAttributeValuesAction\}/
+  );
+  assert.match(
+    productRoute,
+    /initialAttributeValuesLoaded=\{attributeValuesLoaded\}/
+  );
 });
-
 
 const variantTestProductId = '00000000-0000-4000-8000-000000000001';
 const variantTestId = '00000000-0000-4000-8000-000000000002';
@@ -340,7 +354,13 @@ const variantTestId = '00000000-0000-4000-8000-000000000002';
 function loadVariantDeleteHandler({ revision = 7, onDeleteVariant } = {}) {
   const state = { revision, saving: false, error: null, refreshed: false };
   const writer = new ProductWriteAttempt(
-    memoryJournal(variantTestProductId, undefined, testScope, undefined, 'product_variant')
+    memoryJournal(
+      variantTestProductId,
+      undefined,
+      testScope,
+      undefined,
+      'product_variant'
+    )
   );
   const context = {
     Error,
@@ -378,11 +398,21 @@ function loadVariantDeleteHandler({ revision = 7, onDeleteVariant } = {}) {
   return { run, state };
 }
 
-async function loadVariantResumeHandler({ revision = 7, variants, onDeleteVariant }) {
+async function loadVariantResumeHandler({
+  revision = 7,
+  variants,
+  onDeleteVariant
+}) {
   const state = { revision, saving: false, error: null, refreshed: false };
   const storage = { text: null, locked: false };
   const writer = new ProductWriteAttempt(
-    memoryJournal(variantTestProductId, storage, testScope, undefined, 'product_variant')
+    memoryJournal(
+      variantTestProductId,
+      storage,
+      testScope,
+      undefined,
+      'product_variant'
+    )
   );
   const request = {
     id: variantTestProductId,
@@ -493,10 +523,24 @@ test('recovered Variant deletion advances only when this page still has the pre-
 });
 
 test('editor bootstrap requests exact rows beyond the interface locale', () => {
-  const productApi = readFileSync(new URL('./api/products.ts', import.meta.url), 'utf8');
-  const query = productApi.match(/export const PRODUCT_DETAIL_QUERY = `([^`]+)`/)?.[1];
+  const productApi = readFileSync(
+    new URL('./api/products.ts', import.meta.url),
+    'utf8'
+  );
+  const query = productApi.match(
+    /export const PRODUCT_DETAIL_QUERY = `([^`]+)`/
+  )?.[1];
   assert.ok(query);
-  assert.match(query, /product\(tenantId: \$tenantId, id: \$id, locale: \$locale, includeAllTranslations: true\)/);
-  assert.match(query, /translations\s*\{\s*locale\s+title\s+handle\s+description/);
-  assert.match(productRoute, /item\.locale === languageSelection\?\.defaultLocale/);
+  assert.match(
+    query,
+    /product\(tenantId: \$tenantId, id: \$id, locale: \$locale, includeAllTranslations: true\)/
+  );
+  assert.match(
+    query,
+    /translations\s*\{\s*locale\s+title\s+handle\s+description/
+  );
+  assert.match(
+    productRoute,
+    /item\.locale === languageSelection\?\.defaultLocale/
+  );
 });

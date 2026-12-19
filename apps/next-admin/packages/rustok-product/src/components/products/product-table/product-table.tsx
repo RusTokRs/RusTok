@@ -2,7 +2,10 @@
 
 import { useMemo } from 'react';
 import { Button } from '@/shared/ui/shadcn/button';
-import { MAX_CATALOG_BATCH, type CatalogOperation } from '../../../catalog-batch';
+import {
+  MAX_CATALOG_BATCH,
+  type CatalogOperation
+} from '../../../catalog-batch';
 import { DataTableShell } from '@/widgets/data-table/data-table-shell';
 import type {
   ProductCatalogFacet,
@@ -25,7 +28,10 @@ interface ProductTableProps {
   perPage: number;
   routeQuery: Record<string, string>;
   writeBlocked?: boolean;
-  onCatalogOperation?: (operation: CatalogOperation, ids: string[]) => Promise<boolean>;
+  onCatalogOperation?: (
+    operation: CatalogOperation,
+    ids: string[]
+  ) => Promise<boolean>;
 }
 
 export function ProductTable({
@@ -43,7 +49,13 @@ export function ProductTable({
   writeBlocked = false,
   onCatalogOperation
 }: ProductTableProps) {
-  const columns = useMemo(() => onCatalogOperation ? catalogColumns(writeBlocked, onCatalogOperation) : readOnlyColumns, [writeBlocked, onCatalogOperation]);
+  const columns = useMemo(
+    () =>
+      onCatalogOperation
+        ? catalogColumns(writeBlocked, onCatalogOperation)
+        : readOnlyColumns,
+    [writeBlocked, onCatalogOperation]
+  );
   return (
     <div className='space-y-4'>
       <ProductCatalogFilters
@@ -66,24 +78,70 @@ export function ProductTable({
         routeQuery={routeQuery}
         renderToolbar={(table) => {
           if (!onCatalogOperation) return null;
-          const selected = data.filter((item) => table.state.rowSelection[item.id]).map((item) => item.id);
+          const selected = data
+            .filter((item) => table.state.rowSelection[item.id])
+            .map((item) => item.id);
           if (!selected.length) return null;
           const disabled = writeBlocked || selected.length > MAX_CATALOG_BATCH;
           const start = (operation: CatalogOperation) => {
             if (disabled || !onCatalogOperation) return;
-            if (operation === 'DELETE' && !window.confirm(`Delete ${selected.length} selected Products? This cannot be undone.`)) return;
+            if (
+              operation === 'DELETE' &&
+              !window.confirm(
+                `Delete ${selected.length} selected Products? This cannot be undone.`
+              )
+            )
+              return;
             void onCatalogOperation(operation, selected).then((accepted) => {
               if (accepted) table.setRowSelection({});
             });
           };
-          return <div className='flex flex-wrap items-center gap-2'>
-            <span className='text-xs'>{selected.length} selected on this page</span>
-            <Button size='sm' variant='outline' disabled={disabled} onClick={() => start('ACTIVE')}>Publish</Button>
-            <Button size='sm' variant='outline' disabled={disabled} onClick={() => start('DRAFT')}>Draft</Button>
-            <Button size='sm' variant='outline' disabled={disabled} onClick={() => start('ARCHIVED')}>Archive</Button>
-            <Button size='sm' variant='destructive' disabled={disabled} onClick={() => start('DELETE')}>Delete</Button>
-            <Button size='sm' variant='ghost' onClick={() => table.setRowSelection({})}>Clear</Button>
-          </div>;
+          return (
+            <div className='flex flex-wrap items-center gap-2'>
+              <span className='text-xs'>
+                {selected.length} selected on this page
+              </span>
+              <Button
+                size='sm'
+                variant='outline'
+                disabled={disabled}
+                onClick={() => start('ACTIVE')}
+              >
+                Publish
+              </Button>
+              <Button
+                size='sm'
+                variant='outline'
+                disabled={disabled}
+                onClick={() => start('DRAFT')}
+              >
+                Draft
+              </Button>
+              <Button
+                size='sm'
+                variant='outline'
+                disabled={disabled}
+                onClick={() => start('ARCHIVED')}
+              >
+                Archive
+              </Button>
+              <Button
+                size='sm'
+                variant='destructive'
+                disabled={disabled}
+                onClick={() => start('DELETE')}
+              >
+                Delete
+              </Button>
+              <Button
+                size='sm'
+                variant='ghost'
+                onClick={() => table.setRowSelection({})}
+              >
+                Clear
+              </Button>
+            </div>
+          );
         }}
       />
     </div>

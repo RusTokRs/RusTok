@@ -49,12 +49,22 @@ test('the Product editor reads only enabled catalog owners', async () => {
   );
 
   const disabled = await loader({ locale: 'ru' }, 'product', {
-    brand: false, bundles: false, relations: false
+    brand: false,
+    bundles: false,
+    relations: false
   });
-  assert.deepEqual(calls, ['categories', 'product', 'site-languages', 'attributes']);
+  assert.deepEqual(calls, [
+    'categories',
+    'product',
+    'site-languages',
+    'attributes'
+  ]);
   assert.equal(disabled.languageSelection, languageSelection);
   assert.equal(disabled.initialEditorLocale, 'ru');
-  assert.deepEqual(editReads, [['form', 'ru'], ['values', 'ru']]);
+  assert.deepEqual(editReads, [
+    ['form', 'ru'],
+    ['values', 'ru']
+  ]);
   assert.equal(disabled.brands, undefined);
   assert.equal(disabled.bundles.value, null);
   assert.equal(disabled.relations.value, null);
@@ -62,17 +72,38 @@ test('the Product editor reads only enabled catalog owners', async () => {
   calls.length = 0;
   editReads.length = 0;
   const fallback = await loader({ locale: 'en' }, 'product', {
-    brand: true, bundles: false, relations: true
+    brand: true,
+    bundles: false,
+    relations: true
   });
   assert.equal(fallback.initialEditorLocale, 'fr');
-  assert.deepEqual(editReads, [['form', 'fr'], ['values', 'fr']]);
-  assert.deepEqual(calls, ['categories', 'brand', 'product', 'site-languages', 'attributes', 'relations']);
+  assert.deepEqual(editReads, [
+    ['form', 'fr'],
+    ['values', 'fr']
+  ]);
+  assert.deepEqual(calls, [
+    'categories',
+    'brand',
+    'product',
+    'site-languages',
+    'attributes',
+    'relations'
+  ]);
 });
 
 test('Next starts and seeds its attribute draft in the owner read locale', () => {
-  const page = readFileSync(new URL('./pages/product-editor-page.tsx', import.meta.url), 'utf8');
+  const page = readFileSync(
+    new URL('./pages/product-editor-page.tsx', import.meta.url),
+    'utf8'
+  );
   assert.match(workspace, /initialEditorLocale=\{initialEditorLocale\}/);
   assert.match(page, /: initialEditorLocale;/);
-  assert.match(page, /\[initialEditorLocale\]: toProductAttributeValueMap\(initialAttributeValues\)/);
-  assert.match(page, /new Set\(initialAttributeValuesLoaded && initialEditorLocale \? \[initialEditorLocale\] : \[\]\)/);
+  assert.match(
+    page,
+    /\[initialEditorLocale\]:\s*toProductAttributeValueMap\(\s*initialAttributeValues\s*\)/
+  );
+  assert.match(
+    page,
+    /new Set\(\s*initialAttributeValuesLoaded && initialEditorLocale\s*\?\s*\[initialEditorLocale\]\s*:\s*\[\]\s*\)/
+  );
 });

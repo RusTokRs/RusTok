@@ -27,7 +27,8 @@ interface AttributeOptionsDialogProps {
   onOpenChange: (open: boolean) => void;
   retryScope: string;
   onCreateOption: (
-    payload: CreateProductAttributeOptionPayload, idempotencyKey: string
+    payload: CreateProductAttributeOptionPayload,
+    idempotencyKey: string
   ) => Promise<void>;
 }
 
@@ -72,9 +73,14 @@ export function AttributeOptionsDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!attribute || sending.current) return;
-    if (attempt.current && (attempt.current.scope !== retryScope ||
-        attempt.current.input.attributeId !== attribute.id)) {
-      toast.error('The dictionary context changed. Reopen the original context to retry.');
+    if (
+      attempt.current &&
+      (attempt.current.scope !== retryScope ||
+        attempt.current.input.attributeId !== attribute.id)
+    ) {
+      toast.error(
+        'The dictionary context changed. Reopen the original context to retry.'
+      );
       return;
     }
     if (!label.trim()) {
@@ -86,7 +92,12 @@ export function AttributeOptionsDialog({
       return;
     }
     const position = Number(positionInput);
-    if (!/^\d+$/u.test(positionInput) || !Number.isInteger(position) || position < 0 || position > 2147483647) {
+    if (
+      !/^\d+$/u.test(positionInput) ||
+      !Number.isInteger(position) ||
+      position < 0 ||
+      position > 2147483647
+    ) {
       toast.error('Position must be a non-negative whole number');
       return;
     }
@@ -95,7 +106,12 @@ export function AttributeOptionsDialog({
     const requested = attempt.current ?? {
       scope: retryScope,
       key: crypto.randomUUID(),
-      input: { attributeId: attribute.id, label: label.trim(), code: code.trim(), position }
+      input: {
+        attributeId: attribute.id,
+        label: label.trim(),
+        code: code.trim(),
+        position
+      }
     };
     attempt.current = requested;
     sending.current = true;
@@ -112,14 +128,24 @@ export function AttributeOptionsDialog({
     } catch (err) {
       // On the first send, the explicit authorization rejection occurred before
       // the write. A rejection on a later retry cannot settle an earlier send.
-      const permissionDenied = err instanceof GraphqlError && err.code === 'PERMISSION_DENIED';
-      if (isDefinitiveOwnerWriteRefusal(err) || (permissionDenied && !retryingUnknown)) {
+      const permissionDenied =
+        err instanceof GraphqlError && err.code === 'PERMISSION_DENIED';
+      if (
+        isDefinitiveOwnerWriteRefusal(err) ||
+        (permissionDenied && !retryingUnknown)
+      ) {
         attempt.current = null;
         setRetryPending(false);
-        toast.error(err instanceof Error ? err.message : 'The dictionary rejected the option.');
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : 'The dictionary rejected the option.'
+        );
       } else {
         setRetryPending(true);
-        toast.error('The result is unknown. Retry the same shared dictionary request.');
+        toast.error(
+          'The result is unknown. Retry the same shared dictionary request.'
+        );
       }
     } finally {
       sending.current = false;
@@ -130,9 +156,19 @@ export function AttributeOptionsDialog({
   if (!attribute) return null;
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!sending.current && !attempt.current) onOpenChange(next); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!sending.current && !attempt.current) onOpenChange(next);
+      }}
+    >
       <DialogContent className='sm:max-w-[450px]'>
-        <form onSubmit={(event) => { event.stopPropagation(); void handleSubmit(event); }}>
+        <form
+          onSubmit={(event) => {
+            event.stopPropagation();
+            void handleSubmit(event);
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Add Option to {attribute.label}</DialogTitle>
             <DialogDescription>
@@ -198,8 +234,10 @@ export function AttributeOptionsDialog({
                   <Loader2 className='mr-1.5 h-4 w-4 animate-spin' />
                   Adding...
                 </>
+              ) : retryPending ? (
+                'Retry same request'
               ) : (
-                retryPending ? 'Retry same request' : 'Add Option'
+                'Add Option'
               )}
             </Button>
           </DialogFooter>

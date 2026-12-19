@@ -21,7 +21,8 @@ export function ProductRelations({ productId }: { productId: string }) {
     return fetchProductRelations(graphqlScope, productId);
   }, [graphqlScope, productId]);
   const { result, reload } = useAdminQuery(load);
-  if (loading || result.status === 'loading') return <p role='status'>Loading product relations…</p>;
+  if (loading || result.status === 'loading')
+    return <p role='status'>Loading product relations…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!graphqlScope) return null;
   return (
@@ -30,7 +31,8 @@ export function ProductRelations({ productId }: { productId: string }) {
       productId={productId}
       relations={result.data}
       onSearchProducts={async (search) =>
-        (await listProducts(graphqlScope, { search, perPage: 20 }, locale)).items
+        (await listProducts(graphqlScope, { search, perPage: 20 }, locale))
+          .items
       }
       onAddRelation={async (input, idempotencyKey) => {
         await addProductRelation(graphqlScope, input, idempotencyKey);

@@ -243,7 +243,10 @@ export async function listWorkflows(
   const data = await graphqlRequest<
     Record<string, never>,
     { workflows: WorkflowSummary[] }
-  >(WORKFLOWS_QUERY, {}, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(WORKFLOWS_QUERY, {}, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
   return data.workflows;
 }
 
@@ -258,7 +261,10 @@ export async function getWorkflow(
   const data = await graphqlRequest<
     { id: string },
     { workflow: WorkflowResponse | null }
-  >(WORKFLOW_QUERY, { id: cleanId }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(WORKFLOW_QUERY, { id: cleanId }, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
   return data.workflow;
 }
 
@@ -298,7 +304,10 @@ export async function createWorkflow(
   const data = await graphqlRequest<
     { input: CreateWorkflowInput },
     { createWorkflow: string }
-  >(CREATE_WORKFLOW_MUTATION, { input: payload }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(CREATE_WORKFLOW_MUTATION, { input: payload }, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
   return data.createWorkflow;
 }
 
@@ -510,7 +519,10 @@ export async function listWorkflowTemplates(
   const data = await graphqlRequest<
     Record<string, never>,
     { workflowTemplates: WorkflowTemplate[] }
-  >(WORKFLOW_TEMPLATES_QUERY, {}, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(WORKFLOW_TEMPLATES_QUERY, {}, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
   return data.workflowTemplates;
 }
 

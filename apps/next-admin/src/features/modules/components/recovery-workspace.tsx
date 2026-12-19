@@ -1,6 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react';
 import { toast } from 'sonner';
 import { useTranslations } from '@rustok/next-fluent/client';
 import {
@@ -82,7 +88,9 @@ export function RecoveryWorkspace({
 
   useEffect(() => {
     void refresh();
-    return () => { generation.current += 1; };
+    return () => {
+      generation.current += 1;
+    };
   }, [refresh]);
 
   const execute = async (

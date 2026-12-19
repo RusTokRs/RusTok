@@ -1,17 +1,31 @@
 'use client';
 
 import { useTranslations } from '@rustok/next-fluent/client';
-import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/shadcn/card';
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle
+} from '@/shared/ui/shadcn/card';
 import type { EmailSettings } from '../api/email';
 
 interface EmailSettingsFormProps {
   initialSettings: EmailSettings;
 }
 
-export function EmailSettingsForm({ initialSettings: settings }: EmailSettingsFormProps) {
+export function EmailSettingsForm({
+  initialSettings: settings
+}: EmailSettingsFormProps) {
   const t = useTranslations('email');
   const fields = [
-    [t('general.enabled'), t(settings.enabled && settings.provider === 'smtp' ? 'stateEnabled' : 'stateDisabled')],
+    [
+      t('general.enabled'),
+      t(
+        settings.enabled && settings.provider === 'smtp'
+          ? 'stateEnabled'
+          : 'stateDisabled'
+      )
+    ],
     [t('provider'), settings.provider],
     [t('general.from'), settings.from],
     [t('general.resetBaseUrl'), settings.resetBaseUrl ?? t('notAvailable')],
@@ -26,7 +40,9 @@ export function EmailSettingsForm({ initialSettings: settings }: EmailSettingsFo
         <CardTitle>{t('title')}</CardTitle>
       </CardHeader>
       <CardContent className='space-y-4'>
-        <p role='status' className='text-sm text-muted-foreground'>{t('deploymentNotice')}</p>
+        <p role='status' className='text-muted-foreground text-sm'>
+          {t('deploymentNotice')}
+        </p>
         <dl className='space-y-3'>
           {fields.map(([label, value]) => (
             <div key={label}>

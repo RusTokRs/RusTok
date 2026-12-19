@@ -32,8 +32,20 @@ test('category hierarchy tolerates missing parents and cycles without looping', 
   const options = buildCategoryHierarchyOptions([
     { id: 'a', parentId: 'b', code: 'a', slug: 'a', name: 'A' },
     { id: 'b', parentId: 'a', code: 'b', slug: 'b', name: 'B' },
-    { id: 'orphan', parentId: 'missing', code: 'orphan', slug: 'orphan', name: 'Orphan' },
-    { id: 'without-slug', parentId: 'missing', code: 'fallback', slug: '', name: 'Fallback' }
+    {
+      id: 'orphan',
+      parentId: 'missing',
+      code: 'orphan',
+      slug: 'orphan',
+      name: 'Orphan'
+    },
+    {
+      id: 'without-slug',
+      parentId: 'missing',
+      code: 'fallback',
+      slug: '',
+      name: 'Fallback'
+    }
   ]);
 
   assert.deepEqual(options, [

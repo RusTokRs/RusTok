@@ -32,7 +32,12 @@ export default async function FulfillmentsPage({ searchParams }: PageProps) {
       pageDescription='Shipment fulfillments with carrier tracking and delivery progress.'
     >
       <div className='flex flex-1 flex-col space-y-4'>
-        <FulfillmentsList page={page} perPage={perPage} status={status} orderId={orderId} />
+        <FulfillmentsList
+          page={page}
+          perPage={perPage}
+          status={status}
+          orderId={orderId}
+        />
       </div>
     </PageContainer>
   );

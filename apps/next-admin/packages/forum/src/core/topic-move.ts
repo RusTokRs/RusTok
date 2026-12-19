@@ -58,7 +58,9 @@ export function buildForumTopicMoveCommand(input: {
   }
   if ([...reason].length > MAX_FORUM_TOPIC_MOVE_REASON_LENGTH) {
     throw new Error(
-      'Move reason must not exceed ' + MAX_FORUM_TOPIC_MOVE_REASON_LENGTH + ' characters.'
+      'Move reason must not exceed ' +
+        MAX_FORUM_TOPIC_MOVE_REASON_LENGTH +
+        ' characters.'
     );
   }
   if (/[\u0000-\u001f\u007f]/u.test(reason)) {

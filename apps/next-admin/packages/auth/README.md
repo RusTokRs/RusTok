@@ -85,3 +85,8 @@ may differ. Status filtering supports Active, Inactive and Banned; invitations
 are not a user status. The table uses the server page and total without local
 filtering or sorting. The page size passed to the server and the pager is
 bounded to 100.
+
+The sign-in and registration routes import the dedicated
+`@rustok/auth-admin/sign-in` and `@rustok/auth-admin/sign-up` entries. These
+server entries load their messages through Next Fluent and are not exported by
+the browser-safe `@rustok/auth-admin` entry.

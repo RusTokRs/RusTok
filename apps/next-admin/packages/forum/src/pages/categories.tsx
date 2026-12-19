@@ -13,8 +13,15 @@ export function ForumCategories() {
     return fetchAdminCategoryTree(graphqlScope);
   }, [graphqlScope]);
   const { result } = useAdminQuery(load);
-  if (loading || result.status === 'loading') return <p role='status'>Loading forum categories…</p>;
+  if (loading || result.status === 'loading')
+    return <p role='status'>Loading forum categories…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!graphqlScope) return null;
-  return <CategoryTreeAdmin key={scope?.key} initialCategories={result.data} gqlOpts={graphqlScope} />;
+  return (
+    <CategoryTreeAdmin
+      key={scope?.key}
+      initialCategories={result.data}
+      gqlOpts={graphqlScope}
+    />
+  );
 }

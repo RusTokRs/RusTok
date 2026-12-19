@@ -17,7 +17,10 @@ import {
 import en from './reply-range/locales/en.json';
 import ru from './reply-range/locales/ru.json';
 
-type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug' | 'expectedSessionId'>;
+type ClientGqlOpts = Pick<
+  GqlOpts,
+  'tenantId' | 'tenantSlug' | 'expectedSessionId'
+>;
 
 export function ForumTopicReplyRange({
   topics,
@@ -103,116 +106,120 @@ export function ForumTopicReplyRange({
             onSubmit={submit}
           >
             <fieldset disabled={submission.submitting} className='contents'>
-            <div className='space-y-6'>
-              <div className='grid gap-5 md:grid-cols-2'>
-                <label className='space-y-2 text-sm font-medium'>
-                  <span className='block'>{copy.source}</span>
-                  <select
-                    className='bg-background w-full rounded-md border px-3 py-2'
-                    value={sourceTopicId}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      setSourceTopicId(value);
-                      if (targetTopicId === value) {
-                        setTargetTopicId('');
-                      }
-                      commandShapeChanged();
-                    }}
-                  >
-                    <option value=''>{copy.choose}</option>
-                    {orderedTopics.map((topic) => (
-                      <option key={topic.id} value={topic.id}>
-                        {topic.title} · {topic.replyCount} replies
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className='space-y-2 text-sm font-medium'>
-                  <span className='block'>{copy.target}</span>
-                  <select
-                    className='bg-background w-full rounded-md border px-3 py-2'
-                    value={targetTopicId}
-                    onChange={(event) => {
-                      setTargetTopicId(event.target.value);
-                      commandShapeChanged();
-                    }}
-                  >
-                    <option value=''>{copy.choose}</option>
-                    {orderedTopics
-                      .filter((topic) => topic.id !== sourceTopicId)
-                      .map((topic) => (
+              <div className='space-y-6'>
+                <div className='grid gap-5 md:grid-cols-2'>
+                  <label className='space-y-2 text-sm font-medium'>
+                    <span className='block'>{copy.source}</span>
+                    <select
+                      className='bg-background w-full rounded-md border px-3 py-2'
+                      value={sourceTopicId}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setSourceTopicId(value);
+                        if (targetTopicId === value) {
+                          setTargetTopicId('');
+                        }
+                        commandShapeChanged();
+                      }}
+                    >
+                      <option value=''>{copy.choose}</option>
+                      {orderedTopics.map((topic) => (
                         <option key={topic.id} value={topic.id}>
                           {topic.title} · {topic.replyCount} replies
                         </option>
                       ))}
-                  </select>
-                </label>
-              </div>
+                    </select>
+                  </label>
 
-              <div className='grid gap-5 md:grid-cols-2'>
-                <label className='space-y-2 text-sm font-medium'>
-                  <span className='block'>{copy.startPosition}</span>
-                  <input
-                    className='bg-background w-full rounded-md border px-3 py-2'
-                    type='number'
-                    min={1}
-                    step={1}
-                    value={startPosition}
+                  <label className='space-y-2 text-sm font-medium'>
+                    <span className='block'>{copy.target}</span>
+                    <select
+                      className='bg-background w-full rounded-md border px-3 py-2'
+                      value={targetTopicId}
+                      onChange={(event) => {
+                        setTargetTopicId(event.target.value);
+                        commandShapeChanged();
+                      }}
+                    >
+                      <option value=''>{copy.choose}</option>
+                      {orderedTopics
+                        .filter((topic) => topic.id !== sourceTopicId)
+                        .map((topic) => (
+                          <option key={topic.id} value={topic.id}>
+                            {topic.title} · {topic.replyCount} replies
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className='grid gap-5 md:grid-cols-2'>
+                  <label className='space-y-2 text-sm font-medium'>
+                    <span className='block'>{copy.startPosition}</span>
+                    <input
+                      className='bg-background w-full rounded-md border px-3 py-2'
+                      type='number'
+                      min={1}
+                      step={1}
+                      value={startPosition}
+                      onChange={(event) => {
+                        setStartPosition(event.target.value);
+                        commandShapeChanged();
+                      }}
+                    />
+                  </label>
+                  <label className='space-y-2 text-sm font-medium'>
+                    <span className='block'>{copy.endPosition}</span>
+                    <input
+                      className='bg-background w-full rounded-md border px-3 py-2'
+                      type='number'
+                      min={1}
+                      step={1}
+                      value={endPosition}
+                      onChange={(event) => {
+                        setEndPosition(event.target.value);
+                        commandShapeChanged();
+                      }}
+                    />
+                  </label>
+                </div>
+
+                <label className='block space-y-2 text-sm font-medium'>
+                  <span className='block'>{copy.reason}</span>
+                  <textarea
+                    className='bg-background min-h-28 w-full rounded-md border px-3 py-2'
+                    maxLength={500}
+                    value={reason}
                     onChange={(event) => {
-                      setStartPosition(event.target.value);
+                      setReason(event.target.value);
                       commandShapeChanged();
                     }}
                   />
                 </label>
-                <label className='space-y-2 text-sm font-medium'>
-                  <span className='block'>{copy.endPosition}</span>
-                  <input
-                    className='bg-background w-full rounded-md border px-3 py-2'
-                    type='number'
-                    min={1}
-                    step={1}
-                    value={endPosition}
-                    onChange={(event) => {
-                      setEndPosition(event.target.value);
-                      commandShapeChanged();
-                    }}
-                  />
-                </label>
+
+                <p className='text-muted-foreground rounded-lg border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-sm'>
+                  {copy.warning}
+                </p>
               </div>
 
-              <label className='block space-y-2 text-sm font-medium'>
-                <span className='block'>{copy.reason}</span>
-                <textarea
-                  className='bg-background min-h-28 w-full rounded-md border px-3 py-2'
-                  maxLength={500}
-                  value={reason}
-                  onChange={(event) => {
-                    setReason(event.target.value);
-                    commandShapeChanged();
-                  }}
-                />
-              </label>
-
-              <p className='text-muted-foreground rounded-lg border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-sm'>
-                {copy.warning}
-              </p>
-            </div>
-
-            <aside className='bg-muted/20 rounded-xl border p-5 xl:sticky xl:top-6 xl:self-start'>
-              <p className='text-muted-foreground text-xs font-semibold tracking-wider uppercase'>
-                {copy.retryIdentity}
-              </p>
-              <p className='mt-3 font-mono text-xs break-all'>
-                {identity.operationId}
-              </p>
-              <p className='text-muted-foreground mt-4 text-xs leading-5'>
-                {copy.retryHint}
-              </p>
-              <Button className='mt-6 w-full' type='submit' disabled={submission.submitting}>
-                {submission.submitting ? copy.pending : copy.submit}
-              </Button>
-            </aside>
+              <aside className='bg-muted/20 rounded-xl border p-5 xl:sticky xl:top-6 xl:self-start'>
+                <p className='text-muted-foreground text-xs font-semibold tracking-wider uppercase'>
+                  {copy.retryIdentity}
+                </p>
+                <p className='mt-3 font-mono text-xs break-all'>
+                  {identity.operationId}
+                </p>
+                <p className='text-muted-foreground mt-4 text-xs leading-5'>
+                  {copy.retryHint}
+                </p>
+                <Button
+                  className='mt-6 w-full'
+                  type='submit'
+                  disabled={submission.submitting}
+                >
+                  {submission.submitting ? copy.pending : copy.submit}
+                </Button>
+              </aside>
             </fieldset>
           </form>
         </CardContent>

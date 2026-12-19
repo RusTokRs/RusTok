@@ -34,7 +34,11 @@ export function BlogMetricsWidget({
     let cancelled = false;
     void (async () => {
       try {
-        const result = await fetchBlogStats({ expectedSessionId, tenantSlug, tenantId });
+        const result = await fetchBlogStats({
+          expectedSessionId,
+          tenantSlug,
+          tenantId
+        });
         if (!cancelled) setStats(result);
       } catch {
         if (!cancelled) setFailed(true);
@@ -46,11 +50,7 @@ export function BlogMetricsWidget({
     };
   }, [expectedSessionId, tenantSlug, tenantId]);
 
-  const value = stats
-    ? stats.total.toLocaleString()
-    : failed
-      ? '—'
-      : '…';
+  const value = stats ? stats.total.toLocaleString() : failed ? '—' : '…';
   const helper = stats
     ? t('dashboard.publishedDraftCounts', {
         published: stats.published.toLocaleString(),

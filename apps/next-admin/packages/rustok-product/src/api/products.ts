@@ -371,7 +371,11 @@ export async function previewVariantAxes(
   productId: string,
   input: SetVariantAxesInput
 ): Promise<VariantAxesPreview> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage products.');
   }
   const executor = opts.graphql ?? graphqlRequest;
@@ -383,7 +387,11 @@ export async function previewVariantAxes(
     { tenantId: opts.tenantId, productId, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
   return data.previewProductVariantAxes;
 }
@@ -416,7 +424,11 @@ export async function setVariantAxes(
   input: SetVariantAxesInput,
   idempotencyKey: string
 ): Promise<VariantAxisConfig[]> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage products.');
   }
 
@@ -429,10 +441,17 @@ export async function setVariantAxes(
     { idempotencyKey, productId, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
-  return requireOwnerResult(data.setProductVariantAxes, 'Variant axis reconfiguration');
+  return requireOwnerResult(
+    data.setProductVariantAxes,
+    'Variant axis reconfiguration'
+  );
 }
 
 export async function fetchProductDetail(
@@ -440,7 +459,11 @@ export async function fetchProductDetail(
   id: string,
   locale?: string
 ): Promise<ProductDetail | null> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage products.');
   }
 
@@ -453,7 +476,11 @@ export async function fetchProductDetail(
     { tenantId: opts.tenantId, id, locale },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return data.product;
@@ -464,7 +491,11 @@ export async function fetchProductAttributeValues(
   productId: string,
   locale: string
 ): Promise<ProductAttributeValueItem[]> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     return [];
   }
 
@@ -477,7 +508,11 @@ export async function fetchProductAttributeValues(
     { tenantId: opts.tenantId, productId, locale },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return data.productAttributeValues ?? [];
@@ -489,7 +524,11 @@ export async function updateProductDetail(
   input: UpdateProductInput,
   idempotencyKey: string = crypto.randomUUID()
 ): Promise<ProductDetail> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage products.');
   }
 
@@ -502,7 +541,11 @@ export async function updateProductDetail(
     { idempotencyKey, id, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return requireOwnerResult(data.updateProduct, 'Product update');
@@ -513,7 +556,11 @@ export async function deleteProductDetail(
   id: string,
   idempotencyKey: string = crypto.randomUUID()
 ): Promise<boolean> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage products.');
   }
 
@@ -526,7 +573,11 @@ export async function deleteProductDetail(
     { idempotencyKey, id },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return data.deleteProduct;
@@ -538,7 +589,11 @@ export async function createVariant(
   input: CreateVariantInput,
   idempotencyKey: string
 ): Promise<ProductVariant> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage variants.');
   }
 
@@ -551,7 +606,11 @@ export async function createVariant(
     { idempotencyKey, productId, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return requireOwnerResult(data.createProductVariant, 'Variant creation');
@@ -563,11 +622,19 @@ export async function updateVariant(
   input: UpdateVariantInput,
   idempotencyKey: string
 ): Promise<ProductVariant> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage variants.');
   }
 
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) {
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      idempotencyKey
+    )
+  ) {
     throw new Error('A stable Product variant attempt identity is required.');
   }
   const executor = opts.graphql ?? graphqlRequest;
@@ -579,7 +646,11 @@ export async function updateVariant(
     { idempotencyKey, id, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return requireOwnerResult(data.updateProductVariant, 'Variant update');
@@ -591,11 +662,19 @@ export async function deleteVariant(
   expectedRevision: string,
   idempotencyKey: string
 ): Promise<boolean> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage variants.');
   }
 
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) {
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      idempotencyKey
+    )
+  ) {
     throw new Error('A stable Product variant attempt identity is required.');
   }
   const executor = opts.graphql ?? graphqlRequest;
@@ -607,7 +686,11 @@ export async function deleteVariant(
     { idempotencyKey, id, expectedRevision },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return data.deleteProductVariant;
@@ -619,7 +702,11 @@ export async function addProductImage(
   input: AddProductImageInput,
   idempotencyKey = crypto.randomUUID()
 ): Promise<ProductImage> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage images.');
   }
 
@@ -632,7 +719,11 @@ export async function addProductImage(
     { idempotencyKey, productId, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return requireOwnerResult(data.addProductImage, 'Product image addition');
@@ -644,7 +735,11 @@ export async function deleteProductImage(
   id: string,
   idempotencyKey: string = crypto.randomUUID()
 ): Promise<boolean> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage images.');
   }
 
@@ -657,7 +752,11 @@ export async function deleteProductImage(
     { idempotencyKey, productId, id },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return data.deleteProductImage;
@@ -669,7 +768,11 @@ export async function reorderProductImages(
   imageIds: string[],
   idempotencyKey: string = crypto.randomUUID()
 ): Promise<boolean> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage images.');
   }
 
@@ -682,7 +785,11 @@ export async function reorderProductImages(
     { idempotencyKey, productId, imageIds },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return requireOwnerResult(data.reorderProductImages, 'Product image reorder');
@@ -695,20 +802,33 @@ export async function updateProductImage(
   input: { position?: number; altText?: string; locale?: string },
   idempotencyKey: string = crypto.randomUUID()
 ): Promise<ProductImage> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage images.');
   }
 
   const executor = opts.graphql ?? graphqlRequest;
   const data = await executor<
-    { idempotencyKey: string; productId: string; id: string; input: typeof input },
+    {
+      idempotencyKey: string;
+      productId: string;
+      id: string;
+      input: typeof input;
+    },
     { updateProductImage: ProductImage }
   >(
     UPDATE_PRODUCT_IMAGE_MUTATION,
     { idempotencyKey, productId, id, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return requireOwnerResult(data.updateProductImage, 'Product image update');
@@ -721,7 +841,11 @@ export async function saveProductAttributeValues(
   patches: ProductAttributeValuePatch[],
   idempotencyKey: string = crypto.randomUUID()
 ): Promise<ProductAttributeValueItem[]> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to save attribute values.');
   }
 
@@ -739,8 +863,15 @@ export async function saveProductAttributeValues(
     { idempotencyKey, productId, locale, patches },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
-  return requireOwnerResult(data.saveProductAttributeValues, 'Product attribute value save');
+  return requireOwnerResult(
+    data.saveProductAttributeValues,
+    'Product attribute value save'
+  );
 }

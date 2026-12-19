@@ -115,14 +115,20 @@ test('listFormSubmissions passes filter arguments and auth context to gateway', 
       }
     });
     assert.equal(bearer, undefined);
-    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
+    assert.equal(
+      options.expectedSessionId,
+      '11111111-1111-4111-8111-111111111111'
+    );
     assert.equal(tenant, 'my-tenant');
     return { formSubmissions: mockSubmissions };
   });
 
   const res = await api.listFormSubmissions(
     { formId: 'contact-us', state: 'new', page: 2, perPage: 10 },
-    { expectedSessionId: '11111111-1111-4111-8111-111111111111', tenantSlug: 'my-tenant' }
+    {
+      expectedSessionId: '11111111-1111-4111-8111-111111111111',
+      tenantSlug: 'my-tenant'
+    }
   );
 
   assert.deepEqual(res, mockSubmissions);
@@ -147,7 +153,10 @@ test('updateFormSubmissionState passes id, input, and auth context to gateway', 
       input: { state: 'handled' }
     });
     assert.equal(bearer, undefined);
-    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
+    assert.equal(
+      options.expectedSessionId,
+      '11111111-1111-4111-8111-111111111111'
+    );
     assert.equal(tenant, 'tenant-slug');
     return { updateFormSubmissionState: updatedSubmission };
   });

@@ -243,7 +243,11 @@ async function gql<TData, TVars = Record<string, never>>(
     variables,
     undefined,
     props.tenantSlug,
-    { graphqlUrl: props.graphqlUrl, tenantId: props.tenantId, expectedSessionId: props.expectedSessionId }
+    {
+      graphqlUrl: props.graphqlUrl,
+      tenantId: props.tenantId,
+      expectedSessionId: props.expectedSessionId
+    }
   );
 }
 
@@ -331,7 +335,12 @@ export function McpAdminPage(props: McpAdminPageProps): React.JSX.Element {
     } finally {
       setLoading(false);
     }
-  }, [props.graphqlUrl, props.tenantSlug, props.tenantId, props.expectedSessionId]);
+  }, [
+    props.graphqlUrl,
+    props.tenantSlug,
+    props.tenantId,
+    props.expectedSessionId
+  ]);
 
   React.useEffect(() => {
     void loadDrafts();
@@ -358,7 +367,12 @@ export function McpAdminPage(props: McpAdminPageProps): React.JSX.Element {
         });
       });
     },
-    [props.graphqlUrl, props.tenantSlug, props.tenantId, props.expectedSessionId]
+    [
+      props.graphqlUrl,
+      props.tenantSlug,
+      props.tenantId,
+      props.expectedSessionId
+    ]
   );
 
   React.useEffect(() => {

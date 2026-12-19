@@ -66,7 +66,11 @@ import {
   Globe,
   Coins
 } from 'lucide-react';
-import type { ProductImage, ProductVariant, ProductVariantPrice } from '../../api/types';
+import type {
+  ProductImage,
+  ProductVariant,
+  ProductVariantPrice
+} from '../../api/types';
 import { MAX_INVENTORY_QUANTITY } from '../../limits';
 
 interface PriceRowDraft {
@@ -132,8 +136,12 @@ export function ProductVariantsCard({
   const [formStock, setFormStock] = React.useState('0');
   const [formPolicy, setFormPolicy] = React.useState('deny');
   const [formImageId, setFormImageId] = React.useState<string | null>(null);
-  const galleryOptions = [...images].sort((left, right) => left.position - right.position);
-  const selectedImage = galleryOptions.find((image) => image.id === formImageId);
+  const galleryOptions = [...images].sort(
+    (left, right) => left.position - right.position
+  );
+  const selectedImage = galleryOptions.find(
+    (image) => image.id === formImageId
+  );
 
   const openAddDialog = () => {
     setError(null);
@@ -725,13 +733,17 @@ export function ProductVariantsCard({
                   <Select
                     value={formImageId ?? 'cover'}
                     disabled={disabled || isBusy}
-                    onValueChange={(value) => setFormImageId(value === 'cover' ? null : value)}
+                    onValueChange={(value) =>
+                      setFormImageId(value === 'cover' ? null : value)
+                    }
                   >
                     <SelectTrigger id='var-image' className='w-full'>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value='cover'>{mediaCopy('variantUseCover')}</SelectItem>
+                      <SelectItem value='cover'>
+                        {mediaCopy('variantUseCover')}
+                      </SelectItem>
                       {formImageId && !selectedImage && (
                         <SelectItem value={formImageId} disabled>
                           {mediaCopy('variantImageUnavailable')}
@@ -739,8 +751,12 @@ export function ProductVariantsCard({
                       )}
                       {galleryOptions.map((image, index) => (
                         <SelectItem key={image.id} value={image.id}>
-                          {mediaCopy('variantImageOption', { number: index + 1 })}
-                          {image.altText?.trim() ? ' · ' + image.altText.trim() : ''}
+                          {mediaCopy('variantImageOption', {
+                            number: index + 1
+                          })}
+                          {image.altText?.trim()
+                            ? ' · ' + image.altText.trim()
+                            : ''}
                         </SelectItem>
                       ))}
                     </SelectContent>

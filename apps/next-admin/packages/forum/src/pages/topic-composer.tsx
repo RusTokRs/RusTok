@@ -8,9 +8,16 @@ import { buttonVariants } from '@/shared/ui/shadcn/button';
 import { PageContainer } from '@/widgets/app-shell';
 import Link from 'next/link';
 import { ForumTopicEditor } from '../components/forum-topic-editor';
-import { getForumTopic, listForumTopics, listForumCategories } from '../api/forum';
+import {
+  getForumTopic,
+  listForumTopics,
+  listForumCategories
+} from '../api/forum';
 
-export function ForumTopicComposer({ requestedTopicId, preservedQueryEntries }: {
+export function ForumTopicComposer({
+  requestedTopicId,
+  preservedQueryEntries
+}: {
   requestedTopicId?: string | null;
   preservedQueryEntries: [string, string][];
 }) {
@@ -18,7 +25,8 @@ export function ForumTopicComposer({ requestedTopicId, preservedQueryEntries }: 
   const load = useCallback(async () => {
     if (!gqlOpts) throw new Error('Sign in to compose forum posts.');
     const [topics, categories] = await Promise.all([
-      listForumTopics(gqlOpts), listForumCategories(gqlOpts)
+      listForumTopics(gqlOpts),
+      listForumCategories(gqlOpts)
     ]);
     const selectedTopicSummary = requestedTopicId
       ? (topics.find((topic) => topic.id === requestedTopicId) ?? null)
@@ -33,10 +41,12 @@ export function ForumTopicComposer({ requestedTopicId, preservedQueryEntries }: 
     return { topics, selectedTopicSummary, selectedTopic, categories };
   }, [gqlOpts, requestedTopicId]);
   const { result, reload } = useAdminQuery(load);
-  if (loading || result.status === 'loading') return <p role='status'>Loading forum…</p>;
+  if (loading || result.status === 'loading')
+    return <p role='status'>Loading forum…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!gqlOpts) return null;
-  const { topics, selectedTopicSummary, selectedTopic, categories } = result.data;
+  const { topics, selectedTopicSummary, selectedTopic, categories } =
+    result.data;
   return (
     <PageContainer
       scrollable

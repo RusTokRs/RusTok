@@ -48,8 +48,11 @@ export default function UserAuthForm() {
     setIsLoading(false);
     toast.error(
       t(
-        outcome.kind === 'rejected' ? 'errorSignInFailed' :
-        outcome.kind === 'rate-limited' ? 'credentialRateLimited' : 'sessionUnavailable'
+        outcome.kind === 'rejected'
+          ? 'errorSignInFailed'
+          : outcome.kind === 'rate-limited'
+            ? 'credentialRateLimited'
+            : 'sessionUnavailable'
       )
     );
   };

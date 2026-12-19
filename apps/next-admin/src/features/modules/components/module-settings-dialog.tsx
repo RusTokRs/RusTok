@@ -122,27 +122,40 @@ export function ModuleSettingsDialog({
   const t = useTranslations('modules');
   const locale = useLocale();
   const homeSettingLabels = {
-    pages: "settings.websiteHomepage",
-    commerce: "settings.shopHomepage",
-    blog: "settings.blogHomepage",
-    forum: "settings.forumHomepage"
+    pages: 'settings.websiteHomepage',
+    commerce: 'settings.shopHomepage',
+    blog: 'settings.blogHomepage',
+    forum: 'settings.forumHomepage'
   } as const;
   const homeSettingLabel = Object.hasOwn(homeSettingLabels, moduleSlug)
     ? homeSettingLabels[moduleSlug as keyof typeof homeSettingLabels]
     : undefined;
   const activeModules = new Set(enabledModules);
   const hiddenKeys = settingsSchema
-    .filter((field) => field.requiredModules?.some((module) => !activeModules.has(module)))
-    .map((field) => field.key).sort();
+    .filter((field) =>
+      field.requiredModules?.some((module) => !activeModules.has(module))
+    )
+    .map((field) => field.key)
+    .sort();
   const visibility = JSON.stringify(hiddenKeys);
-  const visibleSchema = settingsSchema.filter((field) => !hiddenKeys.includes(field.key));
-  const draftScope = JSON.stringify([moduleSlug, initialSettings, expectedRevision, visibility]);
+  const visibleSchema = settingsSchema.filter(
+    (field) => !hiddenKeys.includes(field.key)
+  );
+  const draftScope = JSON.stringify([
+    moduleSlug,
+    initialSettings,
+    expectedRevision,
+    visibility
+  ]);
   function initialDraft() {
     try {
-      return formatSettingsJson(redactSettingsKeys(initialSettings, hiddenKeys), true);
+      return formatSettingsJson(
+        redactSettingsKeys(initialSettings, hiddenKeys),
+        true
+      );
     } catch {
       // Never reveal a potentially hidden owner field from an invalid document.
-      return hiddenKeys.length ? "" : initialSettings;
+      return hiddenKeys.length ? '' : initialSettings;
     }
   }
   const initialText = initialDraft();
@@ -154,12 +167,19 @@ export function ModuleSettingsDialog({
   const visibilityChanged = draft.visibility !== visibility;
   const settingsText = draft.scope === draftScope ? draft.text : initialText;
   const localePrefixKey = 'hide_storefront_locale_prefix';
-  const localePrefixSetting = moduleSlug === 'channel' &&
-    visibleSchema.some((field) => field.key === localePrefixKey && field.type === 'boolean');
+  const localePrefixSetting =
+    moduleSlug === 'channel' &&
+    visibleSchema.some(
+      (field) => field.key === localePrefixKey && field.type === 'boolean'
+    );
   let hideLocalePrefix: boolean | undefined;
   if (localePrefixSetting) {
-    try { hideLocalePrefix = parseSettingsObject(settingsText)[localePrefixKey] === true; }
-    catch { /* A malformed draft is not safe to mutate from the switch. */ }
+    try {
+      hideLocalePrefix =
+        parseSettingsObject(settingsText)[localePrefixKey] === true;
+    } catch {
+      /* A malformed draft is not safe to mutate from the switch. */
+    }
   }
 
   function setSettingsText(text: string) {
@@ -261,12 +281,22 @@ export function ModuleSettingsDialog({
   };
 
   const handleSave = async () => {
-    if (savingRef.current || hasInvalidFields || contextChanged || visibilityChanged) return;
+    if (
+      savingRef.current ||
+      hasInvalidFields ||
+      contextChanged ||
+      visibilityChanged
+    )
+      return;
     let operation = pendingWrite.current;
     if (!operation) {
       let normalized = settingsText.trim();
       try {
-        normalized = submitSettingsJson(normalized, initialSettings, hiddenKeys);
+        normalized = submitSettingsJson(
+          normalized,
+          initialSettings,
+          hiddenKeys
+        );
         setJsonError(null);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Invalid JSON';
@@ -414,14 +444,22 @@ export function ModuleSettingsDialog({
             {localePrefixSetting && (
               <div className='flex items-center justify-between gap-3'>
                 <Label htmlFor='hide-storefront-locale-prefix'>
-                  {locale.startsWith('ru') ? 'Скрывать код языка в адресах витрины' : 'Hide language codes in storefront URLs'}
+                  {locale.startsWith('ru')
+                    ? 'Скрывать код языка в адресах витрины'
+                    : 'Hide language codes in storefront URLs'}
                 </Label>
                 <Switch
                   id='hide-storefront-locale-prefix'
                   checked={hideLocalePrefix === true}
-                  disabled={hideLocalePrefix === undefined || isSaving || lockedDraft}
+                  disabled={
+                    hideLocalePrefix === undefined || isSaving || lockedDraft
+                  }
                   onCheckedChange={(value) => {
-                    setSettingsText(mergeSettingsJson(settingsText, { [localePrefixKey]: value }));
+                    setSettingsText(
+                      mergeSettingsJson(settingsText, {
+                        [localePrefixKey]: value
+                      })
+                    );
                     setJsonError(null);
                   }}
                 />
@@ -430,28 +468,32 @@ export function ModuleSettingsDialog({
             {settingsStringInputs(
               settingsText,
               visibleSchema,
-              moduleSlug === "pages" ? ["storefront_home_page_id"] : []
-            ).map(
-              ({ key, description, value }) => (
-                <div key={key} className='space-y-1'>
-                  <Label htmlFor={`setting-${key}`}>
-                    {key === "storefront_home_page_id" && homeSettingLabel ? t(homeSettingLabel) : key}
-                  </Label>
-                  {description && (
-                    <p className='text-muted-foreground text-xs'>{description}</p>
-                  )}
-                  <Input
-                    id={`setting-${key}`}
-                    value={value}
-                    disabled={isSaving || lockedDraft}
-                    onChange={(event) => {
-                      setSettingsText(mergeSettingsJson(settingsText, { [key]: event.currentTarget.value }));
-                      setJsonError(null);
-                    }}
-                  />
-                </div>
-              )
-            )}
+              moduleSlug === 'pages' ? ['storefront_home_page_id'] : []
+            ).map(({ key, description, value }) => (
+              <div key={key} className='space-y-1'>
+                <Label htmlFor={`setting-${key}`}>
+                  {key === 'storefront_home_page_id' && homeSettingLabel
+                    ? t(homeSettingLabel)
+                    : key}
+                </Label>
+                {description && (
+                  <p className='text-muted-foreground text-xs'>{description}</p>
+                )}
+                <Input
+                  id={`setting-${key}`}
+                  value={value}
+                  disabled={isSaving || lockedDraft}
+                  onChange={(event) => {
+                    setSettingsText(
+                      mergeSettingsJson(settingsText, {
+                        [key]: event.currentTarget.value
+                      })
+                    );
+                    setJsonError(null);
+                  }}
+                />
+              </div>
+            ))}
             {[settingsFields, settingsExtension].map((render, index) => (
               <Fragment key={index}>
                 {render?.({

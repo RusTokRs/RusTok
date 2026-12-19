@@ -14,7 +14,8 @@ const SAVE_FAILURE_KEY = 'fly:ssr-save-failure:home';
 const saveFailure = {
   status: 500,
   code: 'SAVE_FAILED',
-  error: 'The server could not save the working copy. Your edits remain in the draft.',
+  error:
+    'The server could not save the working copy. Your edits remain in the draft.',
   intent: 'save'
 };
 const revisionConflictFailure = {
@@ -25,10 +26,12 @@ const revisionConflictFailure = {
 };
 const peerWriteConflict = {
   code: 'FLY_PEER_WRITE_CONFLICT',
-  error: 'The server rejected this save because the page changed in another session. Preserve your unsaved changes, then reload the latest document before editing again.'
+  error:
+    'The server rejected this save because the page changed in another session. Preserve your unsaved changes, then reload the latest document before editing again.'
 };
 
-type FetchMode = 'rejected' | 'dirty' | 'saved' | 'denied' | 'text' | 'unreported';
+type FetchMode =
+  'rejected' | 'dirty' | 'saved' | 'denied' | 'text' | 'unreported';
 
 type BrowserProblem = {
   status?: number;
@@ -253,12 +256,20 @@ test('a revision conflict stays fenced until a fresh revision is loaded', async 
   // A fresh server revision clears the persisted stale-revision fence on a new mount.
   await page.reload();
   await expect(page.locator('#fly-root')).toHaveCount(0);
-  await mountAdapter(page, 'dirty', undefined, revisionConflictFailure, 'rev-2');
+  await mountAdapter(
+    page,
+    'dirty',
+    undefined,
+    revisionConflictFailure,
+    'rev-2'
+  );
   const freshRoot = page.locator('#fly-root');
   await expect(freshRoot).not.toHaveAttribute('data-fly-browser-problem');
   await expect(freshRoot).not.toHaveAttribute('data-fly-peer-write-conflict');
   await expect(freshRoot).not.toHaveAttribute('data-fly-save-failed');
-  await expect(page.locator('[data-fly-browser-status="problem"]')).toHaveCount(0);
+  await expect(page.locator('[data-fly-browser-status="problem"]')).toHaveCount(
+    0
+  );
   expect(await parkedFailure(page)).toBeNull();
   expect(await reportedProblems(page)).toHaveLength(0);
 });
@@ -310,8 +321,9 @@ test('a parked save failure older than ten minutes is dropped at mount', async (
   expect(await parkedFailure(page)).toBeNull();
 });
 
-
-test('successful text responses do not erase a parked lost-save warning', async ({ page }) => {
+test('successful text responses do not erase a parked lost-save warning', async ({
+  page
+}) => {
   await openHost(page);
   await mountAdapter(page, 'text', { at: Date.now(), ...saveFailure });
   const root = page.locator('#fly-root');
@@ -323,8 +335,9 @@ test('successful text responses do not erase a parked lost-save warning', async 
   expect(await reportedProblems(page)).toHaveLength(1);
 });
 
-
-test('a response without dirty does not claim the lost draft was saved', async ({ page }) => {
+test('a response without dirty does not claim the lost draft was saved', async ({
+  page
+}) => {
   await openHost(page);
   await mountAdapter(page, 'unreported', { at: Date.now(), ...saveFailure });
   const root = page.locator('#fly-root');

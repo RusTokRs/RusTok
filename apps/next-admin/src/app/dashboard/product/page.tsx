@@ -105,7 +105,7 @@ export default async function ProductPage({ searchParams }: PageProps) {
       : !sortDirection || rawSortDirection !== sortDirection);
   const rawAttributeFilters = Array.isArray(params.attribute_filters)
     ? params.attribute_filters.join(';')
-    : params.attribute_filters ?? '';
+    : (params.attribute_filters ?? '');
   const attributeFilters = parseAttributeFilters(params.attribute_filters);
   const canonicalAttributeFilters = attributeFilters.join(';');
   const hasNonCanonicalAttributeFilters =

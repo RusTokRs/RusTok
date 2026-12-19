@@ -1039,7 +1039,11 @@ export async function fetchSeoIndexDeliveryStatus(
     variables,
     options.token,
     options.tenantSlug,
-    { graphqlUrl: options.graphqlUrl, tenantId: options.tenantId, expectedSessionId: options.expectedSessionId }
+    {
+      graphqlUrl: options.graphqlUrl,
+      tenantId: options.tenantId,
+      expectedSessionId: options.expectedSessionId
+    }
   );
 
   return data.seoIndexDeliveryStatus;
@@ -1084,7 +1088,11 @@ export async function runSeoIndexRepairReplay(
     },
     options.token,
     options.tenantSlug,
-    { graphqlUrl: options.graphqlUrl, tenantId: options.tenantId, expectedSessionId: options.expectedSessionId }
+    {
+      graphqlUrl: options.graphqlUrl,
+      tenantId: options.tenantId,
+      expectedSessionId: options.expectedSessionId
+    }
   );
 
   return data.runSeoIndexRepairReplay;

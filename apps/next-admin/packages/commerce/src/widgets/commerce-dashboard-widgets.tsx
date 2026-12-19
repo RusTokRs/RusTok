@@ -13,11 +13,7 @@ import {
 } from '@/shared/ui/shadcn/card';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Badge } from '@/shared/ui/shadcn/badge';
-import {
-  IconReceipt,
-  IconTruck,
-  IconArrowUpRight
-} from '@tabler/icons-react';
+import { IconReceipt, IconTruck, IconArrowUpRight } from '@tabler/icons-react';
 import type { AdminRenderContext } from '@/modules/types';
 import { listFulfillments, listOrders } from '../api';
 import type { OrderListItem } from '../types';
@@ -35,7 +31,8 @@ const METRICS_INITIAL: CommerceMetricsState = {
 };
 
 function useCommerceMetrics(context: AdminRenderContext): CommerceMetricsState {
-  const [state, setState] = React.useState<CommerceMetricsState>(METRICS_INITIAL);
+  const [state, setState] =
+    React.useState<CommerceMetricsState>(METRICS_INITIAL);
 
   const expectedSessionId = context.expectedSessionId;
   const tenantSlug = context.tenantSlug;
@@ -82,10 +79,15 @@ export function CommerceMetricsWidget({
 }: {
   context: AdminRenderContext;
 }) {
-  const { ordersTotal, pendingFulfillments, failed } = useCommerceMetrics(context);
+  const { ordersTotal, pendingFulfillments, failed } =
+    useCommerceMetrics(context);
 
   const pendingValue =
-    pendingFulfillments === null ? (failed ? '—' : '…') : pendingFulfillments.toLocaleString();
+    pendingFulfillments === null
+      ? failed
+        ? '—'
+        : '…'
+      : pendingFulfillments.toLocaleString();
   const ordersValue =
     ordersTotal === null ? (failed ? '—' : '…') : ordersTotal.toLocaleString();
 
@@ -203,7 +205,9 @@ export function CommerceRecentOrdersWidget({
             Recent orders are unavailable. Reconnect and reload the dashboard.
           </p>
         ) : orders === null ? (
-          <p className='text-muted-foreground text-sm'>Loading recent orders…</p>
+          <p className='text-muted-foreground text-sm'>
+            Loading recent orders…
+          </p>
         ) : orders.length === 0 ? (
           <p className='text-muted-foreground text-sm'>
             No orders yet. Orders appear here as soon as checkout completes.

@@ -203,7 +203,9 @@ test('autoMount false supports an idempotent one-shot adapter lifecycle', async 
   await expect(page.locator('[data-fly-browser-overlay]')).toHaveCount(0);
 });
 
-test('manual mount canonicalizes concrete origins and rejects non-origin syntax', async ({ page }) => {
+test('manual mount canonicalizes concrete origins and rejects non-origin syntax', async ({
+  page
+}) => {
   await loadManualBrowser(page);
   const observed = await page.evaluate(() => {
     const scope = globalThis as BrowserScope;
@@ -236,13 +238,17 @@ test('manual mount canonicalizes concrete origins and rejects non-origin syntax'
         adapter.stop();
         return canonical;
       } catch (error) {
-        if (typeof error !== 'object' || error === null || !('code' in error)) throw error;
+        if (typeof error !== 'object' || error === null || !('code' in error))
+          throw error;
         return String(error.code);
       }
     });
   });
   expect(observed).toEqual([
-    'https://admin.example', 'http://localhost:3000', 'https://[::1]', 'null',
+    'https://admin.example',
+    'http://localhost:3000',
+    'https://[::1]',
+    'null',
     ...Array(12).fill('EXPECTED_ORIGIN_REQUIRED')
   ]);
 });

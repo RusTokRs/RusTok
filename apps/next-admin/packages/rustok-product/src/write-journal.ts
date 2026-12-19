@@ -41,9 +41,7 @@ export const ATTRIBUTE_DEFINITION_INTENT_QUERY_KEY =
   'attribute_recovery' as const;
 export const PRODUCT_VARIANT_INTENT_QUERY_KEY = 'variant_intent' as const;
 type CatalogJournalKind =
-  | 'product'
-  | 'attribute_definition'
-  | 'product_variant';
+  'product' | 'attribute_definition' | 'product_variant';
 const journalPrefix = (kind: CatalogJournalKind) =>
   kind === 'product'
     ? 'rustok.product.editor_attempt'
@@ -157,8 +155,8 @@ const productAttributeValuePatchValid = (patch: unknown): boolean =>
   ]) &&
   typeof patch.attributeId === 'string' &&
   typeof patch.kind === 'string' &&
-  ['text', 'decimal', 'date', 'datetime', 'optionId', 'json'].every(
-    (key) => optionalText(patch[key])
+  ['text', 'decimal', 'date', 'datetime', 'optionId', 'json'].every((key) =>
+    optionalText(patch[key])
   ) &&
   (patch.integer === undefined ||
     patch.integer === null ||
@@ -344,7 +342,12 @@ export class ProductWriteJournal {
         new Set(value.imageIds).size === value.imageIds.length
       );
     }
-    if (operation === 'definition' || operation === 'variant_update' || operation === 'variant_delete') return false;
+    if (
+      operation === 'definition' ||
+      operation === 'variant_update' ||
+      operation === 'variant_delete'
+    )
+      return false;
     if (operation === 'variant') {
       return (
         this.resource !== 'new' &&
@@ -817,21 +820,40 @@ export function pendingEditorWrites(
     const storageKey = storage.key(i);
     if (!storageKey || storageKey === exceptKey) continue;
     const kind = (['product', 'product_variant'] as const).find((kind) =>
-      storageKey.startsWith(journalPrefix(kind) + ':'));
+      storageKey.startsWith(journalPrefix(kind) + ':')
+    );
     if (!kind) continue;
-    const parts: unknown = JSON.parse(storageKey.slice(journalPrefix(kind).length + 1));
-    if (!Array.isArray(parts) || parts.length !== 4) throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+    const parts: unknown = JSON.parse(
+      storageKey.slice(journalPrefix(kind).length + 1)
+    );
+    if (!Array.isArray(parts) || parts.length !== 4)
+      throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
     const [tenantId, actorId, resource, intent] = parts;
-    if (tenantId !== scope.tenantId || actorId !== scope.actorId || !resources.has(resource)) continue;
-    const detached = new ProductWriteJournal(scope, resource, intent, {
-      read: () => {
-        const raw = storage.getItem(storageKey);
-        if (raw === null) throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
-        return raw;
+    if (
+      tenantId !== scope.tenantId ||
+      actorId !== scope.actorId ||
+      !resources.has(resource)
+    )
+      continue;
+    const detached = new ProductWriteJournal(
+      scope,
+      resource,
+      intent,
+      {
+        read: () => {
+          const raw = storage.getItem(storageKey);
+          if (raw === null) throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+          return raw;
+        },
+        write: () => {
+          throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+        },
+        exclusive: async () => {
+          throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+        }
       },
-      write: () => { throw new Error(PRODUCT_RECOVERY_UNAVAILABLE); },
-      exclusive: async () => { throw new Error(PRODUCT_RECOVERY_UNAVAILABLE); }
-    }, kind);
+      kind
+    );
     if (detached.read()?.phase === 'pending') return true;
   }
   return false;
@@ -864,7 +886,12 @@ export function browserProductVariantWriteJournal(
   resource: string,
   newIntent = false
 ): ProductWriteJournal {
-  return browserCatalogWriteJournal(scope, resource, newIntent, 'product_variant');
+  return browserCatalogWriteJournal(
+    scope,
+    resource,
+    newIntent,
+    'product_variant'
+  );
 }
 function attributeDocumentOption(
   url: URL,
@@ -922,7 +949,11 @@ function browserCatalogWriteJournal(
       verifySelection();
       const current = new URL(window.location.href);
       const markers = current.searchParams.getAll(queryKey);
-      if (current.pathname !== url.pathname || markers.length !== 1 || markers[0] !== intent)
+      if (
+        current.pathname !== url.pathname ||
+        markers.length !== 1 ||
+        markers[0] !== intent
+      )
         throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
     };
     return new ProductWriteJournal(
@@ -943,8 +974,10 @@ function browserCatalogWriteJournal(
         admitNew: () => {
           if (kind === 'attribute_definition') return;
           verifyDocument();
-          if (catalogBlocksProduct(scope, resource, storage) ||
-              pendingEditorWrites(scope, new Set([resource]), key))
+          if (
+            catalogBlocksProduct(scope, resource, storage) ||
+            pendingEditorWrites(scope, new Set([resource]), key)
+          )
             throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
         },
         exclusive: async (work) => {
@@ -954,10 +987,14 @@ function browserCatalogWriteJournal(
           };
           if (kind !== 'attribute_definition')
             return withProductWriteLock(scope, guarded);
-          return navigator.locks.request(key, { mode: 'exclusive', ifAvailable: true }, async (lock) => {
-            if (!lock) throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
-            return guarded();
-          });
+          return navigator.locks.request(
+            key,
+            { mode: 'exclusive', ifAvailable: true },
+            async (lock) => {
+              if (!lock) throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+              return guarded();
+            }
+          );
         }
       },
       kind

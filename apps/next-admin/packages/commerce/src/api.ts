@@ -304,7 +304,11 @@ export async function listShippingProfiles(
     search?: string;
   } = {}
 ): Promise<ShippingProfileList> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage shipping profiles.');
   }
 
@@ -326,7 +330,11 @@ export async function getShippingProfile(
   opts: GqlOpts,
   id: string
 ): Promise<ShippingProfile | null> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage shipping profiles.');
   }
 
@@ -348,7 +356,11 @@ export async function createShippingProfile(
   opts: GqlOpts,
   input: CreateShippingProfileInput
 ): Promise<ShippingProfile> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage shipping profiles.');
   }
 
@@ -371,7 +383,11 @@ export async function updateShippingProfile(
   id: string,
   input: UpdateShippingProfileInput
 ): Promise<ShippingProfile> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage shipping profiles.');
   }
 
@@ -393,7 +409,11 @@ export async function deactivateShippingProfile(
   opts: GqlOpts,
   id: string
 ): Promise<ShippingProfile> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage shipping profiles.');
   }
 
@@ -415,7 +435,11 @@ export async function reactivateShippingProfile(
   opts: GqlOpts,
   id: string
 ): Promise<ShippingProfile> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage shipping profiles.');
   }
 
@@ -438,7 +462,11 @@ export async function previewCartPromotion(
   cartId: string,
   input: AdminCartPromotionInput
 ): Promise<CartPromotionPreview> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage promotions.');
   }
 
@@ -461,7 +489,11 @@ export async function applyCartPromotion(
   cartId: string,
   input: AdminCartPromotionInput
 ): Promise<CartSnapshot> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage promotions.');
   }
 
@@ -489,7 +521,11 @@ export async function listOrderChanges(
     changeType?: string;
   } = {}
 ): Promise<OrderChangeList> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage order changes.');
   }
 
@@ -511,7 +547,11 @@ export async function getOrderChange(
   opts: GqlOpts,
   id: string
 ): Promise<OrderChange | null> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage order changes.');
   }
 
@@ -535,7 +575,11 @@ export async function applyOrderChange(
   metadata?: string | null,
   differenceRefund?: ExchangeDifferenceRefundInput | null
 ): Promise<OrderChange> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage order changes.');
   }
 
@@ -566,7 +610,11 @@ export async function cancelOrderChange(
   reason?: string | null,
   metadata?: string | null
 ): Promise<OrderChange> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage order changes.');
   }
 
@@ -593,7 +641,11 @@ export async function createOrderReturnDecision(
   orderId: string,
   input: CreateReturnDecisionInput
 ): Promise<ReturnDecisionResponse> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage return decisions.');
   }
 
@@ -615,7 +667,11 @@ export async function listOrders(
   opts: GqlOpts,
   filter?: OrdersFilter
 ): Promise<OrderList> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to view orders.');
   }
 
@@ -787,20 +843,21 @@ export async function getOrderDetail(
   opts: GqlOpts,
   id: string
 ): Promise<AdminOrderDetail | null> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to view orders.');
   }
 
   const response = await (opts.graphql ?? graphqlRequest)<
     { tenantId: string; id: string },
     { order: AdminOrderDetail | null }
-  >(
-    ORDER_QUERY,
-    { tenantId: opts.tenantId, id },
-    opts.token,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
+  >(ORDER_QUERY, { tenantId: opts.tenantId, id }, opts.token, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
 
   return response.order;
 }
@@ -869,7 +926,11 @@ export async function listPaymentCollections(
   opts: GqlOpts,
   filter?: PaymentCollectionsFilter
 ): Promise<PaymentCollectionList> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage payments.');
   }
 
@@ -915,7 +976,11 @@ export async function listRefunds(
   opts: GqlOpts,
   filter?: RefundsFilter
 ): Promise<RefundList> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage refunds.');
   }
 
@@ -975,7 +1040,11 @@ export async function listFulfillments(
   opts: GqlOpts,
   filter?: FulfillmentsFilter
 ): Promise<FulfillmentList> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage fulfillments.');
   }
 
@@ -1011,11 +1080,19 @@ async function checkoutReconciliationRead<V, T>(
   query: string,
   variables?: V
 ): Promise<T> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to read the checkout journal.');
   }
   return (opts.graphql ?? graphqlRequest)<V, T>(
-    query, variables, opts.token, opts.tenantSlug, {
+    query,
+    variables,
+    opts.token,
+    opts.tenantSlug,
+    {
       tenantId: opts.tenantId,
       expectedSessionId: opts.expectedSessionId,
       locale: opts.locale

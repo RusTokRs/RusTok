@@ -60,7 +60,10 @@ export function InitialVariantsCard({
   onAxesChange: (axes: VariantAxisDraftInput[]) => void;
   onVariantsChange: (variants: InitialVariantDraft[]) => void;
   dictionaryScope?: string;
-  onCreateSharedOption?: (input: CreateProductAttributeOptionPayload, attemptKey: string) => Promise<void>;
+  onCreateSharedOption?: (
+    input: CreateProductAttributeOptionPayload,
+    attemptKey: string
+  ) => Promise<void>;
   disabled: boolean;
 }) {
   const [error, setError] = React.useState<string | null>(null);
@@ -104,7 +107,9 @@ export function InitialVariantsCard({
           <AttributeOptionsDialog
             attribute={dictionaryTarget}
             open={dictionaryTarget !== null}
-            onOpenChange={(open) => { if (!open) setDictionaryTarget(null); }}
+            onOpenChange={(open) => {
+              if (!open) setDictionaryTarget(null);
+            }}
             retryScope={dictionaryScope}
             onCreateOption={onCreateSharedOption}
           />
@@ -186,9 +191,13 @@ export function InitialVariantsCard({
                       variant='outline'
                       size='sm'
                       disabled={disabled}
-                      onClick={() => setDictionaryTarget({
-                        id: attribute.attributeId, code: attribute.code, label: attribute.label
-                      })}
+                      onClick={() =>
+                        setDictionaryTarget({
+                          id: attribute.attributeId,
+                          code: attribute.code,
+                          label: attribute.label
+                        })
+                      }
                     >
                       Add shared value
                     </Button>

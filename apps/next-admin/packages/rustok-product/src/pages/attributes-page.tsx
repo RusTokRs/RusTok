@@ -27,11 +27,12 @@ import {
   listCatalogCategories,
   setCatalogCategorySchemaMode
 } from '../api/categories';
-import { readAttributeLifecycle, updateAttributeDefinition } from '../api/attribute-lifecycle';
-import type { ProductWriteScope } from '../write-attempt';
 import {
-  AttributeLifecycleCard
-} from '../components/attributes/attribute-lifecycle-card';
+  readAttributeLifecycle,
+  updateAttributeDefinition
+} from '../api/attribute-lifecycle';
+import type { ProductWriteScope } from '../write-attempt';
+import { AttributeLifecycleCard } from '../components/attributes/attribute-lifecycle-card';
 import { AttributesTable } from '../components/attributes/attributes-table';
 import { AttributeCreateDialog } from '../components/attributes/attribute-create-dialog';
 import { AttributeSchemasCard } from '../components/attributes/attribute-schemas-card';
@@ -44,34 +45,59 @@ interface AttributesPageProps {
   locale: string;
 }
 
-type Session = NonNullable<ReturnType<typeof useDashboardSessionScope>['graphqlScope']> & {
+type Session = NonNullable<
+  ReturnType<typeof useDashboardSessionScope>['graphqlScope']
+> & {
   actorId: string;
 };
 
 export function AttributesPage(props: AttributesPageProps) {
   const { graphqlScope, scope, loading } = useDashboardSessionScope();
   if (loading) return <p role='status'>Loading attributes…</p>;
-  if (!graphqlScope || !scope) return <p role='alert'>Sign in to manage attributes.</p>;
-  return <AttributeWorkspace
-    key={scope.key}
-    session={{ ...graphqlScope, actorId: scope.actorId }}
-    {...props}
-  />;
+  if (!graphqlScope || !scope)
+    return <p role='alert'>Sign in to manage attributes.</p>;
+  return (
+    <AttributeWorkspace
+      key={scope.key}
+      session={{ ...graphqlScope, actorId: scope.actorId }}
+      {...props}
+    />
+  );
 }
 
-function AttributeWorkspace({ session, attributeId, optionId, invalidSelection, locale }: AttributesPageProps & {
+function AttributeWorkspace({
+  session,
+  attributeId,
+  optionId,
+  invalidSelection,
+  locale
+}: AttributesPageProps & {
   session: Session;
 }) {
   const t = useTranslations('product');
   const opts = React.useMemo(() => ({ ...session, locale }), [session, locale]);
-  const load = React.useCallback(() => Promise.all([
-    listProductAttributes(opts, locale),
-    listProductAttributeSchemas(opts, locale),
-    listCatalogCategories(opts, locale)
-  ]), [opts, locale]);
+  const load = React.useCallback(
+    () =>
+      Promise.all([
+        listProductAttributes(opts, locale),
+        listProductAttributeSchemas(opts, locale),
+        listCatalogCategories(opts, locale)
+      ]),
+    [opts, locale]
+  );
   const { result, reload } = useAdminQuery(load);
-  const scope: ProductWriteScope = { tenantId: session.tenantId, actorId: session.actorId };
-  const write = <Payload,>(dispatch: (options: Session, payload: Payload, locale: string) => Promise<unknown>) =>
+  const scope: ProductWriteScope = {
+    tenantId: session.tenantId,
+    actorId: session.actorId
+  };
+  const write =
+    <Payload,>(
+      dispatch: (
+        options: Session,
+        payload: Payload,
+        locale: string
+      ) => Promise<unknown>
+    ) =>
     async (payload: Payload) => {
       await dispatch(opts, payload, locale);
       reload();
@@ -89,13 +115,20 @@ function AttributeWorkspace({ session, attributeId, optionId, invalidSelection, 
         invalidSelection={invalidSelection}
         locale={locale}
         read={async (expected, requestedLocale, request) => {
-          if (expected.tenantId !== scope.tenantId || expected.actorId !== scope.actorId) {
+          if (
+            expected.tenantId !== scope.tenantId ||
+            expected.actorId !== scope.actorId
+          ) {
             throw new Error('Dictionary authentication context changed');
           }
           return readAttributeLifecycle(opts, requestedLocale, request);
         }}
         write={async (request, idempotencyKey) => {
-          const outcome = await updateAttributeDefinition(opts, request, idempotencyKey);
+          const outcome = await updateAttributeDefinition(
+            opts,
+            request,
+            idempotencyKey
+          );
           if (outcome.status === 'confirmed') reload();
           return outcome;
         }}
@@ -121,45 +154,59 @@ function AttributeWorkspace({ session, attributeId, optionId, invalidSelection, 
         ) : result.status === 'error' ? (
           <p role='alert'>{result.message}</p>
         ) : (
-        <div className='space-y-6'>
-          <Card>
-            <CardHeader className='pb-3'>
-              <CardTitle className='text-base'>Attributes Directory</CardTitle>
-              <CardDescription>
-                Catalog-wide typed attributes with filtering, sorting, and
-                localized values support.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <AttributesTable
-                attributes={attributes}
-                retryScope={JSON.stringify([session.tenantId, session.actorId, session.expectedSessionId, locale])}
-                onCreateOption={async (payload, attemptKey) => {
-                  await createProductAttributeOption(opts, payload, locale, attemptKey);
-                  reload();
-                }}
-              />
-            </CardContent>
-          </Card>
+          <div className='space-y-6'>
+            <Card>
+              <CardHeader className='pb-3'>
+                <CardTitle className='text-base'>
+                  Attributes Directory
+                </CardTitle>
+                <CardDescription>
+                  Catalog-wide typed attributes with filtering, sorting, and
+                  localized values support.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <AttributesTable
+                  attributes={attributes}
+                  retryScope={JSON.stringify([
+                    session.tenantId,
+                    session.actorId,
+                    session.expectedSessionId,
+                    locale
+                  ])}
+                  onCreateOption={async (payload, attemptKey) => {
+                    await createProductAttributeOption(
+                      opts,
+                      payload,
+                      locale,
+                      attemptKey
+                    );
+                    reload();
+                  }}
+                />
+              </CardContent>
+            </Card>
 
-          <AttributeSchemasCard
-            schemas={schemas}
-            onCreateSchema={write(createProductAttributeSchema)}
-          />
+            <AttributeSchemasCard
+              schemas={schemas}
+              onCreateSchema={write(createProductAttributeSchema)}
+            />
 
-          <SchemaAuthoringCard
-            locale={locale}
-            fetchEffectiveForm={(categoryId, requestedLocale) => getCategoryEffectiveForm(opts, categoryId, requestedLocale)}
-            categories={categories}
-            schemas={schemas}
-            attributes={attributes}
-            onSetSchemaMode={write(setCatalogCategorySchemaMode)}
-            onCreateSchemaGroup={write(createProductAttributeSchemaGroup)}
-            onCreateCategoryGroup={write(createCategoryAttributeGroup)}
-            onBindSchemaAttribute={write(bindSchemaAttribute)}
-            onBindCategoryAttribute={write(bindCategoryAttribute)}
-          />
-        </div>
+            <SchemaAuthoringCard
+              locale={locale}
+              fetchEffectiveForm={(categoryId, requestedLocale) =>
+                getCategoryEffectiveForm(opts, categoryId, requestedLocale)
+              }
+              categories={categories}
+              schemas={schemas}
+              attributes={attributes}
+              onSetSchemaMode={write(setCatalogCategorySchemaMode)}
+              onCreateSchemaGroup={write(createProductAttributeSchemaGroup)}
+              onCreateCategoryGroup={write(createCategoryAttributeGroup)}
+              onBindSchemaAttribute={write(bindSchemaAttribute)}
+              onBindCategoryAttribute={write(bindCategoryAttribute)}
+            />
+          </div>
         )}
       </AttributeLifecycleCard>
     </div>

@@ -30,7 +30,10 @@ function categoryIndentClass(d: number): string {
   return indentScale[Math.min(d, indentScale.length - 1)] ?? 'pl-36';
 }
 
-export function CategoriesTable({ categories, onEditImage }: CategoriesTableProps) {
+export function CategoriesTable({
+  categories,
+  onEditImage
+}: CategoriesTableProps) {
   const t = useTranslations('product.categoryImage');
   const [search, setSearch] = React.useState('');
 
@@ -119,15 +122,22 @@ export function CategoriesTable({ categories, onEditImage }: CategoriesTableProp
     }
   ];
 
-  if (onEditImage) columns.push({
-    id: 'image',
-    header: t('title'),
-    cell: (category) => category.kind === 'structural' ? (
-      <Button type='button' size='sm' variant='outline' onClick={() => onEditImage(category.id)}>
-        {t('edit')}
-      </Button>
-    ) : null
-  });
+  if (onEditImage)
+    columns.push({
+      id: 'image',
+      header: t('title'),
+      cell: (category) =>
+        category.kind === 'structural' ? (
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            onClick={() => onEditImage(category.id)}
+          >
+            {t('edit')}
+          </Button>
+        ) : null
+    });
 
   return (
     <div className='space-y-4'>

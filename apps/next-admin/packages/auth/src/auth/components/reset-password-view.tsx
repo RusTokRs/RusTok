@@ -28,9 +28,9 @@ export default function ResetPasswordView() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const pending = useRef(false);
-  const [outcome, setOutcome] = useState<'confirmed' | 'unconfirmed' | 'unusable-token' | null>(
-    null
-  );
+  const [outcome, setOutcome] = useState<
+    'confirmed' | 'unconfirmed' | 'unusable-token' | null
+  >(null);
   const confirmationMode = initialToken.trim().length > 0;
 
   const onRequest = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -107,14 +107,14 @@ export default function ResetPasswordView() {
   };
 
   return (
-    <main className='flex min-h-screen items-center justify-center bg-muted/30 p-6'>
-      <section className='w-full max-w-md space-y-6 rounded-xl border bg-card p-8 shadow-sm'>
+    <main className='bg-muted/30 flex min-h-screen items-center justify-center p-6'>
+      <section className='bg-card w-full max-w-md space-y-6 rounded-xl border p-8 shadow-sm'>
         <div className='space-y-2'>
           <h1 className='text-2xl font-semibold'>
             {confirmationMode || outcome ? t('tokenTitle') : t('title')}
           </h1>
           {!outcome && (
-            <p className='text-sm text-muted-foreground'>
+            <p className='text-muted-foreground text-sm'>
               {confirmationMode ? t('tokenSubtitle') : t('subtitle')}
             </p>
           )}

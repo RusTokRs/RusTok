@@ -16,7 +16,12 @@ import {
   IconPlus
 } from '@tabler/icons-react';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
-import { loadRbacOverview, type PlatformPermissionItem, type RbacWriteCapabilities, type RoleInfo } from '../api/roles';
+import {
+  loadRbacOverview,
+  type PlatformPermissionItem,
+  type RbacWriteCapabilities,
+  type RoleInfo
+} from '../api/roles';
 import { RolesTable } from './roles-table';
 import { AssignmentHistory } from './assignment-history';
 import { PermissionsTable } from './permissions-table';
@@ -51,10 +56,14 @@ export function RbacView({
   expectedSessionId
 }: RbacViewProps) {
   const t = useTranslations('rbac');
-  const [writeCapabilities, setWriteCapabilities] = React.useState(initialCapabilities);
-  const [platformPermissions, setPlatformPermissions] = React.useState(initialPermissions);
+  const [writeCapabilities, setWriteCapabilities] =
+    React.useState(initialCapabilities);
+  const [platformPermissions, setPlatformPermissions] =
+    React.useState(initialPermissions);
   const { manageRoleDefinitions, assignUserRoles } = writeCapabilities;
-  const [catalogState, setCatalogState] = React.useState<'current' | 'reading' | 'stale'>('current');
+  const [catalogState, setCatalogState] = React.useState<
+    'current' | 'reading' | 'stale'
+  >('current');
   const [draftBlocked, setDraftBlocked] = React.useState(false);
   const recovery = useAdminSubmission();
   const catalogBlocked = catalogState !== 'current';
@@ -67,9 +76,7 @@ export function RbacView({
   const [assignDialogOpen, setAssignDialogOpen] = React.useState(false);
 
   const [selectedRole, setSelectedRole] = React.useState<RoleInfo | null>(null);
-  const [assignRoleId, setAssignRoleId] = React.useState<
-    string | undefined
-  >();
+  const [assignRoleId, setAssignRoleId] = React.useState<string | undefined>();
 
   const handleRoleCreated = (newRole: RoleInfo) => {
     setRoles((prev) => [newRole, ...prev]);
@@ -93,7 +100,12 @@ export function RbacView({
     setCatalogState('reading');
     void recovery.submit(async () => {
       try {
-        const current = await loadRbacOverview({ token, tenantSlug, tenantId, expectedSessionId });
+        const current = await loadRbacOverview({
+          token,
+          tenantSlug,
+          tenantId,
+          expectedSessionId
+        });
         if (!recovery.mounted.current) return;
         setRoles(current.roles);
         setPlatformPermissions(current.platformPermissions);
@@ -111,20 +123,23 @@ export function RbacView({
   }
 
   function handleOpenCreate() {
-    if (catalogBlocked || recovery.pending.current || !manageRoleDefinitions) return;
+    if (catalogBlocked || recovery.pending.current || !manageRoleDefinitions)
+      return;
     setDraftBlocked(false);
     setCreateDialogOpen(true);
   }
 
   const handleOpenEdit = (role: RoleInfo) => {
-    if (catalogBlocked || recovery.pending.current || !manageRoleDefinitions) return;
+    if (catalogBlocked || recovery.pending.current || !manageRoleDefinitions)
+      return;
     setDraftBlocked(false);
     setSelectedRole(role);
     setEditDialogOpen(true);
   };
 
   const handleOpenDelete = (role: RoleInfo) => {
-    if (catalogBlocked || recovery.pending.current || !manageRoleDefinitions) return;
+    if (catalogBlocked || recovery.pending.current || !manageRoleDefinitions)
+      return;
     setDraftBlocked(false);
     setSelectedRole(role);
     setDeleteDialogOpen(true);
@@ -138,14 +153,23 @@ export function RbacView({
 
   return (
     <div className='space-y-6'>
-      {catalogState === 'reading' && <p role='status'>{t('recovery-reading')}</p>}
+      {catalogState === 'reading' && (
+        <p role='status'>{t('recovery-reading')}</p>
+      )}
       {catalogState === 'stale' && (
         <div className='flex items-center gap-2'>
           <p role='alert'>{t('recovery-failed')}</p>
-          <Button variant='outline' onClick={refreshCatalog}>{t('btn-retry')}</Button>
+          <Button variant='outline' onClick={refreshCatalog}>
+            {t('btn-retry')}
+          </Button>
         </div>
       )}
-      <Tabs defaultValue={historyAllowed && initialHistoryUser ? 'assignment-history' : 'roles'} className='w-full'>
+      <Tabs
+        defaultValue={
+          historyAllowed && initialHistoryUser ? 'assignment-history' : 'roles'
+        }
+        className='w-full'
+      >
         <div className='flex flex-col justify-between gap-4 pb-2 sm:flex-row sm:items-center'>
           <TabsList>
             <TabsTrigger value='roles' className='flex items-center gap-2'>
@@ -159,39 +183,61 @@ export function RbacView({
               <IconKey className='h-4 w-4' />
               <span>{t('tab-permissions')}</span>
             </TabsTrigger>
-            {historyAllowed && <TabsTrigger value='assignment-history'>{t('history-title')}</TabsTrigger>}
+            {historyAllowed && (
+              <TabsTrigger value='assignment-history'>
+                {t('history-title')}
+              </TabsTrigger>
+            )}
           </TabsList>
 
           <div className='flex items-center gap-2'>
-            {assignUserRoles && <Button
-              size='sm'
-              variant='outline'
-              disabled={catalogBlocked || !roles.some((role) => role.id)}
-              onClick={() => handleOpenAssign()}
-              className='flex items-center gap-1.5'
-            >
-              <IconUserPlus className='h-4 w-4' />
-              <span>{t('btn-assign-role')}</span>
-            </Button>}
-            {manageRoleDefinitions && <Button
-              size='sm'
-              onClick={handleOpenCreate}
-              disabled={catalogBlocked}
-              className='flex items-center gap-1.5'
-            >
-              <IconPlus className='h-4 w-4' />
-              <span>{t('btn-create-role')}</span>
-            </Button>}
+            {assignUserRoles && (
+              <Button
+                size='sm'
+                variant='outline'
+                disabled={catalogBlocked || !roles.some((role) => role.id)}
+                onClick={() => handleOpenAssign()}
+                className='flex items-center gap-1.5'
+              >
+                <IconUserPlus className='h-4 w-4' />
+                <span>{t('btn-assign-role')}</span>
+              </Button>
+            )}
+            {manageRoleDefinitions && (
+              <Button
+                size='sm'
+                onClick={handleOpenCreate}
+                disabled={catalogBlocked}
+                className='flex items-center gap-1.5'
+              >
+                <IconPlus className='h-4 w-4' />
+                <span>{t('btn-create-role')}</span>
+              </Button>
+            )}
           </div>
         </div>
 
         <TabsContent value='roles' className='mt-4 space-y-4'>
           <RolesTable
             roles={roles}
-            onAssignRole={!catalogBlocked && assignUserRoles ? handleOpenAssign : undefined}
-            onEditRole={!catalogBlocked && manageRoleDefinitions ? handleOpenEdit : undefined}
-            onDeleteRole={!catalogBlocked && manageRoleDefinitions ? handleOpenDelete : undefined}
-            onCreateRole={!catalogBlocked && manageRoleDefinitions ? handleOpenCreate : undefined}
+            onAssignRole={
+              !catalogBlocked && assignUserRoles ? handleOpenAssign : undefined
+            }
+            onEditRole={
+              !catalogBlocked && manageRoleDefinitions
+                ? handleOpenEdit
+                : undefined
+            }
+            onDeleteRole={
+              !catalogBlocked && manageRoleDefinitions
+                ? handleOpenDelete
+                : undefined
+            }
+            onCreateRole={
+              !catalogBlocked && manageRoleDefinitions
+                ? handleOpenCreate
+                : undefined
+            }
           />
         </TabsContent>
 
@@ -203,8 +249,12 @@ export function RbacView({
         </TabsContent>
         {historyAllowed && (
           <TabsContent value='assignment-history' className='mt-4'>
-            <AssignmentHistory tenantId={tenantId} tenantSlug={tenantSlug} expectedSessionId={expectedSessionId}
-              initialUserId={initialHistoryUser} />
+            <AssignmentHistory
+              tenantId={tenantId}
+              tenantSlug={tenantSlug}
+              expectedSessionId={expectedSessionId}
+              initialUserId={initialHistoryUser}
+            />
           </TabsContent>
         )}
       </Tabs>

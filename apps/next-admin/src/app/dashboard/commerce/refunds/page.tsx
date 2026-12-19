@@ -32,7 +32,12 @@ export default async function RefundsPage({ searchParams }: PageProps) {
       pageDescription='Refund records across all payment collections.'
     >
       <div className='flex flex-1 flex-col space-y-4'>
-        <RefundsList page={page} perPage={perPage} status={status} orderId={orderId} />
+        <RefundsList
+          page={page}
+          perPage={perPage}
+          status={status}
+          orderId={orderId}
+        />
       </div>
     </PageContainer>
   );

@@ -101,7 +101,10 @@ test('commerceNavItems specifies manager role, plugin group, and all 9 sub-route
   const items = root.items.map((i) => ({ title: i.title, url: i.url }));
   assert.deepEqual(items, [
     { title: 'Orders', url: '/dashboard/commerce/orders' },
-    { title: 'Checkout reconciliation', url: '/dashboard/commerce/checkout-reconciliation' },
+    {
+      title: 'Checkout reconciliation',
+      url: '/dashboard/commerce/checkout-reconciliation'
+    },
     { title: 'Payments', url: '/dashboard/commerce/payments' },
     { title: 'Refunds', url: '/dashboard/commerce/refunds' },
     { title: 'Fulfillments', url: '/dashboard/commerce/fulfillments' },
@@ -273,7 +276,11 @@ test('getOrderDetail requests the admin order detail projection and passes null 
 });
 
 test('listPaymentCollections, listRefunds, and listFulfillments dispatch typed list queries', async () => {
-  const opts = { token: 'jwt-token', tenantSlug: 'store-slug', tenantId: 'ten-uuid-1' };
+  const opts = {
+    token: 'jwt-token',
+    tenantSlug: 'store-slug',
+    tenantId: 'ten-uuid-1'
+  };
   const calls = [];
 
   const api = createApiModule(async (query, vars, token, tenant) => {
@@ -285,7 +292,9 @@ test('listPaymentCollections, listRefunds, and listFulfillments dispatch typed l
       assert.deepEqual(vars.filter, { status: 'captured', orderId: 'ord-1' });
       return {
         paymentCollections: {
-          items: [{ id: 'pc-1', status: 'captured', payments: [], refunds: [] }],
+          items: [
+            { id: 'pc-1', status: 'captured', payments: [], refunds: [] }
+          ],
           total: 1,
           page: 1,
           perPage: 20,
@@ -332,9 +341,15 @@ test('listPaymentCollections, listRefunds, and listFulfillments dispatch typed l
   assert.equal(fulfillments.items[0].orderId, 'ord-1');
 
   assert.equal(calls.length, 3);
-  assert.match(calls[0], /paymentCollections\(tenantId: \$tenantId, filter: \$filter\)/);
+  assert.match(
+    calls[0],
+    /paymentCollections\(tenantId: \$tenantId, filter: \$filter\)/
+  );
   assert.match(calls[1], /refunds\(tenantId: \$tenantId, filter: \$filter\)/);
-  assert.match(calls[2], /fulfillments\(tenantId: \$tenantId, filter: \$filter\)/);
+  assert.match(
+    calls[2],
+    /fulfillments\(tenantId: \$tenantId, filter: \$filter\)/
+  );
 });
 
 test('listShippingProfiles and createShippingProfile pass correct payload and headers', async () => {
@@ -476,21 +491,29 @@ test('GraphQL queries and mutations define expected schema contracts', () => {
 
 test('journal lookup uses the same read-only operation as Leptos with a frozen session and tenant', async () => {
   const id = '1daeab3b-c9c8-4207-b30d-e501ee9a2c43';
-  const entries = [{ id: 'decision', action: 'approve_write_off', writeOffActionable: false }];
+  const entries = [
+    { id: 'decision', action: 'approve_write_off', writeOffActionable: false }
+  ];
   const calls = [];
   const api = createApiModule(async (...args) => {
     calls.push(args);
     return { adminCheckoutReconciliationActions: entries };
   });
-  const native = readFileSync(new URL(
-    '../../../../../crates/modules/rustok-commerce/admin/src/transport/checkout_reconciliation.rs',
-    import.meta.url
-  ), 'utf8');
+  const native = readFileSync(
+    new URL(
+      '../../../../../crates/modules/rustok-commerce/admin/src/transport/checkout_reconciliation.rs',
+      import.meta.url
+    ),
+    'utf8'
+  );
   const nativeQuery = native.match(/r#"([\s\S]+?)"#/u)?.[1];
   assert.equal(api.CHECKOUT_RECONCILIATION_QUERY.trim(), nativeQuery?.trim());
   assert.match(api.CHECKOUT_RECONCILIATION_QUERY, /^\s*query\s/u);
 
-  await assert.rejects(() => api.listCheckoutReconciliation({}, id), /Sign in again/u);
+  await assert.rejects(
+    () => api.listCheckoutReconciliation({}, id),
+    /Sign in again/u
+  );
   assert.deepEqual(calls, []);
 
   const opts = {
@@ -500,29 +523,44 @@ test('journal lookup uses the same read-only operation as Leptos with a frozen s
     locale: 'ru'
   };
   assert.deepEqual(await api.listCheckoutReconciliation(opts, id), entries);
-  assert.deepEqual(calls, [[
-    api.CHECKOUT_RECONCILIATION_QUERY,
-    { id },
-    undefined,
-    'shop-a',
-    { tenantId: 'tenant-a', expectedSessionId: 'session-a', locale: 'ru' }
-  ]]);
+  assert.deepEqual(calls, [
+    [
+      api.CHECKOUT_RECONCILIATION_QUERY,
+      { id },
+      undefined,
+      'shop-a',
+      { tenantId: 'tenant-a', expectedSessionId: 'session-a', locale: 'ru' }
+    ]
+  ]);
 });
 
 test('parked checkout list matches Leptos and sends only the current session scope', async () => {
-  const rows = [{ id: 'operation', orderId: null, updatedAt: '2026-12-18T14:00:00Z' }];
+  const rows = [
+    { id: 'operation', orderId: null, updatedAt: '2026-12-18T14:00:00Z' }
+  ];
   const calls = [];
   const api = createApiModule(async (...args) => {
     calls.push(args);
     return { adminCheckoutReconciliationQueue: rows };
   });
-  const native = readFileSync(new URL(
-    '../../../../../crates/modules/rustok-commerce/admin/src/transport/checkout_reconciliation.rs',
-    import.meta.url
-  ), 'utf8');
-  const nativeQuery = native.match(/CHECKOUT_RECONCILIATION_QUEUE_QUERY: &str = r#"([\s\S]+?)"#/u)?.[1];
-  assert.equal(api.CHECKOUT_RECONCILIATION_QUEUE_QUERY.trim(), nativeQuery?.trim());
-  await assert.rejects(() => api.listCheckoutReconciliationQueue({}), /Sign in again/u);
+  const native = readFileSync(
+    new URL(
+      '../../../../../crates/modules/rustok-commerce/admin/src/transport/checkout_reconciliation.rs',
+      import.meta.url
+    ),
+    'utf8'
+  );
+  const nativeQuery = native.match(
+    /CHECKOUT_RECONCILIATION_QUEUE_QUERY: &str = r#"([\s\S]+?)"#/u
+  )?.[1];
+  assert.equal(
+    api.CHECKOUT_RECONCILIATION_QUEUE_QUERY.trim(),
+    nativeQuery?.trim()
+  );
+  await assert.rejects(
+    () => api.listCheckoutReconciliationQueue({}),
+    /Sign in again/u
+  );
   assert.deepEqual(calls, []);
 
   const opts = {
@@ -531,11 +569,17 @@ test('parked checkout list matches Leptos and sends only the current session sco
     tenantId: 'tenant-a'
   };
   assert.deepEqual(await api.listCheckoutReconciliationQueue(opts), rows);
-  assert.deepEqual(calls, [[
-    api.CHECKOUT_RECONCILIATION_QUEUE_QUERY,
-    undefined,
-    undefined,
-    'shop-a',
-    { tenantId: 'tenant-a', expectedSessionId: 'session-a', locale: undefined }
-  ]]);
+  assert.deepEqual(calls, [
+    [
+      api.CHECKOUT_RECONCILIATION_QUEUE_QUERY,
+      undefined,
+      undefined,
+      'shop-a',
+      {
+        tenantId: 'tenant-a',
+        expectedSessionId: 'session-a',
+        locale: undefined
+      }
+    ]
+  ]);
 });

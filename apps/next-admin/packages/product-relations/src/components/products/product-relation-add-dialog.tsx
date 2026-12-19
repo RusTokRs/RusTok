@@ -323,9 +323,7 @@ export function ProductRelationAddDialog({
 
           {/* Position Input */}
           <div className='space-y-1.5'>
-            <Label className='text-xs font-medium'>
-              Position
-            </Label>
+            <Label className='text-xs font-medium'>Position</Label>
             <Input
               type='number'
               min='0'

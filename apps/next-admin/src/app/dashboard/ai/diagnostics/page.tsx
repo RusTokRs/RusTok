@@ -15,9 +15,7 @@ export default function Page() {
       pageDescription='Inspect router decisions, run health, execution targets and AI runtime diagnostics'
     >
       <Suspense fallback={<div>Loading AI diagnostics...</div>}>
-        <AiAdminClient
-          section='diagnostics'
-        />
+        <AiAdminClient section='diagnostics' />
       </Suspense>
     </PageContainer>
   );

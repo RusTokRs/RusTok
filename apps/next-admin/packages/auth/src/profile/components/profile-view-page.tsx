@@ -168,7 +168,10 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
       return;
     }
     await submit('request-email', async () => {
-      const input = { newEmail: newEmail.trim(), currentPassword: emailChangePassword };
+      const input = {
+        newEmail: newEmail.trim(),
+        currentPassword: emailChangePassword
+      };
       setEmailChangePassword('');
       setEmailChangeToken('');
       const { requestEmailChange } = await request<
@@ -203,8 +206,11 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
         >(CONFIRM_EMAIL_CHANGE_MUTATION, { input: { token: proof } });
         if (!mounted.current) return;
         const email = confirmEmailChange?.email;
-        if (confirmEmailChange?.success === true &&
-            typeof email === 'string' && email.trim()) {
+        if (
+          confirmEmailChange?.success === true &&
+          typeof email === 'string' &&
+          email.trim()
+        ) {
           confirmedEmail = email;
         }
       } catch {
@@ -214,9 +220,10 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
       // and retired sessions. Re-read the same actor rather than replay it.
       setSessionListRevision((revision) => revision + 1);
       try {
-        const { me } = await request<undefined, { me: DashboardProfile | null }>(
-          DASHBOARD_PROFILE_QUERY
-        );
+        const { me } = await request<
+          undefined,
+          { me: DashboardProfile | null }
+        >(DASHBOARD_PROFILE_QUERY);
         if (!mounted.current) return;
         if (me && accept(me)) {
           if (confirmedEmail !== null && me.email === confirmedEmail) {
@@ -230,9 +237,13 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
         if (!mounted.current) return;
       }
       retry();
-      toast.warning(t(confirmedEmail !== null
-        ? 'emailChangeProfileUnconfirmed'
-        : 'emailChangeRecoveryRequired'));
+      toast.warning(
+        t(
+          confirmedEmail !== null
+            ? 'emailChangeProfileUnconfirmed'
+            : 'emailChangeRecoveryRequired'
+        )
+      );
     });
   };
 
@@ -319,9 +330,7 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
       <Card>
         <CardHeader>
           <CardTitle>{t('emailChangeTitle')}</CardTitle>
-          <CardDescription>
-            {t('emailChangeHint')}
-          </CardDescription>
+          <CardDescription>{t('emailChangeHint')}</CardDescription>
         </CardHeader>
         <CardContent className='space-y-5'>
           <form onSubmit={handleRequestEmailChange} className='space-y-4'>
@@ -338,7 +347,9 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
               />
             </div>
             <div>
-              <Label htmlFor='email-change-password'>{t('emailChangePasswordLabel')}</Label>
+              <Label htmlFor='email-change-password'>
+                {t('emailChangePasswordLabel')}
+              </Label>
               <Input
                 id='email-change-password'
                 type='password'
@@ -360,7 +371,9 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
             className='space-y-4 border-t pt-4'
           >
             <div>
-              <Label htmlFor='email-change-token'>{t('emailChangeTokenLabel')}</Label>
+              <Label htmlFor='email-change-token'>
+                {t('emailChangeTokenLabel')}
+              </Label>
               <Input
                 id='email-change-token'
                 value={emailChangeToken}
@@ -382,14 +395,14 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
       <Card>
         <CardHeader>
           <CardTitle>{securityT('passwordTitle')}</CardTitle>
-          <CardDescription>
-            {securityT('passwordSubtitle')}
-          </CardDescription>
+          <CardDescription>{securityT('passwordSubtitle')}</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleChangePassword} className='space-y-4'>
             <div>
-              <Label htmlFor='current-password'>{securityT('currentPasswordLabel')}</Label>
+              <Label htmlFor='current-password'>
+                {securityT('currentPasswordLabel')}
+              </Label>
               <Input
                 id='current-password'
                 type='password'
@@ -401,7 +414,9 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
               />
             </div>
             <div>
-              <Label htmlFor='new-password'>{securityT('newPasswordLabel')}</Label>
+              <Label htmlFor='new-password'>
+                {securityT('newPasswordLabel')}
+              </Label>
               <Input
                 id='new-password'
                 type='password'

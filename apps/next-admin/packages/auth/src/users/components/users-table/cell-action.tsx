@@ -29,13 +29,17 @@ interface CellActionProps {
   onRoleAssigned: () => void;
 }
 
-export const CellAction: React.FC<CellActionProps> = ({ data, onRoleAssigned }) => {
+export const CellAction: React.FC<CellActionProps> = ({
+  data,
+  onRoleAssigned
+}) => {
   const t = useTranslations('users');
   const { scope, canAssignUserRoles } = useRbacReadAccess();
   const [roleDialogKey, setRoleDialogKey] = React.useState<string | null>(null);
-  const targetKey = scope && canAssignUserRoles ? JSON.stringify([scope.key, data.id]) : null;
+  const targetKey =
+    scope && canAssignUserRoles ? JSON.stringify([scope.key, data.id]) : null;
   React.useEffect(() => {
-    setRoleDialogKey((open) => open === targetKey ? open : null);
+    setRoleDialogKey((open) => (open === targetKey ? open : null));
   }, [targetKey]);
 
   const handleCopyId = () => {

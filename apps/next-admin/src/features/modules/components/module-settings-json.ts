@@ -67,7 +67,10 @@ export function settingsChoices(text: string, fields: ModuleSettingField[]) {
 }
 
 /** Hidden module fields are projected out of the editor, without rounding numbers. */
-export function redactSettingsKeys(text: string, keys: readonly string[]): string {
+export function redactSettingsKeys(
+  text: string,
+  keys: readonly string[]
+): string {
   if (keys.length === 0) return text;
   const object = parseSettingsObject(text);
   if (!keys.some((key) => Object.hasOwn(object, key))) return text;
@@ -89,7 +92,10 @@ export function submitSettingsJson(
     for (const key of hiddenKeys) {
       if (Object.hasOwn(original, key)) {
         Object.defineProperty(document, key, {
-          value: original[key], enumerable: true, configurable: true, writable: true
+          value: original[key],
+          enumerable: true,
+          configurable: true,
+          writable: true
         });
       } else delete document[key];
     }
@@ -110,10 +116,16 @@ export function settingsStringInputs(
   } catch {
     return [];
   }
-  return fields.flatMap(({ key, type, description, options, defaultValue, requiredModules }) => {
-    if (type !== 'string' || options.length ||
-        (!requiredModules?.length && !additionalKeys.includes(key))) return [];
-    const raw = Object.hasOwn(values, key) ? values[key] : defaultValue;
-    return [{ key, description, value: typeof raw === 'string' ? raw : '' }];
-  });
+  return fields.flatMap(
+    ({ key, type, description, options, defaultValue, requiredModules }) => {
+      if (
+        type !== 'string' ||
+        options.length ||
+        (!requiredModules?.length && !additionalKeys.includes(key))
+      )
+        return [];
+      const raw = Object.hasOwn(values, key) ? values[key] : defaultValue;
+      return [{ key, description, value: typeof raw === 'string' ? raw : '' }];
+    }
+  );
 }

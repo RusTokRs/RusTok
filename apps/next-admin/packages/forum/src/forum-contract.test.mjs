@@ -128,17 +128,27 @@ test('category administration archives with manage permission and excludes archi
   assert.ok(!categoryTreeAdminSource.includes('deleteAdminCategory'));
   assert.ok(categoryTreeAdminSource.includes('!category.isArchived'));
   assert.ok(categoryTreeAdminSource.includes('!node.isArchived'));
-  assert.ok(categoryTreeAdminSource.includes('flatCategories.some((item) => item.parentId === category.id)'));
+  assert.ok(
+    categoryTreeAdminSource.includes(
+      'flatCategories.some((item) => item.parentId === category.id)'
+    )
+  );
   assert.ok(categoryTreeAdminSource.includes('hasActiveFilter || isFirst'));
   assert.ok(categoryTreeAdminSource.includes('hasActiveFilter || isLast'));
   assert.ok(categoryTreeAdminSource.includes('movingCategoryId !== null'));
   assert.ok(categoryTreeAdminSource.includes('pending.current'));
   assert.ok(categoryTreeAdminSource.includes('mounted.current'));
-  assert.ok(categoryTreeAdminSource.includes('finally {\n      if (mounted.current) setMovingCategoryId(null);'));
+  assert.ok(
+    categoryTreeAdminSource.includes(
+      'finally {\n      if (mounted.current) setMovingCategoryId(null);'
+    )
+  );
   assert.ok(categoryEditorDialogSource.includes('submission.pending.current'));
   assert.ok(categoryEditorDialogSource.includes('submission.mounted.current'));
   assert.ok(categoryEditorDialogSource.includes('gqlOpts.expectedSessionId'));
-  assert.ok(categoryEditorDialogSource.includes('disabled={submission.submitting}'));
+  assert.ok(
+    categoryEditorDialogSource.includes('disabled={submission.submitting}')
+  );
 });
 
 test('forumNav specifies correct plugin group and 9 sub-routes', () => {
@@ -225,15 +235,23 @@ test('buildForumTopicMoveCommand validates topic, destination and reason', () =>
   });
 
   assert.throws(
-    () => topicMove.buildForumTopicMoveCommand({
-      operationId, topic, targetCategory: { id: sourceCategoryId }, reason: 'Move'
-    }),
+    () =>
+      topicMove.buildForumTopicMoveCommand({
+        operationId,
+        topic,
+        targetCategory: { id: sourceCategoryId },
+        reason: 'Move'
+      }),
     /already belongs/
   );
   assert.throws(
-    () => topicMove.buildForumTopicMoveCommand({
-      operationId, topic, targetCategory, reason: '   '
-    }),
+    () =>
+      topicMove.buildForumTopicMoveCommand({
+        operationId,
+        topic,
+        targetCategory,
+        reason: '   '
+      }),
     /Move reason is required/
   );
 });
@@ -241,7 +259,11 @@ test('buildForumTopicMoveCommand validates topic, destination and reason', () =>
 test('listForumTopics follows every cursor and forwards the expected session fence', async () => {
   const tenantId = '123e4567-e89b-12d3-a456-426614174111';
   const sessionId = '123e4567-e89b-12d3-a456-426614174112';
-  const options = { tenantId, tenantSlug: 'forum-tenant', expectedSessionId: sessionId };
+  const options = {
+    tenantId,
+    tenantSlug: 'forum-tenant',
+    expectedSessionId: sessionId
+  };
   const topic = (id) => ({ id, title: 'Topic ' + id });
   topicPageQueue = [
     { forumTopics: { items: [topic('topic-a')], nextCursor: 'cursor-a' } },
@@ -250,9 +272,18 @@ test('listForumTopics follows every cursor and forwards the expected session fen
   forumApiRequests.length = 0;
 
   const topics = await forumApi.listForumTopics(options);
-  assert.deepEqual(topics.map((item) => item.id), ['topic-a', 'topic-b']);
+  assert.deepEqual(
+    topics.map((item) => item.id),
+    ['topic-a', 'topic-b']
+  );
   assert.equal(forumApiRequests.length, 2);
-  for (const [, variables, token, tenantSlug, requestOptions] of forumApiRequests) {
+  for (const [
+    ,
+    variables,
+    token,
+    tenantSlug,
+    requestOptions
+  ] of forumApiRequests) {
     assert.equal(variables.tenantId, tenantId);
     assert.equal(token, undefined);
     assert.equal(tenantSlug, 'forum-tenant');
@@ -282,8 +313,9 @@ test('listForumTopics fails closed on duplicate items, cursor loops and owner-li
 
   topicPageQueue = Array.from({ length: 51 }, (_, pageIndex) => ({
     forumTopics: {
-      items: Array.from({ length: pageIndex === 50 ? 1 : 100 }, (_, itemIndex) =>
-        topic('topic-' + pageIndex + '-' + itemIndex)
+      items: Array.from(
+        { length: pageIndex === 50 ? 1 : 100 },
+        (_, itemIndex) => topic('topic-' + pageIndex + '-' + itemIndex)
       ),
       nextCursor: pageIndex === 50 ? null : 'cursor-' + pageIndex
     }
@@ -324,7 +356,8 @@ test('moveForumTopic forwards the idempotency command and expected session', asy
   });
   assert.deepEqual(result, receipt);
   assert.equal(forumApiRequests.length, 1);
-  const [query, variables, token, tenantSlug, requestOptions] = forumApiRequests[0];
+  const [query, variables, token, tenantSlug, requestOptions] =
+    forumApiRequests[0];
   assert.match(query, /moveForumTopic/);
   assert.equal(variables.tenantId, tenantId);
   assert.equal(variables.topicId, topicId);
@@ -352,20 +385,48 @@ test('forum admin editors fence asynchronous completions to their mounted sessio
       new URL('./components/' + name, import.meta.url),
       'utf8'
     );
-    assert.ok(source.includes('useAdminSubmission'), name + ' must serialize submissions');
-    assert.ok(source.includes('submission.pending.current'), name + ' must reject duplicate submits');
-    assert.ok(source.includes('submission.mounted.current'), name + ' must ignore stale completions');
-    assert.ok(source.includes('disabled={submission.submitting}'), name + ' must freeze its form while pending');
+    assert.ok(
+      source.includes('useAdminSubmission'),
+      name + ' must serialize submissions'
+    );
+    assert.ok(
+      source.includes('submission.pending.current'),
+      name + ' must reject duplicate submits'
+    );
+    assert.ok(
+      source.includes('submission.mounted.current'),
+      name + ' must ignore stale completions'
+    );
+    assert.ok(
+      source.includes('disabled={submission.submitting}'),
+      name + ' must freeze its form while pending'
+    );
   }
   assert.ok(topicEditorSource.includes('mountedRef.current'));
   assert.ok(replyEditorSource.includes('mountedRef.current'));
   assert.ok(topicOperationSource.includes('key={scope?.key}'));
   assert.ok(topicOperationSource.includes('listForumCategories'));
-  assert.ok(topicComposerSource.includes('key={JSON.stringify([scope?.key, selectedTopic?.id])}'));
-  assert.ok(replyComposerSource.includes('key={JSON.stringify([scope?.key, selectedTopic.id])}'));
-  assert.ok(categoriesPageSource.includes('CategoryTreeAdmin key={scope?.key}'));
-  assert.ok(topicMoveComponentSource.includes("Pick<GqlOpts, 'tenantId' | 'tenantSlug' | 'expectedSessionId'>"));
-  assert.ok(forumApiSource.includes('expectedSessionId: opts.expectedSessionId'));
+  assert.ok(
+    topicComposerSource.includes(
+      'key={JSON.stringify([scope?.key, selectedTopic?.id])}'
+    )
+  );
+  assert.ok(
+    replyComposerSource.includes(
+      'key={JSON.stringify([scope?.key, selectedTopic.id])}'
+    )
+  );
+  assert.ok(
+    categoriesPageSource.includes('CategoryTreeAdmin key={scope?.key}')
+  );
+  assert.ok(
+    topicMoveComponentSource.includes(
+      "Pick<GqlOpts, 'tenantId' | 'tenantSlug' | 'expectedSessionId'>"
+    )
+  );
+  assert.ok(
+    forumApiSource.includes('expectedSessionId: opts.expectedSessionId')
+  );
   assert.ok(overviewSource.includes("href: '/dashboard/forum/move'"));
 });
 
@@ -611,55 +672,160 @@ const topicEditor = loadTsModule('./core/topic-editor.ts', {
 });
 
 test('topic editor never seeds a missing translation from fallback content or tags', () => {
-  const body = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'English' }] }] };
+  const body = {
+    type: 'doc',
+    content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'English' }] }
+    ]
+  };
   const detail = {
-    requestedLocale: 'ru', effectiveLocale: 'en', categoryId: 'category-a',
+    requestedLocale: 'ru',
+    effectiveLocale: 'en',
+    categoryId: 'category-a',
     quoteRevisionId: '9223372036854775807',
-    savedQuotes: [{ targetKind: 'topic', targetId: 'target', revisionId: '42', locale: 'en' }],
-    title: 'English', slug: 'english', tags: ['english-tag'], body: { document: body }
+    savedQuotes: [
+      {
+        targetKind: 'topic',
+        targetId: 'target',
+        revisionId: '42',
+        locale: 'en'
+      }
+    ],
+    title: 'English',
+    slug: 'english',
+    tags: ['english-tag'],
+    body: { document: body }
   };
   const fallback = topicEditor.topicEditorSeed(detail, 'ru', 'other');
-  assert.deepEqual(fallback.fields, { locale: 'ru', categoryId: 'category-a', title: '', slug: '', tags: '' });
+  assert.deepEqual(fallback.fields, {
+    locale: 'ru',
+    categoryId: 'category-a',
+    title: '',
+    slug: '',
+    tags: ''
+  });
   assert.deepEqual(fallback.body, emptyRichTextDocument());
   assert.equal(fallback.expectedSourceRevisionId, '0');
   assert.deepEqual(fallback.savedQuotes, []);
   assert.equal(topicEditor.topicEditorTagsPatch(fallback, ''), undefined);
-  assert.throws(() => topicEditor.topicEditorSeed(detail, 'de', 'other'), /requested locale/);
-  const exact = topicEditor.topicEditorSeed({ ...detail, effectiveLocale: 'ru' }, 'ru', 'other');
+  assert.throws(
+    () => topicEditor.topicEditorSeed(detail, 'de', 'other'),
+    /requested locale/
+  );
+  const exact = topicEditor.topicEditorSeed(
+    { ...detail, effectiveLocale: 'ru' },
+    'ru',
+    'other'
+  );
   assert.equal(exact.body, body);
   assert.equal(exact.expectedSourceRevisionId, '9223372036854775807');
   assert.deepEqual(exact.savedQuotes, detail.savedQuotes);
-  assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(exact, [], '42'), ['42']);
-  assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(exact, ['42'], '42'), []);
+  assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(exact, [], '42'), [
+    '42'
+  ]);
+  assert.deepEqual(
+    topicEditor.toggleTopicQuoteRemoval(exact, ['42'], '42'),
+    []
+  );
   assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(exact, [], '43'), []);
   assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(fallback, [], '42'), []);
-  assert.equal(topicEditor.topicEditorIsDirty(exact, exact.fields, exact.body, true, ['42']), true);
-  for (const quoteRevisionId of [null, undefined, '0', '01', '9223372036854775808', 42]) {
-    assert.equal(topicEditor.topicEditorSeed({ ...detail, effectiveLocale: 'ru', quoteRevisionId }, 'ru', 'other').expectedSourceRevisionId, null);
+  assert.equal(
+    topicEditor.topicEditorIsDirty(exact, exact.fields, exact.body, true, [
+      '42'
+    ]),
+    true
+  );
+  for (const quoteRevisionId of [
+    null,
+    undefined,
+    '0',
+    '01',
+    '9223372036854775808',
+    42
+  ]) {
+    assert.equal(
+      topicEditor.topicEditorSeed(
+        { ...detail, effectiveLocale: 'ru', quoteRevisionId },
+        'ru',
+        'other'
+      ).expectedSourceRevisionId,
+      null
+    );
   }
   assert.equal(exact.fields.title, 'English');
-  assert.equal(topicEditor.topicEditorTagsPatch(exact, ' english-tag '), undefined);
+  assert.equal(
+    topicEditor.topicEditorTagsPatch(exact, ' english-tag '),
+    undefined
+  );
   assert.deepEqual(topicEditor.topicEditorTagsPatch(exact, ''), []);
 });
 
 test('candidate locale alone is not dirty but any localized draft blocks switching', () => {
   const seed = topicEditor.topicEditorSeed(null, 'en', 'category-a');
-  assert.equal(topicEditor.topicEditorIsDirty(seed, { ...seed.fields, locale: 'ru', categoryId: 'category-b' }, seed.body, false), false);
-  assert.equal(topicEditor.topicEditorIsDirty(seed, { ...seed.fields, title: 'draft' }, seed.body, false), true);
-  assert.equal(topicEditor.topicEditorIsDirty(seed, { ...seed.fields, tags: 'draft' }, seed.body, false), true);
-  const changedBody = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Draft' }] }] };
-  assert.equal(topicEditor.topicEditorIsDirty(seed, seed.fields, changedBody, false), true);
+  assert.equal(
+    topicEditor.topicEditorIsDirty(
+      seed,
+      { ...seed.fields, locale: 'ru', categoryId: 'category-b' },
+      seed.body,
+      false
+    ),
+    false
+  );
+  assert.equal(
+    topicEditor.topicEditorIsDirty(
+      seed,
+      { ...seed.fields, title: 'draft' },
+      seed.body,
+      false
+    ),
+    true
+  );
+  assert.equal(
+    topicEditor.topicEditorIsDirty(
+      seed,
+      { ...seed.fields, tags: 'draft' },
+      seed.body,
+      false
+    ),
+    true
+  );
+  const changedBody = {
+    type: 'doc',
+    content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Draft' }] }]
+  };
+  assert.equal(
+    topicEditor.topicEditorIsDirty(seed, seed.fields, changedBody, false),
+    true
+  );
   assert.equal(topicEditor.topicContentLocale(''), undefined);
   assert.equal(topicEditor.topicContentLocale('a'.repeat(65)), undefined);
 });
 
 test('historical preview rejects another target, locale or revision without a numeric conversion', () => {
-  const reference = { targetKind: 'reply', targetId: 'target', revisionId: '9223372036854775807', locale: 'ru' };
-  const exact = { ...reference, title: null, contentPlainText: 'Historical body' };
+  const reference = {
+    targetKind: 'reply',
+    targetId: 'target',
+    revisionId: '9223372036854775807',
+    locale: 'ru'
+  };
+  const exact = {
+    ...reference,
+    title: null,
+    contentPlainText: 'Historical body'
+  };
   assert.equal(topicEditor.verifiedHistoricalQuote(reference, exact), exact);
-  for (const patch of [{ targetId: 'other' }, { targetKind: 'topic' }, { locale: 'en' },
-    { revisionId: '9223372036854775806' }, { title: 'Unexpected title' }, { contentPlainText: null }]) {
-    assert.equal(topicEditor.verifiedHistoricalQuote(reference, { ...exact, ...patch }), null);
+  for (const patch of [
+    { targetId: 'other' },
+    { targetKind: 'topic' },
+    { locale: 'en' },
+    { revisionId: '9223372036854775806' },
+    { title: 'Unexpected title' },
+    { contentPlainText: null }
+  ]) {
+    assert.equal(
+      topicEditor.verifiedHistoricalQuote(reference, { ...exact, ...patch }),
+      null
+    );
   }
   assert.equal(topicEditor.verifiedHistoricalQuote(reference, null), null);
 });

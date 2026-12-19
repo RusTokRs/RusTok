@@ -1,6 +1,10 @@
 import { canonicalizeLocale } from '@rustok/next-fluent/utils';
 import { emptyRichTextDocument, type RichTextDocument } from '@rustok/richtext';
-import type { ForumHistoricalQuote, ForumSavedQuoteReference, ForumTopicDetail } from '../api/forum';
+import type {
+  ForumHistoricalQuote,
+  ForumSavedQuoteReference,
+  ForumTopicDetail
+} from '../api/forum';
 
 export interface TopicEditorFields {
   locale: string;
@@ -17,19 +21,25 @@ export interface TopicEditorSeed {
   body: RichTextDocument;
 }
 
-export function topicContentLocale(value: string | undefined): string | undefined {
+export function topicContentLocale(
+  value: string | undefined
+): string | undefined {
   if (
     !value?.trim() ||
     value.trim().startsWith('"') ||
     new TextEncoder().encode(value).byteLength > 64
-  ) return undefined;
+  )
+    return undefined;
   const canonical = canonicalizeLocale(value);
   return canonical && canonical.length <= 64 ? canonical : undefined;
 }
 
 function validSourceRevision(value: unknown): value is string {
-  return typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value) &&
-    (value.length < 19 || value <= '9223372036854775807');
+  return (
+    typeof value === 'string' &&
+    /^[1-9][0-9]{0,18}$/.test(value) &&
+    (value.length < 19 || value <= '9223372036854775807')
+  );
 }
 
 export function topicEditorSeed(
@@ -38,16 +48,24 @@ export function topicEditorSeed(
   categoryId: string
 ): TopicEditorSeed {
   const active = topicContentLocale(locale);
-  if (!active || (detail && topicContentLocale(detail.requestedLocale) !== active)) {
+  if (
+    !active ||
+    (detail && topicContentLocale(detail.requestedLocale) !== active)
+  ) {
     throw new Error('Forum topic response does not match the requested locale');
   }
-  const exact = detail && topicContentLocale(detail.effectiveLocale) === active
-    ? detail
-    : null;
+  const exact =
+    detail && topicContentLocale(detail.effectiveLocale) === active
+      ? detail
+      : null;
   return {
     expectedSourceRevisionId: exact
-      ? (validSourceRevision(exact.quoteRevisionId) ? exact.quoteRevisionId : null)
-      : (detail ? '0' : null),
+      ? validSourceRevision(exact.quoteRevisionId)
+        ? exact.quoteRevisionId
+        : null
+      : detail
+        ? '0'
+        : null,
     savedQuotes: exact?.savedQuotes ?? [],
     fields: {
       locale: active,
@@ -78,7 +96,10 @@ export function topicEditorIsDirty(
 }
 
 export function topicEditorTags(raw: string | undefined): string[] {
-  return (raw ?? '').split(',').map((tag) => tag.trim()).filter(Boolean);
+  return (raw ?? '')
+    .split(',')
+    .map((tag) => tag.trim())
+    .filter(Boolean);
 }
 
 export function topicEditorTagsPatch(
@@ -86,7 +107,9 @@ export function topicEditorTagsPatch(
   raw: string | undefined
 ): string[] | undefined {
   const tags = topicEditorTags(raw);
-  if (JSON.stringify(tags) === JSON.stringify(topicEditorTags(seed.fields.tags))) {
+  if (
+    JSON.stringify(tags) === JSON.stringify(topicEditorTags(seed.fields.tags))
+  ) {
     return undefined;
   }
   return tags;
@@ -98,9 +121,12 @@ export function toggleTopicQuoteRemoval(
   removedIds: readonly string[],
   revisionId: string
 ): string[] {
-  if (!seed.expectedSourceRevisionId || seed.expectedSourceRevisionId === '0' ||
-      !validSourceRevision(revisionId) ||
-      !seed.savedQuotes.some((quote) => quote.revisionId === revisionId)) {
+  if (
+    !seed.expectedSourceRevisionId ||
+    seed.expectedSourceRevisionId === '0' ||
+    !validSourceRevision(revisionId) ||
+    !seed.savedQuotes.some((quote) => quote.revisionId === revisionId)
+  ) {
     return [...removedIds];
   }
   return removedIds.includes(revisionId)
@@ -113,13 +139,19 @@ export function verifiedHistoricalQuote(
   reference: ForumSavedQuoteReference,
   snapshot: ForumHistoricalQuote | null
 ): ForumHistoricalQuote | null {
-  if (!snapshot || !validSourceRevision(reference.revisionId) ||
-      (reference.targetKind !== 'topic' && reference.targetKind !== 'reply') ||
-      snapshot.targetKind !== reference.targetKind ||
-      snapshot.targetId !== reference.targetId ||
-      snapshot.revisionId !== reference.revisionId ||
-      snapshot.locale !== reference.locale ||
-      typeof snapshot.contentPlainText !== 'string' ||
-      (reference.targetKind === 'topic' ? typeof snapshot.title !== 'string' : snapshot.title !== null)) return null;
+  if (
+    !snapshot ||
+    !validSourceRevision(reference.revisionId) ||
+    (reference.targetKind !== 'topic' && reference.targetKind !== 'reply') ||
+    snapshot.targetKind !== reference.targetKind ||
+    snapshot.targetId !== reference.targetId ||
+    snapshot.revisionId !== reference.revisionId ||
+    snapshot.locale !== reference.locale ||
+    typeof snapshot.contentPlainText !== 'string' ||
+    (reference.targetKind === 'topic'
+      ? typeof snapshot.title !== 'string'
+      : snapshot.title !== null)
+  )
+    return null;
   return snapshot;
 }

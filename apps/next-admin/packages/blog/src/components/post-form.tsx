@@ -106,7 +106,10 @@ function PostEditorSession({
   useEffect(() => {
     let active = true;
     setCategoryState('loading');
-    listAllBlogCategories({ locale }, { expectedSessionId, tenantSlug, tenantId, locale })
+    listAllBlogCategories(
+      { locale },
+      { expectedSessionId, tenantSlug, tenantId, locale }
+    )
       .then((rows) => {
         if (active) {
           setCategories(rows);
@@ -147,11 +150,21 @@ function PostEditorSession({
   useEffect(() => {
     try {
       if (initialData) {
-        const journal = new PostEditJournal(window.sessionStorage, actorId, tenantId, initialData.id);
+        const journal = new PostEditJournal(
+          window.sessionStorage,
+          actorId,
+          tenantId,
+          initialData.id
+        );
         const pending = journal.request;
-        if (pending?.content && !validateRichTextDocument(
-          pending.content, getRichTextProfile('article')
-        ).valid) throw new PostJournalError('Invalid retained article');
+        if (
+          pending?.content &&
+          !validateRichTextDocument(
+            pending.content,
+            getRichTextProfile('article')
+          ).valid
+        )
+          throw new PostJournalError('Invalid retained article');
         edit.current = journal;
         setEditPending(Boolean(pending));
         setJournalReady(true);
@@ -203,7 +216,8 @@ function PostEditorSession({
     journalBlocked ||
     form.formState.isSubmitting ||
     writeAcknowledged ||
-    creationPending || editPending;
+    creationPending ||
+    editPending;
   const contentLocale = form.watch('locale');
   const publishNow = form.watch('publish');
   const imageSource = postImageSource(form.watch('featuredImageUrl'));
@@ -226,12 +240,12 @@ function PostEditorSession({
         : retainedEdit
           ? { kind: 'update' as const, input: retainedEdit }
           : buildPostCommand(
-            values,
-            documentRef.current,
-            initialData,
-            emptyRichTextDocument(),
-            richTextDocumentHasText
-          );
+              values,
+              documentRef.current,
+              initialData,
+              emptyRichTextDocument(),
+              richTextDocumentHasText
+            );
       if (!retainedCreation && !retainedEdit && command.input.content) {
         const validation = validateRichTextDocument(
           command.input.content,
@@ -245,7 +259,8 @@ function PostEditorSession({
       writeState.current = 'saving';
       if (command.kind === 'update' && initialData) {
         const journal = edit.current;
-        if (!journal || !expectedSessionId) throw new PostJournalError('Edit journal unavailable');
+        if (!journal || !expectedSessionId)
+          throw new PostJournalError('Edit journal unavailable');
         const input = journal.prepare(command.input, () => crypto.randomUUID());
         setEditPending(true);
         await updatePost(initialData.id, input, gqlOpts);
@@ -296,7 +311,11 @@ function PostEditorSession({
           revisionMissing: t('editor.revisionMissing')
         };
         form.setError('root', { message: messages[error.code] });
-      } else if (!acknowledged && !(edit.current && isDurablePostRejection(error))) toast.error(t('error.savePost'));
+      } else if (
+        !acknowledged &&
+        !(edit.current && isDurablePostRejection(error))
+      )
+        toast.error(t('error.savePost'));
     } finally {
       writeState.current = completeEditorWrite(acknowledged);
     }
@@ -339,7 +358,11 @@ function PostEditorSession({
           )}
           {journalFailed && (
             <Alert variant='destructive'>
-              <AlertDescription>{t(initialData ? 'editor.editStorage' : 'editor.creationStorage')}</AlertDescription>
+              <AlertDescription>
+                {t(
+                  initialData ? 'editor.editStorage' : 'editor.creationStorage'
+                )}
+              </AlertDescription>
             </Alert>
           )}
           <Form
@@ -468,7 +491,11 @@ function PostEditorSession({
             )}
             <Button
               type='submit'
-              disabled={form.formState.isSubmitting || writeAcknowledged || journalBlocked}
+              disabled={
+                form.formState.isSubmitting ||
+                writeAcknowledged ||
+                journalBlocked
+              }
             >
               {initialData ? t('form.update') : t('form.create')}
             </Button>

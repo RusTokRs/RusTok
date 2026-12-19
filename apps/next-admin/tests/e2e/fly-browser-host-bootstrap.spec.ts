@@ -40,8 +40,14 @@ type FlyGlobal = typeof globalThis & {
   FlyBrowser?: {
     mount?: (root: Element) => {
       selectedId?: string | null;
-      emitIntent: (intent: string, payload: Record<string, unknown>) => Promise<unknown>;
-      postIntent: (request: { intent: string; payload: Record<string, unknown> }) => Promise<unknown>;
+      emitIntent: (
+        intent: string,
+        payload: Record<string, unknown>
+      ) => Promise<unknown>;
+      postIntent: (request: {
+        intent: string;
+        payload: Record<string, unknown>;
+      }) => Promise<unknown>;
     } | null;
   };
   __flyRequests?: RecordedRequest[];
@@ -221,77 +227,108 @@ async function mountHost(
     </div>
   `);
 
-  await page.evaluate(({ reload, answer, strictDraft, renderedDraft, cachedDraft, failHistory, documentLocale }) => {
-    const root = document.querySelector('#fly-root');
-    if (!(root instanceof HTMLElement)) throw new Error('Fly root unavailable');
-    if (strictDraft) root.setAttribute('data-fly-draft-contract', 'rendered');
-    if (documentLocale) {
-      root.setAttribute('data-fly-document-locale', documentLocale);
-      root.setAttribute('data-fly-document-locale-query-key', 'pages_document_locale');
-    }
-    root.setAttribute('data-fly-draft-recovery-message', 'Recover the rendered session');
-    root.setAttribute('data-fly-draft-recovery-link', 'Open recovery');
-    if (renderedDraft) {
-      root.setAttribute('data-fly-rendered-draft-token', renderedDraft.token);
-      root.setAttribute('data-fly-rendered-draft-generation', renderedDraft.generation);
-    }
-    if (cachedDraft) {
-      sessionStorage.setItem('fly:ssr-draft:home', JSON.stringify(cachedDraft));
-    }
-
-    if (failHistory) history.replaceState = () => { throw new Error('history blocked'); };
-    const fly = globalThis as FlyGlobal;
-    const requests: RecordedRequest[] = [];
-    fly.__flyRequests = requests;
-    globalThis.fetch = async (input, init = {}) => {
-      const body = typeof init.body === 'string' ? JSON.parse(init.body) : null;
-      requests.push({
-        input: String(input),
-        method: init.method ?? 'GET',
-        body
-      });
-      // `reload: false` keeps the page: a real endpoint answers a mutating intent with
-      // `reload: true`, which would discard the state a test reads back. A test of the reload
-      // itself asks for it.
-      const strict = root.dataset.flyDraftContract === 'rendered';
-      const generation = strict && Number.isSafeInteger(body?.draft_generation)
-        ? body.draft_generation + 1
-        : 1;
-      return new Response(
-        JSON.stringify({
-          result: {
-            page_id: 'home',
-            revision_id: 'rev-2',
-            project_hash: 'hash-2',
-            dirty: false
-          },
-          ...(strict ? {
-            operation_id: body?.operation_id,
-            operation_status: 'committed'
-          } : {}),
-          reload,
-          draft_token: strict ? body?.draft_token : 'draft-1',
-          draft_generation: generation,
-          ...answer
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } }
+  await page.evaluate(
+    ({
+      reload,
+      answer,
+      strictDraft,
+      renderedDraft,
+      cachedDraft,
+      failHistory,
+      documentLocale
+    }) => {
+      const root = document.querySelector('#fly-root');
+      if (!(root instanceof HTMLElement))
+        throw new Error('Fly root unavailable');
+      if (strictDraft) root.setAttribute('data-fly-draft-contract', 'rendered');
+      if (documentLocale) {
+        root.setAttribute('data-fly-document-locale', documentLocale);
+        root.setAttribute(
+          'data-fly-document-locale-query-key',
+          'pages_document_locale'
+        );
+      }
+      root.setAttribute(
+        'data-fly-draft-recovery-message',
+        'Recover the rendered session'
       );
-    };
+      root.setAttribute('data-fly-draft-recovery-link', 'Open recovery');
+      if (renderedDraft) {
+        root.setAttribute('data-fly-rendered-draft-token', renderedDraft.token);
+        root.setAttribute(
+          'data-fly-rendered-draft-generation',
+          renderedDraft.generation
+        );
+      }
+      if (cachedDraft) {
+        sessionStorage.setItem(
+          'fly:ssr-draft:home',
+          JSON.stringify(cachedDraft)
+        );
+      }
 
-    const selections: unknown[] = [];
-    fly.__flySelections = selections;
-    root.addEventListener('fly:select', (event) => {
-      selections.push((event as CustomEvent).detail);
-    });
-  }, {
-    reload: options.reload === true,
-    answer: options.answer ?? {},
-    strictDraft: options.strictDraft === true,
-    renderedDraft: options.renderedDraft ?? null,
-    cachedDraft: options.cachedDraft ?? null,
-    failHistory: options.failHistory === true,
-    documentLocale: options.documentLocale ?? null
-  });
+      if (failHistory)
+        history.replaceState = () => {
+          throw new Error('history blocked');
+        };
+      const fly = globalThis as FlyGlobal;
+      const requests: RecordedRequest[] = [];
+      fly.__flyRequests = requests;
+      globalThis.fetch = async (input, init = {}) => {
+        const body =
+          typeof init.body === 'string' ? JSON.parse(init.body) : null;
+        requests.push({
+          input: String(input),
+          method: init.method ?? 'GET',
+          body
+        });
+        // `reload: false` keeps the page: a real endpoint answers a mutating intent with
+        // `reload: true`, which would discard the state a test reads back. A test of the reload
+        // itself asks for it.
+        const strict = root.dataset.flyDraftContract === 'rendered';
+        const generation =
+          strict && Number.isSafeInteger(body?.draft_generation)
+            ? body.draft_generation + 1
+            : 1;
+        return new Response(
+          JSON.stringify({
+            result: {
+              page_id: 'home',
+              revision_id: 'rev-2',
+              project_hash: 'hash-2',
+              dirty: false
+            },
+            ...(strict
+              ? {
+                  operation_id: body?.operation_id,
+                  operation_status: 'committed'
+                }
+              : {}),
+            reload,
+            draft_token: strict ? body?.draft_token : 'draft-1',
+            draft_generation: generation,
+            ...answer
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      };
+
+      const selections: unknown[] = [];
+      fly.__flySelections = selections;
+      root.addEventListener('fly:select', (event) => {
+        selections.push((event as CustomEvent).detail);
+      });
+    },
+    {
+      reload: options.reload === true,
+      answer: options.answer ?? {},
+      strictDraft: options.strictDraft === true,
+      renderedDraft: options.renderedDraft ?? null,
+      cachedDraft: options.cachedDraft ?? null,
+      failHistory: options.failHistory === true,
+      documentLocale: options.documentLocale ?? null
+    }
+  );
 
   const endpoint = options.documentLocale
     ? `/fly-intent?${new URLSearchParams({ pages_document_locale: options.documentLocale })}`
@@ -535,14 +572,19 @@ test('the draft token of the route is sent with the first intent', async ({
   expect(request.body?.draft_token).toBe('route-draft');
 });
 
-test('a preview answer renders into the panel frame and reveals it', async ({ page }) => {
+test('a preview answer renders into the panel frame and reveals it', async ({
+  page
+}) => {
   // The panel renders the frame before a document exists and hides it; the answer is what fills
   // it. A frame created only after a re-render would be one this binding cannot reach.
   await mountHost(page, {
     answer: {
       persistence: {
         capability: 'preview',
-        result: { page_id: 'home', html: '<!doctype html><html><body><p>preview</p></body></html>' }
+        result: {
+          page_id: 'home',
+          html: '<!doctype html><html><body><p>preview</p></body></html>'
+        }
       }
     }
   });
@@ -572,12 +614,17 @@ test('a preview answer does not replace a document the frame loads by address', 
     answer: {
       persistence: {
         capability: 'preview',
-        result: { page_id: 'home', html: '<!doctype html><html><body><p>inherited</p></body></html>' }
+        result: {
+          page_id: 'home',
+          html: '<!doctype html><html><body><p>inherited</p></body></html>'
+        }
       }
     }
   });
   const frame = page.locator('#preview-frame');
-  await frame.evaluate((element) => element.setAttribute('src', '/api/admin/pages/home/preview'));
+  await frame.evaluate((element) =>
+    element.setAttribute('src', '/api/admin/pages/home/preview')
+  );
 
   await page.locator('#preview-submit').click();
 
@@ -587,7 +634,9 @@ test('a preview answer does not replace a document the frame loads by address', 
   await expect(frame).toBeVisible();
 });
 
-test('an answer that is not a preview leaves the panel frame alone', async ({ page }) => {
+test('an answer that is not a preview leaves the panel frame alone', async ({
+  page
+}) => {
   await mountHost(page);
   await page.locator('#preview-submit').click();
   await expect.poll(async () => (await requests(page)).length).toBe(1);
@@ -639,8 +688,9 @@ test('an answer that asks for a reload reloads the route that carries the draft 
   await expect(page.locator('#fly-root')).toHaveCount(0);
 });
 
-
-test('the document locale stays bound to draft writes and viewport navigation', async ({ page }) => {
+test('the document locale stays bound to draft writes and viewport navigation', async ({
+  page
+}) => {
   await openEditorRoute(page, '?locale=en&tab=builder', {
     strictDraft: true,
     documentLocale: 'fr',
@@ -653,11 +703,21 @@ test('the document locale stays bound to draft writes and viewport navigation', 
 
   await page.locator('#create-page-id').fill('about');
   await page.locator('#create-page-submit').click();
-  await expect(page.locator('#fly-root')).toHaveAttribute('data-fly-rendered-draft-generation', '4');
+  await expect(page.locator('#fly-root')).toHaveAttribute(
+    'data-fly-rendered-draft-generation',
+    '4'
+  );
   const sent = await requests(page);
   expect(sent).toHaveLength(1);
-  expect(new URL(sent[0].input, editorOrigin).searchParams.get('pages_document_locale')).toBe('fr');
-  expect(sent[0].body).toMatchObject({ draft_token: 'fr-draft', draft_generation: 3 });
+  expect(
+    new URL(sent[0].input, editorOrigin).searchParams.get(
+      'pages_document_locale'
+    )
+  ).toBe('fr');
+  expect(sent[0].body).toMatchObject({
+    draft_token: 'fr-draft',
+    draft_generation: 3
+  });
 
   await Promise.all([
     page.waitForURL((url) => url.searchParams.get('fly_viewport') === 'tablet'),
@@ -669,7 +729,9 @@ test('the document locale stays bound to draft writes and viewport navigation', 
   expect(previewUrl.searchParams.get('locale')).toBe('en');
 });
 
-test('direct transport from an old locale cannot post after a document locale switch', async ({ page }) => {
+test('direct transport from an old locale cannot post after a document locale switch', async ({
+  page
+}) => {
   await openEditorRoute(page, '?page_id=home&locale=en&tab=builder', {
     strictDraft: true,
     documentLocale: 'fr',
@@ -690,10 +752,14 @@ test('direct transport from an old locale cannot post after a document locale sw
   expect(await requests(page)).toHaveLength(0);
   await expect(page.locator('#fly-root')).toHaveAttribute('inert', '');
   await expect(page.locator('[data-fly-draft-recovery]')).toHaveCount(0);
-  expect(new URL(page.url()).searchParams.get('pages_document_locale')).toBe('en');
+  expect(new URL(page.url()).searchParams.get('pages_document_locale')).toBe(
+    'en'
+  );
 });
 
-test('the rendered draft generation, not sessionStorage, guards the first intent', async ({ page }) => {
+test('the rendered draft generation, not sessionStorage, guards the first intent', async ({
+  page
+}) => {
   await openEditorRoute(page, '?fly_draft=draft-1', {
     strictDraft: true,
     renderedDraft: { token: 'draft-1', generation: '3' },
@@ -707,7 +773,9 @@ test('the rendered draft generation, not sessionStorage, guards the first intent
   expect(request.body).toHaveProperty('draft_generation', 3);
 });
 
-test('a cached draft is offered for recovery rather than used with a saved-page render', async ({ page }) => {
+test('a cached draft is offered for recovery rather than used with a saved-page render', async ({
+  page
+}) => {
   await openEditorRoute(page, '?tab=builder', {
     strictDraft: true,
     cachedDraft: { token: 'cached-draft', generation: 7 },
@@ -724,38 +792,66 @@ test('a cached draft is offered for recovery rather than used with a saved-page 
   expect(target.searchParams.get('fly_draft')).toBe('cached-draft');
   expect(target.searchParams.get('tab')).toBe('builder');
   expect(await requests(page)).toHaveLength(0);
-  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('fly:ssr-draft:home') ?? 'null')))
-    .toEqual({ token: 'cached-draft', generation: 7 });
+  expect(
+    await page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem('fly:ssr-draft:home') ?? 'null')
+    )
+  ).toEqual({ token: 'cached-draft', generation: 7 });
 });
 
-test('a replaced locale draft links back to the pending operation without posting it', async ({ page }) => {
-  await openEditorDocument(page, '?fly_draft=fr-replacement&pages_document_locale=fr&locale=en&tab=builder');
+test('a replaced locale draft links back to the pending operation without posting it', async ({
+  page
+}) => {
+  await openEditorDocument(
+    page,
+    '?fly_draft=fr-replacement&pages_document_locale=fr&locale=en&tab=builder'
+  );
   const frenchScope = JSON.stringify(['home', 'fr']);
   const englishScope = JSON.stringify(['home', 'en']);
   const pendingKey = `fly:ssr-pending-operation:${frenchScope}`;
   const englishKey = `fly:ssr-pending-operation:${englishScope}`;
   const original = {
-    protocol: 'fly_iframe', instance_id: 'editor', intent: 'save', payload: {},
-    page_id: 'home', revision: 'rev-1', project_hash: 'hash-1',
-    draft_token: 'fr-original', draft_generation: 3, operation_id: 'fr-op'
+    protocol: 'fly_iframe',
+    instance_id: 'editor',
+    intent: 'save',
+    payload: {},
+    page_id: 'home',
+    revision: 'rev-1',
+    project_hash: 'hash-1',
+    draft_token: 'fr-original',
+    draft_generation: 3,
+    operation_id: 'fr-op'
   };
-  const english = { ...original, draft_token: 'en-original', operation_id: 'en-op' };
-  const storedOperation = (request: typeof original) => JSON.stringify({ at: Date.now(), request });
+  const english = {
+    ...original,
+    draft_token: 'en-original',
+    operation_id: 'en-op'
+  };
+  const storedOperation = (request: typeof original) =>
+    JSON.stringify({ at: Date.now(), request });
   const frenchRecord = storedOperation(original);
   const englishRecord = storedOperation(english);
-  await page.evaluate(({ pendingKey, englishKey, frenchRecord, englishRecord }) => {
-    sessionStorage.setItem(pendingKey, frenchRecord);
-    sessionStorage.setItem(englishKey, englishRecord);
-  }, { pendingKey, englishKey, frenchRecord, englishRecord });
+  await page.evaluate(
+    ({ pendingKey, englishKey, frenchRecord, englishRecord }) => {
+      sessionStorage.setItem(pendingKey, frenchRecord);
+      sessionStorage.setItem(englishKey, englishRecord);
+    },
+    { pendingKey, englishKey, frenchRecord, englishRecord }
+  );
   await mountHost(page, {
-    strictDraft: true, documentLocale: 'fr',
+    strictDraft: true,
+    documentLocale: 'fr',
     renderedDraft: { token: 'fr-replacement', generation: '1' },
     expectRecovery: true
   });
 
   expect(await requests(page)).toHaveLength(0);
-  expect(new URL(page.url()).searchParams.get('fly_draft')).toBe('fr-replacement');
-  expect(await page.evaluate((key) => sessionStorage.getItem(key), pendingKey)).toBe(frenchRecord);
+  expect(new URL(page.url()).searchParams.get('fly_draft')).toBe(
+    'fr-replacement'
+  );
+  expect(
+    await page.evaluate((key) => sessionStorage.getItem(key), pendingKey)
+  ).toBe(frenchRecord);
   const recovery = page.locator('[data-fly-draft-recovery] a');
   const href = await recovery.getAttribute('href');
   expect(href).not.toBeNull();
@@ -766,21 +862,37 @@ test('a replaced locale draft links back to the pending operation without postin
 
   await Promise.all([page.waitForURL(target.toString()), recovery.click()]);
   await mountHost(page, {
-    strictDraft: true, documentLocale: 'fr',
+    strictDraft: true,
+    documentLocale: 'fr',
     renderedDraft: { token: 'fr-original', generation: '3' }
   });
-  await expect(page.locator('#fly-root')).toHaveAttribute('data-fly-rendered-draft-generation', '4');
+  await expect(page.locator('#fly-root')).toHaveAttribute(
+    'data-fly-rendered-draft-generation',
+    '4'
+  );
   const sent = await requests(page);
   expect(sent).toHaveLength(1);
   expect(sent[0].body).toMatchObject({
-    intent: 'resolve_operation', operation_id: 'fr-op', draft_token: 'fr-original'
+    intent: 'resolve_operation',
+    operation_id: 'fr-op',
+    draft_token: 'fr-original'
   });
-  expect(new URL(sent[0].input, editorOrigin).searchParams.get('pages_document_locale')).toBe('fr');
-  expect(await page.evaluate((key) => sessionStorage.getItem(key), pendingKey)).toBeNull();
-  expect(await page.evaluate((key) => sessionStorage.getItem(key), englishKey)).toBe(englishRecord);
+  expect(
+    new URL(sent[0].input, editorOrigin).searchParams.get(
+      'pages_document_locale'
+    )
+  ).toBe('fr');
+  expect(
+    await page.evaluate((key) => sessionStorage.getItem(key), pendingKey)
+  ).toBeNull();
+  expect(
+    await page.evaluate((key) => sessionStorage.getItem(key), englishKey)
+  ).toBe(englishRecord);
 });
 
-test('an out-of-order response cannot replace the draft in the route', async ({ page }) => {
+test('an out-of-order response cannot replace the draft in the route', async ({
+  page
+}) => {
   await openEditorRoute(page, '?tab=builder');
   const result = await page.evaluate(async () => {
     const root = document.querySelector('#fly-root');
@@ -788,14 +900,27 @@ test('an out-of-order response cannot replace the draft in the route', async ({ 
     const adapter = (globalThis as FlyGlobal).FlyBrowser?.mount?.(root);
     if (!adapter) throw new Error('Fly adapter unavailable');
     const pending: Array<(response: Response) => void> = [];
-    globalThis.fetch = () => new Promise<Response>((resolve) => pending.push(resolve));
+    globalThis.fetch = () =>
+      new Promise<Response>((resolve) => pending.push(resolve));
     const old = adapter.emitIntent('select', { component_id: 'hero' });
     const current = adapter.emitIntent('save', {});
-    if (pending.length !== 2) throw new Error('expected read and write requests in flight');
-    const answer = (draft: string) => new Response(JSON.stringify({
-      result: { page_id: 'home', revision_id: 'rev-2', project_hash: 'hash-2', dirty: false },
-      draft_token: draft, draft_generation: 1, reload: false
-    }), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (pending.length !== 2)
+      throw new Error('expected read and write requests in flight');
+    const answer = (draft: string) =>
+      new Response(
+        JSON.stringify({
+          result: {
+            page_id: 'home',
+            revision_id: 'rev-2',
+            project_hash: 'hash-2',
+            dirty: false
+          },
+          draft_token: draft,
+          draft_generation: 1,
+          reload: false
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
     pending[1](answer('new'));
     await current;
     pending[0](answer('old'));
@@ -809,19 +934,28 @@ test('an out-of-order response cannot replace the draft in the route', async ({ 
   expect(result.stored.token).toBe('new');
 });
 
-test('an inconsistent rendered draft offers the displayed session for recovery', async ({ page }) => {
+test('an inconsistent rendered draft offers the displayed session for recovery', async ({
+  page
+}) => {
   await openEditorRoute(page, '?fly_draft=other', {
     strictDraft: true,
     renderedDraft: { token: 'displayed', generation: '5' },
     expectRecovery: true
   });
-  const href = await page.locator('[data-fly-draft-recovery] a').getAttribute('href');
+  const href = await page
+    .locator('[data-fly-draft-recovery] a')
+    .getAttribute('href');
   expect(new URL(href!).searchParams.get('fly_draft')).toBe('displayed');
   expect(await requests(page)).toHaveLength(0);
 });
 
-test('failure to write the route blocks reload and preserves the response token', async ({ page }) => {
-  await openEditorRoute(page, '?tab=builder', { failHistory: true, reload: true });
+test('failure to write the route blocks reload and preserves the response token', async ({
+  page
+}) => {
+  await openEditorRoute(page, '?tab=builder', {
+    failHistory: true,
+    reload: true
+  });
   await page.locator('#create-page-id').fill('about');
   await page.locator('#create-page-submit').click();
   const recovery = page.locator('[data-fly-draft-recovery]');
@@ -829,43 +963,67 @@ test('failure to write the route blocks reload and preserves the response token'
   await expect(page.locator('#fly-root')).toHaveAttribute('inert', '');
   const href = await recovery.locator('a').getAttribute('href');
   expect(new URL(href!).searchParams.get('fly_draft')).toBe('draft-1');
-  await expect.poll(async () => page.evaluate(() => JSON.parse(sessionStorage.getItem('fly:ssr-draft:home') ?? 'null')?.token)).toBe('draft-1');
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () =>
+          JSON.parse(sessionStorage.getItem('fly:ssr-draft:home') ?? 'null')
+            ?.token
+      )
+    )
+    .toBe('draft-1');
   expect(new URL(page.url()).searchParams.get('fly_draft')).toBeNull();
 });
 
-test('a response arriving after a page switch cannot rewrite or reload the new route', async ({ page }) => {
-  await openEditorRoute(page, '?fly_draft=home-draft&page_id=home&tab=builder', {
-    strictDraft: true,
-    renderedDraft: { token: 'home-draft', generation: '1' }
-  });
+test('a response arriving after a page switch cannot rewrite or reload the new route', async ({
+  page
+}) => {
+  await openEditorRoute(
+    page,
+    '?fly_draft=home-draft&page_id=home&tab=builder',
+    {
+      strictDraft: true,
+      renderedDraft: { token: 'home-draft', generation: '1' }
+    }
+  );
   const result = await page.evaluate(async () => {
     const root = document.querySelector('#fly-root');
     if (!(root instanceof HTMLElement)) throw new Error('Fly root unavailable');
     const adapter = (globalThis as FlyGlobal).FlyBrowser?.mount?.(root);
     if (!adapter) throw new Error('Fly adapter unavailable');
     let resolveResponse: ((response: Response) => void) | undefined;
-    let envelope: { operation_id: string; draft_token: string; draft_generation: number } | undefined;
+    let envelope:
+      | { operation_id: string; draft_token: string; draft_generation: number }
+      | undefined;
     globalThis.fetch = (_input, init = {}) => {
       envelope = JSON.parse(String(init.body));
-      return new Promise<Response>((resolve) => { resolveResponse = resolve; });
+      return new Promise<Response>((resolve) => {
+        resolveResponse = resolve;
+      });
     };
     const request = adapter.emitIntent('save', {});
     history.pushState(null, '', '?page_id=other&tab=builder');
-    if (!resolveResponse || !envelope) throw new Error('request was not dispatched');
-    resolveResponse(new Response(JSON.stringify({
-      operation_id: envelope.operation_id,
-      operation_status: 'committed',
-      result: {
-        page_id: 'home',
-        revision_id: 'rev-2',
-        project_hash: 'hash-2',
-        dirty: false
-      },
-      draft_token: envelope.draft_token,
-      draft_generation: envelope.draft_generation + 1,
-      reload: true,
-      location: '/wrong-page'
-    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    if (!resolveResponse || !envelope)
+      throw new Error('request was not dispatched');
+    resolveResponse(
+      new Response(
+        JSON.stringify({
+          operation_id: envelope.operation_id,
+          operation_status: 'committed',
+          result: {
+            page_id: 'home',
+            revision_id: 'rev-2',
+            project_hash: 'hash-2',
+            dirty: false
+          },
+          draft_token: envelope.draft_token,
+          draft_generation: envelope.draft_generation + 1,
+          reload: true,
+          location: '/wrong-page'
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    );
     await request;
     return {
       url: location.href,
@@ -884,10 +1042,16 @@ test('a response arriving after a page switch cannot rewrite or reload the new r
   expect(result.saved).toEqual({ token: 'home-draft', generation: 2 });
 });
 
-test('an old canvas cannot send new intents after client-side page navigation', async ({ page }) => {
-  await openEditorRoute(page, '?page_id=home&tab=builder', { strictDraft: true });
+test('an old canvas cannot send new intents after client-side page navigation', async ({
+  page
+}) => {
+  await openEditorRoute(page, '?page_id=home&tab=builder', {
+    strictDraft: true
+  });
   await page.locator('#create-page-id').fill('about');
-  await page.evaluate(() => history.pushState(null, '', '?page_id=other&tab=builder'));
+  await page.evaluate(() =>
+    history.pushState(null, '', '?page_id=other&tab=builder')
+  );
   await page.locator('#create-page-submit').click();
   await expect(page.locator('#fly-root')).toHaveAttribute('inert', '');
   expect(await requests(page)).toHaveLength(0);

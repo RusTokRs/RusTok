@@ -2,8 +2,10 @@ import { existsSync } from 'node:fs';
 import { defineConfig, devices } from '@playwright/test';
 
 const port = Number(process.env.RUSTOK_NEXT_ADMIN_E2E_PORT ?? 3200);
-const baseURL = process.env.RUSTOK_NEXT_ADMIN_E2E_URL ?? `http://127.0.0.1:${port}`;
-const leptosURL = process.env.RUSTOK_LEPTOS_ADMIN_URL ?? 'http://127.0.0.1:5150';
+const baseURL =
+  process.env.RUSTOK_NEXT_ADMIN_E2E_URL ?? `http://127.0.0.1:${port}`;
+const leptosURL =
+  process.env.RUSTOK_LEPTOS_ADMIN_URL ?? 'http://127.0.0.1:5150';
 
 function resolveChromiumExecutable(): string | undefined {
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE) {
@@ -39,7 +41,10 @@ export default defineConfig({
   workers: 1,
   reporter: [
     ['list'],
-    ['html', { open: 'never', outputFolder: 'playwright-report-visual-regression' }]
+    [
+      'html',
+      { open: 'never', outputFolder: 'playwright-report-visual-regression' }
+    ]
   ],
   use: {
     baseURL,

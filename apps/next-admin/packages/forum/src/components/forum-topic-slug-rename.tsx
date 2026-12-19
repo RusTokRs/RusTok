@@ -20,7 +20,10 @@ import ar from '../locales/ar.json';
 import en from '../locales/en.json';
 import ru from '../locales/ru.json';
 
-type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug' | 'expectedSessionId'>;
+type ClientGqlOpts = Pick<
+  GqlOpts,
+  'tenantId' | 'tenantSlug' | 'expectedSessionId'
+>;
 
 function forumTopicSlugRenameCopy(locale: string) {
   const normalizedLocale = locale.toLowerCase();
@@ -72,7 +75,9 @@ export function ForumTopicSlugRename({
       });
     } catch (error) {
       if (submission.mounted.current) {
-        toast.error(error instanceof Error ? error.message : copy.renameFailure);
+        toast.error(
+          error instanceof Error ? error.message : copy.renameFailure
+        );
       }
     }
   }
@@ -90,58 +95,64 @@ export function ForumTopicSlugRename({
             onSubmit={submit}
           >
             <fieldset disabled={submission.submitting} className='contents'>
-            <div className='space-y-5'>
-              <label className='space-y-2 text-sm font-medium'>
-                <span className='block'>{copy.renameTopic}</span>
-                <select
-                  className='bg-background w-full rounded-md border px-3 py-2'
-                  value={topicId}
-                  onChange={(event) => {
-                    const selected = topics.find(
-                      (topic) => topic.id === event.target.value
-                    );
-                    setTopicId(event.target.value);
-                    setSlug(selected?.slug ?? '');
-                    setReceipt(null);
-                  }}
+              <div className='space-y-5'>
+                <label className='space-y-2 text-sm font-medium'>
+                  <span className='block'>{copy.renameTopic}</span>
+                  <select
+                    className='bg-background w-full rounded-md border px-3 py-2'
+                    value={topicId}
+                    onChange={(event) => {
+                      const selected = topics.find(
+                        (topic) => topic.id === event.target.value
+                      );
+                      setTopicId(event.target.value);
+                      setSlug(selected?.slug ?? '');
+                      setReceipt(null);
+                    }}
+                  >
+                    <option value=''>{copy.renameChoose}</option>
+                    {topics.map((topic) => (
+                      <option key={topic.id} value={topic.id}>
+                        {forumTopicSlugRenameCandidateLabel(topic)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className='block space-y-2 text-sm font-medium'>
+                  <span className='block'>{copy.renameSlug}</span>
+                  <input
+                    data-forum-route-identifier=''
+                    className='bg-background w-full rounded-md border px-3 py-2'
+                    maxLength={255}
+                    dir='ltr'
+                    spellCheck={false}
+                    value={slug}
+                    onChange={(event) => {
+                      setSlug(event.target.value);
+                      setReceipt(null);
+                    }}
+                  />
+                  <span className='text-muted-foreground block text-xs leading-5 font-normal'>
+                    {copy.renameSlugHint}
+                  </span>
+                </label>
+              </div>
+
+              <aside className='bg-muted/20 rounded-xl border p-5 xl:sticky xl:top-6 xl:self-start'>
+                <p className='text-muted-foreground text-xs leading-5'>
+                  {copy.renameWarning}
+                </p>
+                <Button
+                  className='mt-6 w-full'
+                  type='submit'
+                  disabled={submission.submitting}
                 >
-                  <option value=''>{copy.renameChoose}</option>
-                  {topics.map((topic) => (
-                    <option key={topic.id} value={topic.id}>
-                      {forumTopicSlugRenameCandidateLabel(topic)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className='block space-y-2 text-sm font-medium'>
-                <span className='block'>{copy.renameSlug}</span>
-                <input
-                  data-forum-route-identifier=''
-                  className='bg-background w-full rounded-md border px-3 py-2'
-                  maxLength={255}
-                  dir='ltr'
-                  spellCheck={false}
-                  value={slug}
-                  onChange={(event) => {
-                    setSlug(event.target.value);
-                    setReceipt(null);
-                  }}
-                />
-                <span className='text-muted-foreground block text-xs leading-5 font-normal'>
-                  {copy.renameSlugHint}
-                </span>
-              </label>
-            </div>
-
-            <aside className='bg-muted/20 rounded-xl border p-5 xl:sticky xl:top-6 xl:self-start'>
-              <p className='text-muted-foreground text-xs leading-5'>
-                {copy.renameWarning}
-              </p>
-              <Button className='mt-6 w-full' type='submit' disabled={submission.submitting}>
-                {submission.submitting ? copy.renamePending : copy.renameSubmit}
-              </Button>
-            </aside>
+                  {submission.submitting
+                    ? copy.renamePending
+                    : copy.renameSubmit}
+                </Button>
+              </aside>
             </fieldset>
           </form>
         </CardContent>

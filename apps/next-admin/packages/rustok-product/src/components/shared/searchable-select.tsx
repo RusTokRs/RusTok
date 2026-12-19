@@ -1,7 +1,11 @@
 'use client';
 
 import * as React from 'react';
-import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/shadcn/popover';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger
+} from '@/shared/ui/shadcn/popover';
 import {
   Command,
   CommandEmpty,
@@ -73,7 +77,7 @@ export function SearchableSelect({
           aria-expanded={open}
           disabled={disabled}
           className={cn(
-            'h-9 w-full justify-between rounded-md font-normal text-sm',
+            'h-9 w-full justify-between rounded-md text-sm font-normal',
             !selectedLabel && 'text-muted-foreground',
             className
           )}

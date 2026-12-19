@@ -1,5 +1,5 @@
 import { Metadata } from 'next';
-import { SignInViewPage } from '@rustok/auth-admin';
+import SignInViewPage from '@rustok/auth-admin/sign-in';
 
 export const metadata: Metadata = {
   title: 'Sign In | RusTok Admin',

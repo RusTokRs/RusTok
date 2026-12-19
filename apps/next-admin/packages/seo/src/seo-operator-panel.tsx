@@ -36,11 +36,15 @@ export function SeoOperatorPanel() {
   return <SeoWorkspace key={scope?.key} session={graphqlScope} />;
 }
 
-function SeoWorkspace({ session }: { session: {
-  tenantId: string;
-  tenantSlug: string;
-  expectedSessionId: string;
-} }) {
+function SeoWorkspace({
+  session
+}: {
+  session: {
+    tenantId: string;
+    tenantSlug: string;
+    expectedSessionId: string;
+  };
+}) {
   const [targetType, setTargetType] = useState<string>('');
   const [limit, setLimit] = useState<number>(100);
   const [confirmRepair, setConfirmRepair] = useState(false);
@@ -108,14 +112,7 @@ function SeoWorkspace({ session }: { session: {
         setBusyAction(null);
       }
     },
-    [
-      confirmRepair,
-      confirmReplay,
-      limit,
-      loadStatus,
-      targetType,
-      session
-    ]
+    [confirmRepair, confirmReplay, limit, loadStatus, targetType, session]
   );
 
   return (

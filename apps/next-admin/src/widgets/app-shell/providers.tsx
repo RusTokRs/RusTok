@@ -2,7 +2,10 @@
 import React, { useState } from 'react';
 import { SessionProvider } from 'next-auth/react';
 import type { Session } from 'next-auth';
-import { DashboardDocumentScope, dashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
+import {
+  DashboardDocumentScope,
+  dashboardSessionScope
+} from '@/shared/hooks/use-dashboard-session-scope';
 import { ActiveThemeProvider } from '@/shared/lib/themes/active-theme';
 
 export default function Providers({

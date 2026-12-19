@@ -98,7 +98,15 @@ export function CategoryEditorDialog({
       setAllowsTopics(true);
     }
     setError(null);
-  }, [initialCategory, parentCategory, currentLocale, isOpen, gqlOpts.tenantId, gqlOpts.tenantSlug, gqlOpts.expectedSessionId]);
+  }, [
+    initialCategory,
+    parentCategory,
+    currentLocale,
+    isOpen,
+    gqlOpts.tenantId,
+    gqlOpts.tenantSlug,
+    gqlOpts.expectedSessionId
+  ]);
 
   // Auto-slugify name if creating
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -146,7 +154,10 @@ export function CategoryEditorDialog({
         if (isEditing && initialCategory) {
           await updateAdminCategory(initialCategory.id, payload, gqlOpts);
         } else {
-          await createAdminCategory(payload as CreateAdminCategoryInput, gqlOpts);
+          await createAdminCategory(
+            payload as CreateAdminCategoryInput,
+            gqlOpts
+          );
         }
 
         if (!submission.mounted.current) return;
@@ -155,13 +166,14 @@ export function CategoryEditorDialog({
       });
     } catch (err: unknown) {
       if (submission.mounted.current) {
-        setError(err instanceof Error ? err.message : 'Failed to save category');
+        setError(
+          err instanceof Error ? err.message : 'Failed to save category'
+        );
       }
     } finally {
       if (submission.mounted.current) setOperation(null);
     }
   };
-
 
   const handleToggleSubtreeArchive = async () => {
     if (!initialCategory || submission.pending.current) return;
@@ -182,13 +194,14 @@ export function CategoryEditorDialog({
       });
     } catch (err: unknown) {
       if (submission.mounted.current) {
-        setError(err instanceof Error ? err.message : 'Failed to update archive state');
+        setError(
+          err instanceof Error ? err.message : 'Failed to update archive state'
+        );
       }
     } finally {
       if (submission.mounted.current) setOperation(null);
     }
   };
-
 
   if (!isOpen) return null;
 
@@ -231,186 +244,185 @@ export function CategoryEditorDialog({
           className='mt-6 flex-1 space-y-4 overflow-y-auto pr-1'
         >
           <fieldset disabled={submission.submitting} className='contents'>
-          {/* Locale & Parent Selector */}
-          <div className='grid gap-4 sm:grid-cols-2'>
-            <div>
-              <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
-                Locale
-              </label>
-              <input
-                type='text'
-                value={locale}
-                onChange={(e) => setLocale(e.target.value)}
-                placeholder='e.g. en'
-                required
-                className='border-border bg-background focus:border-primary mt-1.5 w-full rounded-xl border px-3.5 py-2 text-sm transition outline-none'
-              />
-            </div>
-
-            <div>
-              <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
-                Parent Category
-              </label>
-              <select
-                value={parentId}
-                onChange={(e) => setParentId(e.target.value)}
-                disabled={isEditing}
-                className='border-border bg-background focus:border-primary mt-1.5 w-full rounded-xl border px-3.5 py-2 text-sm transition outline-none disabled:opacity-60'
-              >
-                <option value=''>(Root Category - No Parent)</option>
-                {availableParents
-                  .filter((p) => !isEditing || p.id !== initialCategory?.id)
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.depth > 0 ? '— '.repeat(p.depth) : ''}
-                      {p.name} (/{p.slug})
-                    </option>
-                  ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Name & Slug */}
-          <div className='grid gap-4 sm:grid-cols-2'>
-            <div>
-              <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
-                Category Name
-              </label>
-              <input
-                type='text'
-                value={name}
-                onChange={handleNameChange}
-                placeholder='e.g. Product Feedback'
-                required
-                className='border-border bg-background focus:border-primary mt-1.5 w-full rounded-xl border px-3.5 py-2 text-sm transition outline-none'
-              />
-            </div>
-
-            <div>
-              <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
-                Route Slug
-              </label>
-              <input
-                type='text'
-                value={slug}
-                onChange={(e) => setSlug(e.target.value)}
-                placeholder='e.g. product-feedback'
-                required
-                className='border-border bg-background focus:border-primary mt-1.5 w-full rounded-xl border px-3.5 py-2 font-mono text-sm transition outline-none'
-              />
-            </div>
-          </div>
-
-          {/* Description */}
-          <div>
-            <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
-              Description
-            </label>
-            <textarea
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder='Detailed description of what discussions belong here…'
-              className='border-border bg-background focus:border-primary mt-1.5 w-full rounded-xl border px-3.5 py-2 text-sm transition outline-none'
-            />
-          </div>
-
-          {/* Color & Icon */}
-          <div className='grid gap-4 sm:grid-cols-2'>
-            <div>
-              <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
-                Accent Color
-              </label>
-              <div className='mt-1.5 flex items-center gap-2'>
-                <input
-                  type='color'
-                  value={color}
-                  onChange={(e) => setColor(e.target.value)}
-                  className='border-border bg-background h-9 w-10 cursor-pointer rounded-lg border p-1'
-                />
+            {/* Locale & Parent Selector */}
+            <div className='grid gap-4 sm:grid-cols-2'>
+              <div>
+                <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
+                  Locale
+                </label>
                 <input
                   type='text'
-                  value={color}
-                  onChange={(e) => setColor(e.target.value)}
-                  placeholder='#3b82f6'
-                  className='border-border bg-background focus:border-primary flex-1 rounded-xl border px-3 py-2 font-mono text-xs uppercase outline-none'
+                  value={locale}
+                  onChange={(e) => setLocale(e.target.value)}
+                  placeholder='e.g. en'
+                  required
+                  className='border-border bg-background focus:border-primary mt-1.5 w-full rounded-xl border px-3.5 py-2 text-sm transition outline-none'
                 />
               </div>
-              {/* Preset Chips */}
-              <div className='mt-2 flex flex-wrap gap-1.5'>
-                {PRESET_COLORS.map((c) => (
-                  <button
-                    key={c.hex}
-                    type='button'
-                    onClick={() => setColor(c.hex)}
-                    className={`h-5 w-5 rounded-full border transition hover:scale-110 ${c.bgClass} ${
-                      color.toLowerCase() === c.hex.toLowerCase()
-                        ? 'ring-primary ring-2 ring-offset-1'
-                        : ''
-                    }`}
-                  />
-                ))}
+
+              <div>
+                <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
+                  Parent Category
+                </label>
+                <select
+                  value={parentId}
+                  onChange={(e) => setParentId(e.target.value)}
+                  disabled={isEditing}
+                  className='border-border bg-background focus:border-primary mt-1.5 w-full rounded-xl border px-3.5 py-2 text-sm transition outline-none disabled:opacity-60'
+                >
+                  <option value=''>(Root Category - No Parent)</option>
+                  {availableParents
+                    .filter((p) => !isEditing || p.id !== initialCategory?.id)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.depth > 0 ? '— '.repeat(p.depth) : ''}
+                        {p.name} (/{p.slug})
+                      </option>
+                    ))}
+                </select>
               </div>
             </div>
 
+            {/* Name & Slug */}
+            <div className='grid gap-4 sm:grid-cols-2'>
+              <div>
+                <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
+                  Category Name
+                </label>
+                <input
+                  type='text'
+                  value={name}
+                  onChange={handleNameChange}
+                  placeholder='e.g. Product Feedback'
+                  required
+                  className='border-border bg-background focus:border-primary mt-1.5 w-full rounded-xl border px-3.5 py-2 text-sm transition outline-none'
+                />
+              </div>
+
+              <div>
+                <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
+                  Route Slug
+                </label>
+                <input
+                  type='text'
+                  value={slug}
+                  onChange={(e) => setSlug(e.target.value)}
+                  placeholder='e.g. product-feedback'
+                  required
+                  className='border-border bg-background focus:border-primary mt-1.5 w-full rounded-xl border px-3.5 py-2 font-mono text-sm transition outline-none'
+                />
+              </div>
+            </div>
+
+            {/* Description */}
             <div>
               <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
-                Icon / Emoji
+                Description
               </label>
-              <input
-                type='text'
-                value={icon}
-                onChange={(e) => setIcon(e.target.value)}
-                placeholder='e.g. 💬, 🚀, or icon-slug'
+              <textarea
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder='Detailed description of what discussions belong here…'
                 className='border-border bg-background focus:border-primary mt-1.5 w-full rounded-xl border px-3.5 py-2 text-sm transition outline-none'
               />
-              <p className='text-muted-foreground mt-1 text-[11px]'>
-                Single emoji or icon identifier displayed in storefront rails.
-              </p>
             </div>
-          </div>
 
-          {/* Policy & Moderation Toggles */}
-          <div className='border-border bg-muted/20 space-y-3 rounded-2xl border p-4'>
-            <label className='flex cursor-pointer items-start gap-3'>
-              <input
-                type='checkbox'
-                checked={allowsTopics}
-                onChange={(e) => setAllowsTopics(e.target.checked)}
-                className='border-border text-primary focus:ring-primary mt-1 h-4 w-4 rounded'
-              />
+            {/* Color & Icon */}
+            <div className='grid gap-4 sm:grid-cols-2'>
               <div>
-                <span className='text-foreground block text-sm font-medium'>
-                  Allows Direct Topics
-                </span>
-                <span className='text-muted-foreground block text-xs'>
-                  If enabled, users can post topics directly in this category.
-                  If disabled, it acts as a category container for subcategories
-                  only.
-                </span>
+                <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
+                  Accent Color
+                </label>
+                <div className='mt-1.5 flex items-center gap-2'>
+                  <input
+                    type='color'
+                    value={color}
+                    onChange={(e) => setColor(e.target.value)}
+                    className='border-border bg-background h-9 w-10 cursor-pointer rounded-lg border p-1'
+                  />
+                  <input
+                    type='text'
+                    value={color}
+                    onChange={(e) => setColor(e.target.value)}
+                    placeholder='#3b82f6'
+                    className='border-border bg-background focus:border-primary flex-1 rounded-xl border px-3 py-2 font-mono text-xs uppercase outline-none'
+                  />
+                </div>
+                {/* Preset Chips */}
+                <div className='mt-2 flex flex-wrap gap-1.5'>
+                  {PRESET_COLORS.map((c) => (
+                    <button
+                      key={c.hex}
+                      type='button'
+                      onClick={() => setColor(c.hex)}
+                      className={`h-5 w-5 rounded-full border transition hover:scale-110 ${c.bgClass} ${
+                        color.toLowerCase() === c.hex.toLowerCase()
+                          ? 'ring-primary ring-2 ring-offset-1'
+                          : ''
+                      }`}
+                    />
+                  ))}
+                </div>
               </div>
-            </label>
 
-            <label className='flex cursor-pointer items-start gap-3'>
-              <input
-                type='checkbox'
-                checked={moderated}
-                onChange={(e) => setModerated(e.target.checked)}
-                className='border-border text-primary focus:ring-primary mt-1 h-4 w-4 rounded'
-              />
               <div>
-                <span className='text-foreground block text-sm font-medium'>
-                  Require Moderation
-                </span>
-                <span className='text-muted-foreground block text-xs'>
-                  Topics and replies require moderator approval before becoming
-                  visible.
-                </span>
+                <label className='text-muted-foreground block text-xs font-semibold tracking-wider uppercase'>
+                  Icon / Emoji
+                </label>
+                <input
+                  type='text'
+                  value={icon}
+                  onChange={(e) => setIcon(e.target.value)}
+                  placeholder='e.g. 💬, 🚀, or icon-slug'
+                  className='border-border bg-background focus:border-primary mt-1.5 w-full rounded-xl border px-3.5 py-2 text-sm transition outline-none'
+                />
+                <p className='text-muted-foreground mt-1 text-[11px]'>
+                  Single emoji or icon identifier displayed in storefront rails.
+                </p>
               </div>
-            </label>
-          </div>
+            </div>
 
-            </fieldset>
+            {/* Policy & Moderation Toggles */}
+            <div className='border-border bg-muted/20 space-y-3 rounded-2xl border p-4'>
+              <label className='flex cursor-pointer items-start gap-3'>
+                <input
+                  type='checkbox'
+                  checked={allowsTopics}
+                  onChange={(e) => setAllowsTopics(e.target.checked)}
+                  className='border-border text-primary focus:ring-primary mt-1 h-4 w-4 rounded'
+                />
+                <div>
+                  <span className='text-foreground block text-sm font-medium'>
+                    Allows Direct Topics
+                  </span>
+                  <span className='text-muted-foreground block text-xs'>
+                    If enabled, users can post topics directly in this category.
+                    If disabled, it acts as a category container for
+                    subcategories only.
+                  </span>
+                </div>
+              </label>
+
+              <label className='flex cursor-pointer items-start gap-3'>
+                <input
+                  type='checkbox'
+                  checked={moderated}
+                  onChange={(e) => setModerated(e.target.checked)}
+                  className='border-border text-primary focus:ring-primary mt-1 h-4 w-4 rounded'
+                />
+                <div>
+                  <span className='text-foreground block text-sm font-medium'>
+                    Require Moderation
+                  </span>
+                  <span className='text-muted-foreground block text-xs'>
+                    Topics and replies require moderator approval before
+                    becoming visible.
+                  </span>
+                </div>
+              </label>
+            </div>
+          </fieldset>
           {/* Footer Actions */}
           <div className='border-border flex flex-wrap items-center justify-between gap-3 border-t pt-4'>
             {isEditing && (

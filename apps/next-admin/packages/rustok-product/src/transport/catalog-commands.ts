@@ -8,9 +8,16 @@ import { productWriteOutcome } from '../api/write-outcome';
 import type { ProductSession } from './editor-commands';
 import type { CatalogBatch, CatalogItem } from '../catalog-batch';
 
-export function sendCatalogItem(session: ProductSession, batch: CatalogBatch, item: CatalogItem) {
+export function sendCatalogItem(
+  session: ProductSession,
+  batch: CatalogBatch,
+  item: CatalogItem
+) {
   return productWriteOutcome(async () => {
-    if (batch.scope.tenantId !== session.tenantId || batch.scope.actorId !== session.actorId)
+    if (
+      batch.scope.tenantId !== session.tenantId ||
+      batch.scope.actorId !== session.actorId
+    )
       throw new Error('Product authentication context changed.');
     const opts = { ...session, locale: batch.locale };
     if (batch.operation === 'DELETE') {
@@ -18,8 +25,16 @@ export function sendCatalogItem(session: ProductSession, batch: CatalogBatch, it
         throw new Error('Product deletion was not acknowledged.');
       return { id: item.id, revision: null };
     }
-    const updated = await updateProductDetail(opts, item.id, { status: batch.operation, revision: null }, item.key);
-    if (updated.id !== item.id || updated.status.toUpperCase() !== batch.operation)
+    const updated = await updateProductDetail(
+      opts,
+      item.id,
+      { status: batch.operation, revision: null },
+      item.key
+    );
+    if (
+      updated.id !== item.id ||
+      updated.status.toUpperCase() !== batch.operation
+    )
       throw new Error('Product status was not acknowledged.');
     return { id: updated.id, revision: updated.revision };
   });

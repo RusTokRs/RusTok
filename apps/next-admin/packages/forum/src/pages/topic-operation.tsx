@@ -3,7 +3,12 @@
 import { useCallback } from 'react';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
-import { listForumCategories, listForumTopics, type ForumCategoryOption, type ForumTopicSummary } from '../api/forum';
+import {
+  listForumCategories,
+  listForumTopics,
+  type ForumCategoryOption,
+  type ForumTopicSummary
+} from '../api/forum';
 import { ForumTopicFork } from '../components/forum-topic-fork';
 import { ForumTopicMerge } from '../components/forum-topic-merge';
 import { ForumTopicSlugRename } from '../components/forum-topic-slug-rename';
@@ -36,7 +41,8 @@ export function ForumTopicOperation({
     return { topics, categories };
   }, [graphqlScope, operation]);
   const { result, reload } = useAdminQuery(load);
-  if (loading || result.status === 'loading') return <p role='status'>Loading topics…</p>;
+  if (loading || result.status === 'loading')
+    return <p role='status'>Loading topics…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!graphqlScope) return null;
 

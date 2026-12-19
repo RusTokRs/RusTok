@@ -69,7 +69,10 @@ export function EditRoleDialog({
       setName(role.displayName);
       setDescription(role.description || '');
       setSelectedPermissions(
-        rolePermissionSelection(role.permissions, role.inactivePermissions ?? [])
+        rolePermissionSelection(
+          role.permissions,
+          role.inactivePermissions ?? []
+        )
       );
     }
   }, [open, role]);
@@ -93,16 +96,25 @@ export function EditRoleDialog({
     const permissionPatch = isSuperAdmin
       ? undefined
       : changedPermissionSet(
-          rolePermissionSelection(role.permissions, role.inactivePermissions ?? []),
+          rolePermissionSelection(
+            role.permissions,
+            role.inactivePermissions ?? []
+          ),
           selectedPermissions
         );
     const cleanDescription = description.trim();
-    const namePatch = cleanName === role.displayName.trim() ? undefined : cleanName;
-    const descriptionPatch = cleanDescription === (role.description ?? '').trim()
-      ? undefined
-      : cleanDescription || null;
+    const namePatch =
+      cleanName === role.displayName.trim() ? undefined : cleanName;
+    const descriptionPatch =
+      cleanDescription === (role.description ?? '').trim()
+        ? undefined
+        : cleanDescription || null;
 
-    if (namePatch === undefined && descriptionPatch === undefined && permissionPatch === undefined) {
+    if (
+      namePatch === undefined &&
+      descriptionPatch === undefined &&
+      permissionPatch === undefined
+    ) {
       onOpenChange(false);
       return;
     }
@@ -137,7 +149,12 @@ export function EditRoleDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!pending.current) onOpenChange(next); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!pending.current) onOpenChange(next);
+      }}
+    >
       <DialogContent className='flex max-h-[90vh] max-w-4xl flex-col overflow-hidden p-6'>
         <DialogHeader>
           <div className='flex items-center gap-2'>
@@ -213,18 +230,28 @@ export function EditRoleDialog({
             />
           </div>
 
-          {draftBlocked && <p role='status' className='text-sm'>{t('reopen-draft')}</p>}
+          {draftBlocked && (
+            <p role='status' className='text-sm'>
+              {t('reopen-draft')}
+            </p>
+          )}
           <DialogFooter className='border-t pt-3'>
             <Button
               type='button'
               variant='outline'
-              onClick={() => { if (!pending.current) onOpenChange(false); }}
+              onClick={() => {
+                if (!pending.current) onOpenChange(false);
+              }}
               disabled={submitting}
               className='text-xs'
             >
               {t('btn-cancel')}
             </Button>
-            <Button type='submit' disabled={submitting || writeBlocked || !role.id} className='text-xs'>
+            <Button
+              type='submit'
+              disabled={submitting || writeBlocked || !role.id}
+              className='text-xs'
+            >
               {submitting ? t('btn-saving') : t('btn-save')}
             </Button>
           </DialogFooter>

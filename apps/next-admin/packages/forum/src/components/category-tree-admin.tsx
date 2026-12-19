@@ -102,7 +102,9 @@ export function CategoryTreeAdmin({
       });
     } catch (err: unknown) {
       if (mounted.current) {
-        setError(err instanceof Error ? err.message : 'Failed to move category');
+        setError(
+          err instanceof Error ? err.message : 'Failed to move category'
+        );
       }
     } finally {
       if (mounted.current) setMovingCategoryId(null);
@@ -112,7 +114,9 @@ export function CategoryTreeAdmin({
   // Handle Archive
   const handleArchive = async (category: AdminCategoryTreeNode) => {
     if (pending.current || movingCategoryId !== null) return;
-    const hasChildren = flatCategories.some((item) => item.parentId === category.id);
+    const hasChildren = flatCategories.some(
+      (item) => item.parentId === category.id
+    );
     const confirmMsg = hasChildren
       ? `Archive category "${category.name}" and all its subcategories?`
       : `Archive category "${category.name}"?`;
@@ -311,8 +315,16 @@ export function CategoryTreeAdmin({
               <div className='border-border bg-background flex items-center rounded-lg border p-0.5'>
                 <button
                   type='button'
-                  title={hasActiveFilter ? 'Clear filter to reorder' : 'Move Up'}
-                  disabled={loading || submitting || movingCategoryId !== null || hasActiveFilter || isFirst}
+                  title={
+                    hasActiveFilter ? 'Clear filter to reorder' : 'Move Up'
+                  }
+                  disabled={
+                    loading ||
+                    submitting ||
+                    movingCategoryId !== null ||
+                    hasActiveFilter ||
+                    isFirst
+                  }
                   onClick={() => handleMoveSibling(node, siblings, 'up')}
                   className='text-muted-foreground hover:bg-muted rounded px-1.5 py-0.5 text-xs transition disabled:opacity-30'
                 >
@@ -320,8 +332,16 @@ export function CategoryTreeAdmin({
                 </button>
                 <button
                   type='button'
-                  title={hasActiveFilter ? 'Clear filter to reorder' : 'Move Down'}
-                  disabled={loading || submitting || movingCategoryId !== null || hasActiveFilter || isLast}
+                  title={
+                    hasActiveFilter ? 'Clear filter to reorder' : 'Move Down'
+                  }
+                  disabled={
+                    loading ||
+                    submitting ||
+                    movingCategoryId !== null ||
+                    hasActiveFilter ||
+                    isLast
+                  }
                   onClick={() => handleMoveSibling(node, siblings, 'down')}
                   className='text-muted-foreground hover:bg-muted rounded px-1.5 py-0.5 text-xs transition disabled:opacity-30'
                 >

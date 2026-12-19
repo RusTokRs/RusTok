@@ -78,12 +78,16 @@ export interface ProductSession extends ProductWriteScope {
   locale: string;
 }
 
-export function productEditorCommands(session: ProductSession, reload: () => void) {
+export function productEditorCommands(
+  session: ProductSession,
+  reload: () => void
+) {
   async function getAuthOpts(expectedScope?: ProductWriteScope) {
-    if (expectedScope && (
-      expectedScope.tenantId !== session.tenantId ||
-      expectedScope.actorId !== session.actorId
-    )) {
+    if (
+      expectedScope &&
+      (expectedScope.tenantId !== session.tenantId ||
+        expectedScope.actorId !== session.actorId)
+    ) {
       throw new Error('The Product editor authentication context changed');
     }
     const { expectedSessionId, tenantId, tenantSlug, locale } = session;
@@ -301,7 +305,9 @@ export function productEditorCommands(session: ProductSession, reload: () => voi
         idempotencyKey
       );
       if (updated.id !== request.variantId)
-        throw new Error('The Product owner returned a different variant identity.');
+        throw new Error(
+          'The Product owner returned a different variant identity.'
+        );
       return { id: request.id, revision: null };
     });
     await refreshProductAfterWrite(outcome);
@@ -326,7 +332,8 @@ export function productEditorCommands(session: ProductSession, reload: () => voi
         request.expectedRevision,
         idempotencyKey
       );
-      if (!deleted) throw new Error('Product variant deletion was not acknowledged.');
+      if (!deleted)
+        throw new Error('Product variant deletion was not acknowledged.');
       return { id: request.id, revision: null };
     });
     await refreshProductAfterWrite(outcome);
@@ -396,7 +403,8 @@ export function productEditorCommands(session: ProductSession, reload: () => voi
         request.imageId,
         idempotencyKey
       );
-      if (!deleted) throw new Error('Product image deletion was not acknowledged.');
+      if (!deleted)
+        throw new Error('Product image deletion was not acknowledged.');
       return { id: request.id, revision: null };
     });
     await refreshProductAfterWrite(outcome);
@@ -434,7 +442,8 @@ export function productEditorCommands(session: ProductSession, reload: () => voi
         request.imageIds,
         idempotencyKey
       );
-      if (!reordered) throw new Error('Product image reorder was not acknowledged.');
+      if (!reordered)
+        throw new Error('Product image reorder was not acknowledged.');
       return { id: request.id, revision: null };
     });
     await refreshProductAfterWrite(outcome);
@@ -451,10 +460,7 @@ export function productEditorCommands(session: ProductSession, reload: () => voi
     await createProductAttributeOption(opts, input, locale, idempotencyKey);
   }
 
-  async function fetchEffectiveFormAction(
-    categoryId: string,
-    locale: string
-  ) {
+  async function fetchEffectiveFormAction(categoryId: string, locale: string) {
     const opts = await getAuthOpts();
     return getCategoryEffectiveForm(opts, categoryId, locale);
   }
@@ -477,9 +483,7 @@ export function productEditorCommands(session: ProductSession, reload: () => voi
     return res;
   }
 
-  async function removeProductRelationAction(
-    id: string
-  ) {
+  async function removeProductRelationAction(id: string) {
     const opts = await getAuthOpts();
     const res = await removeProductRelation(opts, id);
     reload();
@@ -576,10 +580,7 @@ export function productEditorCommands(session: ProductSession, reload: () => voi
     return res;
   }
 
-  async function removeBundleItemAction(
-    bundleId: string,
-    itemId: string
-  ) {
+  async function removeBundleItemAction(bundleId: string, itemId: string) {
     const opts = await getAuthOpts();
     const res = await removeBundleItem(opts, bundleId, itemId);
     reload();

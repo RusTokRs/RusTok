@@ -67,7 +67,8 @@ function requireFinalSessionReply(response: Response, message: string): void {
 
   // A timeout does not prove the owner failed to commit. Nor does a
   // provisional success status establish a session or confirm a revocation.
-  const rejected = status >= 400 && status < 500 && status !== 408 && status !== 499;
+  const rejected =
+    status >= 400 && status < 500 && status !== 408 && status !== 499;
   throw new RustokSessionError(
     status >= 400 && status <= 599 ? status : 502,
     rejected ? 'rejected' : 'unknown',
@@ -82,21 +83,13 @@ interface SessionResponse {
 }
 
 function parseSessionResponse(value: unknown): SessionResponse {
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    Array.isArray(value)
-  ) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new Error('Invalid session response');
   }
 
   const data = value as Record<string, unknown>;
   const user = data.user;
-  if (
-    typeof user !== 'object' ||
-    user === null ||
-    Array.isArray(user)
-  ) {
+  if (typeof user !== 'object' || user === null || Array.isArray(user)) {
     throw new Error('Invalid session response');
   }
 
@@ -146,7 +139,11 @@ function toCredentials(
 ): RustokSessionCredentials {
   const claims = rustokDirectSessionClaims(response.access_token);
   if (!claims || claims.userId !== response.user.id) {
-    throw new RustokSessionError(502, 'unknown', 'Invalid direct session identity');
+    throw new RustokSessionError(
+      502,
+      'unknown',
+      'Invalid direct session identity'
+    );
   }
   const nowMs = Date.now();
   const tokenExpiryMs = rustokAccessTokenExpiryMs(response.access_token);
@@ -160,7 +157,11 @@ function toCredentials(
     refreshExpiresAtMs <= nowMs ||
     !Number.isSafeInteger(refreshExpiresAtMs)
   ) {
-    throw new RustokSessionError(502, 'unknown', 'Invalid direct session lifetime');
+    throw new RustokSessionError(
+      502,
+      'unknown',
+      'Invalid direct session lifetime'
+    );
   }
   return {
     accessToken: response.access_token,
@@ -246,7 +247,10 @@ export async function createRustokSession(input: {
     }
   );
 
-  const cookie = parseRustokSessionCookie(response.headers.getSetCookie(), receivedAtMs);
+  const cookie = parseRustokSessionCookie(
+    response.headers.getSetCookie(),
+    receivedAtMs
+  );
   if (!cookie) {
     throw new RustokSessionError(
       502,
@@ -266,13 +270,20 @@ async function refreshOnce(
   source?: Headers
 ): Promise<RustokSessionCredentials> {
   const headers = new Headers({
-    cookie: RUSTOK_SESSION_COOKIE_NAME + '=' + encodeRustokRefreshCredential(credential),
+    cookie:
+      RUSTOK_SESSION_COOKIE_NAME +
+      '=' +
+      encodeRustokRefreshCredential(credential),
     [RUSTOK_SESSION_REQUEST_HEADER]: '1',
     'x-tenant-slug': tenantSlug
   });
   if (tenantId) headers.set('x-tenant-id', tenantId);
   if (!isCanonicalSessionId(expectedSessionId)) {
-    throw new RustokSessionError(409, 'rejected', 'Expected session identity is unavailable');
+    throw new RustokSessionError(
+      409,
+      'rejected',
+      'Expected session identity is unavailable'
+    );
   }
   headers.set(RUSTOK_EXPECTED_SESSION_ID_HEADER, expectedSessionId);
   if (source) copyLocaleHeaders(source, headers);
@@ -282,7 +293,10 @@ async function refreshOnce(
     { method: 'POST', headers }
   );
 
-  const cookie = parseRustokSessionCookie(response.headers.getSetCookie(), receivedAtMs);
+  const cookie = parseRustokSessionCookie(
+    response.headers.getSetCookie(),
+    receivedAtMs
+  );
   if (!cookie || cookie.credential.retrySeed !== credential.retrySeed) {
     throw new RustokSessionError(
       502,
@@ -292,7 +306,10 @@ async function refreshOnce(
   }
 
   const refreshed = toCredentials(data, cookie, receivedAtMs);
-  if (refreshed.sessionId !== expectedSessionId || refreshed.tenantId !== tenantId) {
+  if (
+    refreshed.sessionId !== expectedSessionId ||
+    refreshed.tenantId !== tenantId
+  ) {
     throw new RustokSessionError(409, 'rejected', 'Session lineage mismatch');
   }
   return refreshed;
@@ -310,8 +327,10 @@ export async function refreshRustokSession(
   source?: Headers
 ): Promise<RustokSessionCredentials> {
   return retryAmbiguousRefresh(
-    () => refreshOnce(credential, tenantSlug, expectedSessionId, tenantId, source),
-    (error) => error instanceof RustokSessionError && error.outcome === 'unknown'
+    () =>
+      refreshOnce(credential, tenantSlug, expectedSessionId, tenantId, source),
+    (error) =>
+      error instanceof RustokSessionError && error.outcome === 'unknown'
   );
 }
 
@@ -322,10 +341,17 @@ export async function revokeRustokSession(
   tenantId?: string | null
 ): Promise<void> {
   if (!isCanonicalSessionId(expectedSessionId)) {
-    throw new RustokSessionError(409, 'rejected', 'Expected session identity is unavailable');
+    throw new RustokSessionError(
+      409,
+      'rejected',
+      'Expected session identity is unavailable'
+    );
   }
   const headers = new Headers({
-    cookie: RUSTOK_SESSION_COOKIE_NAME + '=' + encodeRustokRefreshCredential(credential),
+    cookie:
+      RUSTOK_SESSION_COOKIE_NAME +
+      '=' +
+      encodeRustokRefreshCredential(credential),
     [RUSTOK_SESSION_REQUEST_HEADER]: '1',
     'x-tenant-slug': tenantSlug
   });
@@ -352,11 +378,20 @@ export async function revokeRustokSession(
   requireFinalSessionReply(response, 'Rustok logout was not confirmed');
   try {
     const body: unknown = await response.json();
-    if (!body || typeof body !== 'object' || !('status' in body) || body.status !== 'ok') {
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      !('status' in body) ||
+      body.status !== 'ok'
+    ) {
       throw new Error('Invalid logout response');
     }
   } catch {
-    throw new RustokSessionError(502, 'unknown', 'Logout could not be confirmed');
+    throw new RustokSessionError(
+      502,
+      'unknown',
+      'Logout could not be confirmed'
+    );
   }
 }
 
@@ -379,17 +414,27 @@ export async function persistRustokSessionCookies(
     session.accessExpiresAtMs < earliestCookieExpiryMs ||
     session.refreshExpiresAtMs < earliestCookieExpiryMs
   ) {
-    throw new RustokSessionError(502, 'unknown', 'Session expired before cookie publication');
+    throw new RustokSessionError(
+      502,
+      'unknown',
+      'Session expired before cookie publication'
+    );
   }
-  const expires = new Date(Math.max(
-    earliestCookieExpiryMs,
-    session.accessExpiresAtMs - RUSTOK_ACCESS_REFRESH_SKEW_MS
-  ));
+  const expires = new Date(
+    Math.max(
+      earliestCookieExpiryMs,
+      session.accessExpiresAtMs - RUSTOK_ACCESS_REFRESH_SKEW_MS
+    )
+  );
   // Retain the exact Auth-issued envelope, not a second BFF proof protocol.
-  store.set(RUSTOK_SESSION_COOKIE_NAME, encodeRustokRefreshCredential(session.refreshCredential), {
-    ...cookieOptions(RUSTOK_SESSION_COOKIE_PATH),
-    expires: new Date(session.refreshExpiresAtMs)
-  });
+  store.set(
+    RUSTOK_SESSION_COOKIE_NAME,
+    encodeRustokRefreshCredential(session.refreshCredential),
+    {
+      ...cookieOptions(RUSTOK_SESSION_COOKIE_PATH),
+      expires: new Date(session.refreshExpiresAtMs)
+    }
+  );
   // Use an absolute deadline so a delayed host response cannot restart the TTL.
   store.set(RUSTOK_ACCESS_COOKIE_NAME, session.accessToken, {
     ...cookieOptions(RUSTOK_ACCESS_COOKIE_PATH),
@@ -403,8 +448,14 @@ export async function readRustokSessionCookies(): Promise<RustokHostCookies> {
 
 function rustokCookieExpirations() {
   return [
-    { name: RUSTOK_SESSION_COOKIE_NAME, ...cookieOptions(RUSTOK_SESSION_COOKIE_PATH) },
-    { name: RUSTOK_ACCESS_COOKIE_NAME, ...cookieOptions(RUSTOK_ACCESS_COOKIE_PATH) }
+    {
+      name: RUSTOK_SESSION_COOKIE_NAME,
+      ...cookieOptions(RUSTOK_SESSION_COOKIE_PATH)
+    },
+    {
+      name: RUSTOK_ACCESS_COOKIE_NAME,
+      ...cookieOptions(RUSTOK_ACCESS_COOKIE_PATH)
+    }
   ].map((cookie) => ({
     ...cookie,
     value: '',
