@@ -307,6 +307,11 @@ cargo clippy --locked -p rustok-doctor --message-format=json -- -W let_underscor
 cargo run --quiet --locked -p rustok-doctor -- hygiene --crate rustok-doctor --cargo-diagnostics target/doctor-cargo.jsonl --json --fail-on P1
 ```
 
+To include eager fallback diagnostics, enable `-W clippy::or_fun_call`
+in the scoped capture. Doctor reports those observations under
+`P-RUST-EAGER-FALLBACK-ALLOCATION`; a source-only report does not
+duplicate them.
+
 The option accepts one complete Cargo JSON stream. Use a fresh capture of
 the working tree before running a gate. `--changed` and `--diff REF` select
 working-tree files. `--staged` selects index blobs and cannot accept a

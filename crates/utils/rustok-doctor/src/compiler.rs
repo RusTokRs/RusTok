@@ -112,6 +112,14 @@ fn lint(code: &str) -> Option<Lint> {
             message: "Clippy flagged a RefCell borrow that may remain active across suspension and conflict with reentrant access.",
             fix: "End the borrow in an inner lexical scope before suspension. Check its actual lifetime when an explicit drop is present.",
         },
+        "clippy::or_fun_call" => Lint {
+            rule: RUST_EAGER_FALLBACK_ALLOCATION,
+            name: "Eager work in a fallback",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            message: "Clippy identified work evaluated eagerly in a fallback argument; this does not establish that it allocates.",
+            fix: "Review Clippy's lazy fallback suggestion. Preserve observable side effects and evaluation order when changing the call.",
+        },
         "clippy::arc_with_non_send_sync" => Lint {
             rule: RUST_ARC_NONSEND_SYNC,
             name: "Arc with a non-Send or non-Sync inner type",

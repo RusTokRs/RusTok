@@ -2411,7 +2411,7 @@ fn synchronous() { while pending() { std::hint::spin_loop(); } }
 }
 
 #[test]
-fn ast_rust_engineering_reviews_drop_cancellation_and_fallbacks() {
+fn ast_rust_engineering_reviews_drop_cancellation_and_io_failure() {
     let source = r#"
 impl std::ops::Drop for Resource {
     fn drop(&mut self) {
@@ -2453,11 +2453,6 @@ fn fallbacks() {
     let ignored = std::fs::File::open(path).ok();
     let kept = std::fs::read_to_string(path)?;
     let custom = custom::fs::read(path).ok();
-    let eager = option.unwrap_or(Vec::with_capacity(64));
-    let eager_text = result.unwrap_or(format!("fallback {value}"));
-    let lazy = option.unwrap_or_else(|| Vec::with_capacity(64));
-    let cheap = option.unwrap_or(Vec::with_capacity(0));
-    let ordinary = option.unwrap_or(0);
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/lifecycle.rs"), source);
@@ -2486,10 +2481,6 @@ fn fallbacks() {
             "P-RUST-IO-ERROR-DISCARDED",
             &["let absent =", "let ignored ="][..],
         ),
-        (
-            "P-RUST-EAGER-FALLBACK-ALLOCATION",
-            &["let eager =", "let eager_text ="][..],
-        ),
     ] {
         let expected_lines: Vec<_> = source
             .lines()
@@ -2513,87 +2504,6 @@ fn fallbacks() {
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
-}
-
-#[test]
-fn eager_json_fallback_requires_nonempty_literal_and_serde_result() {
-    let source = r#"
-use serde_json::Value;
-fn fallbacks(kind: &str) {
-    let eager_imported = serde_json::to_value(kind).unwrap_or(Value::String("page".to_string()));
-    let eager_qualified = serde_json::to_value(kind).unwrap_or(serde_json::Value::String(("🧪").to_owned()));
-    let lazy = serde_json::to_value(kind).unwrap_or_else(|_| Value::String("page".to_string()));
-    let empty = serde_json::to_value(kind).unwrap_or(Value::String("".to_owned()));
-    let dynamic = serde_json::to_value(kind).unwrap_or(Value::String(kind.to_owned()));
-    let cheap = serde_json::to_value(kind).unwrap_or(Value::Null);
-    let unrelated = custom::to_value(kind).unwrap_or(Value::String("page".to_string()));
-    let custom_variant = serde_json::to_value(kind).unwrap_or(custom::Value::String("page".to_string()));
-}
-"#;
-    syn::parse_file(source).expect("valid Rust syntax");
-    let findings = rustok_doctor::scan_source(Path::new("src/json_fallback.rs"), source);
-    let expected: Vec<_> = source
-        .lines()
-        .enumerate()
-        .filter_map(|(index, line)| line.contains("let eager_").then_some(index + 1))
-        .collect();
-    let actual: Vec<_> = findings
-        .iter()
-        .filter(|finding| finding.pattern_id == "P-RUST-EAGER-FALLBACK-ALLOCATION")
-        .map(|finding| {
-            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
-            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
-            assert!(
-                finding
-                    .suggested_fix
-                    .as_deref()
-                    .is_some_and(|guidance| guidance.contains("unwrap_or_else"))
-            );
-            finding.line
-        })
-        .collect();
-    assert_eq!(actual, expected);
-}
-
-#[test]
-fn eager_path_fallback_requires_the_same_borrowed_local() {
-    let source = r#"
-use std::fs;
-use std::path::PathBuf;
-mod custom {
-    use std::{io, path::PathBuf};
-    pub fn canonicalize(path: &PathBuf) -> io::Result<PathBuf> {
-        Ok(path.clone())
-    }
-}
-struct Paths { path: PathBuf }
-fn fallbacks(path: PathBuf, other: PathBuf, paths: Paths) {
-    let eager_imported = fs::canonicalize(&path).unwrap_or(path.clone());
-    let eager_qualified = std::fs::canonicalize((&path)).unwrap_or((path).clone());
-    let lazy = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-    let other_path = fs::canonicalize(&path).unwrap_or(other.clone());
-    let other_call = custom::canonicalize(&path).unwrap_or(path.clone());
-    let other_method = fs::canonicalize(&path).unwrap_or(path.to_path_buf());
-    let projection = fs::canonicalize(&paths.path).unwrap_or(paths.path.clone());
-}
-"#;
-    syn::parse_file(source).expect("valid Rust syntax");
-    let findings = rustok_doctor::scan_source(Path::new("src/path_fallback.rs"), source);
-    let expected: Vec<_> = source
-        .lines()
-        .enumerate()
-        .filter_map(|(index, line)| line.contains("let eager_").then_some(index + 1))
-        .collect();
-    let actual: Vec<_> = findings
-        .iter()
-        .filter(|finding| finding.pattern_id == "P-RUST-EAGER-FALLBACK-ALLOCATION")
-        .map(|finding| {
-            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
-            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
-            finding.line
-        })
-        .collect();
-    assert_eq!(actual, expected);
 }
 
 #[test]
