@@ -16,6 +16,7 @@ pub fn BlogEditorialContent(
     search_category_id: Option<String>,
     rss: Option<&'static str>,
     tags: Option<&'static str>,
+    archive: Option<&'static str>,
     #[prop(default = 12)] tag_limit: usize,
     latest_limit: Option<usize>,
     latest_list: bool,
@@ -33,12 +34,23 @@ pub fn BlogEditorialContent(
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
+    let hide_unfiltered_archive = archive.is_some();
+    let archive_view = archive.map(|slot| {
+        let href = core::editorial::archive_href(&index_href);
+        let label = t(Some(&locale), "blog.editorial.openArchive", "Open the archive");
+        view! {
+            <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
+                <a class="inline-flex rounded-xl border border-border px-4 py-2 text-sm font-medium hover:bg-muted focus-visible:underline"
+                    href=href>{label}</a>
+            </div>
+        }
+    });
     let search_view = search.map(|slot| {
         let form = core::editorial::search_category_scope(search_category_id.as_deref())
             .ok()
             .map(|category| view! {
                 <EditorialSearch locale=locale.clone() index_href=index_href.clone()
-                    category_archive=None category=category />
+                    category_archive=None category=category hide_unfiltered_archive=hide_unfiltered_archive />
             });
         view! { <div data-rustok-blog-editorial-source=slot lang=locale.clone()>{form}</div> }
     });
@@ -56,11 +68,13 @@ pub fn BlogEditorialContent(
     let directory_index = index_href.clone();
     let directory = categories.map(|slot| view! {
         <EditorialDirectory marker=slot locale=directory_locale index_href=directory_index
-            show_search=embedded_search == Some(slot) root_only=root_categories_only limit=category_limit
+            show_search=embedded_search == Some(slot) hide_unfiltered_archive=hide_unfiltered_archive
+            root_only=root_categories_only limit=category_limit
             published_only=published_categories_only />
     });
     view! {
         {search_view}
+        {archive_view}
         {rss_view}
         {tags_view}
         {directory}
@@ -118,7 +132,8 @@ pub fn BlogEditorialContent(
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
                                 {content}
                                 {(embedded_search == Some(slot)).then(|| view! {
-                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone() category_archive=None />
+                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone()
+                                        category_archive=None hide_unfiltered_archive=hide_unfiltered_archive />
                                 })}
                             </div>
                         }
@@ -132,7 +147,7 @@ pub fn BlogEditorialContent(
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
                                 {(embedded_search == Some(slot)).then(|| view! {
                                     <EditorialSearch locale=locale.clone() index_href=index_href.clone()
-                                        category_archive=category_archive.clone() />
+                                        category_archive=category_archive.clone() hide_unfiltered_archive=hide_unfiltered_archive />
                                 })}
                                 {(embedded_search != Some(slot)).then(|| category_archive.map(|href| view! {
                                     <div class="my-4">
@@ -165,6 +180,7 @@ fn EditorialDirectory(
     locale: String,
     index_href: String,
     show_search: bool,
+    hide_unfiltered_archive: bool,
     root_only: bool,
     limit: Option<usize>,
     published_only: bool,
@@ -198,7 +214,8 @@ fn EditorialDirectory(
                         <div data-rustok-blog-editorial-source=marker lang=locale.clone()>
                             {content}
                             {show_search.then(|| view! {
-                                <EditorialSearch locale=locale.clone() index_href=index_href.clone() category_archive=None />
+                                <EditorialSearch locale=locale.clone() index_href=index_href.clone()
+                                    category_archive=None hide_unfiltered_archive=hide_unfiltered_archive />
                             })}
                         </div>
                     }
@@ -276,6 +293,7 @@ fn EditorialSearch(
     index_href: String,
     category_archive: Option<String>,
     #[prop(default = None)] category: Option<String>,
+    #[prop(optional)] hide_unfiltered_archive: bool,
 ) -> impl IntoView {
     let label = t(
         Some(&locale),
@@ -302,7 +320,9 @@ fn EditorialSearch(
                     {search_label}
                 </Button>
             </form>
-            <EditorialArchiveLink locale href=archive_href category=scoped />
+            {(!hide_unfiltered_archive || scoped).then(|| view! {
+                <EditorialArchiveLink locale href=archive_href category=scoped />
+            })}
         </div>
     }
 }
@@ -414,6 +434,25 @@ fn EditorialCard(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_archive_replaces_only_the_general_link_beside_search() {
+        let render = |category: Option<String>, hide| {
+            Owner::new().with(|| view! {
+                <EditorialSearch locale="en".to_owned() index_href="/ru/stati".to_owned()
+                    category_archive=None category=category hide_unfiltered_archive=hide />
+            }.to_html())
+        };
+        let ordinary = render(None, false);
+        assert!(ordinary.contains(r#"href="/ru/stati?view=archive""#), "{ordinary}");
+        let standalone = render(None, true);
+        assert!(!standalone.contains(r#"href="/ru/stati?view=archive""#), "{standalone}");
+        assert!(standalone.contains(r#"action="/ru/stati""#), "{standalone}");
+        let scoped = render(Some("category".into()), true);
+        assert!(scoped.contains(r#"href="/ru/stati?view=archive&amp;category=category""#), "{scoped}");
+        assert!(scoped.split('>').any(|tag| tag.contains(r#"name="category""#)
+            && tag.contains(r#"value="category""#)), "{scoped}");
+    }
 
     fn render_card(
         slug: Option<&str>,

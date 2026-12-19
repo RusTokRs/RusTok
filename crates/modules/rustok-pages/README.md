@@ -439,7 +439,9 @@ on load. In **Blog search settings**, choose a category to send both the search
 form and the archive link to that exact category. Clear the filter to restore
 whole-blog search. This setting takes effect on publication and does not affect
 site search or the embedded form. An invalid saved category ID does not render
-an unfiltered form.
+an unfiltered form. Add **All articles** to place a standalone link to the
+localized, unfiltered archive. It works without a search or article block and
+replaces the duplicate whole-blog link beside search; category links remain.
 Add **Subscribe via RSS** to link the locale’s public Blog feed from any position
 on the homepage. It neither requests articles on page load nor requires an account.
 Add **Blog tags** for tags ranked by the number of public articles in the current

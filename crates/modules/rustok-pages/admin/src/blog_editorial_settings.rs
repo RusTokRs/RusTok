@@ -132,7 +132,7 @@ fn blog_slot_settings(
         BlogEditorialSlot::Featured => BLOG_FEATURED_SOURCE_ATTRIBUTE,
         BlogEditorialSlot::Tags => BLOG_TAG_LIMIT_ATTRIBUTE,
         BlogEditorialSlot::Search => BLOG_SEARCH_CATEGORY_ATTRIBUTE,
-        BlogEditorialSlot::Rss => {
+        BlogEditorialSlot::Rss | BlogEditorialSlot::Archive => {
             return ().into_any();
         }
     };
@@ -168,7 +168,7 @@ fn blog_slot_settings(
                 BlogEditorialSlot::Featured => BlogFeaturedSource::from_attribute(raw).marker(),
                 BlogEditorialSlot::Tags => BlogTagLimit::from_attribute(raw).marker(),
                 BlogEditorialSlot::Search => "",
-                BlogEditorialSlot::Rss => {
+                BlogEditorialSlot::Rss | BlogEditorialSlot::Archive => {
                     return None;
                 }
             };
@@ -375,7 +375,7 @@ fn blog_slot_settings(
             ),
             Vec::new(),
         ),
-        BlogEditorialSlot::Rss => {
+        BlogEditorialSlot::Rss | BlogEditorialSlot::Archive => {
             return ().into_any();
         }
     };

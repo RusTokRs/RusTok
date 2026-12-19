@@ -122,7 +122,7 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                         plan.search_category_id =
                             attr(BLOG_SEARCH_CATEGORY_ATTRIBUTE).map(|value| value.trim().to_owned());
                     }
-                    BlogEditorialSlot::Rss => {}
+                    BlogEditorialSlot::Rss | BlogEditorialSlot::Archive => {}
                 }
             }
         }
@@ -134,6 +134,22 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn standalone_archive_needs_only_one_empty_marker() {
+        let plan = discover_blog_editorial_slots(
+            r#"
+            <template><div data-rustok-blog-editorial="archive-v1"></div></template>
+            <div data-rustok-page-builder-storefront>
+                <div data-rustok-blog-editorial="archive-v1"></div>
+            </div>
+            <div data-rustok-blog-editorial="archive-v1">Authored content</div>
+            <div data-rustok-blog-editorial="archive-v1"></div>
+            <div data-rustok-blog-editorial="archive-v1"></div>
+            "#,
+        );
+        assert_eq!(plan.slots, [BlogEditorialSlot::Archive]);
+    }
+
     #[test]
     fn slots_are_unique_empty_and_local_to_this_artifact() {
         assert_eq!(

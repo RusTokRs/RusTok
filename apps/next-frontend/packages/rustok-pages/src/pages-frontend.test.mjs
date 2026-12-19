@@ -634,6 +634,17 @@ test("only the first admitted search marker configures its category scope", () =
   assert.equal(readBlogEditorialPlan('<div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category=""></div>').searchCategoryId, "");
 });
 
+test("the archive link is an independent editorial slot", () => {
+  const plan = readBlogEditorialPlan(`
+    <template><div data-rustok-blog-editorial="archive-v1"></div></template>
+    <section data-fly-page-body><div data-rustok-blog-editorial="archive-v1"></div></section>
+    <div data-rustok-blog-editorial="archive-v1">Authored content</div>
+    <div data-rustok-blog-editorial="archive-v1"></div>
+    <div data-rustok-blog-editorial="archive-v1"></div>
+  `);
+  assert.deepEqual(plan.slots, ["archive-v1"]);
+});
+
 test("editorial RSS does not depend on a feed or directory slot", () => {
   assert.deepEqual(readBlogEditorialPlan(`
     <template><div data-rustok-blog-editorial="rss-v1"></div></template>

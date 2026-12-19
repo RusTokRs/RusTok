@@ -19,6 +19,7 @@ interface EditorialProps {
   featuredWide?: boolean;
   featuredSlug: string | null;
   showEmbeddedSearch: boolean;
+  hideUnfilteredArchive?: boolean;
   showAuthor?: boolean;
   showPublicationDate?: boolean;
   showExcerpt?: boolean;
@@ -36,10 +37,11 @@ async function BlogEditorialArchiveLink({ locale, href, category }: {
 }
 
 export async function BlogEditorialSearch({
-  locale, indexHref, categoryArchive, searchCategoryId,
+  locale, indexHref, categoryArchive, searchCategoryId, hideUnfilteredArchive = false,
 }: Pick<EditorialProps, "locale" | "indexHref"> & {
   categoryArchive?: string | null;
   searchCategoryId?: string | undefined;
+  hideUnfilteredArchive?: boolean;
 }) {
   // A present but malformed setting must not fall back to the whole Blog.
   const category = blogSearchCategoryScope(searchCategoryId);
@@ -55,10 +57,22 @@ export async function BlogEditorialSearch({
           className="rounded-xl border border-border bg-card px-3 py-2 text-sm" />
         <button type="submit" aria-label={t("listing.search")} className="rounded-xl border border-border px-3 py-2 text-sm">→</button>
       </form>
-      <BlogEditorialArchiveLink locale={locale}
-        href={archive ?? blogLayoutHref(indexHref, { view: "archive" })}
-        category={Boolean(archive)} />
+      {(!hideUnfilteredArchive || archive) && (
+        <BlogEditorialArchiveLink locale={locale}
+          href={archive ?? blogLayoutHref(indexHref, { view: "archive" })}
+          category={Boolean(archive)} />
+      )}
     </div>
+  );
+}
+
+export async function BlogEditorialArchive({ locale, indexHref }: Pick<EditorialProps, "locale" | "indexHref">) {
+  const t = await getTranslations("Blog");
+  return (
+    <Link href={blogLayoutHref(indexHref, { view: "archive" })} lang={locale}
+      className="inline-flex rounded-xl border border-border px-4 py-2 text-sm font-medium hover:bg-muted focus-visible:underline">
+      {t("editorial.openArchive")}
+    </Link>
   );
 }
 
@@ -156,6 +170,7 @@ function EditorialCard({ post, locale, indexHref, featured = false, wide = false
 export async function BlogEditorialSection({
   locale, indexHref, feed, directory, categoryLimit, latestLimit, latestCategoryId, featuredPinnedOnly, featuredSlug, showEmbeddedSearch, section,
   showAuthor = true, showPublicationDate = true, showExcerpt = true, latestList = false, featuredWide = false,
+  hideUnfilteredArchive = false,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
   const empty = <p className="text-sm text-muted-foreground">{t(feed === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
@@ -163,7 +178,7 @@ export async function BlogEditorialSection({
     ? blogEditorialCategoryHref(indexHref, latestCategoryId, feed)
     : null;
   const search = showEmbeddedSearch
-    ? <BlogEditorialSearch indexHref={indexHref} locale={locale} categoryArchive={categoryArchive} />
+    ? <BlogEditorialSearch indexHref={indexHref} locale={locale} categoryArchive={categoryArchive} hideUnfilteredArchive={hideUnfilteredArchive} />
     : null;
   if (section === "featured") {
     const featured = feed?.featured;

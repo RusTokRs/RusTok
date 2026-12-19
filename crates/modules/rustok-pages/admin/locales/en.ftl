@@ -438,6 +438,7 @@ pages-builder-blog-editorial-latest = Latest articles
 pages-builder-blog-editorial-search = Search the blog
 pages-builder-blog-editorial-rss = Subscribe via RSS
 pages-builder-blog-editorial-tags = Blog tags
+pages-builder-blog-editorial-archive = All articles
 pages-builder-blog-editorial-install-error = Could not load the Editorial Blog blocks. Reload the editor.
 pages-builder-blog-editorial-group = Editorial Blog
 
