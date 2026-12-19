@@ -17,10 +17,20 @@ fn read(relative: &str) -> String {
 #[test]
 fn seo_wrapper_uses_route_owners_for_canonical_and_alternate_paths() {
     let source = read("crates/modules/rustok-forum/src/seo_audience_targets.rs");
+    let category_owner_adapter = read("crates/modules/rustok-forum/src/seo_targets.rs");
+    for marker in [
+        "pub(crate) fn seo_category_route_service(",
+        "crate::ForumCategoryRouteService::new(runtime.db.clone()).with_port(seo_taxonomy_port(runtime))",
+    ] {
+        assert!(
+            category_owner_adapter.contains(marker),
+            "missing Category route owner binding: {marker}"
+        );
+    }
 
     for marker in [
         "const MAX_FORUM_SEO_ALTERNATE_ROUTES: usize = 64",
-        "ForumCategoryRouteService",
+        "crate::seo_targets::seo_category_route_service(runtime)",
         "ForumTopicRouteService",
         "rewrite_category_target",
         "rewrite_topic_target",
@@ -97,6 +107,13 @@ fn contract_preserves_visibility_schema_and_compatibility_boundaries() {
     let contract =
         read("crates/modules/rustok-forum/contracts/forum-canonical-route-seo-policy.json");
     let docs = read("crates/modules/rustok-forum/docs/forum-24p-canonical-route-seo-policy.md");
+    let roadmap = read("crates/modules/rustok-forum/docs/README.md");
+    assert!(
+        roadmap.contains(
+            "[The implementation plan](./implementation-plan.md) is the single source of"
+        ) && roadmap.contains("truth for Forum task status"),
+        "the Forum documentation must identify its canonical roadmap"
+    );
 
     for marker in [
         "\"task\": \"FORUM-24P\"",
@@ -127,7 +144,6 @@ fn contract_preserves_visibility_schema_and_compatibility_boundaries() {
         "optional SEO transport failure",
         "This slice does not emit `QAPage`",
         "No tests, Node verifiers, formatting, Cargo commands",
-        "implementation-plan.md` remains the only authoritative roadmap",
     ] {
         assert!(
             docs.contains(marker),

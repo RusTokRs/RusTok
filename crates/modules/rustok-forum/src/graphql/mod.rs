@@ -210,7 +210,9 @@ pub(crate) async fn require_public_forum_channel_enabled(
     if forum_channel_enabled(ctx).await? {
         Ok(())
     } else {
-        Err(async_graphql::Error::new("Forum module is not enabled for this channel")
-            .extend_with(|_, extension| extension.set("code", "FORBIDDEN")))
+        Err(
+            async_graphql::Error::new("Forum module is not enabled for this channel")
+                .extend_with(|_, extension| extension.set("code", "FORBIDDEN")),
+        )
     }
 }

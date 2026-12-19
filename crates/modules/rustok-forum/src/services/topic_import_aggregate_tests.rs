@@ -22,6 +22,9 @@ async fn finalized_import_reconciles_archived_thread_but_keeps_nonarchived_count
     )
     .await
     .unwrap();
+    flex::cache_generation::create_field_definition_cache_generation_table(&manager)
+        .await
+        .expect("Flex cache generation migration prerequisite");
     for migration in crate::ForumModule.migrations() {
         migration.up(&manager).await.unwrap();
     }

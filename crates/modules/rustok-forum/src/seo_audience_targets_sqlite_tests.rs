@@ -90,6 +90,9 @@ async fn open_forum_seo_loads_topics_and_pages_only_public_owner_candidates() {
     for migration in TaxonomyModule.migrations() {
         migration.up(&schema).await.expect("taxonomy migration");
     }
+    flex::cache_generation::create_field_definition_cache_generation_table(&schema)
+        .await
+        .expect("Flex cache generation migration prerequisite");
     for migration in ForumModule.migrations() {
         migration.up(&schema).await.expect("forum migration");
     }
