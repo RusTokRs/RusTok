@@ -41,7 +41,7 @@ use rustok_content::normalize_locale_code;
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_core::events::TransactionalEventBus;
 #[cfg(test)]
-use rustok_core::{MemoryTransport, RusToKModule};
+use rustok_core::{MemoryTransport, ModuleRegistry};
 use rustok_media_ports::MediaAssetReadPort;
 use rustok_seo_targets::{
     SeoTargetCapabilityKind, SeoTargetRegistry, SeoTargetRegistryEntry, SeoTargetSlug,
@@ -656,22 +656,20 @@ fn validate_sitemap_submission_endpoint(value: &str) -> SeoResult<()> {
 }
 
 #[cfg(test)]
+pub(crate) fn test_owner_runtime_extensions() -> ModuleRuntimeExtensions {
+    ModuleRegistry::new()
+        .register(rustok_pages::PagesModule)
+        .register(rustok_product::ProductModule)
+        .register(rustok_blog::BlogModule)
+        .register(rustok_forum::ForumModule)
+        .build_runtime_extensions()
+        .expect("SEO test owners should register through the module registry")
+}
+
+#[cfg(test)]
 fn built_in_target_registry() -> Arc<SeoTargetRegistry> {
-    let mut extensions = ModuleRuntimeExtensions::default();
-    rustok_pages::PagesModule
-        .register_runtime_extensions(&mut extensions)
-        .expect("Pages SEO target provider should register");
-    rustok_product::ProductModule
-        .register_runtime_extensions(&mut extensions)
-        .expect("Product SEO target provider should register");
-    rustok_blog::BlogModule
-        .register_runtime_extensions(&mut extensions)
-        .expect("Blog SEO target provider should register");
-    rustok_forum::ForumModule
-        .register_runtime_extensions(&mut extensions)
-        .expect("Forum runtime providers should register");
-    seo_target_registry_from_extensions(&extensions)
-        .unwrap_or_else(|| Arc::new(SeoTargetRegistry::default()))
+    seo_target_registry_from_extensions(&test_owner_runtime_extensions())
+        .expect("SEO test owners should publish the SEO target registry")
 }
 
 pub(super) fn trimmed_option(value: Option<String>) -> Option<String> {

@@ -152,11 +152,26 @@ requireMarker(
 );
 requireMarker(dto, "pub fn validate(&self)", "canonical preview runtime validator");
 requireMarker(dto, "self.context.is_object()", "preview context shape validation");
-requireMarker(dto, "serde_json::to_vec(&self.context)", "preview context size validation");
+for (const marker of [
+  "struct PreviewContextByteBudget",
+  "impl std::io::Write for PreviewContextByteBudget",
+  "if bytes.len() > self.remaining",
+  "self.exceeded = true;",
+  "self.remaining -= bytes.len();",
+  "remaining: MAX_PREVIEW_RUNTIME_CONTEXT_BYTES",
+  "if let Err(error) = serde_json::to_writer(&mut budget, &self.context)",
+  "if budget.exceeded",
+  "return Err(PageBuilderPreviewRuntimeValidationError::new(message));",
+]) requireMarker(dto, marker, "bounded preview context serialization");
+requireMarker(dto, "fly::ensure_depth_within_limit(&self.context, fly::MAXIMUM_DECODE_DEPTH)", "preview context depth validation");
 requireMarker(previewPort, `pub trait ${contract.port}`, "preview rendering port");
 requireMarker(previewPort, "input: &PreviewPageBuilderInput", "preview rendering port");
-requireMarker(flyService, ".runtime\n            .validate()", "service runtime validation");
-requireMarker(flyService, "render_preview(context, &input)", "canonical preview port dispatch");
+const runtimeValidation = /input\s*\.runtime\s*\.validate\(\)/.exec(flyService);
+const invalidPreview = flyService.indexOf("if let Err(error) = validation", runtimeValidation?.index ?? 0);
+const rendererDispatch = flyService.indexOf("self.renderer.render_preview(context, &input)");
+if (!runtimeValidation || invalidPreview < runtimeValidation.index || rendererDispatch < invalidPreview) {
+  fail("preview service must validate input.runtime and reject invalid input before dispatch");
+}
 requireMarker(
   flyService,
   `${contract.response_identity}: input.runtime.scenario_id`,

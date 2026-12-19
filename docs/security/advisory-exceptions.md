@@ -190,10 +190,13 @@ waiver must also fail the gate.
 ```bash
 node scripts/verify/verify-advisory-exceptions.mjs
 cargo tree --locked -i rsa --workspace --all-features --target all
-cargo tree --locked -i atomic-polyfill --workspace --all-features --target all
 cargo deny check advisories --all-features
 cargo audit
 ```
+
+The [Dependency Advisory Reachability workflow](../../.github/workflows/dependency-advisory-reachability.yml)
+checks the locked build graph for `atomic-polyfill` across its target matrix. The package does
+not need to exist in `Cargo.lock`; a resolved build dependency on it fails the check.
 
 The preferred resolution is dependency remediation or removal, not extension of an exception.
 Any future exception requires a new dated approval, current dependency-path evidence and a

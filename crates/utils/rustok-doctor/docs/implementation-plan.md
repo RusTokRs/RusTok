@@ -450,16 +450,42 @@ This scope takes priority over older migration and replay tasks below.
   D04/D05 work; don't reopen parked tracks merely to keep the plan moving.
   The existing opt-in pagination arithmetic report is not a membership
   check; no new default producer or gate is approved here.
-- **Transition from existing output:** the current executable report is
-  still mixed. For example, the remaining-amount heuristic relies on
-  business meaning, unlike a discarded arithmetic expression identified
-  in local code. Before changing defaults, inventory existing executable
-  rule IDs by evidence, not by whether they are lexical, AST-based or
-  high-confidence. Separate contract-dependent advisories from the
-  default quality report and CI gate with reviewable report/exit-code
-  regression cases; retain catalog history, and do not silently remove
-  useful diagnostics. Next, work only on source-quality checks with
-  actionable evidence and real positive and negative controls.
+- **Transition from existing output:** explicitly classify all 224 executable
+  IDs in the catalog independently of coverage or confidence. The 70
+  contract-review IDs are removed from default `hygiene` output and its
+  baseline counts before report, patch, annotation and gate decisions.
+  The other 154 remain eligible for ordinary quality reports; this is
+  not a high-confidence claim about every finding. For example,
+  remaining-amount direction relies on owner meaning, unlike a discarded
+  arithmetic expression found in local code. Historical IDs and raw
+  library scans remain intact. Explicit `--include-contract-review`
+  preserves advisory review output without allowing gates, patches or
+  annotations. `coverage --json` records the classified IDs.
+  Next, work only on source-quality checks with actionable evidence and
+  real positive and negative controls.
+
+#### Executable report scope
+
+Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working
+tree and baseline reports use the same explicit code-quality selection.
+The legacy comparison path is opt-in and does not change file discovery or
+evidence producers. Regressions cover mixed reports, ignored contract
+occurrences in baseline counts, real quality gate failures, and rejection
+of gate or patch options in advisory mode. No workflow, application
+source, rule ID or confidence classification changed.
+
+#### Code quality: eager JSON fallback allocation
+
+Input main: `18817477c7022ae19126f24f938febfe91ab5670`. The default
+`hygiene` report previously missed `crates/ui/fly/src/model.rs:213`,
+where `set_document_kind` copies a nonempty string literal into
+a fallback JSON value even when `serde_json::to_value` succeeds. The existing
+`P-RUST-EAGER-FALLBACK-ALLOCATION` rule now reports that line. The scoped CLI
+comparison showed zero → one findings for this ID in Fly and zero → zero in
+`crates/workers/rustok-sandbox/src/wasm.rs`, where the fallback moves an
+already owned string. Both scans had complete AST coverage. The new focused
+regression and existing lifecycle/fallback test passed. The rule remains
+heuristic guidance; no application code, fallback policy, or gate changed.
 
 ### Evidence-first continuation and parked checks
 

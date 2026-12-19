@@ -27,7 +27,13 @@ function fixture(options = {}) {
 profile='article'
 ${options.blogUsesHostLocale ? '' : 'initialData?.requestedLocale\ntargetPostCopy(initialData)'}
 contentLocale={contentLocale}
-disabled={form.formState.isSubmitting || writeAcknowledged}`);
+<Button
+  type='submit'
+  disabled={
+    form.formState.isSubmitting ||
+    writeAcknowledged${options.blogOmitsJournalLock ? '' : ' ||\n    journalBlocked'}
+  }
+>Save</Button>`);
   writeFixtureFile(root, 'apps/next-admin/packages/blog/src/api/posts.ts',
     'requestedLocale: string;\neffectiveLocale: string;');
   writeFixtureFile(root, 'apps/next-admin/packages/forum/src/index.ts',
@@ -78,12 +84,15 @@ ${options.legacyAdapterImport ? "from './rt-json-format'" : ''}`);
 profile='discussion'
 from '../api/forum'
 initialData?.requestedLocale
-topicEditorSeed(initialData, initialData?.requestedLocale ?? hostLocale,
+topicEditorSeed(
+  initialData,
+  initialData?.requestedLocale ?? hostLocale,
 from '../core/topic-editor'
 validateRichTextDocument
 richTextDocumentHasText
 contentLocale={contentLocale}
-const editorBusy = switchingLocale || moderationBusy || form.formState.isSubmitting;
+const editorBusy =
+  switchingLocale || moderationBusy || form.formState.isSubmitting;
 disabled={editorBusy}
 createForumTopic
 updateForumTopic
@@ -187,6 +196,12 @@ test('Blog Forum UI ownership verifier accepts the canonical owner split', () =>
   const result = run(fixture());
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Forum owns its Next admin navigation/);
+});
+
+test('Blog submit guard rejects a missing journal lock after a multiline expression', () => {
+  const result = run(fixture({ blogOmitsJournalLock: true }));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Blog post submit must stay disabled.*journal is blocked/);
 });
 
 test('Blog Forum UI ownership verifier rejects Forum files returning to Blog', () => {

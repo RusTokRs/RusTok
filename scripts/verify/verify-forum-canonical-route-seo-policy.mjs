@@ -51,7 +51,7 @@ try {
 
 for (const marker of [
   "const MAX_FORUM_SEO_ALTERNATE_ROUTES: usize = 64",
-  "ForumCategoryRouteService",
+  "crate::seo_targets::seo_category_route_service(runtime)",
   "ForumTopicRouteService",
   "rewrite_category_target",
   "rewrite_topic_target",
@@ -76,6 +76,8 @@ for (const forbidden of [
 }
 
 for (const marker of [
+  "pub(crate) fn seo_category_route_service(",
+  "crate::ForumCategoryRouteService::new(runtime.db.clone()).with_port(seo_taxonomy_port(runtime))",
   "map_category_response",
   "map_topic_response",
   "schema::collection_page_with_image",

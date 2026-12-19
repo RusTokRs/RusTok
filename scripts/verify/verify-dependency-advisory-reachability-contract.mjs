@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { pinnedActionProblem } from './lib/workflow-pins.mjs';
+import { pinnedActionProblem } from "./lib/workflow-pins.mjs";
 
 function parseArguments(argv) {
   const options = {};
@@ -82,16 +82,29 @@ requireMarkers(workflow, workflowPath, [
   "node scripts/verify/verify-dependency-feature-hygiene.mjs",
   "node scripts/verify/verify-advisory-exceptions.mjs",
   verifierCommand,
-  'grep -q \'^name = "atomic-polyfill"$\' Cargo.lock',
-  "check_empty_tree()",
-  "cargo tree --locked --workspace --all-features --target \"$target\" -i \"$package\"",
-  "thumbv6m-none-eabi",
-  "riscv32i-unknown-none-elf",
-  "riscv32imc-unknown-none-elf",
-  "xtensa-esp32s2-none-elf",
+  "Verify atomic-polyfill stays out of the build graph",
+  "set -euo pipefail",
+  [
+    "for target in",
+    "all",
+    "thumbv6m-none-eabi",
+    "riscv32i-unknown-none-elf",
+    "riscv32imc-unknown-none-elf",
+    "xtensa-esp32s2-none-elf",
+  ].join(" \\\n            "),
+  'if ! cargo tree --locked --workspace --all-features --target "$target"',
+  `--prefix none --format '{p}' > "$output"; then`,
+  'if [ ! -s "$output" ]; then',
+  `if grep '^atomic-polyfill v' "$output"; then`,
+  'elif [ "$?" -ne 1 ]; then',
   "cargo metadata --locked --all-features --format-version 1",
   `- ${verifierPath}`,
 ]);
+
+for (const action of ["actions/checkout", "actions/setup-node"]) {
+  const problem = pinnedActionProblem(workflow, action);
+  if (problem) failures.push(`${workflowPath}: ${problem}`);
+}
 
 requireOccurrenceCount(workflow, workflowPath, `- ${verifierPath}`, 2);
 requireOccurrenceCount(workflow, workflowPath, verifierCommand, 1);
@@ -107,6 +120,8 @@ forbidMarkers(workflow, workflowPath, [
   "persist-credentials: true",
   "cargo update",
   "cargo generate-lockfile",
+  'name = "atomic-polyfill"',
+  '-i "$package"',
   "cargo audit fix",
   "git push",
   "gh issue",

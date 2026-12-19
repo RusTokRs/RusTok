@@ -21,6 +21,7 @@ struct Options {
     changed: bool,
     diff: Option<String>,
     only_new: bool,
+    include_contract_review: bool,
     summary_only: bool,
     strict: bool,
     severity: Option<Severity>,
@@ -64,6 +65,10 @@ fn usage(stdout: &mut impl Write) -> std::io::Result<()> {
         stdout,
         "  [--cargo-diagnostics FILE] [--only-new with --diff REF or --changed]"
     )?;
+    writeln!(
+        stdout,
+        "  [--include-contract-review (advisory reports only; not a gate)]"
+    )?;
     Ok(())
 }
 
@@ -100,6 +105,7 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
             "--changed" => options.changed = true,
             "--diff" => options.diff = Some(value()?),
             "--only-new" => options.only_new = true,
+            "--include-contract-review" => options.include_contract_review = true,
             "--summary-only" => options.summary_only = true,
             "--strict" => options.strict = true,
             "--severity" => options.severity = Some(parse_severity(&value()?)?),
@@ -163,6 +169,14 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
     } else {
         options.fail_on
     };
+    if options.include_contract_review
+        && (gate.is_some()
+            || options.patch.is_some()
+            || options.annotations
+            || options.suggest_fixes)
+    {
+        return Err("--include-contract-review is advisory only; incompatible with --strict, --fail-on, --patch, --github-annotations, or --suggest-fixes".to_owned());
+    }
     if let Some(gate) = gate {
         if options.severity.is_some_and(|limit| limit < gate) {
             return Err(
@@ -183,7 +197,8 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
         return Err("--top requires hotspots and a positive integer".to_owned());
     }
     if options.hotspots
-        && (options.strict
+        && (options.include_contract_review
+            || options.strict
             || options.severity.is_some()
             || options.confidence.is_some()
             || options.fail_on.is_some()
@@ -351,6 +366,10 @@ struct ScannedFile {
     existing_findings: usize,
 }
 
+fn in_report_scope(options: &Options, finding: &Finding) -> bool {
+    options.include_contract_review || crate::catalog::code_quality_rule(finding.pattern_id)
+}
+
 fn selected_finding(options: &Options, finding: &Finding) -> bool {
     !options.ignored.contains(finding.pattern_id)
         && options
@@ -383,6 +402,7 @@ struct JsonReport<'a> {
     scanned_files: usize,
     target: &'a str,
     total_findings: usize,
+    scope: &'static str,
 }
 
 fn scan(
@@ -426,8 +446,9 @@ fn scan(
                             let dev_only =
                                 dev_only_crates_for_target(&previous.path, baseline_manifests_ref)
                                     .unwrap_or(empty_ref);
-                            let (findings, error) =
+                            let (mut findings, error) =
                                 scan_crate_source_with_status(&previous.path, &source, dev_only);
+                            findings.retain(|finding| in_report_scope(options, finding));
                             let failure = error.map(|message| report::AstParseFailure {
                                 file: crate::source::report_path(&previous.path),
                                 baseline: true,
@@ -445,6 +466,8 @@ fn scan(
                         if let Some(diagnostics) = cargo_diagnostics {
                             findings.extend(diagnostics.findings(&target.path, &source)?);
                         }
+                        // Compare like scopes before counting or canceling baseline matches.
+                        findings.retain(|finding| in_report_scope(options, finding));
                         let existing_findings = remove_existing(&mut findings, &previous);
                         findings.retain(|finding| selected_finding(options, finding));
                         if findings.len() < findings.capacity() / 2 || findings.is_empty() {
@@ -689,6 +712,9 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
             stdout,
         );
     }
+    if options.include_contract_review {
+        description.push_str(" (includes contract-review advisories)");
+    }
     validate_outputs(&root, &targets, &options)?;
     let cargo_diagnostics = options
         .cargo_diagnostics
@@ -809,6 +835,11 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
             scanned_files: count,
             target: &description,
             total_findings: findings.len(),
+            scope: if options.include_contract_review {
+                "including_contract_review"
+            } else {
+                "code_quality"
+            },
         };
         serde_json::to_writer_pretty(&mut *stdout, &payload).map_err(report::output_error)?;
         stdout.write_all(b"\n").map_err(report::output_error)?;

@@ -66,7 +66,8 @@ async fn postgres_create_and_resolve_region_by_country() {
             .await
             .expect("connect to disposable database");
         support::apply_region_migrations(&db).await;
-        assert_region_create_and_read(db).await;
+        assert_region_create_and_read(db.clone()).await;
+        assert_region_projection_snapshot(&db).await;
     })
     .await;
     drop_postgres_database_if_exists(&admin, &database_name)
@@ -74,6 +75,124 @@ async fn postgres_create_and_resolve_region_by_country() {
         .expect("remove disposable database");
     if let Err(error) = result {
         std::panic::resume_unwind(error.into_panic());
+    }
+}
+
+async fn assert_region_projection_snapshot(db: &DatabaseConnection) {
+    use rustok_api::{PortActor, PortContext};
+    use rustok_region::ports::{
+        RegionListRequest, RegionReadPort, RegionReadRequest, RegionReadSelector,
+    };
+    use sea_orm::DbBackend;
+    use std::time::Duration;
+
+    let service = RegionService::new(db.clone());
+    for operation in ["id", "country", "list"] {
+        let tenant_id = Uuid::new_v4();
+        let region_id = service
+            .create_region(tenant_id, create_region_input())
+            .await
+            .unwrap()
+            .id;
+        let selector = match operation {
+            "id" => Some(RegionReadSelector::Id(region_id)),
+            "country" => Some(RegionReadSelector::CountryCode("DE".into())),
+            _ => None,
+        };
+        let read = async || {
+            let context = PortContext::new(
+                tenant_id.to_string(),
+                PortActor::system(),
+                "en",
+                "region-snapshot-test",
+            )
+            .with_deadline(Duration::from_secs(10));
+            match selector.clone() {
+                Some(selector) => {
+                    service
+                        .read_region(
+                            context,
+                            RegionReadRequest {
+                                selector,
+                                requested_locale: Some("en".into()),
+                                tenant_default_locale: None,
+                            },
+                        )
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .region
+                }
+                None => {
+                    let mut page = service
+                        .list_regions_for_tenant(
+                            context,
+                            RegionListRequest {
+                                requested_locale: Some("en".into()),
+                                tenant_default_locale: None,
+                            },
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(page.len(), 1);
+                    page.remove(0).region
+                }
+            }
+        };
+
+        // Hold the translations table long enough for the reader to load the
+        // old base row. Commit all three new values before its next SELECT can
+        // finish. A READ COMMITTED or pool-based reader mixes both revisions.
+        let writer = db.begin().await.unwrap();
+        writer
+            .execute_unprepared("LOCK TABLE region_translations IN ACCESS EXCLUSIVE MODE")
+            .await
+            .unwrap();
+        let write = async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let waiting = db.query_one_raw(Statement::from_string(
+                        DbBackend::Postgres,
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'region_translations'::regclass AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND NOT granted) AS waiting",
+                    )).await.unwrap().unwrap().try_get::<bool>("", "waiting").unwrap();
+                    if waiting { break; }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.expect("reader reached the translations query");
+            for sql in [
+                "UPDATE regions SET currency_code = 'USD' WHERE id = $1",
+                "UPDATE region_translations SET name = 'New region name' WHERE region_id = $1",
+                "UPDATE region_country_tax_policies SET tax_rate = 9 WHERE region_id = $1 AND country_code = 'DE'",
+            ] {
+                writer
+                    .execute_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        sql,
+                        [region_id.into()],
+                    ))
+                    .await
+                    .unwrap();
+            }
+            writer.commit().await.unwrap();
+        };
+
+        let (old, ()) = tokio::join!(read(), write);
+        assert_eq!(old.currency_code, "EUR", "{operation}");
+        assert_eq!(old.name, "European Union", "{operation}");
+        assert_eq!(
+            old.country_tax_policies[0].tax_rate,
+            Decimal::from(7),
+            "{operation}"
+        );
+
+        let current = read().await;
+        assert_eq!(current.currency_code, "USD", "{operation}");
+        assert_eq!(current.name, "New region name", "{operation}");
+        assert_eq!(
+            current.country_tax_policies[0].tax_rate,
+            Decimal::from(9),
+            "{operation}"
+        );
     }
 }
 

@@ -101,8 +101,10 @@ for (const marker of [
 for (const marker of [
   'role="toolbar"',
   'aria-label=',
-  'aria-live="polite"',
 ]) requireMarker("toolbar", marker, "toolbar accessibility baseline");
+if (!/<span\b[^>]*\brole="status"[^>]*>\s*<span\b[^>]*\bdata-fly-document-status="true"/.test(source.toolbar)) {
+  failures.push('toolbar accessibility baseline: document save status needs a polite status region');
+}
 
 if (failures.length > 0) {
   console.error("Page Builder admin accessibility source verification failed:");

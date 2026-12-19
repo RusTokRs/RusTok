@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { spaced } from "../../../../../scripts/verify/lib/source-text.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const repoRoot = path.resolve(path.dirname(__filename), "..", "..", "..", "..", "..");
@@ -56,6 +57,10 @@ const pagesAdminManifest = fs.readFileSync(
 );
 const pageBuilderAdminRuntime = fs.readFileSync(
   path.join(moduleRoot, "admin", "src", "editor", "runtime.rs"),
+  "utf8",
+);
+const pageBuilderAdminModel = fs.readFileSync(
+  path.join(moduleRoot, "admin", "src", "model.rs"),
   "utf8",
 );
 const pageBuilderServerPreview = fs.readFileSync(
@@ -180,7 +185,7 @@ for (const port of Object.values(contract.ports ?? {})) {
   }
   if (port.runtime_order) {
     requireOrderedMarkers(
-      flyService,
+      spaced(flyService),
       port.runtime_order,
       "preview runtime context flow",
     );
@@ -266,7 +271,7 @@ for (const marker of pagesConsumer.tenant_ports ?? []) {
   requireMarker(pagesBuilder, marker, "Pages tenant-scoped ports");
 }
 for (const marker of pagesConsumer.tenant_context_guards ?? []) {
-  requireMarker(pagesBuilder, marker, "Pages tenant context guard");
+  requireMarker(spaced(pagesBuilder), spaced(marker), "Pages tenant context guard");
 }
 for (const marker of pagesConsumer.preview_runtime_markers ?? []) {
   requireMarker(pagesBuilder, marker, "Pages preview runtime port");
@@ -318,9 +323,12 @@ const capabilityClient = isolateRange(
   pagesConsumer.capability_client_end_marker,
   "Pages client capability transport",
 );
-requireMarker(
+if (!pagesConsumer.capability_client_transport_markers?.length) {
+  fail("Pages client capability transport must declare its receipt observation order");
+}
+requireOrderedMarkers(
   capabilityClient,
-  pagesConsumer.capability_client_transport_marker,
+  pagesConsumer.capability_client_transport_markers,
   "Pages client capability transport",
 );
 for (const forbidden of pagesConsumer.capability_client_forbidden_symbols ?? []) {
@@ -345,6 +353,14 @@ if (!adminPreview) fail("Pages production consumer is missing admin_preview guar
 for (const marker of adminPreview.runtime_markers ?? []) {
   requireMarker(pageBuilderAdminRuntime, marker, "Page Builder admin preview runtime");
 }
+if (!adminPreview.active_page_projection_markers?.length) {
+  fail("Page Builder preview must declare its active-page projection");
+}
+requireOrderedMarkers(
+  pageBuilderAdminModel,
+  adminPreview.active_page_projection_markers,
+  "Page Builder active-page preview projection",
+);
 for (const marker of adminPreview.surface_markers ?? []) {
   requireMarker(pageBuilderServerPreview, marker, "Page Builder server preview surface");
 }

@@ -30,9 +30,21 @@ Do not infer what a feature should do from a name, a familiar-looking
 query, or a historical fix. Behavior that depends on a product policy,
 permission, business state, or an evolving owner contract belongs in
 owner review or owner tests, not in new Doctor diagnostics or gates.
-Existing reports still include legacy heuristics; the narrower scope
-does not by itself change the executable rule set. See the [scope decision
-and transition](docs/implementation-plan.md#scope-decision-code-quality-only).
+The ordinary `hygiene` report and its CI thresholds include only
+code-quality rules. This selection also applies to the matching baseline,
+all report formats, and patch/annotation output. No diagnostic IDs were
+deleted. See the [scope decision](docs/implementation-plan.md#scope-decision-code-quality-only).
+
+To inspect historic contract-dependent heuristics voluntarily, use
+`cargo xtask doctor hygiene --path <path> --include-contract-review`.
+That report mixes legacy advisories with quality findings, clearly labels
+the scope, and cannot be combined with `--strict`, `--fail-on`,
+`--patch`, `--suggest-fixes`, or `--github-annotations`. JSON exposes
+`scope`; `coverage --json` lists the excluded IDs under
+`contract_review_rules`. The library's raw scan functions retain all rule
+IDs for explicit source inspection and historical comparisons; the report
+filter is the CLI/xtask policy. `hotspots` and the explicit arithmetic-only
+`pagination-review` command are unchanged.
 
 ## Shipped scanner behavior
 

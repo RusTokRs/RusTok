@@ -2475,6 +2475,46 @@ fn fallbacks() {
 }
 
 #[test]
+fn eager_json_fallback_requires_nonempty_literal_and_serde_result() {
+    let source = r#"
+use serde_json::Value;
+fn fallbacks(kind: &str) {
+    let eager_imported = serde_json::to_value(kind).unwrap_or(Value::String("page".to_string()));
+    let eager_qualified = serde_json::to_value(kind).unwrap_or(serde_json::Value::String(("🧪").to_owned()));
+    let lazy = serde_json::to_value(kind).unwrap_or_else(|_| Value::String("page".to_string()));
+    let empty = serde_json::to_value(kind).unwrap_or(Value::String("".to_owned()));
+    let dynamic = serde_json::to_value(kind).unwrap_or(Value::String(kind.to_owned()));
+    let cheap = serde_json::to_value(kind).unwrap_or(Value::Null);
+    let unrelated = custom::to_value(kind).unwrap_or(Value::String("page".to_string()));
+    let custom_variant = serde_json::to_value(kind).unwrap_or(custom::Value::String("page".to_string()));
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/json_fallback.rs"), source);
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("let eager_").then_some(index + 1))
+        .collect();
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-EAGER-FALLBACK-ALLOCATION")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            assert!(
+                finding
+                    .suggested_fix
+                    .as_deref()
+                    .is_some_and(|guidance| guidance.contains("unwrap_or_else"))
+            );
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn ast_rust_engineering_reviews_iterator_and_conversion_candidates() {
     let source = r#"
 fn iterators() {
