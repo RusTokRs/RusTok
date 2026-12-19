@@ -3873,6 +3873,44 @@ include!(c"c-string.rs");
 }
 
 #[test]
+fn include_scan_distinguishes_standard_macros_from_explicit_custom_paths() {
+    let source = r#"
+mod local {
+    macro_rules! include { ($name:literal) => {const LABEL: &str = $name;}; }
+    pub(crate) use include;
+}
+local::include!("report_name.rs");
+crate::local /* qualifier */ ::
+    include!("local_multiline.rs");
+other::std::include!("nested_custom.rs");
+mód::r#include!("unicode_custom.rs");
+::third_party::include!("external.rs");
+std::include!("actual_std.rs");
+::core /* qualifier */ ::
+    include!("actual_core.rs");
+include!("actual_bare.rs");
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/macros.rs"), source);
+    let includes = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-ZERO-INCLUDE")
+        .map(|finding| (finding.line, finding.message.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        includes.iter().map(|(line, _)| *line).collect::<Vec<_>>(),
+        [12, 14, 15],
+        "{includes:?}"
+    );
+    for ((_, message), filename) in
+        includes
+            .iter()
+            .zip(["actual_std.rs", "actual_core.rs", "actual_bare.rs"])
+    {
+        assert!(message.contains(filename), "{message}");
+    }
+}
+
+#[test]
 fn include_scan_preserves_all_occurrences_on_the_same_line() {
     let source = r##"const SAMPLE: &str = r#"include!("fake.rs");"#;
 include!("first.rs"); include!("second.rs"); include!("first.rs");

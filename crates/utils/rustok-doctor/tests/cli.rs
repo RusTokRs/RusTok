@@ -2741,6 +2741,35 @@ fn pr_gate_keeps_notices_visible_and_separates_blockers_from_incomplete_results(
 }
 
 #[test]
+fn strict_gate_distinguishes_custom_include_from_builtin() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = r#"
+mod local {
+    macro_rules! include { ($name:literal) => {const LABEL: &str = $name;}; }
+    pub(crate) use include;
+}
+local::include!("report_name.rs");
+"#;
+    let path = root.join("source.rs");
+    let run = || doctor(root, &["--path", "source.rs", "--strict", "--json"]);
+    fs::write(&path, source).unwrap();
+    let custom = run();
+    assert_eq!(custom.status.code(), Some(0), "{custom:?}");
+    let report: Value = serde_json::from_slice(&custom.stdout).unwrap();
+    assert_eq!(report["total_findings"], 0);
+    assert_eq!(report["ast_parse_failures"], json!([]));
+
+    fs::write(&path, source.replace("local::include!", "std::include!")).unwrap();
+    let builtin = run();
+    assert_eq!(builtin.status.code(), Some(1), "{builtin:?}");
+    let report: Value = serde_json::from_slice(&builtin.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], "P-ZERO-INCLUDE");
+    assert_eq!(report["findings"][0]["line"], 6);
+}
+
+#[test]
 fn strict_mode_rejects_multiline_include() {
     let dir = TempDir::new().unwrap();
     fs::write(

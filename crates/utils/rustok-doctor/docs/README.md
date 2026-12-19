@@ -237,8 +237,10 @@ The column-filtered update-trigger heuristic inspects migration SQL literals.
 It cannot establish which migrations are active, whether a BEFORE trigger
 changes a watched column, or whether a rollback definition is currently in use.
 Review the owner migration chain and database dialect before classifying a match.
-The literal-include rule (`P-ZERO-INCLUDE`) reports every direct
-`include!("file.rs")` outside test and build contexts, including the contracted
+The literal-include rule (`P-ZERO-INCLUDE`) checks bare `include!("file.rs")` and
+the `std::include!`/`core::include!` spellings outside test and build contexts.
+It does not treat `local::include!` or other explicitly qualified macros as
+the builtin, and does not resolve macro names. It still reports the contracted
 mounted-facade family (`graphql/mutations/safe_cart.rs`,
 `graphql/mutations/safe_legacy_helpers.rs`,
 `graphql/mutations/safe_checkout.rs`, `graphql/safe_query/source.rs`,

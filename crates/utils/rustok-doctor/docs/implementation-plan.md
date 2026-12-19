@@ -806,6 +806,24 @@ annotations. The new fixture and three related CLI regressions passed.
 No application source was scanned or changed. Rules, gates and CI
 configuration are unchanged; broader D09 acceptance remains open.
 
+#### Production rollout: distinguish the builtin include from named macros
+
+Input main: `af6b1ad026ebfb2837cb6f6d99fece155a53d4a7`. A standalone
+Rust fixture exports `local::include!` that records a label rather than
+reading a file. The pinned compiler accepted it, but Doctor matched the
+last segment of its path and returned exit 1 in strict mode. Match the
+whole qualifier in the lexical view. Keep bare and standard-qualified
+literal includes; skip other explicit namespaces. This does not resolve
+imports or local names and does not add a lint.
+
+The fixture now returns exit 0 for the local macro and exit 1 for the
+builtin. Tests cover comments and newlines in qualified paths, Unicode
+and raw identifiers, nested namespaces, and the previous positive
+controls. Seven targeted tests passed. A comparison over Doctor's own
+38 Rust source files was byte-identical (28 findings, none for this rule,
+zero incomplete parses). No application source was scanned or changed,
+and full CI was not run.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working
