@@ -513,6 +513,17 @@ with a remaining Rustok cookie, concurrent login/logout and stale responses
 remain separate recovery gates. Mounted verification with the locked Auth.js
 dependency is pending.
 
+### Typed translation namespaces
+
+The Admin catalog is large enough to hit TypeScript's instantiation limit when
+next-fluent remaps every message for a namespaced call. The host declaration in
+`src/types/next-fluent-namespace.d.ts` prefilters the generated keys by prefix
+before stripping the namespace. Runtime translation, generated Fluent keys,
+and the library's translator methods and argument rules are unchanged. The
+compile-only contract checks both translation entry points and is included in
+`npm run typecheck`. Recheck the declaration when updating next-fluent; remove
+it once the pinned package scopes the mapped type itself.
+
 ### Accept-Language field bounds
 
 The Next admin host parser applies the Rust owner's 4096-byte UTF-8 field

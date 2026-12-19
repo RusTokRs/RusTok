@@ -29,7 +29,7 @@ import {
   SidebarRail
 } from '@/shared/ui/shadcn/sidebar';
 import { UserAvatarProfile } from './user-avatar-profile';
-import { navItems } from '@/shared/config/nav-config';
+import { getNavLabel, navItems } from '@/shared/config/nav-config';
 import { useMediaQuery } from '@/shared/hooks/use-media-query';
 import { useFilteredNavItems } from '@/shared/hooks/use-nav';
 import {
@@ -87,10 +87,6 @@ function groupSidebarItems(items: NavItem[]): SidebarNavGroup[] {
     key,
     items: grouped.get(key) ?? []
   })).filter((group) => group.items.length > 0);
-}
-
-function getNavLabel(t: ReturnType<typeof useTranslations>, item: NavItem) {
-  return item.i18nKey ? t(item.i18nKey as any) : item.title;
 }
 
 export default function AppSidebar() {
