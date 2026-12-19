@@ -68,11 +68,9 @@ submissions or roll back the schema.
 
 ## Known Limitations
 
-- Rate-limit identity comes from `x-forwarded-for`/`x-real-ip` request headers
-  (first hop) and falls back to the literal `unknown` when both are absent. The
-  platform request context does not expose the socket peer address, so direct
-  connections without proxy headers share one rate-limit bucket and hashed
-  identity.
+- Rate-limit identity comes from the host's trusted client IP, not from
+  caller-supplied forwarding headers. Requests without a trusted identity
+  share the `unknown` bucket.
 - Optional email runs after the submission is saved. Send failures are logged,
   and the stored submission stays available in the inbox.
 - `form_id` is an opaque slug taken from the author document; the module does
