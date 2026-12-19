@@ -8,6 +8,7 @@ on:
       - "apps/server/src/controllers/health.rs"
       - "apps/server/src/services/storage_health_probe.rs"
       - "apps/server/src/services/settings_service.rs"
+      - "apps/server/src/services/email/recovery_delivery/postgres_tests.rs"
       - ".github/workflows/server-storage-readiness.yml"
   pull_request:
     paths:
@@ -15,6 +16,7 @@ on:
       - "apps/server/src/controllers/health.rs"
       - "apps/server/src/services/storage_health_probe.rs"
       - "apps/server/src/services/settings_service.rs"
+      - "apps/server/src/services/email/recovery_delivery/postgres_tests.rs"
       - ".github/workflows/server-storage-readiness.yml"
 
 permissions:
