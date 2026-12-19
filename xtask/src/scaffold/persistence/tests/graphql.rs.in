@@ -49,7 +49,8 @@ async fn setup(db: &DatabaseConnection, enabled_tenant: Uuid) -> AdminSchema {
 
     let host = HostRuntimeContext::new(db.clone());
     assert!(attach_schema_data(&GraphqlRuntimeInputs::new(host.clone())).is_err());
-    let host = host.with_shared_value(DatabaseStaticModuleSettingsReader::shared(db.clone()));
+    let host = host.with_shared_value(DatabaseStaticModuleSettingsReader::shared(db.clone()))
+        .with_shared_value(super::fixtures::event_writer(db));
     let runtime = attach_schema_data(&GraphqlRuntimeInputs::new(host)).unwrap();
     Schema::build(
         __MODULE_STEM__Query::default(),

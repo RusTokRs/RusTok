@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use __OWNER__::{__ENTITY__Service, __MODULE__};
 use rustok_api::Resource;
@@ -89,8 +89,9 @@ pub(super) async fn assert_settings_contract(db: &DatabaseConnection, tenant: Uu
     assert!(normalize(json!({ "__PUBLIC_DISCOVERY_KEY__": "true" })).is_err());
 
     let registry = ModuleRegistry::new().register(__MODULE__);
+    let installed = BTreeSet::from([SLUG.to_owned()]);
     let writer = ModuleLifecycleDbWriter::new(db.clone(), &registry, vec![SLUG.to_owned()]);
-    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts)
+    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts, super::fixtures::event_writer(&db))
         .with_settings_reader(DatabaseStaticModuleSettingsReader::shared(db.clone()));
     let security = SecurityContext::system();
     owner
@@ -111,7 +112,7 @@ pub(super) async fn assert_settings_contract(db: &DatabaseConnection, tenant: Uu
     );
     assert!(
         writer
-            .static_tenant_module_views(tenant, 100)
+            .static_tenant_module_views(tenant, 100, &installed)
             .await
             .unwrap()
             .is_empty()
@@ -161,7 +162,7 @@ pub(super) async fn assert_settings_contract(db: &DatabaseConnection, tenant: Uu
         saved.settings
     );
     assert_eq!(
-        writer.static_tenant_module_views(tenant, 1).await.unwrap(),
+        writer.static_tenant_module_views(tenant, 1, &installed).await.unwrap(),
         vec![exact]
     );
 
@@ -212,7 +213,7 @@ pub(super) async fn assert_settings_contract(db: &DatabaseConnection, tenant: Uu
                     .static_tenant_module_view(tenant, SLUG)
                     .await
                     .unwrap();
-                let listed = writer.static_tenant_module_views(tenant, 1).await.unwrap();
+                let listed = writer.static_tenant_module_views(tenant, 1, &installed).await.unwrap();
                 for view in [&exact, &listed[0]] {
                     let values: serde_json::Value = serde_json::from_str(&view.settings).unwrap();
                     assert_eq!(values["__PAGE_SIZE_KEY__"].as_i64(), Some(view.revision));

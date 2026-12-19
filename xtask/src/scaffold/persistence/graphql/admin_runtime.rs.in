@@ -35,7 +35,7 @@ impl<'a> AdminRequest<'a> {
         let runtime = ctx
             .data_opt::<__MODULE_STEM__GraphqlData>()
             .ok_or_else(|| FieldError::internal_error("Record administration is unavailable"))?;
-        let owner = __ENTITY__Service::for_admin(db.clone(), runtime.settings.clone());
+        let owner = __ENTITY__Service::for_admin(db.clone(), runtime.settings.clone(), runtime.events.clone());
         Ok(Self {
             tenant,
             security,
@@ -61,7 +61,7 @@ pub(in crate::graphql) fn record_error(error: RecordError) -> FieldError {
         | RecordError::SettingsUnavailable(_)
         | RecordError::MissingCopy
         | RecordError::Database(_)
-        | RecordError::Outbox(_) => {
+        | RecordError::EventPublication(_) => {
             tracing::error!(module_slug = "__SLUG__", error = ?error, "Admin record operation failed");
             FieldError::internal_error("Record operation failed")
         }

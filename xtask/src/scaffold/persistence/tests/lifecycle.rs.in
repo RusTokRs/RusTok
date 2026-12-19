@@ -18,7 +18,7 @@ use rustok_test_utils::db::{
     drop_postgres_database_if_exists, postgres_database_url, setup_test_db,
     unique_postgres_database_name,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait};
+use sea_orm::{DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait};
 use uuid::Uuid;
 
 use super::{
@@ -83,7 +83,7 @@ async fn assert_owner_contract(db: DatabaseConnection) {
     let cache = CacheService::from_url(None);
     let backend = cache.memory_backend(std::time::Duration::from_secs(60), 128);
     let settings_reader = SharedStaticModuleSettingsReader(std::sync::Arc::new(OpenRecordSettings(tenant)));
-    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts)
+    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts, super::fixtures::event_writer(&db))
         .with_settings_reader(settings_reader.clone())
         .with_public_cache(cache, backend.clone(), "scaffold-test")
         .unwrap();

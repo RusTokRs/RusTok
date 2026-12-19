@@ -25,6 +25,9 @@ use rustok_cache_ports::CacheBackend;
 
 use rustok_api::{Action, Resource};
 use rustok_core::{PermissionScope, SecurityContext};
+// @embedded-projections
+use rustok_core::events::TransactionalEventBus;
+// @end-embedded-projections
 use sea_orm::DatabaseConnection;
 
 use crate::RecordError;
@@ -38,17 +41,24 @@ pub struct __ENTITY__Service {
     db: DatabaseConnection,
     resource: Resource,
     // @embedded-projections
+    events: TransactionalEventBus,
     public_cache: Option<PublicRecordCache>,
     settings: Option<SharedStaticModuleSettingsReader>,
     // @end-embedded-projections
 }
 
 impl __ENTITY__Service {
-    pub fn new(db: DatabaseConnection, resource: Resource) -> Self {
+    pub fn new(
+        db: DatabaseConnection, resource: Resource,
+        // @embedded-projections
+        events: TransactionalEventBus,
+        // @end-embedded-projections
+    ) -> Self {
         Self {
             db,
             resource,
             // @embedded-projections
+            events,
             public_cache: None,
             settings: None,
             // @end-embedded-projections

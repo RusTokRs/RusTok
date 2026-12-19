@@ -1,9 +1,12 @@
 use rustok_api::Action;
 use rustok_core::SecurityContext;
 // @embedded-projections
+use rustok_core::events::{TransactionalEventBus, TransactionalEventWriter};
 use rustok_search_ports::embedded::SOURCE_REINDEX_TARGET_PREFIX;
 // @end-embedded-projections
+// @standalone-publication
 use rustok_outbox_storage::OutboxEventWriter;
+// @end-standalone-publication
 use sea_orm::{ColumnTrait, DatabaseTransaction, QueryFilter, TransactionTrait, sea_query::Expr};
 use uuid::Uuid;
 
@@ -80,33 +83,30 @@ impl __ENTITY__Service {
         revision: i64,
     ) -> Result<(), RecordError> {
         let source_version = u64::try_from(revision).map_err(|_| RecordError::Conflict)?;
-        // Both derived reads advance from the committed owner transaction.
-        OutboxEventWriter::publish_contract_direct_in_tx(
-            tx,
-            tenant_id,
-            actor_id,
-            rustok_events::LocalizedIndexRefreshEvent {
-                module_slug: "__SLUG__".into(),
-                entity_type: "__ENTITY_SLUG__".into(),
-                record_id: id,
-                source_version,
-            },
-        )
-        .await
-        .map_err(RecordError::Outbox)?;
+        let index = rustok_events::LocalizedIndexRefreshEvent {
+            module_slug: "__SLUG__".into(),
+            entity_type: "__ENTITY_SLUG__".into(),
+            record_id: id,
+            source_version,
+        };
         // @embedded-projections
-        OutboxEventWriter::publish_root_in_tx(
-            tx,
-            tenant_id,
-            actor_id,
+        // Both derived reads advance from one owner transaction, through the
+        // writer selected by the host rather than a hard-coded storage backend.
+        self.events.append_contract_in_tx(tx, tenant_id, actor_id, index)
+            .await.map_err(RecordError::EventPublication)?;
+        let search = TransactionalEventBus::build_envelope(
+            tenant_id, actor_id,
             rustok_events::DomainEvent::ReindexRequested {
                 target_type: format!("{SOURCE_REINDEX_TARGET_PREFIX}__SLUG__"),
                 target_id: Some(id),
             },
-        )
-        .await
-        .map_err(RecordError::Outbox)?;
+        ).map_err(RecordError::EventPublication)?;
+        self.events.write_event(tx, search).await.map_err(RecordError::EventPublication)?;
         // @end-embedded-projections
+        // @standalone-publication
+        OutboxEventWriter::publish_contract_direct_in_tx(tx, tenant_id, actor_id, index)
+            .await.map_err(RecordError::Outbox)?;
+        // @end-standalone-publication
         Ok(())
     }
 }

@@ -34,8 +34,12 @@ pub enum RecordError {
     MissingCopy,
     #[error("record storage error")]
     Database(#[from] sea_orm::DbErr),
-    // @publication
+    // @embedded-projections
+    #[error("cannot persist the record's durable effect")]
+    EventPublication(#[source] rustok_core::Error),
+    // @end-embedded-projections
+    // @standalone-publication
     #[error("cannot persist the record's durable effect")]
     Outbox(#[source] rustok_core::Error),
-    // @end-publication
+    // @end-standalone-publication
 }

@@ -43,7 +43,8 @@ impl AdminRequest {
         }
 
         let settings = runtime.shared_get().ok_or_else(internal_error)?;
-        let owner = __ENTITY__Service::for_admin(runtime.db_clone(), settings);
+        let events = runtime.shared_get().unwrap_or_else(rustok_core::events::TransactionalEventBus::read_only);
+        let owner = __ENTITY__Service::for_admin(runtime.db_clone(), settings, events);
         Ok(Self {
             tenant,
             security,

@@ -57,7 +57,7 @@ pub(crate) fn render_backend(
             "chrono.workspace = true\n{api}\nsea-orm.workspace = true\nthiserror.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\ntokio.workspace = true\n{relay_test}"
         )
     } else if entity.is_some() {
-        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache.workspace = true\nrustok-cache-ports.workspace = true\nrustok-events.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nrustok-search-ports = { workspace = true, features = [\"embedded\"] }\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n".to_owned()
+        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache.workspace = true\nrustok-cache-ports.workspace = true\nrustok-events.workspace = true\nrustok-search.workspace = true\nrustok-search-ports = { workspace = true, features = [\"embedded\"] }\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n".to_owned()
     } else {
         String::new()
     };
@@ -782,6 +782,16 @@ mod tests {
         };
 
         let cargo: toml::Table = toml::from_str(file("Cargo.toml")).unwrap();
+        assert!(cargo["dependencies"].get("rustok-outbox-storage").is_none());
+        assert!(
+            cargo["dev-dependencies"]
+                .get("rustok-outbox-storage")
+                .is_some()
+        );
+        let publication = file("src/services/record/publication.rs");
+        assert!(publication.contains(".append_contract_in_tx("));
+        assert!(publication.contains(".write_event("));
+        assert!(!publication.contains("OutboxEventWriter"));
         let search_ports = &cargo["dependencies"]["rustok-search-ports"];
         assert_eq!(search_ports["workspace"].as_bool(), Some(true));
         assert_eq!(

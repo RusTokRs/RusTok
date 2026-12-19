@@ -1,13 +1,17 @@
 use rustok_api::{AuthContext, Resource, SharedStaticModuleSettingsReader, TenantContext};
-use rustok_core::{SecurityContext, security_context_from_access_token};
+use rustok_core::{SecurityContext, events::TransactionalEventBus, security_context_from_access_token};
 use sea_orm::DatabaseConnection;
 
 use super::__ENTITY__Service;
 
 impl __ENTITY__Service {
     /// Compose the record owner with the fixed permission contract for admin adapters.
-    pub fn for_admin(db: DatabaseConnection, settings: SharedStaticModuleSettingsReader) -> Self {
-        Self::new(db, Resource::__RESOURCE__).with_settings_reader(settings)
+    pub fn for_admin(
+        db: DatabaseConnection,
+        settings: SharedStaticModuleSettingsReader,
+        events: TransactionalEventBus,
+    ) -> Self {
+        Self::new(db, Resource::__RESOURCE__, events).with_settings_reader(settings)
     }
 }
 

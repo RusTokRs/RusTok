@@ -142,6 +142,12 @@ publisher for owner transactions. The host injects the selected
 `EventTransport`. Domain owners use the bus and the event schemas from
 `rustok-events` to publish through either delivery profile.
 
+For a fresh sealed fact that must commit with an owner mutation, use
+`TransactionalEventBus::append_contract_in_tx`. A missing or
+non-transactional transport refuses the append even when the testing
+fallback is enabled. The writer does not commit or roll back the owner
+transaction. Root envelopes use `TransactionalEventWriter::write_event`.
+
 `EventTransport::write_contract_once_in_transaction` accepts a canonical
 contract envelope in the caller's transaction. It returns the same UUID for
 an exact replay, `ContractEventWriteOnceError::Conflict` for a different fact

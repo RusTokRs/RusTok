@@ -151,7 +151,11 @@ pub(super) fn render(opts: &ScaffoldOptions, module_stem: &str) -> Vec<(PathBuf,
         let host = extensions.apply_to_host_runtime(host).with_shared_value(
             rustok_api::admin_delegation::AdminDelegation(Arc::new(FixtureAuthority(db.clone()))),
         );"#
-                } else { "" })
+                } else {
+                    r#"let host = host.with_shared_value(rustok_core::events::TransactionalEventBus::new(
+            std::sync::Arc::new(rustok_outbox_storage::OutboxTransport::new(db.clone())),
+        ));"#
+                })
                 .replace("__ADMIN_TEST_INPUT__", if opts.has_fba_admin() {
                     r#"let mut input = _input;
     if matches!(_operation, "create-record" | "save-record-title" | "set-record-publication")

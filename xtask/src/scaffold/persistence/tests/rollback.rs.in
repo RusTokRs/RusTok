@@ -11,7 +11,7 @@ use super::fixtures::{seed, title};
 async fn translation_failure_rolls_back_the_base_revision() {
     let db = setup_test_db().await;
     let (tenant, _) = seed(&db).await;
-    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts);
+    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts, super::fixtures::event_writer(&db));
     let security = SecurityContext::system();
     let created = owner
         .create(tenant, &security, title("en", "Original"))
@@ -39,7 +39,7 @@ async fn translation_failure_rolls_back_the_base_revision() {
 async fn search_outbox_failure_rolls_back_publication_and_index_fact() {
     let db = setup_test_db().await;
     let (tenant, _) = seed(&db).await;
-    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts);
+    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts, super::fixtures::event_writer(&db));
     let security = SecurityContext::system();
     let created = owner
         .create(tenant, &security, title("en", "Draft"))
@@ -52,7 +52,7 @@ async fn search_outbox_failure_rolls_back_publication_and_index_fact() {
         owner
             .set_publication(tenant, &security, created.id, 1, true, "en")
             .await,
-        Err(RecordError::Outbox(_))
+        Err(RecordError::EventPublication(_))
     ));
     assert_eq!(
         owner
@@ -61,5 +61,25 @@ async fn search_outbox_failure_rolls_back_publication_and_index_fact() {
             .unwrap(),
         created
     );
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn non_transactional_writer_never_commits_publication() {
+    let db = setup_test_db().await;
+    let (tenant, _) = seed(&db).await;
+    let security = SecurityContext::system();
+    let owner = __ENTITY__Service::new(
+        db.clone(), Resource::Posts,
+        rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+            rustok_core::events::MemoryTransport::new(),
+        )),
+    );
+    let created = owner.create(tenant, &security, title("en", "Draft")).await.unwrap();
+    assert!(matches!(
+        owner.set_publication(tenant, &security, created.id, 1, true, "en").await,
+        Err(RecordError::EventPublication(_))
+    ));
+    assert_eq!(owner.get(tenant, &security, created.id, "en", None).await.unwrap(), created);
     assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
 }

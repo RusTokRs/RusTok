@@ -59,7 +59,7 @@ async fn lists_filtered_owner_pages_in_sqlite() {
 
 pub(super) async fn assert_list_contract(db: DatabaseConnection, tenant: Uuid, foreign: Uuid) {
     let postgres = db.get_database_backend() == DbBackend::Postgres;
-    let owner = __ENTITY__Service::new(db, Resource::Posts);
+    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts, super::fixtures::event_writer(&db));
     // @embedded-projections
     let settings = Arc::new(TenantSettings {
         tenant,

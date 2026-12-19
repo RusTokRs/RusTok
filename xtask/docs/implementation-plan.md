@@ -58,7 +58,7 @@ Apply the following checks within gates 2–4 as affected contracts change.
 | Identity and `--local-records` | Neither preview creates a ports package or a service. | Keep these controls minimal. No fictitious consumer, permission, endpoint or empty contract. |
 | Embedded owner publishing a typed operation | At this baseline, the [renderer](../src/scaffold/fba.rs) emitted the record contract together with the service. | P1 localized records: `--local-records --fba-resource <Variant> --fba-embedded` emits only the portable contract and embedded adapter. DTOs, errors, checks and owner logic are shared with the service profile. No duplicate module identity. |
 | Embedded publication | The [manifest renderer](../src/scaffold/backend.rs) links Cache and Search implementation packages. Storefront wiring also declares optional Index. | Migrate the [public reader](../src/scaffold/persistence/public_list.rs.in) to selected owner contracts. Verify exact authorized browse pages, ranked Search and cache isolation. Record missing operations with their owners. |
-| Transactional publication | The [template](../src/scaffold/persistence/publication.rs.in) calls `OutboxEventWriter` directly. | Use the [selected Events writer](../../docs/architecture/event-flow-contract.md) in the owner transaction. Check rollback, duplicate delivery and distinct Index and Search refresh effects where selected. Verify Outbox and PostgreSQL Iggy separately, including zero new `sys_events` rows for Iggy. Keep operation receipts distinct. |
+| Transactional publication | At the baseline the [template](../src/scaffold/persistence/publication.rs.in) called `OutboxEventWriter` directly. | The embedded publication profile now receives the [selected Events writer](../../docs/architecture/event-flow-contract.md) from the host and appends the distinct Index and Search refreshes in the owner transaction. Standalone publication still selects Outbox explicitly. PostgreSQL Iggy execution, including zero new `sys_events` rows, remains open. Keep operation receipts distinct. |
 | Existing `--fba-resource` profiles | Local records and publication both generate `ports/`, opt-in gRPC adapters and `src/bin/service.rs`. | Retain service coverage. Compare the same embedded and remote cases, including actor and tenant denial, revision conflicts, timeout after commit and replay. No silent local retry on remote failure. |
 
 **P1 scope.** The affected fixtures are private local records (control),
@@ -84,6 +84,28 @@ pinned Fluent inputs; the resolved dependency tree excluded the owner runtime,
 the listed storage drivers and gRPC. No generated source required manual repair.
 The separate-process PostgreSQL RPC case was skipped (two empty disposable
 PostgreSQL databases required). This is not a full matrix or deployment result.
+
+**Events owner-contract evidence, 2026-12-19.**
+`cargo test --locked --offline -p rustok-core --lib --features
+test-transport-fallback strict_append` passed (1 executed). The public
+`TransactionalEventBus::append_contract_in_tx` rejects missing and
+non-transactional writers without taking the fallback. The generated owner
+uses this for the sealed Index refresh and the existing strict root writer
+for the Search refresh. This is separate from generated consumer evidence.
+
+**Generated Events consumer evidence, 2026-12-19.** Both scaffold aliases
+produced identical previews. The disposable dual UI fixture
+`scaffold_matrix_localized` passed native and publish metadata validation
+without manual source repairs. Its direct normal dependency tree excludes
+`rustok-outbox-storage`. With `--features graphql --test record`, 7 tests
+passed and the PostgreSQL Search case was skipped. SQLite proved the
+selected writer commits both distinct refresh facts, a repeated publication
+adds none, and a rejected second append rolls back the record and first
+append. A non-transactional writer cannot commit publication. The generated
+Leptos admin package passed all 16 tests with `--features ssr --lib`,
+including its native HTTP owner commands and authority checks. This does
+not certify downstream PostgreSQL Search, PostgreSQL Iggy, external package
+release, or the standalone delivery profile.
 
 **Acceptance for newly generated modules**
 

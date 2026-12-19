@@ -60,7 +60,7 @@ pub(super) async fn assert_public_discovery_policy(
     let cache = CacheService::from_url(None);
     let backend = cache.memory_backend(std::time::Duration::from_secs(60), 128);
     let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
-    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts)
+    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts, super::fixtures::event_writer(&db))
         .with_settings_reader(settings.clone())
         .with_public_cache(cache, backend.clone(), "scaffold-policy-test")
         .unwrap();

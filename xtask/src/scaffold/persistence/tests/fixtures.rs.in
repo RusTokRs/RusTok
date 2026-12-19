@@ -11,6 +11,14 @@ use sea_orm::{
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
+// @embedded-projections
+pub(super) fn event_writer(db: &DatabaseConnection) -> rustok_core::events::TransactionalEventBus {
+    rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+        rustok_outbox_storage::OutboxTransport::new(db.clone()),
+    ))
+}
+// @end-embedded-projections
+
 pub(super) async fn seed(db: &DatabaseConnection) -> (Uuid, Uuid) {
     let manager = SchemaManager::new(db);
     // @publication

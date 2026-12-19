@@ -25,9 +25,11 @@ pub(super) fn select_profile(
             "// @publication" => include = publication,
             "// @compact" => include = !publication,
             "// @embedded-projections" => include = embedded_projections,
-            "// @end-publication" | "// @end-compact" | "// @end-embedded-projections" => {
-                include = true
-            }
+            "// @standalone-publication" => include = publication && !embedded_projections,
+            "// @end-publication"
+            | "// @end-compact"
+            | "// @end-embedded-projections"
+            | "// @end-standalone-publication" => include = true,
             _ if include => output.push_str(line),
             _ => {}
         }
@@ -164,8 +166,8 @@ pub(super) fn render(
             .replace("__GRAPHQL_ADMIN_ROOT__", if options.admin_resource.is_some() { "__MODULE_STEM__AdminQuery, " } else { "" })
             .replace("__MODULE_STEM__", module_stem)
             .replace("// __GRAPHQL_ADMIN_RUNTIME__", if options.admin_resource.is_some() { "mod admin;\npub(super) use admin::{AdminRequest, record_error, revision};" } else { "" })
-            .replace("    // __GRAPHQL_ADMIN_SETTINGS__", if options.admin_resource.is_some() { "    settings: SharedStaticModuleSettingsReader," } else { "" })
-            .replace("        // __GRAPHQL_ADMIN_SETTINGS_INIT__", if options.admin_resource.is_some() { "        settings: settings.clone()," } else { "" })
+            .replace("    // __GRAPHQL_ADMIN_SETTINGS__", if options.admin_resource.is_some() { "    settings: SharedStaticModuleSettingsReader,\n    events: rustok_core::events::TransactionalEventBus," } else { "" })
+            .replace("        // __GRAPHQL_ADMIN_SETTINGS_INIT__", if options.admin_resource.is_some() { "        settings: settings.clone(),\n        events: inputs.shared_get().unwrap_or_else(rustok_core::events::TransactionalEventBus::read_only)," } else { "" })
             .replace("// __GRAPHQL_TEST_MODULE__", if options.admin_resource.is_some() {
                 "#[cfg(feature = \"graphql\")]\nmod graphql;"
             } else {
@@ -446,7 +448,7 @@ See the [platform integration guide](../../../../docs/backend/module-backend-imp
         r#"# {package} implementation plan
 
 ## Current state
-Localized {entity} persistence, publication, Outbox and sources for Search and relational Index are implemented. Run the generated integration tests against the actual module and platform migrations.
+Localized {entity} persistence, publication through the host-selected Events writer and sources for Search and relational Index are implemented. Run the generated integration tests against the actual module and platform migrations.
 
 ## FFA/FBA status
 
@@ -465,7 +467,7 @@ Localized {entity} persistence, publication, Outbox and sources for Search and r
 - Supported migration policy: additive baseline, production execution unverified
 - Predecessor standby strategy: none
 - Rollback eligibility: `DeniedMaintenanceOnly`
-- Recovery invariants: one owner transaction covers revision, localized copy and required Outbox events.
+- Recovery invariants: one owner transaction covers revision, localized copy and required Events writes.
 
 ## Verification
 
@@ -485,7 +487,7 @@ Record PostgreSQL migration, Search and Index delivery evidence before productio
 
 ## Platform Capability Bindings
 
-The module uses platform locale policy, RBAC, SeaORM migrations, transactional Outbox, an optional host-bound public view cache and module-owned sources for Search and relational Index.
+The module uses platform locale policy, RBAC, SeaORM migrations, the host-selected transactional Events writer, an optional host-bound public view cache and module-owned sources for Search and relational Index.
 
 ## Domain Collaborations
 
@@ -507,11 +509,11 @@ The base identity is locale-neutral. Localized writes never infer a locale from 
 
 ### Events / Outbox Side Effects
 
-Publication, withdrawal and edits to published copy append the Search and sealed Index refresh requests in the owner transaction. Search loads published locale copies and removes the entity from its corpus on withdrawal. Index reads all exact locale copies from one owner snapshot and persists revisioned tombstones for withdrawals. Live refresh and replay share mutation identities. Storefront corpus admission belongs to the host.
+Publication, withdrawal and edits to published copy append the Search and sealed Index refresh requests through the host-selected Events writer in the owner transaction. An absent or non-transactional writer rejects publication; it does not prevent reads or draft edits. Outbox is supplied by the SQLite fixture, not chosen by the generated owner. Search loads published locale copies and removes the entity from its corpus on withdrawal. Index reads all exact locale copies from one owner snapshot and persists revisioned tombstones for withdrawals. Live refresh and replay share mutation identities. Storefront corpus admission belongs to the host.
 
 ### Errors / Failure Codes
 
-`RecordError` distinguishes invalid input, denial, missing records, revision conflicts, database and Outbox failures.{graphql_doc}
+`RecordError` distinguishes invalid input, denial, missing records, revision conflicts, database and Events publication failures.{graphql_doc}
 "#
     );
     (readme, docs, plan, api)
