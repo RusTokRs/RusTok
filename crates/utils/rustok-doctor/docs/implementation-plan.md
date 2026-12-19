@@ -1709,6 +1709,12 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   Doctor test-target compile check, scoped remediation gate (all-targets
   Clippy) and diff check passed. Tests were left to CI.
   Input main: `576ccdb76165fcef61a872dbf062c78d552af7e4`.
+  CI run `50473923957` (Doctor job `155740975984`, integration
+  `af86e8a6`) passed 492 Doctor tests (three ignored), including all three
+  generation-read regressions. The live backend test confirmed one mapped
+  capture/read/recheck triplet and verified its original source ranges.
+  The existing paired corpus observation passed; the new-hygiene gate
+  was skipped. No production detector was enabled.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
