@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ pub(crate) struct Target {
     pub blob: Option<String>,
 }
 
-pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn git(root: &Path, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, String> {
     let output = Command::new("git")
         .current_dir(root)
         .args(args)
@@ -22,7 +22,10 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     if !output.status.success() {
         return Err(format!(
             "git {} failed: {}",
-            args.join(" "),
+            args.iter()
+                .map(|arg| arg.as_ref().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(" "),
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
@@ -289,7 +292,12 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
     let mut tree = if previous_paths.is_empty() && manifests.is_empty() {
         BTreeMap::new()
     } else {
-        source_and_manifests_at(root, &commit)?
+        let paths = if manifests.is_empty() {
+            baseline_tree_paths(previous_paths.iter().map(|(_, path)| path.as_path()))
+        } else {
+            None
+        };
+        source_and_manifests_at(root, &commit, paths.as_ref())?
     };
     let mut previous = BTreeMap::new();
     for (current, base_path) in previous_paths {
@@ -380,15 +388,70 @@ pub(crate) fn read_manifest(root: &Path, path: &Path) -> Result<Option<String>, 
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn source_and_manifests_at(root: &Path, commit: &str) -> Result<BTreeMap<PathBuf, Target>, String> {
-    let tree = git(root, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
+fn baseline_tree_paths<'a>(sources: impl Iterator<Item = &'a Path>) -> Option<BTreeSet<PathBuf>> {
+    // Limit both command-line size and the amount of pathspec matching that
+    // Git needs to do. Large changes use the existing full-tree listing.
+    const MAX_PATHS: usize = 128;
+    const MAX_ARGUMENT_BYTES: usize = 8 * 1024;
+    let mut paths = BTreeSet::new();
+    let mut bytes = 0;
+    for source in sources {
+        let ancestors = source
+            .ancestors()
+            .skip(1)
+            .map(|path| path.join("Cargo.toml"));
+        for path in std::iter::once(source.to_path_buf()).chain(ancestors) {
+            let len = path.as_os_str().len() + 1;
+            if paths.insert(path) {
+                bytes += len;
+                if paths.len() > MAX_PATHS || bytes > MAX_ARGUMENT_BYTES {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(paths)
+}
+
+fn source_and_manifests_at(
+    root: &Path,
+    commit: &str,
+    paths: Option<&BTreeSet<PathBuf>>,
+) -> Result<BTreeMap<PathBuf, Target>, String> {
+    let tree = if let Some(paths) = paths {
+        let mut args = [
+            "--literal-pathspecs",
+            "ls-tree",
+            "-r",
+            "-z",
+            "--full-tree",
+            commit,
+            "--",
+        ]
+        .map(OsString::from)
+        .to_vec();
+        args.extend(paths.iter().map(|path| {
+            if cfg!(windows) {
+                OsString::from(crate::source::report_path(path))
+            } else {
+                path.as_os_str().to_os_string()
+            }
+        }));
+        git(root, &args)?
+    } else {
+        git(root, &["ls-tree", "-r", "-z", "--full-tree", commit])?
+    };
     let mut entries = BTreeMap::new();
     for record in nul_records(&tree) {
         let Some(separator) = record.iter().position(|byte| *byte == b'\t') else {
             return Err("invalid Git tree record".to_owned());
         };
         let path = path_from_bytes(&record[separator + 1..])?;
-        if !is_rust_file(&path) && !path.ends_with("Cargo.toml") {
+        // A path that used to be a directory can match descendants in
+        // ls-tree. Only the exact requested paths are relevant here.
+        if paths.is_some_and(|paths| !paths.contains(&path))
+            || (!is_rust_file(&path) && !path.ends_with("Cargo.toml"))
+        {
             continue;
         }
         let metadata =
@@ -738,5 +801,36 @@ impl Drop for GitBlobBatch {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targeted_baseline_paths_are_bounded_and_include_all_manifest_ancestors() {
+        let sources = [
+            Path::new("outer/nested/src/first.rs"),
+            Path::new("outer/nested/src/second.rs"),
+        ];
+        let paths = baseline_tree_paths(sources.into_iter()).unwrap();
+        let expected = [
+            "Cargo.toml",
+            "outer/Cargo.toml",
+            "outer/nested/Cargo.toml",
+            "outer/nested/src/Cargo.toml",
+            "outer/nested/src/first.rs",
+            "outer/nested/src/second.rs",
+        ]
+        .map(PathBuf::from);
+        assert_eq!(paths, BTreeSet::from(expected));
+
+        let many: Vec<_> = (0..128)
+            .map(|i| PathBuf::from(format!("src/{i}.rs")))
+            .collect();
+        assert!(baseline_tree_paths(many.iter().map(PathBuf::as_path)).is_none());
+        let long = PathBuf::from("a".repeat(8192) + ".rs");
+        assert!(baseline_tree_paths(std::iter::once(long.as_path())).is_none());
     }
 }

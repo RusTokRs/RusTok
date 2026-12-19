@@ -921,6 +921,26 @@ gave the same report. These are local fixture measurements, not
 release targets. Six targeted CLI tests passed; no application source
 was scanned or changed and full CI was not run.
 
+#### Production rollout: look up only the necessary base paths for small diffs
+
+Input main: `636993e083f3ab4c031accda938dfc3cf98470b4`. For
+`--only-new` with no changed Cargo manifest, a bounded request reads
+only the prior Rust paths and their ancestor manifests from Git. The
+lookup uses literal paths and filters results to the exact requested
+entries. Renames use the old path and its manifest for the base scan.
+Changes with altered manifests or more than 128 paths or 8 KiB of path
+arguments retain the existing full-tree listing.
+
+On the synthetic repository with 19,200 tracked Rust files, five
+interleaved debug runs on the same machine preserved byte-identical
+JSON. The median for a one-file modification fell from 319 to 118 ms,
+and for ten files from 341 to 97 ms. The tree listing for one file fell
+from 1,536,127 to 144 bytes. Git tracing verified targeted lookup for
+the small cases and full-tree fallback for 130 files; output matched
+for that fallback too. Seven focused tests passed, including a rename
+from a nested crate with brackets, spaces and Unicode in the path. No
+application source was scanned or changed, and full CI was not run.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

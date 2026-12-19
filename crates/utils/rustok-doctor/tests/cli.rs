@@ -2189,6 +2189,58 @@ fn baseline_skips_unused_history_without_losing_untracked_predecessors() {
 }
 
 #[test]
+fn targeted_baseline_uses_the_old_manifest_for_literal_renamed_paths() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let old = "nested [旧]/src/old file.rs";
+    let new = "src/new file.rs";
+    fs::create_dir_all(root.join("nested [旧]/src")).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = '1'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("nested [旧]/Cargo.toml"),
+        "[dependencies]\nhelper = '1'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(old),
+        "include!(\"legacy.rs\");\nuse helper::Fixture;\n",
+    )
+    .unwrap();
+    git(root, &["add", "--all"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    git(root, &["mv", "--", old, new]);
+    for selector in [&["--diff", "HEAD"][..], &["--changed"][..]] {
+        let args = [selector, &["--only-new", "--strict", "--json"]].concat();
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["scanned_files"], 1);
+        assert_eq!(report["baseline"]["existing_findings"], 1);
+        assert_eq!(report["ast_parse_failures"], json!([]));
+        assert_eq!(report["total_findings"], 1);
+        assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+        assert_eq!(report["findings"][0]["file"], new);
+    }
+}
+
+#[test]
 fn only_new_follows_renames_and_uses_the_base_manifest() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
