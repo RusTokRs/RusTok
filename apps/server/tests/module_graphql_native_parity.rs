@@ -143,6 +143,10 @@ async fn installed_modules_graphql_contract_is_the_browser_safe_projection() {
             "dependencies",
         ]
     );
+    assert!(contract.contains(
+        "installedModules(limit: Int, offset: Int, snapshot: String): InstalledModulePage!"
+    ));
+    assert!(contract.contains("rows: [InstalledModule!]!"));
     assert!(!installed_module_block.contains("git:"));
     assert!(!installed_module_block.contains("rev:"));
     assert!(!installed_module_block.contains("path:"));
@@ -164,7 +168,12 @@ async fn tenant_modules_graphql_contract_is_the_owner_static_lifecycle_projectio
         .collect::<Vec<_>>();
 
     assert_eq!(fields, ["moduleSlug", "enabled", "settings", "revision"]);
-    assert!(contract.contains("tenantModules(limit: Int): [TenantModule!]!"));
+    assert!(
+        contract.contains(
+            "tenantModules(limit: Int, offset: Int, snapshot: String): TenantModulePage!"
+        )
+    );
+    assert!(contract.contains("rows: [TenantModule!]!"));
     assert!(contract.contains("tenantModuleSettings(moduleSlug: String!): TenantModule!"));
     assert!(!tenant_module_block.contains("activeIdempotencyKey"));
 }
@@ -253,7 +262,10 @@ async fn module_registry_graphql_contract_is_the_canonical_static_projection() {
             "showcaseAdminSurfaces",
         ]
     );
-    assert!(contract.contains("moduleRegistry(limit: Int): [ModuleRegistryItem!]!"));
+    assert!(contract.contains(
+        "moduleRegistry(limit: Int, offset: Int, snapshot: String): ModuleRegistryPage!"
+    ));
+    assert!(contract.contains("rows: [ModuleRegistryItem!]!"));
     assert!(!module_registry_block.contains("settingsSchema"));
 }
 

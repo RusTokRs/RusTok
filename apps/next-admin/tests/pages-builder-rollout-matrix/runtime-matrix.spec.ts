@@ -34,7 +34,7 @@ const propertiesFieldsetSelector = 'fieldset[data-fly-capability="properties"]';
 const publishFieldsetSelector = 'fieldset[data-fly-capability="publish"]';
 
 const tenantModulesQuery =
-  'query RolloutMatrixTenantModules($limit: Int) { tenantModules(limit: $limit) { moduleSlug enabled settings } }';
+  'query RolloutMatrixTenantModules($limit: Int) { tenantModules(limit: $limit) { totalCount rows { moduleSlug enabled settings } } }';
 const updateSettingsMutation =
   'mutation RolloutMatrixUpdateSettings($moduleSlug: String!, $settings: String!) { updateModuleSettings(moduleSlug: $moduleSlug, settings: $settings) { moduleSlug enabled settings } }';
 const rolloutSnapshotQuery =
@@ -508,8 +508,11 @@ async function loadPagesModule(
     { limit: 100 },
     'tenantModules rollout snapshot'
   );
-  const modules = read.data.tenantModules;
-  if (!Array.isArray(modules)) fail('tenantModules did not return an array');
+  const page = objectValue(read.data.tenantModules, 'tenantModules page');
+  const modules = page.rows;
+  if (!Array.isArray(modules) || page.totalCount !== modules.length) {
+    fail('tenantModules fixture did not return a complete page');
+  }
   const pages = modules.find(
     (entry) =>
       entry !== null &&

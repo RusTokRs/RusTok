@@ -455,8 +455,30 @@ def login(base, password):
                 payload={"email": EMAIL, "password": password})["access_token"]
 
 
+def module_registry(base, token):
+    rows = []
+    snapshot = None
+    total = None
+    while True:
+        page = graphql(base, token,
+                       "query PilotRegistry($offset: Int!, $snapshot: String) {"
+                       " moduleRegistry(limit: 100, offset: $offset, snapshot: $snapshot) {"
+                       " snapshot totalCount rows { moduleSlug enabled lifecycleRevision } } }",
+                       {"offset": len(rows), "snapshot": snapshot})["moduleRegistry"]
+        if snapshot is not None:
+            require(page["snapshot"] == snapshot and page["totalCount"] == total,
+                    "module registry changed during fixture pagination")
+        snapshot = page["snapshot"]
+        total = page["totalCount"]
+        require(0 <= total < 1000 and len(page["rows"]) == min(100, total - len(rows)),
+                "module registry fixture returned an incomplete page")
+        rows.extend(page["rows"])
+        if len(rows) == total:
+            return rows
+
+
 def registry(base, token, expected):
-    rows = graphql(base, token, "{ moduleRegistry(limit: 100) { moduleSlug enabled } }")["moduleRegistry"]
+    rows = module_registry(base, token)
     actual = {row["moduleSlug"] for row in rows}
     require(len(rows) == len(expected) and actual == expected,
             f"registry mismatch: missing {sorted(expected - actual)}, extra {sorted(actual - expected)}")
@@ -465,9 +487,7 @@ def registry(base, token, expected):
 
 
 def toggle_module(base, token, slug, enabled):
-    modules = graphql(
-        base, token, "{ moduleRegistry(limit: 100) { moduleSlug lifecycleRevision } }",
-    )["moduleRegistry"]
+    modules = module_registry(base, token)
     revision = next(row["lifecycleRevision"] for row in modules
                     if row["moduleSlug"] == slug)
     result = graphql(

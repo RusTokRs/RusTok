@@ -27,7 +27,7 @@ const js =
     )
     .replace(/export async function /g, 'async function ')
     .replace(/export const /g, 'const ') +
-  '\nmodule.exports = { listModules, listInstalledModules, getTenantModuleSettings, fetchEnabledModules, fetchRegistryPublishRequestStatus, getModuleDependencyPreview, holdRegistryPublishRequest, rollbackModuleTransition, toggleModule, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
+  '\nmodule.exports = { listModules, listInstalledModules, listTenantModules, getTenantModuleSettings, fetchEnabledModules, fetchRegistryPublishRequestStatus, getModuleDependencyPreview, holdRegistryPublishRequest, rollbackModuleTransition, toggleModule, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
 
 function client(
   graphqlResult = { rollbackModuleTransition: { operationId: 'operation' } },
@@ -44,7 +44,9 @@ function client(
   };
   const graphqlRequest = async (...args) => {
     graphqlCalls.push(args);
-    return graphqlResult;
+    return typeof graphqlResult === 'function'
+      ? graphqlResult(...args)
+      : graphqlResult;
   };
   const readHttpError = async () => 'http-error';
   const require = (name) => {
@@ -531,16 +533,57 @@ test('toggle confirms only the requested owner state and returns its real receip
   }
 });
 
-test('static operator lists reject an ambiguous full page without affecting short reads', async () => {
-  const full = Array.from({ length: 100 }, (_, id) => ({ id }));
-  const short = full.slice(0, 99);
-  const a = client({ moduleRegistry: full, installedModules: full }).api;
-  await assert.rejects(a.listModules(), /Module registry may be incomplete/);
-  await assert.rejects(
-    a.listInstalledModules(),
-    /Installed modules may be incomplete/
+test('all static inventories read past page one under the original snapshot', async () => {
+  const rows = Array.from({ length: 101 }, (_, index) => {
+    const slug = 'module_' + index;
+    return { slug, moduleSlug: slug };
+  });
+  const a = client((_query, { offset, limit, snapshot }) => {
+    assert.equal(limit, 100);
+    assert.equal(snapshot, offset === 0 ? null : navigationSnapshot);
+    const page = {
+      rows: rows.slice(offset, offset + limit),
+      snapshot: navigationSnapshot,
+      totalCount: rows.length
+    };
+    return {
+      moduleRegistry: page,
+      installedModules: page,
+      tenantModules: page
+    };
+  });
+  assert.deepEqual(await a.api.listModules(), { modules: rows });
+  assert.deepEqual(await a.api.listInstalledModules(), rows);
+  assert.deepEqual(await a.api.listTenantModules(), rows);
+  assert.deepEqual(
+    a.graphqlCalls.map(([, page]) => page.offset),
+    [0, 100, 0, 100, 0, 100]
   );
-  const b = client({ moduleRegistry: short, installedModules: short }).api;
-  assert.deepEqual(await b.listModules(), { modules: short });
-  assert.deepEqual(await b.listInstalledModules(), short);
+});
+
+test('static inventory never publishes rows from a changed or malformed later page', async () => {
+  const rows = Array.from({ length: 100 }, (_, index) => ({
+    moduleSlug: 'module_' + index
+  }));
+  const first = { rows, snapshot: navigationSnapshot, totalCount: 101 };
+  const last = {
+    rows: [{ moduleSlug: 'module_100' }],
+    snapshot: navigationSnapshot,
+    totalCount: 101
+  };
+  for (const next of [
+    { ...last, snapshot: `sha256:${'b'.repeat(64)}` },
+    { ...last, totalCount: 102 },
+    { ...last, rows: [] },
+    { ...last, rows: [rows[0]] }
+  ]) {
+    const { api } = client((_query, { offset }) => ({
+      moduleRegistry: offset === 0 ? first : next
+    }));
+    await assert.rejects(api.listModules(), /Module inventory/);
+  }
+  const { api } = client({
+    moduleRegistry: { rows: [], snapshot: navigationSnapshot, totalCount: 0 }
+  });
+  assert.deepEqual(await api.listModules(), { modules: [] });
 });

@@ -397,17 +397,19 @@ impl Fixture {
             port,
             "/api/graphql",
             Some(&token),
-            serde_json::json!({"query": "{ moduleRegistry(limit: 100) { moduleSlug } }"}),
+            serde_json::json!({"query": "{ moduleRegistry(limit: 100) { totalCount rows { moduleSlug } } }"}),
         )
         .await?;
-        let rows = catalog["data"]["moduleRegistry"]
-            .as_array()
-            .ok_or_else(|| {
-                let message = catalog["errors"][0]["message"]
-                    .as_str()
-                    .unwrap_or("missing moduleRegistry result");
-                format!("installer administrator could not read the live module catalog: {message}")
-            })?;
+        let page = &catalog["data"]["moduleRegistry"];
+        let rows = page["rows"].as_array().ok_or_else(|| {
+            let message = catalog["errors"][0]["message"]
+                .as_str()
+                .unwrap_or("missing moduleRegistry result");
+            format!("installer administrator could not read the live module catalog: {message}")
+        })?;
+        if page["totalCount"].as_u64() != Some(rows.len() as u64) {
+            return Err("installer module catalog exceeds the fixture page".into());
+        }
         let mut expected = std::collections::BTreeSet::from([
             "auth",
             "cache",

@@ -15,6 +15,117 @@ pub fn is_valid_module_slug(value: &str) -> bool {
         && !value.ends_with('_')
 }
 
+/// Maximum page size and bounded authoritative inventory size. A source
+/// returning the full scan budget without a completeness marker is ambiguous.
+pub const MODULE_INVENTORY_PAGE_LIMIT: u32 = 100;
+pub const MODULE_INVENTORY_SCAN_LIMIT: u32 = 1_000;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleInventoryPage<T> {
+    pub rows: Vec<T>,
+    pub snapshot: String,
+    pub total_count: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ModuleInventoryPageRequest {
+    pub offset: u32,
+    pub limit: u32,
+    pub snapshot: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+pub enum ModuleInventoryPageError {
+    #[error("invalid module inventory page request")]
+    InvalidPage,
+    #[error("module inventory changed; restart from the first page")]
+    Changed,
+    #[error("module inventory completeness could not be established")]
+    Unavailable,
+}
+
+impl ModuleInventoryPageRequest {
+    pub fn validate(&self) -> Result<(), ModuleInventoryPageError> {
+        if self.limit == 0
+            || self.limit > MODULE_INVENTORY_PAGE_LIMIT
+            || self.offset >= MODULE_INVENTORY_SCAN_LIMIT
+            || (self.offset != 0 && self.snapshot.is_none())
+            || self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.strip_prefix("sha256:").is_none_or(|value| {
+                    value.len() != 64
+                        || !value
+                            .bytes()
+                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                })
+            })
+        {
+            return Err(ModuleInventoryPageError::InvalidPage);
+        }
+        Ok(())
+    }
+}
+
+/// Page the complete, browser-safe owner projection. No mutable cursor
+/// state is stored; continuation must match the exact tenant and projection.
+pub fn module_inventory_page<T: Serialize>(
+    tenant_id: uuid::Uuid,
+    projection: &str,
+    request: ModuleInventoryPageRequest,
+    mut rows: Vec<T>,
+    slug: fn(&T) -> &str,
+) -> Result<ModuleInventoryPage<T>, ModuleInventoryPageError> {
+    use ModuleInventoryPageError::{Changed, InvalidPage, Unavailable};
+    request.validate()?;
+    let ModuleInventoryPageRequest {
+        offset,
+        limit,
+        snapshot: expected,
+    } = request;
+    if tenant_id.is_nil() {
+        return Err(InvalidPage);
+    }
+    if rows.len() >= MODULE_INVENTORY_SCAN_LIMIT as usize {
+        return Err(Unavailable);
+    }
+    rows.sort_unstable_by(|a, b| slug(a).cmp(slug(b)));
+    if rows.iter().any(|row| !is_valid_module_slug(slug(row)))
+        || rows.windows(2).any(|pair| slug(&pair[0]) == slug(&pair[1]))
+    {
+        return Err(Unavailable);
+    }
+    let payload = crate::manifest_hash::canonical_manifest_snapshot_json(&(
+        "module-inventory",
+        projection,
+        tenant_id,
+        &rows,
+    ))
+    .map_err(|_| Unavailable)?;
+    let snapshot = format!(
+        "sha256:{}",
+        crate::manifest_hash::hash_manifest_snapshot(&payload)
+    );
+    if expected
+        .as_ref()
+        .is_some_and(|expected| expected != &snapshot)
+    {
+        return Err(Changed);
+    }
+    let total_count = rows.len() as u32;
+    if offset != 0 && offset >= total_count {
+        return Err(InvalidPage);
+    }
+    Ok(ModuleInventoryPage {
+        rows: rows
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .collect(),
+        snapshot,
+        total_count,
+    })
+}
+
 /// Browser-safe static registry projection shared by internal transports.
 ///
 /// The host resolves active-composition, lifecycle, and catalog metadata before
@@ -170,6 +281,75 @@ pub fn validate_module_registry_contract(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn module_inventory_pages_bind_tenant_kind_and_visible_rows() {
+        let tenant = uuid::Uuid::new_v4();
+        let rows = (0..101)
+            .rev()
+            .map(|index| format!("module_{index:03}"))
+            .collect::<Vec<_>>();
+        let request = |offset, snapshot| ModuleInventoryPageRequest {
+            offset,
+            limit: 100,
+            snapshot,
+        };
+        let row_slug = String::as_str;
+        let first =
+            module_inventory_page(tenant, "registry", request(0, None), rows.clone(), row_slug)
+                .unwrap();
+        assert_eq!(first.rows.len(), 100);
+        assert_eq!(first.total_count, 101);
+        assert_eq!(first.rows.first().map(String::as_str), Some("module_000"));
+        let get_second = |tenant, kind, rows| {
+            module_inventory_page(
+                tenant,
+                kind,
+                request(100, Some(first.snapshot.clone())),
+                rows,
+                row_slug,
+            )
+        };
+        assert_eq!(
+            get_second(tenant, "registry", rows.clone()).unwrap().rows,
+            ["module_100"]
+        );
+        assert_eq!(
+            get_second(tenant, "installed", rows.clone()),
+            Err(ModuleInventoryPageError::Changed)
+        );
+        assert_eq!(
+            get_second(uuid::Uuid::new_v4(), "registry", rows.clone()),
+            Err(ModuleInventoryPageError::Changed)
+        );
+        assert_eq!(
+            get_second(tenant, "registry", rows[..100].to_vec()),
+            Err(ModuleInventoryPageError::Changed)
+        );
+        assert_eq!(
+            module_inventory_page(tenant, "registry", request(100, None), rows, row_slug),
+            Err(ModuleInventoryPageError::InvalidPage)
+        );
+    }
+
+    #[test]
+    fn module_inventory_does_not_publish_saturated_or_duplicate_input() {
+        let tenant = uuid::Uuid::new_v4();
+        let request = ModuleInventoryPageRequest {
+            offset: 0,
+            limit: 100,
+            snapshot: None,
+        };
+        for rows in [
+            vec!["module".to_owned(); MODULE_INVENTORY_SCAN_LIMIT as usize],
+            vec!["module".to_owned(); 2],
+        ] {
+            assert_eq!(
+                module_inventory_page(tenant, "registry", request.clone(), rows, String::as_str),
+                Err(ModuleInventoryPageError::Unavailable)
+            );
+        }
+    }
 
     fn manifest_module(
         slug: &str,

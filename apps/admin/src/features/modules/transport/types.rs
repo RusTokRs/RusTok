@@ -3,13 +3,14 @@ use crate::entities::module::{
     ModuleOperationRecoveryPlan, TenantModule, ToggleModuleResult,
 };
 pub use crate::entities::module::{RegistryMutationResult, RegistryPublishStatus};
+use rustok_api::module_registry_contract::ModuleInventoryPage;
 use serde::{Deserialize, Serialize};
 
 pub const MODULE_NAVIGATION_SLUGS_QUERY: &str = "query ModuleNavigation($pagination: PaginationInput!, $snapshot: String) { moduleNavigation(pagination: $pagination, snapshot: $snapshot) { enabledSlugs snapshot pageInfo { totalCount hasNextPage } } }";
 
-pub const MODULE_REGISTRY_QUERY: &str = "query ModuleRegistry { moduleRegistry { moduleSlug name description version kind dependencies enabled lifecycleRevision ownership trustLevel hasAdminUi hasStorefrontUi uiClassification recommendedAdminSurfaces showcaseAdminSurfaces } }";
+pub const MODULE_REGISTRY_QUERY: &str = "query ModuleRegistry($offset: Int!, $limit: Int!, $snapshot: String) { moduleRegistry(offset: $offset, limit: $limit, snapshot: $snapshot) { snapshot totalCount rows { moduleSlug name description version kind dependencies enabled lifecycleRevision ownership trustLevel hasAdminUi hasStorefrontUi uiClassification recommendedAdminSurfaces showcaseAdminSurfaces } } }";
 
-pub const INSTALLED_MODULES_QUERY: &str = "query InstalledModules { installedModules { slug source crateName version required dependencies } }";
+pub const INSTALLED_MODULES_QUERY: &str = "query InstalledModules($offset: Int!, $limit: Int!, $snapshot: String) { installedModules(offset: $offset, limit: $limit, snapshot: $snapshot) { snapshot totalCount rows { slug source crateName version required dependencies } } }";
 
 pub const MODULE_DEPLOYMENT_QUERY: &str = "query ModuleDeployment { moduleDeployment { compositionRevision hostMode hostProfile configuredProfile embeddedAdmin embeddedStorefront admin { id stack publicOrigin configuredStandalone } storefronts { id stack publicOrigin configuredStandalone } } }";
 
@@ -24,8 +25,7 @@ pub const MODULE_COMPOSITION_SNAPSHOT_QUERY: &str =
 
 pub const MODULE_DEPENDENCY_PREVIEW_QUERY: &str = "query ModuleDependencyPreview($slug: String!, $action: ModuleDependencyAction!, $version: String) { moduleDependencyPreview(slug: $slug, action: $action, version: $version) { revision missingDependencies blockingDependents retainedDependencies blockedReason } }";
 
-pub const TENANT_MODULES_QUERY: &str =
-    "query TenantModules { tenantModules(limit: 100) { moduleSlug enabled settings revision } }";
+pub const TENANT_MODULES_QUERY: &str = "query TenantModules($offset: Int!, $limit: Int!, $snapshot: String) { tenantModules(offset: $offset, limit: $limit, snapshot: $snapshot) { snapshot totalCount rows { moduleSlug enabled settings revision } } }";
 
 pub const MARKETPLACE_QUERY: &str = "query Marketplace($search: String, $category: String, $tag: String, $source: String, $trustLevel: String, $onlyCompatible: Boolean, $installedOnly: Boolean) { marketplace(search: $search, category: $category, tag: $tag, source: $source, trustLevel: $trustLevel, onlyCompatible: $onlyCompatible, installedOnly: $installedOnly) { slug name latestVersion description source kind category tags iconUrl bannerUrl screenshots crateName dependencies ownership trustLevel rustokMinVersion rustokMaxVersion publisher checksumSha256 signaturePresent versions { version changelog yanked publishedAt checksumSha256 signaturePresent } hasAdminUi hasStorefrontUi uiClassification compatible recommendedAdminSurfaces showcaseAdminSurfaces settingsSchema { key type required requiredModules defaultValue description min max options objectKeys itemType shape } installed installedVersion updateAvailable } }";
 
@@ -109,13 +109,13 @@ pub struct ModuleNavigationPageInfo {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ModuleRegistryResponse {
     #[serde(rename = "moduleRegistry")]
-    pub module_registry: Vec<ModuleInfo>,
+    pub module_registry: ModuleInventoryPage<ModuleInfo>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct InstalledModulesResponse {
     #[serde(rename = "installedModules")]
-    pub installed_modules: Vec<InstalledModule>,
+    pub installed_modules: ModuleInventoryPage<InstalledModule>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -150,7 +150,7 @@ pub struct ModuleDependencyPreviewResponse {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct TenantModulesResponse {
     #[serde(rename = "tenantModules")]
-    pub tenant_modules: Vec<TenantModule>,
+    pub tenant_modules: ModuleInventoryPage<TenantModule>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

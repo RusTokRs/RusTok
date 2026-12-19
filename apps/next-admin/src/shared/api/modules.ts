@@ -299,33 +299,41 @@ const BUILD_JOB_FIELDS = `
 `;
 
 const MODULE_REGISTRY_QUERY = `
-query ModuleRegistry {
-  moduleRegistry {
-    moduleSlug
-    name
-    description
-    version
-    kind
-    dependencies
-    enabled
-    lifecycleRevision
-    ownership
-    trustLevel
-    recommendedAdminSurfaces
-    showcaseAdminSurfaces
+query ModuleRegistry($offset: Int!, $limit: Int!, $snapshot: String) {
+  moduleRegistry(offset: $offset, limit: $limit, snapshot: $snapshot) {
+    snapshot
+    totalCount
+    rows {
+      moduleSlug
+      name
+      description
+      version
+      kind
+      dependencies
+      enabled
+      lifecycleRevision
+      ownership
+      trustLevel
+      recommendedAdminSurfaces
+      showcaseAdminSurfaces
+    }
   }
 }
 `;
 
 const INSTALLED_MODULES_QUERY = `
-query InstalledModules {
-  installedModules {
-    slug
-    source
-    crateName
-    version
-    required
-    dependencies
+query InstalledModules($offset: Int!, $limit: Int!, $snapshot: String) {
+  installedModules(offset: $offset, limit: $limit, snapshot: $snapshot) {
+    snapshot
+    totalCount
+    rows {
+      slug
+      source
+      crateName
+      version
+      required
+      dependencies
+    }
   }
 }
 `;
@@ -353,12 +361,16 @@ query TenantModuleSettings($slug: String!) {
 `;
 
 const TENANT_MODULES_QUERY = `
-query TenantModules {
-  tenantModules {
-    moduleSlug
-    enabled
-    settings
-    revision
+query TenantModules($offset: Int!, $limit: Int!, $snapshot: String) {
+  tenantModules(offset: $offset, limit: $limit, snapshot: $snapshot) {
+    snapshot
+    totalCount
+    rows {
+      moduleSlug
+      enabled
+      settings
+      revision
+    }
   }
 }
 `;
@@ -727,7 +739,7 @@ mutation CompensateFailedModuleOperation($operationId: UUID!, $idempotencyKey: U
 `;
 
 interface ModuleRegistryResponse {
-  moduleRegistry: ModuleInfo[];
+  moduleRegistry: ModuleInventoryPage<ModuleInfo>;
 }
 
 interface ModuleNavigationResponse {
@@ -739,11 +751,11 @@ interface ModuleNavigationResponse {
 }
 
 interface InstalledModulesResponse {
-  installedModules: InstalledModule[];
+  installedModules: ModuleInventoryPage<InstalledModule>;
 }
 
 interface TenantModulesResponse {
-  tenantModules: TenantModule[];
+  tenantModules: ModuleInventoryPage<TenantModule>;
 }
 
 interface ModuleCompositionSnapshotResponse {
@@ -832,33 +844,84 @@ interface CompensateFailedModuleOperationResponse {
   compensateFailedModuleOperation: TenantModule;
 }
 
-const STATIC_OPERATOR_LIST_LIMIT = 100;
+const MODULE_INVENTORY_PAGE_LIMIT = 100;
+const MODULE_INVENTORY_SCAN_LIMIT = 1000;
 
-function requireCompleteStaticOperatorList<T>(rows: T[], label: string): T[] {
-  if (rows.length >= STATIC_OPERATOR_LIST_LIMIT) {
-    throw new Error(
-      `${label} may be incomplete: the server returned its full list limit`
-    );
+interface ModuleInventoryPage<T> {
+  rows: T[];
+  snapshot: string;
+  totalCount: number;
+}
+
+interface ModuleInventoryPageRequest {
+  offset: number;
+  limit: number;
+  snapshot: string | null;
+}
+
+async function readModuleInventory<T>(
+  load: (page: ModuleInventoryPageRequest) => Promise<ModuleInventoryPage<T>>,
+  slug: (row: T) => string
+): Promise<T[]> {
+  const rows: T[] = [];
+  const seen = new Set<string>();
+  let snapshot: string | null = null;
+  let totalCount: number | null = null;
+  for (;;) {
+    const page = await load({
+      offset: rows.length,
+      limit: MODULE_INVENTORY_PAGE_LIMIT,
+      snapshot
+    });
+    if (
+      !page ||
+      !Array.isArray(page.rows) ||
+      typeof page.snapshot !== 'string' ||
+      !/^sha256:[a-f0-9]{64}$/.test(page.snapshot) ||
+      !Number.isSafeInteger(page.totalCount) ||
+      page.totalCount >= MODULE_INVENTORY_SCAN_LIMIT ||
+      page.totalCount < rows.length ||
+      page.rows.length !==
+        Math.min(MODULE_INVENTORY_PAGE_LIMIT, page.totalCount - rows.length) ||
+      (snapshot !== null && snapshot !== page.snapshot) ||
+      (totalCount !== null && totalCount !== page.totalCount)
+    ) {
+      throw new Error('Module inventory is incomplete or changed');
+    }
+    for (const row of page.rows) {
+      const value = row && slug(row);
+      if (!isModuleSlug(value) || seen.has(value)) {
+        throw new Error(
+          'Module inventory contains an invalid or duplicate module'
+        );
+      }
+      seen.add(value);
+      rows.push(row);
+    }
+    if (rows.length === page.totalCount) return rows;
+    snapshot = page.snapshot;
+    totalCount = page.totalCount;
   }
-  return rows;
 }
 
 export async function listModules(
   opts: GqlOpts = {}
 ): Promise<{ modules: ModuleInfo[] }> {
-  const data = await graphqlRequest<undefined, ModuleRegistryResponse>(
-    MODULE_REGISTRY_QUERY,
-    undefined,
-    opts.token,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  const request = opts.graphql ?? graphqlRequest;
+  const modules = await readModuleInventory(
+    async (page) => {
+      const data = await request<
+        ModuleInventoryPageRequest,
+        ModuleRegistryResponse
+      >(MODULE_REGISTRY_QUERY, page, opts.token, opts.tenantSlug, {
+        tenantId: opts.tenantId,
+        expectedSessionId: opts.expectedSessionId
+      });
+      return data.moduleRegistry;
+    },
+    (row) => row.moduleSlug
   );
-  return {
-    modules: requireCompleteStaticOperatorList(
-      data.moduleRegistry,
-      'Module registry'
-    )
-  };
+  return { modules };
 }
 
 function isModuleSlug(value: unknown): value is string {
@@ -947,16 +1010,19 @@ export async function fetchEnabledModules(
 export async function listInstalledModules(
   opts: GqlOpts = {}
 ): Promise<InstalledModule[]> {
-  const data = await graphqlRequest<undefined, InstalledModulesResponse>(
-    INSTALLED_MODULES_QUERY,
-    undefined,
-    opts.token,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
-  return requireCompleteStaticOperatorList(
-    data.installedModules,
-    'Installed modules'
+  const request = opts.graphql ?? graphqlRequest;
+  return readModuleInventory(
+    async (page) => {
+      const data = await request<
+        ModuleInventoryPageRequest,
+        InstalledModulesResponse
+      >(INSTALLED_MODULES_QUERY, page, opts.token, opts.tenantSlug, {
+        tenantId: opts.tenantId,
+        expectedSessionId: opts.expectedSessionId
+      });
+      return data.installedModules;
+    },
+    (row) => row.slug
   );
 }
 
@@ -993,14 +1059,20 @@ export async function getTenantModuleSettings(
 export async function listTenantModules(
   opts: GqlOpts = {}
 ): Promise<TenantModule[]> {
-  const data = await graphqlRequest<undefined, TenantModulesResponse>(
-    TENANT_MODULES_QUERY,
-    undefined,
-    opts.token,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  const request = opts.graphql ?? graphqlRequest;
+  return readModuleInventory(
+    async (page) => {
+      const data = await request<
+        ModuleInventoryPageRequest,
+        TenantModulesResponse
+      >(TENANT_MODULES_QUERY, page, opts.token, opts.tenantSlug, {
+        tenantId: opts.tenantId,
+        expectedSessionId: opts.expectedSessionId
+      });
+      return data.tenantModules;
+    },
+    (row) => row.moduleSlug
   );
-  return data.tenantModules;
 }
 
 export async function getModuleDeployment(

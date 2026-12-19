@@ -2607,8 +2607,12 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
   distinct from the composition snapshot identity.
   New build receipts preserve the persisted execution plan and reason. Exact replay of receipts written before this fix preserves the original, possibly incomplete response; query the build read surface for current state.
 - Server module-control-plane adapters construct `ModuleControlPlane` once per scoped operation and obtain composition, lifecycle, installation, or sandbox-policy services only through that owner facade. Static tenant enablement, normalized settings, post-hook retry, and compensation share the owner-owned `module_static_tenant_lifecycle` aggregate: its inherited/default revision is zero, each authenticated command carries a tenant-matched `ModuleCommandContext` plus its aggregate revision, and its execution claim fails concurrent work closed. The lifecycle journal and settings receipt retain actor, trace, correlation, and idempotency evidence. Lifecycle replay matches tenant, idempotency key, module, requested state, expected revision, and recovery source when present; settings receipts also bind the actor. Trace and correlation remain observability evidence. The settings writer completes its exact owner-operation receipt in the same transaction as settings persistence, revision advancement, and claim release; direct model writes, server-built lifecycle state, and native settings write fallbacks are not production contracts. GraphQL derives tenant, actor, trace, and `modules:manage`, requires a non-nil UUID plus non-negative expected revision, and returns the owner-issued next revision. `module_operations` retains hook lifecycle status as `validated/running/committed_hook_pending/committed/committed_hook_failed/failed/orphaned`; only pre-validation failures create no journal row. GraphQL maps canonical lifecycle/recovery facts to transport errors (`BAD_USER_INPUT`, `IDEMPOTENCY_CONFLICT`, `REVISION_CONFLICT`, `MODULE_HOOK_FAILED`, `INTERNAL_ERROR`), with idempotency conflict non-retryable; admin/SSR clients must not remap these fields.
-- GraphQL `tenantModules` reads bounded explicit override/settings snapshots
-  through the module owner facade. It does not query `tenant_modules` or infer
+- GraphQL `moduleRegistry`, `installedModules` and `tenantModules` return
+  bounded owner pages with `rows`, `totalCount`, and `snapshot`. A continuation
+  uses the offset and snapshot of the first page; if the visible projection
+  changes, the client must start over. The same contract serves native Admin.
+  `tenantModules` reads explicit override/settings snapshots through the owner
+  facade. It does not query `tenant_modules` or infer
   effective availability; enabled/denied state remains owned by
   `ModuleEffectivePolicy`.
 - GraphQL `artifactTenantLifecycle` and `setArtifactTenantEnabled` expose the

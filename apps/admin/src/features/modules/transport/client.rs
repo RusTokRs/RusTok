@@ -1,3 +1,7 @@
+use rustok_api::module_registry_contract::{
+    MODULE_INVENTORY_PAGE_LIMIT, MODULE_INVENTORY_SCAN_LIMIT, ModuleInventoryPage,
+    ModuleInventoryPageRequest,
+};
 use rustok_ui_transport::UiTransportPath;
 
 use crate::entities::module::{
@@ -105,57 +109,105 @@ pub async fn fetch_module_navigation_slugs(
     }
 }
 
+async fn read_module_inventory<T, F, Fut>(load: F, slug: fn(&T) -> &str) -> Result<Vec<T>, ApiError>
+where
+    F: Fn(ModuleInventoryPageRequest) -> Fut,
+    Fut: std::future::Future<Output = Result<ModuleInventoryPage<T>, ApiError>>,
+{
+    let invalid = || ApiError::Graphql("Module inventory is incomplete or changed".into());
+    let mut snapshot = None;
+    let mut total_count = None;
+    let mut rows = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let offset = rows.len() as u32;
+        let request = ModuleInventoryPageRequest {
+            offset,
+            limit: MODULE_INVENTORY_PAGE_LIMIT,
+            snapshot: snapshot.clone(),
+        };
+        let page = load(request).await?;
+        let next = ModuleInventoryPageRequest {
+            offset: 0,
+            limit: MODULE_INVENTORY_PAGE_LIMIT,
+            snapshot: Some(page.snapshot.clone()),
+        };
+        let remaining = page.total_count.checked_sub(offset).ok_or_else(invalid)?;
+        if next.validate().is_err()
+            || page.total_count >= MODULE_INVENTORY_SCAN_LIMIT
+            || page.rows.len() != remaining.min(MODULE_INVENTORY_PAGE_LIMIT) as usize
+            || snapshot
+                .as_ref()
+                .is_some_and(|expected| expected != &page.snapshot)
+            || total_count.is_some_and(|expected| expected != page.total_count)
+        {
+            return Err(invalid());
+        }
+        for row in &page.rows {
+            let value = slug(row);
+            if !rustok_api::is_valid_module_slug(value) || !seen.insert(value.to_owned()) {
+                return Err(invalid());
+            }
+        }
+        rows.extend(page.rows);
+        if rows.len() == page.total_count as usize {
+            return Ok(rows);
+        }
+        snapshot = Some(page.snapshot);
+        total_count = Some(page.total_count);
+    }
+}
+
 pub async fn fetch_modules(
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<Vec<ModuleInfo>, ApiError> {
-    let result = match selected_transport_path() {
-        UiTransportPath::NativeServer => list_module_registry_native()
-            .await
-            .map_err(map_server_fn_error),
-        UiTransportPath::Graphql => {
-            let response: ModuleRegistryResponse = request(
-                MODULE_REGISTRY_QUERY,
-                serde_json::json!({}),
-                token,
-                tenant_slug,
-            )
-            .await?;
-            Ok(response.module_registry)
-        }
-    };
-    require_complete_static_operator_list(result?, "Module registry")
+    read_module_inventory(
+        |page| {
+            let token = token.clone();
+            let tenant_slug = tenant_slug.clone();
+            async move {
+                match selected_transport_path() {
+                    UiTransportPath::NativeServer => list_module_registry_native(page)
+                        .await
+                        .map_err(map_server_fn_error),
+                    UiTransportPath::Graphql => {
+                        let response: ModuleRegistryResponse =
+                            request(MODULE_REGISTRY_QUERY, page, token, tenant_slug).await?;
+                        Ok(response.module_registry)
+                    }
+                }
+            }
+        },
+        |row| &row.module_slug,
+    )
+    .await
 }
 
 pub async fn fetch_installed_modules(
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<Vec<InstalledModule>, ApiError> {
-    match selected_transport_path() {
-        UiTransportPath::NativeServer => list_installed_modules_native()
-            .await
-            .map_err(map_server_fn_error),
-        UiTransportPath::Graphql => {
-            let response: InstalledModulesResponse = request(
-                INSTALLED_MODULES_QUERY,
-                serde_json::json!({}),
-                token,
-                tenant_slug,
-            )
-            .await?;
-            require_complete_static_operator_list(response.installed_modules, "Installed modules")
-        }
-    }
-}
-
-/// Without a cursor or completeness marker a full page cannot prove absence.
-fn require_complete_static_operator_list<T>(rows: Vec<T>, label: &str) -> Result<Vec<T>, ApiError> {
-    if rows.len() >= 100 {
-        return Err(ApiError::Graphql(format!(
-            "{label} may be incomplete: the server returned its full list limit"
-        )));
-    }
-    Ok(rows)
+    read_module_inventory(
+        |page| {
+            let token = token.clone();
+            let tenant_slug = tenant_slug.clone();
+            async move {
+                match selected_transport_path() {
+                    UiTransportPath::NativeServer => list_installed_modules_native(page)
+                        .await
+                        .map_err(map_server_fn_error),
+                    UiTransportPath::Graphql => {
+                        let response: InstalledModulesResponse =
+                            request(INSTALLED_MODULES_QUERY, page, token, tenant_slug).await?;
+                        Ok(response.installed_modules)
+                    }
+                }
+            }
+        },
+        |row| &row.slug,
+    )
+    .await
 }
 
 /// Reads the immutable revision that every static module-set mutation must
@@ -207,39 +259,30 @@ pub async fn fetch_module_dependency_preview(
     Ok(response.module_dependency_preview)
 }
 
-pub fn validated_tenant_modules(
-    result: Result<Vec<TenantModule>, ApiError>,
-) -> Result<Vec<TenantModule>, ApiError> {
-    let modules = result?;
-    // Both native and GraphQL projections currently cap at 100, without a
-    // cursor or completeness marker. Exactly 100 is therefore ambiguous.
-    if modules.len() >= 100 {
-        return Err(ApiError::Graphql(
-            "Tenant module settings may be incomplete; refresh after the owner provides a complete projection".to_string(),
-        ));
-    }
-    Ok(modules)
-}
-
 pub async fn fetch_tenant_modules(
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<Vec<TenantModule>, ApiError> {
-    match selected_transport_path() {
-        UiTransportPath::NativeServer => list_tenant_modules_native()
-            .await
-            .map_err(map_server_fn_error),
-        UiTransportPath::Graphql => {
-            let response: TenantModulesResponse = request(
-                TENANT_MODULES_QUERY,
-                serde_json::json!({}),
-                token,
-                tenant_slug,
-            )
-            .await?;
-            Ok(response.tenant_modules)
-        }
-    }
+    read_module_inventory(
+        |page| {
+            let token = token.clone();
+            let tenant_slug = tenant_slug.clone();
+            async move {
+                match selected_transport_path() {
+                    UiTransportPath::NativeServer => list_tenant_modules_native(page)
+                        .await
+                        .map_err(map_server_fn_error),
+                    UiTransportPath::Graphql => {
+                        let response: TenantModulesResponse =
+                            request(TENANT_MODULES_QUERY, page, token, tenant_slug).await?;
+                        Ok(response.tenant_modules)
+                    }
+                }
+            }
+        },
+        |row| &row.module_slug,
+    )
+    .await
 }
 
 pub async fn fetch_marketplace_modules(
@@ -996,6 +1039,54 @@ pub async fn rollback_module_transition(
             .await?;
             Ok(response.rollback)
         }
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod inventory_tests {
+    use super::{ModuleInventoryPage, ModuleInventoryPageRequest, read_module_inventory};
+
+    fn load_page(
+        request: ModuleInventoryPageRequest,
+        changed: bool,
+    ) -> ModuleInventoryPage<String> {
+        let total_count = 121;
+        let end = (request.offset + request.limit).min(total_count);
+        let fingerprint = if changed && request.offset > 0 {
+            'b'
+        } else {
+            'a'
+        };
+        let snapshot = format!("sha256:{}", fingerprint.to_string().repeat(64));
+        if request.offset > 0 {
+            assert_eq!(request.snapshot, Some(format!("sha256:{}", "a".repeat(64))));
+        }
+        ModuleInventoryPage {
+            rows: (request.offset..end)
+                .map(|id| format!("test_{id:03}"))
+                .collect(),
+            snapshot,
+            total_count,
+        }
+    }
+
+    #[tokio::test]
+    async fn inventory_assembles_complete_pages_and_rejects_snapshot_drift() {
+        let stable = read_module_inventory(
+            |request| async move { Ok(load_page(request, false)) },
+            String::as_str,
+        )
+        .await
+        .unwrap();
+        assert_eq!(stable.len(), 121);
+        assert!(
+            read_module_inventory(
+                |request| async move { Ok(load_page(request, true)) },
+                String::as_str,
+            )
+            .await
+            .is_err()
+        );
     }
 }
 

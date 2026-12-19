@@ -1027,7 +1027,7 @@ pub fn ModulesList(
                     if !response_is_current() {
                         return;
                     }
-                    match transport::validated_tenant_modules(tenant_modules) {
+                    match tenant_modules {
                         Ok(modules) => {
                             set_tenant_module_list.set(modules);
                             tenant_reconciliation_required.set(false);

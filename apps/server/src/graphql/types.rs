@@ -946,6 +946,45 @@ pub struct ModuleDependencyPreview {
     pub blocked_reason: Option<String>,
 }
 
+macro_rules! module_inventory_page_type {
+    ($name:ident, $row:ty, $owner:ty) => {
+        #[derive(SimpleObject)]
+        pub struct $name {
+            pub rows: Vec<$row>,
+            pub snapshot: String,
+            pub total_count: u32,
+        }
+
+        impl From<rustok_api::module_registry_contract::ModuleInventoryPage<$owner>> for $name {
+            fn from(
+                page: rustok_api::module_registry_contract::ModuleInventoryPage<$owner>,
+            ) -> Self {
+                Self {
+                    rows: page.rows.into_iter().map(Into::into).collect(),
+                    snapshot: page.snapshot,
+                    total_count: page.total_count,
+                }
+            }
+        }
+    };
+}
+
+module_inventory_page_type!(
+    ModuleRegistryPage,
+    ModuleRegistryItem,
+    rustok_api::StaticModuleRegistryView
+);
+module_inventory_page_type!(
+    InstalledModulePage,
+    InstalledModule,
+    rustok_api::StaticInstalledModuleView
+);
+module_inventory_page_type!(
+    TenantModulePage,
+    TenantModule,
+    rustok_api::StaticTenantModuleView
+);
+
 /// A bounded batch of enabled identities from one tenant navigation snapshot.
 #[derive(async_graphql::SimpleObject)]
 pub struct ModuleNavigationPage {

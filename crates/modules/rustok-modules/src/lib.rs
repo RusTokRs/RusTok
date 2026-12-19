@@ -368,10 +368,10 @@ pub use composition::{
     ModuleCompositionBuildEnqueueResult, ModuleCompositionBuildEnqueuer,
     ModuleCompositionBuildLease, ModuleCompositionBuildReceipt, ModuleCompositionError,
     ModuleCompositionIdentity, ModuleCompositionOperation, ModuleCompositionSnapshot,
-    ModuleCompositionUpdate, STATIC_MODULE_REGISTRY_MAX_LIMIT, SeaOrmModuleCompositionService,
-    SharedStaticInstalledModuleReader, SharedStaticModuleRegistryReader,
-    StaticInstalledModuleReader, StaticInstalledModuleReaderError, StaticModuleRegistryQuery,
-    StaticModuleRegistryReader, StaticModuleRegistryReaderError,
+    ModuleCompositionUpdate, SeaOrmModuleCompositionService, SharedStaticInstalledModuleReader,
+    SharedStaticModuleRegistryReader, StaticInstalledModuleReader,
+    StaticInstalledModuleReaderError, StaticModuleRegistryQuery, StaticModuleRegistryReader,
+    StaticModuleRegistryReaderError,
 };
 pub use contracts::{
     ControlPlaneRevision, ModuleCommandContext, ModuleControlPlaneError,

@@ -58,12 +58,11 @@ Local documentation for `apps/next-admin`.
 - Transition cards delegate commands to the mounted workspace. Current checkpoint, selection and scope gate dispatch; transition reads cannot overwrite a newer selection, and explicit same-input retries retain their UUID until confirmation. Completion or uncertain failure triggers owner reconciliation. Toggle/install/uninstall/upgrade similarly retain UUIDs for identical input and revision within the mount; no cross-mount or automatic retry is introduced.
 - Platform composition commands use a synchronous in-flight scope guard across install/uninstall/upgrade and toggle; pre-command polling results cannot overwrite the build receipt. Recovery also uses a synchronous dispatch guard, retaining its existing exact same-command retry contract. Unconfirmed composition responses trigger owner reconciliation, not automatic replay; a failed active-build read does not establish absence.
 - Module polling and explicit refresh share one reconciliation path. It reads the owner build state every five seconds while active and every thirty seconds while idle, including builds started by another operator. After observing the build it rereads the registry and installed composition together, so completion does not leave the old installation list on screen. Failed composition reads preserve the last confirmed rows and block platform composition controls; build history failure does not block them. Leptos uses the same polling cadence, with optional WebSocket hints.
-- The static operator registry returns at most 100 entries without continuation
-  in both native and GraphQL transports; GraphQL also caps the installed
-  composition at 100. The workspace treats a saturated read as unconfirmed
-  rather than inferring that unreturned modules are missing. Complete operator
-  inventory needs revision-bound pagination
-  across both admin clients, separate from the enabled-slug navigation feed.
+- Static operator inventory (registry, installed composition and tenant overrides)
+  uses owner-provided pages of at most 100 rows. Both clients require the same
+  snapshot and total on each page, discard incomplete reads and reject a
+  saturated owner scan instead of treating absent rows as missing. This is
+  separate from the enabled-slug navigation feed.
 - The module workspace uses one catalog publisher for filters, reconciliation and polling. Only the latest request in the same mounted API scope can publish; periodic polling does not overlap an active orchestration refresh or catalog read, and explicit reconciliation supersedes older reads.
 - the host module operator page reads `marketplaceRegistryFreshness` through
   `src/shared/api/modules.ts` and renders the same minimized operator evidence

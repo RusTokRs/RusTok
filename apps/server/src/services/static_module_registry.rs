@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use rustok_api::StaticModuleRegistryView;
 use rustok_core::ModuleRegistry;
 use rustok_modules::{
-    ModuleControlPlane, STATIC_MODULE_REGISTRY_MAX_LIMIT, SharedStaticModuleRegistryReader,
-    StaticModuleRegistryQuery, StaticModuleRegistryReader, StaticModuleRegistryReaderError,
+    ModuleControlPlane, SharedStaticModuleRegistryReader, StaticModuleRegistryQuery,
+    StaticModuleRegistryReader, StaticModuleRegistryReaderError,
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -69,12 +69,12 @@ impl StaticModuleRegistryReader for ServerStaticModuleRegistryReader {
             .map_err(|error| unavailable(query.tenant_id, "active composition", error))?;
         let co_requisites = ManifestManager::module_policy_corequisites(&manifest)
             .map_err(|error| unavailable(query.tenant_id, "module policy co-requisites", error))?;
-        let registry_modules = self
-            .registry
-            .list()
-            .into_iter()
-            .take(query.limit.clamp(1, STATIC_MODULE_REGISTRY_MAX_LIMIT) as usize)
-            .collect::<Vec<_>>();
+        let registry_modules = self.registry.list();
+        if registry_modules.len()
+            >= rustok_api::module_registry_contract::MODULE_INVENTORY_SCAN_LIMIT as usize
+        {
+            return Err(StaticModuleRegistryReaderError::Unavailable);
+        }
         let lifecycle = ModuleControlPlane::new(self.db.clone())
             .lifecycle(&self.registry, manifest.settings.default_enabled.clone())
             .with_corequisites(co_requisites);

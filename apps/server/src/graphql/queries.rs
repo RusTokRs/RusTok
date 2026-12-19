@@ -20,11 +20,11 @@ use crate::graphql::artifact_lifecycle::map_artifact_tenant_lifecycle_error;
 use crate::graphql::types::{
     ActivityItem, ActivityUser, ArtifactDataPurgePreview, ArtifactSettingsPurgePreview,
     ArtifactTenantLifecycle, ArtifactUiActionAudit, ArtifactUiContribution, BuildJob,
-    DashboardStats, InstalledModule, MarketplaceModule, MarketplaceRegistryFreshness,
+    DashboardStats, InstalledModulePage, MarketplaceModule, MarketplaceRegistryFreshness,
     ModuleCompositionSnapshot, ModuleDependencyAction, ModuleDependencyPreview, ModuleDeployment,
     ModuleEffectivePolicyGql, ModuleNavigationPage, ModuleOperationRecoveryPlan,
-    ModuleRegistryItem, Tenant, TenantModule, User, UserConnection, UserEdge, UserInvite,
-    UsersFilter,
+    ModuleRegistryPage, Tenant, TenantModule, TenantModulePage, User, UserConnection, UserEdge,
+    UserInvite, UsersFilter,
 };
 use crate::models::_entities::users::Column as UsersColumn;
 use crate::models::users;
@@ -39,6 +39,10 @@ use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use rustok_api::graphql::GraphQLError;
 use rustok_api::graphql::{PageInfo, PaginationInput, encode_cursor};
+use rustok_api::module_registry_contract::{
+    MODULE_INVENTORY_PAGE_LIMIT, MODULE_INVENTORY_SCAN_LIMIT, ModuleInventoryPageError,
+    ModuleInventoryPageRequest, module_inventory_page,
+};
 use rustok_build::SharedBuildControl;
 use rustok_modules::{
     ModuleControlPlane, SharedStaticModuleRegistryReader, StaticModuleRegistryQuery,
@@ -237,6 +241,41 @@ pub(crate) async fn ensure_modules_read_permission(ctx: &Context<'_>) -> Result<
     }
 
     Ok(())
+}
+
+fn inventory_request(
+    limit: Option<i32>,
+    offset: Option<i32>,
+    snapshot: Option<String>,
+) -> Result<ModuleInventoryPageRequest> {
+    let bad_request =
+        || <FieldError as GraphQLError>::bad_user_input("Invalid module inventory page");
+    let offset = u32::try_from(offset.unwrap_or_default()).map_err(|_| bad_request())?;
+    let limit = limit
+        .map(u32::try_from)
+        .transpose()
+        .map_err(|_| bad_request())?
+        .unwrap_or(MODULE_INVENTORY_PAGE_LIMIT);
+    let request = ModuleInventoryPageRequest {
+        offset,
+        limit,
+        snapshot,
+    };
+    request.validate().map_err(inventory_page_error)?;
+    Ok(request)
+}
+
+fn inventory_page_error(error: ModuleInventoryPageError) -> FieldError {
+    let message = error.to_string();
+    match error {
+        ModuleInventoryPageError::InvalidPage => {
+            <FieldError as GraphQLError>::bad_user_input(&message)
+        }
+        ModuleInventoryPageError::Changed => <FieldError as GraphQLError>::conflict(&message),
+        ModuleInventoryPageError::Unavailable => {
+            <FieldError as GraphQLError>::internal_error(&message)
+        }
+    }
 }
 
 fn module_navigation_page(
@@ -528,79 +567,75 @@ impl RootQuery {
         &self,
         ctx: &Context<'_>,
         limit: Option<i32>,
-    ) -> Result<Vec<ModuleRegistryItem>> {
+        offset: Option<i32>,
+        snapshot: Option<String>,
+    ) -> Result<ModuleRegistryPage> {
         ensure_modules_read_permission(ctx).await?;
-
+        let request = inventory_request(limit, offset, snapshot)?;
+        let effective_limit = u64::from(request.limit);
         let tenant = ctx.data::<TenantContext>()?;
         let request_context = ctx.data::<RequestContext>()?;
         let reader = ctx.data::<SharedStaticModuleRegistryReader>()?;
-        let requested_limit = requested_collection_limit(limit);
-        let limit = clamp_collection_limit(limit);
-        let modules = reader
+        let rows = reader
             .0
             .list(StaticModuleRegistryQuery {
                 tenant_id: tenant.id,
                 preferred_locale: request_context.locale.clone(),
                 fallback_locale: tenant.default_locale.clone(),
-                limit: limit as u32,
             })
             .await
             .map_err(|_| {
                 <FieldError as GraphQLError>::internal_error(
                     "static module registry projection is unavailable",
                 )
-            })?
-            .into_iter()
-            .map(ModuleRegistryItem::from)
-            .collect::<Vec<_>>();
-
+            })?;
+        let page = module_inventory_page(tenant.id, "module_registry", request, rows, |row| {
+            &row.module_slug
+        })
+        .map_err(inventory_page_error)?;
         metrics::record_read_path_budget(
             "graphql",
             "root.module_registry",
-            requested_limit,
-            limit as u64,
-            modules.len(),
+            requested_collection_limit(limit),
+            effective_limit,
+            page.rows.len(),
         );
-
-        Ok(modules)
+        Ok(page.into())
     }
 
     async fn tenant_modules(
         &self,
         ctx: &Context<'_>,
         limit: Option<i32>,
-    ) -> Result<Vec<TenantModule>> {
+        offset: Option<i32>,
+        snapshot: Option<String>,
+    ) -> Result<TenantModulePage> {
         ensure_modules_read_permission(ctx).await?;
-
-        let db = ctx.data::<DatabaseConnection>()?;
+        let request = inventory_request(limit, offset, snapshot)?;
+        let effective_limit = u64::from(request.limit);
         let tenant = ctx.data::<TenantContext>()?;
+        let db = ctx.data::<DatabaseConnection>()?;
         let registry = ctx.data::<ModuleRegistry>()?;
-        let requested_limit = requested_collection_limit(limit);
-        let limit = clamp_collection_limit(limit);
-        let owner_limit = u32::try_from(limit)
-            .map_err(|_| <FieldError as GraphQLError>::internal_error("invalid module limit"))?;
-        let modules = EffectiveModulePolicyService::static_tenant_module_views(
+        let rows = EffectiveModulePolicyService::static_tenant_module_views(
             db,
             registry,
             tenant.id,
-            owner_limit,
+            MODULE_INVENTORY_SCAN_LIMIT,
         )
         .await
         .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
-        let modules = modules
-            .into_iter()
-            .map(TenantModule::from)
-            .collect::<Vec<_>>();
-
+        let page = module_inventory_page(tenant.id, "tenant_modules", request, rows, |row| {
+            &row.module_slug
+        })
+        .map_err(inventory_page_error)?;
         metrics::record_read_path_budget(
             "graphql",
             "root.tenant_modules",
-            requested_limit,
-            limit as u64,
-            modules.len(),
+            requested_collection_limit(limit),
+            effective_limit,
+            page.rows.len(),
         );
-
-        Ok(modules)
+        Ok(page.into())
     }
 
     /// Read one static module's operator settings and CAS revision from the
@@ -810,29 +845,29 @@ impl RootQuery {
         &self,
         ctx: &Context<'_>,
         limit: Option<i32>,
-    ) -> Result<Vec<InstalledModule>> {
+        offset: Option<i32>,
+        snapshot: Option<String>,
+    ) -> Result<InstalledModulePage> {
         ensure_modules_read_permission(ctx).await?;
-        let requested_limit = requested_collection_limit(limit);
-        let limit = clamp_collection_limit(limit);
-
+        let request = inventory_request(limit, offset, snapshot)?;
+        let effective_limit = u64::from(request.limit);
+        let tenant = ctx.data::<TenantContext>()?;
         let db = ctx.data::<DatabaseConnection>()?;
-        let modules = PlatformCompositionService::installed_modules(db)
+        let rows = PlatformCompositionService::installed_modules(db)
             .await
-            .map_err(|err| graphql_internal_error("GraphQL query failed", err))?
-            .into_iter()
-            .take(limit)
-            .map(InstalledModule::from)
-            .collect::<Vec<_>>();
-
+            .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
+        let page = module_inventory_page(tenant.id, "installed_modules", request, rows, |row| {
+            &row.slug
+        })
+        .map_err(inventory_page_error)?;
         metrics::record_read_path_budget(
             "graphql",
             "root.installed_modules",
-            requested_limit,
-            limit as u64,
-            modules.len(),
+            requested_collection_limit(limit),
+            effective_limit,
+            page.rows.len(),
         );
-
-        Ok(modules)
+        Ok(page.into())
     }
 
     /// Returns the immutable composition revision needed by every static

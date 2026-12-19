@@ -23,7 +23,7 @@ const contract = JSON.parse(
 
 const graphqlPath = '/api/graphql';
 const tenantModulesQuery =
-  'query RolloutPreflightTenantModules { tenantModules { moduleSlug enabled settings } }';
+  'query RolloutPreflightTenantModules { tenantModules { totalCount rows { moduleSlug enabled settings } } }';
 const updateSettingsMutation =
   'mutation RolloutPreflightUpdateSettings($moduleSlug: String!, $settings: String!) { updateModuleSettings(moduleSlug: $moduleSlug, settings: $settings) { moduleSlug enabled settings } }';
 const capabilityPreflightQuery =
@@ -467,8 +467,11 @@ async function loadPagesModule(
     {},
     'tenantModules preflight snapshot'
   );
-  const modules = read.data.tenantModules;
-  if (!Array.isArray(modules)) fail('tenantModules did not return an array');
+  const page = objectValue(read.data.tenantModules, 'tenantModules page');
+  const modules = page.rows;
+  if (!Array.isArray(modules) || page.totalCount !== modules.length) {
+    fail('tenantModules fixture did not return a complete page');
+  }
   const pages = modules.find(
     (entry) =>
       entry !== null &&
