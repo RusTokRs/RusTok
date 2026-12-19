@@ -116,6 +116,29 @@ test('browser validation enforces the Rust tree grammar', () => {
   }
 });
 
+test('browser validation accepts only the supported Tiptap block defaults', () => {
+  const article = getRichTextProfile('article');
+  const comment = getRichTextProfile('comment');
+  const text = { type: 'text', text: 'Example' };
+  const listItem = { type: 'listItem', content: [{ type: 'paragraph', content: [text] }] };
+  const code = { type: 'codeBlock', attrs: { language: null }, content: [text] };
+  const list = { type: 'orderedList', attrs: { start: 3, type: null }, content: [listItem] };
+  const valid = (block, profile = article) =>
+    validateRichTextDocument({ type: 'doc', content: [block] }, profile).valid;
+
+  assert.equal(valid(code), true);
+  assert.equal(valid(list), true);
+  assert.equal(valid(code, comment), false);
+  for (const block of [
+    { ...code, attrs: { language: 'rust' } },
+    { ...code, attrs: { language: null, other: null } },
+    { ...list, attrs: { start: 3, type: 'A' } },
+    { ...list, attrs: { start: 3, type: null, other: null } }
+  ]) {
+    assert.equal(valid(block), false);
+  }
+});
+
 test('browser validation rejects duplicate marks and oversized ordered-list starts', () => {
   const article = getRichTextProfile('article');
   assert.equal(

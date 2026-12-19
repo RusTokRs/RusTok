@@ -126,7 +126,10 @@ function validateNode(
       if (!hasEmptyAttrs(node)) return invalid('invalid blockquote attributes');
       return validateBlockChildren(node, profile, stats, depth, true);
     case 'codeBlock':
-      if (!hasEmptyAttrs(node)) return invalid('invalid codeBlock attributes');
+      if (
+        !hasEmptyAttrs(node) &&
+        !(isRecord(node.attrs) && hasOnlyKeys(node.attrs, ['language']) && node.attrs.language === null)
+      ) return invalid('invalid codeBlock attributes');
       return validateCodeBlock(node, profile, stats, depth);
     case 'horizontalRule':
       return hasEmptyAttrs(node) && hasNoContent(node)
@@ -287,7 +290,8 @@ function validateHeadingAttrs(node: RichTextNode, profile: RichTextProfileManife
 
 function validateOrderedListAttrs(node: RichTextNode): boolean {
   if (node.attrs === undefined) return true;
-  if (!isRecord(node.attrs) || !hasOnlyKeys(node.attrs, ['start'])) return false;
+  if (!isRecord(node.attrs) || !hasOnlyKeys(node.attrs, ['start', 'type'])) return false;
+  if (Object.hasOwn(node.attrs, 'type') && node.attrs.type !== null) return false;
   const start = node.attrs.start;
   return (
     start === undefined ||

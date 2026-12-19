@@ -175,10 +175,32 @@ try {
   await child.locator('[contenteditable="true"]').click();
   await page.keyboard.press('Control+A');
   await page.keyboard.type('Hello from the frame');
-  await page.waitForFunction(() => window.__richTextState?.changed === true);
-  const document = await page.evaluate(() => window.__richTextState.document);
-  assert.equal(document.content[0].content[0].text, 'Hello from the frame');
-  console.log('Richtext frame spike passed: opaque origin, private channel, CSP headers, and document change.');
+  await page.waitForFunction(() =>
+    window.__richTextState?.document?.content?.[0]?.content?.[0]?.text === 'Hello from the frame'
+  );
+  for (const [label, kind, attrs] of [
+    ['Code block', 'codeBlock', { language: null }],
+    ['Numbered list', 'orderedList', { start: 1, type: null }]
+  ]) {
+    await page.evaluate(() => {
+      const text = { type: 'text', text: 'Example' };
+      const paragraph = { type: 'paragraph', content: [text] };
+      window.RustokRichText.setLeptosRichTextDocument(
+        window.__richTextState.handle,
+        JSON.stringify({ type: 'doc', content: [paragraph] })
+      );
+    });
+    await child.locator('[contenteditable="true"] > p').filter({ hasText: 'Example' }).click();
+    await child.getByRole('button', { name: label, exact: true }).click();
+    await page.waitForFunction(
+      (kind) => window.__richTextState.document?.content?.[0]?.type === kind,
+      kind,
+      { timeout: 5_000 }
+    );
+    const block = await page.evaluate(() => window.__richTextState.document.content[0]);
+    assert.deepEqual(block.attrs, attrs);
+  }
+  console.log('Richtext frame spike passed: isolated editing, code blocks and numbered lists reach the host.');
 } finally {
   await browser.close();
   server.close();

@@ -85,7 +85,7 @@ function validateNode(value, profile, stats, depth) {
       if (!hasEmptyAttrs(node)) return invalid("invalid blockquote attributes");
       return validateBlockChildren(node, profile, stats, depth, true);
     case "codeBlock":
-      if (!hasEmptyAttrs(node)) return invalid("invalid codeBlock attributes");
+      if (!hasEmptyAttrs(node) && !(isRecord(node.attrs) && hasOnlyKeys(node.attrs, ["language"]) && node.attrs.language === null)) return invalid("invalid codeBlock attributes");
       return validateCodeBlock(node, profile, stats, depth);
     case "horizontalRule":
       return hasEmptyAttrs(node) && hasNoContent(node) ? { valid: true } : invalid("invalid horizontalRule structure");
@@ -190,7 +190,8 @@ function validateHeadingAttrs(node, profile) {
 }
 function validateOrderedListAttrs(node) {
   if (node.attrs === void 0) return true;
-  if (!isRecord(node.attrs) || !hasOnlyKeys(node.attrs, ["start"])) return false;
+  if (!isRecord(node.attrs) || !hasOnlyKeys(node.attrs, ["start", "type"])) return false;
+  if (Object.hasOwn(node.attrs, "type") && node.attrs.type !== null) return false;
   const start = node.attrs.start;
   return start === void 0 || start === null || typeof start === "number" && Number.isInteger(start) && start >= 1 && start <= 1e6;
 }

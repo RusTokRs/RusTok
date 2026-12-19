@@ -333,6 +333,10 @@ The server must:
   arbitrary embeds;
 - normalize only semantics-preserving values; any lossy operation belongs to an
   explicit offline migration report;
+- normalize Tiptap's `codeBlock.attrs.language: null` and
+  `orderedList.attrs.type: null` away on write. The browser accepts these
+  defaults; explicit code languages and non-default numbering styles are not
+  supported. A valid non-default numeric list start is preserved;
 - validate again before rendering as defense in depth and fail closed on a
   corrupt stored document;
 - record reason codes and counts without logging tenant content.

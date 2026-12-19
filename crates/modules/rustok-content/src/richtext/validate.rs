@@ -149,6 +149,8 @@ fn validate_node(
             validate_block_children(node, profile, depth, path, stats, true)
         }
         "codeBlock" => {
+            // Tiptap emits a null language for an ordinary unhighlighted block.
+            remove_null_editor_default(&mut node.attrs, "language");
             validate_empty_attrs(&node.attrs, path)?;
             validate_code_block(node, profile, depth, path, stats)
         }
@@ -364,6 +366,8 @@ fn normalize_ordered_list_attrs(
     attrs: &mut BTreeMap<String, Value>,
     path: &str,
 ) -> Result<(), RichTextError> {
+    // Numbered lists default to decimal numbering; no style is selected.
+    remove_null_editor_default(attrs, "type");
     ensure_only_keys(attrs, &["start"], path)?;
     let Some(start) = attrs.get("start") else {
         return Ok(());
@@ -425,6 +429,12 @@ fn normalize_link_attrs(
         });
     }
     Ok(())
+}
+
+fn remove_null_editor_default(attrs: &mut BTreeMap<String, Value>, key: &str) {
+    if attrs.get(key).is_some_and(Value::is_null) {
+        attrs.remove(key);
+    }
 }
 
 fn validate_empty_attrs(attrs: &BTreeMap<String, Value>, path: &str) -> Result<(), RichTextError> {

@@ -43,6 +43,51 @@ fn article_fixture_has_one_canonical_projection() {
 }
 
 #[test]
+fn editor_block_defaults_do_not_change_the_canonical_document() {
+    let profile = RichTextProfile::Article;
+    let text = json!({"type": "text", "text": "Example"});
+    let items = json!([{"type": "listItem", "content": [
+        {"type": "paragraph", "content": [text.clone()]}
+    ]}]);
+    let input = document(json!({"type": "doc", "content": [
+        {"type": "codeBlock", "attrs": {"language": null}, "content": [text]},
+        {"type": "orderedList", "attrs": {"start": 3, "type": null}, "content": items}
+    ]}));
+    let projection = project(&input, profile).expect("editor defaults can be saved and rendered");
+    assert!(projection.document.content[0].attrs.is_empty());
+    assert_eq!(projection.document.content[1].attrs.len(), 1);
+    assert_eq!(
+        projection.document.content[1].attrs.get("start"),
+        Some(&json!(3))
+    );
+    assert_eq!(
+        projection.html,
+        concat!(
+            "<pre class=\"richtext-code-block\"><code>Example</code></pre>\n",
+            "<ol class=\"richtext-list richtext-list-ordered\" start=\"3\">",
+            "<li class=\"richtext-list-item\"><p class=\"richtext-paragraph\">Example</p></li></ol>"
+        )
+    );
+    assert_eq!(
+        parse_json(&canonical_json(&projection.document).unwrap(), profile).unwrap(),
+        projection.document
+    );
+
+    for (index, key, value) in [
+        (0, "language", json!("rust")),
+        (0, "other", Value::Null),
+        (1, "type", json!("A")),
+        (1, "other", Value::Null),
+    ] {
+        let mut invalid = input.clone();
+        invalid.content[index].attrs.insert(key.into(), value);
+        let error =
+            project(&invalid, profile).expect_err("unsupported attributes are not stripped");
+        assert_eq!(error.code(), RichTextErrorCode::UnsupportedAttribute);
+    }
+}
+
+#[test]
 fn profile_manifest_matches_the_shared_fixture() {
     let expected: Value =
         serde_json::from_str(include_str!("../../fixtures/richtext/profiles.json"))
