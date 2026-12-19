@@ -731,6 +731,16 @@ Both methods were prequalified in `90debeb1` and the current input main;
 the mapping that can discard a missing association remains in both. No
 database or local test suite was executed.
 
+Integration `3c6f4dc85c81`: locked test-target compilation, scoped
+Clippy/remediation gate, and the staged diff check passed. The first CI
+run (`50484874015`) was canceled before tests. Its descendant
+`b7a06d0d0730` touched only RichText; the ancestor comparison had no
+changes to Doctor, its workflow, or these owner inputs.
+[Doctor CI on that descendant](https://github.com/RusTokRs/RusTok/actions/runs/50484955438/job/155775034703)
+passed 516 tests (six ignored), including the three Media cases and
+the separate selected-corpus observation. The optional Git-history test
+was not run there; the whole-blob replay above is separate evidence.
+
 The proof is deliberately owner-selected. It does not resolve SeaORM types,
 prove SQL equivalence or snapshot consistency, classify Brand as a defect,
 or model Forum's admitted cursor/lookahead. No default rule, workflow or
