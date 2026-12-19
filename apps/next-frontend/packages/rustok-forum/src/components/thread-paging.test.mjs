@@ -42,6 +42,7 @@ function harness(surface, transport) {
     detailKeyRef: key,
     replyRequest: request,
     repliesRequest: request,
+    detailsRequest: { current: 0 },
     repliesPendingRef: { current: false },
     loadThreadReplyPages,
     threadJumpResult,

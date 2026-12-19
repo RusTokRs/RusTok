@@ -734,6 +734,14 @@ export type AppMessageKey =
   | 'Forum.minimize'
   | 'Forum-morePostsToEnd'
   | 'Forum.morePostsToEnd'
+  | 'Forum-postNumber'
+  | 'Forum.postNumber'
+  | 'Forum-jumpToPost'
+  | 'Forum.jumpToPost'
+  | 'Forum-continueToPost'
+  | 'Forum.continueToPost'
+  | 'Forum-postUnavailable'
+  | 'Forum.postUnavailable'
   | 'Forum-newReply'
   | 'Forum.newReply'
   | 'Forum-newTopic'
@@ -2042,6 +2050,14 @@ export interface AppMessageArgs {
   'Forum.minimize'?: Record<string, never>;
   'Forum-morePostsToEnd'?: Record<string, never>;
   'Forum.morePostsToEnd'?: Record<string, never>;
+  'Forum-postNumber'?: Record<string, never>;
+  'Forum.postNumber'?: Record<string, never>;
+  'Forum-jumpToPost'?: Record<string, never>;
+  'Forum.jumpToPost'?: Record<string, never>;
+  'Forum-continueToPost'?: Record<string, never>;
+  'Forum.continueToPost'?: Record<string, never>;
+  'Forum-postUnavailable'?: Record<string, never>;
+  'Forum.postUnavailable'?: Record<string, never>;
   'Forum-newReply'?: Record<string, never>;
   'Forum.newReply'?: Record<string, never>;
   'Forum-newTopic'?: Record<string, never>;
@@ -3351,6 +3367,14 @@ export interface AppMessages {
   'Forum.minimize': Record<string, never>;
   'Forum-morePostsToEnd': Record<string, never>;
   'Forum.morePostsToEnd': Record<string, never>;
+  'Forum-postNumber': Record<string, never>;
+  'Forum.postNumber': Record<string, never>;
+  'Forum-jumpToPost': Record<string, never>;
+  'Forum.jumpToPost': Record<string, never>;
+  'Forum-continueToPost': Record<string, never>;
+  'Forum.continueToPost': Record<string, never>;
+  'Forum-postUnavailable': Record<string, never>;
+  'Forum.postUnavailable': Record<string, never>;
   'Forum-newReply': Record<string, never>;
   'Forum.newReply': Record<string, never>;
   'Forum-newTopic': Record<string, never>;

@@ -94,6 +94,10 @@ forum-timeline-loaded =
        *[other] تم تحميل { $count } مشاركة
     }
 forum-timeline-toEnd = انتقل إلى النهاية
+forum-timeline-postNumber = رقم المنشور
+forum-timeline-jumpToPost = انتقل إلى المنشور
+forum-timeline-continueToPost = تابع إلى المنشور
+forum-timeline-postUnavailable = لا يوجد منشور بهذا الرقم في هذه المناقشة.
 forum-timeline-toTop = الانتقال إلى أول مشاركة
 forum-timeline-total =
     { $count ->

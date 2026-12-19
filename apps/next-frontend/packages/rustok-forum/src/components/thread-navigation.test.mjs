@@ -4,6 +4,7 @@ import {
   findThreadPostIndex,
   loadThreadReplyPages,
   MAX_THREAD_NAVIGATION_PAGES,
+  parseThreadPostNumber,
   threadJumpResult,
   threadPostTotal,
 } from './thread-navigation.ts';
@@ -257,4 +258,13 @@ test('an absent linked reply exhausts only the visible cursor and does not inven
   });
   assert.equal(page.nextCursor, null);
   assert.deepEqual(page.items, [reply(1), reply(2)]);
+});
+
+test('the timeline accepts positive decimal post numbers, not exponent notation or oversized values', () => {
+  for (const invalid of ['', '0', '-1', '+2', '1.5', '2e3', '2 3', '4294967296']) {
+    assert.equal(parseThreadPostNumber(invalid), undefined, invalid);
+  }
+  assert.equal(parseThreadPostNumber('1'), 1);
+  assert.equal(parseThreadPostNumber(' 032 '), 32);
+  assert.equal(parseThreadPostNumber('4294967295'), 4294967295);
 });

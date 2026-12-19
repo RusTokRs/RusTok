@@ -20,7 +20,10 @@ Both storefront timelines follow the authorized reply cursor when jumping to
 the end, up to 20 requests per gesture. If more replies remain, the reader
 can resume from the loaded page without starting again. Once the cursor is
 exhausted, the native storefront uses a plain in-page anchor. The separate
-next-page control still fetches only one page.
+next-page control still fetches only one page. Both rails accept a one-based
+post number (1 is the opening post). If the target is past the current
+window, the same authorized cursor and continuation limit apply; an absent
+number is only reported after the cursor is exhausted.
 
 The number on each reply links to the canonical topic with `?reply=<uuid>`.
 Both web storefronts focus only a reply admitted by the thread's current

@@ -395,7 +395,8 @@ function TopicDetailContent({
 
   const canReply = canReplyToTopic(topic);
   const { items: outline, postNumbers } = forumThreadOutline(replies, topic.title, forum('replies'));
-  const showTimeline = replies.length > 0 || Boolean(repliesCursor);
+  const showTimeline = replies.length > 0 || Boolean(repliesCursor) ||
+    navigation.pendingPost !== undefined || navigation.postUnavailable;
 
   return (
     <MemberCardProvider cards={memberCards}>
@@ -709,6 +710,8 @@ function TopicDetailContent({
                 <TimelineScroller
                   currentPost={navigation.currentPost}
                   totalPosts={threadPostTotal(replies.length, repliesTotal, Boolean(repliesCursor))}
+                  pendingPost={navigation.pendingPost}
+                  postUnavailable={navigation.postUnavailable}
                   onJumpToPost={navigation.jumpToPost}
                   isNavigating={navigation.isNavigating || loadingReplies}
                   compact

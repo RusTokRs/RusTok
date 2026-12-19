@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::read_route_query_value;
@@ -23,8 +25,8 @@ use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels, category_context,
     category_href, forum_storefront_category_card_view_model, forum_storefront_quote_revision,
     forum_storefront_status_badge_class, forum_storefront_topic_accepts_reply, saved_quote_request,
-    thread_post_numbers, thread_reply_anchor, thread_reply_id, topic_href, topic_status_class,
-    verified_reply_quote_revision, verified_saved_quote_view,
+    thread_post_numbers, thread_reply_anchor, thread_reply_id, thread_reply_index, topic_href,
+    topic_status_class, verified_reply_quote_revision, verified_saved_quote_view,
 };
 use crate::i18n::{count_message, reply_parent_label, slug_message, t};
 use crate::model::{
@@ -366,12 +368,14 @@ fn ForumShowcase(
     let (replies_busy, set_replies_busy) = signal(false);
     let (replies_error, set_replies_error) = signal(Option::<String>::None);
     let (jump_incomplete, set_jump_incomplete) = signal(false);
+    let numbered_jump = RwSignal::new(Option::<(NonZeroUsize, bool)>::None);
     let linked_reply = selected_topic.as_ref().and_then(|_| {
         read_route_query_value(&route_context, "reply")
             .as_deref()
             .and_then(thread_reply_id)
     });
     let focus_reply = RwSignal::new(Option::<uuid::Uuid>::None);
+    let thread_start = NodeRef::<leptos::html::Div>::new();
     let thread_end = NodeRef::<leptos::html::Div>::new();
     let feed_category_id = selected_category_id.clone();
     let feed_locale = showcase_locale.clone();
@@ -438,24 +442,64 @@ fn ForumShowcase(
         let Some(topic_id) = thread_topic_id.clone() else {
             return;
         };
+        let post = match target {
+            ForumReplyNavigation::Post(post) => Some(post),
+            _ => None,
+        };
+        let post_index = post.and_then(thread_reply_index);
+        if post.is_some() {
+            numbered_jump.set(None);
+            set_jump_incomplete.set(false);
+            if post_index.is_none() {
+                if let Some(start) = thread_start.get_untracked() {
+                    if start.focus().is_err() {
+                        leptos::logging::warn!("Could not focus the forum opening post");
+                    }
+                    start.scroll_into_view();
+                }
+                return;
+            }
+        }
         let reply_target = match target {
             ForumReplyNavigation::Reply(id) => Some(id),
             ForumReplyNavigation::NextPage => linked_reply,
-            ForumReplyNavigation::End => None,
+            ForumReplyNavigation::End | ForumReplyNavigation::Post(_) => None,
         }
         .map(|id| (id, id.to_string()));
-        let (cursor, already_loaded) = replies_page.with_untracked(|page| {
-            let found = reply_target
-                .as_ref()
-                .is_some_and(|(_, id)| page.items.iter().any(|reply| reply.id == *id));
-            (page.next_cursor.clone(), found)
-        });
+        let (cursor, already_loaded, loaded_post_id, mut loaded_ids) =
+            replies_page.with_untracked(|page| {
+                let found = reply_target
+                    .as_ref()
+                    .is_some_and(|(_, id)| page.items.iter().any(|reply| reply.id == *id));
+                let post_id = post_index
+                    .and_then(|index| page.items.get(index))
+                    .map(|reply| thread_reply_id(&reply.id));
+                let ids = (post_index.is_some() && post_id.is_none()).then(|| {
+                    page.items
+                        .iter()
+                        .map(|reply| reply.id.clone())
+                        .collect::<std::collections::HashSet<_>>()
+                });
+                (page.next_cursor.clone(), found, post_id, ids)
+            });
+        if let Some(id) = loaded_post_id {
+            focus_reply.set(id);
+            if id.is_none()
+                && let Some(post) = post
+            {
+                numbered_jump.set(Some((post, false)));
+            }
+            return;
+        }
         if already_loaded && matches!(target, ForumReplyNavigation::Reply(_)) {
             focus_reply.set(reply_target.map(|(id, _)| id));
             return;
         }
         let reply_target = reply_target.filter(|_| !already_loaded);
         if cursor.is_none() {
+            if let Some(post) = post {
+                numbered_jump.set(Some((post, false)));
+            }
             return;
         }
         let locale = thread_locale.clone();
@@ -497,8 +541,15 @@ fn ForumShowcase(
                         found = reply_target
                             .as_ref()
                             .is_some_and(|(_, id)| page.items.iter().any(|reply| reply.id == *id));
+                        if let Some(ids) = loaded_ids.as_mut() {
+                            ids.extend(page.items.iter().map(|reply| reply.id.clone()));
+                        }
                         accepted_pages.push(page);
-                        if found {
+                        if found
+                            || post_index.is_some_and(|index| {
+                                loaded_ids.as_ref().is_some_and(|ids| ids.len() > index)
+                            })
+                        {
                             break;
                         }
                     }
@@ -528,7 +579,22 @@ fn ForumShowcase(
             let succeeded = error_message.is_none();
             set_replies_error.set(error_message);
             set_replies_busy.set(false);
-            if found {
+            if let Some(post) = post {
+                let ready = post_index.and_then(|index| {
+                    replies_page.with_untracked(|state| {
+                        state
+                            .items
+                            .get(index)
+                            .map(|reply| &reply.id)
+                            .and_then(|id| thread_reply_id(id))
+                    })
+                });
+                if let Some(id) = ready {
+                    focus_reply.set(Some(id));
+                } else {
+                    numbered_jump.set(Some((post, cursor.is_some())));
+                }
+            } else if found {
                 focus_reply.set(reply_target.map(|(id, _)| id));
             } else if succeeded && target == ForumReplyNavigation::End {
                 set_jump_incomplete.set(cursor.is_some());
@@ -630,6 +696,8 @@ fn ForumShowcase(
                                 paging_busy=replies_busy
                                 paging_error=replies_error
                                 jump_incomplete
+                                numbered_jump
+                                thread_start
                                 linked_reply=linked_reply
                                 focus_reply
                                 thread_end
@@ -856,6 +924,8 @@ fn ForumThreadPanel(
     paging_busy: ReadSignal<bool>,
     paging_error: ReadSignal<Option<String>>,
     jump_incomplete: ReadSignal<bool>,
+    numbered_jump: RwSignal<Option<(NonZeroUsize, bool)>>,
+    thread_start: NodeRef<leptos::html::Div>,
     linked_reply: Option<uuid::Uuid>,
     focus_reply: RwSignal<Option<uuid::Uuid>>,
     thread_end: NodeRef<leptos::html::Div>,
@@ -981,7 +1051,7 @@ fn ForumThreadPanel(
             } else {
                 "min-w-0 flex-1 space-y-4 rounded-[1.75rem] border border-border bg-card p-6 overflow-hidden"
             }>
-                <div class="scroll-mt-24 space-y-3" id="forum-thread-top" tabindex="-1">
+                <div class="scroll-mt-24 space-y-3" id="forum-thread-top" node_ref=thread_start tabindex="-1">
                 <div class="flex flex-wrap items-center gap-2">
                     <span class=forum_storefront_status_badge_class(status_class)>
                         {crate::i18n::status_label(
@@ -1249,8 +1319,9 @@ fn ForumThreadPanel(
                     "self-start space-y-3 lg:sticky lg:top-20"
                 }>
                     {full_topic.then(|| view! { <TableOfContents items title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
-                    <TimelineScroller loaded_posts=loaded total_posts=total has_more paging_busy
-                        on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End)) />
+                    <TimelineScroller loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump
+                        on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
+                        on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />
                 </div>
             }
         }}

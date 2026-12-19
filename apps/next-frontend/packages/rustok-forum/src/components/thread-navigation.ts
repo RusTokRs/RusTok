@@ -4,6 +4,15 @@ export type ThreadPostTarget = number | 'last';
 export type ThreadJump = { post: number; complete: boolean };
 export type ThreadReplyPage<T> = { items: T[]; nextCursor: string | null };
 
+const MAX_THREAD_POST_NUMBER = 0xffffffff;
+
+export function parseThreadPostNumber(value: string): number | undefined {
+  const clean = value.trim();
+  if (!/^[0-9]+$/.test(clean)) return undefined;
+  const number = Number(clean);
+  return Number.isSafeInteger(number) && number >= 1 && number <= MAX_THREAD_POST_NUMBER ? number : undefined;
+}
+
 /** Keep the loaded prefix in owner order; the opaque cursor, not replyCount, proves the end. */
 export async function loadThreadReplyPages<T extends { id: string }>({
   items,

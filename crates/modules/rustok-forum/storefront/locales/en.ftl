@@ -83,6 +83,10 @@ forum-timeline-loaded =
        *[other] { $count } posts loaded
     }
 forum-timeline-toEnd = Jump to end
+forum-timeline-postNumber = Post number
+forum-timeline-jumpToPost = Go to post
+forum-timeline-continueToPost = Continue to post
+forum-timeline-postUnavailable = That post number is not in this thread.
 forum-timeline-toTop = Jump to the first post
 forum-timeline-total =
     { $count ->

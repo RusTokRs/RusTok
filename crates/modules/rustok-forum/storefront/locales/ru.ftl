@@ -87,6 +87,10 @@ forum-timeline-loaded =
        *[other] загружено { $count } сообщений
     }
 forum-timeline-toEnd = Перейти в конец
+forum-timeline-postNumber = Номер сообщения
+forum-timeline-jumpToPost = Перейти
+forum-timeline-continueToPost = Продолжить переход
+forum-timeline-postUnavailable = В этой теме нет сообщения с таким номером.
 forum-timeline-toTop = К первому сообщению
 forum-timeline-total =
     { $count ->

@@ -294,6 +294,8 @@ export function ThreadPanel({
       <TimelineScroller
         currentPost={navigation.currentPost}
         totalPosts={threadPostTotal(replies.length, repliesTotal, hasMoreReplies)}
+        pendingPost={navigation.pendingPost}
+        postUnavailable={navigation.postUnavailable}
         onJumpToPost={navigation.jumpToPost}
         isNavigating={navigation.isNavigating || isLoadingReplies}
       />

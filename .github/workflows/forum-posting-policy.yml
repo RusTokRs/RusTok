@@ -63,7 +63,7 @@ jobs:
           node-version: "24"
       - name: Test forum reply links and cursor navigation
         run: |
-          node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/components/{storefront-navigation,thread-navigation,thread-paging}.test.mjs
+          node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/components/{storefront-navigation,thread-navigation,thread-paging,use-thread-navigation}.test.mjs
           node scripts/verify/verify-forum-reply-anchor-consumer.mjs
 
   posting-policy:

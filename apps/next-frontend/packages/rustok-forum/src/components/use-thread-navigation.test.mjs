@@ -308,3 +308,35 @@ test('a same-length refreshed reply snapshot is measured from its replacement DO
   h.measure();
   assert.equal(h.render().currentPost, 3);
 });
+
+test('a numbered jump waits for the exact post and offers continuation at the page budget', async () => {
+  let result = { post: 2, complete: false };
+  const h = harness({
+    scopeKey: 'a', loadedReplies: 1, hasMore: true,
+    loadReplies: async (target) => {
+      assert.equal(target, 4);
+      return result;
+    },
+  });
+  h.setPosts([0, 300]);
+  const first = h.render();
+  h.commit();
+  await first.jumpToPost(4);
+  const paused = h.render();
+  h.commit();
+  assert.equal(paused.pendingPost, 4);
+  assert.equal(paused.navigationIncomplete, false);
+  assert.deepEqual(h.scrolled, []);
+
+  result = { post: 4, complete: true };
+  await paused.jumpToPost(paused.pendingPost);
+  h.setPosts([0, 300, 600, 900]);
+  const complete = h.render({ loadedReplies: 3, hasMore: false });
+  h.commit();
+  assert.equal(complete.pendingPost, undefined);
+  assert.deepEqual(h.scrolled, [4]);
+
+  await complete.jumpToPost(25);
+  assert.equal(h.render().postUnavailable, true);
+  assert.deepEqual(h.scrolled, [4]);
+});
