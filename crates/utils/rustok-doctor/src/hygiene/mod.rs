@@ -4,6 +4,8 @@ mod ast;
 #[cfg(test)]
 mod cache_generation_preview;
 #[cfg(test)]
+mod chrono_expiry_preview;
+#[cfg(test)]
 mod join_result_preview;
 pub(crate) mod pagination_preview;
 mod sql;

@@ -611,6 +611,43 @@ bounded duration from a local clock plus an owner-bounded duration.
 Do not blanket-warn on dates or rerun the same source review for more hits.
 No new rule or scanner/runtime change; no local test suite or endpoint run.
 
+#### Candidate replay: unchecked Chrono expiry
+
+Input main: `a9d715d662e90d6223958c906c76d7acb478c7e3`. This test-only
+comparison selects one owner routine at a time and records the exact source
+range and origin class. A candidate must be an ordinary addition with a
+locally evidenced Chrono type or local Chrono clock: either a supplied date
+with a Chrono duration, or a local clock with a supplied Chrono duration.
+A separate checked addition does not bless an unchecked cap. Earlier relevant
+uses or shadowing can block the local proof. The comparison does not infer
+named-constant values across owners, resolve types through aliases, infer
+endpoint reachability, or traverse nested branches and deferred bodies for
+findings. No spelling-based warning is emitted for local clock arithmetic
+with a locally constructed duration. That absence is not a range proof.
+
+The package suite compares excerpts from both historical fixes with whole
+current owner sources, including Alloy's supplied-date API and the bounded
+Payment, Moderation, and Commerce lease controls. An optional test replays
+the exact historical Git blobs when available:
+
+```text
+cargo test --locked -p rustok-doctor chrono_expiry_replay_exact_historical_blobs -- --ignored
+```
+
+A direct read-only replay of the exact historical files with this candidate
+and the same source mapper recovered the Installer addition at parent
+`dacf2eea:383` and the session cap at parent `bca48931:1348`. The two
+repaired files and current Installer emitted no candidate. At the current
+checkout, Alloy emitted one candidate at `test_run.rs:153`; the sampled
+Payment, Moderation, and Commerce lease methods emitted none. These are
+source observations, not an execution of expiry behavior. Locked test-target
+compilation, the staged remediation gate including Clippy, and diff check
+passed; local test suites were not run.
+
+Keep the Alloy result scoped to API review: the known repository callers
+supply their clock reading, not an arbitrary timestamp. No default Doctor
+rule, application source, or workflow changed.
+
 ### Continuation protocol
 
 For every new conversation about continuing Doctor, read root
