@@ -15,7 +15,7 @@ use crate::core::{
     prepare_create_user_input, selected_user_role, user_grid_columns, user_list_page,
     user_list_page_size, user_list_query_params, user_list_status,
 };
-use crate::i18n::t;
+use crate::i18n::{localized_auth_transport_error, t};
 use crate::model::{UserAdminScope, UserCreationFailure, UserRoleChoice};
 use crate::transport::{create_user, fetch_user_role_choices, fetch_users, user_creation_scope};
 use crate::ui::components::{Button, PageHeader};
@@ -699,9 +699,13 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                             }
                             .into_any()
                         }
-                        Some(Err(err)) => view! {
-                            <div class="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
-                                {format!("{}: {}", t_local("users.loadError", "Failed to load users. Check API availability and access permissions."), err)}
+                        Some(Err(kind)) => view! {
+                            <div role="alert" class="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                                <p>{t_local("users.loadError", "Failed to load users. Check API availability and access permissions.")}</p>
+                                <p>{locale.with_value(|value| localized_auth_transport_error(value.as_deref(), kind))}</p>
+                                <Button on_click=refresh>
+                                    {t_local("users.refresh", "Refresh")}
+                                </Button>
                             </div>
                         }
                         .into_any(),

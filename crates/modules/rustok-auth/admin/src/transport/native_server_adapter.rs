@@ -53,6 +53,11 @@ fn server_error(message: impl Into<String>) -> ServerFnError {
 }
 
 #[cfg(feature = "ssr")]
+fn user_read_unavailable() -> ServerFnError {
+    server_error("User directory read unavailable")
+}
+
+#[cfg(feature = "ssr")]
 fn require_auth_admin_tenant_scope(
     auth_tenant_id: Uuid,
     resolved_tenant_id: Uuid,
@@ -129,10 +134,10 @@ pub async fn list_users_native(
 
         let auth = leptos_axum::extract::<AuthContext>()
             .await
-            .map_err(|err| server_error(err.to_string()))?;
+            .map_err(|_| user_read_unavailable())?;
         let tenant = leptos_axum::extract::<TenantContext>()
             .await
-            .map_err(|err| server_error(err.to_string()))?;
+            .map_err(|_| user_read_unavailable())?;
         require_auth_admin_tenant_scope(auth.tenant_id, tenant.id)?;
 
         if !has_effective_permission(&auth.permissions, &Permission::USERS_LIST) {
@@ -147,7 +152,7 @@ pub async fn list_users_native(
             .ok_or_else(|| server_error("User directory page is out of range"))?;
         let search = search.trim();
         let role_slug = rustok_auth::validation::normalize_user_role_filter(&role)
-            .map_err(|error| server_error(error.to_string()))?;
+            .map_err(|_| user_read_unavailable())?;
         let status = match crate::core::user_list_status(&status) {
             Some(status) => Some(status),
             None if status.trim().is_empty() => None,
@@ -212,10 +217,10 @@ pub async fn list_users_native(
             .db
             .query_one_raw(count_statement)
             .await
-            .map_err(|err| server_error(err.to_string()))?
+            .map_err(|_| user_read_unavailable())?
             .ok_or_else(|| server_error("User directory count is unavailable"))?
             .try_get::<i64>("", "total_count")
-            .map_err(|err| server_error(err.to_string()))?;
+            .map_err(|_| user_read_unavailable())?;
 
         let mut page_values = values;
         let limit_placeholder = placeholder(next_index);
@@ -248,17 +253,17 @@ pub async fn list_users_native(
             .db
             .query_all_raw(page_statement)
             .await
-            .map_err(|err| server_error(err.to_string()))?;
+            .map_err(|_| user_read_unavailable())?;
         let user_ids = rows
             .iter()
             .map(|row| row.try_get::<Uuid>("", "id"))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|err| server_error(err.to_string()))?;
+            .map_err(|_| user_read_unavailable())?;
         // Project the bounded page in one RBAC query, not once per user.
         let mut primary_roles =
             rustok_rbac::resolve_persisted_role_slugs_on(&app_ctx.db, tenant.id, &user_ids)
                 .await
-                .map_err(|err| server_error(err.to_string()))?;
+                .map_err(|_| user_read_unavailable())?;
         let edges = rows
             .into_iter()
             .zip(user_ids)
@@ -272,19 +277,19 @@ pub async fn list_users_native(
                         id: user_id.to_string(),
                         email: row
                             .try_get("", "email")
-                            .map_err(|err| server_error(err.to_string()))?,
+                            .map_err(|_| user_read_unavailable())?,
                         name: row
                             .try_get("", "name")
-                            .map_err(|err| server_error(err.to_string()))?,
+                            .map_err(|_| user_read_unavailable())?,
                         role,
                         status: row
                             .try_get::<rustok_core::UserStatus>("", "status")
                             .map(|value| value.to_string())
-                            .map_err(|err| server_error(err.to_string()))?,
+                            .map_err(|_| user_read_unavailable())?,
                         created_at: row
                             .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "created_at")
                             .map(|value| value.to_rfc3339())
-                            .map_err(|err| server_error(err.to_string()))?,
+                            .map_err(|_| user_read_unavailable())?,
                         tenant_name: None,
                     },
                     cursor: STANDARD.encode((offset + index as i64).to_string()),
@@ -346,10 +351,10 @@ pub async fn user_details_native(id: String) -> Result<UserDetailsSnapshot, Serv
 
         let auth = leptos_axum::extract::<AuthContext>()
             .await
-            .map_err(|err| server_error(err.to_string()))?;
+            .map_err(|_| user_read_unavailable())?;
         let tenant = leptos_axum::extract::<TenantContext>()
             .await
-            .map_err(|err| server_error(err.to_string()))?;
+            .map_err(|_| user_read_unavailable())?;
         require_auth_admin_tenant_scope(auth.tenant_id, tenant.id)?;
 
         if !has_effective_permission(&auth.permissions, &Permission::USERS_READ) {
@@ -357,7 +362,7 @@ pub async fn user_details_native(id: String) -> Result<UserDetailsSnapshot, Serv
         }
 
         let user_id =
-            Uuid::parse_str(&id).map_err(|err| server_error(format!("invalid user id: {err}")))?;
+            Uuid::parse_str(&id).map_err(|_| server_error("Invalid user ID"))?;
         if user_id.is_nil() {
             return Err(server_error("user id must not be nil"));
         }
@@ -383,7 +388,7 @@ pub async fn user_details_native(id: String) -> Result<UserDetailsSnapshot, Serv
             .db
             .query_one_raw(statement)
             .await
-            .map_err(|err| server_error(err.to_string()))?
+            .map_err(|_| user_read_unavailable())?
         {
             Some(row) => {
                 let mut primary_roles = rustok_rbac::resolve_persisted_role_slugs_on(
@@ -392,7 +397,7 @@ pub async fn user_details_native(id: String) -> Result<UserDetailsSnapshot, Serv
                     &[user_id],
                 )
                 .await
-                .map_err(|err| server_error(err.to_string()))?;
+                .map_err(|_| user_read_unavailable())?;
                 primary_roles
                     .remove(&user_id)
                     .map(|role| {
@@ -400,22 +405,22 @@ pub async fn user_details_native(id: String) -> Result<UserDetailsSnapshot, Serv
                             id: user_id.to_string(),
                             email: row
                                 .try_get("", "email")
-                                .map_err(|err| server_error(err.to_string()))?,
+                                .map_err(|_| user_read_unavailable())?,
                             name: row
                                 .try_get("", "name")
-                                .map_err(|err| server_error(err.to_string()))?,
+                                .map_err(|_| user_read_unavailable())?,
                             role,
                             status: row
                                 .try_get::<rustok_core::UserStatus>("", "status")
                                 .map(|value| value.to_string())
-                                .map_err(|err| server_error(err.to_string()))?,
+                                .map_err(|_| user_read_unavailable())?,
                             created_at: row
                                 .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "created_at")
                                 .map(|value| value.to_rfc3339())
-                                .map_err(|err| server_error(err.to_string()))?,
+                                .map_err(|_| user_read_unavailable())?,
                             tenant_name: row
                                 .try_get("", "tenant_name")
-                                .map_err(|err| server_error(err.to_string()))?,
+                                .map_err(|_| user_read_unavailable())?,
                         })
                     })
                     .transpose()?

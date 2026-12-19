@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use crate::model::{CreateOAuthAppInput, UpdateOAuthAppInput};
+use crate::core::{AuthTransportErrorKind, classify_auth_transport_error};
 use crate::model::{
     USER_ADMIN_SCOPE_CHANGED, UserAdminScope, UserCreationFailure, UserDetailsSnapshot,
 };
@@ -389,17 +390,17 @@ pub async fn fetch_users(
     status: String,
     token: Option<String>,
     tenant_slug: Option<String>,
-) -> Result<GraphqlUsersResponse, String> {
+) -> Result<GraphqlUsersResponse, AuthTransportErrorKind> {
     match selected_transport_path() {
         UiTransportPath::NativeServer => {
             native_server_adapter::list_users_native(page, limit, search, role, status)
                 .await
-                .map_err(|err| err.to_string())
+                .map_err(|err| classify_auth_transport_error(&err.to_string()))
         }
         UiTransportPath::Graphql => {
             fetch_users_graphql(page, limit, search, role, status, token, tenant_slug)
                 .await
-                .map_err(|err| err.to_string())
+                .map_err(|err| classify_auth_transport_error(&err.to_string()))
         }
     }
 }
@@ -456,18 +457,18 @@ pub async fn fetch_user(
     user_id: String,
     token: Option<String>,
     tenant_slug: Option<String>,
-) -> Result<UserDetailsSnapshot, String> {
+) -> Result<UserDetailsSnapshot, AuthTransportErrorKind> {
     let response = match selected_transport_path() {
         UiTransportPath::NativeServer => {
             native_server_adapter::user_details_native(user_id.clone())
                 .await
-                .map_err(|err| err.to_string())?
+                .map_err(|err| classify_auth_transport_error(&err.to_string()))?
         }
         UiTransportPath::Graphql => {
             let scope = graphql_admin_scope(token.as_deref(), tenant_slug.clone());
             let response = fetch_user_graphql(user_id.clone(), token, tenant_slug)
                 .await
-                .map_err(|err| err.to_string())?;
+                .map_err(|err| classify_auth_transport_error(&err.to_string()))?;
             UserDetailsSnapshot {
                 user: response.user,
                 scope,
@@ -480,7 +481,7 @@ pub async fn fetch_user(
         .as_ref()
         .is_some_and(|user| !crate::model::matches_user_identity(&user_id, &user.id))
     {
-        return Err("User details did not match the requested identity".to_string());
+        return Err(AuthTransportErrorKind::Unknown);
     }
     Ok(response)
 }

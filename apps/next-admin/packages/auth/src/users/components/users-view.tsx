@@ -119,7 +119,10 @@ function UsersDirectory({
         <p role='status'>{t('detail.loading')}</p>
       )}
       {canList && result.status === 'error' && (
-        <p role='alert'>{result.message}</p>
+        <div role='alert'>
+          <p>{t('toast.load.error')}</p>
+          <Button onClick={reload}>{t('detail.reload')}</Button>
+        </div>
       )}
       {canList && users && (
         <UsersTable

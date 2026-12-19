@@ -3,7 +3,14 @@ use crate::core::{AuthTransportErrorKind, classify_auth_transport_error};
 rustok_ui_i18n::declare_module_i18n!();
 
 pub fn auth_transport_error_message(locale: Option<&str>, error: &str) -> String {
-    let (key, fallback) = match classify_auth_transport_error(error) {
+    localized_auth_transport_error(locale, classify_auth_transport_error(error))
+}
+
+pub(crate) fn localized_auth_transport_error(
+    locale: Option<&str>,
+    kind: AuthTransportErrorKind,
+) -> String {
+    let (key, fallback) = match kind {
         AuthTransportErrorKind::Unauthorized => (
             "errors.auth.unauthorized",
             "You are not authorized to perform this action.",
@@ -95,6 +102,14 @@ mod tests {
         assert!(ru.contains(email));
         assert!(ru.contains("перестанет действовать"));
         assert_ne!(en, ru);
+    }
+
+    #[test]
+    fn transport_feedback_does_not_repeat_owner_diagnostics() {
+        let diagnostic = "Network driver returned fixture-private-details";
+        let result = auth_transport_error_message(Some("ru"), diagnostic);
+        assert_eq!(result, "Сетевая ошибка. Проверьте соединение.");
+        assert!(!result.contains("fixture-private-details"));
     }
 
     #[test]
