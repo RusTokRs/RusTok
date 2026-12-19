@@ -562,7 +562,7 @@ async fn verify_standalone_refresh(
             .await?;
         assert_eq!(counts.len(), 1);
         assert_eq!(counts[0].total_products, 2);
-        println!("PRODUCT_STOREFRONT_FACET_TAXONOMY_OUTAGE_OK");
+        write_storefront_evidence("PRODUCT_STOREFRONT_FACET_TAXONOMY_OUTAGE_OK")?;
         if let Some(host) = commerce_host.as_deref() {
             tagged_lists
                 .check_mounted(
@@ -845,7 +845,7 @@ async fn verify_standalone_facet_sql_deadline(
             "{table}: facet counts changed after recovery",
         );
     }
-    println!("PRODUCT_STOREFRONT_FACET_SQL_CANCELLATION_OK");
+    write_storefront_evidence("PRODUCT_STOREFRONT_FACET_SQL_CANCELLATION_OK")?;
     Ok(())
 }
 
@@ -1243,7 +1243,7 @@ async fn verify_standalone_storefront_lists(
         .with_bearer_token("catalog-fixture")?;
     verify_storefront_list_sql_cancels_under_lock(db, embedded, context.clone()).await?;
     verify_storefront_list_sql_cancels_under_lock(db, &remote, context.clone()).await?;
-    println!("PRODUCT_STOREFRONT_LIST_SQL_CANCELLATION_OK");
+    write_storefront_evidence("PRODUCT_STOREFRONT_LIST_SQL_CANCELLATION_OK")?;
     for (search, expected) in [("  pUbLiShEd  ", 2), ("no-fixture-match-451e", 0)] {
         let page = remote
             .list_filtered_published_products(
@@ -1429,7 +1429,7 @@ async fn verify_standalone_storefront_lists(
             .iter()
             .all(|item| item.price_from.is_none())
     );
-    println!("PRODUCT_STOREFRONT_DIRECT_TYPED_REFERENCE_OK");
+    write_storefront_evidence("PRODUCT_STOREFRONT_DIRECT_TYPED_REFERENCE_OK")?;
 
     product_tag::ActiveModel {
         tenant_id: Set(tenant),
@@ -1639,6 +1639,12 @@ async fn wait_for_revision(
         }
     })
     .await?
+}
+
+// M7 consumes these records as exact standalone lines, not as diagnostic logs.
+fn write_storefront_evidence(record: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    writeln!(std::io::stdout().lock(), "{record}")
 }
 
 #[tokio::test]

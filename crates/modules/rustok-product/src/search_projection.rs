@@ -874,7 +874,7 @@ fn root_attribute_value_terms(
         ProductSearchAttributeValue::Datetime(value) => {
             let display = value.to_rfc3339_opts(SecondsFormat::Nanos, true);
             let number = value.timestamp_micros().to_string();
-            let key = product_attribute_datetime_term(attribute_id, value.clone())
+            let key = product_attribute_datetime_term(attribute_id, *value)
                 .map_err(|error| Error::Validation(error.to_string()))?;
             (key, Some(display.clone()), display, Some(number))
         }
@@ -996,8 +996,8 @@ mod tests {
             vendor: Some("Acme".to_string()),
             meta_title: Some("Cotton shirt".to_string()),
             meta_description: Some("A soft cotton shirt".to_string()),
-            created_at: now.clone(),
-            updated_at: now.clone(),
+            created_at: now,
+            updated_at: now,
             published_at: now,
             category_ids: vec![category_id, ancestor_id],
             direct_category_ids: vec![category_id],

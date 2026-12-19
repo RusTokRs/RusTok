@@ -35,7 +35,7 @@ pub struct CatalogBasePriceSnapshot {
 }
 
 /// Maximum number of SKU/parent pairs in one base Pricing lookup.
-pub const MAX_STOREFRONT_BASE_PRICE_SKUS: usize = crate::dto::MAX_PRODUCT_VARIANTS as usize;
+pub const MAX_STOREFRONT_BASE_PRICE_SKUS: usize = crate::dto::MAX_PRODUCT_VARIANTS;
 
 /// Either an open transaction or a database connection pool.
 #[derive(Copy, Clone)]

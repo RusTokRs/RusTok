@@ -372,7 +372,7 @@ ON CONFLICT (tenant_id, category_id, locale) DO UPDATE SET
         }
         let after = load_live_admin_seo_aggregate(&*txn, tenant_id, input.category_id).await?;
         let result = admin_seo_snapshot(&after, &locale);
-        let expected_copy = desired.has_copy().then(|| CatalogCategorySeoCopy {
+        let expected_copy = desired.has_copy().then_some(CatalogCategorySeoCopy {
             meta_title: desired.meta_title,
             meta_description: desired.meta_description,
         });
