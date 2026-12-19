@@ -14,8 +14,8 @@ mod ingress;
 pub use first_install::{ManagedFirstInstall, ManagedFirstInstallTermination, PlannedDrainOutcome};
 mod launch;
 pub use launch::{
-    ManagedSuccessorBoot, NativeIngressExchange, NativeRecoveryExit, NativeRecoveryIngress, NativeSuccessorBootConfig, NativeSuccessorIngress,
-    NativeSuccessorLaunch,
+    ManagedSuccessorBoot, NativeIngressExchange, NativeRecoveryExit, NativeRecoveryIngress,
+    NativeSuccessorBootConfig, NativeSuccessorIngress, NativeSuccessorLaunch,
 };
 mod report;
 pub use report::{

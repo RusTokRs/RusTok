@@ -412,9 +412,9 @@ impl DirectTaskHandler for MediaImageAssetHandler {
             .clone()
             .unwrap_or_else(|| "1024x1024".to_string());
 
-        let sink = runtime
-            .generated_image_sink()
-            .ok_or_else(|| AiError::Runtime("AI image storage requires an available Media writer".to_string()))?;
+        let sink = runtime.generated_image_sink().ok_or_else(|| {
+            AiError::Runtime("AI image storage requires an available Media writer".to_string())
+        })?;
         let actor = GeneratedImageActor {
             run_id: request.run_id,
             tenant_id: operator.tenant_id,

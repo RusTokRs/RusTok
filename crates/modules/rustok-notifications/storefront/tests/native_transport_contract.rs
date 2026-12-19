@@ -74,6 +74,16 @@ fn grouped_ui_remains_explicitly_unavailable_until_composed() {
 #[test]
 fn all_private_native_notification_endpoints_use_the_auth_owned_client() {
     let source = include_str!("../src/transport/native_server_adapter.rs");
-    assert_eq!(source.matches("endpoint = \"notifications/storefront/").count(), 5);
-    assert_eq!(source.matches("client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient").count(), 5);
+    assert_eq!(
+        source
+            .matches("endpoint = \"notifications/storefront/")
+            .count(),
+        5
+    );
+    assert_eq!(
+        source
+            .matches("client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient")
+            .count(),
+        5
+    );
 }

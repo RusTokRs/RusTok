@@ -81,12 +81,7 @@ pub(super) fn PolicyWorkbench(
                 if !mutation.can_publish() {
                     return;
                 }
-                let result = transport::create_resolution_policy_set(
-                    token,
-                    tenant,
-                    &payload,
-                )
-                .await;
+                let result = transport::create_resolution_policy_set(token, tenant, &payload).await;
 
                 if !mutation.can_publish() {
                     return;

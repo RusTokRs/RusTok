@@ -119,8 +119,6 @@ mod safe_boundary {
                 payload_entry_count: None,
             }
         }
-
-
     }
 
     #[derive(Clone, Copy)]
@@ -274,7 +272,6 @@ mod safe_boundary {
                     "Checkout inventory compensation could not be completed safely"
                 }
             },
-
         }
     }
 
@@ -381,9 +378,7 @@ mod rustok_payment_shim {
 
     use super::safe_boundary::{BoundaryFacts, sanitize};
 
-    pub use ::rustok_payment::{
-        CheckoutPaymentCompensationRequest, PaymentCollectionStatusKind,
-    };
+    pub use ::rustok_payment::{CheckoutPaymentCompensationRequest, PaymentCollectionStatusKind};
 
     #[async_trait]
     pub trait CheckoutPaymentCompensationPort: Send + Sync {
@@ -430,8 +425,7 @@ mod rustok_order_shim {
     use super::safe_boundary::{BoundaryFacts, sanitize};
 
     pub use ::rustok_order::{
-        CheckoutOrderCompensationRequest, CheckoutOrderCompensationSnapshot,
-        OrderStatusKind,
+        CheckoutOrderCompensationRequest, CheckoutOrderCompensationSnapshot, OrderStatusKind,
     };
 
     #[async_trait]
@@ -511,11 +505,11 @@ mod rustok_inventory_shim {
         ) -> Result<InventoryIdentityReservationRetirement, PortError> {
             let error_context = context.clone();
             let facts = BoundaryFacts::inventory_retirement(&request);
-            self.inner.retire_unallocated_inventory_by_identity(context, request)
+            self.inner
+                .retire_unallocated_inventory_by_identity(context, request)
                 .await
                 .map_err(|error| sanitize(&error_context, facts, error))
         }
-
 
         async fn release_inventory_by_identity(
             &self,
@@ -602,8 +596,10 @@ impl CheckoutCompensationService {
                 db,
                 event_bus,
                 rustok_inventory_shim::wrap_inventory_reservation_identity_port(reservation_port),
-                order_compensation_port.map(rustok_order_shim::wrap_checkout_order_compensation_port),
-                payment_compensation_port.map(rustok_payment_shim::wrap_checkout_payment_compensation_port),
+                order_compensation_port
+                    .map(rustok_order_shim::wrap_checkout_order_compensation_port),
+                payment_compensation_port
+                    .map(rustok_payment_shim::wrap_checkout_payment_compensation_port),
             ),
         }
     }

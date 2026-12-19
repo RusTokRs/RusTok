@@ -464,7 +464,11 @@ mod tests {
         let schema = product_variant_schema().unwrap();
         assert_eq!(schema.reference, product_variant_schema_ref().unwrap());
         assert_eq!(schema.fields.len(), 14);
-        let axis_terms = schema.fields.iter().find(|field| field.name.as_str() == "axis_terms").unwrap();
+        let axis_terms = schema
+            .fields
+            .iter()
+            .find(|field| field.name.as_str() == "axis_terms")
+            .unwrap();
         assert_eq!(axis_terms.cardinality, FieldCardinality::Many);
         assert!(axis_terms.filterable && !axis_terms.selectable && !axis_terms.sortable);
         assert!(
@@ -570,9 +574,14 @@ mod tests {
                 IndexValue::String("standard".into()),
             ),
             ("inventory_quantity", IndexValue::Integer(-3)),
-            ("axis_terms", IndexValue::List(vec![IndexValue::String(format!(
-                "{}:{}", Uuid::from_u128(4), Uuid::from_u128(5),
-            ))])),
+            (
+                "axis_terms",
+                IndexValue::List(vec![IndexValue::String(format!(
+                    "{}:{}",
+                    Uuid::from_u128(4),
+                    Uuid::from_u128(5),
+                ))]),
+            ),
         ] {
             assert_eq!(record.fields[&FieldName::new(field).unwrap()], expected);
         }

@@ -13,8 +13,7 @@ use rustok_pricing::{
 };
 use rustok_product::{
     ProductCatalogReadPort, ProductStatus, StorefrontProductListImage, StorefrontProductListPrice,
-    StorefrontProductProjectionRequest, StorefrontProductProjectionSubject,
-    dto::ProductResponse,
+    StorefrontProductProjectionRequest, StorefrontProductProjectionSubject, dto::ProductResponse,
 };
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use tokio::task::JoinSet;
@@ -47,7 +46,10 @@ pub struct ProductRecommendations {
 }
 
 fn timeout_error() -> PortError {
-    PortError::timeout("product_relations.read_timeout", "Related products are temporarily unavailable")
+    PortError::timeout(
+        "product_relations.read_timeout",
+        "Related products are temporarily unavailable",
+    )
 }
 
 fn identity_matches(product: &ProductResponse, tenant_id: Uuid, id: Uuid) -> bool {
@@ -63,20 +65,29 @@ fn to_card(product: ProductResponse) -> Option<RelatedProduct> {
     if translation.title.trim().is_empty() || translation.handle.trim().is_empty() {
         return None;
     }
-    let image = product.images.into_iter().min_by_key(|image| (image.position, image.id))
+    let image = product
+        .images
+        .into_iter()
+        .min_by_key(|image| (image.position, image.id))
         .map(|image| StorefrontProductListImage {
             media_id: image.media_id,
             url: image.url,
             alt_text: image.alt_text,
             position: image.position,
         });
-    let eligible_variants = product.variants.into_iter()
+    let eligible_variants = product
+        .variants
+        .into_iter()
         .filter(|variant| variant.product_id == product.id && variant.in_stock)
         .map(|variant| variant.id)
         .collect();
     Some(RelatedProduct {
-        id: product.id, title: translation.title, handle: translation.handle,
-        image, price_from: None, eligible_variants,
+        id: product.id,
+        title: translation.title,
+        handle: translation.handle,
+        image,
+        price_from: None,
+        eligible_variants,
     })
 }
 
@@ -88,19 +99,27 @@ async fn read_published(
     product_id: Uuid,
     fallback_locale: &str,
 ) -> Result<Option<ProductResponse>, PortError> {
-    let owner_context = context.clone().with_deadline(deadline.saturating_duration_since(Instant::now()));
-    let result = catalog.read_storefront_product_projection(
-        owner_context,
-        StorefrontProductProjectionRequest {
-            subject: StorefrontProductProjectionSubject::ProductId { product_id },
-            locale: Some(context.locale.clone()),
-            fallback_locale: Some(fallback_locale.to_owned()),
-            public_channel_slug: context.channel.clone(),
-        },
-    ).await?;
-    if result.as_ref().is_some_and(|p| !identity_matches(p, tenant_id, product_id)) {
+    let owner_context = context
+        .clone()
+        .with_deadline(deadline.saturating_duration_since(Instant::now()));
+    let result = catalog
+        .read_storefront_product_projection(
+            owner_context,
+            StorefrontProductProjectionRequest {
+                subject: StorefrontProductProjectionSubject::ProductId { product_id },
+                locale: Some(context.locale.clone()),
+                fallback_locale: Some(fallback_locale.to_owned()),
+                public_channel_slug: context.channel.clone(),
+            },
+        )
+        .await?;
+    if result
+        .as_ref()
+        .is_some_and(|p| !identity_matches(p, tenant_id, product_id))
+    {
         return Err(PortError::invariant_violation(
-            "product_relations.public_projection_mismatch", "Related product scope was not confirmed",
+            "product_relations.public_projection_mismatch",
+            "Related product scope was not confirmed",
         ));
     }
     Ok(result)
@@ -124,13 +143,20 @@ async fn read_candidates(
         .into_tuple::<Uuid>()
         .all(db)
         .await
-        .map_err(|_| PortError::unavailable(
-            "product_relations.read_failed", "Related products are temporarily unavailable",
-        ))
+        .map_err(|_| {
+            PortError::unavailable(
+                "product_relations.read_failed",
+                "Related products are temporarily unavailable",
+            )
+        })
 }
 
 fn ordered_cards(ids: &[Uuid], cards: &HashMap<Uuid, RelatedProduct>) -> Vec<RelatedProduct> {
-    ids.iter().filter_map(|id| cards.get(id)).take(MAX_CARDS).cloned().collect()
+    ids.iter()
+        .filter_map(|id| cards.get(id))
+        .take(MAX_CARDS)
+        .cloned()
+        .collect()
 }
 
 /// Existing public Related-only projection; does not read accessory edges.
@@ -142,7 +168,8 @@ pub async fn read_related_products(
     fallback_locale: String,
 ) -> Result<Vec<RelatedProduct>, PortError> {
     read_recommendations(db, catalog, context, product_id, fallback_locale, false)
-        .await.map(|result| result.related)
+        .await
+        .map(|result| result.related)
 }
 
 /// Requires a storefront-admitted caller. Reads both curated groups under one
@@ -165,13 +192,26 @@ async fn read_recommendations(
     fallback_locale: String,
     include_accessories: bool,
 ) -> Result<ProductRecommendations, PortError> {
-    let tenant_id = Uuid::parse_str(&context.tenant_id).ok()
+    let tenant_id = Uuid::parse_str(&context.tenant_id)
+        .ok()
         .filter(|id| !id.is_nil())
-        .ok_or_else(|| PortError::forbidden("product_relations.tenant_invalid", "Related products are unavailable"))?;
+        .ok_or_else(|| {
+            PortError::forbidden(
+                "product_relations.tenant_invalid",
+                "Related products are unavailable",
+            )
+        })?;
     if product_id.is_nil() {
-        return Err(PortError::validation("product_relations.product_invalid", "Invalid product identifier"));
+        return Err(PortError::validation(
+            "product_relations.product_invalid",
+            "Invalid product identifier",
+        ));
     }
-    let budget = context.deadline_ms.map(Duration::from_millis).unwrap_or(TIMEOUT).min(TIMEOUT);
+    let budget = context
+        .deadline_ms
+        .map(Duration::from_millis)
+        .unwrap_or(TIMEOUT)
+        .min(TIMEOUT);
     let deadline = Instant::now() + budget;
     timeout_at(deadline, async {
         let related = read_candidates(&db, tenant_id, product_id, RelationType::Related).await?;
@@ -181,33 +221,58 @@ async fn read_recommendations(
             Vec::new()
         };
         if (related.is_empty() && accessories.is_empty())
-            || read_published(catalog.as_ref(), &context, deadline, tenant_id, product_id, &fallback_locale).await?.is_none()
+            || read_published(
+                catalog.as_ref(),
+                &context,
+                deadline,
+                tenant_id,
+                product_id,
+                &fallback_locale,
+            )
+            .await?
+            .is_none()
         {
             return Ok(ProductRecommendations::default());
         }
 
         let mut seen = HashSet::new();
-        let mut targets = related.iter().chain(&accessories).copied()
+        let mut targets = related
+            .iter()
+            .chain(&accessories)
+            .copied()
             .filter(|id| !id.is_nil() && *id != product_id && seen.insert(*id));
         let mut reads = JoinSet::new();
         let mut cards = HashMap::new();
         loop {
             while reads.len() < MAX_PARALLEL {
-                let Some(id) = targets.next() else { break; };
+                let Some(id) = targets.next() else {
+                    break;
+                };
                 let catalog = catalog.clone();
                 let context = context.clone();
                 let fallback_locale = fallback_locale.clone();
                 reads.spawn(async move {
                     let product = read_published(
-                        catalog.as_ref(), &context, deadline, tenant_id, id, &fallback_locale,
-                    ).await?;
+                        catalog.as_ref(),
+                        &context,
+                        deadline,
+                        tenant_id,
+                        id,
+                        &fallback_locale,
+                    )
+                    .await?;
                     Ok::<_, PortError>(product.and_then(to_card))
                 });
             }
-            let Some(result) = reads.join_next().await else { break; };
-            let card = result.map_err(|_| PortError::unavailable(
-                "product_relations.read_interrupted", "Related products are temporarily unavailable",
-            ))??;
+            let Some(result) = reads.join_next().await else {
+                break;
+            };
+            let card = result.map_err(|_| {
+                PortError::unavailable(
+                    "product_relations.read_interrupted",
+                    "Related products are temporarily unavailable",
+                )
+            })??;
             if let Some(card) = card {
                 cards.insert(card.id, card);
             }
@@ -216,7 +281,9 @@ async fn read_recommendations(
             related: ordered_cards(&related, &cards),
             accessories: ordered_cards(&accessories, &cards),
         })
-    }).await.map_err(|_| timeout_error())?
+    })
+    .await
+    .map_err(|_| timeout_error())?
 }
 
 /// Price a bounded set of complete, already admitted cards at one unit, using
@@ -229,10 +296,18 @@ pub async fn attach_effective_recommendation_prices(
     currency_code: String,
     channel_id: Uuid,
 ) -> Result<(), PortError> {
-    for card in recommendations.related.iter_mut().chain(&mut recommendations.accessories) {
+    for card in recommendations
+        .related
+        .iter_mut()
+        .chain(&mut recommendations.accessories)
+    {
         card.price_from = None;
     }
-    let Some(channel_slug) = context.channel.as_deref().filter(|slug| !slug.trim().is_empty()) else {
+    let Some(channel_slug) = context
+        .channel
+        .as_deref()
+        .filter(|slug| !slug.trim().is_empty())
+    else {
         return Ok(());
     };
     if channel_id.is_nil() {
@@ -245,20 +320,31 @@ pub async fn attach_effective_recommendation_prices(
         region_id: None,
         price_list_id: None,
         quantity: Some(1),
-    }.normalized().map_err(|_| PortError::validation(
-        "product_relations.recommendation_price_scope_invalid", "Invalid recommendation price scope",
-    ))?;
+    }
+    .normalized()
+    .map_err(|_| {
+        PortError::validation(
+            "product_relations.recommendation_price_scope_invalid",
+            "Invalid recommendation price scope",
+        )
+    })?;
 
     let elapsed_budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
     // Leave time for the optional recommendation projection to return, even on a pricing timeout.
-    let budget = elapsed_budget.saturating_sub(Duration::from_millis(40)).min(Duration::from_millis(500));
+    let budget = elapsed_budget
+        .saturating_sub(Duration::from_millis(40))
+        .min(Duration::from_millis(500));
     if budget.is_zero() {
         return Ok(());
     }
 
     let mut seen_products = HashSet::new();
     let mut expected = BTreeMap::new();
-    for card in recommendations.accessories.iter().chain(&recommendations.related) {
+    for card in recommendations
+        .accessories
+        .iter()
+        .chain(&recommendations.related)
+    {
         if !seen_products.insert(card.id) || card.eligible_variants.is_empty() {
             continue;
         }
@@ -275,16 +361,25 @@ pub async fn attach_effective_recommendation_prices(
     if expected.is_empty() {
         return Ok(());
     }
-    let snapshot = tokio::time::timeout(budget, pricing.resolve_product_prices(
-        context.with_deadline(budget),
-        ResolveProductPricesRequest {
-            product_id: None,
-            variant_ids: expected.keys().copied().collect(),
-            pricing: request_scope.clone(),
-        },
-    )).await.map_err(|_| timeout_error())??;
+    let snapshot = tokio::time::timeout(
+        budget,
+        pricing.resolve_product_prices(
+            context.with_deadline(budget),
+            ResolveProductPricesRequest {
+                product_id: None,
+                variant_ids: expected.keys().copied().collect(),
+                pricing: request_scope.clone(),
+            },
+        ),
+    )
+    .await
+    .map_err(|_| timeout_error())??;
     let minima = recommendation_price_minima(snapshot, &request_scope, expected)?;
-    for card in recommendations.related.iter_mut().chain(&mut recommendations.accessories) {
+    for card in recommendations
+        .related
+        .iter_mut()
+        .chain(&mut recommendations.accessories)
+    {
         card.price_from = minima.get(&card.id).cloned();
     }
     Ok(())
@@ -292,7 +387,8 @@ pub async fn attach_effective_recommendation_prices(
 
 fn inconsistent_recommendation_prices() -> PortError {
     PortError::invariant_violation(
-        "product_relations.recommendation_price_mismatch", "Recommendation prices were not confirmed",
+        "product_relations.recommendation_price_mismatch",
+        "Recommendation prices were not confirmed",
     )
 }
 
@@ -309,11 +405,14 @@ fn recommendation_price_minima(
         if expected.remove(&item.variant_id) != Some(item.product_id) {
             return Err(inconsistent_recommendation_prices());
         }
-        let Some(price) = item.price else { continue; };
+        let Some(price) = item.price else {
+            continue;
+        };
         if price.currency_code != request_scope.currency_code || price.amount.is_sign_negative() {
             return Err(inconsistent_recommendation_prices());
         }
-        let compare_at_amount = price.compare_at_amount
+        let compare_at_amount = price
+            .compare_at_amount
             .filter(|amount| price.on_sale && *amount > price.amount);
         let entry = StorefrontProductListPrice {
             currency_code: price.currency_code,
@@ -322,11 +421,17 @@ fn recommendation_price_minima(
             on_sale: compare_at_amount.is_some(),
         };
         let rank = (entry.amount, item.variant_id);
-        if best.get(&item.product_id).is_none_or(|(sku, current)| rank < (current.amount, *sku)) {
+        if best
+            .get(&item.product_id)
+            .is_none_or(|(sku, current)| rank < (current.amount, *sku))
+        {
             best.insert(item.product_id, (item.variant_id, entry));
         }
     }
-    Ok(best.into_iter().map(|(id, (_, price))| (id, price)).collect())
+    Ok(best
+        .into_iter()
+        .map(|(id, (_, price))| (id, price))
+        .collect())
 }
 
 #[cfg(test)]
@@ -385,18 +490,27 @@ mod tests {
         let second = Uuid::from_u128(2);
         let third = Uuid::from_u128(3);
         let unavailable = Uuid::from_u128(9);
-        let cards = [first, second, third].into_iter()
+        let cards = [first, second, third]
+            .into_iter()
             .map(|id| (id, to_card(projection(tenant, id)).unwrap()))
             .collect();
         let related = ordered_cards(&[first, unavailable, second], &cards);
         let accessories = ordered_cards(&[third, second], &cards);
-        assert_eq!(related.iter().map(|card| card.id).collect::<Vec<_>>(), vec![first, second]);
-        assert_eq!(accessories.iter().map(|card| card.id).collect::<Vec<_>>(), vec![third, second]);
+        assert_eq!(
+            related.iter().map(|card| card.id).collect::<Vec<_>>(),
+            vec![first, second]
+        );
+        assert_eq!(
+            accessories.iter().map(|card| card.id).collect::<Vec<_>>(),
+            vec![third, second]
+        );
     }
 
     #[test]
     fn price_from_uses_the_cheapest_verified_quote_and_its_own_compare_at() {
-        use rustok_pricing::{PriceResolutionSource, ProductPriceResolutionSnapshot, ResolvedPrice};
+        use rustok_pricing::{
+            PriceResolutionSource, ProductPriceResolutionSnapshot, ResolvedPrice,
+        };
 
         let product = Uuid::from_u128(1);
         let first_sku = Uuid::from_u128(2);
@@ -433,7 +547,9 @@ mod tests {
             }),
         };
         let expected = BTreeMap::from([
-            (first_sku, product), (second_sku, product), (unpriced_sku, unpriced_product),
+            (first_sku, product),
+            (second_sku, product),
+            (unpriced_sku, unpriced_product),
         ]);
         let snapshot = ResolvedProductPricesSnapshot {
             context: scope.clone(),
@@ -442,11 +558,14 @@ mod tests {
                 effective(first_sku, "8.99", "20.00"),
                 effective(second_sku, "5.99", "6.99"),
                 ProductPriceResolutionSnapshot {
-                    product_id: unpriced_product, variant_id: unpriced_sku, price: None,
+                    product_id: unpriced_product,
+                    variant_id: unpriced_sku,
+                    price: None,
                 },
             ],
         };
-        let minima = recommendation_price_minima(snapshot.clone(), &scope, expected.clone()).unwrap();
+        let minima =
+            recommendation_price_minima(snapshot.clone(), &scope, expected.clone()).unwrap();
         assert_eq!(minima.len(), 1);
         let price = &minima[&product];
         assert_eq!(price.amount.to_string(), "5.99");
@@ -459,5 +578,4 @@ mod tests {
         partial.items.pop();
         assert!(recommendation_price_minima(partial, &scope, expected).is_err());
     }
-
 }

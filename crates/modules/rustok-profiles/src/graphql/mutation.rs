@@ -285,10 +285,12 @@ async fn validate_profile_media_references(
 
 fn map_profile_media_read_error(slot: ProfileMediaSlot, error: PortError) -> async_graphql::Error {
     match error.kind {
-        PortErrorKind::NotFound | PortErrorKind::Validation => <FieldError as GraphQLError>::bad_user_input(&format!(
-            "profile {} media asset is not an eligible image",
-            slot.as_str()
-        )),
+        PortErrorKind::NotFound | PortErrorKind::Validation => {
+            <FieldError as GraphQLError>::bad_user_input(&format!(
+                "profile {} media asset is not an eligible image",
+                slot.as_str()
+            ))
+        }
         _ => <FieldError as GraphQLError>::internal_error("Profile media could not be verified"),
     }
 }

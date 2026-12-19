@@ -1,39 +1,54 @@
 //! Compose all three actual settlement adapters under one journal lifecycle.
 //! The remote build worker is deterministic; Social Graph enters through its
 //! typed projection contract, while Forum uses the real category owner command.
+use super::super::require_manifest_inventory;
 use super::*;
-use rustok_api::{PortError, SharedStaticModuleSettingsReader, StaticModuleSettingsReader, StaticModuleSettingsSnapshot};
+use crate::services::{
+    forum_search_owner_revision::{
+        ForumSearchOfflineRouteSettlement, ServerForumProjectionOwnerRevisionSourcePort,
+    },
+    forum_taxonomy::ServerForumTaxonomyPort,
+};
+use rustok_api::{
+    PortError, SharedStaticModuleSettingsReader, StaticModuleSettingsReader,
+    StaticModuleSettingsSnapshot,
+};
 use rustok_core::{
     MigrationSource, ModuleRuntimeExtensions, SecurityContext, UserRole,
     events::{EventTransport, ReliabilityLevel, TransactionalEventBus},
 };
-use rustok_search::projection_source::SearchProjectionSourceFactory;
 use rustok_events::SocialGraphRelationEvent;
 use rustok_events_module::{ContractDelivery, IggyConsumerRuntime};
-use rustok_forum::{CategoryService, CreateCategoryInput, ForumModule, ForumSearchProjectionSourceFactory};
+use rustok_forum::{
+    CategoryService, CreateCategoryInput, ForumModule, ForumSearchProjectionSourceFactory,
+};
+use rustok_search::projection_source::SearchProjectionSourceFactory;
 use rustok_search::{
-    FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC,
-    ForumProjectionReconciler, ForumSearchContractIngress, ForumSearchContractIngressOutcome, SearchModule,
+    FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC, ForumProjectionReconciler,
+    ForumSearchContractIngress, ForumSearchContractIngressOutcome, SearchModule,
 };
 use rustok_social_graph::{
     SocialGraphModule,
-    index_consumer::{SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer, SocialGraphIndexProcessOutcome},
+    index_consumer::{
+        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer,
+        SocialGraphIndexProcessOutcome,
+    },
     index_dlq_receipt::SocialGraphIndexDlqReceiptStore,
 };
-use crate::services::{
-    forum_search_owner_revision::{ForumSearchOfflineRouteSettlement, ServerForumProjectionOwnerRevisionSourcePort},
-    forum_taxonomy::ServerForumTaxonomyPort,
-};
-use super::super::require_manifest_inventory;
 
 struct PublicForumSettings;
 
 #[async_trait::async_trait]
 impl StaticModuleSettingsReader for PublicForumSettings {
-    async fn settings(&self, _: Uuid, slug: &str) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
+    async fn settings(
+        &self,
+        _: Uuid,
+        slug: &str,
+    ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
         assert_eq!(slug, "forum");
         Ok(Some(StaticModuleSettingsSnapshot {
-            enabled: Some(true), settings: serde_json::json!({}),
+            enabled: Some(true),
+            settings: serde_json::json!({}),
         }))
     }
 }
@@ -43,18 +58,25 @@ async fn install_all_owners(db: &DatabaseConnection) -> TestResult<()> {
     db.execute_unprepared(
         "CREATE TABLE tenants (id uuid PRIMARY KEY);
          CREATE TABLE users (id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
-                             UNIQUE (tenant_id, id))"
-    ).await?;
+                             UNIQUE (tenant_id, id))",
+    )
+    .await?;
     let manager = SchemaManager::new(db);
-    for migration in rustok_outbox::OutboxModule.migrations()
-        .into_iter().chain(rustok_taxonomy::TaxonomyModule.migrations())
+    for migration in rustok_outbox::OutboxModule
+        .migrations()
+        .into_iter()
+        .chain(rustok_taxonomy::TaxonomyModule.migrations())
         .chain(rustok_index::IndexModule.migrations())
         .chain(SocialGraphModule.migrations())
     {
         migration.up(&manager).await?;
     }
     flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
-    for migration in ForumModule.migrations().into_iter().chain(SearchModule.migrations()) {
+    for migration in ForumModule
+        .migrations()
+        .into_iter()
+        .chain(SearchModule.migrations())
+    {
         migration.up(&manager).await?;
     }
     Ok(())
@@ -63,23 +85,45 @@ async fn install_all_owners(db: &DatabaseConnection) -> TestResult<()> {
 fn inventory(social_group: &str) -> BTreeMap<String, Vec<String>> {
     assert_eq!(SOCIAL_GRAPH_INDEX_TOPIC, FORUM_SEARCH_CONTRACT_TOPIC);
     BTreeMap::from([
-        (SOCIAL_GRAPH_INDEX_TOPIC.to_owned(), vec![social_group.to_owned(), FORUM_SEARCH_CONTRACT_CONSUMER_GROUP.to_owned()]),
-        (MODULE_BUILD_TOPIC.to_owned(), vec![MODULE_BUILD_CONSUMER_GROUP.to_owned()]),
+        (
+            SOCIAL_GRAPH_INDEX_TOPIC.to_owned(),
+            vec![
+                social_group.to_owned(),
+                FORUM_SEARCH_CONTRACT_CONSUMER_GROUP.to_owned(),
+            ],
+        ),
+        (
+            MODULE_BUILD_TOPIC.to_owned(),
+            vec![MODULE_BUILD_CONSUMER_GROUP.to_owned()],
+        ),
     ])
 }
 
 async fn create_group(broker: &IggyTransport, group: &str, topic: &str) -> TestResult<()> {
-    broker.open_persistent_contract_consumer_group(group, topic).await?.shutdown().await?;
+    broker
+        .open_persistent_contract_consumer_group(group, topic)
+        .await?
+        .shutdown()
+        .await?;
     Ok(())
 }
 
-async fn reconcile_forum(db: &DatabaseConnection, reconciler: &ForumProjectionReconciler, tenant: Uuid, revision: i64, root: Uuid) -> TestResult<()> {
+async fn reconcile_forum(
+    db: &DatabaseConnection,
+    reconciler: &ForumProjectionReconciler,
+    tenant: Uuid,
+    revision: i64,
+    root: Uuid,
+) -> TestResult<()> {
     let report = reconciler.sweep_due(8, 8).await?;
     assert_eq!(report.completed_events, 1);
     assert_eq!(report.owner_revisions_checkpointed, 1);
     assert_eq!(report.owner_tenants_failed, 0);
     let txn = db.begin().await?;
-    assert_eq!(ForumSearchContractIngress::lock_offline_owner_settlement_on(&txn).await?, 1);
+    assert_eq!(
+        ForumSearchContractIngress::lock_offline_owner_settlement_on(&txn).await?,
+        1
+    );
     ForumSearchContractIngress::verify_offline_owner_head_on(&txn, tenant, revision, root).await?;
     txn.rollback().await?;
     Ok(())
@@ -89,9 +133,14 @@ async fn reconcile_forum(db: &DatabaseConnection, reconciler: &ForumProjectionRe
 #[ignore = "requires a fresh disposable journal_three_owners PostgreSQL database with logical WAL and Iggy"]
 async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
     let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
-    let database: String = db.query_one_raw(Statement::from_string(
-        DbBackend::Postgres, "SELECT current_database() AS name",
-    )).await?.ok_or("missing database name")?.try_get("", "name")?;
+    let database: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_database() AS name",
+        ))
+        .await?
+        .ok_or("missing database name")?
+        .try_get("", "name")?;
     assert_eq!(database, "journal_three_owners");
     install_all_owners(&db).await?;
 
@@ -104,22 +153,30 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
     db.execute_unprepared(&format!(
         "INSERT INTO tenants(id) VALUES ('{tenant}');
          INSERT INTO users(id, tenant_id) VALUES ('{actor}', '{tenant}'), ('{target}', '{tenant}')"
-    )).await?;
+    ))
+    .await?;
 
     let slot = format!("owners_journal_{}", Uuid::new_v4().simple());
-    db.execute_unprepared(&format!("CREATE PUBLICATION {slot}")).await?;
+    db.execute_unprepared(&format!("CREATE PUBLICATION {slot}"))
+        .await?;
     db.execute_unprepared(&format!(
         "SELECT pg_catalog.pg_create_logical_replication_slot('{slot}', 'pgoutput')"
-    )).await?;
+    ))
+    .await?;
     let mut replication = ReplicationConfig::new(
         std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_HOST")?,
         std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_USER")?,
         std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PASSWORD")?,
-        database, &slot, slot.as_str(),
+        database,
+        &slot,
+        slot.as_str(),
     );
     replication.port = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PORT")?.parse()?;
     replication.status_interval = Duration::from_millis(100);
-    let transport = Arc::new(PostgresJournalTransport::new(db.clone(), PostgresEventJournal::new(&slot)?)?);
+    let transport = Arc::new(PostgresJournalTransport::new(
+        db.clone(),
+        PostgresEventJournal::new(&slot)?,
+    )?);
     transport.initialize_checkpoint(&slot).await?;
     let address = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BROKER")?;
     let old_config = config(&address, format!("{slot}-old"));
@@ -129,15 +186,27 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
     let old_route = old.admitted_route_fingerprint().to_owned();
     let new_route = new.admitted_route_fingerprint().to_owned();
     assert_ne!(old_route, new_route);
-    let topics: BTreeSet<_> = rustok_events::event_schemas().map(|schema| event_topic(schema.event_type)).collect();
+    let topics: BTreeSet<_> = rustok_events::event_schemas()
+        .map(|schema| event_topic(schema.event_type))
+        .collect();
     for broker in [&old, &new] {
         for topic in &topics {
             create_group(broker, JOURNAL_MODULE_GROUP, topic).await?;
         }
         create_group(broker, MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC).await?;
-        create_group(broker, FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC).await?;
+        create_group(
+            broker,
+            FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
+            FORUM_SEARCH_CONTRACT_TOPIC,
+        )
+        .await?;
     }
-    create_group(&old, SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC).await?;
+    create_group(
+        &old,
+        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+        SOCIAL_GRAPH_INDEX_TOPIC,
+    )
+    .await?;
     let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route).await?;
     let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route).await?;
     let store = SocialGraphIndexDlqReceiptStore::new(db.clone());
@@ -151,12 +220,18 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
     let taxonomy = ServerForumTaxonomyPort::shared(db.clone());
     let mut extensions = ModuleRuntimeExtensions::default();
     extensions.insert(taxonomy.clone());
-    extensions.insert(SharedStaticModuleSettingsReader(Arc::new(PublicForumSettings)));
-    let projection = ForumSearchProjectionSourceFactory.build_with_extensions(db.clone(), &extensions);
+    extensions.insert(SharedStaticModuleSettingsReader(Arc::new(
+        PublicForumSettings,
+    )));
+    let projection =
+        ForumSearchProjectionSourceFactory.build_with_extensions(db.clone(), &extensions);
     let reconciler = ForumProjectionReconciler::with_owner_revision_source(
-        db.clone(), projection, ServerForumProjectionOwnerRevisionSourcePort::shared(db.clone()),
+        db.clone(),
+        projection,
+        ServerForumProjectionOwnerRevisionSourcePort::shared(db.clone()),
     );
-    let forum_owner = CategoryService::new(db.clone()).with_taxonomy_port(taxonomy)
+    let forum_owner = CategoryService::new(db.clone())
+        .with_taxonomy_port(taxonomy)
         .with_event_bus(TransactionalEventBus::new(transport.clone()));
     let forum = ForumSearchOfflineRouteSettlement;
     let build = ModuleBuildOfflineRouteSettlement { max_rows: 8 };
@@ -164,7 +239,10 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
     // Leave the Forum inbox unresolved after broker drain in both generations.
     // This makes it possible to prove that all other completed owners cannot
     // authorize the transition or retirement on its behalf.
-    let deliver = |broker: Arc<IggyTransport>, revision: i64, physical_group: String, physical_generation: i64| {
+    let deliver = |broker: Arc<IggyTransport>,
+                   revision: i64,
+                   physical_group: String,
+                   physical_generation: i64| {
         let db = db.clone();
         let slot = slot.clone();
         let replication = replication.clone();
@@ -173,27 +251,51 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
         let transport = transport.clone();
         let forum_owner = &forum_owner;
         async move {
-            let publisher = transport.open_publisher(replication, broker.clone()).await?;
+            let publisher = transport
+                .open_publisher(replication, broker.clone())
+                .await?;
             let (reliability, events) = database_publisher(&db).await?;
             assert_eq!(reliability, ReliabilityLevel::Streaming);
             let service = SeaOrmModuleBuildService::with_infrastructure(
-                db.clone(), ControlPlaneInfrastructure::default().with_transactional_event_writer(Arc::new(events)),
+                db.clone(),
+                ControlPlaneInfrastructure::default()
+                    .with_transactional_event_writer(Arc::new(events)),
             );
-            let source = IggyModuleBuildDeliverySource::open_for_database(db.clone(), broker.clone()).await?;
+            let source =
+                IggyModuleBuildDeliverySource::open_for_database(db.clone(), broker.clone())
+                    .await?;
             let (prepared, generation) = SocialGraphIndexConsumer::prepare_admitted_standalone(
-                db.clone(), broker.admitted_route_fingerprint(),
-            ).await?;
+                db.clone(),
+                broker.admitted_route_fingerprint(),
+            )
+            .await?;
             let social = prepared.into_consumer();
             assert_eq!(social.physical_group(), physical_group);
             assert_eq!(generation, physical_generation);
             let (stop, stopped) = watch::channel(false);
-            let host = journal_module_delivery(&db, broker.clone(), listeners, |target| target).start(stopped.clone()).await?;
+            let host = journal_module_delivery(&db, broker.clone(), listeners, |target| target)
+                .start(stopped.clone())
+                .await?;
             let runtime = IggyConsumerRuntime::new_journal(broker.clone(), db.clone());
-            let social_cursor = runtime.open_contract_consumer(&physical_group, SOCIAL_GRAPH_INDEX_TOPIC, &stopped)
-                .await.map_err(|error| error.to_string())?.ok_or("Social Graph cursor refused")?;
-            let forum_cursor = runtime.open_contract_consumer(FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC, &stopped)
-                .await.map_err(|error| error.to_string())?.ok_or("Forum cursor refused")?;
-            let worker = TerminalWorker { db: db.clone(), broker: broker.clone(), calls };
+            let social_cursor = runtime
+                .open_contract_consumer(&physical_group, SOCIAL_GRAPH_INDEX_TOPIC, &stopped)
+                .await
+                .map_err(|error| error.to_string())?
+                .ok_or("Social Graph cursor refused")?;
+            let forum_cursor = runtime
+                .open_contract_consumer(
+                    FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
+                    FORUM_SEARCH_CONTRACT_TOPIC,
+                    &stopped,
+                )
+                .await
+                .map_err(|error| error.to_string())?
+                .ok_or("Forum cursor refused")?;
+            let worker = TerminalWorker {
+                db: db.clone(),
+                broker: broker.clone(),
+                calls,
+            };
             let consumer = ModuleBuildDeliveryConsumer::new(&service, &worker);
 
             let delivered: TestResult<_> = async {
@@ -460,6 +562,7 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
     new_closed?;
     db.execute_unprepared(&format!(
         "SELECT pg_catalog.pg_drop_replication_slot('{slot}'); DROP PUBLICATION {slot}"
-    )).await?;
+    ))
+    .await?;
     Ok(())
 }

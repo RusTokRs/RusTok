@@ -147,7 +147,8 @@ impl CacheBackend for ObservedCacheBackend {
         value: Vec<u8>,
         ttl: Option<Duration>,
     ) -> CacheResult<CacheCompareAndSetOutcome> {
-        self.compare_and_set_at_epoch(self.write_epoch(), key, expected, value, ttl).await
+        self.compare_and_set_at_epoch(self.write_epoch(), key, expected, value, ttl)
+            .await
     }
 
     async fn compare_and_set_at_epoch(
@@ -321,7 +322,11 @@ mod tests {
             .compare_and_set("key", b"old", b"new".to_vec(), None)
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("atomic cache compare-and-set is not supported"));
+        assert!(
+            error
+                .to_string()
+                .contains("atomic cache compare-and-set is not supported")
+        );
 
         assert_eq!(
             metrics.snapshot(),

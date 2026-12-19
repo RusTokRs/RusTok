@@ -2,12 +2,14 @@
 use crate::{core, i18n::t};
 use leptos::prelude::*;
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_ARCHIVE_LABEL_ATTRIBUTE, BLOG_ARCHIVE_LABEL_MAX_LENGTH, BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
-    BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE,
-    BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_LATEST_TAG_ATTRIBUTE, BLOG_SEARCH_CATEGORY_ATTRIBUTE,
-    BLOG_STORY_BYLINE_ATTRIBUTE,
-    BLOG_STORY_EXCERPT_ATTRIBUTE, BLOG_TAG_LIMIT_ATTRIBUTE, BlogCategoryContent, BlogCategoryDepth, BlogCategoryLimit, BlogEditorialSlot, BlogFeaturedLayout,
-    BlogFeaturedSource, BlogLatestLayout, BlogLatestLimit, BlogStoryByline, BlogStoryExcerpt, BlogTagLimit,
+    BLOG_ARCHIVE_LABEL_ATTRIBUTE, BLOG_ARCHIVE_LABEL_MAX_LENGTH, BLOG_CATEGORY_CONTENT_ATTRIBUTE,
+    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE,
+    BLOG_FEATURED_LAYOUT_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE,
+    BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE,
+    BLOG_LATEST_TAG_ATTRIBUTE, BLOG_SEARCH_CATEGORY_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE,
+    BLOG_STORY_EXCERPT_ATTRIBUTE, BLOG_TAG_LIMIT_ATTRIBUTE, BlogCategoryContent, BlogCategoryDepth,
+    BlogCategoryLimit, BlogEditorialSlot, BlogFeaturedLayout, BlogFeaturedSource, BlogLatestLayout,
+    BlogLatestLimit, BlogStoryByline, BlogStoryExcerpt, BlogTagLimit,
 };
 use rustok_page_builder_admin::AdminCanvasController;
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Select, SelectOption, Size};
@@ -57,9 +59,8 @@ pub struct BlogTagOption {
     pub name: String,
 }
 
-pub type BlogTagDirectoryFuture = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<Vec<BlogTagOption>, String>> + Send>,
->;
+pub type BlogTagDirectoryFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<BlogTagOption>, String>> + Send>>;
 
 #[derive(Clone, Copy)]
 pub struct BlogTagDirectory(pub fn(String) -> BlogTagDirectoryFuture);
@@ -112,7 +113,15 @@ pub(crate) fn blog_editorial_settings(
         None,
         None,
     );
-    let tags = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Tags, None, None, None);
+    let tags = blog_slot_settings(
+        controller,
+        can_edit,
+        locale,
+        BlogEditorialSlot::Tags,
+        None,
+        None,
+        None,
+    );
     let search = blog_slot_settings(
         controller,
         can_edit,
@@ -122,7 +131,15 @@ pub(crate) fn blog_editorial_settings(
         Some(&load_categories),
         None,
     );
-    let archive = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Archive, None, None, None);
+    let archive = blog_slot_settings(
+        controller,
+        can_edit,
+        locale,
+        BlogEditorialSlot::Archive,
+        None,
+        None,
+        None,
+    );
     view! { {featured}{latest}{categories}{search}{tags}{archive} }.into_any()
 }
 
@@ -206,13 +223,20 @@ fn blog_slot_settings(
                     .to_owned()
             });
             let read_attribute = |attribute| {
-                component.attributes.get(attribute).and_then(serde_json::Value::as_str)
+                component
+                    .attributes
+                    .get(attribute)
+                    .and_then(serde_json::Value::as_str)
             };
             let archive_label = (slot == BlogEditorialSlot::Archive).then(|| {
-                read_attribute(BLOG_ARCHIVE_LABEL_ATTRIBUTE).unwrap_or_default().to_owned()
+                read_attribute(BLOG_ARCHIVE_LABEL_ATTRIBUTE)
+                    .unwrap_or_default()
+                    .to_owned()
             });
             let latest_tag = (slot == BlogEditorialSlot::Latest).then(|| {
-                read_attribute(BLOG_LATEST_TAG_ATTRIBUTE).unwrap_or_default().to_owned()
+                read_attribute(BLOG_LATEST_TAG_ATTRIBUTE)
+                    .unwrap_or_default()
+                    .to_owned()
             });
             let category = match slot {
                 BlogEditorialSlot::Latest | BlogEditorialSlot::Search => {
@@ -221,7 +245,8 @@ fn blog_slot_settings(
                     } else {
                         BLOG_LATEST_CATEGORY_ATTRIBUTE
                     };
-                    let saved = read_attribute(attribute).map(str::trim)
+                    let saved = read_attribute(attribute)
+                        .map(str::trim)
                         .filter(|value| slot == BlogEditorialSlot::Search || !value.is_empty())
                         .map(str::to_owned);
                     Some((attribute, saved))
@@ -236,14 +261,19 @@ fn blog_slot_settings(
             });
             let layout = match slot {
                 BlogEditorialSlot::Featured => Some(EditorialPresentation::FeaturedLayout(
-                    BlogFeaturedLayout::from_attribute(read_attribute(BLOG_FEATURED_LAYOUT_ATTRIBUTE)),
+                    BlogFeaturedLayout::from_attribute(read_attribute(
+                        BLOG_FEATURED_LAYOUT_ATTRIBUTE,
+                    )),
                 )),
                 BlogEditorialSlot::Latest => Some(EditorialPresentation::LatestLayout(
                     BlogLatestLayout::from_attribute(read_attribute(BLOG_LATEST_LAYOUT_ATTRIBUTE)),
                 )),
                 _ => None,
             };
-            let story_slot = matches!(slot, BlogEditorialSlot::Featured | BlogEditorialSlot::Latest);
+            let story_slot = matches!(
+                slot,
+                BlogEditorialSlot::Featured | BlogEditorialSlot::Latest
+            );
             let byline = story_slot.then(|| {
                 BlogStoryByline::from_attribute(read_attribute(BLOG_STORY_BYLINE_ATTRIBUTE))
             });
@@ -278,14 +308,17 @@ fn blog_slot_settings(
         let title = lookup.title.clone();
         Resource::new(|| (), move |_| (loader.0)(locale.clone(), title.clone()))
     });
-    let article_search = article_directory.map(|(_, document_locale, lookup)| {
-        article_search_form(lookup, document_locale, locale)
-    });
-    let categories = load_categories.filter(|_| has_editable_block).and_then(|load| load());
-    let tag_options = tag_directory.filter(|_| has_editable_block).map(|(loader, locale)| {
-        let locale = locale.to_owned();
-        Resource::new(|| (), move |_| (loader.0)(locale.clone()))
-    });
+    let article_search = article_directory
+        .map(|(_, document_locale, lookup)| article_search_form(lookup, document_locale, locale));
+    let categories = load_categories
+        .filter(|_| has_editable_block)
+        .and_then(|load| load());
+    let tag_options = tag_directory
+        .filter(|_| has_editable_block)
+        .map(|(loader, locale)| {
+            let locale = locale.to_owned();
+            Resource::new(|| (), move |_| (loader.0)(locale.clone()))
+        });
 
     let (title, label, apply, help, options) = match slot {
         BlogEditorialSlot::Latest => {
@@ -388,9 +421,17 @@ fn blog_slot_settings(
             ],
         ),
         BlogEditorialSlot::Tags => (
-            t(locale, "pages-builder-blog-tag-settings", "Blog tags settings"),
+            t(
+                locale,
+                "pages-builder-blog-tag-settings",
+                "Blog tags settings",
+            ),
             t(locale, "pages-builder-blog-tag-limit", "Number of tags"),
-            t(locale, "pages-builder-blog-tag-limit-apply", "Apply tag limit"),
+            t(
+                locale,
+                "pages-builder-blog-tag-limit-apply",
+                "Apply tag limit",
+            ),
             t(
                 locale,
                 "pages-builder-blog-tag-limit-help",
@@ -402,7 +443,11 @@ fn blog_slot_settings(
                 .collect::<Vec<_>>(),
         ),
         BlogEditorialSlot::Search => (
-            t(locale, "pages-builder-blog-search-settings", "Blog search settings"),
+            t(
+                locale,
+                "pages-builder-blog-search-settings",
+                "Blog search settings",
+            ),
             String::new(),
             String::new(),
             t(
@@ -413,11 +458,18 @@ fn blog_slot_settings(
             Vec::new(),
         ),
         BlogEditorialSlot::Archive => (
-            t(locale, "pages-builder-blog-archive-settings", "Archive link settings"),
+            t(
+                locale,
+                "pages-builder-blog-archive-settings",
+                "Archive link settings",
+            ),
             String::new(),
             String::new(),
-            t(locale, "pages-builder-blog-archive-help",
-                "This only changes the button text. It always opens the Blog archive."),
+            t(
+                locale,
+                "pages-builder-blog-archive-help",
+                "This only changes the button text. It always opens the Blog archive.",
+            ),
             Vec::new(),
         ),
         BlogEditorialSlot::Rss => {
@@ -551,82 +603,184 @@ fn appearance_picker(
         EditorialPresentation::Byline(byline) => (
             BLOG_STORY_BYLINE_ATTRIBUTE,
             byline.marker(),
-            t(locale, "pages-builder-blog-byline-label", "Author and date on cards"),
+            t(
+                locale,
+                "pages-builder-blog-byline-label",
+                "Author and date on cards",
+            ),
             t(locale, "pages-builder-blog-byline-apply", "Apply byline"),
-            BlogStoryByline::ALL.into_iter().map(|mode| {
-                let caption = match mode {
-                    BlogStoryByline::Both => t(locale, "pages-builder-blog-byline-both", "Author and date"),
-                    BlogStoryByline::Author => t(locale, "pages-builder-blog-byline-author", "Author only"),
-                    BlogStoryByline::Date => t(locale, "pages-builder-blog-byline-date", "Date only"),
-                    BlogStoryByline::Hidden => t(locale, "pages-builder-blog-byline-hidden", "Hide both"),
-                };
-                SelectOption::new(mode.marker(), caption)
-            }).collect::<Vec<_>>(),
+            BlogStoryByline::ALL
+                .into_iter()
+                .map(|mode| {
+                    let caption = match mode {
+                        BlogStoryByline::Both => {
+                            t(locale, "pages-builder-blog-byline-both", "Author and date")
+                        }
+                        BlogStoryByline::Author => {
+                            t(locale, "pages-builder-blog-byline-author", "Author only")
+                        }
+                        BlogStoryByline::Date => {
+                            t(locale, "pages-builder-blog-byline-date", "Date only")
+                        }
+                        BlogStoryByline::Hidden => {
+                            t(locale, "pages-builder-blog-byline-hidden", "Hide both")
+                        }
+                    };
+                    SelectOption::new(mode.marker(), caption)
+                })
+                .collect::<Vec<_>>(),
         ),
         EditorialPresentation::Excerpt(excerpt) => (
             BLOG_STORY_EXCERPT_ATTRIBUTE,
             excerpt.marker(),
-            t(locale, "pages-builder-blog-excerpt-label", "Article excerpt"),
-            t(locale, "pages-builder-blog-excerpt-apply", "Apply excerpt setting"),
-            BlogStoryExcerpt::ALL.into_iter().map(|mode| {
-                let caption = match mode {
-                    BlogStoryExcerpt::Show => t(locale, "pages-builder-blog-excerpt-show", "Show when available"),
-                    BlogStoryExcerpt::Hide => t(locale, "pages-builder-blog-excerpt-hide", "Hide"),
-                };
-                SelectOption::new(mode.marker(), caption)
-            }).collect::<Vec<_>>(),
+            t(
+                locale,
+                "pages-builder-blog-excerpt-label",
+                "Article excerpt",
+            ),
+            t(
+                locale,
+                "pages-builder-blog-excerpt-apply",
+                "Apply excerpt setting",
+            ),
+            BlogStoryExcerpt::ALL
+                .into_iter()
+                .map(|mode| {
+                    let caption = match mode {
+                        BlogStoryExcerpt::Show => t(
+                            locale,
+                            "pages-builder-blog-excerpt-show",
+                            "Show when available",
+                        ),
+                        BlogStoryExcerpt::Hide => {
+                            t(locale, "pages-builder-blog-excerpt-hide", "Hide")
+                        }
+                    };
+                    SelectOption::new(mode.marker(), caption)
+                })
+                .collect::<Vec<_>>(),
         ),
         EditorialPresentation::CategoryContent(content) => (
             BLOG_CATEGORY_CONTENT_ATTRIBUTE,
             content.marker(),
-            t(locale, "pages-builder-blog-category-content-label", "Which categories to show"),
-            t(locale, "pages-builder-blog-category-content-apply", "Apply category filter"),
-            BlogCategoryContent::ALL.into_iter().map(|mode| {
-                let caption = match mode {
-                    BlogCategoryContent::All => t(locale, "pages-builder-blog-category-content-all", "All categories"),
-                    BlogCategoryContent::Published => t(locale, "pages-builder-blog-category-content-published", "Only with published articles"),
-                };
-                SelectOption::new(mode.marker(), caption)
-            }).collect::<Vec<_>>(),
+            t(
+                locale,
+                "pages-builder-blog-category-content-label",
+                "Which categories to show",
+            ),
+            t(
+                locale,
+                "pages-builder-blog-category-content-apply",
+                "Apply category filter",
+            ),
+            BlogCategoryContent::ALL
+                .into_iter()
+                .map(|mode| {
+                    let caption = match mode {
+                        BlogCategoryContent::All => t(
+                            locale,
+                            "pages-builder-blog-category-content-all",
+                            "All categories",
+                        ),
+                        BlogCategoryContent::Published => t(
+                            locale,
+                            "pages-builder-blog-category-content-published",
+                            "Only with published articles",
+                        ),
+                    };
+                    SelectOption::new(mode.marker(), caption)
+                })
+                .collect::<Vec<_>>(),
         ),
         EditorialPresentation::CategoryLimit(limit) => (
             BLOG_CATEGORY_LIMIT_ATTRIBUTE,
             limit.marker(),
-            t(locale, "pages-builder-blog-category-limit-label", "Number of categories"),
-            t(locale, "pages-builder-blog-category-limit-apply", "Apply category limit"),
-            BlogCategoryLimit::ALL.into_iter().map(|mode| {
-                let caption = mode.count().map_or_else(
-                    || t(locale, "pages-builder-blog-category-limit-all", "All categories"),
-                    |count| count.to_string(),
-                );
-                SelectOption::new(mode.marker(), caption)
-            }).collect::<Vec<_>>(),
+            t(
+                locale,
+                "pages-builder-blog-category-limit-label",
+                "Number of categories",
+            ),
+            t(
+                locale,
+                "pages-builder-blog-category-limit-apply",
+                "Apply category limit",
+            ),
+            BlogCategoryLimit::ALL
+                .into_iter()
+                .map(|mode| {
+                    let caption = mode.count().map_or_else(
+                        || {
+                            t(
+                                locale,
+                                "pages-builder-blog-category-limit-all",
+                                "All categories",
+                            )
+                        },
+                        |count| count.to_string(),
+                    );
+                    SelectOption::new(mode.marker(), caption)
+                })
+                .collect::<Vec<_>>(),
         ),
         EditorialPresentation::FeaturedLayout(layout) => (
             BLOG_FEATURED_LAYOUT_ATTRIBUTE,
             layout.marker(),
-            t(locale, "pages-builder-blog-featured-layout-label", "Cover placement"),
-            t(locale, "pages-builder-blog-featured-layout-apply", "Apply layout"),
-            BlogFeaturedLayout::ALL.into_iter().map(|mode| {
-                let caption = match mode {
-                    BlogFeaturedLayout::Split => t(locale, "pages-builder-blog-featured-layout-split", "Beside the text"),
-                    BlogFeaturedLayout::Wide => t(locale, "pages-builder-blog-featured-layout-wide", "Above the text"),
-                };
-                SelectOption::new(mode.marker(), caption)
-            }).collect::<Vec<_>>(),
+            t(
+                locale,
+                "pages-builder-blog-featured-layout-label",
+                "Cover placement",
+            ),
+            t(
+                locale,
+                "pages-builder-blog-featured-layout-apply",
+                "Apply layout",
+            ),
+            BlogFeaturedLayout::ALL
+                .into_iter()
+                .map(|mode| {
+                    let caption = match mode {
+                        BlogFeaturedLayout::Split => t(
+                            locale,
+                            "pages-builder-blog-featured-layout-split",
+                            "Beside the text",
+                        ),
+                        BlogFeaturedLayout::Wide => t(
+                            locale,
+                            "pages-builder-blog-featured-layout-wide",
+                            "Above the text",
+                        ),
+                    };
+                    SelectOption::new(mode.marker(), caption)
+                })
+                .collect::<Vec<_>>(),
         ),
         EditorialPresentation::LatestLayout(layout) => (
             BLOG_LATEST_LAYOUT_ATTRIBUTE,
             layout.marker(),
-            t(locale, "pages-builder-blog-latest-layout-label", "Card layout"),
-            t(locale, "pages-builder-blog-latest-layout-apply", "Apply layout"),
-            BlogLatestLayout::ALL.into_iter().map(|mode| {
-                let caption = match mode {
-                    BlogLatestLayout::Grid => t(locale, "pages-builder-blog-latest-layout-grid", "Grid"),
-                    BlogLatestLayout::List => t(locale, "pages-builder-blog-latest-layout-list", "List"),
-                };
-                SelectOption::new(mode.marker(), caption)
-            }).collect::<Vec<_>>(),
+            t(
+                locale,
+                "pages-builder-blog-latest-layout-label",
+                "Card layout",
+            ),
+            t(
+                locale,
+                "pages-builder-blog-latest-layout-apply",
+                "Apply layout",
+            ),
+            BlogLatestLayout::ALL
+                .into_iter()
+                .map(|mode| {
+                    let caption = match mode {
+                        BlogLatestLayout::Grid => {
+                            t(locale, "pages-builder-blog-latest-layout-grid", "Grid")
+                        }
+                        BlogLatestLayout::List => {
+                            t(locale, "pages-builder-blog-latest-layout-list", "List")
+                        }
+                    };
+                    SelectOption::new(mode.marker(), caption)
+                })
+                .collect::<Vec<_>>(),
         ),
     };
     let options = StoredValue::new(options);
@@ -665,14 +819,42 @@ fn category_picker(
     let all = if is_search {
         t(locale, "pages-builder-blog-search-all", "Entire blog")
     } else {
-        t(locale, "pages-builder-blog-latest-category-all", "All categories")
+        t(
+            locale,
+            "pages-builder-blog-latest-category-all",
+            "All categories",
+        )
     };
-    let apply = t(locale, "pages-builder-blog-latest-category-apply", "Apply category");
-    let clear = t(locale, "pages-builder-blog-latest-category-clear", "Clear category filter");
-    let unavailable = t(locale, "pages-builder-blog-latest-category-unavailable", "The Blog category list is unavailable.");
-    let missing = t(locale, "pages-builder-blog-latest-category-missing", "The saved category is unavailable. Choose another or clear the filter.");
-    let loading = t(locale, "pages-builder-blog-latest-category-loading", "Loading Blog categories…");
-    let choose = t(locale, "pages-builder-blog-latest-category-choose", "Choose a category");
+    let apply = t(
+        locale,
+        "pages-builder-blog-latest-category-apply",
+        "Apply category",
+    );
+    let clear = t(
+        locale,
+        "pages-builder-blog-latest-category-clear",
+        "Clear category filter",
+    );
+    let unavailable = t(
+        locale,
+        "pages-builder-blog-latest-category-unavailable",
+        "The Blog category list is unavailable.",
+    );
+    let missing = t(
+        locale,
+        "pages-builder-blog-latest-category-missing",
+        "The saved category is unavailable. Choose another or clear the filter.",
+    );
+    let loading = t(
+        locale,
+        "pages-builder-blog-latest-category-loading",
+        "Loading Blog categories…",
+    );
+    let choose = t(
+        locale,
+        "pages-builder-blog-latest-category-choose",
+        "Choose a category",
+    );
     let component = StoredValue::new(component);
     let selected = StoredValue::new(selected);
     let has_category = selected.with_value(Option::is_some);
@@ -734,13 +916,32 @@ fn latest_tag_picker(
     options: TagOptions,
     locale: Option<&str>,
 ) -> AnyView {
-    let loading = t(locale, "pages-builder-blog-latest-tag-loading", "Loading Blog tags…");
-    let unavailable = t(locale, "pages-builder-blog-latest-tag-unavailable",
-        "Tag suggestions are unavailable. You can enter a tag below.");
-    let empty = t(locale, "pages-builder-blog-latest-tag-empty", "No tags to suggest.");
+    let loading = t(
+        locale,
+        "pages-builder-blog-latest-tag-loading",
+        "Loading Blog tags…",
+    );
+    let unavailable = t(
+        locale,
+        "pages-builder-blog-latest-tag-unavailable",
+        "Tag suggestions are unavailable. You can enter a tag below.",
+    );
+    let empty = t(
+        locale,
+        "pages-builder-blog-latest-tag-empty",
+        "No tags to suggest.",
+    );
     let captions = (
-        t(locale, "pages-builder-blog-latest-tag-picker", "Suggested Blog tags"),
-        t(locale, "pages-builder-blog-latest-tag-choose", "Choose by name"),
+        t(
+            locale,
+            "pages-builder-blog-latest-tag-picker",
+            "Suggested Blog tags",
+        ),
+        t(
+            locale,
+            "pages-builder-blog-latest-tag-choose",
+            "Choose by name",
+        ),
         t(locale, "pages-builder-blog-latest-tag-use", "Use this tag"),
     );
     view! {
@@ -769,10 +970,15 @@ fn latest_tag_picker_form(
     } else {
         String::new()
     };
-    let options = StoredValue::new(items.into_iter().map(|item| {
-        let label = format!("{} ({})", item.name, item.slug);
-        SelectOption::new(item.slug, label)
-    }).collect::<Vec<_>>());
+    let options = StoredValue::new(
+        items
+            .into_iter()
+            .map(|item| {
+                let label = format!("{} ({})", item.name, item.slug);
+                SelectOption::new(item.slug, label)
+            })
+            .collect::<Vec<_>>(),
+    );
     view! {
         <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property"
             data-pages-blog-latest-tag-picker="true">
@@ -790,14 +996,27 @@ fn latest_tag_picker_form(
     }.into_any()
 }
 
-fn latest_tag_editor(component_id: String, value: String, disabled: bool, locale: Option<&str>) -> AnyView {
-    let label = t(locale, "pages-builder-blog-latest-tag", "Tag (name or slug)");
+fn latest_tag_editor(
+    component_id: String,
+    value: String,
+    disabled: bool,
+    locale: Option<&str>,
+) -> AnyView {
+    let label = t(
+        locale,
+        "pages-builder-blog-latest-tag",
+        "Tag (name or slug)",
+    );
     let help = t(
         locale,
         "pages-builder-blog-latest-tag-help",
         "If a category is set, articles must match both filters. Leave empty to remove the tag filter.",
     );
-    let apply = t(locale, "pages-builder-blog-latest-tag-apply", "Save tag filter");
+    let apply = t(
+        locale,
+        "pages-builder-blog-latest-tag-apply",
+        "Save tag filter",
+    );
     view! {
         <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property">
             <input type="hidden" name="component_id" value=component_id />
@@ -812,15 +1031,32 @@ fn latest_tag_editor(component_id: String, value: String, disabled: bool, locale
             <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit"
                 class="w-fit" disabled=disabled>{apply}</Button>
         </form>
-    }.into_any()
+    }
+    .into_any()
 }
 
-fn archive_label_editor(component_id: String, value: String, disabled: bool, locale: Option<&str>) -> AnyView {
+fn archive_label_editor(
+    component_id: String,
+    value: String,
+    disabled: bool,
+    locale: Option<&str>,
+) -> AnyView {
     let label = t(locale, "pages-builder-blog-archive-label", "Button text");
-    let placeholder = t(locale, "pages-builder-blog-archive-default", "Use the default button text");
-    let help = t(locale, "pages-builder-blog-archive-label-help",
-        "Leave empty to use the default text in the storefront language. Publish the page to apply.");
-    let apply = t(locale, "pages-builder-blog-archive-apply", "Save button text");
+    let placeholder = t(
+        locale,
+        "pages-builder-blog-archive-default",
+        "Use the default button text",
+    );
+    let help = t(
+        locale,
+        "pages-builder-blog-archive-label-help",
+        "Leave empty to use the default text in the storefront language. Publish the page to apply.",
+    );
+    let apply = t(
+        locale,
+        "pages-builder-blog-archive-apply",
+        "Save button text",
+    );
     view! {
         <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property">
             <input type="hidden" name="component_id" value=component_id />
@@ -843,8 +1079,16 @@ fn article_search_form(
     document_locale: &str,
     locale: Option<&str>,
 ) -> AnyView {
-    let label = t(locale, "pages-builder-blog-featured-search-title", "Published article title");
-    let submit = t(locale, "pages-builder-blog-featured-search-submit", "Find articles");
+    let label = t(
+        locale,
+        "pages-builder-blog-featured-search-title",
+        "Published article title",
+    );
+    let submit = t(
+        locale,
+        "pages-builder-blog-featured-search-submit",
+        "Find articles",
+    );
     let list_page = lookup.list_page.clone();
     let unpublished_edits = lookup.unpublished_edits.clone();
     view! {
@@ -873,9 +1117,17 @@ fn article_picker(
     locale: Option<&str>,
 ) -> AnyView {
     let label = if searching {
-        t(locale, "pages-builder-blog-featured-search-results", "Matching published articles")
+        t(
+            locale,
+            "pages-builder-blog-featured-search-results",
+            "Matching published articles",
+        )
     } else {
-        t(locale, "pages-builder-blog-featured-picker", "Recent published articles")
+        t(
+            locale,
+            "pages-builder-blog-featured-picker",
+            "Recent published articles",
+        )
     };
     let choose = t(
         locale,
@@ -898,9 +1150,17 @@ fn article_picker(
         "Article suggestions are unavailable. You can enter a slug below.",
     );
     let empty = if searching {
-        t(locale, "pages-builder-blog-featured-search-empty", "No published articles match that title.")
+        t(
+            locale,
+            "pages-builder-blog-featured-search-empty",
+            "No published articles match that title.",
+        )
     } else {
-        t(locale, "pages-builder-blog-featured-picker-empty", "No published articles to suggest.")
+        t(
+            locale,
+            "pages-builder-blog-featured-picker-empty",
+            "No published articles to suggest.",
+        )
     };
     view! {
         <Suspense fallback=move || view! { <p role="status" class="text-xs">{loading.clone()}</p> }>
@@ -1031,7 +1291,10 @@ mod tests {
             .to_html()
         });
         assert!(html.contains(r#"method="get""#), "{html}");
-        assert!(html.contains(r##"action="#pages-blog-featured-article-search""##), "{html}");
+        assert!(
+            html.contains(r##"action="#pages-blog-featured-article-search""##),
+            "{html}"
+        );
         assert!(!html.contains("data-fly-intent-form"), "{html}");
         for (name, value) in [
             (rustok_ui_core::AdminQueryKey::PageId.as_str(), "page-42"),
@@ -1057,9 +1320,13 @@ mod tests {
             latest_tag_picker_form(
                 "recent-data".into(),
                 "design-systems",
-                vec![BlogTagOption { slug: "design-systems".into(), name: "Design & Systems".into() }],
+                vec![BlogTagOption {
+                    slug: "design-systems".into(),
+                    name: "Design & Systems".into(),
+                }],
                 ("Suggestions".into(), "Choose".into(), "Use this tag".into()),
-            ).to_html()
+            )
+            .to_html()
         });
         for expected in [
             r#"data-fly-intent-form="patch_component_property""#,
@@ -1070,9 +1337,14 @@ mod tests {
         ] {
             assert!(html.contains(expected), "missing {expected}: {html}");
         }
-        assert!(html.split('>').any(|tag| {
-            tag.contains("<option") && tag.contains(r#"value="design-systems""#) && tag.contains("selected")
-        }), "{html}");
+        assert!(
+            html.split('>').any(|tag| {
+                tag.contains("<option")
+                    && tag.contains(r#"value="design-systems""#)
+                    && tag.contains("selected")
+            }),
+            "{html}"
+        );
     }
 
     #[test]
@@ -1247,7 +1519,12 @@ mod tests {
             ("search-data", BLOG_SEARCH_CATEGORY_ATTRIBUTE),
         ] {
             let remove_category = BrowserIntentEnvelope::patch_component_property(
-                "pages-test", id, "attribute", attribute, "", true,
+                "pages-test",
+                id,
+                "attribute",
+                attribute,
+                "",
+                true,
             )
             .with_page_context(
                 Some("home".to_string()),
@@ -1258,7 +1535,14 @@ mod tests {
             let component = controller.editor().document().component(id).unwrap();
             assert!(!component.attributes.contains_key(attribute));
         }
-        let latest = controller.editor().document().component("recent-data").unwrap();
-        assert_eq!(latest.attributes[BLOG_LATEST_LIMIT_ATTRIBUTE].as_str(), Some("auto"));
+        let latest = controller
+            .editor()
+            .document()
+            .component("recent-data")
+            .unwrap();
+        assert_eq!(
+            latest.attributes[BLOG_LATEST_LIMIT_ATTRIBUTE].as_str(),
+            Some("auto")
+        );
     }
 }

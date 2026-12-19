@@ -15,9 +15,9 @@ use crate::transport;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
 #[cfg(not(target_arch = "wasm32"))]
 use leptos_ui_routing::read_route_query_value;
+use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_page_builder::runtime_context::{
     PageBuilderRuntimeExampleRequest, generate_page_builder_runtime_example,
@@ -1969,11 +1969,14 @@ fn PagesFlyBuilder(
         RuntimeContextScenario::new("generated", "Generated example", generated_context.clone()),
     ]);
     let section_blocks = use_context::<rustok_ui_core::UiEnabledModules>()
-        .map(|enabled| PagesSectionBlockAdmission::from_enabled_modules(enabled.0.iter().map(String::as_str)))
+        .map(|enabled| {
+            PagesSectionBlockAdmission::from_enabled_modules(enabled.0.iter().map(String::as_str))
+        })
         .unwrap_or_default();
     let shop_catalog = section_blocks.shop_catalog;
     let contribution_assembly = Arc::new(build_pages_admin_contribution_registry_with_sections(
-        &pages_admin_contribution_policy(), section_blocks,
+        &pages_admin_contribution_policy(),
+        section_blocks,
     ));
     let editor_policy = {
         let user = current_user.get();

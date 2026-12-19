@@ -1,7 +1,9 @@
 use async_graphql::{Context, Enum, ErrorExtensions, Object, Result};
 use rustok_api::{
-    AuthContext, RequestContext, TenantContext, graphql::{GraphqlRuntimeInputs, require_module_enabled},
-    graphql::resolve_graphql_locale, graphql::require_modules_enabled,
+    AuthContext, RequestContext, TenantContext,
+    graphql::require_modules_enabled,
+    graphql::resolve_graphql_locale,
+    graphql::{GraphqlRuntimeInputs, require_module_enabled},
 };
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
@@ -54,7 +56,10 @@ impl PagesQuery {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         PageService::new(db.clone(), event_bus.clone())
-            .with_homepage_channel_host(ctx.data_opt::<GraphqlRuntimeInputs>().map(|inputs| inputs.host()))
+            .with_homepage_channel_host(
+                ctx.data_opt::<GraphqlRuntimeInputs>()
+                    .map(|inputs| inputs.host()),
+            )
             .storefront_home_with_cache(
                 scope.tenant_id,
                 &locale,
@@ -87,7 +92,10 @@ impl PagesQuery {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         PageService::new(db.clone(), event_bus.clone())
-            .with_homepage_channel_host(ctx.data_opt::<GraphqlRuntimeInputs>().map(|inputs| inputs.host()))
+            .with_homepage_channel_host(
+                ctx.data_opt::<GraphqlRuntimeInputs>()
+                    .map(|inputs| inputs.host()),
+            )
             .storefront_section_home_with_cache(
                 scope.tenant_id,
                 section,
@@ -112,7 +120,10 @@ impl PagesQuery {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         PageService::new(db.clone(), event_bus.clone())
-            .with_homepage_channel_host(ctx.data_opt::<GraphqlRuntimeInputs>().map(|inputs| inputs.host()))
+            .with_homepage_channel_host(
+                ctx.data_opt::<GraphqlRuntimeInputs>()
+                    .map(|inputs| inputs.host()),
+            )
             .storefront_category_layout_with_cache(
                 scope.tenant_id,
                 &locale,
@@ -566,7 +577,10 @@ async fn storefront_assignment_scope(
     ctx: &Context<'_>,
     section_modules: &[&str],
 ) -> Result<StorefrontAssignmentScope> {
-    let modules = [MODULE_SLUG].into_iter().chain(section_modules.iter().copied()).collect::<Vec<_>>();
+    let modules = [MODULE_SLUG]
+        .into_iter()
+        .chain(section_modules.iter().copied())
+        .collect::<Vec<_>>();
     require_modules_enabled(ctx, &modules).await?;
     let tenant = ctx.data::<TenantContext>()?;
     let tenant_id = query_tenant_id(
@@ -593,15 +607,24 @@ async fn storefront_assignment_scope(
     for module in modules {
         ensure_public_channel_module_enabled(&channels, tenant_id, request, module).await?;
     }
-    let web_target = ctx.data_opt::<rustok_api::ChannelContext>()
-        .filter(|channel| channel.tenant_id == tenant_id
-            && channel.is_active
-            && Some(channel.id) == request.and_then(|request| request.channel_id)
-            && Some(channel.slug.as_str()) == channel_slug.as_deref()
-            && channel.target_type.as_deref() == Some("web_domain"))
+    let web_target = ctx
+        .data_opt::<rustok_api::ChannelContext>()
+        .filter(|channel| {
+            channel.tenant_id == tenant_id
+                && channel.is_active
+                && Some(channel.id) == request.and_then(|request| request.channel_id)
+                && Some(channel.slug.as_str()) == channel_slug.as_deref()
+                && channel.target_type.as_deref() == Some("web_domain")
+        })
         .and_then(|channel| channel.target_value.clone());
-    let channel = request.and_then(|request| request.channel_id).zip(channel_slug)
-        .map(|(id, slug)| crate::ChannelHomepageSelection { id, slug, web_domain: web_target });
+    let channel = request
+        .and_then(|request| request.channel_id)
+        .zip(channel_slug)
+        .map(|(id, slug)| crate::ChannelHomepageSelection {
+            id,
+            slug,
+            web_domain: web_target,
+        });
     Ok(StorefrontAssignmentScope {
         tenant_id,
         default_locale: tenant.default_locale.clone(),
@@ -826,8 +849,9 @@ mod tests {
     }
 
     fn channel_provider(db: &DatabaseConnection) -> crate::PagesChannelAvailability {
-        let host = rustok_api::HostRuntimeContext::new(db.clone())
-            .with_shared_value(rustok_channel::in_process_public_module_read_port(db.clone()));
+        let host = rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(
+            rustok_channel::in_process_public_module_read_port(db.clone()),
+        );
         crate::PagesChannelAvailability::from_host(&host)
     }
 
@@ -1018,9 +1042,14 @@ mod tests {
             correlation_id: "test-correlation-id".to_string(),
         };
 
-        let error = ensure_public_pages_channel_enabled(&channel_provider(&db), tenant_id, Some(&request_context), false)
-            .await
-            .expect_err("disabled binding should be reported");
+        let error = ensure_public_pages_channel_enabled(
+            &channel_provider(&db),
+            tenant_id,
+            Some(&request_context),
+            false,
+        )
+        .await
+        .expect_err("disabled binding should be reported");
 
         assert!(
             error.message.contains("resolved via host"),

@@ -1,8 +1,8 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
 #[cfg(target_arch = "wasm32")]
 use leptos::web_sys;
+use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
 use uuid::Uuid;
 
 use crate::core::{
@@ -42,9 +42,9 @@ pub(super) fn notification_scope_is_current(
     scope: ClientAuthScope,
 ) -> bool {
     scope.is_ready()
-        && auth.try_get_value().is_some_and(|auth| {
-            auth.client_scope_untracked() == scope && auth.is_authenticated()
-        })
+        && auth
+            .try_get_value()
+            .is_some_and(|auth| auth.client_scope_untracked() == scope && auth.is_authenticated())
 }
 
 #[component]
@@ -157,8 +157,7 @@ fn NotificationInboxWorkspace(
 
     // A retired workspace must not publish even if its provider is still alive.
     let is_current = move || {
-        summary_busy.try_get_untracked().is_some()
-            && notification_scope_is_current(auth, scope)
+        summary_busy.try_get_untracked().is_some() && notification_scope_is_current(auth, scope)
     };
 
     let load_more_groups = Callback::new(move |_: ()| {
@@ -225,14 +224,18 @@ fn NotificationInboxWorkspace(
             if !is_current() {
                 return;
             }
-            let result = load_notification_group_items_selected(context.get_value(), NotificationStorefrontGroupItemsRequest {
-                group_key: requested_group.clone(),
-                state: None,
-                cursor: None,
-                limit: ITEM_PAGE_SIZE,
-            })
+            let result = load_notification_group_items_selected(
+                context.get_value(),
+                NotificationStorefrontGroupItemsRequest {
+                    group_key: requested_group.clone(),
+                    state: None,
+                    cursor: None,
+                    limit: ITEM_PAGE_SIZE,
+                },
+            )
             .await;
-            if is_current() && items_request_nonce.get() == request_nonce
+            if is_current()
+                && items_request_nonce.get() == request_nonce
                 && expanded_group.get().as_deref() == Some(requested_group.as_str())
             {
                 match result {
@@ -269,14 +272,18 @@ fn NotificationInboxWorkspace(
             if !is_current() {
                 return;
             }
-            let result = load_notification_group_items_selected(context.get_value(), NotificationStorefrontGroupItemsRequest {
-                group_key: group_key.clone(),
-                state: None,
-                cursor: Some(cursor),
-                limit: ITEM_PAGE_SIZE,
-            })
+            let result = load_notification_group_items_selected(
+                context.get_value(),
+                NotificationStorefrontGroupItemsRequest {
+                    group_key: group_key.clone(),
+                    state: None,
+                    cursor: Some(cursor),
+                    limit: ITEM_PAGE_SIZE,
+                },
+            )
             .await;
-            if is_current() && items_request_nonce.get() == request_nonce
+            if is_current()
+                && items_request_nonce.get() == request_nonce
                 && expanded_group.get().as_deref() == Some(group_key.as_str())
             {
                 match result {
@@ -307,13 +314,16 @@ fn NotificationInboxWorkspace(
                 if !is_current() {
                     return;
                 }
-                let result = apply_notification_group_state_selected(context.get_value(), NotificationStorefrontGroupStateCommand {
-                    group_key: group_key.clone(),
-                    action,
-                    cursor: None,
-                    limit: GROUP_ACTION_PAGE_SIZE,
-                    idempotency_key,
-                })
+                let result = apply_notification_group_state_selected(
+                    context.get_value(),
+                    NotificationStorefrontGroupStateCommand {
+                        group_key: group_key.clone(),
+                        action,
+                        cursor: None,
+                        limit: GROUP_ACTION_PAGE_SIZE,
+                        idempotency_key,
+                    },
+                )
                 .await;
                 if !is_current() {
                     return;

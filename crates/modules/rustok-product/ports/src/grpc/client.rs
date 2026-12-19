@@ -591,13 +591,19 @@ impl ProductCatalogReadPort for GrpcProductCatalogReadProvider {
             .map_err(status_to_port_error)?
             .into_inner();
         let facets: Vec<StorefrontCatalogFacet> = decode(&response.output_json)?;
-        if facets.iter().any(|facet| facet.applied_brand_id != expected_brand_id) {
+        if facets
+            .iter()
+            .any(|facet| facet.applied_brand_id != expected_brand_id)
+        {
             return Err(PortError::unavailable(
                 "product.brand_scope_unconfirmed",
                 "Product did not confirm the requested brand scope",
             ));
         }
-        if facets.iter().any(|facet| facet.applied_price_filter != expected_price_filter) {
+        if facets
+            .iter()
+            .any(|facet| facet.applied_price_filter != expected_price_filter)
+        {
             return Err(PortError::unavailable(
                 "product.price_filter_unconfirmed",
                 "Product did not confirm the requested price filter",

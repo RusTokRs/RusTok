@@ -44,7 +44,8 @@ pub async fn handle_action_result(
                 tenant_value,
                 tenant_id,
                 order_id.clone(),
-            ).await;
+            )
+            .await;
             if !is_current() {
                 return;
             }

@@ -148,7 +148,11 @@ impl Bindings {
     /// continuation of a refutable declaration. A conditional shadow is
     /// unknown rather than an unconditional reference to either binding.
     #[cfg(test)]
-    pub(super) fn declare_pattern(&mut self, pattern: &Pat, conditional: bool) -> Result<(), Limit> {
+    pub(super) fn declare_pattern(
+        &mut self,
+        pattern: &Pat,
+        conditional: bool,
+    ) -> Result<(), Limit> {
         let mut remaining = self.limits.pattern_nodes;
         self.declare_bounded(pattern, conditional, false, &mut remaining)
     }
@@ -181,11 +185,14 @@ impl Bindings {
 
     pub(super) fn declare_ident(&mut self, ident: &Ident, conditional: bool) -> Result<(), Limit> {
         self.declare_names(
-            Names::from([(spelling(ident), PatternName {
-                #[cfg(test)]
-                origin: ident.span(),
-                explicit: true,
-            })]),
+            Names::from([(
+                spelling(ident),
+                PatternName {
+                    #[cfg(test)]
+                    origin: ident.span(),
+                    explicit: true,
+                },
+            )]),
             conditional,
             false,
         )
@@ -281,11 +288,7 @@ fn collect_patterns<'a>(
 /// opaque. Bare PatIdent is syntactic binding evidence, not proof that Rust
 /// resolves an ambiguous refutable identifier as a variable rather than an
 /// item/constant. Execution-root traversal must keep that distinction.
-fn pattern_names(
-    pattern: &Pat,
-    depth: usize,
-    budget: &mut usize,
-) -> Result<Option<Names>, Limit> {
+fn pattern_names(pattern: &Pat, depth: usize, budget: &mut usize) -> Result<Option<Names>, Limit> {
     if depth == 0 {
         return Err(Limit::Nesting);
     }
@@ -298,7 +301,9 @@ fn pattern_names(
                 PatternName {
                     #[cfg(test)]
                     origin: value.ident.span(),
-                    explicit: value.by_ref.is_some() || value.mutability.is_some() || value.subpat.is_some(),
+                    explicit: value.by_ref.is_some()
+                        || value.mutability.is_some()
+                        || value.subpat.is_some(),
                 },
             )]);
             if let Some((_, subpat)) = &value.subpat {
@@ -320,12 +325,25 @@ fn pattern_names(
         Pat::Slice(value) if value.attrs.is_empty() => {
             collect_patterns(&value.elems, child_depth, budget)
         }
-        Pat::Struct(value) if value.attrs.is_empty() && value.fields.iter().all(|field| field.attrs.is_empty()) => {
-            collect_patterns(value.fields.iter().map(|field| field.pat.as_ref()), child_depth, budget)
+        Pat::Struct(value)
+            if value.attrs.is_empty()
+                && value.fields.iter().all(|field| field.attrs.is_empty()) =>
+        {
+            collect_patterns(
+                value.fields.iter().map(|field| field.pat.as_ref()),
+                child_depth,
+                budget,
+            )
         }
-        Pat::Paren(value) if value.attrs.is_empty() => pattern_names(&value.pat, child_depth, budget),
-        Pat::Reference(value) if value.attrs.is_empty() => pattern_names(&value.pat, child_depth, budget),
-        Pat::Type(value) if value.attrs.is_empty() => pattern_names(&value.pat, child_depth, budget),
+        Pat::Paren(value) if value.attrs.is_empty() => {
+            pattern_names(&value.pat, child_depth, budget)
+        }
+        Pat::Reference(value) if value.attrs.is_empty() => {
+            pattern_names(&value.pat, child_depth, budget)
+        }
+        Pat::Type(value) if value.attrs.is_empty() => {
+            pattern_names(&value.pat, child_depth, budget)
+        }
         Pat::Or(value) if value.attrs.is_empty() => {
             let mut alternatives = value.cases.iter();
             let Some(first) = alternatives.next() else {
@@ -409,7 +427,10 @@ mod tests {
         let pattern: Pat = parse_quote!(Some((x, y)) | Other(y, x));
         bindings.declare_pattern(&pattern, false).unwrap();
         assert_ne!(local(&bindings, "x"), local(&bindings, "y"));
-        assert_eq!(bindings.binding(local(&bindings, "x")).unwrap().scope, scope);
+        assert_eq!(
+            bindings.binding(local(&bindings, "x")).unwrap().scope,
+            scope
+        );
         assert!(bindings.exit());
         assert_eq!(bindings.resolve(&ident("x")), Resolution::Unbound);
     }
@@ -436,9 +457,12 @@ mod tests {
     #[test]
     fn raw_identifiers_and_source_origin_are_preserved() {
         let mut bindings = Bindings::new(Limits::default());
-        let function: syn::ItemFn = syn::parse_str("fn f() {\n let café = 1;\n let r#value = café;\n}").unwrap();
+        let function: syn::ItemFn =
+            syn::parse_str("fn f() {\n let café = 1;\n let r#value = café;\n}").unwrap();
         for statement in &function.block.stmts {
-            let syn::Stmt::Local(local) = statement else { panic!("expected local"); };
+            let syn::Stmt::Local(local) = statement else {
+                panic!("expected local");
+            };
             bindings.declare_pattern(&local.pat, false).unwrap();
         }
         let id = local(&bindings, "café");
@@ -448,10 +472,18 @@ mod tests {
 
     #[test]
     fn declaration_and_scope_limits_are_checked_without_partial_state() {
-        let mut bindings = Bindings::new(Limits { bindings: 2, scopes: 2, nesting: 128, pattern_nodes: 8 });
+        let mut bindings = Bindings::new(Limits {
+            bindings: 2,
+            scopes: 2,
+            nesting: 128,
+            pattern_nodes: 8,
+        });
         bindings.declare_ident(&ident("outer"), false).unwrap();
         let pattern: Pat = parse_quote!((a, b));
-        assert_eq!(bindings.declare_pattern(&pattern, false), Err(Limit::Bindings));
+        assert_eq!(
+            bindings.declare_pattern(&pattern, false),
+            Err(Limit::Bindings)
+        );
         assert_eq!(bindings.resolve(&ident("a")), Resolution::Unbound);
         assert_eq!(bindings.resolve(&ident("b")), Resolution::Unbound);
         bindings.enter().unwrap();
@@ -459,11 +491,24 @@ mod tests {
         assert!(bindings.exit());
         assert_eq!(bindings.enter(), Err(Limit::Scopes));
 
-        let mut bindings = Bindings::new(Limits { nesting: 1, pattern_nodes: 1, ..Limits::default() });
+        let mut bindings = Bindings::new(Limits {
+            nesting: 1,
+            pattern_nodes: 1,
+            ..Limits::default()
+        });
         assert_eq!(bindings.enter(), Err(Limit::Nesting));
-        assert_eq!(bindings.declare_pattern(&pattern, false), Err(Limit::Nesting));
-        let mut bindings = Bindings::new(Limits { pattern_nodes: 1, ..Limits::default() });
-        assert_eq!(bindings.declare_pattern(&pattern, false), Err(Limit::PatternNodes));
+        assert_eq!(
+            bindings.declare_pattern(&pattern, false),
+            Err(Limit::Nesting)
+        );
+        let mut bindings = Bindings::new(Limits {
+            pattern_nodes: 1,
+            ..Limits::default()
+        });
+        assert_eq!(
+            bindings.declare_pattern(&pattern, false),
+            Err(Limit::PatternNodes)
+        );
         assert_eq!(bindings.resolve(&ident("a")), Resolution::Unbound);
     }
 }

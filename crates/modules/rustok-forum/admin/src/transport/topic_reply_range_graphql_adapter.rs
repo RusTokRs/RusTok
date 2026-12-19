@@ -6,7 +6,7 @@ use crate::topic_reply_range_model::{
 };
 
 use super::topic_candidates::{
-    ForumCursorItem, ForumCursorPageCollector, FORUM_ADMIN_CURSOR_PAGE_SIZE,
+    FORUM_ADMIN_CURSOR_PAGE_SIZE, ForumCursorItem, ForumCursorPageCollector,
 };
 
 impl ForumCursorItem for ForumReplyRangeMoveCandidate {

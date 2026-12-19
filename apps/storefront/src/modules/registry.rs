@@ -46,7 +46,9 @@ fn page_registry() -> &'static RwLock<Vec<StorefrontPageRegistration>> {
 }
 
 pub fn register_component(component: StorefrontComponentRegistration) {
-    let mut entries = registry().write().expect("Storefront component registry poisoned");
+    let mut entries = registry()
+        .write()
+        .expect("Storefront component registry poisoned");
     if entries.iter().any(|entry| entry.id == component.id) {
         drop(entries);
         panic!("duplicate storefront component id '{}'", component.id);
@@ -55,10 +57,18 @@ pub fn register_component(component: StorefrontComponentRegistration) {
 }
 
 pub fn register_page(page: StorefrontPageRegistration) {
-    let mut entries = page_registry().write().expect("Storefront page registry poisoned");
-    if entries.iter().any(|entry| entry.route_segment == page.route_segment) {
+    let mut entries = page_registry()
+        .write()
+        .expect("Storefront page registry poisoned");
+    if entries
+        .iter()
+        .any(|entry| entry.route_segment == page.route_segment)
+    {
         drop(entries);
-        panic!("duplicate storefront route segment '{}'", page.route_segment);
+        panic!(
+            "duplicate storefront route segment '{}'",
+            page.route_segment
+        );
     }
     entries.push(page);
 }
@@ -196,7 +206,11 @@ mod tests {
 
         // When None is passed, only core component without module_slug is returned
         let without_policy = components_for_slot(StorefrontSlot::HomeAfterHero, None);
-        assert!(without_policy.iter().all(|entry| entry.module_slug.is_none()));
+        assert!(
+            without_policy
+                .iter()
+                .all(|entry| entry.module_slug.is_none())
+        );
         assert!(without_policy.iter().any(|entry| entry.id == "core_banner"));
     }
 
@@ -215,9 +229,7 @@ mod tests {
         duplicate.module_slug = "different-owner";
         assert!(std::panic::catch_unwind(|| register_page(duplicate)).is_err());
         let enabled = std::collections::HashSet::from(["registry-duplicate-test".to_string()]);
-        let result = super::page_for_route_segment(
-            "registry-duplicate-test", Some(&enabled)
-        );
+        let result = super::page_for_route_segment("registry-duplicate-test", Some(&enabled));
         assert!(matches!(
             result, super::StorefrontPageLookup::Found(page) if page.module_slug == "registry-duplicate-test"
         ));
@@ -225,7 +237,10 @@ mod tests {
 
     #[test]
     fn duplicate_component_registration_preserves_original_owner() {
-        use super::{StorefrontComponentRegistration, StorefrontSlot, register_component, components_for_slot};
+        use super::{
+            StorefrontComponentRegistration, StorefrontSlot, components_for_slot,
+            register_component,
+        };
         let component = StorefrontComponentRegistration {
             id: "registry-duplicate-component-test",
             module_slug: Some("registry-original-owner"),
@@ -242,7 +257,10 @@ mod tests {
             "registry-other-owner".to_string(),
         ]);
         let registered = components_for_slot(StorefrontSlot::HeaderActions, Some(&enabled));
-        let matching = registered.iter().filter(|entry| entry.id == "registry-duplicate-component-test").collect::<Vec<_>>();
+        let matching = registered
+            .iter()
+            .filter(|entry| entry.id == "registry-duplicate-component-test")
+            .collect::<Vec<_>>();
         assert_eq!(matching.len(), 1);
         assert_eq!(matching[0].module_slug, Some("registry-original-owner"));
     }

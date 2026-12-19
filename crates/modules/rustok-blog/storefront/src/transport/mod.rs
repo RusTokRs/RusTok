@@ -198,7 +198,10 @@ async fn read_article_listing(
         category_id,
         posts_after: None,
     };
-    fetch_blog(listing, 1).await.map(|result| result.posts.items).map_err(|error| error.to_string())
+    fetch_blog(listing, 1)
+        .await
+        .map(|result| result.posts.items)
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
@@ -217,7 +220,8 @@ pub async fn fetch_blog_page(
     let selected_id = selected.map(|post| post.id.as_str());
     let has_sidebar = layout.listing_sidebar()
         || (layout == crate::core::BlogLayout::Sidebar && selected.is_some());
-    let filtered_listing = request.feed.tag.is_some() || request.feed.category_id.is_some()
+    let filtered_listing = request.feed.tag.is_some()
+        || request.feed.category_id.is_some()
         || request.feed.posts_after.is_some();
 
     let mut related_posts = Vec::new();
@@ -225,8 +229,14 @@ pub async fn fetch_blog_page(
         && let Some(category) = post.category_id.as_ref()
     {
         match read_article_listing(&request.feed, Some(category.clone())).await {
-            Ok(items) => crate::core::add_related_posts(post, &mut related_posts,
-                items.into_iter().take(4).filter(|candidate| candidate.category_id.as_ref() == Some(category))),
+            Ok(items) => crate::core::add_related_posts(
+                post,
+                &mut related_posts,
+                items
+                    .into_iter()
+                    .take(4)
+                    .filter(|candidate| candidate.category_id.as_ref() == Some(category)),
+            ),
             Err(error) => tracing::warn!(%error, "Blog related category listing is unavailable"),
         }
     }
@@ -242,21 +252,38 @@ pub async fn fetch_blog_page(
     };
     if needs_related_fallback && let Some(post) = selected {
         match global_listing.as_ref() {
-            Some(Ok(items)) => crate::core::add_related_posts(post, &mut related_posts, items.iter().take(5).cloned()),
-            Some(Err(error)) => tracing::warn!(%error, "Blog related fallback listing is unavailable"),
+            Some(Ok(items)) => crate::core::add_related_posts(
+                post,
+                &mut related_posts,
+                items.iter().take(5).cloned(),
+            ),
+            Some(Err(error)) => {
+                tracing::warn!(%error, "Blog related fallback listing is unavailable")
+            }
             None => {}
         }
     }
     let recent_posts = if has_sidebar {
-        global_listing.map(|result| result.map(|items| items.into_iter()
-            .filter(|post| Some(post.id.as_str()) != selected_id)
-            .take(4)
-            .collect()))
+        global_listing.map(|result| {
+            result.map(|items| {
+                items
+                    .into_iter()
+                    .filter(|post| Some(post.id.as_str()) != selected_id)
+                    .take(4)
+                    .collect()
+            })
+        })
     } else {
         None
     };
     let Some(query) = request.query else {
-        return Ok(BlogPageData { data, search_total: None, search_page: request.search_page, recent_posts, related_posts });
+        return Ok(BlogPageData {
+            data,
+            search_total: None,
+            search_page: request.search_page,
+            recent_posts,
+            related_posts,
+        });
     };
     let filters = crate::core::blog_search_filters(&request.feed);
     let result = rustok_search_storefront::transport::fetch_search_page(
@@ -272,7 +299,13 @@ pub async fn fetch_blog_page(
     .map_err(|error| error.to_string())?;
     let total = result.total;
     data.posts = crate::core::map_blog_search_results(result)?;
-    Ok(BlogPageData { data, search_total: Some(total), search_page: request.search_page, recent_posts, related_posts })
+    Ok(BlogPageData {
+        data,
+        search_total: Some(total),
+        search_page: request.search_page,
+        recent_posts,
+        related_posts,
+    })
 }
 
 #[cfg(test)]

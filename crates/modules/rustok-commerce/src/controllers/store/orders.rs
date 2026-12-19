@@ -465,8 +465,16 @@ async fn current_storefront_customer_id(
     auth: &rustok_api::AuthContext,
     operation: &'static str,
 ) -> HttpResult<Option<Uuid>> {
-    let customer_context = super::storefront_customer_port_context(tenant_id, request_context, auth);
-    match super::read_storefront_customer_projection(runtime, customer_context.clone(), tenant_id, auth).await {
+    let customer_context =
+        super::storefront_customer_port_context(tenant_id, request_context, auth);
+    match super::read_storefront_customer_projection(
+        runtime,
+        customer_context.clone(),
+        tenant_id,
+        auth,
+    )
+    .await
+    {
         Ok(customer) => Ok(Some(customer.id)),
         Err(error) if super::customer_identity_missing(&error) => Ok(None),
         Err(error) => Err(map_storefront_customer_port_error(
@@ -522,14 +530,15 @@ async fn ensure_customer_owns_order(
     order_id: Uuid,
     operation: &'static str,
 ) -> HttpResult<Uuid> {
-    let customer_id = current_storefront_customer_id(runtime, tenant_id, request_context, auth, operation)
-        .await?
-        .ok_or_else(|| {
-            HttpError::unauthorized(
-                "commerce_store_customer_required",
-                "Customer account required",
-            )
-        })?;
+    let customer_id =
+        current_storefront_customer_id(runtime, tenant_id, request_context, auth, operation)
+            .await?
+            .ok_or_else(|| {
+                HttpError::unauthorized(
+                    "commerce_store_customer_required",
+                    "Customer account required",
+                )
+            })?;
     let order = read_storefront_order_projection(
         runtime,
         tenant_id,
@@ -590,12 +599,18 @@ pub async fn get_me(
 
     super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
-    let customer_context = super::storefront_customer_port_context(tenant.id, &request_context, &auth);
-    let customer = super::read_storefront_customer_projection(&runtime, customer_context.clone(), tenant.id, &auth)
-        .await
-        .map_err(|error| {
-            map_storefront_customer_port_error(error, &customer_context, auth.user_id, "get_me")
-        })?;
+    let customer_context =
+        super::storefront_customer_port_context(tenant.id, &request_context, &auth);
+    let customer = super::read_storefront_customer_projection(
+        &runtime,
+        customer_context.clone(),
+        tenant.id,
+        &auth,
+    )
+    .await
+    .map_err(|error| {
+        map_storefront_customer_port_error(error, &customer_context, auth.user_id, "get_me")
+    })?;
     Ok(Json(customer))
 }
 
@@ -647,14 +662,15 @@ pub async fn get_order(
 
     super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
-    let customer_id = current_storefront_customer_id(&runtime, tenant.id, &request_context, &auth, "get_order")
-        .await?
-        .ok_or_else(|| {
-            HttpError::unauthorized(
-                "commerce_store_customer_required",
-                "Customer account required",
-            )
-        })?;
+    let customer_id =
+        current_storefront_customer_id(&runtime, tenant.id, &request_context, &auth, "get_order")
+            .await?
+            .ok_or_else(|| {
+                HttpError::unauthorized(
+                    "commerce_store_customer_required",
+                    "Customer account required",
+                )
+            })?;
     let order = read_storefront_order_projection(
         &runtime,
         tenant.id,

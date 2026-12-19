@@ -55,11 +55,21 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
-    vec![MigrationDependencyDescriptor::new(
-        "m20260722_000001_create_media_lifecycle",
-        vec![
-            "m20250101_000001_create_tenants",
-            "m20250101_000002_create_users",
-        ],
-    ), MigrationDependencyDescriptor::new("m20261215_000010_fence_taxonomy_reference_tenant_deletion", vec!["m20261212_000009_bind_media_upload_owner"]), MigrationDependencyDescriptor::new("m20261215_000011_fence_retired_taxonomy_reference_generations", vec!["m20261215_000010_fence_taxonomy_reference_tenant_deletion"])]
+    vec![
+        MigrationDependencyDescriptor::new(
+            "m20260722_000001_create_media_lifecycle",
+            vec![
+                "m20250101_000001_create_tenants",
+                "m20250101_000002_create_users",
+            ],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261215_000010_fence_taxonomy_reference_tenant_deletion",
+            vec!["m20261212_000009_bind_media_upload_owner"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261215_000011_fence_retired_taxonomy_reference_generations",
+            vec!["m20261215_000010_fence_taxonomy_reference_tenant_deletion"],
+        ),
+    ]
 }

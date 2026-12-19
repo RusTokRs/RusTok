@@ -93,7 +93,11 @@ pub(super) fn BlogShowcase(
         layout
     };
     let navigation_href = |state: core::BlogLayoutQuery<'_>| {
-        if is_post_requested { state.href(layout) } else { state.archive_href(layout) }
+        if is_post_requested {
+            state.href(layout)
+        } else {
+            state.archive_href(layout)
+        }
     };
     let remove_category_href = navigation_href(core::BlogLayoutQuery {
         slug: selected_slug,
@@ -126,14 +130,21 @@ pub(super) fn BlogShowcase(
             posts_cursor: cursor,
             search_page: page.as_deref(),
             ..Default::default()
-        }.archive_href(listing_layout)
+        }
+        .archive_href(listing_layout)
     };
-    let feed_pagination = (!is_post_requested && search_total.is_none()).then(|| {
-        let first = posts_cursor_query.get().filter(|cursor| !cursor.trim().is_empty())
-            .map(|_| page_href(None, None));
-        let next = posts_next_cursor.as_deref().map(|cursor| page_href(Some(cursor), None));
-        (first, next)
-    }).filter(|(first, next)| first.is_some() || next.is_some());
+    let feed_pagination = (!is_post_requested && search_total.is_none())
+        .then(|| {
+            let first = posts_cursor_query
+                .get()
+                .filter(|cursor| !cursor.trim().is_empty())
+                .map(|_| page_href(None, None));
+            let next = posts_next_cursor
+                .as_deref()
+                .map(|cursor| page_href(Some(cursor), None));
+            (first, next)
+        })
+        .filter(|(first, next)| first.is_some() || next.is_some());
     let search_pagination = search_total.filter(|_| !is_post_requested).map(|total| {
         let pages = core::search_page_view(search_page, total);
         let previous = pages.previous.map(|page| page_href(None, Some(page)));

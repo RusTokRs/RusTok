@@ -52,9 +52,13 @@ pub async fn ensure_commerce_schema(db: &DatabaseConnection) {
     let manager = SchemaManager::new(db);
     rustok_inventory::migrations::migrations()
         .into_iter()
-        .find(|migration| migration.name() == "m20261218_000031_create_inventory_reservation_identities")
+        .find(|migration| {
+            migration.name() == "m20261218_000031_create_inventory_reservation_identities"
+        })
         .expect("Inventory reservation identity migration is registered")
-        .up(&manager).await.expect("Inventory reservation identity schema");
+        .up(&manager)
+        .await
+        .expect("Inventory reservation identity schema");
 
     // Apply the real additive Media migration once product_images exists below;
     // using the actual migration preserves its coverage FK in SQLite fixtures.

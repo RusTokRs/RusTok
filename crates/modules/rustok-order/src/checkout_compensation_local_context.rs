@@ -7,8 +7,8 @@ use sea_orm::DatabaseConnection;
 
 use crate::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
-    CheckoutOrderCompensationSnapshot, CheckoutOrderIdentityPort, LocalCheckoutOrderCompensationEffect,
-    checkout_owner_context_impl,
+    CheckoutOrderCompensationSnapshot, CheckoutOrderIdentityPort,
+    LocalCheckoutOrderCompensationEffect, checkout_owner_context_impl,
 };
 
 const ORDER_COMPENSATION_OWNER: &str = "rustok_order.checkout_compensation";

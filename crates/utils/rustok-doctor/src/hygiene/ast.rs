@@ -2,16 +2,16 @@ use crate::catalog::{Rule, rule::*};
 
 mod rust_patterns;
 #[cfg(test)]
-pub(super) use rust_patterns::{result_spawn, singly_joined_handle};
-#[cfg(test)]
-pub(super) use rust_patterns::{ordered_state_effect_rule, select_ordered_state_effect};
-#[cfg(test)]
 pub(super) use rust_patterns::is_state_effect_source;
+pub(super) use rust_patterns::predicate_method_name;
 #[cfg(test)]
 pub(super) use rust_patterns::{
     cached_predecessor_pair, cached_predecessor_return, select_cached_predecessor_effect,
 };
-pub(super) use rust_patterns::predicate_method_name;
+#[cfg(test)]
+pub(super) use rust_patterns::{ordered_state_effect_rule, select_ordered_state_effect};
+#[cfg(test)]
+pub(super) use rust_patterns::{result_spawn, singly_joined_handle};
 pub(super) use rust_patterns::{stale_validation_pair, validation_result_replacement};
 mod suppressions;
 
@@ -46,7 +46,10 @@ pub(super) fn scan_observed(
     lines: &[crate::source::SourceLine<'_>],
     test_file: bool,
     scan_production: bool,
-) -> (Vec<AstFinding>, Vec<(usize, &'static str, Option<rust_patterns::EvidenceSpans>)>) {
+) -> (
+    Vec<AstFinding>,
+    Vec<(usize, &'static str, Option<rust_patterns::EvidenceSpans>)>,
+) {
     let mut findings = suppressions::scan(file, test_file);
     let mut observations = Vec::new();
     if scan_production {
@@ -184,21 +187,32 @@ impl AstVisitor {
                 );
             }
             for edge in edges {
-                prior.entry((edge.from, edge.to)).or_insert_with(|| name.clone());
+                prior
+                    .entry((edge.from, edge.to))
+                    .or_insert_with(|| name.clone());
             }
         }
     }
 
     fn check_thiserror_fields(&mut self, fields: &syn::Fields) {
         // Conditional field sets can change which field the derive selects.
-        if fields.iter().any(|field| conditional_attributes(&field.attrs)) {
+        if fields
+            .iter()
+            .any(|field| conditional_attributes(&field.attrs))
+        {
             return;
         }
-        let explicit = fields.iter().find(|field| field.attrs.iter().any(|attr|
-            matches!(&attr.meta, Meta::Path(_))
-                && (attr.path().is_ident("source") || attr.path().is_ident("from"))));
-        let implicit = || fields.iter().find(|field|
-            field.ident.as_ref().is_some_and(|ident| ident == "source"));
+        let explicit = fields.iter().find(|field| {
+            field.attrs.iter().any(|attr| {
+                matches!(&attr.meta, Meta::Path(_))
+                    && (attr.path().is_ident("source") || attr.path().is_ident("from"))
+            })
+        });
+        let implicit = || {
+            fields
+                .iter()
+                .find(|field| field.ident.as_ref().is_some_and(|ident| ident == "source"))
+        };
         let Some(field) = explicit.or_else(implicit) else {
             return;
         };
@@ -485,21 +499,31 @@ pub(super) fn test_attribute_lines(file: &syn::File) -> BTreeSet<usize> {
 }
 
 fn derives_error(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| attr.path().is_ident("derive")
-        && attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)
-            .is_ok_and(|paths| paths.iter().any(|path| {
-                path.is_ident("Error")
-                    || (path.segments.len() == 2
-                        && path.segments[0].ident == "thiserror"
-                        && path.segments[1].ident == "Error")
-            })))
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("derive")
+            && attr
+                .parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)
+                .is_ok_and(|paths| {
+                    paths.iter().any(|path| {
+                        path.is_ident("Error")
+                            || (path.segments.len() == 2
+                                && path.segments[0].ident == "thiserror"
+                                && path.segments[1].ident == "Error")
+                    })
+                })
+    })
 }
 
 fn is_string_error_source(ty: &syn::Type) -> bool {
     match ty {
         syn::Type::Reference(reference) => is_string_error_source(&reference.elem),
         syn::Type::Path(ty) if ty.qself.is_none() => {
-            let segments: Vec<_> = ty.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+            let segments: Vec<_> = ty
+                .path
+                .segments
+                .iter()
+                .map(|segment| segment.ident.to_string())
+                .collect();
             let names: Vec<_> = segments.iter().map(String::as_str).collect();
             match names.as_slice() {
                 ["String"] | ["std" | "alloc", "string", "String"]
@@ -676,8 +700,11 @@ fn lock_order_edges(block: &Block) -> Vec<LockEdge> {
 
 fn binding_name(pattern: &Pat) -> Option<String> {
     match pattern {
-        Pat::Ident(binding) if binding.attrs.is_empty() && binding.by_ref.is_none()
-            && binding.subpat.is_none() => Some(binding.ident.to_string()),
+        Pat::Ident(binding)
+            if binding.attrs.is_empty() && binding.by_ref.is_none() && binding.subpat.is_none() =>
+        {
+            Some(binding.ident.to_string())
+        }
         Pat::Type(typed) => binding_name(&typed.pat),
         Pat::Paren(paren) => binding_name(&paren.pat),
         _ => None,
@@ -707,7 +734,8 @@ fn lock_target(expression: &Expr) -> Option<String> {
             if is_lock_method(&method) && call.args.is_empty() {
                 self_field_path(&call.receiver)
             } else if (method == "unwrap" && call.args.is_empty())
-                || (method == "expect" && call.args.len() == 1
+                || (method == "expect"
+                    && call.args.len() == 1
                     && matches!(call.args.first(), Some(Expr::Lit(lit)) if matches!(&lit.lit, syn::Lit::Str(_))))
             {
                 lock_target(&call.receiver)
@@ -750,7 +778,9 @@ fn self_field_path(expression: &Expr) -> Option<String> {
         Expr::Group(group) => self_field_path(&group.expr),
         Expr::Reference(reference) => self_field_path(&reference.expr),
         Expr::MethodCall(call)
-            if call.attrs.is_empty() && call.args.is_empty() && call.turbofish.is_none()
+            if call.attrs.is_empty()
+                && call.args.is_empty()
+                && call.turbofish.is_none()
                 && matches!(
                     call.method.to_string().as_str(),
                     "clone" | "as_ref" | "as_mut" | "borrow" | "deref"
@@ -778,8 +808,12 @@ fn dropped_guard(expression: &Expr) -> Option<String> {
         segments.next().is_none()
     } else {
         (first.ident == "std" || first.ident == "core")
-            && segments.next().is_some_and(|segment| segment.ident == "mem")
-            && segments.next().is_some_and(|segment| segment.ident == "drop")
+            && segments
+                .next()
+                .is_some_and(|segment| segment.ident == "mem")
+            && segments
+                .next()
+                .is_some_and(|segment| segment.ident == "drop")
             && segments.next().is_none()
     };
     if !recognized {

@@ -4,8 +4,8 @@ use rustok_api::{
     graphql::{GraphQLError, require_module_enabled, resolve_graphql_locale},
 };
 use rustok_blog_ports::{BlogPublishedPostReadPort, ReadBlogPublishedPost};
-use rustok_core::events::TransactionalEventBus;
 use rustok_core::PermissionScope;
+use rustok_core::events::TransactionalEventBus;
 use rustok_profiles_ports::{GqlProfileSummary, ProfileSummaryAudience};
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
@@ -504,13 +504,15 @@ impl BlogQuery {
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = query_tenant_id(ctx, tenant, tenant_id)?;
         if !tenant.is_active {
-            return Err(crate::error::public::to_graphql_error(BlogError::forbidden(
-                "Blog tenant is not active",
-            )));
+            return Err(crate::error::public::to_graphql_error(
+                BlogError::forbidden("Blog tenant is not active"),
+            ));
         }
         let runtime = BlogGraphqlRuntimeData::attached(ctx);
         require_channel_binding(
-            runtime.channel_availability(), tenant_id, ctx.data_opt::<RequestContext>(),
+            runtime.channel_availability(),
+            tenant_id,
+            ctx.data_opt::<RequestContext>(),
         )
         .await?;
         let service = runtime.post_service(
@@ -546,12 +548,17 @@ impl BlogQuery {
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = query_tenant_id(ctx, tenant, None)?;
         if !tenant.is_active {
-            return Err(crate::error::public::to_graphql_error(BlogError::forbidden(
-                "Blog tenant is not active",
-            )));
+            return Err(crate::error::public::to_graphql_error(
+                BlogError::forbidden("Blog tenant is not active"),
+            ));
         }
         let runtime = BlogGraphqlRuntimeData::attached(ctx);
-        require_channel_binding(runtime.channel_availability(), tenant_id, ctx.data_opt::<RequestContext>()).await?;
+        require_channel_binding(
+            runtime.channel_availability(),
+            tenant_id,
+            ctx.data_opt::<RequestContext>(),
+        )
+        .await?;
         let service = runtime.post_service(
             ctx.data::<DatabaseConnection>()?.clone(),
             ctx.data::<TransactionalEventBus>()?.clone(),
@@ -563,17 +570,27 @@ impl BlogQuery {
                 &locale,
                 Some(tenant.default_locale.as_str()),
                 public_channel_slug(ctx).as_deref(),
-                crate::PublicFeaturedSelection::from_settings(featured_pinned_only, featured_slug.as_deref()),
+                crate::PublicFeaturedSelection::from_settings(
+                    featured_pinned_only,
+                    featured_slug.as_deref(),
+                ),
                 crate::PublicLatestSelection::from_filters(
-                    include_latest, latest_category_id.as_deref(), latest_tag.as_deref(),
+                    include_latest,
+                    latest_category_id.as_deref(),
+                    latest_tag.as_deref(),
                 ),
             )
             .await
             .map_err(crate::error::public::to_graphql_error)?;
         let authors = crate::read_public_editorial_authors(
-            runtime.profile_summary_reader().map(|reader| reader.as_ref()),
+            runtime
+                .profile_summary_reader()
+                .map(|reader| reader.as_ref()),
             tenant_id,
-            feed.featured.iter().chain(&feed.latest).map(|post| post.author_id),
+            feed.featured
+                .iter()
+                .chain(&feed.latest)
+                .map(|post| post.author_id),
             &locale,
             &tenant.default_locale,
         )
@@ -600,10 +617,17 @@ impl BlogQuery {
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = query_tenant_id(ctx, tenant, None)?;
         if !tenant.is_active {
-            return Err(crate::error::public::to_graphql_error(BlogError::forbidden("Blog tenant is not active")));
+            return Err(crate::error::public::to_graphql_error(
+                BlogError::forbidden("Blog tenant is not active"),
+            ));
         }
         let runtime = BlogGraphqlRuntimeData::attached(ctx);
-        require_channel_binding(runtime.channel_availability(), tenant_id, ctx.data_opt::<RequestContext>()).await?;
+        require_channel_binding(
+            runtime.channel_availability(),
+            tenant_id,
+            ctx.data_opt::<RequestContext>(),
+        )
+        .await?;
         let service = runtime.category_service(
             ctx.data::<DatabaseConnection>()?.clone(),
             ctx.data::<TransactionalEventBus>()?.clone(),
@@ -619,7 +643,11 @@ impl BlogQuery {
                 ctx.data::<TransactionalEventBus>()?.clone(),
             );
             rows = posts
-                .filter_public_directory_by_articles(tenant_id, public_channel_slug(ctx).as_deref(), rows)
+                .filter_public_directory_by_articles(
+                    tenant_id,
+                    public_channel_slug(ctx).as_deref(),
+                    rows,
+                )
                 .await
                 .map_err(crate::error::public::to_graphql_error)?;
         }
@@ -636,13 +664,15 @@ impl BlogQuery {
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = query_tenant_id(ctx, tenant, None)?;
         if !tenant.is_active {
-            return Err(crate::error::public::to_graphql_error(BlogError::forbidden(
-                "Blog tenant is not active",
-            )));
+            return Err(crate::error::public::to_graphql_error(
+                BlogError::forbidden("Blog tenant is not active"),
+            ));
         }
         let runtime = BlogGraphqlRuntimeData::attached(ctx);
         require_channel_binding(
-            runtime.channel_availability(), tenant_id, ctx.data_opt::<RequestContext>(),
+            runtime.channel_availability(),
+            tenant_id,
+            ctx.data_opt::<RequestContext>(),
         )
         .await?;
         let service = runtime.post_service(
@@ -652,7 +682,10 @@ impl BlogQuery {
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         service
             .public_tag_directory(
-                tenant_id, &locale, Some(tenant.default_locale.as_str()), public_channel_slug(ctx).as_deref(),
+                tenant_id,
+                &locale,
+                Some(tenant.default_locale.as_str()),
+                public_channel_slug(ctx).as_deref(),
             )
             .await
             .map(|rows| rows.into_iter().map(Into::into).collect())

@@ -80,7 +80,10 @@ impl CheckoutFinalizationExecutor {
         state: CheckoutFulfillmentCreatedState,
     ) -> CheckoutFinalizationResult<CheckoutCompletedState> {
         let cart_id = validate_state(tenant_id, &state)?;
-        let operation = self.operation_journal.get(tenant_id, state.operation_id).await?;
+        let operation = self
+            .operation_journal
+            .get(tenant_id, state.operation_id)
+            .await?;
         if operation.cart_id != cart_id
             || operation.status != CheckoutOperationStatus::Completed.as_str()
             || operation.stage != CheckoutOperationStage::Completed.as_str()
@@ -89,7 +92,8 @@ impl CheckoutFinalizationExecutor {
                 "completed checkout does not match the recorded operation".into(),
             ));
         }
-        self.read_completed_cart_state(tenant_id, actor_id, cart_id, state).await
+        self.read_completed_cart_state(tenant_id, actor_id, cart_id, state)
+            .await
     }
 
     async fn read_completed_cart_state(
@@ -135,7 +139,9 @@ impl CheckoutFinalizationExecutor {
                     operation.id, operation.stage
                 )));
             }
-            return self.read_completed_cart_state(tenant_id, actor_id, cart_id, state).await;
+            return self
+                .read_completed_cart_state(tenant_id, actor_id, cart_id, state)
+                .await;
         }
         if operation.status != CheckoutOperationStatus::Executing.as_str() {
             return Err(CheckoutFinalizationError::Conflict(format!(

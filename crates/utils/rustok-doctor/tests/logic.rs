@@ -42,8 +42,17 @@ async fn admission() {
         ("P-RUST-INVERTED-RESULT-GUARD", &[18, 19][..]),
     ] {
         let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
-        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
-        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+        assert_eq!(
+            matching.iter().map(|f| f.line).collect::<Vec<_>>(),
+            lines,
+            "{id}"
+        );
+        assert!(
+            matching
+                .iter()
+                .all(|f| f.confidence == Confidence::Heuristic),
+            "{id}"
+        );
     }
 }
 
@@ -81,19 +90,32 @@ mod tests {
 }
 "#;
     let ids = [
-        "P-RUST-REPEATED-CONDITION", "P-RUST-CONTRADICTORY-CONDITION",
-        "P-RUST-SELF-COMPARISON", "P-RUST-IDENTICAL-VALUE-BRANCHES",
-        "P-RUST-IGNORED-VALIDATION-RESULT", "P-RUST-DISCARDED-CALCULATION",
-        "P-RUST-CONFIG-SHADOWED-BY-LITERAL", "P-RUST-IMMEDIATE-STATE-OVERWRITE",
+        "P-RUST-REPEATED-CONDITION",
+        "P-RUST-CONTRADICTORY-CONDITION",
+        "P-RUST-SELF-COMPARISON",
+        "P-RUST-IDENTICAL-VALUE-BRANCHES",
+        "P-RUST-IGNORED-VALIDATION-RESULT",
+        "P-RUST-DISCARDED-CALCULATION",
+        "P-RUST-CONFIG-SHADOWED-BY-LITERAL",
+        "P-RUST-IMMEDIATE-STATE-OVERWRITE",
         "P-RUST-INVERTED-RESULT-GUARD",
     ];
     for path in ["src/service.rs", "tests/logic.rs"] {
-        assert!(scan_source(Path::new(path), source).iter().all(|f| !ids.contains(&f.pattern_id)));
+        assert!(
+            scan_source(Path::new(path), source)
+                .iter()
+                .all(|f| !ids.contains(&f.pattern_id))
+        );
     }
-    assert!(scan_source(Path::new("tests/logic.rs"), "fn sample(a: bool) { let _ = a && a; }")
-        .iter().all(|f| !ids.contains(&f.pattern_id)));
+    assert!(
+        scan_source(
+            Path::new("tests/logic.rs"),
+            "fn sample(a: bool) { let _ = a && a; }"
+        )
+        .iter()
+        .all(|f| !ids.contains(&f.pattern_id))
+    );
 }
-
 
 #[test]
 fn reports_local_data_flow_and_ordering_candidates() {
@@ -139,8 +161,17 @@ fn ordered(input: Input) -> Result<(), Error> {
         ("P-RUST-REPEATED-MUTATION", &[29][..]),
     ] {
         let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
-        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
-        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+        assert_eq!(
+            matching.iter().map(|f| f.line).collect::<Vec<_>>(),
+            lines,
+            "{id}"
+        );
+        assert!(
+            matching
+                .iter()
+                .all(|f| f.confidence == Confidence::Heuristic),
+            "{id}"
+        );
     }
 }
 
@@ -195,17 +226,23 @@ mod tests {
     let findings = scan_source(Path::new("src/service.rs"), source);
     assert!(findings.iter().all(|f| !ids.contains(&f.pattern_id)));
     let test_source = "fn sample(x: i32) { let n = x + 1; let n = 0; }";
-    assert!(scan_source(Path::new("tests/flow.rs"), test_source)
-        .iter().all(|f| !ids.contains(&f.pattern_id)));
+    assert!(
+        scan_source(Path::new("tests/flow.rs"), test_source)
+            .iter()
+            .all(|f| !ids.contains(&f.pattern_id))
+    );
 }
 
 #[test]
 fn typed_config_shadowing_is_detected() {
     let source = "fn sample() {\n let limit: u32 = config.limit;\n let limit: u32 = 5;\n}";
     let findings = scan_source(Path::new("src/service.rs"), source);
-    assert!(findings.iter().any(|f| f.pattern_id == "P-RUST-CONFIG-SHADOWED-BY-LITERAL" && f.line == 3));
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.pattern_id == "P-RUST-CONFIG-SHADOWED-BY-LITERAL" && f.line == 3)
+    );
 }
-
 
 #[test]
 fn local_flow_distinguishes_await_and_propagation_shapes() {
@@ -226,16 +263,23 @@ fn explicit(input: Input) -> Result<(), Error> {
 }
 "#;
     let findings = scan_source(Path::new("src/service.rs"), source);
-    assert!(findings.iter().all(|f| f.pattern_id != "P-RUST-REPEATED-MUTATION"));
+    assert!(
+        findings
+            .iter()
+            .all(|f| f.pattern_id != "P-RUST-REPEATED-MUTATION")
+    );
     for (id, expected) in [
         ("P-RUST-MUTATION-BEFORE-SUCCESS", 10),
         ("P-RUST-VALIDATION-BEFORE-SUCCESS", 14),
     ] {
-        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        let lines: Vec<_> = findings
+            .iter()
+            .filter(|f| f.pattern_id == id)
+            .map(|f| f.line)
+            .collect();
         assert_eq!(lines, [expected], "{id}");
     }
 }
-
 
 #[test]
 fn detects_bounded_flow_and_effect_lifecycle_candidates() {
@@ -298,8 +342,17 @@ async fn retry(input: Input) -> Result<(), Error> {
         ("P-RUST-SUCCESS-BEFORE-MUTATION", &[43][..]),
     ] {
         let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
-        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
-        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+        assert_eq!(
+            matching.iter().map(|f| f.line).collect::<Vec<_>>(),
+            lines,
+            "{id}"
+        );
+        assert!(
+            matching
+                .iter()
+                .all(|f| f.confidence == Confidence::Heuristic),
+            "{id}"
+        );
     }
 }
 
@@ -367,13 +420,18 @@ async fn retry(input: Input) -> Result<(), Error> {
         "P-RUST-SUCCESS-BEFORE-MUTATION",
     ];
     let findings = scan_source(Path::new("src/service.rs"), source);
-    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    let matches: Vec<_> = findings
+        .iter()
+        .filter(|f| ids.contains(&f.pattern_id))
+        .collect();
     assert!(matches.is_empty(), "{matches:?}");
     let test_source = "fn sample() { tx.commit()?; tx.rollback()?; }";
-    assert!(scan_source(Path::new("tests/flow.rs"), test_source)
-        .iter().all(|f| !ids.contains(&f.pattern_id)));
+    assert!(
+        scan_source(Path::new("tests/flow.rs"), test_source)
+            .iter()
+            .all(|f| !ids.contains(&f.pattern_id))
+    );
 }
-
 
 #[test]
 fn detects_local_branch_and_invariant_candidates() {
@@ -421,8 +479,17 @@ fn first(items: Vec<Input>) -> Result<(), Error> {
         ("P-RUST-LOOP-FIRST-SUCCESS", &[29][..]),
     ] {
         let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
-        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
-        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+        assert_eq!(
+            matching.iter().map(|f| f.line).collect::<Vec<_>>(),
+            lines,
+            "{id}"
+        );
+        assert!(
+            matching
+                .iter()
+                .all(|f| f.confidence == Confidence::Heuristic),
+            "{id}"
+        );
     }
 }
 
@@ -481,12 +548,20 @@ mod tests {
         "P-RUST-LOOP-FIRST-SUCCESS",
     ];
     let findings = scan_source(Path::new("src/service.rs"), source);
-    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    let matches: Vec<_> = findings
+        .iter()
+        .filter(|f| ids.contains(&f.pattern_id))
+        .collect();
     assert!(matches.is_empty(), "{matches:?}");
-    assert!(scan_source(Path::new("tests/branches.rs"), "fn example() { let _ = items.iter().all(|_| true); }")
-        .iter().all(|f| !ids.contains(&f.pattern_id)));
+    assert!(
+        scan_source(
+            Path::new("tests/branches.rs"),
+            "fn example() { let _ = items.iter().all(|_| true); }"
+        )
+        .iter()
+        .all(|f| !ids.contains(&f.pattern_id))
+    );
 }
-
 
 #[test]
 fn detects_unit_success_replacing_match_error() {
@@ -499,13 +574,13 @@ fn save() -> Result<(), Error> {
 }
 "#;
     let findings = scan_source(Path::new("src/service.rs"), source);
-    let lines: Vec<_> = findings.iter()
+    let lines: Vec<_> = findings
+        .iter()
         .filter(|f| f.pattern_id == "P-RUST-MATCH-ERROR-FALLBACK")
         .map(|f| f.line)
         .collect();
     assert_eq!(lines, [5]);
 }
-
 
 #[test]
 fn detects_local_domain_invariant_candidates() {
@@ -548,8 +623,17 @@ fn first(items: Vec<Input>) -> Result<(), Error> {
         ("P-RUST-INVERTED-EMPTY-GUARD", &[25][..]),
     ] {
         let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
-        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
-        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+        assert_eq!(
+            matching.iter().map(|f| f.line).collect::<Vec<_>>(),
+            lines,
+            "{id}"
+        );
+        assert!(
+            matching
+                .iter()
+                .all(|f| f.confidence == Confidence::Heuristic),
+            "{id}"
+        );
     }
 }
 
@@ -603,13 +687,18 @@ mod tests {
         "P-RUST-INVERTED-EMPTY-GUARD",
     ];
     let findings = scan_source(Path::new("src/service.rs"), source);
-    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    let matches: Vec<_> = findings
+        .iter()
+        .filter(|f| ids.contains(&f.pattern_id))
+        .collect();
     assert!(matches.is_empty(), "{matches:?}");
     let test_source = "fn sample(source: Source) { let x = Scope { tenant_id: source.user_id }; }";
-    assert!(scan_source(Path::new("tests/domain.rs"), test_source)
-        .iter().all(|f| !ids.contains(&f.pattern_id)));
+    assert!(
+        scan_source(Path::new("tests/domain.rs"), test_source)
+            .iter()
+            .all(|f| !ids.contains(&f.pattern_id))
+    );
 }
-
 
 #[test]
 fn domain_rules_distinguish_bounds_and_conventional_identity_roles() {
@@ -632,11 +721,14 @@ fn mapping(source: Source, existing: Entity) {
         ("P-RUST-IDENTITY-RESET-ON-UPDATE", &[11][..]),
         ("P-RUST-TENANT-FIELD-IDENTITY-MISMATCH", &[][..]),
     ] {
-        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        let lines: Vec<_> = findings
+            .iter()
+            .filter(|f| f.pattern_id == id)
+            .map(|f| f.line)
+            .collect();
         assert_eq!(lines, expected, "{id}");
     }
 }
-
 
 #[test]
 fn detects_local_numeric_business_candidates() {
@@ -669,8 +761,17 @@ fn arithmetic() {
         ("P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK", &[13, 14][..]),
     ] {
         let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
-        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
-        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+        assert_eq!(
+            matching.iter().map(|f| f.line).collect::<Vec<_>>(),
+            lines,
+            "{id}"
+        );
+        assert!(
+            matching
+                .iter()
+                .all(|f| f.confidence == Confidence::Heuristic),
+            "{id}"
+        );
     }
 }
 
@@ -712,12 +813,20 @@ mod tests {
         "P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK",
     ];
     let findings = scan_source(Path::new("src/service.rs"), source);
-    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    let matches: Vec<_> = findings
+        .iter()
+        .filter(|f| ids.contains(&f.pattern_id))
+        .collect();
     assert!(matches.is_empty(), "{matches:?}");
-    assert!(scan_source(Path::new("tests/numeric.rs"), "fn sample() { let offset = page / page_size; }")
-        .iter().all(|f| !ids.contains(&f.pattern_id)));
+    assert!(
+        scan_source(
+            Path::new("tests/numeric.rs"),
+            "fn sample() { let offset = page / page_size; }"
+        )
+        .iter()
+        .all(|f| !ids.contains(&f.pattern_id))
+    );
 }
-
 
 #[test]
 fn detects_local_async_and_state_consistency_candidates() {
@@ -758,8 +867,17 @@ async fn stale(key: Key) -> Result<Value, Error> {
         ("P-RUST-CACHED-PRE-MUTATION-RETURNED", &[23][..]),
     ] {
         let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
-        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
-        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+        assert_eq!(
+            matching.iter().map(|f| f.line).collect::<Vec<_>>(),
+            lines,
+            "{id}"
+        );
+        assert!(
+            matching
+                .iter()
+                .all(|f| f.confidence == Confidence::Heuristic),
+            "{id}"
+        );
     }
 }
 
@@ -810,12 +928,20 @@ mod tests {
         "P-RUST-CACHED-PRE-MUTATION-RETURNED",
     ];
     let findings = scan_source(Path::new("src/service.rs"), source);
-    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    let matches: Vec<_> = findings
+        .iter()
+        .filter(|f| ids.contains(&f.pattern_id))
+        .collect();
     assert!(matches.is_empty(), "{matches:?}");
-    assert!(scan_source(Path::new("tests/effects.rs"), "fn sample() { let _ = async { work().await }; }")
-        .iter().all(|f| !ids.contains(&f.pattern_id)));
+    assert!(
+        scan_source(
+            Path::new("tests/effects.rs"),
+            "fn sample() { let _ = async { work().await }; }"
+        )
+        .iter()
+        .all(|f| !ids.contains(&f.pattern_id))
+    );
 }
-
 
 #[test]
 fn detects_local_data_integrity_candidates() {
@@ -863,8 +989,17 @@ fn concurrency() -> Result<(), Error> {
         ("P-RUST-CONSTANT-DEDUP-KEY", &[29][..]),
     ] {
         let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
-        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
-        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+        assert_eq!(
+            matching.iter().map(|f| f.line).collect::<Vec<_>>(),
+            lines,
+            "{id}"
+        );
+        assert!(
+            matching
+                .iter()
+                .all(|f| f.confidence == Confidence::Heuristic),
+            "{id}"
+        );
     }
 }
 
@@ -921,12 +1056,20 @@ mod tests {
         "P-RUST-CONSTANT-DEDUP-KEY",
     ];
     let findings = scan_source(Path::new("src/service.rs"), source);
-    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    let matches: Vec<_> = findings
+        .iter()
+        .filter(|f| ids.contains(&f.pattern_id))
+        .collect();
     assert!(matches.is_empty(), "{matches:?}");
-    assert!(scan_source(Path::new("tests/integrity.rs"), "fn sample() { records.dedup_by_key(|_| 0); }")
-        .iter().all(|f| !ids.contains(&f.pattern_id)));
+    assert!(
+        scan_source(
+            Path::new("tests/integrity.rs"),
+            "fn sample() { records.dedup_by_key(|_| 0); }"
+        )
+        .iter()
+        .all(|f| !ids.contains(&f.pattern_id))
+    );
 }
-
 
 #[test]
 fn detects_direct_delegation_and_error_boundary_candidates() {
@@ -963,8 +1106,17 @@ fn convert(error: Error) -> Result<(), ApiError> {
         ("P-RUST-GRPC-ERROR-STATUS-MISMATCH", &[16, 17][..]),
     ] {
         let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
-        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
-        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+        assert_eq!(
+            matching.iter().map(|f| f.line).collect::<Vec<_>>(),
+            lines,
+            "{id}"
+        );
+        assert!(
+            matching
+                .iter()
+                .all(|f| f.confidence == Confidence::Heuristic),
+            "{id}"
+        );
     }
 }
 
@@ -1005,12 +1157,20 @@ mod tests {
         "P-RUST-GRPC-ERROR-STATUS-MISMATCH",
     ];
     let findings = scan_source(Path::new("src/service.rs"), source);
-    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    let matches: Vec<_> = findings
+        .iter()
+        .filter(|f| ids.contains(&f.pattern_id))
+        .collect();
     assert!(matches.is_empty(), "{matches:?}");
-    assert!(scan_source(Path::new("tests/contracts.rs"), "fn load(tenant_id: Id, id: Id) -> Result<Value, Error> { backend::load(id) }")
-        .iter().all(|f| !ids.contains(&f.pattern_id)));
+    assert!(
+        scan_source(
+            Path::new("tests/contracts.rs"),
+            "fn load(tenant_id: Id, id: Id) -> Result<Value, Error> { backend::load(id) }"
+        )
+        .iter()
+        .all(|f| !ids.contains(&f.pattern_id))
+    );
 }
-
 
 #[test]
 fn forwarding_does_not_report_a_parameter_used_as_the_receiver() {
@@ -1034,7 +1194,11 @@ fn transfer(backend: Backend, source: Id, target: Id) -> Result<(), Error> {
         ("P-RUST-FORWARDING-AUTHORITY-OMITTED", &[8][..]),
         ("P-RUST-FORWARDING-ARGUMENT-ORDER", &[11][..]),
     ] {
-        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        let lines: Vec<_> = findings
+            .iter()
+            .filter(|f| f.pattern_id == id)
+            .map(|f| f.line)
+            .collect();
         assert_eq!(lines, expected, "{id}");
     }
 }
@@ -1077,7 +1241,11 @@ fn ordinary(input: Input) -> Result<(), Error> {
         ("P-RUST-VALIDATION-BEFORE-SUCCESS", &[][..]),
         ("P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED", &[][..]),
     ] {
-        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        let lines: Vec<_> = findings
+            .iter()
+            .filter(|f| f.pattern_id == id)
+            .map(|f| f.line)
+            .collect();
         assert_eq!(lines, expected, "{id}");
     }
 }
@@ -1105,7 +1273,11 @@ fn sample(a: bool, b: bool) {
         ("P-RUST-REPEATED-CONDITION", &[8][..]),
         ("P-RUST-CONTRADICTORY-CONDITION", &[14][..]),
     ] {
-        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        let lines: Vec<_> = findings
+            .iter()
+            .filter(|f| f.pattern_id == id)
+            .map(|f| f.line)
+            .collect();
         assert_eq!(lines, expected, "{id}");
     }
 }
@@ -1122,12 +1294,13 @@ fn convert(error: Error) -> Result<(), ApiError> {
 }
 "#;
     let findings = scan_source(Path::new("src/service.rs"), source);
-    let lines: Vec<_> = findings.iter()
+    let lines: Vec<_> = findings
+        .iter()
         .filter(|f| f.pattern_id == "P-RUST-AUTH-ERROR-AS-NOT-FOUND")
-        .map(|f| f.line).collect();
+        .map(|f| f.line)
+        .collect();
     assert_eq!(lines, [5]);
 }
-
 
 #[test]
 fn nested_conditional_returns_do_not_establish_unconditional_guards() {
@@ -1162,7 +1335,11 @@ fn ordinary(items: Vec<Input>) -> Result<(), Error> {
         ("P-RUST-STALE-VALIDATION", &[][..]),
         ("P-RUST-LOOP-FIRST-SUCCESS", &[22][..]),
     ] {
-        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        let lines: Vec<_> = findings
+            .iter()
+            .filter(|f| f.pattern_id == id)
+            .map(|f| f.line)
+            .collect();
         assert_eq!(lines, expected, "{id}");
     }
 }
@@ -1183,7 +1360,11 @@ async fn update(key: Key) -> Result<(), Error> {
         ("P-RUST-CACHE-INVALIDATION-BEFORE-MUTATION", &[4][..]),
         ("P-RUST-PARTIAL-MUTATION-SEQUENCE", &[5, 6][..]),
     ] {
-        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        let lines: Vec<_> = findings
+            .iter()
+            .filter(|f| f.pattern_id == id)
+            .map(|f| f.line)
+            .collect();
         assert_eq!(lines, expected, "{id}");
     }
 }
@@ -1225,8 +1406,11 @@ async fn unconditional(input: Input) -> Result<(), Error> {
         ("P-RUST-FILTER-MAP-ALWAYS-NONE", &[23][..]),
         ("P-RUST-CONSTANT-DEDUP-KEY", &[24][..]),
     ] {
-        let actual: Vec<_> = findings.iter().filter(|f| f.pattern_id == rule)
-            .map(|f| f.line).collect();
+        let actual: Vec<_> = findings
+            .iter()
+            .filter(|f| f.pattern_id == rule)
+            .map(|f| f.line)
+            .collect();
         assert_eq!(actual, expected, "{rule}");
     }
 }
@@ -1247,8 +1431,10 @@ fn none_defaults(source: Id, target: Id, timeout_ms: u64) -> Result<(), Error> {
 }
 "#;
     let findings = scan_source(Path::new("src/service.rs"), source);
-    let duplicates: Vec<_> = findings.iter()
+    let duplicates: Vec<_> = findings
+        .iter()
         .filter(|f| f.pattern_id == "P-RUST-FORWARDING-DUPLICATE-ARGUMENT")
-        .map(|f| f.line).collect();
+        .map(|f| f.line)
+        .collect();
     assert_eq!(duplicates, [1]);
 }

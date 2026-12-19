@@ -328,7 +328,8 @@ async fn exercise(fixture: &Fixture, pair: MediaAssetPorts) {
             .await
             .unwrap()
             .jobs[0]
-            .last_error_code.as_deref(),
+            .last_error_code
+            .as_deref(),
         Some("media_release_recovery_pending")
     );
     fixture.make_due().await;
@@ -344,11 +345,13 @@ async fn exercise(fixture: &Fixture, pair: MediaAssetPorts) {
         0
     );
 
-    assert!(provider
-        .lookup(original.clone(), vec![second.id])
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        provider
+            .lookup(original.clone(), vec![second.id])
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     // Even a corrupt/manual queue row cannot release a still-live Product image.
     fixture

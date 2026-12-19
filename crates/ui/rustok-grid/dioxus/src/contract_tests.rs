@@ -108,10 +108,14 @@ fn controlled_infinite_grid_exposes_only_supported_pagination_actions() {
 
     let mut mutations = Mutations::default();
     VirtualDom::new(test_grid).rebuild(&mut mutations);
-    let text: Vec<_> = mutations.edits.iter().filter_map(|edit| match edit {
-        Mutation::CreateTextNode { value, .. } => Some(value.as_str()),
-        _ => None,
-    }).collect();
+    let text: Vec<_> = mutations
+        .edits
+        .iter()
+        .filter_map(|edit| match edit {
+            Mutation::CreateTextNode { value, .. } => Some(value.as_str()),
+            _ => None,
+        })
+        .collect();
     assert!(text.contains(&"Load more"));
     assert!(!text.contains(&"Rows per page"));
     assert!(!text.contains(&"Infinite scrolling"));

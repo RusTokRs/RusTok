@@ -173,12 +173,18 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     // no extension can substitute a competing availability authority.
     let host = host.with_shared_value(policy_reader);
     #[cfg(feature = "mod-blog")]
-    let host = if host.shared_get::<rustok_blog::services::SharedScheduledPublishAdmission>().is_some() {
+    let host = if host
+        .shared_get::<rustok_blog::services::SharedScheduledPublishAdmission>()
+        .is_some()
+    {
         host
     } else {
-        host.with_shared_value(super::effective_module_policy::blog_scheduled_publish_admission(
-            ctx.db_clone(), registry,
-        ))
+        host.with_shared_value(
+            super::effective_module_policy::blog_scheduled_publish_admission(
+                ctx.db_clone(),
+                registry,
+            ),
+        )
     };
     ctx.shared_insert(SharedHostRuntimeContext(host));
     Ok(())

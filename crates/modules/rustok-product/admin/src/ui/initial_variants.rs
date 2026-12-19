@@ -169,9 +169,10 @@ fn SharedAxisOption(
         !selected.is_empty()
             && scope.get().is_ready()
             && form.get().is_some_and(|form| {
-                form.category_id == selected && form.attributes.iter().any(|row| {
-                    row.attribute_id == attribute && crate::core::is_eligible_axis(row)
-                })
+                form.category_id == selected
+                    && form.attributes.iter().any(|row| {
+                        row.attribute_id == attribute && crate::core::is_eligible_axis(row)
+                    })
             })
     };
     let submit = move |_| {
@@ -182,7 +183,11 @@ fn SharedAxisOption(
         let selected = category.get_untracked();
         let request = if let Some(pending) = attempt.get_untracked() {
             if pending.0 != stamp.generation || pending.1 != selected {
-                message.set(Some(if is_ru { "Контекст справочника изменился." } else { "The dictionary context changed." }));
+                message.set(Some(if is_ru {
+                    "Контекст справочника изменился."
+                } else {
+                    "The dictionary context changed."
+                }));
                 return;
             }
             pending
@@ -190,11 +195,24 @@ fn SharedAxisOption(
             let label = label.get_untracked().trim().to_owned();
             let code = code.get_untracked().trim().to_owned();
             if label.is_empty() || code.is_empty() {
-                message.set(Some(if is_ru { "Заполните название и код." } else { "Enter both a label and a code." }));
+                message.set(Some(if is_ru {
+                    "Заполните название и код."
+                } else {
+                    "Enter both a label and a code."
+                }));
                 return;
             }
-            (stamp.generation, selected, uuid::Uuid::new_v4().to_string(),
-                ProductAttributeOptionDraft { attribute_id: attribute.get_value(), label, code, position: 0 })
+            (
+                stamp.generation,
+                selected,
+                uuid::Uuid::new_v4().to_string(),
+                ProductAttributeOptionDraft {
+                    attribute_id: attribute.get_value(),
+                    label,
+                    code,
+                    position: 0,
+                },
+            )
         };
         let tok = token.get_untracked();
         let ten = tenant.get_untracked();
@@ -202,8 +220,11 @@ fn SharedAxisOption(
         sending.set(true);
         message.set(None);
         spawn_local(async move {
-            let bootstrap = crate::catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await;
-            if sending.try_get_untracked().is_none() { return; }
+            let bootstrap =
+                crate::catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await;
+            if sending.try_get_untracked().is_none() {
+                return;
+            }
             if scope.try_get_untracked() != Some(stamp)
                 || category.try_get_untracked().as_ref() != Some(&request.1)
             {
@@ -212,16 +233,30 @@ fn SharedAxisOption(
             }
             let Ok(bootstrap) = bootstrap else {
                 sending.set(false);
-                message.set(Some(if is_ru { "Не удалось подтвердить сеанс." } else { "Could not verify the session." }));
+                message.set(Some(if is_ru {
+                    "Не удалось подтвердить сеанс."
+                } else {
+                    "Could not verify the session."
+                }));
                 return;
             };
             attempt.set(Some(request.clone()));
             let result = crate::transport::create_editor_shared_axis_option(
-                tok, ten, bootstrap.current_tenant.id, loc, request.3, request.2,
-            ).await;
-            if sending.try_get_untracked().is_none() { return; }
+                tok,
+                ten,
+                bootstrap.current_tenant.id,
+                loc,
+                request.3,
+                request.2,
+            )
+            .await;
+            if sending.try_get_untracked().is_none() {
+                return;
+            }
             sending.set(false);
-            if scope.try_get_untracked() != Some(stamp) { return; }
+            if scope.try_get_untracked() != Some(stamp) {
+                return;
+            }
             if matches!(result, Ok(true)) {
                 attempt.set(None);
                 open.set(false);

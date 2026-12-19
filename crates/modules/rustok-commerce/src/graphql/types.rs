@@ -437,9 +437,15 @@ pub struct GqlCatalogCategoryPlacement {
     pub position: i32,
 }
 
-impl From<rustok_product::services::CatalogCategoryPlacementRecord> for GqlCatalogCategoryPlacement {
+impl From<rustok_product::services::CatalogCategoryPlacementRecord>
+    for GqlCatalogCategoryPlacement
+{
     fn from(value: rustok_product::services::CatalogCategoryPlacementRecord) -> Self {
-        Self { category_id: value.category_id, parent_id: value.parent_id, position: value.position }
+        Self {
+            category_id: value.category_id,
+            parent_id: value.parent_id,
+            position: value.position,
+        }
     }
 }
 
@@ -455,7 +461,9 @@ pub struct GqlCatalogCategoryMoveSnapshot {
     pub destination_sibling_ids: Vec<Uuid>,
 }
 
-impl From<rustok_product::services::CatalogCategoryMoveSnapshot> for GqlCatalogCategoryMoveSnapshot {
+impl From<rustok_product::services::CatalogCategoryMoveSnapshot>
+    for GqlCatalogCategoryMoveSnapshot
+{
     fn from(value: rustok_product::services::CatalogCategoryMoveSnapshot) -> Self {
         Self {
             category_id: value.category_id,

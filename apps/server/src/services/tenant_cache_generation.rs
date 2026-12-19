@@ -560,7 +560,9 @@ impl TenantCacheGenerationListenerHandle {
 }
 
 #[derive(Clone, Default)]
-struct TenantCacheGenerationListenerStartLock(Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>);
+struct TenantCacheGenerationListenerStartLock(
+    Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+);
 
 /// A boot namespace isolates cache keys, but cannot prove their freshness
 /// while the runtime's invalidation listener is absent or degraded.
@@ -598,7 +600,8 @@ pub async fn start_tenant_cache_generation_listener(
         .shared_get::<TenantCacheGenerationListenerStartLock>()
         .ok_or_else(|| Error::Cache("tenant listener start lock is unavailable".to_string()))?;
     let stop = StopHandle::ensure(ctx);
-    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
+    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await
+    else {
         return Ok(());
     };
     if let Some(existing) = ctx.shared_get::<TenantCacheGenerationListenerHandle>() {
@@ -946,7 +949,8 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
     ctx: &ServerRuntimeContext,
 ) -> Vec<tokio::task::JoinHandle<()>> {
     let start_lock = ctx.shared_get_or_insert_with(TenantCacheGenerationListenerStartLock::default);
-    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
+    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock())
+        .await
     {
         Ok(guard) => guard,
         Err(_) => {

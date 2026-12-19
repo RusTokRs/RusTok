@@ -5,9 +5,7 @@ use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::{
-    ListRefundsInput, PaymentCollectionResponse, PaymentError, PaymentService,
-};
+use crate::{ListRefundsInput, PaymentCollectionResponse, PaymentError, PaymentService};
 
 const PAYMENT_ORDER_READ_OWNER: &str = "rustok_payment";
 const PAYMENT_ORDER_READ_BOUNDARY: &str = "payment_order_read_port";

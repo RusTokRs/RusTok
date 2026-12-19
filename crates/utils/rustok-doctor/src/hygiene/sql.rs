@@ -1,4 +1,7 @@
-use std::{collections::{BTreeMap, BTreeSet}, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 // The legacy boolean still determines reporting. Retain a bounded origin
 // alongside it; ambiguous provenance never masquerades as an exact witness.
@@ -10,7 +13,9 @@ pub(super) enum FormatOrigin {
 }
 
 impl FormatOrigin {
-    fn dynamic(&self) -> bool { !matches!(self, Self::Static) }
+    fn dynamic(&self) -> bool {
+        !matches!(self, Self::Static)
+    }
 
     fn merge(self, other: Self) -> Self {
         match (self, other) {
@@ -78,7 +83,12 @@ fn literal(value: &str) -> bool {
 }
 
 fn dynamic_format(code: &str, syntax: &str, opening: usize) -> Option<usize> {
-    let mut closings = vec![syntax.as_bytes().get(opening).and_then(|byte| close(*byte))?];
+    let mut closings = vec![
+        syntax
+            .as_bytes()
+            .get(opening)
+            .and_then(|byte| close(*byte))?,
+    ];
     let mut end = None;
     let mut arguments = Vec::new();
     let mut start = opening + 1;
@@ -119,7 +129,8 @@ fn dynamic_format(code: &str, syntax: &str, opening: usize) -> Option<usize> {
     re!(r"\{([A-Za-z_]\w*)[:}]")
         .captures_iter(&template)
         .any(|capture| !explicit_names.contains(&capture[1]))
-        .then_some(end).flatten()
+        .then_some(end)
+        .flatten()
 }
 
 pub(super) fn check(
@@ -129,14 +140,16 @@ pub(super) fn check(
     base: usize,
     bindings: &mut BTreeMap<usize, BTreeMap<String, FormatOrigin>>,
 ) -> Option<(usize, Option<(Range<usize>, Range<usize>)>)> {
-    let declaration = re!(r"^\s*let\s+(?:mut\s+)?([A-Za-z_]\w*)(?:\s*:\s*[^=;]+)?\s*=\s*")
-        .captures(syntax);
+    let declaration =
+        re!(r"^\s*let\s+(?:mut\s+)?([A-Za-z_]\w*)(?:\s*:\s*[^=;]+)?\s*=\s*").captures(syntax);
     let is_declaration = declaration.is_some();
-    let assignment = declaration
-        .or_else(|| re!(r"^\s*([A-Za-z_]\w*)\s*=\s*").captures(syntax));
+    let assignment = declaration.or_else(|| re!(r"^\s*([A-Za-z_]\w*)\s*=\s*").captures(syntax));
     let format_call = re!(r"(?:(?:std|alloc)::)?format\s*!\s*[({\[]");
-    let origin = |found: regex::Match<'_>| dynamic_format(code, syntax, found.end() - 1)
-        .map_or(FormatOrigin::Static, |end| FormatOrigin::One(base + found.start()..base + end));
+    let origin = |found: regex::Match<'_>| {
+        dynamic_format(code, syntax, found.end() - 1).map_or(FormatOrigin::Static, |end| {
+            FormatOrigin::One(base + found.start()..base + end)
+        })
+    };
     if let Some(assignment) = assignment {
         let name = &assignment[1];
         // INVARIANT: assignment matched, group 0 always present.
@@ -146,7 +159,9 @@ pub(super) fn check(
             let format = format_call
                 .find_at(syntax, after)
                 .filter(|found| found.start() == after);
-            let existing_depth = bindings.iter().rev()
+            let existing_depth = bindings
+                .iter()
+                .rev()
                 .find_map(|(scope_depth, scope)| scope.contains_key(name).then_some(*scope_depth));
             // Read the nearest source binding before introducing a shadow or
             // updating the destination. Restrict propagation to a complete,
@@ -154,13 +169,19 @@ pub(super) fn check(
             let alias = re!(r"^\s*&?\s*([A-Za-z_]\w*)\s*(?:\.\s*clone\s*\(\s*\)\s*)?;")
                 .captures(&syntax[after..])
                 .and_then(|capture| {
-                    bindings.values().rev().find_map(|scope| scope.get(&capture[1]).cloned())
+                    bindings
+                        .values()
+                        .rev()
+                        .find_map(|scope| scope.get(&capture[1]).cloned())
                 });
             // Keep declaration ownership even for initially unknown values.
             if is_declaration || format.is_some() || existing_depth.is_some() || alias.is_some() {
                 let dynamic = format.map_or_else(|| alias.unwrap_or(FormatOrigin::Static), origin);
                 if is_declaration {
-                    bindings.entry(depth).or_default().insert(name.to_owned(), dynamic);
+                    bindings
+                        .entry(depth)
+                        .or_default()
+                        .insert(name.to_owned(), dynamic);
                 } else if let Some(owner_depth) = existing_depth {
                     // Assignment updates the existing binding, not a new shadow.
                     // A nested write may be conditional: do not erase earlier
@@ -173,7 +194,10 @@ pub(super) fn check(
                         scope.insert(name.to_owned(), prior.merge(dynamic));
                     }
                 } else {
-                    bindings.entry(depth).or_default().insert(name.to_owned(), dynamic);
+                    bindings
+                        .entry(depth)
+                        .or_default()
+                        .insert(name.to_owned(), dynamic);
                 }
             }
         }
@@ -189,21 +213,32 @@ pub(super) fn check(
         // INVARIANT: a matched capture has group zero.
         let after = mutation.get(0).expect("mutation exists").end();
         let value = &syntax[after..];
-        let direct = format_call.find_at(syntax, after)
+        let direct = format_call
+            .find_at(syntax, after)
             .filter(|found| found.start() == after)
             .map_or(FormatOrigin::Static, origin);
-        let dynamic = if direct.dynamic() { direct } else {
-                let alias = if is_push {
-                    re!(r"^([A-Za-z_]\w*)\s*,?\s*\)\s*;").captures(value)
-                } else {
-                    re!(r"^([A-Za-z_]\w*)\s*;").captures(value)
-                };
-                alias.and_then(|capture| {
-                    bindings.values().rev().find_map(|scope| scope.get(&capture[1])).cloned()
-                }).unwrap_or(FormatOrigin::Static)
+        let dynamic = if direct.dynamic() {
+            direct
+        } else {
+            let alias = if is_push {
+                re!(r"^([A-Za-z_]\w*)\s*,?\s*\)\s*;").captures(value)
+            } else {
+                re!(r"^([A-Za-z_]\w*)\s*;").captures(value)
             };
+            alias
+                .and_then(|capture| {
+                    bindings
+                        .values()
+                        .rev()
+                        .find_map(|scope| scope.get(&capture[1]))
+                        .cloned()
+                })
+                .unwrap_or(FormatOrigin::Static)
+        };
         if dynamic.dynamic() {
-            let owner = bindings.iter().rev()
+            let owner = bindings
+                .iter()
+                .rev()
                 .find_map(|(scope_depth, scope)| scope.contains_key(name).then_some(*scope_depth))
                 .unwrap_or(depth);
             let scope = bindings.entry(owner).or_default();
@@ -213,7 +248,9 @@ pub(super) fn check(
     }
     if let Some(clear) = re!(r"^\s*([A-Za-z_]\w*)\s*\.\s*clear\s*\(\s*\)\s*;").captures(syntax) {
         let name = &clear[1];
-        if let Some((owner, scope)) = bindings.iter_mut().rev()
+        if let Some((owner, scope)) = bindings
+            .iter_mut()
+            .rev()
             .find(|(_, scope)| scope.contains_key(name))
             && *owner == depth
         {
@@ -225,8 +262,10 @@ pub(super) fn check(
         if call.start() > first_line_end {
             break;
         }
-        let method_start = call.start() + syntax[call.start()..call.end()].find("execute_unprepared")
-            .expect("SQL call regex contains its method");
+        let method_start = call.start()
+            + syntax[call.start()..call.end()]
+                .find("execute_unprepared")
+                .expect("SQL call regex contains its method");
         let sink = base + method_start..base + method_start + "execute_unprepared".len();
         if let Some(found) = format_call
             .find_at(syntax, call.end())
@@ -251,30 +290,39 @@ pub(super) fn check(
     None
 }
 
-
 // D04.1 dataflow producer, compiled but not approved for default reporting.
 pub(super) mod flow_preview {
-    use crate::{catalog::rule::RAW_SQL_INTERP, dataflow};
     use super::super::{Confidence, Evidence, Finding, flow_diagnostics, parity_preview::Witness};
+    use crate::{catalog::rule::RAW_SQL_INTERP, dataflow};
     use std::path::Path;
 
     // Render independently from legacy findings. Keep the existing public
     // lexical evidence label for compatibility; the byte-level dataflow
     // witness remains private until the public schema is explicitly reviewed.
-    pub(in crate::hygiene) fn project_findings(path: &Path, original: &str, witnesses: &[Witness])
-        -> Option<Vec<Finding>>
-    {
+    pub(in crate::hygiene) fn project_findings(
+        path: &Path,
+        original: &str,
+        witnesses: &[Witness],
+    ) -> Option<Vec<Finding>> {
         let views = crate::source::lex(original);
         let lines = views.lines();
         let file = crate::source::report_path(path);
         let mut findings = BTreeMap::new();
-        for witness in witnesses.iter().filter(|w| w.key.0 == RAW_SQL_INTERP.id() && !w.excluded) {
+        for witness in witnesses
+            .iter()
+            .filter(|w| w.key.0 == RAW_SQL_INTERP.id() && !w.excluded)
+        {
             let line = lines.get(witness.key.1.checked_sub(1)?)?;
-            if witness.anchor < line.start || witness.anchor >= line.start + line.original.len()
+            if witness.anchor < line.start
+                || witness.anchor >= line.start + line.original.len()
                 || original.as_bytes().get(witness.anchor) != Some(&b'.')
                 || original.get(witness.sink.clone()) != Some("execute_unprepared")
-                || !original.get(witness.source.clone()).is_some_and(|text| !text.is_empty())
-            { return None; }
+                || !original
+                    .get(witness.source.clone())
+                    .is_some_and(|text| !text.is_empty())
+            {
+                return None;
+            }
             let contract = flow_diagnostics::RAW_SQL;
             let finding = Finding {
                 pattern_id: contract.rule.id(),
@@ -289,11 +337,17 @@ pub(super) mod flow_preview {
                 evidence: Evidence::Lexical,
             };
             // A public line key cannot silently collapse multiple witnesses.
-            if findings.insert(finding.line, finding).is_some() { return None; }
+            if findings.insert(finding.line, finding).is_some() {
+                return None;
+            }
         }
         Some(findings.into_values().collect())
     }
-    use std::{cell::Cell, collections::{BTreeMap, BTreeSet}, ops::Range};
+    use std::{
+        cell::Cell,
+        collections::{BTreeMap, BTreeSet},
+        ops::Range,
+    };
     use syn::{Expr, parse::Parser, punctuated::Punctuated, spanned::Spanned, visit::Visit};
 
     #[derive(Debug, PartialEq, Eq)]
@@ -325,7 +379,11 @@ pub(super) mod flow_preview {
                 }
                 Expr::Macro(value) if value.attrs.is_empty() => {
                     let path = &value.mac.path;
-                    if path.segments.iter().any(|part| !matches!(&part.arguments, syn::PathArguments::None)) {
+                    if path
+                        .segments
+                        .iter()
+                        .any(|part| !matches!(&part.arguments, syn::PathArguments::None))
+                    {
                         return None;
                     }
                     let mut segments = path.segments.iter();
@@ -352,12 +410,21 @@ pub(super) mod flow_preview {
     // expansion or a compiler check of format-string validity.
     fn static_argument(expr: &Expr) -> bool {
         match expr {
-            Expr::Lit(value) if value.attrs.is_empty() => matches!(&value.lit,
-                syn::Lit::Str(_) | syn::Lit::Bool(_) | syn::Lit::Int(_)
-                | syn::Lit::Float(_) | syn::Lit::Char(_) | syn::Lit::Byte(_)),
-            Expr::Unary(value) if value.attrs.is_empty() && matches!(&value.op, syn::UnOp::Neg(_)) =>
+            Expr::Lit(value) if value.attrs.is_empty() => matches!(
+                &value.lit,
+                syn::Lit::Str(_)
+                    | syn::Lit::Bool(_)
+                    | syn::Lit::Int(_)
+                    | syn::Lit::Float(_)
+                    | syn::Lit::Char(_)
+                    | syn::Lit::Byte(_)
+            ),
+            Expr::Unary(value)
+                if value.attrs.is_empty() && matches!(&value.op, syn::UnOp::Neg(_)) =>
+            {
                 matches!(value.expr.as_ref(), Expr::Lit(lit) if lit.attrs.is_empty()
-                    && matches!(&lit.lit, syn::Lit::Int(_) | syn::Lit::Float(_))),
+                    && matches!(&lit.lit, syn::Lit::Int(_) | syn::Lit::Float(_)))
+            }
             _ => false,
         }
     }
@@ -382,12 +449,15 @@ pub(super) mod flow_preview {
 
     impl FormatArguments<'_> {
         fn reference(&mut self, argument: &str, count: bool) -> Option<()> {
-            let value = if argument.is_empty() || argument.bytes().all(|byte| byte.is_ascii_digit()) {
+            let value = if argument.is_empty() || argument.bytes().all(|byte| byte.is_ascii_digit())
+            {
                 let index = if argument.is_empty() {
                     let index = self.next;
                     self.next = self.next.checked_add(1)?;
                     index
-                } else { argument.parse::<usize>().ok()? };
+                } else {
+                    argument.parse::<usize>().ok()?
+                };
                 let value = *self.positional.get(index)?;
                 self.used_positional.insert(index);
                 value
@@ -400,7 +470,9 @@ pub(super) mod flow_preview {
                     self.dynamic = true;
                     return Some(());
                 }
-            } else { return None; };
+            } else {
+                return None;
+            };
             if count && static_argument(value) {
                 // Width and precision counts are usize, not arbitrary
                 // literals. Unsuffixed integer inference is permitted.
@@ -444,29 +516,49 @@ pub(super) mod flow_preview {
 
     fn format_analysis(mac: &syn::Macro) -> Option<FormatAnalysis> {
         let args = Punctuated::<Expr, syn::Token![,]>::parse_terminated
-            .parse2(mac.tokens.clone()).ok()?;
-        let Expr::Lit(template) = args.first()? else { return None; };
-        if !template.attrs.is_empty() { return None; }
-        let syn::Lit::Str(template) = &template.lit else { return None; };
-        if !template.suffix().is_empty() { return None; }
+            .parse2(mac.tokens.clone())
+            .ok()?;
+        let Expr::Lit(template) = args.first()? else {
+            return None;
+        };
+        if !template.attrs.is_empty() {
+            return None;
+        }
+        let syn::Lit::Str(template) = &template.lit else {
+            return None;
+        };
+        if !template.suffix().is_empty() {
+            return None;
+        }
         let mut arguments = FormatArguments {
-            positional: Vec::new(), named: BTreeMap::new(),
-            used_positional: BTreeSet::new(), used_named: BTreeSet::new(),
-            next: 0, dynamic: false,
+            positional: Vec::new(),
+            named: BTreeMap::new(),
+            used_positional: BTreeSet::new(),
+            used_named: BTreeSet::new(),
+            next: 0,
+            dynamic: false,
         };
         for argument in args.iter().skip(1) {
             if let Expr::Assign(assignment) = argument {
-                let Expr::Path(path) = assignment.left.as_ref() else { return None; };
+                let Expr::Path(path) = assignment.left.as_ref() else {
+                    return None;
+                };
                 if path.qself.is_some() || !path.attrs.is_empty() || !assignment.attrs.is_empty() {
                     return None;
                 }
                 let name = path.path.get_ident()?.to_string();
-                if arguments.named.insert(name, assignment.right.as_ref()).is_some() {
+                if arguments
+                    .named
+                    .insert(name, assignment.right.as_ref())
+                    .is_some()
+                {
                     return None;
                 }
             } else {
                 // Rust requires positional arguments before named ones.
-                if !arguments.named.is_empty() { return None; }
+                if !arguments.named.is_empty() {
+                    return None;
+                }
                 arguments.positional.push(argument);
             }
         }
@@ -480,7 +572,9 @@ pub(super) mod flow_preview {
                 b'{' => {
                     let end = cursor + 1 + template[cursor + 1..].find('}')?;
                     let field = &template[cursor + 1..end];
-                    if field.contains('{') { return None; }
+                    if field.contains('{') {
+                        return None;
+                    }
                     let (argument, spec) = field.split_once(':').unwrap_or((field, ""));
                     let argument = argument.trim();
                     plain &= spec.is_empty();
@@ -499,7 +593,10 @@ pub(super) mod flow_preview {
         {
             return None;
         }
-        Some(FormatAnalysis { dynamic: arguments.dynamic, plain })
+        Some(FormatAnalysis {
+            dynamic: arguments.dynamic,
+            plain,
+        })
     }
 
     fn owned_format(mut expr: &Expr, mac: &syn::ExprMacro) -> bool {
@@ -516,13 +613,19 @@ pub(super) mod flow_preview {
     }
 
     fn absolute_string(path: &syn::Path, method: Option<&str>) -> bool {
-        if path.leading_colon.is_none() || path.segments.len() != 3 + usize::from(method.is_some())
-            || path.segments.iter().any(|part| !matches!(&part.arguments, syn::PathArguments::None))
+        if path.leading_colon.is_none()
+            || path.segments.len() != 3 + usize::from(method.is_some())
+            || path
+                .segments
+                .iter()
+                .any(|part| !matches!(&part.arguments, syn::PathArguments::None))
         {
             return false;
         }
         let mut parts = path.segments.iter();
-        parts.next().is_some_and(|part| part.ident == "std" || part.ident == "alloc")
+        parts
+            .next()
+            .is_some_and(|part| part.ident == "std" || part.ident == "alloc")
             && parts.next().is_some_and(|part| part.ident == "string")
             && parts.next().is_some_and(|part| part.ident == "String")
             && match method {
@@ -532,8 +635,12 @@ pub(super) mod flow_preview {
     }
 
     fn reset_pattern(pattern: &syn::Pat) -> bool {
-        let syn::Pat::Type(typed) = pattern else { return false; };
-        let syn::Type::Path(ty) = typed.ty.as_ref() else { return false; };
+        let syn::Pat::Type(typed) = pattern else {
+            return false;
+        };
+        let syn::Type::Path(ty) = typed.ty.as_ref() else {
+            return false;
+        };
         typed.attrs.is_empty() && ty.qself.is_none() && absolute_string(&ty.path, None)
     }
 
@@ -597,29 +704,38 @@ pub(super) mod flow_preview {
             return BTreeSet::new();
         }
 
-        file.items.iter().filter_map(|item| {
-            let syn::Item::Const(item) = item else { return None; };
-            let name = item.ident.to_string();
-            let string_reference = matches!(
-                item.ty.as_ref(),
-                syn::Type::Reference(reference)
-                    if reference.mutability.is_none()
-                        && matches!(reference.elem.as_ref(), syn::Type::Path(path)
-                            if path.qself.is_none() && path.path.is_ident("str"))
-            );
-            let string_literal = matches!(
-                item.expr.as_ref(),
-                Expr::Lit(literal)
-                    if literal.attrs.is_empty() && matches!(&literal.lit, syn::Lit::Str(_))
-            );
-            (item.attrs.is_empty() && string_reference && string_literal
-                && !nested.names.contains(&name))
+        file.items
+            .iter()
+            .filter_map(|item| {
+                let syn::Item::Const(item) = item else {
+                    return None;
+                };
+                let name = item.ident.to_string();
+                let string_reference = matches!(
+                    item.ty.as_ref(),
+                    syn::Type::Reference(reference)
+                        if reference.mutability.is_none()
+                            && matches!(reference.elem.as_ref(), syn::Type::Path(path)
+                                if path.qself.is_none() && path.path.is_ident("str"))
+                );
+                let string_literal = matches!(
+                    item.expr.as_ref(),
+                    Expr::Lit(literal)
+                        if literal.attrs.is_empty() && matches!(&literal.lit, syn::Lit::Str(_))
+                );
+                (item.attrs.is_empty()
+                    && string_reference
+                    && string_literal
+                    && !nested.names.contains(&name))
                 .then_some(name)
-        }).collect()
+            })
+            .collect()
     }
 
     fn is_static_string_constant_path(expr: &Expr, names: &BTreeSet<String>) -> bool {
-        let Expr::Path(path) = expr else { return false; };
+        let Expr::Path(path) = expr else {
+            return false;
+        };
         path.attrs.is_empty()
             && path.qself.is_none()
             && path.path.leading_colon.is_none()
@@ -654,7 +770,9 @@ pub(super) mod flow_preview {
         let sink_span_incomplete = Cell::new(false);
         let classify = |expr: &Expr| -> dataflow::Classification<(usize, usize)> {
             use dataflow::Classification::{Candidate, Independent, Unknown};
-            let Some(value) = format_argument(expr) else { return Unknown; };
+            let Some(value) = format_argument(expr) else {
+                return Unknown;
+            };
             let Some(format) = map.range(value.mac.span()) else {
                 source_span_incomplete.set(true);
                 return Unknown;
@@ -670,18 +788,25 @@ pub(super) mod flow_preview {
             // formatting contributes its own direct origin, not unrelated
             // local properties. This is a syntactic preview contract.
             let independent = value.mac.path.leading_colon.is_some()
-                && value.mac.path.segments.len() == 2 && owned_format(expr, value);
+                && value.mac.path.segments.len() == 2
+                && owned_format(expr, value);
             match format_analysis(&value.mac) {
-                Some(analysis) if independent && analysis.dynamic =>
-                    Independent(Some((format.start, format.end))),
+                Some(analysis) if independent && analysis.dynamic => {
+                    Independent(Some((format.start, format.end)))
+                }
                 Some(analysis) if analysis.dynamic => Candidate((format.start, format.end)),
                 Some(analysis) if independent && analysis.plain => Independent(None),
                 Some(_) => Unknown,
-                None => { format_analysis_incomplete.set(true); Unknown }
+                None => {
+                    format_analysis_incomplete.set(true);
+                    Unknown
+                }
             }
         };
         fn select(expr: &Expr) -> Option<&Expr> {
-            let Expr::MethodCall(call) = expr else { return None; };
+            let Expr::MethodCall(call) = expr else {
+                return None;
+            };
             if call.method != "execute_unprepared" || call.args.len() != 1 {
                 return None;
             }
@@ -691,27 +816,48 @@ pub(super) mod flow_preview {
         // and neither String identity nor overloaded AddAssign is proven.
         fn select_mutation(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
             match expr {
-                Expr::MethodCall(call) if call.attrs.is_empty()
-                    && call.method == "push_str" && call.turbofish.is_none()
-                    && call.args.len() == 1 =>
-                    Some((call.receiver.as_ref(), Some(call.args.first()?))),
-                Expr::MethodCall(call) if call.attrs.is_empty()
-                    && call.method == "clear" && call.turbofish.is_none() && call.args.is_empty() =>
-                    Some((call.receiver.as_ref(), None)),
-                Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 => {
-                    let Expr::Path(path) = call.func.as_ref() else { return None; };
-                    let Expr::Reference(reference) = call.args.first()? else { return None; };
-                    (path.qself.is_none() && path.attrs.is_empty() && absolute_string(&path.path, Some("clear"))
-                        && reference.mutability.is_some() && reference.attrs.is_empty())
-                        .then_some((call.args.first()?, None))
+                Expr::MethodCall(call)
+                    if call.attrs.is_empty()
+                        && call.method == "push_str"
+                        && call.turbofish.is_none()
+                        && call.args.len() == 1 =>
+                {
+                    Some((call.receiver.as_ref(), Some(call.args.first()?)))
                 }
-                Expr::Binary(binary) if binary.attrs.is_empty()
-                    && matches!(binary.op, syn::BinOp::AddAssign(_)) =>
-                    Some((binary.left.as_ref(), Some(binary.right.as_ref()))),
+                Expr::MethodCall(call)
+                    if call.attrs.is_empty()
+                        && call.method == "clear"
+                        && call.turbofish.is_none()
+                        && call.args.is_empty() =>
+                {
+                    Some((call.receiver.as_ref(), None))
+                }
+                Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 => {
+                    let Expr::Path(path) = call.func.as_ref() else {
+                        return None;
+                    };
+                    let Expr::Reference(reference) = call.args.first()? else {
+                        return None;
+                    };
+                    (path.qself.is_none()
+                        && path.attrs.is_empty()
+                        && absolute_string(&path.path, Some("clear"))
+                        && reference.mutability.is_some()
+                        && reference.attrs.is_empty())
+                    .then_some((call.args.first()?, None))
+                }
+                Expr::Binary(binary)
+                    if binary.attrs.is_empty() && matches!(binary.op, syn::BinOp::AddAssign(_)) =>
+                {
+                    Some((binary.left.as_ref(), Some(binary.right.as_ref())))
+                }
                 _ => None,
             }
         }
-        let policy = dataflow::MutationPolicy { select: select_mutation, reset_pattern };
+        let policy = dataflow::MutationPolicy {
+            select: select_mutation,
+            reset_pattern,
+        };
         let (flow_incomplete_stages, unresolved_path_spans) =
             dataflow::visit_completed_calls_with_unresolved(
                 &file,
@@ -720,7 +866,9 @@ pub(super) mod flow_preview {
                 select,
                 |expr| is_static_string_constant_path(expr, &static_string_constants),
                 |expr, properties, conditional| {
-                    let Expr::MethodCall(call) = expr else { return; };
+                    let Expr::MethodCall(call) = expr else {
+                        return;
+                    };
                     let Some(sink) = map.range(call.method.span()) else {
                         sink_span_incomplete.set(true);
                         return;
@@ -729,9 +877,16 @@ pub(super) mod flow_preview {
                         sink_span_incomplete.set(true);
                         return;
                     };
-                    let formats = properties.into_iter().map(|(start, end)| start..end).collect();
+                    let formats = properties
+                        .into_iter()
+                        .map(|(start, end)| start..end)
+                        .collect();
                     result.candidates.push(Candidate {
-                        rule_id: RAW_SQL_INTERP.id(), sink, call_anchor: dot.start, conditional, formats,
+                        rule_id: RAW_SQL_INTERP.id(),
+                        sink,
+                        call_anchor: dot.start,
+                        conditional,
+                        formats,
                     });
                 },
             );
@@ -740,7 +895,8 @@ pub(super) mod flow_preview {
                 let line = original[..range.start]
                     .bytes()
                     .filter(|byte| *byte == b'\n')
-                    .count() + 1;
+                    .count()
+                    + 1;
                 result.incomplete_path_lines.push(line);
             } else {
                 unresolved_path_span_incomplete.set(true);
@@ -751,7 +907,10 @@ pub(super) mod flow_preview {
         result.incomplete_stages.extend(flow_incomplete_stages);
         for (incomplete, stage) in [
             (source_span_incomplete.get(), "format-source-span"),
-            (unresolved_path_span_incomplete.get(), "sql-unresolved-path-span"),
+            (
+                unresolved_path_span_incomplete.get(),
+                "sql-unresolved-path-span",
+            ),
             (format_work_incomplete.get(), "format-work-budget"),
             (format_analysis_incomplete.get(), "format-argument-analysis"),
             (sink_span_incomplete.get(), "sql-sink-span"),
@@ -761,8 +920,12 @@ pub(super) mod flow_preview {
             }
         }
         result.incomplete = !result.incomplete_stages.is_empty();
-        result.candidates.sort_by_key(|candidate| candidate.sink.start);
-        result.candidates.dedup_by_key(|candidate| candidate.sink.start);
+        result
+            .candidates
+            .sort_by_key(|candidate| candidate.sink.start);
+        result
+            .candidates
+            .dedup_by_key(|candidate| candidate.sink.start);
         Ok(result)
     }
 
@@ -796,21 +959,28 @@ pub(super) mod flow_preview {
     }
 
     pub(in crate::hygiene) fn compare_observed(
-        original: &str, observed: &super::super::parity_preview::Observed,
+        original: &str,
+        observed: &super::super::parity_preview::Observed,
     ) -> Result<Parity, syn::Error> {
         Ok(compare_preview(original, observed, preview(original)?))
     }
 
     fn compare_preview(
-        original: &str, observed: &super::super::parity_preview::Observed, preview: Preview,
+        original: &str,
+        observed: &super::super::parity_preview::Observed,
+        preview: Preview,
     ) -> Parity {
         let incomplete_path_lines = preview.incomplete_path_lines.clone();
         let eligible = &observed.sql;
-        let legacy: BTreeSet<_> = observed.legacy.iter()
+        let legacy: BTreeSet<_> = observed
+            .legacy
+            .iter()
             .filter(|(rule, _)| *rule == RAW_SQL_INTERP.id())
-            .map(|(_, line)| *line).collect();
+            .map(|(_, line)| *line)
+            .collect();
         let starts: Vec<_> = std::iter::once(0)
-            .chain(original.match_indices('\n').map(|(index, _)| index + 1)).collect();
+            .chain(original.match_indices('\n').map(|(index, _)| index + 1))
+            .collect();
         let mut counts = BTreeMap::new();
         let mut excluded = BTreeSet::new();
         let mut optional = BTreeSet::new();
@@ -825,9 +995,12 @@ pub(super) mod flow_preview {
             let is_excluded = !eligible.contains(&line);
             for source in &candidate.formats {
                 witnesses.push(super::super::parity_preview::Witness {
-                    key: (candidate.rule_id, line), source: source.clone(),
-                    sink: candidate.sink.clone(), excluded: is_excluded,
-                    anchor: candidate.call_anchor, conditional: candidate.conditional,
+                    key: (candidate.rule_id, line),
+                    source: source.clone(),
+                    sink: candidate.sink.clone(),
+                    excluded: is_excluded,
+                    anchor: candidate.call_anchor,
+                    conditional: candidate.conditional,
                     guard_uncertain: None,
                 });
             }
@@ -868,7 +1041,11 @@ pub(super) mod flow_preview {
         let text = r#"fn f(db: Db, value: i32) {
     db.execute_unprepared(&format!("SELECT {}", value));
 }"#;
-        for path in ["tests/query.rs", "src/query_tests.rs", "migration/src/m20260101_query.rs"] {
+        for path in [
+            "tests/query.rs",
+            "src/query_tests.rs",
+            "migration/src/m20260101_query.rs",
+        ] {
             let result = compare_fixture_at(std::path::Path::new(path), text).unwrap();
             assert!(result.shared.is_empty(), "{path}: {result:?}");
             assert!(result.legacy_only.is_empty(), "{path}: {result:?}");
@@ -1034,7 +1211,10 @@ fn f(db: Db, value: i32) {
         let result = preview(text).unwrap();
         assert!(!result.incomplete);
         assert_eq!(result.candidates.len(), 1);
-        assert_eq!(result.candidates[0].sink.start, text.find("execute_unprepared").unwrap());
+        assert_eq!(
+            result.candidates[0].sink.start,
+            text.find("execute_unprepared").unwrap()
+        );
     }
 
     #[test]
@@ -1065,7 +1245,10 @@ fn f(db: Db, value: i32) {
 
     #[test]
     fn parity_carries_incomplete_coverage_without_declaring_agreement() {
-        let result = compare_fixture("fn f(db: Db) { db.execute_unprepared(&format!(concat!(\"SELECT \", \"1\"))); }").unwrap();
+        let result = compare_fixture(
+            "fn f(db: Db) { db.execute_unprepared(&format!(concat!(\"SELECT \", \"1\"))); }",
+        )
+        .unwrap();
         assert!(result.incomplete);
     }
 
@@ -1124,7 +1307,13 @@ fn f(db: Db, value: i32) {
         assert_eq!(result.candidates.len(), 2);
         assert_ne!(result.candidates[0].sink, result.candidates[1].sink);
         let findings = crate::scan_source(std::path::Path::new("src/service.rs"), text);
-        assert_eq!(findings.iter().filter(|finding| finding.pattern_id == RAW_SQL_INTERP.id()).count(), 1);
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.pattern_id == RAW_SQL_INTERP.id())
+                .count(),
+            1
+        );
     }
 
     #[test]
@@ -1140,7 +1329,10 @@ fn f(db: Db, value: i32) {
 }"#;
         let result = preview(text).unwrap();
         assert!(!result.incomplete, "static tuple SQL was marked incomplete");
-        assert!(result.candidates.is_empty(), "static tuple SQL produced candidates");
+        assert!(
+            result.candidates.is_empty(),
+            "static tuple SQL produced candidates"
+        );
     }
 
     #[test]
@@ -1157,8 +1349,14 @@ fn f(db: Db, value: i32) {
     Ok(())
 }"#;
         let result = preview(text).unwrap();
-        assert!(!result.incomplete, "static array SQL loop was marked incomplete");
-        assert!(result.candidates.is_empty(), "static array SQL loop produced candidates");
+        assert!(
+            !result.incomplete,
+            "static array SQL loop was marked incomplete"
+        );
+        assert!(
+            result.candidates.is_empty(),
+            "static array SQL loop produced candidates"
+        );
     }
 
     #[test]
@@ -1170,8 +1368,14 @@ fn f(db: Db, value: i32) {
     Ok(())
 }"#;
         let result = preview(text).unwrap();
-        assert!(!result.incomplete, "static direct SQL array loop was marked incomplete");
-        assert!(result.candidates.is_empty(), "static direct SQL array loop produced candidates");
+        assert!(
+            !result.incomplete,
+            "static direct SQL array loop was marked incomplete"
+        );
+        assert!(
+            result.candidates.is_empty(),
+            "static direct SQL array loop produced candidates"
+        );
     }
 
     #[test]
@@ -1184,8 +1388,14 @@ async fn f(db: Db) -> Result<(), Error> {
 }
 "#;
         let result = preview(text).unwrap();
-        assert!(!result.incomplete, "file-local string constant was marked incomplete");
-        assert!(result.candidates.is_empty(), "static SQL constant produced a dynamic candidate");
+        assert!(
+            !result.incomplete,
+            "file-local string constant was marked incomplete"
+        );
+        assert!(
+            result.candidates.is_empty(),
+            "static SQL constant produced a dynamic candidate"
+        );
     }
 
     #[test]
@@ -1199,8 +1409,15 @@ async fn f(db: Db, value: i32) -> Result<(), Error> {
 }
 "#;
         let result = preview(text).unwrap();
-        assert!(!result.incomplete, "local shadow was treated as an external constant");
-        assert_eq!(result.candidates.len(), 1, "local dynamic SQL origin was lost");
+        assert!(
+            !result.incomplete,
+            "local shadow was treated as an external constant"
+        );
+        assert_eq!(
+            result.candidates.len(),
+            1,
+            "local dynamic SQL origin was lost"
+        );
     }
 
     #[test]
@@ -1218,7 +1435,9 @@ fn f(db: Db) {
             "local const item shadow must not use the module constant proof",
         );
         assert!(
-            result.incomplete_stages.contains("completed-call-unresolved-local-path"),
+            result
+                .incomplete_stages
+                .contains("completed-call-unresolved-local-path"),
         );
     }
 
@@ -1232,9 +1451,14 @@ fn f(db: Db, value: i32) {
 }
 "#;
         let result = preview(text).unwrap();
-        assert!(result.incomplete, "captured local path must remain unresolved");
         assert!(
-            result.incomplete_stages.contains("completed-call-unresolved-local-path"),
+            result.incomplete,
+            "captured local path must remain unresolved"
+        );
+        assert!(
+            result
+                .incomplete_stages
+                .contains("completed-call-unresolved-local-path"),
         );
     }
 
@@ -1242,7 +1466,10 @@ fn f(db: Db, value: i32) {
     fn unresolved_sql_path_reports_its_original_line() {
         let text = "fn f(db: Db) {\n    db.execute_unprepared(missing);\n}";
         let result = preview(text).unwrap();
-        assert!(result.incomplete, "unresolved SQL path must remain incomplete");
+        assert!(
+            result.incomplete,
+            "unresolved SQL path must remain incomplete"
+        );
         assert_eq!(result.incomplete_path_lines.as_slice(), &[2]);
     }
 
@@ -1262,7 +1489,10 @@ fn f(db: Db, value: i32) {
         assert_eq!(result.candidates.len(), 2);
         for candidate in result.candidates {
             assert_eq!(candidate.formats.len(), 1);
-            assert_eq!(&text[candidate.formats[0].clone()], r#"format!("SELECT {}", value)"#);
+            assert_eq!(
+                &text[candidate.formats[0].clone()],
+                r#"format!("SELECT {}", value)"#
+            );
         }
     }
 
@@ -1364,7 +1594,10 @@ fn f(db: Db, value: i32) {
         let result = preview(text).unwrap();
         assert!(!result.incomplete);
         assert_eq!(result.candidates.len(), 1);
-        assert_eq!(result.candidates[0].sink.start, text.rfind("execute_unprepared").unwrap());
+        assert_eq!(
+            result.candidates[0].sink.start,
+            text.rfind("execute_unprepared").unwrap()
+        );
     }
 
     #[test]
@@ -1397,7 +1630,10 @@ fn f(db: Db, value: i32) {
         let result = preview(text).unwrap();
         assert!(!result.incomplete);
         assert_eq!(result.candidates.len(), 1);
-        assert_eq!(result.candidates[0].sink.start, text.rfind("execute_unprepared").unwrap());
+        assert_eq!(
+            result.candidates[0].sink.start,
+            text.rfind("execute_unprepared").unwrap()
+        );
     }
 
     #[test]
@@ -1432,7 +1668,10 @@ fn f(db: Db, value: i32) {
         let result = preview(text).unwrap();
         assert!(!result.incomplete);
         assert_eq!(result.candidates.len(), 1);
-        assert_eq!(result.candidates[0].sink.start, text.find("execute_unprepared").unwrap());
+        assert_eq!(
+            result.candidates[0].sink.start,
+            text.find("execute_unprepared").unwrap()
+        );
     }
 
     #[test]
@@ -1473,11 +1712,16 @@ fn f(db: Db, value: i32) {
             format_analysis(&mac)
         }
         for source in [
-            r#"format!("{}")"#, r#"format!("{2}", 1)"#,
-            r#"format!("{0}", 1, 2)"#, r#"format!("literal", unused = 1)"#,
-            r#"format!("{id}", id = 1, id = 2)"#, r#"format!("{id} {}", id = 1, 2)"#,
-            r#"format!("{:.*}", 1)"#, r#"format!("{:width$}", 1, width = "x")"#,
-            r#"format!("{:invalid}", 1)"#, r#"format!("{:.missing}", 1)"#,
+            r#"format!("{}")"#,
+            r#"format!("{2}", 1)"#,
+            r#"format!("{0}", 1, 2)"#,
+            r#"format!("literal", unused = 1)"#,
+            r#"format!("{id}", id = 1, id = 2)"#,
+            r#"format!("{id} {}", id = 1, 2)"#,
+            r#"format!("{:.*}", 1)"#,
+            r#"format!("{:width$}", 1, width = "x")"#,
+            r#"format!("{:invalid}", 1)"#,
+            r#"format!("{:.missing}", 1)"#,
         ] {
             assert_eq!(check(source), None, "{source}");
         }
@@ -1487,14 +1731,23 @@ fn f(db: Db, value: i32) {
             r#"format!("{:.*}", 2, 1.5)"#,
             r#"format!("{1:.*}", 2, 1.5)"#,
         ] {
-            assert_eq!(check(source).map(|analysis| analysis.dynamic), Some(false), "{source}");
+            assert_eq!(
+                check(source).map(|analysis| analysis.dynamic),
+                Some(false),
+                "{source}"
+            );
         }
         for source in [
-            r#"format!("{value}")"#, r#"format!("{0:width$}", 1)"#,
+            r#"format!("{value}")"#,
+            r#"format!("{0:width$}", 1)"#,
             r#"format!("{:.*}", precision, 1.5)"#,
             r#"format!("{0:.1$}", 1.5, precision)"#,
         ] {
-            assert_eq!(check(source).map(|analysis| analysis.dynamic), Some(true), "{source}");
+            assert_eq!(
+                check(source).map(|analysis| analysis.dynamic),
+                Some(true),
+                "{source}"
+            );
         }
     }
 
@@ -1506,40 +1759,61 @@ fn f(db: Db, value: i32) {
             r#"::std::format!("literal", 1)"#,
             r#"::std::format!("{:unrecognized}", 1)"#,
         ] {
-            let text = format!(r#"fn f(db: Db, value: i32) {{
+            let text = format!(
+                r#"fn f(db: Db, value: i32) {{
                 let mut sql = ::std::format!("SELECT {{}}", value);
                 sql = {replacement};
                 db.execute_unprepared(&sql);
-            }}"#);
+            }}"#
+            );
             let result = preview(&text).unwrap();
             assert!(result.incomplete, "{replacement}");
             assert_eq!(result.candidates.len(), 1, "{replacement}");
-            assert!(result.candidates[0].formats.iter().any(|range|
-                text[range.clone()].contains("SELECT")));
+            assert!(
+                result.candidates[0]
+                    .formats
+                    .iter()
+                    .any(|range| text[range.clone()].contains("SELECT"))
+            );
         }
     }
 
     #[test]
     fn nonplain_and_borrowed_static_formats_do_not_clear_positive_origin() {
-        for replacement in [r#"::std::format!("{:.2}", 1.5)"#,
-            r#"&::std::format!("{}", 1)"#] {
-            let text = format!(r#"fn f(db: Db, value: i32) {{
+        for replacement in [
+            r#"::std::format!("{:.2}", 1.5)"#,
+            r#"&::std::format!("{}", 1)"#,
+        ] {
+            let text = format!(
+                r#"fn f(db: Db, value: i32) {{
                 let mut sql = ::std::format!("SELECT {{}}", value);
                 sql = {replacement};
                 db.execute_unprepared(&sql);
-            }}"#);
+            }}"#
+            );
             let result = preview(&text).unwrap();
             assert_eq!(result.candidates.len(), 1, "{replacement}");
-            assert!(result.candidates[0].formats.iter().any(|range|
-                text[range.clone()].contains("SELECT")));
+            assert!(
+                result.candidates[0]
+                    .formats
+                    .iter()
+                    .any(|range| text[range.clone()].contains("SELECT"))
+            );
         }
     }
 
     #[test]
     fn unsupported_format_template_marks_preview_incomplete() {
-        let result = preview("fn f(db: Db) { db.execute_unprepared(&format!(concat!(\"SELECT \", \"1\"))); }").unwrap();
+        let result = preview(
+            "fn f(db: Db) { db.execute_unprepared(&format!(concat!(\"SELECT \", \"1\"))); }",
+        )
+        .unwrap();
         assert!(result.incomplete);
-        assert!(result.incomplete_stages.contains("format-argument-analysis"));
+        assert!(
+            result
+                .incomplete_stages
+                .contains("format-argument-analysis")
+        );
     }
 
     #[test]
@@ -1550,14 +1824,22 @@ fn f(db: Db, value: i32) {
 }"#;
         let budget = r#"format!("SELECT {}", value)"#.len();
         let observed = super::super::parity_preview::Observed::scan(
-            std::path::Path::new("src/service.rs"), text);
+            std::path::Path::new("src/service.rs"),
+            text,
+        );
         let result = compare_preview(text, &observed, preview_bounded(text, budget).unwrap());
         assert!(result.incomplete, "{result:?}");
-        assert!(result.incomplete_stages.contains("format-work-budget"), "{result:?}");
+        assert!(
+            result.incomplete_stages.contains("format-work-budget"),
+            "{result:?}"
+        );
         assert_eq!(result.shared, [2]);
         assert_eq!(result.legacy_only, [3]);
         assert_eq!(result.witnesses.len(), 1);
-        assert_eq!(&text[result.witnesses[0].source.clone()], r#"format!("SELECT {}", value)"#);
+        assert_eq!(
+            &text[result.witnesses[0].source.clone()],
+            r#"format!("SELECT {}", value)"#
+        );
     }
 
     #[test]

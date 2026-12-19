@@ -290,16 +290,28 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
     // a Commerce denial changes the revision without deleting the Channel.
     let gamma = service.create_channel(create("gamma")).await?;
     assert_eq!(relay.process_pending_once(Some(10)).await?, 1);
-    let (revision, false) = indexed(&db, tenant, gamma.id).await?
-        .ok_or("missing newly indexed Channel")? else {
+    let (revision, false) = indexed(&db, tenant, gamma.id)
+        .await?
+        .ok_or("missing newly indexed Channel")?
+    else {
         return Err("new Channel was unexpectedly deleted".into());
     };
     for (offset, is_enabled) in [(1, false), (2, true)] {
-        service.bind_module(gamma.id, rustok_channel::BindChannelModuleInput {
-            module_slug: "commerce".into(), is_enabled, settings: None,
-        }).await?;
+        service
+            .bind_module(
+                gamma.id,
+                rustok_channel::BindChannelModuleInput {
+                    module_slug: "commerce".into(),
+                    is_enabled,
+                    settings: None,
+                },
+            )
+            .await?;
         assert_eq!(relay.process_pending_once(Some(10)).await?, 1);
-        assert_eq!(indexed(&db, tenant, gamma.id).await?, Some((revision + offset, false)));
+        assert_eq!(
+            indexed(&db, tenant, gamma.id).await?,
+            Some((revision + offset, false))
+        );
     }
 
     dispatcher.stop().await?;

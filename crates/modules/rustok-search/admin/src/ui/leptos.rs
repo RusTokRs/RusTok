@@ -1,17 +1,19 @@
-use std::collections::BTreeMap;
 use leptos::ev::{MouseEvent, SubmitEvent};
 use leptos::prelude::*;
-use rustok_forms_leptos::{DocumentForm, DocumentFormMethod, FormCheckbox, FormField, FormInput, FormLabel, SubmitButton};
 use leptos::task::spawn_local;
 use leptos::web_sys;
 use leptos_router::components::A;
 use leptos_ui_routing::{mounted_href, use_route_query_value, use_route_query_writer};
 use rustok_auth_ui::model::ClientAuthScope;
-use rustok_ui_transport::UiTransportPath;
+use rustok_forms_leptos::{
+    DocumentForm, DocumentFormMethod, FormCheckbox, FormField, FormInput, FormLabel, SubmitButton,
+};
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
 use rustok_grid_leptos::DataGrid;
-use rustok_ui_core::{AdminQueryKey, UiRouteContext};
 use rustok_ui_core::route_selection::SEARCH_ROUTE_KEYS;
+use rustok_ui_core::{AdminQueryKey, UiRouteContext};
+use rustok_ui_transport::UiTransportPath;
+use std::collections::BTreeMap;
 
 use crate::i18n::t;
 use crate::model::{
@@ -55,19 +57,28 @@ pub fn SearchAdmin(
         .route_segment
         .clone()
         .unwrap_or_else(|| "search".to_string());
-    let route_values: Vec<_> = SEARCH_ROUTE_KEYS.iter().copied()
+    let route_values: Vec<_> = SEARCH_ROUTE_KEYS
+        .iter()
+        .copied()
         .filter(|key| *key != AdminQueryKey::Page)
         .map(|key| (key, use_route_query_value(key.as_str())))
         .collect();
     let route_query_value = Signal::derive(move || {
-        route_values.iter().filter_map(|(key, value)| {
-            value.get().and_then(|value| core::optional_text(&value))
-                .map(|value| (key.as_str().to_string(), value))
-        }).collect::<BTreeMap<_, _>>()
+        route_values
+            .iter()
+            .filter_map(|(key, value)| {
+                value
+                    .get()
+                    .and_then(|value| core::optional_text(&value))
+                    .map(|value| (key.as_str().to_string(), value))
+            })
+            .collect::<BTreeMap<_, _>>()
     });
     let query_writer = use_route_query_writer();
     let initial_route = route_query_value.get_untracked();
-    let initial_query = core::preview_route_input(&initial_route, None).query.to_string();
+    let initial_query = core::preview_route_input(&initial_route, None)
+        .query
+        .to_string();
     let initial_locale = route_context.locale.clone();
     let on_playground = route_context.subpath_matches("playground");
     let on_diagnostics = route_context.subpath_matches("analytics");
@@ -126,8 +137,8 @@ pub fn SearchAdmin(
     let token = rustok_auth_ui::ui::leptos::hooks::use_token();
     let tenant = rustok_auth_ui::ui::leptos::hooks::use_tenant();
 
-    let transport_path = use_context::<UiTransportPath>()
-        .unwrap_or_else(transport::selected_transport_path);
+    let transport_path =
+        use_context::<UiTransportPath>().unwrap_or_else(transport::selected_transport_path);
     let scriptless = cfg!(feature = "ssr") && transport_path == UiTransportPath::Graphql;
     let header = view! {
             <header class="flex flex-col gap-4 rounded-2xl border border-border bg-card p-6 shadow-sm lg:flex-row lg:items-start lg:justify-between">
@@ -157,7 +168,8 @@ pub fn SearchAdmin(
                     category_options, attribute_options,
                 )}
             </div>
-        }.into_any();
+        }
+        .into_any();
     }
 
     let auth = rustok_auth_ui::ui::leptos::hooks::use_auth();
@@ -186,7 +198,12 @@ pub fn SearchAdmin(
         scope.is_ready() && preview_scope.get() == Some(scope)
     });
     let preview = Signal::derive(move || current_scope.get().then(|| raw_preview.get()).flatten());
-    let preview_error = Signal::derive(move || current_scope.get().then(|| raw_preview_error.get()).flatten());
+    let preview_error = Signal::derive(move || {
+        current_scope
+            .get()
+            .then(|| raw_preview_error.get())
+            .flatten()
+    });
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (rebuild_busy, set_rebuild_busy) = signal(false);
     let (rebuild_feedback, set_rebuild_feedback) = signal(Option::<String>::None);
@@ -236,7 +253,13 @@ pub fn SearchAdmin(
     let filter_presets = loaded_resource(
         move || (token.get(), tenant.get(), refresh_nonce.get()),
         move |(token_value, tenant_value, _)| async move {
-            transport::fetch_filter_presets(transport_path, token_value, tenant_value, "search_preview").await
+            transport::fetch_filter_presets(
+                transport_path,
+                token_value,
+                tenant_value,
+                "search_preview",
+            )
+            .await
         },
     );
 
@@ -279,8 +302,11 @@ pub fn SearchAdmin(
     });
 
     let submit_auth = auth.clone();
-    let invalid_filters = t(ui_locale.as_deref(), "search.playground.invalidFilters",
-        "Check the filter values and provide an attribute code for attribute values or bounds.");
+    let invalid_filters = t(
+        ui_locale.as_deref(),
+        "search.playground.invalidFilters",
+        "Check the filter values and provide an attribute code for attribute values or bounds.",
+    );
     let run_preview = Callback::new(move |write_url: bool| {
         let scope = submit_auth.client_scope_untracked();
         if !scope.is_ready() {
@@ -333,14 +359,21 @@ pub fn SearchAdmin(
             return;
         }
         let core::SearchPreviewRequest {
-            query, locale, ranking_profile, preset_key, filters, ..
+            query,
+            locale,
+            ranking_profile,
+            preset_key,
+            filters,
+            ..
         } = core::build_search_preview_request(form);
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         if write_url {
             last_route.set(Some((scope, route.clone())));
             preview_query_writer.update(
-                SEARCH_ROUTE_KEYS.iter().filter(|key| **key != AdminQueryKey::Page)
+                SEARCH_ROUTE_KEYS
+                    .iter()
+                    .filter(|key| **key != AdminQueryKey::Page)
                     .map(|key| (key.as_str().to_string(), route.get(key.as_str()).cloned()))
                     .collect(),
                 true,
@@ -371,8 +404,10 @@ pub fn SearchAdmin(
                     return;
                 }
                 if !core::preview_response_is_current(
-                    request_signal.try_get_untracked(), request,
-                    response_auth.client_scope_untracked(), scope,
+                    request_signal.try_get_untracked(),
+                    request,
+                    response_auth.client_scope_untracked(),
+                    scope,
                 ) {
                     return;
                 }
@@ -1135,17 +1170,35 @@ fn document_playground(
     let tenant = rustok_auth_ui::ui::leptos::hooks::use_tenant().get_untracked();
     let locale = ui_locale.as_deref();
     let labels = StoredValue::new(search_preview_labels(locale));
-    let error = t(locale, "search.error.preview", "Failed to run search preview");
-    let invalid = t(locale, "search.playground.invalidFilters",
-        "Check the filter values and provide an attribute code for attribute values or bounds.");
-    let empty = t(locale, "search.playground.empty", "Run a preview query to inspect FTS results.");
+    let error = t(
+        locale,
+        "search.error.preview",
+        "Failed to run search preview",
+    );
+    let invalid = t(
+        locale,
+        "search.playground.invalidFilters",
+        "Check the filter values and provide an attribute code for attribute values or bounds.",
+    );
+    let empty = t(
+        locale,
+        "search.playground.empty",
+        "Run a preview query to inspect FTS results.",
+    );
     let title = t(locale, "search.playground.title", "Search Preview");
     let query_label = t(locale, "search.playground.query", "Query");
     let submit = t(locale, "search.action.runPreview", "Run FTS Preview");
-    let hint = t(locale, "search.playground.documentHint",
-        "Filters are saved in the address. An empty query previews matching documents.");
+    let hint = t(
+        locale,
+        "search.playground.documentHint",
+        "Filters are saved in the address. An empty query previews matching documents.",
+    );
     let preset_label = t(locale, "search.playground.filterPreset", "Filter preset");
-    let ranking_label = t(locale, "search.playground.rankingProfile", "Ranking profile");
+    let ranking_label = t(
+        locale,
+        "search.playground.rankingProfile",
+        "Ranking profile",
+    );
     let presets_error = t(locale, "search.error.loadPresets", "Failed to load presets");
     let sort_label = t(locale, "search.playground.sortDesc", "Descending order");
     let input = core::preview_route_input(&route, None);
@@ -1156,40 +1209,126 @@ fn document_playground(
     let (sort_desc_state, set_sort_desc_state) = signal(sort_desc);
     let valid = core::preview_route_valid(&route);
     let fields = [
-        (AdminQueryKey::ChannelId, "search.playground.channelId", "Channel ID", None),
-        (AdminQueryKey::EntityTypes, "search.playground.entityTypes", "Entity types (CSV)", None),
-        (AdminQueryKey::SourceModules, "search.playground.sourceModules", "Source modules (CSV)", None),
-        (AdminQueryKey::Statuses, "search.playground.statuses", "Statuses (CSV)", None),
-        (AdminQueryKey::CategoryIds, "search.playground.categoryIds", "Category IDs (CSV)", Some("search-admin-category-options")),
-        (AdminQueryKey::AttributeCode, "search.playground.attributeCode", "Attribute code", Some("search-admin-attribute-options")),
-        (AdminQueryKey::AttributeValues, "search.playground.attributeValues", "Attribute values (CSV)", None),
-        (AdminQueryKey::AttributeMin, "search.playground.attributeMin", "Minimum", None),
-        (AdminQueryKey::AttributeMax, "search.playground.attributeMax", "Maximum", None),
-        (AdminQueryKey::SortAttributeCode, "search.playground.sortAttribute", "Sort attribute code", Some("search-admin-attribute-options")),
-    ].into_iter().map(|(key, label, fallback, list)| {
+        (
+            AdminQueryKey::ChannelId,
+            "search.playground.channelId",
+            "Channel ID",
+            None,
+        ),
+        (
+            AdminQueryKey::EntityTypes,
+            "search.playground.entityTypes",
+            "Entity types (CSV)",
+            None,
+        ),
+        (
+            AdminQueryKey::SourceModules,
+            "search.playground.sourceModules",
+            "Source modules (CSV)",
+            None,
+        ),
+        (
+            AdminQueryKey::Statuses,
+            "search.playground.statuses",
+            "Statuses (CSV)",
+            None,
+        ),
+        (
+            AdminQueryKey::CategoryIds,
+            "search.playground.categoryIds",
+            "Category IDs (CSV)",
+            Some("search-admin-category-options"),
+        ),
+        (
+            AdminQueryKey::AttributeCode,
+            "search.playground.attributeCode",
+            "Attribute code",
+            Some("search-admin-attribute-options"),
+        ),
+        (
+            AdminQueryKey::AttributeValues,
+            "search.playground.attributeValues",
+            "Attribute values (CSV)",
+            None,
+        ),
+        (
+            AdminQueryKey::AttributeMin,
+            "search.playground.attributeMin",
+            "Minimum",
+            None,
+        ),
+        (
+            AdminQueryKey::AttributeMax,
+            "search.playground.attributeMax",
+            "Maximum",
+            None,
+        ),
+        (
+            AdminQueryKey::SortAttributeCode,
+            "search.playground.sortAttribute",
+            "Sort attribute code",
+            Some("search-admin-attribute-options"),
+        ),
+    ]
+    .into_iter()
+    .map(|(key, label, fallback, list)| {
         let value = route.get(key.as_str()).cloned().unwrap_or_default();
-        (key.as_str(), t(locale, label, fallback), value, list.map(str::to_owned))
-    }).collect::<Vec<_>>();
+        (
+            key.as_str(),
+            t(locale, label, fallback),
+            value,
+            list.map(str::to_owned),
+        )
+    })
+    .collect::<Vec<_>>();
     let presets_token = token.clone();
     let presets_tenant = tenant.clone();
     let presets = Resource::new_blocking(
         move || (presets_token.clone(), presets_tenant.clone()),
         move |(token, tenant)| async move {
-            transport::fetch_filter_presets(UiTransportPath::Graphql, token, tenant, "search_preview")
-                .await.map_err(|_| { tracing::warn!("Search document presets failed"); })
+            transport::fetch_filter_presets(
+                UiTransportPath::Graphql,
+                token,
+                tenant,
+                "search_preview",
+            )
+            .await
+            .map_err(|_| {
+                tracing::warn!("Search document presets failed");
+            })
         },
     );
     let result = Resource::new_blocking(
-        move || (route.clone(), token.clone(), tenant.clone(), ui_locale.clone()),
+        move || {
+            (
+                route.clone(),
+                token.clone(),
+                tenant.clone(),
+                ui_locale.clone(),
+            )
+        },
         move |(route, token, tenant, locale)| async move {
             if route.is_empty() || !core::preview_route_valid(&route) {
                 return None;
             }
-            let request = core::build_search_preview_request(core::preview_route_input(&route, locale));
-            Some(transport::fetch_search_preview(
-                UiTransportPath::Graphql, token, tenant, request.query, request.locale,
-                request.ranking_profile, request.preset_key, request.filters,
-            ).await.map_err(|_| { tracing::warn!("Search document preview failed"); }))
+            let request =
+                core::build_search_preview_request(core::preview_route_input(&route, locale));
+            Some(
+                transport::fetch_search_preview(
+                    UiTransportPath::Graphql,
+                    token,
+                    tenant,
+                    request.query,
+                    request.locale,
+                    request.ranking_profile,
+                    request.preset_key,
+                    request.filters,
+                )
+                .await
+                .map_err(|_| {
+                    tracing::warn!("Search document preview failed");
+                }),
+            )
         },
     );
     view! {

@@ -1015,7 +1015,9 @@ impl WsConnectionLease {
     fn ensure_local_authority(&self, auth_runtime: &ServerAuthRuntime) -> Result<(), ()> {
         if !self.scope.is_valid()
             || self.auth.ensure_local_authority(auth_runtime).is_err()
-            || !self.locale_policy.is_current_locally(auth_runtime.runtime_ctx())
+            || !self
+                .locale_policy
+                .is_current_locally(auth_runtime.runtime_ctx())
             || !self.scope.is_valid()
         {
             self.scope.invalidate();
@@ -1173,10 +1175,9 @@ async fn build_ws_connection_data(
         locale_policy,
         scope: OwnedRbacRequestScope::new(request_scope.clone()),
     };
-    lease
-        .revalidate(&auth_runtime)
-        .await
-        .map_err(|_| async_graphql::Error::new("WebSocket authority changed during initialization"))?;
+    lease.revalidate(&auth_runtime).await.map_err(|_| {
+        async_graphql::Error::new("WebSocket authority changed during initialization")
+    })?;
     auth_lease
         .set(lease)
         .map_err(|_| async_graphql::Error::new("RBAC connection scope was already initialized"))?;
@@ -1245,7 +1246,11 @@ async fn resolve_ws_locale(
     tenant_ctx: &TenantContext,
     requested_locale: Option<&str>,
 ) -> Result<
-    (String, rustok_api::SiteLocaleAdmission, crate::middleware::locale::WsLocalePolicyLease),
+    (
+        String,
+        rustok_api::SiteLocaleAdmission,
+        crate::middleware::locale::WsLocalePolicyLease,
+    ),
     async_graphql::Error,
 > {
     crate::middleware::locale::resolve_ws_locale_policy(
@@ -2427,13 +2432,27 @@ mod tests {
                         .expect("valid tenant locale must admit the handshake");
                 assert_eq!(effective, default_locale);
                 assert_eq!(policy.default_locale(), default_locale);
-                assert!(lease.revalidate(&runtime, std::time::Duration::from_secs(2)).await.is_ok());
-                assert!(lease.revalidate(&runtime, std::time::Duration::ZERO).await.is_err());
+                assert!(
+                    lease
+                        .revalidate(&runtime, std::time::Duration::from_secs(2))
+                        .await
+                        .is_ok()
+                );
+                assert!(
+                    lease
+                        .revalidate(&runtime, std::time::Duration::ZERO)
+                        .await
+                        .is_err()
+                );
             }
             let (_, _, lease) = super::resolve_ws_locale(&runtime, &tenant_ctx, None)
                 .await
                 .expect("capture locale policy");
-            crate::middleware::locale::invalidate_tenant_locale_cache(&runtime, uuid::Uuid::new_v4()).await;
+            crate::middleware::locale::invalidate_tenant_locale_cache(
+                &runtime,
+                uuid::Uuid::new_v4(),
+            )
+            .await;
             assert!(lease.is_current_locally(&runtime));
 
             // Fixture-only owner-row mutation without notification: durable
@@ -2447,13 +2466,19 @@ mod tests {
             let mut row: rustok_tenant::entities::tenant::ActiveModel = row.into();
             row.default_locale = Set("fr".to_owned());
             row.update(&db).await.unwrap();
-            assert!(lease.revalidate(&runtime, std::time::Duration::from_secs(2)).await.is_err());
+            assert!(
+                lease
+                    .revalidate(&runtime, std::time::Duration::from_secs(2))
+                    .await
+                    .is_err()
+            );
 
             let (effective, _, fresh) = super::resolve_ws_locale(&runtime, &tenant_ctx, None)
                 .await
                 .expect("fresh handshake reads the owner");
             assert_eq!(effective, "fr");
-            crate::middleware::locale::invalidate_tenant_locale_cache(&runtime, tenant_ctx.id).await;
+            crate::middleware::locale::invalidate_tenant_locale_cache(&runtime, tenant_ctx.id)
+                .await;
             assert!(!fresh.is_current_locally(&runtime));
         }
     }

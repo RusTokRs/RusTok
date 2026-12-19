@@ -99,7 +99,8 @@ where
         return Err(before_send_deadline());
     }
     tokio::time::timeout(remaining, async { admit().await })
-        .await.map_err(|_| before_send_deadline())?
+        .await
+        .map_err(|_| before_send_deadline())?
 }
 
 fn before_send_deadline() -> PortError {
@@ -305,15 +306,21 @@ mod tests {
     async fn admission_budget_expiry_never_polls_smtp_and_is_not_unknown() {
         let denied = admit_with_budget(Instant::now(), Duration::ZERO, || async {
             panic!("expired budget invoked admission");
-        }).await.unwrap_err();
+        })
+        .await
+        .unwrap_err();
         assert_eq!(denied.code, "email.deadline_before_send");
         let stalled = admit_with_budget(Instant::now(), Duration::from_millis(5), || async {
             std::future::pending::<Result<(), PortError>>().await
-        }).await.unwrap_err();
+        })
+        .await
+        .unwrap_err();
         assert_eq!(stalled.code, "email.deadline_before_send");
         let refused = admit_with_budget(Instant::now(), Duration::from_secs(1), || async {
             Err(PortError::conflict("test.fence_denied", "not admitted"))
-        }).await.unwrap_err();
+        })
+        .await
+        .unwrap_err();
         assert_eq!(refused.code, "test.fence_denied");
     }
 
@@ -410,7 +417,6 @@ pub struct EmailAdminSettingsSnapshot {
 #[async_trait]
 pub trait EmailAdminSettings: Send + Sync {
     async fn read(&self, tenant_id: uuid::Uuid) -> Result<EmailAdminSettingsSnapshot, PortError>;
-
 }
 
 #[derive(Clone)]

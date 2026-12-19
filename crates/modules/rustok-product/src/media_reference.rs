@@ -800,12 +800,21 @@ impl ProductMediaReleaseContext {
         let mut context = self.caller.clone();
         if self.release_generation != 0 {
             let mut digest = Sha256::new();
-            digest.update(context.idempotency_key.as_deref().unwrap_or_default().as_bytes());
+            digest.update(
+                context
+                    .idempotency_key
+                    .as_deref()
+                    .unwrap_or_default()
+                    .as_bytes(),
+            );
             digest.update(job.tenant_id.as_bytes());
             digest.update(job.image_id.as_bytes());
             digest.update(job.media_id.as_bytes());
             digest.update(self.release_generation.to_be_bytes());
-            context.idempotency_key = Some(format!("product-media-recovery:{}", hex::encode(digest.finalize())));
+            context.idempotency_key = Some(format!(
+                "product-media-recovery:{}",
+                hex::encode(digest.finalize())
+            ));
         }
         context.deadline_ms = Some(DEADLINE.as_millis() as u64);
         context
@@ -863,7 +872,8 @@ pub async fn process_product_media_releases(
                         // exact release, but only after durable generation advance.
                         if let Some(generation) = stored.release_generation.checked_add(1) {
                             stored.release_generation = generation;
-                            next_context = Some(serde_json::to_value(stored).map_err(|_| storage_error())?);
+                            next_context =
+                                Some(serde_json::to_value(stored).map_err(|_| storage_error())?);
                         }
                         Err(PortError::unavailable(
                             "product.media_release_unconfirmed",
@@ -973,15 +983,20 @@ mod tests {
         let mut stored: ProductMediaReleaseContext =
             serde_json::from_value(job.context.clone()).unwrap();
         assert_eq!(stored.release_generation, 0);
-        assert_eq!(stored.delivery_context(&job).idempotency_key, caller.idempotency_key);
+        assert_eq!(
+            stored.delivery_context(&job).idempotency_key,
+            caller.idempotency_key
+        );
 
         stored.release_generation = 1;
         let key = stored.delivery_context(&job).idempotency_key;
         assert_ne!(key, caller.idempotency_key);
         let persisted = serde_json::to_value(&stored).unwrap();
-        assert_eq!(serde_json::from_value::<PortContext>(persisted.clone()).unwrap(), caller);
-        let mut recovered: ProductMediaReleaseContext =
-            serde_json::from_value(persisted).unwrap();
+        assert_eq!(
+            serde_json::from_value::<PortContext>(persisted.clone()).unwrap(),
+            caller
+        );
+        let mut recovered: ProductMediaReleaseContext = serde_json::from_value(persisted).unwrap();
         let mut retry = job.clone();
         retry.attempts = 9;
         assert_eq!(recovered.delivery_context(&retry).idempotency_key, key);

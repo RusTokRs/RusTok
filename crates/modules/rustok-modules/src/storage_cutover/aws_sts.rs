@@ -67,9 +67,15 @@ pub(super) fn valid_role_id(id: &str) -> bool {
 
 // One canonical immutable role identity across every storage purpose.
 pub(super) fn role_identity_digest(account: &str, role_id: &str) -> String {
-    digest(canonical_json(&json!([
-        "rustok.storage.principal.aws-role.v1", "aws", account, role_id
-    ])).as_bytes())
+    digest(
+        canonical_json(&json!([
+            "rustok.storage.principal.aws-role.v1",
+            "aws",
+            account,
+            role_id
+        ]))
+        .as_bytes(),
+    )
 }
 
 fn valid_role_segment(segment: &str) -> bool {
@@ -279,8 +285,10 @@ impl AwsStsCli {
         executable: PathBuf,
         executable_digest: String,
     ) -> Result<Self, StorageCredentialProviderError> {
-        if !cfg!(target_os = "linux") || !executable.is_absolute()
-            || !crate::installation::valid_digest(&executable_digest) {
+        if !cfg!(target_os = "linux")
+            || !executable.is_absolute()
+            || !crate::installation::valid_digest(&executable_digest)
+        {
             return Err(StorageCredentialProviderError);
         }
         Ok(Self {
@@ -328,7 +336,8 @@ impl AwsStsCli {
         // Explicit short-lived bootstrap session only: no ambient profiles,
         // credential_process, chained role resolution or IMDS fallback.
         let mut command = Command::new(&self.executable);
-        command.env_clear()
+        command
+            .env_clear()
             .env("AWS_CONFIG_FILE", "/dev/null")
             .env("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
             .env("AWS_ACCESS_KEY_ID", bootstrap.access_key_id.expose_secret())
@@ -355,10 +364,13 @@ impl AwsStsCli {
             .args(args);
         // Every IAM/STS operation (including generation credentials) gets
         // the same bounded process-group transport. Timeout drops its guard.
-        tokio::time::timeout(CALL_TIMEOUT,
-            crate::storage_process::run(command, None, MAX_RESPONSE, 0))
-            .await.map_err(|_| StorageCredentialProviderError)?
-            .map_err(|_| StorageCredentialProviderError)
+        tokio::time::timeout(
+            CALL_TIMEOUT,
+            crate::storage_process::run(command, None, MAX_RESPONSE, 0),
+        )
+        .await
+        .map_err(|_| StorageCredentialProviderError)?
+        .map_err(|_| StorageCredentialProviderError)
     }
 }
 
@@ -587,18 +599,27 @@ impl ArtifactStorageCutoverService {
         // A permanent purpose claim is not a credential or provider proof.
         let (tx, backend) = self.transaction().await?;
         super::lock_credential_fence_drain(&tx, backend, request.drain_id).await?;
-        let target = plan.principal_identity_digest().map_err(super::store_error)?;
-        let account = role_parts(&plan.role_arn).ok_or_else(|| super::conflict("invalid AWS role"))?.0;
+        let target = plan
+            .principal_identity_digest()
+            .map_err(super::store_error)?;
+        let account = role_parts(&plan.role_arn)
+            .ok_or_else(|| super::conflict("invalid AWS role"))?
+            .0;
         let issuer = role_identity_digest(account, &plan.issuer_role_id);
-        super::principal_purpose::bind_generation_issuer_on(&tx, backend, &request, &target, &issuer)
-            .await.map_err(super::store_error)?;
+        super::principal_purpose::bind_generation_issuer_on(
+            &tx, backend, &request, &target, &issuer,
+        )
+        .await
+        .map_err(super::store_error)?;
         tx.commit().await.map_err(super::store_error)?;
         let provider = AwsProvider {
             plan,
             cli,
             bootstrap,
         };
-        let credential = self.issue_storage_credential_once(request, &provider, Some(&issuer)).await?;
+        let credential = self
+            .issue_storage_credential_once(request, &provider, Some(&issuer))
+            .await?;
         credential.ensure_unexpired().map_err(super::store_error)?;
         Ok(credential)
     }

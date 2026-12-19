@@ -69,14 +69,23 @@ pub(super) async fn change_delivery_country(
         None,
         tenant.or_else(configured_tenant_slug),
         None,
-    ).await.map_err(|_| ShippingSelectionTransportError::Graphql("Delivery country is unconfirmed".into()))?;
+    )
+    .await
+    .map_err(|_| {
+        ShippingSelectionTransportError::Graphql("Delivery country is unconfirmed".into())
+    })?;
     let cart = &data["updateStorefrontCartContext"]["cart"];
-    if cart["id"].as_str().and_then(|raw| Uuid::parse_str(raw).ok()) == Some(id)
+    if cart["id"]
+        .as_str()
+        .and_then(|raw| Uuid::parse_str(raw).ok())
+        == Some(id)
         && cart["countryCode"].as_str() == Some(country_code.as_str())
     {
         Ok(())
     } else {
-        Err(ShippingSelectionTransportError::Graphql("Delivery country is unconfirmed".into()))
+        Err(ShippingSelectionTransportError::Graphql(
+            "Delivery country is unconfirmed".into(),
+        ))
     }
 }
 

@@ -5,11 +5,9 @@ use rustok_cart::{
     AtomicCartCheckoutPricingResolver, CartCheckoutLineItemPricingUpdate, CartCheckoutPricingPlan,
     CartPricingAdjustmentUpdate, CartResponse, PrepareCartCheckoutSnapshotRequest,
 };
-use rustok_pricing::{
-    PricingReadPort, ResolveProductPriceRequest, ResolvedProductPriceSnapshot,
-};
-use std::sync::Arc;
+use rustok_pricing::{PricingReadPort, ResolveProductPriceRequest, ResolvedProductPriceSnapshot};
 use serde_json::Value;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Request-scoped storefront pricing resolver used by the durable checkout
@@ -21,14 +19,8 @@ pub(crate) struct StorefrontCheckoutPricingResolver {
 }
 
 impl StorefrontCheckoutPricingResolver {
-    pub(crate) fn new(
-        pricing: Option<Arc<dyn PricingReadPort>>,
-        context: PortContext,
-    ) -> Self {
-        Self {
-            pricing,
-            context,
-        }
+    pub(crate) fn new(pricing: Option<Arc<dyn PricingReadPort>>, context: PortContext) -> Self {
+        Self { pricing, context }
     }
 }
 

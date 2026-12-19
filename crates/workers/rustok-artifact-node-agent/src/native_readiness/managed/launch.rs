@@ -18,9 +18,10 @@ use rustok_modules::{
     ModuleStaticNativeWorkerConsumeCommand,
 };
 use rustok_runtime::{
-    InstanceLayout, MANAGED_CORE_RECOVERY_COMMAND, MANAGED_CORE_UPDATE_COMMAND, MANAGED_CORE_UPDATE_DISPATCH_ENV,
-    MANAGED_CORE_UPDATE_EVIDENCE_ENV, MANAGED_CORE_UPDATE_LAUNCH_FILE_ENV,
-    MANAGED_CORE_UPDATE_OPS_ENV, MANAGED_CORE_UPDATE_ROLLOUT_ENV, MANAGED_CORE_UPDATE_SIGNER_ENV,
+    InstanceLayout, MANAGED_CORE_RECOVERY_COMMAND, MANAGED_CORE_UPDATE_COMMAND,
+    MANAGED_CORE_UPDATE_DISPATCH_ENV, MANAGED_CORE_UPDATE_EVIDENCE_ENV,
+    MANAGED_CORE_UPDATE_LAUNCH_FILE_ENV, MANAGED_CORE_UPDATE_OPS_ENV,
+    MANAGED_CORE_UPDATE_ROLLOUT_ENV, MANAGED_CORE_UPDATE_SIGNER_ENV,
     MANAGED_UPDATE_WORKER_FRAME_MAX, ManagedUpdateServingAdmission, ManagedUpdateTrafficAdmission,
     ManagedUpdateWorkerAdmission, NativeRoleProbeSnapshot, NativeUpdateLaunchHandoff,
     RoleMaterializationRequest, snapshot_native_role_for_probe,
@@ -268,7 +269,11 @@ impl ManagedSuccessorBoot {
 
     async fn recovery_listener(&mut self) -> Result<ListeningSocket, String> {
         if self.child.id() != Some(self.receipt.process_id)
-            || self.child.try_wait().map_err(|_| "could not check owned recovery process")?.is_some()
+            || self
+                .child
+                .try_wait()
+                .map_err(|_| "could not check owned recovery process")?
+                .is_some()
         {
             return Err("native recovery drain requires the live owned process".into());
         }
@@ -380,7 +385,9 @@ impl ManagedSuccessorBoot {
         })
     }
 
-    async fn wait_for_diagnostics(&mut self) -> Result<ModuleStaticNativeReadinessObservation, String> {
+    async fn wait_for_diagnostics(
+        &mut self,
+    ) -> Result<ModuleStaticNativeReadinessObservation, String> {
         loop {
             match self.observe_readiness().await {
                 Ok(observation) => return Ok(observation),
@@ -394,7 +401,9 @@ impl ManagedSuccessorBoot {
         let socket = exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
         let probe = observe_ingress_http(&self.http, self.loopback_port).await?;
         if exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await? != socket {
-            return Err("successor changed its exact socket during the loopback traffic probes".into());
+            return Err(
+                "successor changed its exact socket during the loopback traffic probes".into(),
+            );
         }
         if requires_ok && probe.2 == ModuleStaticNativeReadinessStatus::Degraded {
             return Err("successor became degraded after its loopback approval".into());
@@ -433,8 +442,12 @@ impl ManagedSuccessorBoot {
             attestation_digest: command.attestation_digest,
             loopback_port: command.loopback_port,
         };
-        let frame = if recovery { frame.encode_recovery() } else { frame.encode() }
-            .map_err(|_| "invalid successor traffic frame")?;
+        let frame = if recovery {
+            frame.encode_recovery()
+        } else {
+            frame.encode()
+        }
+        .map_err(|_| "invalid successor traffic frame")?;
         let stdin = self
             .child
             .stdin
@@ -478,7 +491,8 @@ impl ManagedSuccessorBoot {
         &mut self,
         lease: &ModuleStaticNativeServingLease,
     ) -> Result<(), String> {
-        if self.recovery || self.serving_attempted
+        if self.recovery
+            || self.serving_attempted
             || self.admitted_traffic_key != Some(lease.bridge.traffic_decision_key)
             || self.admitted_worker_key != Some(lease.bridge.worker_admission_key)
             || lease.bridge.boot != self.receipt
@@ -925,7 +939,11 @@ impl ManagedSuccessorBoot {
         G: std::future::Future<Output = Result<Option<ModuleStaticNativeTrafficHandoff>, String>>,
     {
         if self.recovery {
-            return self.drain_after_successor_failure("Recovery cannot enter the Update traffic supervisor".into()).await;
+            return self
+                .drain_after_successor_failure(
+                    "Recovery cannot enter the Update traffic supervisor".into(),
+                )
+                .await;
         }
         let deadline = Instant::now() + max_wait;
         tokio::pin!(shutdown);
@@ -1172,7 +1190,11 @@ impl ManagedSuccessorBoot {
         G: std::future::Future<Output = Result<(), String>>,
     {
         if !self.recovery {
-            return self.drain_after_successor_failure("Recovery worker supervision requires a Recovery child".into()).await;
+            return self
+                .drain_after_successor_failure(
+                    "Recovery worker supervision requires a Recovery child".into(),
+                )
+                .await;
         }
         tokio::pin!(shutdown);
         let handoff = tokio::select! {
@@ -1186,7 +1208,9 @@ impl ManagedSuccessorBoot {
             }
         };
         let command = match worker_handoff_command(
-            &self.receipt, handoff, chrono::Utc::now().timestamp_millis(),
+            &self.receipt,
+            handoff,
+            chrono::Utc::now().timestamp_millis(),
         ) {
             Ok(command) => command,
             Err(error) => return self.drain_after_successor_failure(error).await,
@@ -1199,7 +1223,13 @@ impl ManagedSuccessorBoot {
         match confirmed {
             Ok(Ok(())) => {}
             Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
-            Err(_) => return self.drain_after_successor_failure("Recovery worker admission outcome timed out".into()).await,
+            Err(_) => {
+                return self
+                    .drain_after_successor_failure(
+                        "Recovery worker admission outcome timed out".into(),
+                    )
+                    .await;
+            }
         }
         let ready_until = deadline.min(Instant::now() + Duration::from_secs(30));
         let observation = tokio::select! {
@@ -1220,11 +1250,18 @@ impl ManagedSuccessorBoot {
         match recorded {
             Ok(Ok(())) => {}
             Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
-            Err(_) => return self.drain_after_successor_failure("Recovery diagnostic record timed out".into()).await,
+            Err(_) => {
+                return self
+                    .drain_after_successor_failure("Recovery diagnostic record timed out".into())
+                    .await;
+            }
         }
-        let sample_window = deadline.min(Instant::now() + Duration::from_secs(
-            ModuleStaticNativeReadinessObservation::MAX_AGE_SECONDS as u64,
-        ));
+        let sample_window = deadline.min(
+            Instant::now()
+                + Duration::from_secs(
+                    ModuleStaticNativeReadinessObservation::MAX_AGE_SECONDS as u64,
+                ),
+        );
         let traffic = tokio::select! {
             biased;
             _ = &mut shutdown => return self.drain().await,
@@ -1237,14 +1274,19 @@ impl ManagedSuccessorBoot {
         };
         if let Some(handoff) = traffic {
             if observation.status != ModuleStaticNativeReadinessStatus::Ok {
-                return self.drain_after_successor_failure("Recovery traffic needs healthy diagnostics".into()).await;
+                return self
+                    .drain_after_successor_failure(
+                        "Recovery traffic needs healthy diagnostics".into(),
+                    )
+                    .await;
             }
             let traffic_expires_at = handoff.expires_at;
             let sent = Instant::now();
-            let (command, budget) = match traffic_handoff_command(&observation, handoff, chrono::Utc::now()) {
-                Ok(value) => value,
-                Err(error) => return self.drain_after_successor_failure(error).await,
-            };
+            let (command, budget) =
+                match traffic_handoff_command(&observation, handoff, chrono::Utc::now()) {
+                    Ok(value) => value,
+                    Err(error) => return self.drain_after_successor_failure(error).await,
+                };
             let end = deadline.min(sent + budget);
             let admitted = tokio::select! {
                 biased;
@@ -1255,15 +1297,29 @@ impl ManagedSuccessorBoot {
                 }) => result,
             };
             match admitted {
-                Ok(Ok(())) => tracing::info!(rollout_id = %self.receipt.rollout_id, pid = self.receipt.process_id,
-                    "temporary Recovery loopback traffic verified; ingress remains closed"),
+                Ok(Ok(())) => {
+                    tracing::info!(rollout_id = %self.receipt.rollout_id, pid = self.receipt.process_id,
+                    "temporary Recovery loopback traffic verified; ingress remains closed")
+                }
                 Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
-                Err(_) => return self.drain_after_successor_failure("Recovery loopback window elapsed before verification".into()).await,
+                Err(_) => {
+                    return self
+                        .drain_after_successor_failure(
+                            "Recovery loopback window elapsed before verification".into(),
+                        )
+                        .await;
+                }
             }
             if let Some(ingress) = ingress {
-                let result = self.supervise_recovery_ingress(
-                    ingress, command, traffic_expires_at, end, &mut shutdown,
-                ).await;
+                let result = self
+                    .supervise_recovery_ingress(
+                        ingress,
+                        command,
+                        traffic_expires_at,
+                        end,
+                        &mut shutdown,
+                    )
+                    .await;
                 match result {
                     Ok(true) => return self.drain().await,
                     Ok(false) => {}
@@ -1558,7 +1614,9 @@ impl NativeReadinessObserver {
             self.controller.record_recovery_ingress(request).await
         } else {
             self.controller.record_successor_ingress(request).await
-        }.map_err(rpc_error)?.into_inner();
+        }
+        .map_err(rpc_error)?
+        .into_inner();
         validate_protocol(response.protocol_revision)?;
         let receipt: ModuleStaticNativeIngressObservationReceipt =
             serde_json::from_slice(&response.receipt_json)
@@ -1582,7 +1640,8 @@ impl NativeReadinessObserver {
         publication: Uuid,
         dispatch: Uuid,
     ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, String> {
-        self.claim_ingress_for(rollout, publication, dispatch, false).await
+        self.claim_ingress_for(rollout, publication, dispatch, false)
+            .await
     }
 
     async fn claim_ingress_for(
@@ -1604,10 +1663,11 @@ impl NativeReadinessObserver {
             } else {
                 self.controller.claim_successor_ingress(request).await
             }
-        }).await
-            .map_err(|_| "native ingress claim timed out")?
-            .map_err(rpc_error)?
-            .into_inner();
+        })
+        .await
+        .map_err(|_| "native ingress claim timed out")?
+        .map_err(rpc_error)?
+        .into_inner();
         validate_protocol(response.protocol_revision)?;
         match response.result {
             Some(claim_successor_ingress_response::Result::NoAssignment(_)) => Ok(None),
@@ -1650,7 +1710,11 @@ impl NativeReadinessObserver {
         let work = &grant.work;
         let mut child = crate::native_process::command(&snapshot)
             .map_err(|_| "could not initialize the managed successor command")?
-            .arg(if grant.recovery { MANAGED_CORE_RECOVERY_COMMAND } else { MANAGED_CORE_UPDATE_COMMAND })
+            .arg(if grant.recovery {
+                MANAGED_CORE_RECOVERY_COMMAND
+            } else {
+                MANAGED_CORE_UPDATE_COMMAND
+            })
             .env(
                 MANAGED_CORE_UPDATE_LAUNCH_FILE_ENV,
                 config.signed_evidence_file,
@@ -1747,7 +1811,8 @@ impl NativeReadinessObserver {
         signed_evidence_digest: &str,
         dispatch_key: Uuid,
     ) -> Result<Option<NativeSuccessorLaunch>, String> {
-        self.claim_launch_for(predecessor, signed_evidence_digest, dispatch_key, false).await
+        self.claim_launch_for(predecessor, signed_evidence_digest, dispatch_key, false)
+            .await
     }
 
     pub async fn claim_recovery_launch(
@@ -1756,7 +1821,8 @@ impl NativeReadinessObserver {
         signed_evidence_digest: &str,
         dispatch_key: Uuid,
     ) -> Result<Option<NativeSuccessorLaunch>, String> {
-        self.claim_launch_for(predecessor, signed_evidence_digest, dispatch_key, true).await
+        self.claim_launch_for(predecessor, signed_evidence_digest, dispatch_key, true)
+            .await
     }
 
     async fn claim_launch_for(
@@ -1808,7 +1874,11 @@ impl NativeReadinessObserver {
         validate_successor_work(&work, predecessor, signed_evidence_digest, dispatch_key)?;
         let deadline = successor_deadline(&work, sent, Instant::now())
             .ok_or("native successor dispatch has no usable time remaining")?;
-        Ok(Some(NativeSuccessorLaunch { work, deadline, recovery }))
+        Ok(Some(NativeSuccessorLaunch {
+            work,
+            deadline,
+            recovery,
+        }))
     }
 
     /// Revalidate only the originally dispatched work after local rehashing

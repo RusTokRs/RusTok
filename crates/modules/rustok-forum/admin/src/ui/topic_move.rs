@@ -1,6 +1,6 @@
+use super::root::ForumAdminScope;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
-use super::root::ForumAdminScope;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 
@@ -101,7 +101,9 @@ pub fn ForumTopicMoveAdmin() -> impl IntoView {
         let error_topic_label = error_topic_label.clone();
         move |event: SubmitEvent| {
             event.prevent_default();
-            if !auth_scope.current() || busy.get_untracked() { return; }
+            if !auth_scope.current() || busy.get_untracked() {
+                return;
+            }
             set_error.set(None);
             let Some(Ok((topics, _categories))) = submit_candidates.get_untracked() else {
                 set_error.set(Some(error_candidates_label.clone()));

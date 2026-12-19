@@ -16,7 +16,10 @@ use rustok_api::{
 use rustok_storage::StorageRuntime;
 use rustok_web::{HttpError, HttpResult};
 use serde::{Deserialize, Serialize};
-use tokio::{sync::{Semaphore, SemaphorePermit}, time::Instant};
+use tokio::{
+    sync::{Semaphore, SemaphorePermit},
+    time::Instant,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -52,7 +55,8 @@ async fn read_multipart_before<T>(
             StatusCode::REQUEST_TIMEOUT,
             "media_upload_read_timeout",
             "Media upload body read timed out",
-        ).with_retryable(true)
+        )
+        .with_retryable(true)
     })
 }
 
@@ -136,7 +140,10 @@ impl AsRef<[u8]> for AdmittedImageBytes {
 }
 
 fn admitted_image_bytes(bytes: bytes::Bytes, permit: SemaphorePermit<'static>) -> bytes::Bytes {
-    bytes::Bytes::from_owner(AdmittedImageBytes { bytes, _permit: permit })
+    bytes::Bytes::from_owner(AdmittedImageBytes {
+        bytes,
+        _permit: permit,
+    })
 }
 
 #[derive(Clone)]
@@ -252,7 +259,8 @@ fn media_error(error: MediaError) -> HttpError {
             StatusCode::CONFLICT,
             "media_rendition_in_progress",
             format!("Rendition is already being processed: {id}"),
-        ).with_retryable(true),
+        )
+        .with_retryable(true),
         MediaError::UploadSessionExpired(id) => HttpError::new(
             StatusCode::CONFLICT,
             "media_upload_session_expired",
@@ -262,7 +270,8 @@ fn media_error(error: MediaError) -> HttpError {
             StatusCode::SERVICE_UNAVAILABLE,
             "media_presigned_upload_unavailable",
             "Presigned upload is unavailable for the configured storage backend",
-        ).with_retryable(true),
+        )
+        .with_retryable(true),
         error @ MediaError::ImageProcessing(_) => {
             let error = crate::ports::media_error_to_port_error(error);
             let status = match error.kind {
@@ -433,7 +442,10 @@ pub async fn list(
     let limit = params.limit.clamp(1, 100);
     let (items, total) = service
         .list_with_filters(
-            tenant.id, limit, params.offset, params.public_images_only,
+            tenant.id,
+            limit,
+            params.offset,
+            params.public_images_only,
             params.filename_search.as_deref(),
         )
         .await
@@ -481,9 +493,13 @@ pub async fn public_image(
         service.read_public_image(tenant.id, id, &checksum_sha256),
     )
     .await
-    .map_err(|_| HttpError::service_unavailable(
-        "media_public_image_read_timeout", "Media image is temporarily unavailable",
-    ).with_retryable(true))?
+    .map_err(|_| {
+        HttpError::service_unavailable(
+            "media_public_image_read_timeout",
+            "Media image is temporarily unavailable",
+        )
+        .with_retryable(true)
+    })?
     .map_err(public_image_error)?;
     let etag = image.etag();
 
@@ -608,7 +624,10 @@ mod tests {
         )));
         let body = response.body();
         assert_eq!(body.code, "internal_error");
-        assert_eq!(body.message, "the requested capability is temporarily unavailable");
+        assert_eq!(
+            body.message,
+            "the requested capability is temporarily unavailable"
+        );
     }
 
     fn tenant(id: Uuid) -> TenantContext {
@@ -684,7 +703,8 @@ mod tests {
         let result = super::read_multipart_before(
             tokio::time::Instant::now() + std::time::Duration::from_millis(20),
             std::future::pending::<()>(),
-        ).await;
+        )
+        .await;
         assert!(result.is_err());
     }
 
@@ -695,24 +715,41 @@ mod tests {
         let etag = "\"sha256-current\"";
         let mut headers = HeaderMap::new();
         assert!(!super::matches_if_none_match(&headers, etag));
-        headers.append(IF_NONE_MATCH, HeaderValue::from_static("\"other,tag\", W/\"old\""));
+        headers.append(
+            IF_NONE_MATCH,
+            HeaderValue::from_static("\"other,tag\", W/\"old\""),
+        );
         assert!(!super::matches_if_none_match(&headers, etag));
-        headers.append(IF_NONE_MATCH, HeaderValue::from_static("W/\"sha256-current\""));
+        headers.append(
+            IF_NONE_MATCH,
+            HeaderValue::from_static("W/\"sha256-current\""),
+        );
         assert!(super::matches_if_none_match(&headers, etag));
-        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("\"sha256-current\""));
+        headers.insert(
+            IF_NONE_MATCH,
+            HeaderValue::from_static("\"sha256-current\""),
+        );
         assert!(super::matches_if_none_match(&headers, etag));
         headers.insert(IF_NONE_MATCH, HeaderValue::from_static("*"));
         assert!(super::matches_if_none_match(&headers, etag));
-        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("\"W/sha256-current\""));
+        headers.insert(
+            IF_NONE_MATCH,
+            HeaderValue::from_static("\"W/sha256-current\""),
+        );
         assert!(!super::matches_if_none_match(&headers, etag));
     }
 
     #[tokio::test]
     async fn single_file_upload_rejects_extra_or_incomplete_parts() {
-        use axum::{body::Body, extract::{FromRequest, Multipart}, http::Request};
+        use axum::{
+            body::Body,
+            extract::{FromRequest, Multipart},
+            http::Request,
+        };
 
         let file = "--media-test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nimage\r\n";
-        let other = "--media-test\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nvalue\r\n";
+        let other =
+            "--media-test\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nvalue\r\n";
         let closing = "--media-test--\r\n";
         for (body, valid) in [
             (format!("{file}{closing}"), true),
@@ -730,7 +767,8 @@ mod tests {
             let result = super::read_single_file(
                 &mut multipart,
                 tokio::time::Instant::now() + std::time::Duration::from_secs(5),
-            ).await;
+            )
+            .await;
             assert_eq!(result.is_ok(), valid);
             if valid {
                 let (name, mime, bytes) = result.unwrap();
@@ -743,7 +781,12 @@ mod tests {
 
     #[tokio::test]
     async fn multipart_body_limit_preserves_payload_too_large_status() {
-        use axum::{body::Body, extract::{FromRequest, Multipart}, http::Request, response::IntoResponse};
+        use axum::{
+            body::Body,
+            extract::{FromRequest, Multipart},
+            http::Request,
+            response::IntoResponse,
+        };
 
         // Multipart's default 2 MiB limit applies even without a route layer.
         let mut body = b"--media-test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
@@ -757,9 +800,14 @@ mod tests {
         let error = super::read_single_file(
             &mut multipart,
             tokio::time::Instant::now() + std::time::Duration::from_secs(5),
-        ).await.expect_err("oversized multipart body must fail");
+        )
+        .await
+        .expect_err("oversized multipart body must fail");
         assert_eq!(error.body().code, "media_file_too_large");
-        assert_eq!(error.into_response().status(), axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(
+            error.into_response().status(),
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE
+        );
     }
 
     #[test]

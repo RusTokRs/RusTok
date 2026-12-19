@@ -218,23 +218,30 @@ async fn lock_static_module_policy_snapshot_in_transaction(
 
     ModuleControlPlane::new(db.clone())
         .policy_revision_consumer()
-        .lock_active_static_policy_in_transaction(tx, tenant_id, registry, resolve_locked_static_policy_inputs)
+        .lock_active_static_policy_in_transaction(
+            tx,
+            tenant_id,
+            registry,
+            resolve_locked_static_policy_inputs,
+        )
         .await
         .map_err(|error| Error::Message(format!("module policy lock failed: {error}")))
 }
 
 fn resolve_locked_static_policy_inputs(
     owner_snapshot: rustok_modules::ModuleCompositionSnapshot,
-) -> Result<(
-    super::platform_composition::PlatformCompositionSnapshot,
-    Vec<String>,
-    Vec<rustok_modules::ModuleEffectivePolicyCoRequisite>,
-), ModuleLifecycleDbWriterError> {
-    let snapshot =
-        super::platform_composition::PlatformCompositionService::snapshot_from_owner(
-            owner_snapshot,
-        )
-        .map_err(|error| ModuleLifecycleDbWriterError::Configuration(error.to_string()))?;
+) -> Result<
+    (
+        super::platform_composition::PlatformCompositionSnapshot,
+        Vec<String>,
+        Vec<rustok_modules::ModuleEffectivePolicyCoRequisite>,
+    ),
+    ModuleLifecycleDbWriterError,
+> {
+    let snapshot = super::platform_composition::PlatformCompositionService::snapshot_from_owner(
+        owner_snapshot,
+    )
+    .map_err(|error| ModuleLifecycleDbWriterError::Configuration(error.to_string()))?;
     let defaults = snapshot.manifest.settings.default_enabled.clone();
     let corequisites =
         crate::modules::ManifestManager::module_policy_corequisites(&snapshot.manifest)

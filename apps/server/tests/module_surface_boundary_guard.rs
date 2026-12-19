@@ -386,8 +386,15 @@ fn dashboard_post_snapshot_is_owned_by_blog_crate() {
         .split_once("async fn dashboard_stats")
         .expect("dashboard resolver")
         .1;
-    for forbidden in ["rustok_content::load_post_stats_snapshot", "FROM nodes", "FROM blog_posts"] {
-        assert!(!dashboard.contains(forbidden), "dashboard bypasses Blog owner: {forbidden}");
+    for forbidden in [
+        "rustok_content::load_post_stats_snapshot",
+        "FROM nodes",
+        "FROM blog_posts",
+    ] {
+        assert!(
+            !dashboard.contains(forbidden),
+            "dashboard bypasses Blog owner: {forbidden}"
+        );
     }
     assert!(dashboard.contains("#[cfg(feature = \"mod-blog\")]\n        let (total_posts"));
     assert!(dashboard.contains("rustok_blog::load_blog_post_stats_snapshot"));

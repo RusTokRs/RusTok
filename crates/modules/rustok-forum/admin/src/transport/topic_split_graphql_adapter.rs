@@ -7,7 +7,7 @@ use crate::topic_split_model::{
 };
 
 use super::topic_candidates::{
-    ForumCursorItem, ForumCursorPageCollector, FORUM_ADMIN_CURSOR_PAGE_SIZE,
+    FORUM_ADMIN_CURSOR_PAGE_SIZE, ForumCursorItem, ForumCursorPageCollector,
 };
 
 impl ForumCursorItem for ForumTopicSplitCandidate {
@@ -175,7 +175,11 @@ pub async fn fetch_replies(
             response.forum_replies.next_cursor,
         )? {
             Some(cursor) => after = Some(cursor),
-            None => return Ok(ForumTopicSplitReplyPage { items: collector.finish() }),
+            None => {
+                return Ok(ForumTopicSplitReplyPage {
+                    items: collector.finish(),
+                });
+            }
         }
     }
 }

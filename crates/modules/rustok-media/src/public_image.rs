@@ -66,10 +66,12 @@ impl MediaPublicImageService {
         let expected = u64::try_from(blob.size)
             .ok()
             .filter(|size| (1..=DEFAULT_MAX_SIZE).contains(size))
-            .ok_or_else(|| PortError::invariant_violation(
-                "media.public_image_size_mismatch",
-                "media public image requires review",
-            ))?;
+            .ok_or_else(|| {
+                PortError::invariant_violation(
+                    "media.public_image_size_mismatch",
+                    "media public image requires review",
+                )
+            })?;
         let result = self
             .storage
             .objects
@@ -163,7 +165,8 @@ pub(crate) fn media_item_from_storage(
     asset: asset::Model,
     blob: blob::Model,
 ) -> crate::Result<MediaItem> {
-    if blob.tenant_id != asset.tenant_id || blob.asset_id != asset.id
+    if blob.tenant_id != asset.tenant_id
+        || blob.asset_id != asset.id
         || asset.active_blob_id != Some(blob.id)
     {
         return Err(MediaError::NotFound(asset.id));
@@ -272,7 +275,8 @@ pub fn public_image_path(media_id: Uuid, checksum_sha256: &str) -> String {
 // by the capability GET. A malformed row must not mint an unusable URL.
 fn checked_public_image_path(media_id: Uuid, checksum: &str) -> Option<String> {
     let normalized = normalize_checksum(checksum)?;
-    checksum.eq_ignore_ascii_case(&normalized)
+    checksum
+        .eq_ignore_ascii_case(&normalized)
         .then(|| crate::public_image::public_image_path(media_id, &normalized))
 }
 

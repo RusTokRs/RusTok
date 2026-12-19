@@ -235,12 +235,15 @@ pub(crate) fn public_product_share_href(
 ) -> Option<String> {
     // Use a route shape, not the current URL or buyer quote selectors.
     let base = base.split(['?', '#']).next()?;
-    if !base.starts_with('/') || base.starts_with("//")
+    if !base.starts_with('/')
+        || base.starts_with("//")
         || base.chars().any(|ch| ch == '\\' || ch.is_control())
     {
         return None;
     }
-    let product_id = uuid::Uuid::parse_str(product_id).ok().filter(|id| !id.is_nil())?;
+    let product_id = uuid::Uuid::parse_str(product_id)
+        .ok()
+        .filter(|id| !id.is_nil())?;
     let variant_id = variant_id
         .and_then(|id| uuid::Uuid::parse_str(id).ok())
         .filter(|id| !id.is_nil());
@@ -544,8 +547,11 @@ pub(crate) fn selected_sku<'a>(
     product: &'a ProductDetail,
     values: &BTreeMap<String, String>,
 ) -> Option<&'a str> {
-    selected_variant(product, values)?.sku.as_deref()
-        .map(str::trim).filter(|sku| !sku.is_empty())
+    selected_variant(product, values)?
+        .sku
+        .as_deref()
+        .map(str::trim)
+        .filter(|sku| !sku.is_empty())
 }
 
 /// A display-only snapshot, independent of Pricing and the Cart purchase gate.
@@ -641,7 +647,9 @@ pub fn build_view(
     BuyerView {
         currencies,
         price: price.map(|price| {
-            let compare_at = price.compare_at_amount.as_deref()
+            let compare_at = price
+                .compare_at_amount
+                .as_deref()
                 .filter(|amount| price.on_sale && !amount.trim().is_empty())
                 .map(|amount| {
                     let amount = format!("{} {amount}", price.currency_code);
@@ -656,7 +664,10 @@ pub fn build_view(
             BuyerPriceView {
                 current: format!("{} {}", price.currency_code, price.amount),
                 compare_at,
-                discount: price.discount_percent.as_deref().filter(|value| price.on_sale && !value.trim().is_empty())
+                discount: price
+                    .discount_percent
+                    .as_deref()
+                    .filter(|value| price.on_sale && !value.trim().is_empty())
                     .map(|value| format!("-{value}%")),
             }
         }),
@@ -680,11 +691,15 @@ pub fn axis_views(
 ) -> Vec<BuyerAxisView> {
     // The storefront projection already resolves authorized public delivery
     // URLs. Look up by Product attachment identity, never by Media asset ID.
-    let gallery: BTreeMap<_, _> = product.images.iter().filter_map(|image| {
-        let attachment = image.id.as_deref()?;
-        let url = image.url.trim();
-        (!url.is_empty()).then_some((attachment, url))
-    }).collect();
+    let gallery: BTreeMap<_, _> = product
+        .images
+        .iter()
+        .filter_map(|image| {
+            let attachment = image.id.as_deref()?;
+            let url = image.url.trim();
+            (!url.is_empty()).then_some((attachment, url))
+        })
+        .collect();
     let mut axes = product.variant_axes.iter().collect::<Vec<_>>();
     axes.sort_by_key(|axis| (axis.position, &axis.attribute_id));
     axes.into_iter()
@@ -700,9 +715,14 @@ pub fn axis_views(
                             .is_none_or(|picked| picked == &value.option_id)
                 })
             }) {
-                for value in variant.axis_values.iter().filter(|value| value.attribute_id == axis.attribute_id) {
+                for value in variant
+                    .axis_values
+                    .iter()
+                    .filter(|value| value.attribute_id == axis.attribute_id)
+                {
                     let attachment = variant.image_id.as_deref();
-                    candidates.entry(value.option_id.as_str())
+                    candidates
+                        .entry(value.option_id.as_str())
                         .and_modify(|current| {
                             if *current != attachment {
                                 *current = None;
@@ -1022,17 +1042,33 @@ mod tests {
         second.combination_identity = Some(format!("{}:{};{}:{}", id(10), id(11), id(20), id(22)));
         product.variants.push(second);
         let choice = |product: &ProductDetail, other: Option<u32>, option: u32| {
-            let selection = other.map(|value| BTreeMap::from([(id(20), id(value))])).unwrap_or_default();
-            axis_views(product, &selection).into_iter()
-                .find(|axis| axis.attribute_id == id(10)).unwrap().options.into_iter()
-                .find(|entry| entry.value == id(option)).unwrap()
+            let selection = other
+                .map(|value| BTreeMap::from([(id(20), id(value))]))
+                .unwrap_or_default();
+            axis_views(product, &selection)
+                .into_iter()
+                .find(|axis| axis.attribute_id == id(10))
+                .unwrap()
+                .options
+                .into_iter()
+                .find(|entry| entry.value == id(option))
+                .unwrap()
         };
 
-        assert_eq!(choice(&product, None, 11).image_url.as_deref(), Some("/photo-a.webp"));
+        assert_eq!(
+            choice(&product, None, 11).image_url.as_deref(),
+            Some("/photo-a.webp")
+        );
         product.variants[2].image_id = Some(id(91));
         assert!(choice(&product, None, 11).image_url.is_none());
-        assert_eq!(choice(&product, Some(21), 11).image_url.as_deref(), Some("/photo-a.webp"));
-        assert_eq!(choice(&product, Some(22), 11).image_url.as_deref(), Some("/photo-b.webp"));
+        assert_eq!(
+            choice(&product, Some(21), 11).image_url.as_deref(),
+            Some("/photo-a.webp")
+        );
+        assert_eq!(
+            choice(&product, Some(22), 11).image_url.as_deref(),
+            Some("/photo-b.webp")
+        );
         let disabled = choice(&product, Some(21), 12);
         assert!(disabled.disabled && disabled.image_url.is_none());
 
@@ -1050,20 +1086,30 @@ mod tests {
         let partial = BTreeMap::from([(id(10), id(11))]);
         assert!(share_variant_id(&product, &partial).is_none());
         let exact = BTreeMap::from([(id(10), id(11)), (id(20), id(21))]);
-        assert_eq!(share_variant_id(&product, &exact), Some(product.variants[0].id.as_str()));
+        assert_eq!(
+            share_variant_id(&product, &exact),
+            Some(product.variants[0].id.as_str())
+        );
         assert_eq!(
             public_product_share_href(
                 "/ru/modules/products?search=boots&currency=RUB&cart_id=secret#description",
                 &id(1),
                 Some(&id(2)),
             ),
-            Some(format!("/ru/modules/products?product_id={}&variant_id={}", id(1), id(2))),
+            Some(format!(
+                "/ru/modules/products?product_id={}&variant_id={}",
+                id(1),
+                id(2)
+            )),
         );
         assert_eq!(
             public_product_share_href("/ru/modules/products", &id(1), Some("unknown")),
             Some(format!("/ru/modules/products?product_id={}", id(1))),
         );
-        assert_eq!(public_product_share_href("//outside.example", &id(1), None), None);
+        assert_eq!(
+            public_product_share_href("//outside.example", &id(1), None),
+            None
+        );
     }
 
     #[test]
@@ -1209,25 +1255,39 @@ mod tests {
         };
         let mut input = build_input(&product, &route, &route_input(&route).unwrap()).unwrap();
         assert!(input.request.currency_code.is_none());
-        let availability = |product: &ProductDetail, input: &BuyerInput| {
-            selected_availability(product, input)
-        };
+        let availability =
+            |product: &ProductDetail, input: &BuyerInput| selected_availability(product, input);
 
         input.quantity_text = "4".into();
         assert_eq!(availability(&product, &input), Some(Availability::InStock));
         input.quantity_text = "5".into();
-        assert_eq!(availability(&product, &input), Some(Availability::QuantityUnavailable));
+        assert_eq!(
+            availability(&product, &input),
+            Some(Availability::QuantityUnavailable)
+        );
 
         product.variants[0].inventory_policy = "continue".into();
-        assert_eq!(availability(&product, &input), Some(Availability::AvailableToOrder));
+        assert_eq!(
+            availability(&product, &input),
+            Some(Availability::AvailableToOrder)
+        );
         product.variants[0].inventory_quantity = 0;
-        assert_eq!(availability(&product, &input), Some(Availability::AvailableToOrder));
+        assert_eq!(
+            availability(&product, &input),
+            Some(Availability::AvailableToOrder)
+        );
         product.variants[0].in_stock = false;
-        assert_eq!(availability(&product, &input), Some(Availability::OutOfStock));
+        assert_eq!(
+            availability(&product, &input),
+            Some(Availability::OutOfStock)
+        );
 
         product.variants[0].in_stock = true;
         product.variants[0].inventory_policy = "deny".into();
-        assert_eq!(availability(&product, &input), Some(Availability::OutOfStock));
+        assert_eq!(
+            availability(&product, &input),
+            Some(Availability::OutOfStock)
+        );
         product.variants[0].inventory_quantity = 1;
         input.quantity_text = "invalid".into();
         assert_eq!(availability(&product, &input), Some(Availability::InStock));
@@ -1263,6 +1323,9 @@ mod tests {
         product.variants[0].sku = Some(" SKU-003 ".into());
         product.variants[0].in_stock = false;
         assert_eq!(selected_sku(&product, &input.values), Some("SKU-003"));
-        assert_eq!(selected_sku(&product, &BTreeMap::from([(id(10), id(11))])), None);
+        assert_eq!(
+            selected_sku(&product, &BTreeMap::from([(id(10), id(11))])),
+            None
+        );
     }
 }

@@ -39,7 +39,9 @@ struct Draft<T> {
 
 impl<T: PartialEq + Clone> Draft<T> {
     fn pending(draft: Option<&Self>, current: &T) -> Option<T> {
-        draft.filter(|draft| &draft.base == current).map(|draft| draft.value.clone())
+        draft
+            .filter(|draft| &draft.base == current)
+            .map(|draft| draft.value.clone())
     }
 }
 
@@ -254,7 +256,10 @@ pub fn GridFilterCell(
                 if live {
                     send_live(value);
                 } else {
-                    draft.set(Some(Draft { base: ext_input.clone(), value }));
+                    draft.set(Some(Draft {
+                        base: ext_input.clone(),
+                        value,
+                    }));
                 }
             };
             let mut commit = move || {

@@ -1636,25 +1636,44 @@ async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts()
         export_model.created_at.with_timezone(&Utc),
         export_model.id,
         "json",
-    ).unwrap();
-    storage.objects.put(foreign_key.as_path(), original.clone().into()).await.unwrap();
+    )
+    .unwrap();
+    storage
+        .objects
+        .put(foreign_key.as_path(), original.clone().into())
+        .await
+        .unwrap();
     exchange_job::Entity::update_many()
-        .col_expr(exchange_job::Column::ObjectKey, Expr::value(foreign_key.to_string()))
+        .col_expr(
+            exchange_job::Column::ObjectKey,
+            Expr::value(foreign_key.to_string()),
+        )
         .filter(exchange_job::Column::Id.eq(exported.id))
-        .exec(&database).await.unwrap();
-    let foreign_read = exchange.read_artifact(
-        reader.clone(),
-        ReadInterchangeArtifactInput { artifact_id: exported.id },
-    ).await.unwrap_err();
+        .exec(&database)
+        .await
+        .unwrap();
+    let foreign_read = exchange
+        .read_artifact(
+            reader.clone(),
+            ReadInterchangeArtifactInput {
+                artifact_id: exported.id,
+            },
+        )
+        .await
+        .unwrap_err();
     assert!(matches!(foreign_read, TranslationError::Provider {
         code, retryable: false, ..
     } if code == "translation.interchange.artifact_integrity"));
     // Expiry must not write its zero-byte marker over that foreign object.
     exchange_job::Entity::update_many()
-        .col_expr(exchange_job::Column::ExpiresAt,
-            Expr::value((Utc::now() - ChronoDuration::seconds(1)).fixed_offset()))
+        .col_expr(
+            exchange_job::Column::ExpiresAt,
+            Expr::value((Utc::now() - ChronoDuration::seconds(1)).fixed_offset()),
+        )
         .filter(exchange_job::Column::Id.eq(exported.id))
-        .exec(&database).await.unwrap();
+        .exec(&database)
+        .await
+        .unwrap();
     // A corrupt expired row must not block an independent import replay.
     let replay_during_cleanup = exchange
         .process_import_artifact(
@@ -1672,12 +1691,30 @@ async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts()
         .unwrap()
         .unwrap();
     assert!(rejected_cleanup.storage_deleted_at.is_none());
-    assert_eq!(storage.objects.get(foreign_key.as_path()).await.unwrap().bytes().await.unwrap(), original);
+    assert_eq!(
+        storage
+            .objects
+            .get(foreign_key.as_path())
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap(),
+        original
+    );
     exchange_job::Entity::update_many()
-        .col_expr(exchange_job::Column::ObjectKey, Expr::value(export_model.object_key.clone()))
-        .col_expr(exchange_job::Column::ExpiresAt, Expr::value(export_model.expires_at))
+        .col_expr(
+            exchange_job::Column::ObjectKey,
+            Expr::value(export_model.object_key.clone()),
+        )
+        .col_expr(
+            exchange_job::Column::ExpiresAt,
+            Expr::value(export_model.expires_at),
+        )
         .filter(exchange_job::Column::Id.eq(exported.id))
-        .exec(&database).await.unwrap();
+        .exec(&database)
+        .await
+        .unwrap();
     storage.objects.delete(foreign_key.as_path()).await.unwrap();
 
     storage

@@ -98,7 +98,10 @@ pub struct AdminSignOutForm {
 
 /// Native document logout uses the same confirmed revocation as the Auth RPC.
 /// An unconfirmed outcome never clears the cookie or redirects to sign-in.
-pub async fn admin_sign_out_form(headers: HeaderMap, Form(form): Form<AdminSignOutForm>) -> Response {
+pub async fn admin_sign_out_form(
+    headers: HeaderMap,
+    Form(form): Form<AdminSignOutForm>,
+) -> Response {
     if !is_same_origin_form(&headers) {
         return logout_form_failure(StatusCode::FORBIDDEN);
     }
@@ -162,7 +165,9 @@ pub async fn require_same_origin_rpc() -> Result<(), ServerFnError> {
     let headers = leptos_axum::extract::<HeaderMap>()
         .await
         .map_err(|_| denied())?;
-    is_same_origin_rpc(&headers).then_some(()).ok_or_else(denied)
+    is_same_origin_rpc(&headers)
+        .then_some(())
+        .ok_or_else(denied)
 }
 
 /// Resolve the verified cookie session after admitting the browser form.
@@ -287,7 +292,10 @@ mod tests {
             )
             .await;
             assert_eq!(response.status(), expected);
-            assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
             assert!(!response.headers().contains_key(header::SET_COOKIE));
             assert!(!response.headers().contains_key(header::LOCATION));
         }
@@ -317,7 +325,12 @@ mod tests {
     fn cookie_rpc_requires_exactly_one_same_origin_fetch_site() {
         let mut headers = HeaderMap::new();
         assert!(!is_same_origin_rpc(&headers));
-        for site in ["cross-site", "same-site", "none", "same-origin, same-origin"] {
+        for site in [
+            "cross-site",
+            "same-site",
+            "none",
+            "same-origin, same-origin",
+        ] {
             headers.insert("sec-fetch-site", HeaderValue::from_static(site));
             assert!(!is_same_origin_rpc(&headers), "{site}");
         }

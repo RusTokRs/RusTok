@@ -78,9 +78,15 @@ pub(super) fn compensation_attempts_exhausted(operation: &checkout_operation::Mo
 
 fn pending_operator_compensation_retry() -> Condition {
     Condition::all()
-        .add(checkout_operation::Column::Status.eq(CheckoutOperationStatus::CompensationRequired.as_str()))
+        .add(
+            checkout_operation::Column::Status
+                .eq(CheckoutOperationStatus::CompensationRequired.as_str()),
+        )
         .add(checkout_operation::Column::LastErrorCode.is_not_null())
-        .add(checkout_operation::Column::LastErrorCode.eq(CHECKOUT_RECONCILIATION_RETRY_REQUESTED_CODE))
+        .add(
+            checkout_operation::Column::LastErrorCode
+                .eq(CHECKOUT_RECONCILIATION_RETRY_REQUESTED_CODE),
+        )
 }
 
 // The bounded park labels (`PARK_REASON_*`) are imported from
@@ -1341,7 +1347,10 @@ impl CheckoutOperationJournal {
             .filter(checkout_operation::Column::AttemptCount.lt(i32::MAX))
             .filter(
                 Condition::any()
-                    .add(checkout_operation::Column::AttemptCount.lt(MAX_CHECKOUT_COMPENSATION_ATTEMPTS))
+                    .add(
+                        checkout_operation::Column::AttemptCount
+                            .lt(MAX_CHECKOUT_COMPENSATION_ATTEMPTS),
+                    )
                     .add(pending_operator_compensation_retry()),
             )
             .exec(&self.db)
@@ -1478,7 +1487,9 @@ impl CheckoutOperationJournal {
             .filter(checkout_operation::Column::TenantId.eq(tenant_id))
             .filter(checkout_operation::Column::Id.eq(id))
             .filter(parkable)
-            .filter(checkout_operation::Column::AttemptCount.gte(MAX_CHECKOUT_COMPENSATION_ATTEMPTS))
+            .filter(
+                checkout_operation::Column::AttemptCount.gte(MAX_CHECKOUT_COMPENSATION_ATTEMPTS),
+            )
             .filter(
                 Condition::any()
                     .add(pending_operator_compensation_retry().not())

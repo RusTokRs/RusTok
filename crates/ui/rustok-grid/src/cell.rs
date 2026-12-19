@@ -191,8 +191,14 @@ impl CellValue {
                 min.is_none_or(|bound| value >= bound) && max.is_none_or(|bound| value <= bound)
             }
             FilterValue::DateRange { from, to } => {
-                let from = from.as_deref().map(str::trim).filter(|bound| !bound.is_empty());
-                let to = to.as_deref().map(str::trim).filter(|bound| !bound.is_empty());
+                let from = from
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|bound| !bound.is_empty());
+                let to = to
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|bound| !bound.is_empty());
                 if from.is_none() && to.is_none() {
                     return true;
                 }
@@ -309,8 +315,9 @@ mod tests {
         // A select id may address a numeric cell, and a missing cell matches nothing.
         assert!(CellValue::number(42.0).matches(&FilterValue::Select("42".into())));
         assert!(CellValue::number(1e-7).matches(&FilterValue::Select("0.0000001".into())));
-        assert!(CellValue::number(1e21)
-            .matches(&FilterValue::Select("1000000000000000000000".into())));
+        assert!(
+            CellValue::number(1e21).matches(&FilterValue::Select("1000000000000000000000".into()))
+        );
         assert!(CellValue::number(-0.0).matches(&FilterValue::Select("-0".into())));
         assert!(!CellValue::Empty.matches(&FilterValue::Select("active".into())));
         assert!(CellValue::Empty.matches(&FilterValue::Select("   ".into())));
@@ -337,10 +344,12 @@ mod tests {
         assert!(CellValue::text("2026-05-01T10:00:00Z").matches(&created));
         assert!(!CellValue::text("2026-04-30").matches(&created));
         assert!(!CellValue::number(1.0).matches(&created));
-        assert!(!CellValue::text("T10:00:00Z").matches(&FilterValue::DateRange {
-            from: None,
-            to: Some("2026-05-31".into()),
-        }));
+        assert!(
+            !CellValue::text("T10:00:00Z").matches(&FilterValue::DateRange {
+                from: None,
+                to: Some("2026-05-31".into()),
+            })
+        );
         assert!(CellValue::Empty.matches(&FilterValue::DateRange {
             from: None,
             to: Some(" ".into()),

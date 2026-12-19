@@ -159,9 +159,11 @@ pub(super) async fn bootstrap_app_runtime_inner(
     ManifestManager::validate(&manifest)
         .and_then(|_| ManifestManager::validate_with_registry(&manifest, &registry))
         .map_err(|error| Error::BadRequest(format!("modules.toml validation failed: {error}")))?;
-    runtime_ctx.shared_insert(crate::services::event_transport_factory::IggyConnectorInstalled(
-        manifest.modules.contains_key("iggy_connector"),
-    ));
+    runtime_ctx.shared_insert(
+        crate::services::event_transport_factory::IggyConnectorInstalled(
+            manifest.modules.contains_key("iggy_connector"),
+        ),
+    );
     // Both public application entrypoints must honor the same deployment
     // selections before any provider-dependent host snapshot is constructed.
     let Some(product_catalog_result) =
@@ -262,7 +264,9 @@ pub(super) async fn bootstrap_app_runtime_inner(
     let Some(product_search_pilot) = await_worker_startup_or_stop(
         &stop,
         super::search_product_catalog_pilot::prepare(&runtime_extensions),
-    ).await else {
+    )
+    .await
+    else {
         return Err(Error::Message(
             "server shutdown started during Product Search pilot preparation".into(),
         ));
@@ -418,7 +422,8 @@ async fn initialize_module_work_runtime(
     #[cfg(not(feature = "mod-pricing"))]
     let pricing_sweep_selected = false;
     let requirement = ModuleWorkSchedulerRequirement(
-        registrations.is_some_and(|registrations| !registrations.is_empty()) || pricing_sweep_selected,
+        registrations.is_some_and(|registrations| !registrations.is_empty())
+            || pricing_sweep_selected,
     );
 
     // Registration can await, so a check-then-spawn permits competing bootstraps
@@ -496,19 +501,26 @@ async fn initialize_module_work_runtime(
     // of making shutdown wait for an unbounded module callback.
     let registration = async {
         if let Some(registrations) = registrations {
-            registrations.register_all(&host, &scheduler).await
-                .map_err(|error| Error::Message(format!("module work registration failed: {error}")))?;
+            registrations
+                .register_all(&host, &scheduler)
+                .await
+                .map_err(|error| {
+                    Error::Message(format!("module work registration failed: {error}"))
+                })?;
         }
         #[cfg(feature = "mod-pricing")]
         if pricing_sweep_selected {
             crate::services::pricing_index_sweep::register(
-                &host, _registry, &scheduler, pricing_sweep_tenants,
-            ).await?;
+                &host,
+                _registry,
+                &scheduler,
+                pricing_sweep_tenants,
+            )
+            .await?;
         }
         Ok::<_, Error>(())
     };
-    let Some(registration_result) = await_worker_startup_or_stop(&stop, registration).await
-    else {
+    let Some(registration_result) = await_worker_startup_or_stop(&stop, registration).await else {
         tracing::info!("Shutdown requested during module work registration; skipping startup");
         return Ok(());
     };

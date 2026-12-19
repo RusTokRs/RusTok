@@ -112,7 +112,9 @@ async fn storefront_page_route_native(
                 MODULE_SLUG,
             )
             .await
-            .map_err(|_| ServerFnError::new("Pages channel availability is temporarily unavailable"))?
+            .map_err(|_| {
+                ServerFnError::new("Pages channel availability is temporarily unavailable")
+            })?
         {
             return Ok(StorefrontPageRouteDecision::terminal(
                 StorefrontPageRouteDisposition::NotFound,
@@ -138,8 +140,12 @@ async fn storefront_page_route_native(
             .and_then(|request| request.channel_id)
             .or_else(|| selected_channel.as_ref().map(|channel| channel.id));
         let public_channel_slug = match request_context.as_ref() {
-            Some(ctx) if ctx.channel_id.is_some() => normalize_channel_slug(ctx.channel_slug.as_deref()),
-            _ => selected_channel.as_ref().and_then(|channel| normalize_channel_slug(Some(&channel.slug))),
+            Some(ctx) if ctx.channel_id.is_some() => {
+                normalize_channel_slug(ctx.channel_slug.as_deref())
+            }
+            _ => selected_channel
+                .as_ref()
+                .and_then(|channel| normalize_channel_slug(Some(&channel.slug))),
         };
         let route_service = PageRouteService::new(runtime_ctx.db_clone());
 

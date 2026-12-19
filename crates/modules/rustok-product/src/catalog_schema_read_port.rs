@@ -8,10 +8,10 @@ use crate::ports::{product_owner_error_facts, product_port_context_facts};
 
 use crate::services::{
     AttributeLifecycleRequest, AttributeLifecycleWorkspace, AttributeValueType,
-    CatalogCategoryListRecord, CatalogCategoryMoveSnapshot, CatalogCategoryPlacementRecord, EffectiveAttributeSource,
-    ProductAttributeListRecord,
-    ProductAttributeOptionListRecord, ProductAttributeSchemaListRecord,
-    ProductAttributeValueRecord, ProductCatalogSchemaService, ProductResolvedAttributeFilter,
+    CatalogCategoryListRecord, CatalogCategoryMoveSnapshot, CatalogCategoryPlacementRecord,
+    EffectiveAttributeSource, ProductAttributeListRecord, ProductAttributeOptionListRecord,
+    ProductAttributeSchemaListRecord, ProductAttributeValueRecord, ProductCatalogSchemaService,
+    ProductResolvedAttributeFilter,
 };
 
 const LIST_ATTRIBUTES_OPERATION: &str = "list_catalog_attributes";
@@ -110,7 +110,10 @@ pub trait ProductCatalogSchemaReadPort: Send + Sync {
         _context: PortContext,
         _category_id: Uuid,
     ) -> Result<crate::services::CatalogCategorySeoSnapshot, PortError> {
-        Err(PortError::unavailable("product.category_seo_unavailable", "product category SEO is unavailable"))
+        Err(PortError::unavailable(
+            "product.category_seo_unavailable",
+            "product category SEO is unavailable",
+        ))
     }
 
     /// Optional exact localized category copy and owner revision for editing.
@@ -120,7 +123,8 @@ pub trait ProductCatalogSchemaReadPort: Send + Sync {
         _category_id: Uuid,
     ) -> Result<crate::ports::ProductTaxonomyCategoryCopySnapshot, PortError> {
         Err(PortError::unavailable(
-            "product.category_copy_unavailable", "product category copy is unavailable",
+            "product.category_copy_unavailable",
+            "product category copy is unavailable",
         ))
     }
 
@@ -279,14 +283,20 @@ impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {
     ) -> Result<crate::services::CatalogCategoryDeletePreflight, PortError> {
         let operation = "read_category_delete_preflight";
         require_schema_read_context(&context, operation)?;
-        if !context.claims.iter().any(|claim| claim == "products:manage") {
+        if !context
+            .claims
+            .iter()
+            .any(|claim| claim == "products:manage")
+        {
             return Err(PortError::forbidden(
-                "product.schema_read_forbidden", "products:manage permission is required",
+                "product.schema_read_forbidden",
+                "products:manage permission is required",
             ));
         }
         let tenant_id = parse_tenant_id(&context, operation)?;
         ProductCatalogSchemaService::category_delete_preflight(self, tenant_id, category_id)
-            .await.map_err(|error| schema_error_to_port_error(&context, operation, error))
+            .await
+            .map_err(|error| schema_error_to_port_error(&context, operation, error))
     }
 
     async fn read_category_seo(
@@ -296,12 +306,20 @@ impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {
     ) -> Result<crate::services::CatalogCategorySeoSnapshot, PortError> {
         let operation = "read_category_seo";
         require_schema_read_context(&context, operation)?;
-        if !context.claims.iter().any(|claim| claim == "products:read" || claim == "products:manage") {
-            return Err(PortError::forbidden("product.schema_read_forbidden", "products:read permission is required"));
+        if !context
+            .claims
+            .iter()
+            .any(|claim| claim == "products:read" || claim == "products:manage")
+        {
+            return Err(PortError::forbidden(
+                "product.schema_read_forbidden",
+                "products:read permission is required",
+            ));
         }
         let tenant_id = parse_tenant_id(&context, operation)?;
         ProductCatalogSchemaService::category_seo(self, tenant_id, category_id, &context.locale)
-            .await.map_err(|error| schema_error_to_port_error(&context, operation, error))
+            .await
+            .map_err(|error| schema_error_to_port_error(&context, operation, error))
     }
 
     async fn read_category_copy(
@@ -311,12 +329,20 @@ impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {
     ) -> Result<crate::ports::ProductTaxonomyCategoryCopySnapshot, PortError> {
         let operation = "read_category_copy";
         require_schema_read_context(&context, operation)?;
-        if !context.claims.iter().any(|claim| claim == "products:read" || claim == "products:manage") {
-            return Err(PortError::forbidden("product.schema_read_forbidden", "products:read permission is required"));
+        if !context
+            .claims
+            .iter()
+            .any(|claim| claim == "products:read" || claim == "products:manage")
+        {
+            return Err(PortError::forbidden(
+                "product.schema_read_forbidden",
+                "products:read permission is required",
+            ));
         }
         let tenant_id = parse_tenant_id(&context, operation)?;
         ProductCatalogSchemaService::category_copy(self, tenant_id, category_id, &context.locale)
-            .await.map_err(|error| schema_error_to_port_error(&context, operation, error))
+            .await
+            .map_err(|error| schema_error_to_port_error(&context, operation, error))
     }
 
     async fn read_category_placement(
@@ -326,7 +352,11 @@ impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {
     ) -> Result<CatalogCategoryPlacementRecord, PortError> {
         let operation = "read_category_placement";
         require_schema_read_context(&context, operation)?;
-        if !context.claims.iter().any(|claim| claim == "products:read" || claim == "products:manage") {
+        if !context
+            .claims
+            .iter()
+            .any(|claim| claim == "products:read" || claim == "products:manage")
+        {
             return Err(PortError::forbidden(
                 "product.schema_read_forbidden",
                 "products:read permission is required",
@@ -334,7 +364,10 @@ impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {
         }
         let tenant_id = parse_tenant_id(&context, operation)?;
         if category_id.is_nil() {
-            return Err(PortError::validation("product.schema_validation", "product category identity is invalid"));
+            return Err(PortError::validation(
+                "product.schema_validation",
+                "product category identity is invalid",
+            ));
         }
         ProductCatalogSchemaService::category_placement(self, tenant_id, category_id)
             .await
@@ -349,7 +382,11 @@ impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {
     ) -> Result<CatalogCategoryMoveSnapshot, PortError> {
         let operation = "read_category_move_snapshot";
         require_schema_read_context(&context, operation)?;
-        if !context.claims.iter().any(|claim| claim == "products:read" || claim == "products:manage") {
+        if !context
+            .claims
+            .iter()
+            .any(|claim| claim == "products:read" || claim == "products:manage")
+        {
             return Err(PortError::forbidden(
                 "product.schema_read_forbidden",
                 "products:read permission is required",
@@ -357,11 +394,19 @@ impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {
         }
         let tenant_id = parse_tenant_id(&context, operation)?;
         if category_id.is_nil() {
-            return Err(PortError::validation("product.schema_validation", "product category identity is invalid"));
+            return Err(PortError::validation(
+                "product.schema_validation",
+                "product category identity is invalid",
+            ));
         }
         ProductCatalogSchemaService::category_move_snapshot(
-            self, tenant_id, category_id, destination_parent_id,
-        ).await.map_err(|error| schema_error_to_port_error(&context, operation, error))
+            self,
+            tenant_id,
+            category_id,
+            destination_parent_id,
+        )
+        .await
+        .map_err(|error| schema_error_to_port_error(&context, operation, error))
     }
 
     async fn list_schemas(

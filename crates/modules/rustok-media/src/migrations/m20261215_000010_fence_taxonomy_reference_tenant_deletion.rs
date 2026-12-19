@@ -48,7 +48,9 @@ FOR EACH STATEMENT EXECUTE FUNCTION media_refuse_taxonomy_tenant_truncate();
 "#;
 
 fn sqlite_uuid(column: &str) -> String {
-    format!("CASE typeof({column}) WHEN 'blob' THEN lower(hex({column})) WHEN 'text' THEN lower(replace({column}, '-', '')) END")
+    format!(
+        "CASE typeof({column}) WHEN 'blob' THEN lower(hex({column})) WHEN 'text' THEN lower(replace({column}, '-', '')) END"
+    )
 }
 
 fn sqlite_sql() -> String {
@@ -56,7 +58,8 @@ fn sqlite_sql() -> String {
     let child = sqlite_uuid("tenant_id");
     let old = sqlite_uuid("OLD.id");
     let new = sqlite_uuid("NEW.tenant_id");
-    format!(r#"
+    format!(
+        r#"
 CREATE TRIGGER media_taxonomy_tenant_delete_fence BEFORE DELETE ON tenants
 WHEN EXISTS (SELECT 1 FROM media_asset_reference_holds WHERE ({child})=({old}) AND owner_module='taxonomy')
 BEGIN SELECT RAISE(ABORT, 'Tenant has retained Taxonomy Media references'); END;
@@ -66,7 +69,8 @@ BEGIN SELECT RAISE(ABORT, 'Taxonomy Media reference tenant is absent'); END;
 CREATE TRIGGER media_taxonomy_reference_tenant_update BEFORE UPDATE ON media_asset_reference_holds
 WHEN NEW.owner_module='taxonomy' AND NOT EXISTS (SELECT 1 FROM tenants WHERE ({tenant})=({new}))
 BEGIN SELECT RAISE(ABORT, 'Taxonomy Media reference tenant is absent'); END;
-"#)
+"#
+    )
 }
 
 #[async_trait::async_trait]
@@ -74,7 +78,9 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let backend = manager.get_database_backend();
         if !matches!(backend, DbBackend::Postgres | DbBackend::Sqlite) {
-            return Err(DbErr::Migration("Unsupported Media tenant fence backend".into()));
+            return Err(DbErr::Migration(
+                "Unsupported Media tenant fence backend".into(),
+            ));
         }
         let txn = manager.get_connection().begin().await?;
         if SchemaManager::new(&txn).has_table("tenants").await? {
@@ -89,7 +95,9 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Taxonomy Media tenant fence cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "Taxonomy Media tenant fence cannot be downgraded safely".into(),
+        ))
     }
 }
 
@@ -110,12 +118,32 @@ mod tests {
             INSERT INTO media_asset_reference_holds VALUES ('10000000-0000-0000-0000-000000000001','taxonomy'),
                 ('10000000-0000-0000-0000-000000000002','product');").await.unwrap();
         Migration.up(&SchemaManager::new(&db)).await.unwrap();
-        assert!(db.execute_unprepared("DELETE FROM tenants WHERE id='10000000-0000-0000-0000-000000000001'").await.is_err());
-        db.execute_unprepared("DELETE FROM tenants WHERE id='10000000-0000-0000-0000-000000000002'").await.unwrap();
-        assert!(db.execute_unprepared("INSERT INTO media_asset_reference_holds VALUES
-            ('10000000-0000-0000-0000-000000000002','taxonomy')").await.is_err());
+        assert!(
+            db.execute_unprepared(
+                "DELETE FROM tenants WHERE id='10000000-0000-0000-0000-000000000001'"
+            )
+            .await
+            .is_err()
+        );
+        db.execute_unprepared(
+            "DELETE FROM tenants WHERE id='10000000-0000-0000-0000-000000000002'",
+        )
+        .await
+        .unwrap();
+        assert!(
+            db.execute_unprepared(
+                "INSERT INTO media_asset_reference_holds VALUES
+            ('10000000-0000-0000-0000-000000000002','taxonomy')"
+            )
+            .await
+            .is_err()
+        );
         // An explicit fixture release, not the tenant cascade, removes the hold.
-        db.execute_unprepared("DELETE FROM media_asset_reference_holds WHERE owner_module='taxonomy'").await.unwrap();
+        db.execute_unprepared(
+            "DELETE FROM media_asset_reference_holds WHERE owner_module='taxonomy'",
+        )
+        .await
+        .unwrap();
         db.execute_unprepared("DELETE FROM tenants").await.unwrap();
     }
 }

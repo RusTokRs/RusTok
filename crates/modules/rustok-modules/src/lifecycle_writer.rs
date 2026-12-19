@@ -671,7 +671,8 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         &self,
         command: ModuleLifecycleSettingsCommand,
     ) -> Result<ModuleLifecycleSettingsResult, ModuleLifecycleDbWriterError> {
-        self.update_static_settings_with_requirements(command, &[]).await
+        self.update_static_settings_with_requirements(command, &[])
+            .await
     }
 
     /// Keeps dormant fields unchanged unless their prerequisites are effective.
@@ -840,7 +841,8 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         let changed_fields: Vec<_> = requirements
             .iter()
             .filter(|field| {
-                command.settings.get(field.key) != current_settings.get(field.key).or(field.default_value)
+                command.settings.get(field.key)
+                    != current_settings.get(field.key).or(field.default_value)
             })
             .collect();
         if !changed_fields.is_empty() {
@@ -857,8 +859,12 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
             });
             if let Err(error) = admission {
                 self.abandon_static_settings_operation(
-                    lease, command.tenant_id, &command.module_slug, &error,
-                ).await?;
+                    lease,
+                    command.tenant_id,
+                    &command.module_slug,
+                    &error,
+                )
+                .await?;
                 return Err(error);
             }
         }

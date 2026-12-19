@@ -78,41 +78,56 @@ pub(crate) struct ForumSearchOfflineRouteSettlement;
 
 // Both same-route adoption and rebind use exactly the same owner ledger
 // proof. Only their physical boundary contracts differ.
-async fn verify_forum_search_owner_history_on(txn: &DatabaseTransaction) -> rustok_core::Result<()> {
+async fn verify_forum_search_owner_history_on(
+    txn: &DatabaseTransaction,
+) -> rustok_core::Result<()> {
     use rustok_core::Error;
-    ForumEventService::lock_offline_projection_revision_source_on(txn).await
+    ForumEventService::lock_offline_projection_revision_source_on(txn)
+        .await
         .map_err(|error| Error::Validation(error.stable_code().to_owned()))?;
-    let expected = rustok_search::ForumSearchContractIngress::lock_offline_owner_settlement_on(txn).await?;
+    let expected =
+        rustok_search::ForumSearchContractIngress::lock_offline_owner_settlement_on(txn).await?;
     let mut cursor = None;
     let mut checked = 0_i64;
     loop {
-        let page = ForumEventService::offline_projection_heads_page_on(txn, cursor).await
+        let page = ForumEventService::offline_projection_heads_page_on(txn, cursor)
+            .await
             .map_err(|error| Error::Validation(error.stable_code().to_owned()))?;
         if page.is_empty() {
             break;
         }
         for (tenant, revision, event) in page {
             if cursor.is_some_and(|previous| tenant <= previous) {
-                return Err(Error::Validation("Forum offline tenant scan did not advance".into()));
+                return Err(Error::Validation(
+                    "Forum offline tenant scan did not advance".into(),
+                ));
             }
             rustok_search::ForumSearchContractIngress::verify_offline_owner_head_on(
                 txn, tenant, revision, event,
-            ).await?;
+            )
+            .await?;
             cursor = Some(tenant);
-            checked = checked.checked_add(1)
-                .ok_or_else(|| Error::Validation("Forum offline checkpoint count overflow".into()))?;
+            checked = checked.checked_add(1).ok_or_else(|| {
+                Error::Validation("Forum offline checkpoint count overflow".into())
+            })?;
         }
     }
     if checked != expected {
-        return Err(Error::Validation("Forum Search contains checkpoints outside the owner ledger inventory".into()));
+        return Err(Error::Validation(
+            "Forum Search contains checkpoints outside the owner ledger inventory".into(),
+        ));
     }
     Ok(())
 }
 
 #[async_trait]
 impl rustok_events_module::OfflineSubscriptionSettlement for ForumSearchOfflineRouteSettlement {
-    fn subscription_topic(&self) -> &str { rustok_search::FORUM_SEARCH_CONTRACT_TOPIC }
-    fn group(&self) -> &str { rustok_search::FORUM_SEARCH_CONTRACT_CONSUMER_GROUP }
+    fn subscription_topic(&self) -> &str {
+        rustok_search::FORUM_SEARCH_CONTRACT_TOPIC
+    }
+    fn group(&self) -> &str {
+        rustok_search::FORUM_SEARCH_CONTRACT_CONSUMER_GROUP
+    }
 
     async fn verify_adoption_on(
         &self,
@@ -122,7 +137,9 @@ impl rustok_events_module::OfflineSubscriptionSettlement for ForumSearchOfflineR
         if boundary.topic() != rustok_search::FORUM_SEARCH_CONTRACT_TOPIC
             || boundary.group_name() != rustok_search::FORUM_SEARCH_CONTRACT_CONSUMER_GROUP
         {
-            return Err(rustok_core::Error::Validation("Forum Search historical group scope mismatch".into()));
+            return Err(rustok_core::Error::Validation(
+                "Forum Search historical group scope mismatch".into(),
+            ));
         }
         verify_forum_search_owner_history_on(txn).await
     }
@@ -130,9 +147,15 @@ impl rustok_events_module::OfflineSubscriptionSettlement for ForumSearchOfflineR
 
 #[async_trait]
 impl rustok_events_module::OfflineOwnerRouteSettlement for ForumSearchOfflineRouteSettlement {
-    fn topic(&self) -> &str { rustok_search::FORUM_SEARCH_CONTRACT_TOPIC }
-    fn predecessor_group(&self) -> &str { rustok_search::FORUM_SEARCH_CONTRACT_CONSUMER_GROUP }
-    fn successor_group(&self) -> &str { rustok_search::FORUM_SEARCH_CONTRACT_CONSUMER_GROUP }
+    fn topic(&self) -> &str {
+        rustok_search::FORUM_SEARCH_CONTRACT_TOPIC
+    }
+    fn predecessor_group(&self) -> &str {
+        rustok_search::FORUM_SEARCH_CONTRACT_CONSUMER_GROUP
+    }
+    fn successor_group(&self) -> &str {
+        rustok_search::FORUM_SEARCH_CONTRACT_CONSUMER_GROUP
+    }
 
     async fn verify_on(
         &self,
@@ -141,13 +164,17 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for ForumSearchOfflineRou
         successor: &rustok_events_module::OfflineContractBoundary,
     ) -> rustok_core::Result<()> {
         use rustok_core::Error;
-        if predecessor.topic() != self.topic() || successor.topic() != self.topic()
+        if predecessor.topic() != self.topic()
+            || successor.topic() != self.topic()
             || predecessor.group_name() != self.predecessor_group()
             || successor.group_name() != self.successor_group()
             || predecessor.route_fingerprint() == successor.route_fingerprint()
-            || successor.offsets().is_empty() || successor.offsets().values().any(Option::is_some)
+            || successor.offsets().is_empty()
+            || successor.offsets().values().any(Option::is_some)
         {
-            return Err(Error::Validation("Forum Search offline group scope mismatch".into()));
+            return Err(Error::Validation(
+                "Forum Search offline group scope mismatch".into(),
+            ));
         }
         verify_forum_search_owner_history_on(txn).await
     }
@@ -162,7 +189,9 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for ForumSearchOfflineRou
         _transition_operator: uuid::Uuid,
     ) -> rustok_core::Result<()> {
         if !released.same_incarnation(current) {
-            return Err(rustok_core::Error::Validation("Released owner incarnation changed".into()));
+            return Err(rustok_core::Error::Validation(
+                "Released owner incarnation changed".into(),
+            ));
         }
         // The owner ledger spans both routes; check its current complete
         // state using the original sealed pristine boundary for scope.
@@ -189,7 +218,8 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for ForumSearchOfflineRou
         transition_operator: uuid::Uuid,
         _release_operator: uuid::Uuid,
     ) -> rustok_core::Result<()> {
-        self.verify_closed_on(txn, predecessor, successor, source, transition_operator).await
+        self.verify_closed_on(txn, predecessor, successor, source, transition_operator)
+            .await
     }
 
     async fn commit_closed_on(

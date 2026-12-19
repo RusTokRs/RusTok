@@ -1,6 +1,6 @@
+use super::root::ForumAdminScope;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
-use super::root::ForumAdminScope;
 use rustok_api::normalize_locale_tag;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
@@ -107,9 +107,11 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
             )
         },
         move |(token, tenant, locale, _generation)| async move {
-            auth_scope.read(async move {
-                transport::fetch_topic_split_candidates(token, tenant, locale).await
-            }).await
+            auth_scope
+                .read(async move {
+                    transport::fetch_topic_split_candidates(token, tenant, locale).await
+                })
+                .await
         },
     );
 
@@ -123,27 +125,40 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
             )
         },
         move |(source_topic_id, token, tenant, locale)| async move {
-            auth_scope.read(async move {
-                let page = if source_topic_id.trim().is_empty() {
-                    ForumTopicSplitReplyPage { items: Vec::new() }
-                } else {
-                    transport::fetch_topic_split_replies(token, tenant, source_topic_id.clone(), locale.clone()).await?
-                };
-                Ok((source_topic_id, locale, page))
-            }).await
+            auth_scope
+                .read(async move {
+                    let page = if source_topic_id.trim().is_empty() {
+                        ForumTopicSplitReplyPage { items: Vec::new() }
+                    } else {
+                        transport::fetch_topic_split_replies(
+                            token,
+                            tenant,
+                            source_topic_id.clone(),
+                            locale.clone(),
+                        )
+                        .await?
+                    };
+                    Ok((source_topic_id, locale, page))
+                })
+                .await
         },
     );
 
     let submit_replies = replies;
     let submit = move |event: SubmitEvent| {
         event.prevent_default();
-        if !auth_scope.current() || busy.get_untracked() { return; }
+        if !auth_scope.current() || busy.get_untracked() {
+            return;
+        }
         set_error.set(None);
-        let Some(Ok((loaded_topic, loaded_locale, reply_page))) = submit_replies.get_untracked() else {
+        let Some(Ok((loaded_topic, loaded_locale, reply_page))) = submit_replies.get_untracked()
+        else {
             set_error.set(Some("Source replies are not available".to_string()));
             return;
         };
-        if loaded_topic != source_topic_id.get_untracked() || loaded_locale != target_locale.get_untracked() {
+        if loaded_topic != source_topic_id.get_untracked()
+            || loaded_locale != target_locale.get_untracked()
+        {
             set_error.set(Some("Source replies are not available".to_string()));
             return;
         }

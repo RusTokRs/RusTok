@@ -11,20 +11,30 @@ pub enum TransitionAction {
     Rollback(String),
 }
 
-pub fn transition_action_available(checkpoint: &ModuleTransitionCheckpointView, action: &TransitionAction) -> bool {
+pub fn transition_action_available(
+    checkpoint: &ModuleTransitionCheckpointView,
+    action: &TransitionAction,
+) -> bool {
     if checkpoint.revision <= 0 {
         return false;
     }
     match action {
-        TransitionAction::Finalize => matches!(checkpoint.state,
-            ModuleTransitionStateView::Observing | ModuleTransitionStateView::PointOfNoReturn),
-        TransitionAction::Rollback(reason) => !reason.trim().is_empty() && can_rollback_transition(checkpoint),
+        TransitionAction::Finalize => matches!(
+            checkpoint.state,
+            ModuleTransitionStateView::Observing | ModuleTransitionStateView::PointOfNoReturn
+        ),
+        TransitionAction::Rollback(reason) => {
+            !reason.trim().is_empty() && can_rollback_transition(checkpoint)
+        }
     }
 }
 
 fn can_rollback_transition(checkpoint: &ModuleTransitionCheckpointView) -> bool {
     checkpoint.revision > 0
-        && matches!(checkpoint.state, ModuleTransitionStateView::Observing | ModuleTransitionStateView::InterventionRequired)
+        && matches!(
+            checkpoint.state,
+            ModuleTransitionStateView::Observing | ModuleTransitionStateView::InterventionRequired
+        )
         && checkpoint.predecessor_digest.is_some()
         && checkpoint.recovery_attempt_count < 1
 }
@@ -32,7 +42,11 @@ fn can_rollback_transition(checkpoint: &ModuleTransitionCheckpointView) -> bool 
 fn short_digest(digest: &str) -> String {
     let chars: Vec<_> = digest.chars().collect();
     if chars.len() > 19 {
-        format!("{}...{}", chars[..10].iter().collect::<String>(), chars[chars.len() - 6..].iter().collect::<String>())
+        format!(
+            "{}...{}",
+            chars[..10].iter().collect::<String>(),
+            chars[chars.len() - 6..].iter().collect::<String>()
+        )
     } else {
         digest.to_string()
     }
@@ -49,8 +63,7 @@ pub fn TransitionControlCard(
     let (show_holds, set_show_holds) = signal(false);
     let retention_hold_count = retention_holds.len();
     let (show_rollback_prompt, set_show_rollback_prompt) = signal(false);
-    let (rollback_reason, set_rollback_reason) =
-        signal(String::new());
+    let (rollback_reason, set_rollback_reason) = signal(String::new());
 
     let op_id = checkpoint.operation_id.clone();
     let is_past_point_of_no_return = checkpoint.state == ModuleTransitionStateView::PointOfNoReturn;
@@ -99,7 +112,8 @@ pub fn TransitionControlCard(
     });
     let rollback_transition_action = Callback::new(move |()| {
         on_action.run((
-            op_id.clone(), expected_revision,
+            op_id.clone(),
+            expected_revision,
             TransitionAction::Rollback(rollback_reason.get_untracked().trim().to_string()),
         ));
     });

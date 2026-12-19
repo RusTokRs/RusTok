@@ -42,11 +42,11 @@ use crate::services::write_transaction::{
     with_product_operation_receipt,
 };
 
+use super::super::policy::lock_schema_for_policy_write;
 use super::super::{
     CatalogCategorySeoCopy, CatalogCategorySeoSnapshot, ProductCatalogSchemaService,
     UpdateCatalogCategorySeoInput,
 };
-use super::super::policy::lock_schema_for_policy_write;
 
 const TRANSLATION_OWNER_SLUG: &str = "product";
 const TRANSLATION_RESOURCE_KIND: &str = "category_seo";
@@ -307,11 +307,15 @@ impl ProductCatalogSchemaService {
     ) -> CommerceResult<CatalogCategorySeoSnapshot> {
         let locale = canonical_locale(&input.locale).map_err(owner_error_to_commerce)?;
         let desired = normalize_admin_seo_copy(input.meta_title, input.meta_description)?;
-        if input.category_id.is_nil() || tenant_id.is_nil() || actor_id.is_nil()
+        if input.category_id.is_nil()
+            || tenant_id.is_nil()
+            || actor_id.is_nil()
             || input.expected_resource_revision.len() > 128
             || input.expected_resource_revision.is_empty()
         {
-            return Err(CommerceError::Validation("invalid category SEO identity or revision".into()));
+            return Err(CommerceError::Validation(
+                "invalid category SEO identity or revision".into(),
+            ));
         }
         ensure_postgres(self.db.get_database_backend()).map_err(owner_error_to_commerce)?;
 
@@ -327,7 +331,9 @@ impl ProductCatalogSchemaService {
         }
         let before = load_live_admin_seo_aggregate(&*txn, tenant_id, input.category_id).await?;
         if input.expected_resource_revision != resource_revision(before.translation_revision) {
-            return Err(CommerceError::Conflict("category SEO changed; reload before editing".into()));
+            return Err(CommerceError::Conflict(
+                "category SEO changed; reload before editing".into(),
+            ));
         }
         let existing = before.translations.iter().find(|row| row.locale == locale);
         let changed = match existing {
@@ -347,9 +353,15 @@ ON CONFLICT (tenant_id, category_id, locale) DO UPDATE SET
     meta_description = EXCLUDED.meta_description,
     updated_at = CURRENT_TIMESTAMP
 "#,
-                    vec![tenant_id.into(), input.category_id.into(), locale.clone().into(),
-                         desired.meta_title.clone().into(), desired.meta_description.clone().into()],
-                )).await?;
+                    vec![
+                        tenant_id.into(),
+                        input.category_id.into(),
+                        locale.clone().into(),
+                        desired.meta_title.clone().into(),
+                        desired.meta_description.clone().into(),
+                    ],
+                ))
+                .await?;
             } else {
                 txn.execute_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
@@ -375,9 +387,14 @@ ON CONFLICT (tenant_id, category_id, locale) DO UPDATE SET
         if changed {
             // ProductWriteTransaction also records the canonical SEO Translation
             // journal, including the tombstone when the last copy is removed.
-            txn.publish_in_tx(tenant_id, Some(actor_id), DomainEvent::CatalogCategoryUpdated {
-                category_id: input.category_id,
-            }).await?;
+            txn.publish_in_tx(
+                tenant_id,
+                Some(actor_id),
+                DomainEvent::CatalogCategoryUpdated {
+                    category_id: input.category_id,
+                },
+            )
+            .await?;
         }
         record_product_operation_result(&result);
         txn.commit().await?;
@@ -1171,7 +1188,9 @@ fn normalize_admin_seo_copy(
         (meta_description.as_deref(), META_DESCRIPTION_MAX),
     ] {
         if value.is_some_and(|text| text.contains('\0') || text.chars().count() > max as usize) {
-            return Err(CommerceError::Validation("category SEO field exceeds bounds or contains NUL".into()));
+            return Err(CommerceError::Validation(
+                "category SEO field exceeds bounds or contains NUL".into(),
+            ));
         }
     }
     Ok(SeoCopy {
@@ -1185,7 +1204,8 @@ async fn load_live_admin_seo_aggregate<C: ConnectionTrait>(
     tenant_id: Uuid,
     category_id: Uuid,
 ) -> CommerceResult<Aggregate> {
-    load_category_seo_aggregate(db, tenant_id, category_id).await
+    load_category_seo_aggregate(db, tenant_id, category_id)
+        .await
         .map_err(|error| match error {
             ProductCategorySeoTranslationError::Commerce(error) => error,
             error => CommerceError::Core(rustok_core::error::Error::Internal(error.to_string())),
@@ -1199,7 +1219,10 @@ fn admin_seo_snapshot(aggregate: &Aggregate, locale: &str) -> CatalogCategorySeo
         category_id: aggregate.id,
         locale: locale.to_owned(),
         resource_revision: resource_revision(aggregate.translation_revision),
-        copy: aggregate.translations.iter().find(|row| row.locale == locale && row.has_copy())
+        copy: aggregate
+            .translations
+            .iter()
+            .find(|row| row.locale == locale && row.has_copy())
             .map(|row| CatalogCategorySeoCopy {
                 meta_title: row.meta_title.clone(),
                 meta_description: row.meta_description.clone(),
@@ -1975,15 +1998,28 @@ mod admin_seo_tests {
     #[test]
     fn seo_admin_snapshot_is_exact_and_keeps_revision_without_copy() {
         let aggregate = Aggregate {
-            id: Uuid::new_v4(), tenant_id: Uuid::new_v4(), code: "category".into(),
-            is_active: true, deleted: false, translation_revision: 7,
+            id: Uuid::new_v4(),
+            tenant_id: Uuid::new_v4(),
+            code: "category".into(),
+            is_active: true,
+            deleted: false,
+            translation_revision: 7,
             translations: vec![StoredTranslation {
-                locale: "en".into(), meta_title: Some("Title".into()), meta_description: None,
+                locale: "en".into(),
+                meta_title: Some("Title".into()),
+                meta_description: None,
             }],
         };
         let absent = admin_seo_snapshot(&aggregate, "de");
         assert!(absent.copy.is_none());
         assert_eq!(absent.resource_revision, resource_revision(7));
-        assert_eq!(admin_seo_snapshot(&aggregate, "en").copy.unwrap().meta_title.as_deref(), Some("Title"));
+        assert_eq!(
+            admin_seo_snapshot(&aggregate, "en")
+                .copy
+                .unwrap()
+                .meta_title
+                .as_deref(),
+            Some("Title")
+        );
     }
 }

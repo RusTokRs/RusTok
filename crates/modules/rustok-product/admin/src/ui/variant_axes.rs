@@ -360,7 +360,9 @@ pub(super) fn ProductVariantAxesSection(
         let tok = token.get_untracked();
         let ten = tenant.get_untracked();
         busy.set(true);
-        if let Some(set_busy) = set_parent_busy { set_busy.set(true); }
+        if let Some(set_busy) = set_parent_busy {
+            set_busy.set(true);
+        }
         error.set(None);
         confirmed.set(false);
         on_lock_change.run(true);
@@ -381,12 +383,16 @@ pub(super) fn ProductVariantAxesSection(
             {
                 if busy.try_get_untracked().is_some() {
                     busy.set(false);
-                    if let Some(set_busy) = set_parent_busy { set_busy.set(false); }
+                    if let Some(set_busy) = set_parent_busy {
+                        set_busy.set(false);
+                    }
                 }
                 return;
             }
             // No subsequent operation can interleave with synchronous settlement.
-            if let Some(set_busy) = set_parent_busy { set_busy.set(false); }
+            if let Some(set_busy) = set_parent_busy {
+                set_busy.set(false);
+            }
             let terminal = match outcome {
                 VariantAxesApplyOutcome::Confirmed { .. } => pending.settle(None),
                 VariantAxesApplyOutcome::Rejected { code } => pending.settle(Some(&code)),

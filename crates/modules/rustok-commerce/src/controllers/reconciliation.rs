@@ -16,10 +16,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::CommerceHttpRuntime;
-use crate::{
-    FulfillmentOrchestrationError,
-    FulfillmentReconciliationService,
-};
+use crate::{FulfillmentOrchestrationError, FulfillmentReconciliationService};
 
 const ADMIN_RECONCILIATION_FULFILLMENT_OWNER: &str = "rustok_fulfillment.admin_reconciliation";
 const ADMIN_RECONCILIATION_ORCHESTRATION_OWNER: &str = "rustok_commerce.fulfillment_reconciliation";
@@ -514,20 +511,21 @@ pub async fn retry_local_persistence(
     if let Some(channel) = request_context.channel_slug.as_deref() {
         context = context.with_channel(channel);
     }
-    let fulfillment = FulfillmentReconciliationService::new(runtime.fulfillment_admin_command_port())
-        .retry_local_persistence(context, operation_id)
-        .await
-        .map_err(|error| {
-            map_reconciliation_orchestration_error(
-                AdminReconciliationErrorContext::new(
-                    tenant.id,
-                    auth.user_id,
-                    Some(operation_id),
-                    "retry_local_persistence",
-                ),
-                error,
-            )
-        })?;
+    let fulfillment =
+        FulfillmentReconciliationService::new(runtime.fulfillment_admin_command_port())
+            .retry_local_persistence(context, operation_id)
+            .await
+            .map_err(|error| {
+                map_reconciliation_orchestration_error(
+                    AdminReconciliationErrorContext::new(
+                        tenant.id,
+                        auth.user_id,
+                        Some(operation_id),
+                        "retry_local_persistence",
+                    ),
+                    error,
+                )
+            })?;
     Ok(Json(fulfillment))
 }
 

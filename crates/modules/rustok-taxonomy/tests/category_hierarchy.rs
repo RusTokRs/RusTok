@@ -239,23 +239,43 @@ async fn generic_placement_cannot_move_module_owned_categories() {
     let (_db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
     let parent = create_term(
-        &service, tenant_id, TaxonomyTermKind::Category,
-        TaxonomyScopeType::Module, Some("product"), "Product parent",
-    ).await;
+        &service,
+        tenant_id,
+        TaxonomyTermKind::Category,
+        TaxonomyScopeType::Module,
+        Some("product"),
+        "Product parent",
+    )
+    .await;
     let child = create_term(
-        &service, tenant_id, TaxonomyTermKind::Category,
-        TaxonomyScopeType::Module, Some("product"), "Product child",
-    ).await;
+        &service,
+        tenant_id,
+        TaxonomyTermKind::Category,
+        TaxonomyScopeType::Module,
+        Some("product"),
+        "Product child",
+    )
+    .await;
 
     for parent_id in [Some(parent), None] {
-        let error = service.set_category_placement(
-            tenant_id, admin(), child,
-            SetTaxonomyCategoryPlacementInput { parent_id, position: 7 },
-        ).await.unwrap_err();
+        let error = service
+            .set_category_placement(
+                tenant_id,
+                admin(),
+                child,
+                SetTaxonomyCategoryPlacementInput {
+                    parent_id,
+                    position: 7,
+                },
+            )
+            .await
+            .unwrap_err();
         assert!(matches!(error, TaxonomyError::Forbidden(_)));
     }
-    let placement = service.get_category_placement(tenant_id, admin(), child)
-        .await.unwrap();
+    let placement = service
+        .get_category_placement(tenant_id, admin(), child)
+        .await
+        .unwrap();
     assert_eq!(placement.parent_id, None);
     assert_eq!(placement.position, 0);
 }
@@ -278,14 +298,25 @@ async fn generic_category_delete_cannot_bypass_module_owner_cleanup() {
     let (_db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
     let category = create_term(
-        &service, tenant_id, TaxonomyTermKind::Category,
-        TaxonomyScopeType::Module, Some("product"), "Product category",
-    ).await;
-    let error = service.delete_category_with_cleanup(
-        tenant_id, category, admin(), &UnexpectedCleanup,
-    ).await.unwrap_err();
+        &service,
+        tenant_id,
+        TaxonomyTermKind::Category,
+        TaxonomyScopeType::Module,
+        Some("product"),
+        "Product category",
+    )
+    .await;
+    let error = service
+        .delete_category_with_cleanup(tenant_id, category, admin(), &UnexpectedCleanup)
+        .await
+        .unwrap_err();
     assert!(matches!(error, TaxonomyError::Forbidden(_)));
-    assert!(service.get_term(tenant_id, admin(), category, "en", None).await.is_ok());
+    assert!(
+        service
+            .get_term(tenant_id, admin(), category, "en", None)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -294,23 +325,48 @@ async fn transactional_module_leaf_delete_rejects_stale_revision_before_cleanup(
     #[async_trait::async_trait]
     impl rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort for UnexpectedCleanup {
         async fn cleanup_in_tx(
-            &self, _txn: &sea_orm::DatabaseTransaction, _tenant_id: Uuid, _category_id: Uuid,
+            &self,
+            _txn: &sea_orm::DatabaseTransaction,
+            _tenant_id: Uuid,
+            _category_id: Uuid,
         ) -> Result<(), TaxonomyError> {
             panic!("stale revision must be refused before cleanup");
         }
     }
     let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
-    let category = create_term(&service, tenant_id, TaxonomyTermKind::Category,
-        TaxonomyScopeType::Module, Some("product"), "Delete target").await;
+    let category = create_term(
+        &service,
+        tenant_id,
+        TaxonomyTermKind::Category,
+        TaxonomyScopeType::Module,
+        Some("product"),
+        "Delete target",
+    )
+    .await;
     let txn = db.begin().await.unwrap();
-    let revision = rustok_taxonomy::lock_category_owner_revision_in_tx(&txn, tenant_id, category).await.unwrap().revision;
+    let revision = rustok_taxonomy::lock_category_owner_revision_in_tx(&txn, tenant_id, category)
+        .await
+        .unwrap()
+        .revision;
     let error = rustok_taxonomy::delete_module_leaf_category_in_tx(
-        &txn, tenant_id, category, "product", revision + 1, &UnexpectedCleanup,
-    ).await.unwrap_err();
+        &txn,
+        tenant_id,
+        category,
+        "product",
+        revision + 1,
+        &UnexpectedCleanup,
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(error, TaxonomyError::Conflict(_)));
     txn.rollback().await.unwrap();
-    assert!(service.get_term(tenant_id, admin(), category, "en", None).await.is_ok());
+    assert!(
+        service
+            .get_term(tenant_id, admin(), category, "en", None)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]

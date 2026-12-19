@@ -116,9 +116,18 @@ fn retired_workspace_cannot_publish_or_navigate() {
         "authorize_notification_open_selected(",
         "apply_notification_group_state_selected(",
     ] {
-        assert!(STOREFRONT_UI.contains(marker), "missing scope fence: {marker}");
+        assert!(
+            STOREFRONT_UI.contains(marker),
+            "missing scope fence: {marker}"
+        );
     }
-    let open = STOREFRONT_UI.split("let open_notification =").nth(1).unwrap();
+    let open = STOREFRONT_UI
+        .split("let open_notification =")
+        .nth(1)
+        .unwrap();
     let after_response = open.split(".await;").nth(1).unwrap();
-    assert!(after_response.find("if !is_current()").unwrap() < after_response.find("navigate_to_route(").unwrap());
+    assert!(
+        after_response.find("if !is_current()").unwrap()
+            < after_response.find("navigate_to_route(").unwrap()
+    );
 }

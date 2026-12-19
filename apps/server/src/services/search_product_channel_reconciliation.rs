@@ -63,8 +63,7 @@ pub fn start_product_channel_projection_reconciliation_if_ready(
         return Ok(());
     }
 
-    let Some(extensions) =
-        ctx.shared_get::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
+    let Some(extensions) = ctx.shared_get::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
     else {
         return Ok(());
     };

@@ -6,12 +6,12 @@ use std::collections::{HashMap, HashSet};
 
 use super::{
     BindCategoryAttributeInput, CatalogCategoryKind, CatalogCategoryListRecord,
-    CatalogCategoryListRow, CatalogCategoryRecord, CategoryTranslationInput,
-    CreateCatalogCategoryInput, CreateCategoryAttributeGroupInput, ProductAttributeGroupRecord,
-    CatalogCategoryPlacementRecord, MoveCatalogCategoryInput, ProductCatalogSchemaService,
-    SetCategorySchemaModeInput, ensure_attribute, ensure_schema,
-    ensure_structural_category, insert_category_group_translation, load_category_group_id,
-    parse_virtual_category_rule_v1, validate_virtual_category_rule_references,
+    CatalogCategoryListRow, CatalogCategoryPlacementRecord, CatalogCategoryRecord,
+    CategoryTranslationInput, CreateCatalogCategoryInput, CreateCategoryAttributeGroupInput,
+    MoveCatalogCategoryInput, ProductAttributeGroupRecord, ProductCatalogSchemaService,
+    SetCategorySchemaModeInput, ensure_attribute, ensure_schema, ensure_structural_category,
+    insert_category_group_translation, load_category_group_id, parse_virtual_category_rule_v1,
+    validate_virtual_category_rule_references,
 };
 use sea_orm::{
     ConnectionTrait, DatabaseBackend, DatabaseTransaction, FromQueryResult, Statement,
@@ -61,8 +61,7 @@ impl ProductCatalogSchemaService {
         // from the current Taxonomy hierarchy instead of inheriting a stale Product path.
         let (path, level) = match input.parent_id {
             Some(parent_id) => {
-                let parent = load_category_parent_path_in(self, &txn, tenant_id, parent_id)
-                    .await?;
+                let parent = load_category_parent_path_in(self, &txn, tenant_id, parent_id).await?;
                 (format!("{}/{}", parent.path, input.slug), parent.level + 1)
             }
             None => (input.slug.clone(), 0),
@@ -130,19 +129,28 @@ impl ProductCatalogSchemaService {
         category_id: Uuid,
     ) -> CommerceResult<super::CatalogCategoryDeletePreflight> {
         if tenant_id.is_nil() || category_id.is_nil() {
-            return Err(CommerceError::Validation("invalid category identity".into()));
+            return Err(CommerceError::Validation(
+                "invalid category identity".into(),
+            ));
         }
         if self.db.get_database_backend() != DatabaseBackend::Postgres {
             return Err(rustok_core::error::Error::External(
                 "Product category deletion dependency checks require PostgreSQL".into(),
-            ).into());
+            )
+            .into());
         }
         let txn = self.db.begin().await?;
-        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .await?;
         load_live_category_owner_in(self, &txn, tenant_id, category_id).await?;
-        let dependencies = self.category_delete_dependencies_in(&txn, tenant_id, category_id).await?;
+        let dependencies = self
+            .category_delete_dependencies_in(&txn, tenant_id, category_id)
+            .await?;
         txn.commit().await?;
-        Ok(super::CatalogCategoryDeletePreflight { category_id, dependencies })
+        Ok(super::CatalogCategoryDeletePreflight {
+            category_id,
+            dependencies,
+        })
     }
 
     /// Hard-delete an empty leaf only, with an explicit selected capability
@@ -154,18 +162,25 @@ impl ProductCatalogSchemaService {
         actor_id: Uuid,
         input: super::DeleteCatalogCategoryInput,
     ) -> CommerceResult<bool> {
-        if tenant_id.is_nil() || actor_id.is_nil() || input.category_id.is_nil()
-            || input.expected_owner_revision <= 0 || input.expected_position < 0
+        if tenant_id.is_nil()
+            || actor_id.is_nil()
+            || input.category_id.is_nil()
+            || input.expected_owner_revision <= 0
+            || input.expected_position < 0
             || input.expected_parent_id.is_some_and(|id| id.is_nil())
         {
-            return Err(CommerceError::Validation("invalid category delete identity or revision".into()));
+            return Err(CommerceError::Validation(
+                "invalid category delete identity or revision".into(),
+            ));
         }
         if self.db.get_database_backend() != DatabaseBackend::Postgres {
             return Err(rustok_core::error::Error::External(
                 "Product category deletion requires PostgreSQL".into(),
-            ).into());
+            )
+            .into());
         }
-        let txn = ProductWriteTransaction::begin_read_committed(&self.db, self.event_bus.clone()).await?;
+        let txn =
+            ProductWriteTransaction::begin_read_committed(&self.db, self.event_bus.clone()).await?;
         lock_schema_for_policy_write(&txn, tenant_id).await?;
         let locked = txn.query_one_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -175,16 +190,28 @@ impl ProductCatalogSchemaService {
         if locked.is_none() {
             return Err(CommerceError::Validation("category not found".into()));
         }
-        self.taxonomy().lock_category_delete_owner_in_tx(
-            &txn, tenant_id, input.category_id, input.expected_owner_revision,
-        ).await?;
+        self.taxonomy()
+            .lock_category_delete_owner_in_tx(
+                &txn,
+                tenant_id,
+                input.category_id,
+                input.expected_owner_revision,
+            )
+            .await?;
         let owner = load_live_category_owner_in(self, &txn, tenant_id, input.category_id).await?;
-        if owner.parent_id != input.expected_parent_id || owner.position != input.expected_position {
-            return Err(CommerceError::Conflict("category placement changed; reload before deleting".into()));
+        if owner.parent_id != input.expected_parent_id || owner.position != input.expected_position
+        {
+            return Err(CommerceError::Conflict(
+                "category placement changed; reload before deleting".into(),
+            ));
         }
-        let dependencies = self.category_delete_dependencies_in(&txn, tenant_id, input.category_id).await?;
+        let dependencies = self
+            .category_delete_dependencies_in(&txn, tenant_id, input.category_id)
+            .await?;
         if !dependencies.is_empty() {
-            return Err(CommerceError::Conflict("category deletion is blocked by existing dependencies".into()));
+            return Err(CommerceError::Conflict(
+                "category deletion is blocked by existing dependencies".into(),
+            ));
         }
         // Explicitly remove the Product membership first, not via Taxonomy's
         // foreign-key cascade. Both writes and all events share this transaction.
@@ -194,24 +221,45 @@ impl ProductCatalogSchemaService {
             vec![tenant_id.into(), input.category_id.into()],
         )).await?;
         if removed.rows_affected() != 1 {
-            return Err(CommerceError::Conflict("category membership changed before deletion".into()));
+            return Err(CommerceError::Conflict(
+                "category membership changed before deletion".into(),
+            ));
         }
-        let siblings = self.taxonomy().delete_category_in_tx(
-            &txn, tenant_id, input.category_id, input.expected_owner_revision, owner.parent_id,
-        ).await?;
+        let siblings = self
+            .taxonomy()
+            .delete_category_in_tx(
+                &txn,
+                tenant_id,
+                input.category_id,
+                input.expected_owner_revision,
+                owner.parent_id,
+            )
+            .await?;
         let mut seen = HashSet::new();
         for sibling in siblings {
             if sibling == input.category_id || !seen.insert(sibling) {
-                return Err(super::taxonomy_projection_error("category deletion returned invalid sibling identities"));
+                return Err(super::taxonomy_projection_error(
+                    "category deletion returned invalid sibling identities",
+                ));
             }
             load_live_category_owner_in(self, &txn, tenant_id, sibling).await?;
-            txn.publish_in_tx(tenant_id, Some(actor_id), DomainEvent::CatalogCategoryUpdated {
-                category_id: sibling,
-            }).await?;
+            txn.publish_in_tx(
+                tenant_id,
+                Some(actor_id),
+                DomainEvent::CatalogCategoryUpdated {
+                    category_id: sibling,
+                },
+            )
+            .await?;
         }
-        txn.publish_in_tx(tenant_id, Some(actor_id), DomainEvent::CatalogCategoryDeleted {
-            category_id: input.category_id,
-        }).await?;
+        txn.publish_in_tx(
+            tenant_id,
+            Some(actor_id),
+            DomainEvent::CatalogCategoryDeleted {
+                category_id: input.category_id,
+            },
+        )
+        .await?;
         record_product_operation_result(&true);
         txn.commit().await?;
         Ok(true)
@@ -225,19 +273,32 @@ impl ProductCatalogSchemaService {
         category_id: Uuid,
     ) -> CommerceResult<Vec<super::CatalogCategoryDeleteDependency>> {
         use super::CatalogCategoryDeleteDependency as D;
-        let facts = self.taxonomy().category_delete_facts_in_tx(txn, tenant_id, category_id).await?;
+        let facts = self
+            .taxonomy()
+            .category_delete_facts_in_tx(txn, tenant_id, category_id)
+            .await?;
         let mut dependencies = Vec::new();
-        for (present, dependency) in [(facts.has_children, D::ChildCategory),
-            (facts.has_image, D::Image), (facts.has_cover, D::Cover)] {
-            if present { dependencies.push(dependency); }
+        for (present, dependency) in [
+            (facts.has_children, D::ChildCategory),
+            (facts.has_image, D::Image),
+            (facts.has_cover, D::Cover),
+        ] {
+            if present {
+                dependencies.push(dependency);
+            }
         }
         // Never rely on ON DELETE SET NULL / CASCADE to detach another
         // aggregate silently. Historical Product rows also count as references.
         for (dependency, sql) in CATEGORY_DELETE_REFERENCE_QUERIES {
-            if txn.query_one_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Postgres, *sql,
-                vec![tenant_id.into(), category_id.into()],
-            )).await?.is_some() {
+            if txn
+                .query_one_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    *sql,
+                    vec![tenant_id.into(), category_id.into()],
+                ))
+                .await?
+                .is_some()
+            {
                 dependencies.push(*dependency);
             }
         }
@@ -259,10 +320,14 @@ impl ProductCatalogSchemaService {
         })?;
         let txn = self.db.begin().await?;
         if txn.get_database_backend() == DatabaseBackend::Postgres {
-            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .await?;
         }
         load_live_category_owner_in(self, &txn, tenant_id, category_id).await?;
-        let result = self.taxonomy().read_category_copy_in_tx(&txn, tenant_id, category_id, &locale).await?;
+        let result = self
+            .taxonomy()
+            .read_category_copy_in_tx(&txn, tenant_id, category_id, &locale)
+            .await?;
         validate_category_copy_snapshot(&result, category_id, &locale)?;
         txn.commit().await?;
         Ok(result)
@@ -277,7 +342,9 @@ impl ProductCatalogSchemaService {
         input: super::UpdateCatalogCategoryCopyInput,
     ) -> CommerceResult<crate::ports::ProductTaxonomyCategoryCopySnapshot> {
         if input.category_id.is_nil() || input.expected_owner_revision <= 0 {
-            return Err(CommerceError::Validation("invalid category identity or owner revision".into()));
+            return Err(CommerceError::Validation(
+                "invalid category identity or owner revision".into(),
+            ));
         }
         validate_taxonomy_category_route(&input.slug, 0)?;
         let mut normalized = normalize_category_translations(&[CategoryTranslationInput {
@@ -287,39 +354,54 @@ impl ProductCatalogSchemaService {
             meta_title: None,
             meta_description: None,
         }])?;
-        let copy = normalized.pop().ok_or_else(|| {
-            super::taxonomy_projection_error("missing normalized category copy")
-        })?;
+        let copy = normalized
+            .pop()
+            .ok_or_else(|| super::taxonomy_projection_error("missing normalized category copy"))?;
         let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone()).await?;
         lock_schema_for_policy_write(&txn, tenant_id).await?;
         let owner = load_live_category_owner_in(self, &txn, tenant_id, input.category_id).await?;
-        let result = self.taxonomy().update_category_copy_in_tx(
-            &txn, tenant_id, input.expected_owner_revision,
-            crate::ports::ProductTaxonomyCategoryTranslationInput {
-                category_id: input.category_id,
-                module_scope: PRODUCT_TAXONOMY_SCOPE.to_owned(),
-                canonical_key: canonical_key_for_product_category(input.category_id),
-                locale: copy.locale.clone(),
-                name: copy.name.clone(),
-                slug: input.slug.clone(),
-                description: copy.description.clone(),
-                aliases: Vec::new(),
-                parent_id: owner.parent_id,
-                position: owner.position,
-            },
-        ).await?;
+        let result = self
+            .taxonomy()
+            .update_category_copy_in_tx(
+                &txn,
+                tenant_id,
+                input.expected_owner_revision,
+                crate::ports::ProductTaxonomyCategoryTranslationInput {
+                    category_id: input.category_id,
+                    module_scope: PRODUCT_TAXONOMY_SCOPE.to_owned(),
+                    canonical_key: canonical_key_for_product_category(input.category_id),
+                    locale: copy.locale.clone(),
+                    name: copy.name.clone(),
+                    slug: input.slug.clone(),
+                    description: copy.description.clone(),
+                    aliases: Vec::new(),
+                    parent_id: owner.parent_id,
+                    position: owner.position,
+                },
+            )
+            .await?;
         validate_category_copy_snapshot(&result, input.category_id, &copy.locale)?;
-        if result.owner_revision < input.expected_owner_revision || result.copy.as_ref() != Some(
-            &crate::ports::ProductTaxonomyCategoryCopy {
-                name: copy.name, slug: input.slug, description: copy.description,
-            }
-        ) {
-            return Err(super::taxonomy_projection_error("category copy owner returned an incompatible result"));
+        if result.owner_revision < input.expected_owner_revision
+            || result.copy.as_ref()
+                != Some(&crate::ports::ProductTaxonomyCategoryCopy {
+                    name: copy.name,
+                    slug: input.slug,
+                    description: copy.description,
+                })
+        {
+            return Err(super::taxonomy_projection_error(
+                "category copy owner returned an incompatible result",
+            ));
         }
         if result.owner_revision != input.expected_owner_revision {
-            txn.publish_in_tx(tenant_id, Some(actor_id), DomainEvent::CatalogCategoryUpdated {
-                category_id: input.category_id,
-            }).await?;
+            txn.publish_in_tx(
+                tenant_id,
+                Some(actor_id),
+                DomainEvent::CatalogCategoryUpdated {
+                    category_id: input.category_id,
+                },
+            )
+            .await?;
         }
         record_product_operation_result(&result);
         txn.commit().await?;
@@ -334,7 +416,8 @@ impl ProductCatalogSchemaService {
     ) -> CommerceResult<CatalogCategoryPlacementRecord> {
         let txn = self.db.begin().await?;
         if txn.get_database_backend() == DatabaseBackend::Postgres {
-            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .await?;
         }
         let owner = load_live_category_owner_in(self, &txn, tenant_id, category_id).await?;
         txn.commit().await?;
@@ -354,27 +437,33 @@ impl ProductCatalogSchemaService {
         destination_parent_id: Option<Option<Uuid>>,
     ) -> CommerceResult<super::CatalogCategoryMoveSnapshot> {
         if tenant_id.is_nil() || category_id.is_nil() {
-            return Err(CommerceError::Validation("invalid category move snapshot identity".into()));
+            return Err(CommerceError::Validation(
+                "invalid category move snapshot identity".into(),
+            ));
         }
         let txn = self.db.begin().await?;
         if txn.get_database_backend() == DatabaseBackend::Postgres {
-            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .await?;
         }
         let owner = load_live_category_owner_in(self, &txn, tenant_id, category_id).await?;
         let destination_parent_id = destination_parent_id.unwrap_or(owner.parent_id);
         if destination_parent_id.is_some_and(|id| id.is_nil() || id == category_id) {
-            return Err(CommerceError::Validation("invalid category move destination".into()));
+            return Err(CommerceError::Validation(
+                "invalid category move destination".into(),
+            ));
         }
         if let Some(parent_id) = destination_parent_id {
             load_live_category_owner_in(self, &txn, tenant_id, parent_id).await?;
         }
         let taxonomy = self.taxonomy();
-        let owner_revision = taxonomy.read_category_copy_in_tx(
-            &txn, tenant_id, category_id, PLATFORM_FALLBACK_LOCALE,
-        ).await?.owner_revision;
-        let mut destination_sibling_ids = taxonomy.load_category_sibling_ids_in_tx(
-            &txn, tenant_id, destination_parent_id,
-        ).await?;
+        let owner_revision = taxonomy
+            .read_category_copy_in_tx(&txn, tenant_id, category_id, PLATFORM_FALLBACK_LOCALE)
+            .await?
+            .owner_revision;
+        let mut destination_sibling_ids = taxonomy
+            .load_category_sibling_ids_in_tx(&txn, tenant_id, destination_parent_id)
+            .await?;
         if destination_parent_id == owner.parent_id {
             if !destination_sibling_ids.contains(&category_id) {
                 return Err(super::taxonomy_projection_error(
@@ -414,27 +503,38 @@ impl ProductCatalogSchemaService {
         if tenant_id.is_nil()
             || actor_id.is_nil()
             || input.category_id.is_nil()
-            || input.parent_id.is_some_and(|id| id.is_nil() || id == input.category_id)
+            || input
+                .parent_id
+                .is_some_and(|id| id.is_nil() || id == input.category_id)
             || input.expected_parent_id.is_some_and(|id| id.is_nil())
             || input.position < 0
             || input.expected_position < 0
             || input.expected_owner_revision <= 0
             || input.expected_destination_parent_id != input.parent_id
             || input.expected_destination_sibling_ids.len() > MAX_CATEGORY_MOVE_SIBLINGS
-            || input.expected_destination_sibling_ids.iter().any(|id| id.is_nil() || *id == input.category_id)
-            || input.expected_destination_sibling_ids.iter().collect::<HashSet<_>>().len()
+            || input
+                .expected_destination_sibling_ids
+                .iter()
+                .any(|id| id.is_nil() || *id == input.category_id)
+            || input
+                .expected_destination_sibling_ids
+                .iter()
+                .collect::<HashSet<_>>()
+                .len()
                 != input.expected_destination_sibling_ids.len()
         {
-            return Err(CommerceError::Validation("invalid category placement or move snapshot".into()));
+            return Err(CommerceError::Validation(
+                "invalid category placement or move snapshot".into(),
+            ));
         }
         let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone()).await?;
         lock_schema_for_policy_write(&txn, tenant_id).await?;
         let taxonomy = self.taxonomy();
         // Acquire Taxonomy's hierarchy fence before reading the placement/sibling snapshot,
         // then lock the canonical owner row. This makes the revision compare ABA-safe.
-        let current_owner_revision = taxonomy.lock_category_move_owner_in_tx(
-            &txn, tenant_id, input.category_id,
-        ).await?;
+        let current_owner_revision = taxonomy
+            .lock_category_move_owner_in_tx(&txn, tenant_id, input.category_id)
+            .await?;
         let current = load_live_category_owner_in(self, &txn, tenant_id, input.category_id).await?;
         if current.parent_id != input.expected_parent_id
             || current.position != input.expected_position
@@ -447,9 +547,9 @@ impl ProductCatalogSchemaService {
         if let Some(parent_id) = input.parent_id {
             load_live_category_owner_in(self, &txn, tenant_id, parent_id).await?;
         }
-        let mut destination_sibling_ids = taxonomy.load_category_sibling_ids_in_tx(
-            &txn, tenant_id, input.parent_id,
-        ).await?;
+        let mut destination_sibling_ids = taxonomy
+            .load_category_sibling_ids_in_tx(&txn, tenant_id, input.parent_id)
+            .await?;
         if input.parent_id == current.parent_id {
             if !destination_sibling_ids.contains(&input.category_id) {
                 return Err(super::taxonomy_projection_error(
@@ -484,14 +584,22 @@ impl ProductCatalogSchemaService {
         }
 
         let previous = Self::schema_policy_snapshot_in(&txn, taxonomy.as_ref(), tenant_id).await?;
-        let mut affected = taxonomy.move_category_in_tx(
-            &txn, tenant_id, input.category_id, input.parent_id, input.position,
-        ).await?;
+        let mut affected = taxonomy
+            .move_category_in_tx(
+                &txn,
+                tenant_id,
+                input.category_id,
+                input.parent_id,
+                input.position,
+            )
+            .await?;
         affected.sort_unstable();
         if affected.windows(2).any(|pair| pair[0] == pair[1])
             || affected.binary_search(&input.category_id).is_err()
         {
-            return Err(super::taxonomy_projection_error("invalid category move owner result"));
+            return Err(super::taxonomy_projection_error(
+                "invalid category move owner result",
+            ));
         }
         // The owner may compact both sibling sets. Do not commit changes to
         // Taxonomy-only/deleted Product categories via this Product command.
@@ -500,19 +608,28 @@ impl ProductCatalogSchemaService {
         }
         let saved = load_live_category_owner_in(self, &txn, tenant_id, input.category_id).await?;
         if saved.parent_id != input.parent_id || saved.position != input.position {
-            return Err(super::taxonomy_projection_error("category move did not persist requested placement"));
+            return Err(super::taxonomy_projection_error(
+                "category move did not persist requested placement",
+            ));
         }
-        let saved_owner_revision = taxonomy.read_category_copy_in_tx(
-            &txn, tenant_id, input.category_id, PLATFORM_FALLBACK_LOCALE,
-        ).await?.owner_revision;
+        let saved_owner_revision = taxonomy
+            .read_category_copy_in_tx(&txn, tenant_id, input.category_id, PLATFORM_FALLBACK_LOCALE)
+            .await?
+            .owner_revision;
         if Some(saved_owner_revision) != current_owner_revision.checked_add(1) {
             return Err(super::taxonomy_projection_error(
                 "category move did not advance the canonical owner revision exactly once",
             ));
         }
-        Self::validate_schema_policy_change_in(&txn, taxonomy.as_ref(), tenant_id, previous).await?;
+        Self::validate_schema_policy_change_in(&txn, taxonomy.as_ref(), tenant_id, previous)
+            .await?;
         for category_id in affected {
-            txn.publish_in_tx(tenant_id, Some(actor_id), DomainEvent::CatalogCategoryUpdated { category_id }).await?;
+            txn.publish_in_tx(
+                tenant_id,
+                Some(actor_id),
+                DomainEvent::CatalogCategoryUpdated { category_id },
+            )
+            .await?;
         }
         let result = CatalogCategoryPlacementRecord {
             category_id: input.category_id,
@@ -804,26 +921,46 @@ struct CategoryNavigationPath {
 // Fixed owner-local queries; caller-controlled identifiers never enter SQL.
 // LIMIT 1 keeps the evidence bounded independently of dependent row counts.
 const CATEGORY_DELETE_REFERENCE_QUERIES: &[(super::CatalogCategoryDeleteDependency, &str)] = &[
-    (super::CatalogCategoryDeleteDependency::PrimaryProduct,
-     "SELECT 1 FROM products WHERE tenant_id = $1 AND primary_category_id = $2 LIMIT 1"),
-    (super::CatalogCategoryDeleteDependency::ProductAssignment,
-     "SELECT 1 FROM product_categories WHERE tenant_id = $1 AND category_id = $2 LIMIT 1"),
-    (super::CatalogCategoryDeleteDependency::VirtualProductAssignment,
-     "SELECT 1 FROM virtual_category_product_assignments WHERE tenant_id = $1 AND category_id = $2 LIMIT 1"),
-    (super::CatalogCategoryDeleteDependency::ClonedSchemaSource,
-     "SELECT 1 FROM category_attribute_schema_assignments WHERE tenant_id = $1 AND cloned_from_category_id = $2 AND category_id <> $2 LIMIT 1"),
-    (super::CatalogCategoryDeleteDependency::InheritedAttributeGroup,
-     "SELECT 1 FROM category_attribute_groups g JOIN category_attribute_groups source ON source.tenant_id = g.tenant_id AND source.id = g.inherited_from_group_id WHERE g.tenant_id = $1 AND source.category_id = $2 AND g.category_id <> $2 LIMIT 1"),
-    (super::CatalogCategoryDeleteDependency::ExternalAttributeGroupBinding,
-     "SELECT 1 FROM category_attributes a JOIN category_attribute_groups g ON g.tenant_id = a.tenant_id AND g.id = a.group_id WHERE a.tenant_id = $1 AND g.category_id = $2 AND a.category_id <> $2 LIMIT 1"),
-    (super::CatalogCategoryDeleteDependency::LocalSchemaAssignment,
-     "SELECT 1 FROM category_attribute_schema_assignments WHERE tenant_id = $1 AND category_id = $2 LIMIT 1"),
-    (super::CatalogCategoryDeleteDependency::LocalAttributeGroup,
-     "SELECT 1 FROM category_attribute_groups WHERE tenant_id = $1 AND category_id = $2 LIMIT 1"),
-    (super::CatalogCategoryDeleteDependency::LocalAttributeBinding,
-     "SELECT 1 FROM category_attributes WHERE tenant_id = $1 AND category_id = $2 LIMIT 1"),
-    (super::CatalogCategoryDeleteDependency::LocalSeo,
-     "SELECT 1 FROM catalog_category_seo_translations WHERE tenant_id = $1 AND category_id = $2 LIMIT 1"),
+    (
+        super::CatalogCategoryDeleteDependency::PrimaryProduct,
+        "SELECT 1 FROM products WHERE tenant_id = $1 AND primary_category_id = $2 LIMIT 1",
+    ),
+    (
+        super::CatalogCategoryDeleteDependency::ProductAssignment,
+        "SELECT 1 FROM product_categories WHERE tenant_id = $1 AND category_id = $2 LIMIT 1",
+    ),
+    (
+        super::CatalogCategoryDeleteDependency::VirtualProductAssignment,
+        "SELECT 1 FROM virtual_category_product_assignments WHERE tenant_id = $1 AND category_id = $2 LIMIT 1",
+    ),
+    (
+        super::CatalogCategoryDeleteDependency::ClonedSchemaSource,
+        "SELECT 1 FROM category_attribute_schema_assignments WHERE tenant_id = $1 AND cloned_from_category_id = $2 AND category_id <> $2 LIMIT 1",
+    ),
+    (
+        super::CatalogCategoryDeleteDependency::InheritedAttributeGroup,
+        "SELECT 1 FROM category_attribute_groups g JOIN category_attribute_groups source ON source.tenant_id = g.tenant_id AND source.id = g.inherited_from_group_id WHERE g.tenant_id = $1 AND source.category_id = $2 AND g.category_id <> $2 LIMIT 1",
+    ),
+    (
+        super::CatalogCategoryDeleteDependency::ExternalAttributeGroupBinding,
+        "SELECT 1 FROM category_attributes a JOIN category_attribute_groups g ON g.tenant_id = a.tenant_id AND g.id = a.group_id WHERE a.tenant_id = $1 AND g.category_id = $2 AND a.category_id <> $2 LIMIT 1",
+    ),
+    (
+        super::CatalogCategoryDeleteDependency::LocalSchemaAssignment,
+        "SELECT 1 FROM category_attribute_schema_assignments WHERE tenant_id = $1 AND category_id = $2 LIMIT 1",
+    ),
+    (
+        super::CatalogCategoryDeleteDependency::LocalAttributeGroup,
+        "SELECT 1 FROM category_attribute_groups WHERE tenant_id = $1 AND category_id = $2 LIMIT 1",
+    ),
+    (
+        super::CatalogCategoryDeleteDependency::LocalAttributeBinding,
+        "SELECT 1 FROM category_attributes WHERE tenant_id = $1 AND category_id = $2 LIMIT 1",
+    ),
+    (
+        super::CatalogCategoryDeleteDependency::LocalSeo,
+        "SELECT 1 FROM catalog_category_seo_translations WHERE tenant_id = $1 AND category_id = $2 LIMIT 1",
+    ),
 ];
 
 async fn category_used_in_virtual_rule_in(
@@ -845,10 +982,14 @@ async fn category_used_in_virtual_rule_in(
             "SELECT id, rule_config FROM catalog_categories WHERE tenant_id = $1 AND id <> $2 AND deleted_at IS NULL AND kind = 'virtual' AND ($3::uuid IS NULL OR id > $3) ORDER BY id LIMIT 128",
             vec![tenant_id.into(), category_id.into(), after.into()],
         )).all(txn).await?;
-        if rows.is_empty() { return Ok(false); }
+        if rows.is_empty() {
+            return Ok(false);
+        }
         for row in &rows {
             let rule = parse_virtual_category_rule_v1(&row.rule_config).map_err(|_| {
-                super::taxonomy_projection_error("persisted virtual category rule is invalid during deletion preflight")
+                super::taxonomy_projection_error(
+                    "persisted virtual category rule is invalid during deletion preflight",
+                )
             })?;
             if rule.primary_category_subtree_id == Some(category_id) {
                 return Ok(true);
@@ -863,8 +1004,13 @@ fn validate_category_copy_snapshot(
     category_id: Uuid,
     locale: &str,
 ) -> CommerceResult<()> {
-    if snapshot.category_id != category_id || snapshot.locale != locale || snapshot.owner_revision <= 0 {
-        return Err(super::taxonomy_projection_error("category copy owner identity or revision is invalid"));
+    if snapshot.category_id != category_id
+        || snapshot.locale != locale
+        || snapshot.owner_revision <= 0
+    {
+        return Err(super::taxonomy_projection_error(
+            "category copy owner identity or revision is invalid",
+        ));
     }
     Ok(())
 }
@@ -882,16 +1028,26 @@ async fn load_live_category_owner_in(
             vec![tenant_id.into(), category_id.into()],
         ),
     ).one(txn).await?.ok_or_else(|| CommerceError::Validation("category not found".into()))?;
-    let owners = service.taxonomy().load_scoped_categories(
-        txn.into(), tenant_id, Some(&[category_id]), PLATFORM_FALLBACK_LOCALE,
-        Some(PLATFORM_FALLBACK_LOCALE),
-    ).await?;
+    let owners = service
+        .taxonomy()
+        .load_scoped_categories(
+            txn.into(),
+            tenant_id,
+            Some(&[category_id]),
+            PLATFORM_FALLBACK_LOCALE,
+            Some(PLATFORM_FALLBACK_LOCALE),
+        )
+        .await?;
     let mut owners = index_taxonomy_category_owners(&[row], owners)?;
     let owner = owners.remove(&category_id).ok_or_else(|| {
-        super::taxonomy_projection_error("Product category is missing its Taxonomy owner projection")
+        super::taxonomy_projection_error(
+            "Product category is missing its Taxonomy owner projection",
+        )
     })?;
     if owner.position < 0 {
-        return Err(super::taxonomy_projection_error("Product category has a negative Taxonomy sibling position"));
+        return Err(super::taxonomy_projection_error(
+            "Product category has a negative Taxonomy sibling position",
+        ));
     }
     Ok(owner)
 }
@@ -921,7 +1077,9 @@ async fn load_category_parent_path_in(
         .await?;
         let Some(row) = row else {
             if slugs.is_empty() {
-                return Err(CommerceError::Validation("parent category not found".into()));
+                return Err(CommerceError::Validation(
+                    "parent category not found".into(),
+                ));
             }
             // The previous strict owner read already validated this Taxonomy parent.
             // A parent outside the live Product selection ends the visible path.
@@ -939,16 +1097,21 @@ async fn load_category_parent_path_in(
             ));
         }
 
-        let owners = service.taxonomy().load_scoped_categories(
-            txn.into(),
-            tenant_id,
-            Some(&[id]),
-            PLATFORM_FALLBACK_LOCALE,
-            Some(PLATFORM_FALLBACK_LOCALE),
-        ).await?;
+        let owners = service
+            .taxonomy()
+            .load_scoped_categories(
+                txn.into(),
+                tenant_id,
+                Some(&[id]),
+                PLATFORM_FALLBACK_LOCALE,
+                Some(PLATFORM_FALLBACK_LOCALE),
+            )
+            .await?;
         let mut owners = index_taxonomy_category_owners(&[row], owners)?;
         let owner = owners.remove(&id).ok_or_else(|| {
-            super::taxonomy_projection_error("Product category is missing its Taxonomy owner projection")
+            super::taxonomy_projection_error(
+                "Product category is missing its Taxonomy owner projection",
+            )
         })?;
         if owner.position < 0 {
             return Err(super::taxonomy_projection_error(
@@ -961,7 +1124,10 @@ async fn load_category_parent_path_in(
 
     let level = (slugs.len() - 1) as i32;
     slugs.reverse();
-    Ok(CategoryNavigationPath { path: slugs.join("/"), level })
+    Ok(CategoryNavigationPath {
+        path: slugs.join("/"),
+        level,
+    })
 }
 
 async fn list_categories_from_taxonomy(
@@ -1250,7 +1416,10 @@ async fn write_category_seo_translation_in_tx(
     if !category_translation_has_seo(translation) {
         return Ok(());
     }
-    ensure_category_seo_backend(txn.get_database_backend(), std::slice::from_ref(translation))?;
+    ensure_category_seo_backend(
+        txn.get_database_backend(),
+        std::slice::from_ref(translation),
+    )?;
 
     txn.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Postgres,
@@ -1275,8 +1444,7 @@ fn ensure_category_seo_backend(
     backend: DatabaseBackend,
     translations: &[CategoryTranslationInput],
 ) -> CommerceResult<()> {
-    if backend != DatabaseBackend::Postgres
-        && translations.iter().any(category_translation_has_seo)
+    if backend != DatabaseBackend::Postgres && translations.iter().any(category_translation_has_seo)
     {
         return Err(CommerceError::Validation(
             "Category SEO storage requires PostgreSQL".into(),

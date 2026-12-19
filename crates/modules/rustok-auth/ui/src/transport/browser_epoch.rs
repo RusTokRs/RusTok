@@ -23,13 +23,31 @@ fn epoch_details(epoch: &Epoch) -> Option<(&str, &str, &str)> {
     let discovery = parts.next().unwrap_or("-");
     let valid_nonce = |value: &str| {
         value.len() == 32
-            && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     };
-    if source.is_empty() || !valid_nonce(nonce) || !valid_nonce(chain)
+    if source.is_empty()
+        || !valid_nonce(nonce)
+        || !valid_nonce(chain)
         || parts.next().is_some()
         || !(discovery == "-"
-            || discovery.strip_prefix('b').or_else(|| discovery.strip_prefix('e')).is_some_and(valid_nonce))
-        || !matches!(phase, "pending" | "identity-pending" | "cold-pending" | "cold-guest" | "ready" | "blocked" | "logout-pending" | "logout-blocked" | "signed-out")
+            || discovery
+                .strip_prefix('b')
+                .or_else(|| discovery.strip_prefix('e'))
+                .is_some_and(valid_nonce))
+        || !matches!(
+            phase,
+            "pending"
+                | "identity-pending"
+                | "cold-pending"
+                | "cold-guest"
+                | "ready"
+                | "blocked"
+                | "logout-pending"
+                | "logout-blocked"
+                | "signed-out"
+        )
         || (matches!(phase, "cold-pending" | "cold-guest") && discovery == "-")
         || (matches!(phase, "identity-pending" | "blocked") && discovery != "-")
     {
@@ -175,12 +193,16 @@ pub(crate) fn begin(
     }
     let continuity = if preserve == Some(&previous) && (logout || !identity_change) {
         epoch_details(&previous).filter(|(_, phase, _)| {
-            *phase == "ready" || (logout && *phase == "logout-blocked") || (cold && *phase == "cold-guest")
+            *phase == "ready"
+                || (logout && *phase == "logout-blocked")
+                || (cold && *phase == "cold-guest")
         })
     } else {
         None
     };
-    let (chain, discovery) = continuity.map_or((None, "-"), |(chain, _, discovery)| (Some(chain), discovery));
+    let (chain, discovery) = continuity.map_or((None, "-"), |(chain, _, discovery)| {
+        (Some(chain), discovery)
+    });
     let chain = if cold && preserve == Some(&previous) {
         chain.or_else(|| terminal_start_chain(&previous))
     } else {
@@ -199,7 +221,11 @@ pub(crate) fn begin(
     // coordination chain is retained. Bound peers must prove their actual
     // expected lineage again; old access-token reads are insufficient.
     let discovery = if cold {
-        if previous.is_none() || discovery.starts_with('b') { "bootstrap-new" } else { "existing-new" }
+        if previous.is_none() || discovery.starts_with('b') {
+            "bootstrap-new"
+        } else {
+            "existing-new"
+        }
     } else {
         discovery
     };
@@ -214,7 +240,9 @@ fn completion_phase(
 ) -> Result<(Option<&str>, &'static str), AuthError> {
     let (chain, phase) = epoch_parts(started).ok_or(AuthError::Http(409))?;
     match (phase, verified_identity, verified_guest) {
-        ("pending" | "identity-pending" | "cold-pending", true, false) => Ok((Some(chain), "ready")),
+        ("pending" | "identity-pending" | "cold-pending", true, false) => {
+            Ok((Some(chain), "ready"))
+        }
         ("cold-pending", false, true) => Ok((Some(chain), "cold-guest")),
         ("logout-pending", false, true) => Ok((Some(chain), "signed-out")),
         ("logout-pending", false, false) => Ok((Some(chain), "logout-blocked")),
@@ -296,7 +324,11 @@ fn publish_stamp(
     let generated;
     let discovery = match discovery {
         "bootstrap-new" | "existing-new" => {
-            let prefix = if discovery == "bootstrap-new" { 'b' } else { 'e' };
+            let prefix = if discovery == "bootstrap-new" {
+                'b'
+            } else {
+                'e'
+            };
             generated = format!("{prefix}{nonce}");
             generated.as_str()
         }
@@ -317,7 +349,11 @@ fn publish_stamp(
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn notify(source: &str, identity_change: bool, expected: &Epoch) -> Result<(), AuthError> {
+pub(crate) fn notify(
+    source: &str,
+    identity_change: bool,
+    expected: &Epoch,
+) -> Result<(), AuthError> {
     use leptos::wasm_bindgen::JsValue;
     if !matches(expected) {
         return Err(AuthError::Http(409));
@@ -346,7 +382,11 @@ pub(crate) fn notify(source: &str, identity_change: bool, expected: &Epoch) -> R
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn notify(_source: &str, _identity_change: bool, _expected: &Epoch) -> Result<(), AuthError> {
+pub(crate) fn notify(
+    _source: &str,
+    _identity_change: bool,
+    _expected: &Epoch,
+) -> Result<(), AuthError> {
     Ok(())
 }
 
@@ -363,9 +403,8 @@ mod tests {
     fn only_a_verified_chain_can_reconcile_a_foreign_refresh() {
         let chain = "a".repeat(32);
         let next_chain = "b".repeat(32);
-        let stamp = |nonce: &str, chain: &str, phase: &str| {
-            Some(format!("tab:{nonce}:{chain}:{phase}"))
-        };
+        let stamp =
+            |nonce: &str, chain: &str, phase: &str| Some(format!("tab:{nonce}:{chain}:{phase}"));
         let old = stamp(&chain, &chain, "ready");
         let pending = stamp(&next_chain, &chain, "pending");
         let ready = stamp(&next_chain, &chain, "ready");
@@ -373,8 +412,14 @@ mod tests {
         assert!(!is_settled(&pending));
         assert!(same_refresh_chain(&old, &ready));
         assert!(is_settled(&ready));
-        assert!(!same_refresh_chain(&old, &stamp(&next_chain, &next_chain, "ready")));
-        assert!(!same_refresh_chain(&old, &stamp(&next_chain, &chain, "blocked")));
+        assert!(!same_refresh_chain(
+            &old,
+            &stamp(&next_chain, &next_chain, "ready")
+        ));
+        assert!(!same_refresh_chain(
+            &old,
+            &stamp(&next_chain, &chain, "blocked")
+        ));
         assert!(!same_refresh_chain(&pending, &ready));
         assert!(!same_refresh_chain(&old, &Some("legacy:nonce".into())));
         assert!(!same_refresh_chain(&old, &None));
@@ -398,13 +443,37 @@ mod tests {
         assert!(!cold_admission(&None, &pending, false));
         assert!(cold_admission(&None, &ready, false));
         assert!(cold_admission(&pending, &ready, false));
-        assert!(cold_admission(&ready, &stamp(&chain, "ready", &existing), false));
-        assert!(cold_admission(&pending, &stamp(&chain, "cold-guest", &bootstrap), false));
-        assert!(!cold_admission(&None, &stamp(&chain, "ready", &existing), false));
+        assert!(cold_admission(
+            &ready,
+            &stamp(&chain, "ready", &existing),
+            false
+        ));
+        assert!(cold_admission(
+            &pending,
+            &stamp(&chain, "cold-guest", &bootstrap),
+            false
+        ));
+        assert!(!cold_admission(
+            &None,
+            &stamp(&chain, "ready", &existing),
+            false
+        ));
         assert!(!cold_admission(&ready, &stamp(&other, "ready", "-"), false));
-        assert!(!cold_admission(&ready, &stamp(&chain, "identity-pending", "-"), true));
-        assert!(!cold_admission(&ready, &stamp(&chain, "signed-out", &bootstrap), false));
-        assert!(!cold_admission(&ready, &stamp(&chain, "logout-blocked", &bootstrap), true));
+        assert!(!cold_admission(
+            &ready,
+            &stamp(&chain, "identity-pending", "-"),
+            true
+        ));
+        assert!(!cold_admission(
+            &ready,
+            &stamp(&chain, "signed-out", &bootstrap),
+            false
+        ));
+        assert!(!cold_admission(
+            &ready,
+            &stamp(&chain, "logout-blocked", &bootstrap),
+            true
+        ));
         let logout = stamp(&chain, "signed-out", &bootstrap);
         let after_logout = stamp(&nonce, "cold-pending", &existing);
         let after_logout_ready = stamp(&nonce, "ready", &existing);
@@ -414,16 +483,35 @@ mod tests {
         assert!(!same_refresh_chain(&ready, &after_logout_ready));
         let blocked = stamp(&other, "blocked", "-");
         assert!(cold_admission(&blocked, &after_logout_ready, false));
-        assert!(!cold_admission(&ready, &stamp(&chain, "cold-pending", "-"), true));
+        assert!(!cold_admission(
+            &ready,
+            &stamp(&chain, "cold-pending", "-"),
+            true
+        ));
         let legacy_pending = Some(format!("tab:{nonce}:{chain}:pending"));
         assert!(!cold_admission(&legacy_pending, &ready, false));
         assert!(!cold_admission(&ready, &None, false));
         assert!(!cold_admission(&ready, &Some("corrupt".into()), false));
-        assert!(discovery_changed(&ready, &stamp(&chain, "ready", &existing)));
-        assert!(!discovery_changed(&ready, &stamp(&chain, "ready", &bootstrap)));
-        assert!(!same_logout_chain(&ready, &stamp(&chain, "signed-out", &existing)));
-        assert_eq!(completion_phase(&pending, false, true), Ok((Some(chain.as_str()), "cold-guest")));
-        assert_eq!(completion_phase(&pending, true, false), Ok((Some(chain.as_str()), "ready")));
+        assert!(discovery_changed(
+            &ready,
+            &stamp(&chain, "ready", &existing)
+        ));
+        assert!(!discovery_changed(
+            &ready,
+            &stamp(&chain, "ready", &bootstrap)
+        ));
+        assert!(!same_logout_chain(
+            &ready,
+            &stamp(&chain, "signed-out", &existing)
+        ));
+        assert_eq!(
+            completion_phase(&pending, false, true),
+            Ok((Some(chain.as_str()), "cold-guest"))
+        );
+        assert_eq!(
+            completion_phase(&pending, true, false),
+            Ok((Some(chain.as_str()), "ready"))
+        );
     }
 
     #[test]
@@ -432,14 +520,29 @@ mod tests {
         let nonce = "b".repeat(32);
         let stamp = |phase: &str| Some(format!("tab:{nonce}:{chain}:{phase}"));
         let logout = stamp("logout-pending");
-        assert_eq!(completion_phase(&logout, false, true), Ok((Some(chain.as_str()), "signed-out")));
-        assert_eq!(completion_phase(&logout, false, false), Ok((Some(chain.as_str()), "logout-blocked")));
+        assert_eq!(
+            completion_phase(&logout, false, true),
+            Ok((Some(chain.as_str()), "signed-out"))
+        );
+        assert_eq!(
+            completion_phase(&logout, false, false),
+            Ok((Some(chain.as_str()), "logout-blocked"))
+        );
         assert!(completion_phase(&logout, true, false).is_err());
         assert!(completion_phase(&logout, true, true).is_err());
         let pending = stamp("pending");
-        assert_eq!(completion_phase(&pending, false, true), Ok((None, "blocked")));
-        assert_eq!(completion_phase(&pending, false, false), Ok((None, "blocked")));
-        assert_eq!(completion_phase(&pending, true, false), Ok((Some(chain.as_str()), "ready")));
+        assert_eq!(
+            completion_phase(&pending, false, true),
+            Ok((None, "blocked"))
+        );
+        assert_eq!(
+            completion_phase(&pending, false, false),
+            Ok((None, "blocked"))
+        );
+        assert_eq!(
+            completion_phase(&pending, true, false),
+            Ok((Some(chain.as_str()), "ready"))
+        );
         assert!(completion_phase(&stamp("ready"), false, true).is_err());
         assert!(completion_phase(&None, false, true).is_err());
     }

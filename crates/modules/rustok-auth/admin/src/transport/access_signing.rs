@@ -33,7 +33,12 @@ impl AccessSigningStatus {
     pub fn selection_for(&self, kid: &str) -> Option<AccessSigningSelection> {
         let signer = self.signer.as_ref()?;
         if signer.kid == kid
-            || signer.verification_only.iter().filter(|key| key.kid == kid).count() != 1
+            || signer
+                .verification_only
+                .iter()
+                .filter(|key| key.kid == kid)
+                .count()
+                != 1
         {
             return None;
         }

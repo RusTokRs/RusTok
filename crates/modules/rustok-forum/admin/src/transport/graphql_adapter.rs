@@ -3,6 +3,7 @@ use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use rustok_ui_core::normalize_ui_text;
 use serde::{Deserialize, Serialize};
 
+use super::topic_candidates::{FORUM_ADMIN_CURSOR_PAGE_SIZE, ForumCursorPageCollector};
 use crate::locale_switch::{
     category_detail_for_editor, topic_detail_for_editor, topic_tags_for_update,
 };
@@ -10,7 +11,6 @@ use crate::model::{
     CategoryDetail, CategoryDraft, HistoricalQuote, ReplyDraft, ReplyListItem, SavedQuoteReference,
     TopicDetail, TopicDraft, TopicListItem,
 };
-use super::topic_candidates::{ForumCursorPageCollector, FORUM_ADMIN_CURSOR_PAGE_SIZE};
 
 pub type ApiError = String;
 
@@ -561,9 +561,7 @@ pub async fn fetch_topics(
         let response: TopicsResponse = request(
             TOPICS_QUERY,
             TopicsVariables {
-                category_id: category_id
-                    .clone()
-                    .filter(|value| !value.trim().is_empty()),
+                category_id: category_id.clone().filter(|value| !value.trim().is_empty()),
                 locale: Some(locale.clone()),
                 after: after.take(),
                 per_page: FORUM_ADMIN_CURSOR_PAGE_SIZE as i32,
@@ -984,7 +982,6 @@ fn update_topic_input(draft: TopicDraft, tags: Option<Vec<String>>) -> UpdateTop
 fn optional_text(value: String) -> Option<String> {
     normalize_ui_text(value.as_str())
 }
-
 
 #[cfg(test)]
 mod tests {

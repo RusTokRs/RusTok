@@ -67,13 +67,14 @@ fn crate_api_defines_minimal_contract_sections() {
     }
 }
 
-
 #[test]
 fn embedded_panel_async_operations_are_auth_and_owner_scoped() {
     let source = include_str!("panel.rs");
 
     assert_eq!(
-        source.matches("scope.spawn(auth_generation, async move {").count(),
+        source
+            .matches("scope.spawn(auth_generation, async move {")
+            .count(),
         4,
         "load, save, publish and AI generation must all use the Auth scope"
     );

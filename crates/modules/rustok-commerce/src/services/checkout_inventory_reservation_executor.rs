@@ -30,7 +30,9 @@ pub enum CheckoutInventoryExecutionError {
     OperationJournal(#[from] CheckoutOperationError),
     #[error("checkout inventory snapshot is invalid: {0}")]
     Snapshot(String),
-    #[error("checkout channel admission before inventory reservation failed with `{code}` (retryable={retryable})")]
+    #[error(
+        "checkout channel admission before inventory reservation failed with `{code}` (retryable={retryable})"
+    )]
     ChannelAdmission { code: String, retryable: bool },
     #[error(
         "inventory boundary failed for cart line {cart_line_item_id} and reservation {reservation_id}: {code}: {message}"
@@ -184,12 +186,14 @@ impl CheckoutInventoryReservationExecutor {
                 &snapshot.cart,
             )
             .await
-            .map_err(|boundary| CheckoutInventoryExecutionError::ChannelAdmission {
-                // This is a Commerce-side read, not an Inventory outcome. Keep
-                // the planned identity and do not record an owner failure.
-                code: boundary.code,
-                retryable: boundary.retryable,
-            })?;
+            .map_err(
+                |boundary| CheckoutInventoryExecutionError::ChannelAdmission {
+                    // This is a Commerce-side read, not an Inventory outcome. Keep
+                    // the planned identity and do not record an owner failure.
+                    code: boundary.code,
+                    retryable: boundary.retryable,
+                },
+            )?;
             let port_context = match resolved_channel {
                 Some(channel) => port_context.with_channel(channel),
                 None => {
@@ -326,7 +330,8 @@ impl CheckoutInventoryReservationExecutor {
                 status if status == CheckoutInventoryReservationStatus::Reserved.as_str() => {
                     if reservation.order_line_item_id.is_some() {
                         return Err(CheckoutInventoryExecutionError::Snapshot(
-                            "adopted checkout stock requires its Order cancellation disposition".into(),
+                            "adopted checkout stock requires its Order cancellation disposition"
+                                .into(),
                         ));
                     }
                     let port_context = inventory_port_context(InventoryPortContextInput {

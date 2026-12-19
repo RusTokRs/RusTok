@@ -278,9 +278,16 @@ pub async fn delete_module_term_in_tx(
     // This generic transaction-bound API has no admitted Events writer.
     // Do not let a module bypass protected Category deletion via term CRUD.
     let media_deletion = if kind == TaxonomyTermKind::Category {
-        Some(crate::category_presentation::CategoryMediaDeletion::capture_in_tx(
-            txn, tenant_id, term_id, _security.user_id, None,
-        ).await?)
+        Some(
+            crate::category_presentation::CategoryMediaDeletion::capture_in_tx(
+                txn,
+                tenant_id,
+                term_id,
+                _security.user_id,
+                None,
+            )
+            .await?,
+        )
     } else {
         None
     };

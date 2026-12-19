@@ -25,12 +25,21 @@ pub fn Dashboard() -> impl IntoView {
     let dashboard_stats = Resource::new(
         move || {
             let scope = stats_auth.client_scope();
-            (token.get(), tenant.get(), scope.generation, scope.is_ready())
+            (
+                token.get(),
+                tenant.get(),
+                scope.generation,
+                scope.is_ready(),
+            )
         },
         move |(token_value, tenant_value, generation, ready)| async move {
             let result = if ready
-                && token_value.as_deref().is_some_and(|value| !value.is_empty())
-                && tenant_value.as_deref().is_some_and(|value| !value.is_empty())
+                && token_value
+                    .as_deref()
+                    .is_some_and(|value| !value.is_empty())
+                && tenant_value
+                    .as_deref()
+                    .is_some_and(|value| !value.is_empty())
             {
                 transport::fetch_dashboard_stats(token_value, tenant_value, path).await
             } else {
@@ -44,12 +53,21 @@ pub fn Dashboard() -> impl IntoView {
     let recent_activity = Resource::new(
         move || {
             let scope = activity_auth.client_scope();
-            (token.get(), tenant.get(), scope.generation, scope.is_ready())
+            (
+                token.get(),
+                tenant.get(),
+                scope.generation,
+                scope.is_ready(),
+            )
         },
         move |(token_value, tenant_value, generation, ready)| async move {
             let result = if ready
-                && token_value.as_deref().is_some_and(|value| !value.is_empty())
-                && tenant_value.as_deref().is_some_and(|value| !value.is_empty())
+                && token_value
+                    .as_deref()
+                    .is_some_and(|value| !value.is_empty())
+                && tenant_value
+                    .as_deref()
+                    .is_some_and(|value| !value.is_empty())
             {
                 transport::fetch_recent_activity(token_value, tenant_value, 10, path).await
             } else {
@@ -272,10 +290,16 @@ mod tests {
     #[test]
     fn dashboard_read_rejects_retired_or_unverified_scope() {
         let mut scope = ClientAuthScope::new(true);
-        assert_eq!(current_dashboard_result(Some((0, Ok(42))), scope), Some(Ok(42)));
+        assert_eq!(
+            current_dashboard_result(Some((0, Ok(42))), scope),
+            Some(Ok(42))
+        );
         scope.generation += 1;
         assert_eq!(current_dashboard_result(Some((0, Ok(42))), scope), None);
-        assert_eq!(current_dashboard_result(Some((0, Ok(42))), ClientAuthScope::new(false)), None);
+        assert_eq!(
+            current_dashboard_result(Some((0, Ok(42))), ClientAuthScope::new(false)),
+            None
+        );
     }
 
     #[test]
@@ -287,7 +311,8 @@ mod tests {
                     message="Statistics unavailable".to_string()
                     retry="Try again".to_string()
                 />
-            }.to_html()
+            }
+            .to_html()
         });
         assert!(html.contains("role=\"alert\""));
         assert!(html.contains("Statistics unavailable"));

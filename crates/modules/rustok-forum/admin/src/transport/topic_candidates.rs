@@ -192,8 +192,7 @@ mod tests {
     #[test]
     fn refuses_a_collection_above_the_owner_limit() {
         let mut collector = ForumCursorPageCollector::new("topic");
-        for page_index in
-            0..(FORUM_ADMIN_CURSOR_LOAD_LIMIT / FORUM_ADMIN_CURSOR_PAGE_SIZE as usize)
+        for page_index in 0..(FORUM_ADMIN_CURSOR_LOAD_LIMIT / FORUM_ADMIN_CURSOR_PAGE_SIZE as usize)
         {
             let items = (0..FORUM_ADMIN_CURSOR_PAGE_SIZE as usize)
                 .map(|item_index| item(format!("{page_index}-{item_index}")))

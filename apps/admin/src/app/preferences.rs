@@ -67,8 +67,11 @@ pub fn standalone_document() -> bool {
 /// Admit only an origin-relative document address. Never treat a submitted
 /// redirect as a URL authority, API request, or percent-encoded path separator.
 fn document_target(value: &str) -> Option<&str> {
-    if value.len() > 4096 || !value.starts_with('/') || value.starts_with("//")
-        || value.contains('\\') || value.chars().any(char::is_control)
+    if value.len() > 4096
+        || !value.starts_with('/')
+        || value.starts_with("//")
+        || value.contains('\\')
+        || value.chars().any(char::is_control)
     {
         return None;
     }
@@ -79,9 +82,14 @@ fn document_target(value: &str) -> Option<&str> {
     let path = uri.path();
     if path.contains('%')
         || path.split('/').any(|part| matches!(part, "." | ".."))
-        || ["/api", "/assets", "/pkg", "/richtext"].iter().any(|prefix| {
-            path == *prefix || path.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'))
-        })
+        || ["/api", "/assets", "/pkg", "/richtext"]
+            .iter()
+            .any(|prefix| {
+                path == *prefix
+                    || path
+                        .strip_prefix(prefix)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
     {
         return None;
     }
@@ -91,7 +99,9 @@ fn document_target(value: &str) -> Option<&str> {
 pub fn request_return_to() -> String {
     use_context::<Parts>()
         .and_then(|parts| {
-            parts.uri.path_and_query()
+            parts
+                .uri
+                .path_and_query()
                 .and_then(|target| document_target(target.as_str()))
                 .map(str::to_owned)
         })
@@ -113,7 +123,9 @@ fn preference_cookie(preference: &str, value: &str) -> Option<String> {
         ("sidebar", "visible" | "hidden") => SIDEBAR_COOKIE,
         _ => return None,
     };
-    Some(format!("{name}={value}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax"))
+    Some(format!(
+        "{name}={value}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax"
+    ))
 }
 
 pub async fn update_preferences(headers: HeaderMap, Form(form): Form<PreferenceForm>) -> Response {
@@ -146,29 +158,55 @@ mod tests {
     #[test]
     fn preferences_read_only_canonical_unambiguous_values() {
         let mut headers = HeaderMap::new();
-        headers.insert(header::COOKIE, HeaderValue::from_static(
-            "rustok-admin-locale=ru; rustok-admin-theme=dark; rustok-admin-sidebar=hidden"
-        ));
-        assert_eq!(DocumentPreferences::from_headers(&headers), DocumentPreferences {
-            locale: Some("ru"), dark: true, sidebar_hidden: true,
-        });
-        headers.append(header::COOKIE, HeaderValue::from_static(
-            "rustok-admin-locale=en; rustok-admin-theme=light"
-        ));
-        assert_eq!(DocumentPreferences::from_headers(&headers), DocumentPreferences {
-            locale: None, dark: false, sidebar_hidden: true,
-        });
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static(
+                "rustok-admin-locale=ru; rustok-admin-theme=dark; rustok-admin-sidebar=hidden",
+            ),
+        );
+        assert_eq!(
+            DocumentPreferences::from_headers(&headers),
+            DocumentPreferences {
+                locale: Some("ru"),
+                dark: true,
+                sidebar_hidden: true,
+            }
+        );
+        headers.append(
+            header::COOKIE,
+            HeaderValue::from_static("rustok-admin-locale=en; rustok-admin-theme=light"),
+        );
+        assert_eq!(
+            DocumentPreferences::from_headers(&headers),
+            DocumentPreferences {
+                locale: None,
+                dark: false,
+                sidebar_hidden: true,
+            }
+        );
     }
 
     #[test]
     fn redirect_keeps_owner_query_and_rejects_ambiguous_paths() {
-        for target in ["/", "/login", "/modules/pages?page_id=a%26b", "/accept-invite?token=a%2Fb"] {
+        for target in [
+            "/",
+            "/login",
+            "/modules/pages?page_id=a%26b",
+            "/accept-invite?token=a%2Fb",
+        ] {
             assert_eq!(document_target(target), Some(target));
         }
         for target in [
-            "", "https://other.test/", "//other.test/", "/\\other.test/",
-            "/%2fother.test", "/a/../api/admin/preferences", "/api/admin/preferences",
-            "/pkg/app.js", "/foo#fragment", "/foo\nbar",
+            "",
+            "https://other.test/",
+            "//other.test/",
+            "/\\other.test/",
+            "/%2fother.test",
+            "/a/../api/admin/preferences",
+            "/api/admin/preferences",
+            "/pkg/app.js",
+            "/foo#fragment",
+            "/foo\nbar",
         ] {
             assert_eq!(document_target(target), None, "{target:?}");
         }
@@ -180,16 +218,37 @@ mod tests {
         headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
         headers.insert("sec-fetch-mode", HeaderValue::from_static("navigate"));
         headers.insert("sec-fetch-dest", HeaderValue::from_static("document"));
-        let form = |value: &str| Form(PreferenceForm {
-            preference: "locale".into(), value: value.into(),
-            return_to: "/modules/pages?page_id=abc".into(),
-        });
+        let form = |value: &str| {
+            Form(PreferenceForm {
+                preference: "locale".into(),
+                value: value.into(),
+                return_to: "/modules/pages?page_id=abc".into(),
+            })
+        };
         let response = update_preferences(headers.clone(), form("ru")).await;
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
-        assert_eq!(response.headers()[header::LOCATION], "/modules/pages?page_id=abc");
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
-        assert_eq!(response.headers().get_all(header::SET_COOKIE).iter().count(), 1);
-        assert!(response.headers()[header::SET_COOKIE].to_str().unwrap().starts_with("rustok-admin-locale=ru;"));
+        assert_eq!(
+            response.headers()[header::LOCATION],
+            "/modules/pages?page_id=abc"
+        );
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .count(),
+            1
+        );
+        assert!(
+            response.headers()[header::SET_COOKIE]
+                .to_str()
+                .unwrap()
+                .starts_with("rustok-admin-locale=ru;")
+        );
         let invalid = update_preferences(headers.clone(), form("xx")).await;
         assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
         assert!(!invalid.headers().contains_key(header::SET_COOKIE));

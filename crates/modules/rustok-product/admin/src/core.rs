@@ -2206,10 +2206,16 @@ pub(crate) fn exact_product_image_alt_text(
     locale: Option<&str>,
 ) -> String {
     let locale = locale.unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE);
-    product.images.iter()
+    product
+        .images
+        .iter()
         .find(|image| image.id == image_id)
-        .and_then(|image| image.translations.iter()
-            .find(|translation| translation.locale == locale))
+        .and_then(|image| {
+            image
+                .translations
+                .iter()
+                .find(|translation| translation.locale == locale)
+        })
         .and_then(|translation| translation.alt_text.clone())
         .unwrap_or_default()
 }
@@ -4277,7 +4283,7 @@ mod tests {
         assert_eq!(rows[0].sku, "COAT-1");
 
         product.variants.push(crate::model::ProductVariant {
-                image_id: None,
+            image_id: None,
             id: "variant-2".to_string(),
             revision: "1".to_string(),
             sku: Some("COAT-BLK-M".to_string()),
@@ -4508,7 +4514,10 @@ mod tests {
     #[test]
     fn media_asset_input_accepts_only_existing_asset_identity_syntax() {
         let id = "550e8400-e29b-41d4-a716-446655440000";
-        assert_eq!(parse_product_media_asset_id(&format!(" {id} ")).unwrap(), id);
+        assert_eq!(
+            parse_product_media_asset_id(&format!(" {id} ")).unwrap(),
+            id
+        );
         assert!(parse_product_media_asset_id("").is_err());
         assert!(parse_product_media_asset_id("https://example.com/image.jpg").is_err());
         assert!(parse_product_media_asset_id("00000000-0000-0000-0000-000000000000").is_err());
@@ -4539,8 +4548,14 @@ mod tests {
             },
         ];
 
-        assert_eq!(exact_product_image_alt_text(&product, "img-1", Some("en")), "Exact English");
-        assert_eq!(exact_product_image_alt_text(&product, "img-1", Some("ru")), "");
+        assert_eq!(
+            exact_product_image_alt_text(&product, "img-1", Some("en")),
+            "Exact English"
+        );
+        assert_eq!(
+            exact_product_image_alt_text(&product, "img-1", Some("ru")),
+            ""
+        );
         let models = build_product_image_view_models(&product);
         assert_eq!(models.len(), 2);
         assert!(models[0].is_first);

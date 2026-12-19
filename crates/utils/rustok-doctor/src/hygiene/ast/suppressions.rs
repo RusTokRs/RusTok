@@ -7,8 +7,8 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Block, Expr, Lit, LitStr, Macro, Meta, Stmt, Token};
 
-use super::{AstFinding, Severity, is_test_item, last_segment};
 use super::rust_patterns::{conditional_statement, path_matches};
+use super::{AstFinding, Severity, is_test_item, last_segment};
 
 pub(super) fn scan(file: &syn::File, test_file: bool) -> Vec<AstFinding> {
     let mut visitor = SuppressionVisitor {
@@ -246,15 +246,34 @@ fn successful_return(expr: Option<&Expr>) -> Option<&'static str> {
     let Expr::Path(function) = call.func.as_ref() else {
         return None;
     };
-    if function.qself.is_some() || call.args.len() != 1
-        || !path_matches(&function.path, &["Ok", "Result::Ok", "std::result::Result::Ok", "core::result::Result::Ok"])
+    if function.qself.is_some()
+        || call.args.len() != 1
+        || !path_matches(
+            &function.path,
+            &[
+                "Ok",
+                "Result::Ok",
+                "std::result::Result::Ok",
+                "core::result::Result::Ok",
+            ],
+        )
     {
         return None;
     }
     match call.args.first()? {
         Expr::Tuple(unit) if unit.elems.is_empty() => Some("return Ok(())"),
-        Expr::Path(path) if path.qself.is_none()
-            && path_matches(&path.path, &["None", "Option::None", "std::option::Option::None", "core::option::Option::None"]) => {
+        Expr::Path(path)
+            if path.qself.is_none()
+                && path_matches(
+                    &path.path,
+                    &[
+                        "None",
+                        "Option::None",
+                        "std::option::Option::None",
+                        "core::option::Option::None",
+                    ],
+                ) =>
+        {
             Some("return Ok(None)")
         }
         _ => None,

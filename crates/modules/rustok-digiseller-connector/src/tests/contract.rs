@@ -6,7 +6,10 @@ fn native_contract_matches_the_declared_module() {
     let module = DigisellerConnectorModule;
     assert_eq!(module.slug(), "digiseller_connector");
     assert_eq!(module.name(), "DigiSeller Connector");
-    assert_eq!(module.description(), "Optional DigiSeller channel for Digital Keys");
+    assert_eq!(
+        module.description(),
+        "Optional DigiSeller channel for Digital Keys"
+    );
     assert_eq!(module.kind(), ModuleKind::Optional);
     assert_eq!(module.dependencies(), &["digital_key"]);
     assert!(module.migrations().is_empty());
@@ -24,7 +27,10 @@ fn public_contract_does_not_claim_unimplemented_capabilities() {
         "### Events / Outbox Side Effects",
         "### Errors / Failure Codes",
     ] {
-        assert!(api.contains(section), "Missing CRATE_API section: {section}");
+        assert!(
+            api.contains(section),
+            "Missing CRATE_API section: {section}"
+        );
     }
     assert!(api.contains("No create/update/delete commands are advertised"));
 }

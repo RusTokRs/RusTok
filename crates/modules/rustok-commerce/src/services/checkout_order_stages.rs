@@ -71,7 +71,8 @@ impl CheckoutOrderStageError {
                 code, retryable, ..
             } => Some((code.as_str(), *retryable)),
             Self::Inventory(CheckoutInventoryExecutionError::ChannelAdmission {
-                code, retryable,
+                code,
+                retryable,
             }) => Some((code.as_str(), *retryable)),
             Self::Creation(error) => error.bounded_failure(),
             Self::Confirmation(error) => error.bounded_failure(),
@@ -168,7 +169,11 @@ impl CheckoutOrderStageExecutor {
         operation_id: Uuid,
         snapshot_hash: &str,
     ) -> CheckoutOrderStageResult<bool> {
-        Ok(self.plan_journal.find_bound(tenant_id, operation_id, Some(snapshot_hash)).await?.is_some())
+        Ok(self
+            .plan_journal
+            .find_bound(tenant_id, operation_id, Some(snapshot_hash))
+            .await?
+            .is_some())
     }
 
     /// Advances an already claimed and cart-locked checkout operation through
@@ -203,7 +208,12 @@ impl CheckoutOrderStageExecutor {
                     }
                     if let Some(payload) = supplied_plan.take() {
                         self.plan_journal
-                            .persist(tenant_id, operation_id, snapshot.snapshot_hash.clone(), payload)
+                            .persist(
+                                tenant_id,
+                                operation_id,
+                                snapshot.snapshot_hash.clone(),
+                                payload,
+                            )
                             .await?;
                     } else if !self
                         .has_bound_plan(tenant_id, operation_id, &snapshot.snapshot_hash)
@@ -279,8 +289,13 @@ impl CheckoutOrderStageExecutor {
         operation_id: Uuid,
     ) -> CheckoutOrderStageResult<CheckoutPaymentReadyState> {
         read_checkout_payment_ready_state(
-            &self.operation_journal, &self.plan_journal, &self.order_recovery, tenant_id, operation_id,
-        ).await
+            &self.operation_journal,
+            &self.plan_journal,
+            &self.order_recovery,
+            tenant_id,
+            operation_id,
+        )
+        .await
     }
 
     pub fn plan_journal(&self) -> &CheckoutOrderPlanJournal {

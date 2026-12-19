@@ -175,7 +175,10 @@ impl CatalogService {
             .filter_map(|relation| {
                 let id = relation.term_id;
                 let name = names.get(&id)?;
-                Some(crate::dto::StorefrontCatalogTag { id, name: name.clone() })
+                Some(crate::dto::StorefrontCatalogTag {
+                    id,
+                    name: name.clone(),
+                })
             })
             .collect();
         Ok(ProductTagState { tags })

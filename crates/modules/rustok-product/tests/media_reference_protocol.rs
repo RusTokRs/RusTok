@@ -581,12 +581,17 @@ async fn exercise_stale_backfill_page(db: DatabaseConnection) {
         assert_eq!(holds.get(&(tenant, first.id)), Some(&first.media_id));
         assert!(!holds.contains_key(&(tenant, second.id)));
     }
-    assert!(product_media_release::Entity::find_by_id(second.id)
-        .one(&db)
-        .await
-        .unwrap()
-        .is_some());
-    assert_eq!(service.process_media_releases(100).await.unwrap().released, 1);
+    assert!(
+        product_media_release::Entity::find_by_id(second.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        service.process_media_releases(100).await.unwrap().released,
+        1
+    );
 }
 
 #[tokio::test]

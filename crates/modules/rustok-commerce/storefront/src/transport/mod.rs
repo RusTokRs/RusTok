@@ -107,18 +107,29 @@ pub async fn read_admitted_shop_routes(
     use rustok_commerce::storefront_shop_routes::{read_shop_routes, shop_route_channel_admitted};
 
     let host = use_context::<HostRuntimeContext>().ok_or(())?;
-    let tenant = leptos_axum::extract::<TenantContext>().await.map_err(|_| ())?;
-    let request = leptos_axum::extract::<RequestContext>().await.map_err(|_| ())?;
+    let tenant = leptos_axum::extract::<TenantContext>()
+        .await
+        .map_err(|_| ())?;
+    let request = leptos_axum::extract::<RequestContext>()
+        .await
+        .map_err(|_| ())?;
     if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
         return Ok(None);
     }
-    if !shop_route_channel_admitted(Some(&host), tenant.id, &request).await.map_err(|_| ())? {
+    if !shop_route_channel_admitted(Some(&host), tenant.id, &request)
+        .await
+        .map_err(|_| ())?
+    {
         return Ok(None);
     }
-    let selected = leptos_axum::extract::<rustok_api::OptionalChannel>().await.ok()
+    let selected = leptos_axum::extract::<rustok_api::OptionalChannel>()
+        .await
+        .ok()
         .and_then(|channel| channel.0)
-        .filter(|channel| Some(channel.id) == request.channel_id
-            && Some(channel.slug.as_str()) == request.channel_slug.as_deref());
+        .filter(|channel| {
+            Some(channel.id) == request.channel_id
+                && Some(channel.slug.as_str()) == request.channel_slug.as_deref()
+        });
     if request.channel_id.is_some() && selected.is_none() {
         return Ok(None);
     }

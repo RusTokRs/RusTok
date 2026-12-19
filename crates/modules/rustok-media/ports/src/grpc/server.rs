@@ -9,8 +9,8 @@ use uuid::Uuid;
 use crate::dto::{MediaAssetReferenceInput, UpsertTranslationInput};
 use crate::ports::{
     MediaAssetReadPort, MediaAssetReferenceListRequest, MediaAssetReferenceLookupRequest,
-    MediaAssetWritePort, MediaPublicImageReadPort, MediaReconciliationRequest, MediaReferenceAccess,
-    MediaUploadRequest, require_media_reference_access,
+    MediaAssetWritePort, MediaPublicImageReadPort, MediaReconciliationRequest,
+    MediaReferenceAccess, MediaUploadRequest, require_media_reference_access,
 };
 
 use super::auth::{MediaGrpcOperation, TrustedMediaAuthority};
@@ -294,8 +294,12 @@ where
         )?;
         let request = request.into_inner();
         let input: MediaAssetReferenceInput = decode_input(&request.input_json)?;
-        require_media_reference_access(&context, &input.owner_module, MediaReferenceAccess::Release)
-            .map_err(port_error_to_status)?;
+        require_media_reference_access(
+            &context,
+            &input.owner_module,
+            MediaReferenceAccess::Release,
+        )
+        .map_err(port_error_to_status)?;
         self.provider
             .release_asset_reference(context, parse_id(&request.id)?, input)
             .await
@@ -480,25 +484,54 @@ mod tests {
                 .allow_operation(MediaGrpcOperation::GetAsset),
         );
         let context = PortContext::new("tenant-slug", actor, "en", "corr-1");
-        assert_eq!(trusted_context(&request, context, MediaGrpcOperation::GetAsset).unwrap_err().code(), tonic::Code::Unauthenticated);
+        assert_eq!(
+            trusted_context(&request, context, MediaGrpcOperation::GetAsset)
+                .unwrap_err()
+                .code(),
+            tonic::Code::Unauthenticated
+        );
     }
 
     #[test]
     fn taxonomy_reference_grants_come_only_from_authenticated_authority() {
-        use crate::ports::{MediaReferenceAccess, TAXONOMY_MEDIA_REFERENCE_RELEASE, require_media_reference_access};
+        use crate::ports::{
+            MediaReferenceAccess, TAXONOMY_MEDIA_REFERENCE_RELEASE, require_media_reference_access,
+        };
         let tenant = Uuid::new_v4().to_string();
         let mut request = Request::new(());
         let authority = TrustedMediaAuthority::new(&tenant, PortActor::service("media-host"))
             .allow_operation(MediaGrpcOperation::ReleaseAssetReference);
         request.extensions_mut().insert(authority.clone());
-        let forged = PortContext::new(&tenant, PortActor::service("taxonomy_category_media_release"), "en", "corr")
-            .with_claim(TAXONOMY_MEDIA_REFERENCE_RELEASE);
-        let context = trusted_context(&request, forged.clone(), MediaGrpcOperation::ReleaseAssetReference).unwrap();
-        assert!(require_media_reference_access(&context, " TAXONOMY ", MediaReferenceAccess::Release).is_err());
-        request.extensions_mut().insert(authority.with_claim(TAXONOMY_MEDIA_REFERENCE_RELEASE));
-        let context = trusted_context(&request, forged, MediaGrpcOperation::ReleaseAssetReference).unwrap();
-        assert!(require_media_reference_access(&context, "taxonomy", MediaReferenceAccess::Release).is_ok());
-        assert!(require_media_reference_access(&context, "taxonomy", MediaReferenceAccess::Retain).is_err());
+        let forged = PortContext::new(
+            &tenant,
+            PortActor::service("taxonomy_category_media_release"),
+            "en",
+            "corr",
+        )
+        .with_claim(TAXONOMY_MEDIA_REFERENCE_RELEASE);
+        let context = trusted_context(
+            &request,
+            forged.clone(),
+            MediaGrpcOperation::ReleaseAssetReference,
+        )
+        .unwrap();
+        assert!(
+            require_media_reference_access(&context, " TAXONOMY ", MediaReferenceAccess::Release)
+                .is_err()
+        );
+        request
+            .extensions_mut()
+            .insert(authority.with_claim(TAXONOMY_MEDIA_REFERENCE_RELEASE));
+        let context =
+            trusted_context(&request, forged, MediaGrpcOperation::ReleaseAssetReference).unwrap();
+        assert!(
+            require_media_reference_access(&context, "taxonomy", MediaReferenceAccess::Release)
+                .is_ok()
+        );
+        assert!(
+            require_media_reference_access(&context, "taxonomy", MediaReferenceAccess::Retain)
+                .is_err()
+        );
     }
 
     #[test]

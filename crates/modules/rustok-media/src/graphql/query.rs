@@ -1,8 +1,6 @@
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use rustok_api::graphql::{GraphQLError, PaginationInput, require_module_enabled};
-use rustok_api::{
-    Action, AuthContext, TenantContext,
-};
+use rustok_api::{Action, AuthContext, TenantContext};
 use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -11,7 +9,7 @@ use crate::{MediaService, load_media_usage_snapshot};
 
 use super::{
     GqlMediaItem, GqlMediaList, GqlMediaTranslation, MODULE_SLUG, MediaUsageStats,
-    media_graphql_error, authorize_media_tenant,
+    authorize_media_tenant, media_graphql_error,
 };
 
 #[derive(SimpleObject)]
@@ -53,7 +51,11 @@ impl MediaQuery {
     }
 
     /// Media usage statistics for the current tenant.
-    async fn media_usage(&self, ctx: &Context<'_>, tenant_id: Option<Uuid>) -> Result<MediaUsageStats> {
+    async fn media_usage(
+        &self,
+        ctx: &Context<'_>,
+        tenant_id: Option<Uuid>,
+    ) -> Result<MediaUsageStats> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let tenant_id = authorize_media_tenant(ctx, tenant_id, Action::List)?;
         let db = ctx.data::<DatabaseConnection>()?;

@@ -266,7 +266,10 @@ mod tests {
                     inherited_media.map(|_| true)
                 };
                 assert_eq!(
-                    decoded.integration_defaults.get(&format!("ai.{field}")).copied(),
+                    decoded
+                        .integration_defaults
+                        .get(&format!("ai.{field}"))
+                        .copied(),
                     expected,
                     "{file}: {field}"
                 );

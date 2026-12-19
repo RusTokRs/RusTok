@@ -145,16 +145,27 @@ impl CoreRecoveryDrainTarget {
         database_url: &str,
         rollout_id: Uuid,
     ) -> Result<crate::CoreUpdateWorkerPlanView, InstallExecutionError> {
-        let (db, _) = verify_native_update_host(host, database_url, NativeUpdateHostEvidence {
-            target: &self.target, placement: &self.placement, operations_release_id: self.operations_release_id,
-            artifact_digest: &self.candidate_artifact_digest, recovery_backup_digest: &self.recovery_backup_digest,
-        }).await?;
+        let (db, _) = verify_native_update_host(
+            host,
+            database_url,
+            NativeUpdateHostEvidence {
+                target: &self.target,
+                placement: &self.placement,
+                operations_release_id: self.operations_release_id,
+                artifact_digest: &self.candidate_artifact_digest,
+                recovery_backup_digest: &self.recovery_backup_digest,
+            },
+        )
+        .await?;
         let (plan, launch_expires_at) = ModuleControlPlane::new(db)
             .static_distribution_rollout(MaintenanceAuthority(None), ())
             .inspect_current_native_recovery_worker_plan(rollout_id, &self.node_id.to_string())
-            .await.map_err(|cause| error(format!("native Recovery worker plan unavailable: {cause}")))?;
+            .await
+            .map_err(|cause| error(format!("native Recovery worker plan unavailable: {cause}")))?;
         if plan.boot.artifact_digest != self.candidate_artifact_digest {
-            return Err(error("Recovery worker plan does not match the provisioned artifact"));
+            return Err(error(
+                "Recovery worker plan does not match the provisioned artifact",
+            ));
         }
         Ok(crate::CoreUpdateWorkerPlanView {
             boot: plan.boot,
@@ -164,20 +175,37 @@ impl CoreRecoveryDrainTarget {
     }
 
     pub async fn inspect_launch(
-        &self, host: CoreUpdateHost<'_>, database_url: &str, rollout_id: Uuid,
+        &self,
+        host: CoreUpdateHost<'_>,
+        database_url: &str,
+        rollout_id: Uuid,
     ) -> Result<crate::CoreUpdateLaunchPlanView, InstallExecutionError> {
-        let (db, _) = verify_native_update_host(host, database_url, NativeUpdateHostEvidence {
-            target: &self.target, placement: &self.placement, operations_release_id: self.operations_release_id,
-            artifact_digest: &self.candidate_artifact_digest, recovery_backup_digest: &self.recovery_backup_digest,
-        }).await?;
+        let (db, _) = verify_native_update_host(
+            host,
+            database_url,
+            NativeUpdateHostEvidence {
+                target: &self.target,
+                placement: &self.placement,
+                operations_release_id: self.operations_release_id,
+                artifact_digest: &self.candidate_artifact_digest,
+                recovery_backup_digest: &self.recovery_backup_digest,
+            },
+        )
+        .await?;
         let plan = ModuleControlPlane::new(db)
             .static_distribution_rollout(MaintenanceAuthority(None), ())
             .inspect_native_recovery_launch_plan(rollout_id, &self.node_id.to_string())
-            .await.map_err(|cause| error(format!("native Recovery launch plan unavailable: {cause}")))?;
+            .await
+            .map_err(|cause| error(format!("native Recovery launch plan unavailable: {cause}")))?;
         if plan.candidate_artifact_digest != self.candidate_artifact_digest {
-            return Err(error("Recovery launch plan does not match the provisioned artifact"));
+            return Err(error(
+                "Recovery launch plan does not match the provisioned artifact",
+            ));
         }
-        Ok(crate::CoreUpdateLaunchPlanView::from_owner(plan, self.node_id))
+        Ok(crate::CoreUpdateLaunchPlanView::from_owner(
+            plan,
+            self.node_id,
+        ))
     }
 
     pub async fn inspect(

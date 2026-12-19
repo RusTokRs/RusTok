@@ -434,7 +434,9 @@ async fn shipment_return_restock_fact_blocks_cancellation_without_double_credit(
         .expect("successful return receipt");
 
     stock_events::assert_owner_code(
-        f.cancel().await.expect_err("overlap requires reconciliation"),
+        f.cancel()
+            .await
+            .expect_err("overlap requires reconciliation"),
         STOCK_OVERLAP,
     );
     assert_eq!(f.stock().await, (3, 0));
@@ -464,7 +466,8 @@ async fn shipment_outstanding_restoration_blocks_fresh_return_restock_without_a_
     let line = f.returned_line();
     let port = in_process_return_restock_port(f.db.clone(), support::outbox_event_bus(&f.db));
     let context = return_restock_context(f.tenant, line.return_id);
-    let refusal = port.restock(context.clone(), &[line])
+    let refusal = port
+        .restock(context.clone(), &[line])
         .await
         .expect_err("outstanding restoration requires reconciliation");
     assert_eq!(refusal.code, STOCK_OVERLAP);
@@ -484,11 +487,13 @@ async fn shipment_outstanding_restoration_blocks_fresh_return_restock_without_a_
     assert_eq!(f.stock().await, (2, 0));
     assert_eq!(f.proof().await.expect("proof").restored, 0);
     let events_after_reopen = stock_events::stock_events(&f).await.len();
-    let accepted = port.restock(context.clone(), &[line])
+    let accepted = port
+        .restock(context.clone(), &[line])
         .await
         .expect("the same return identity can now restock the delivered unit");
     assert_eq!(accepted.restocked, vec![(line.return_item_id, 1)]);
-    let replay = port.restock(context, &[line])
+    let replay = port
+        .restock(context, &[line])
         .await
         .expect("replay retains the committed receipt");
     assert_eq!(replay.already_restocked, vec![line.return_item_id]);

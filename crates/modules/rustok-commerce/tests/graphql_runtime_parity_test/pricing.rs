@@ -353,7 +353,12 @@ async fn storefront_graphql_pricing_helpers_respect_explicit_channel_override() 
         DatabaseBackend::Sqlite,
         "INSERT INTO channel_translations (tenant_id, channel_id, locale, name)
          VALUES (?, ?, 'en', 'English web store'), (?, ?, 'de', 'Webshop')",
-        [tenant_id.into(), web_channel_id.into(), tenant_id.into(), web_channel_id.into()],
+        [
+            tenant_id.into(),
+            web_channel_id.into(),
+            tenant_id.into(),
+            web_channel_id.into(),
+        ],
     ))
     .await
     .unwrap();
@@ -460,7 +465,10 @@ async fn storefront_graphql_pricing_helpers_respect_explicit_channel_override() 
     assert!(channel_slugs.contains(&"web-store".to_string()));
     assert!(channel_slugs.contains(&"mobile-app".to_string()));
     assert_eq!(channel_slugs, ["web-store", "mobile-app"]);
-    assert_eq!(json["storefrontPricingChannels"][0]["name"], "English web store");
+    assert_eq!(
+        json["storefrontPricingChannels"][0]["name"],
+        "English web store"
+    );
 
     let request_scoped_ids = json["requestScoped"]
         .as_array()

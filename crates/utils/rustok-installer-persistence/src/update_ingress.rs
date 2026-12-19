@@ -78,8 +78,11 @@ async fn inspect_core_ingress(
     let plan = if recovery {
         owner.inspect_native_recovery_ingress_plan(request).await
     } else {
-        owner.inspect_native_ingress_plan(&request.traffic, request.ingress_port).await
-    }.map_err(|cause| error(format!("native ingress plan unavailable: {cause}")))?;
+        owner
+            .inspect_native_ingress_plan(&request.traffic, request.ingress_port)
+            .await
+    }
+    .map_err(|cause| error(format!("native ingress plan unavailable: {cause}")))?;
     validate_request(request, Utc::now())?;
     Ok(CoreUpdateIngressPlanView {
         request: request.clone(),
@@ -184,10 +187,13 @@ impl CoreUpdateIngress {
         let owner = ModuleControlPlane::new(db)
             .static_distribution_rollout(IngressAuthority(Some(command.clone()), recovery), ());
         if recovery {
-            owner.authorize_native_recovery_ingress(command, p.request.traffic_expires_at).await
+            owner
+                .authorize_native_recovery_ingress(command, p.request.traffic_expires_at)
+                .await
         } else {
             owner.authorize_native_ingress(command).await
-        }.map_err(|cause| error(format!("native ingress publication denied: {cause}")))?;
+        }
+        .map_err(|cause| error(format!("native ingress publication denied: {cause}")))?;
         Ok(ModuleStaticNativeIngressHandoff {
             request: p.request.clone(),
             publication_key,
@@ -350,11 +356,23 @@ mod tests {
                 signature: STANDARD.encode(signer.sign(&bytes).to_bytes()),
             }
         };
-        assert!(sign(payload.clone()).verified_digest(&key, now, true).is_err());
+        assert!(
+            sign(payload.clone())
+                .verified_digest(&key, now, true)
+                .is_err()
+        );
         let mut recovery = payload.clone();
         recovery.contract = CORE_RECOVERY_INGRESS_CONTRACT.into();
-        assert!(sign(recovery.clone()).verified_digest(&key, now, true).is_ok());
-        assert!(sign(recovery.clone()).verified_digest(&key, now, false).is_err());
+        assert!(
+            sign(recovery.clone())
+                .verified_digest(&key, now, true)
+                .is_ok()
+        );
+        assert!(
+            sign(recovery.clone())
+                .verified_digest(&key, now, false)
+                .is_err()
+        );
         recovery.expires_at = recovery.request.traffic_expires_at + chrono::Duration::seconds(1);
         assert!(sign(recovery).verified_digest(&key, now, true).is_err());
         let mut signed = sign(payload.clone());
@@ -365,10 +383,18 @@ mod tests {
         signed.payload.request.ingress_port += 1;
         assert!(signed.verified_digest(&key, now, false).is_err());
         payload.expires_at = now + chrono::Duration::seconds(7);
-        assert!(sign(payload.clone()).verified_digest(&key, now, false).is_err());
+        assert!(
+            sign(payload.clone())
+                .verified_digest(&key, now, false)
+                .is_err()
+        );
         payload.expires_at = now + chrono::Duration::seconds(4);
         payload.request.ingress_port = payload.request.traffic.loopback_port;
-        assert!(sign(payload.clone()).verified_digest(&key, now, false).is_err());
+        assert!(
+            sign(payload.clone())
+                .verified_digest(&key, now, false)
+                .is_err()
+        );
         payload.request.ingress_port += 1;
         payload.contract = crate::CORE_UPDATE_TRAFFIC_CONTRACT.into();
         assert!(sign(payload).verified_digest(&key, now, false).is_err());

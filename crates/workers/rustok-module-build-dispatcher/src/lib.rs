@@ -4,12 +4,14 @@ pub mod host;
 
 use async_trait::async_trait;
 use rustok_events::{DomainEvent, EventEnvelope, ValidateEvent};
-use rustok_events_module::{ContractConsumer, ContractDelivery, ContractEventDelivery, IggyConsumerRuntime};
-use sea_orm::DatabaseConnection;
+use rustok_events_module::{
+    ContractConsumer, ContractDelivery, ContractEventDelivery, IggyConsumerRuntime,
+};
 use rustok_iggy::{IggyTransport, MODULE_BUILD_TOPIC};
 use rustok_modules::{
     ModuleBuildProtocolError, ModuleBuildResultRecord, ModuleBuildWorker, SeaOrmModuleBuildService,
 };
+use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -61,10 +63,13 @@ impl IggyModuleBuildDeliverySource {
         transport: Arc<IggyTransport>,
     ) -> Result<Self, String> {
         let runtime = IggyConsumerRuntime::for_database(db, transport)
-            .await.map_err(|error| error.to_string())?;
+            .await
+            .map_err(|error| error.to_string())?;
         let (_stop, stopped) = tokio::sync::watch::channel(false);
-        let consumer = runtime.open_contract_consumer(MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC, &stopped)
-            .await.map_err(|error| error.to_string())?
+        let consumer = runtime
+            .open_contract_consumer(MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC, &stopped)
+            .await
+            .map_err(|error| error.to_string())?
             .ok_or_else(|| "Events refused the module-build subscription".to_owned())?;
         Ok(Self {
             consumer,
@@ -91,19 +96,33 @@ impl IggyModuleBuildDeliverySource {
                     .to_string(),
             );
         }
-        let Some(consumed) = self.consumer.receive_delivery().await.map_err(|error| error.to_string())? else {
+        let Some(consumed) = self
+            .consumer
+            .receive_delivery()
+            .await
+            .map_err(|error| error.to_string())?
+        else {
             return Ok(None);
         };
         let consumed = match consumed {
             ContractDelivery::Event(delivery) => delivery,
-            ContractDelivery::DecodeFailure(failure) => return Err(format!(
-                "Events refused module-build decoding: {}", failure.stable_error_code(),
-            )),
+            ContractDelivery::DecodeFailure(failure) => {
+                return Err(format!(
+                    "Events refused module-build decoding: {}",
+                    failure.stable_error_code(),
+                ));
+            }
         };
-        let envelope = consumed.envelope().clone().into_root_envelope()
+        let envelope = consumed
+            .envelope()
+            .clone()
+            .into_root_envelope()
             .map_err(|error| error.to_string())?;
         let delivery = parse_build_delivery(&envelope)?;
-        self.consumer.verify_published_delivery(&consumed).await.map_err(|error| error.to_string())?;
+        self.consumer
+            .verify_published_delivery(&consumed)
+            .await
+            .map_err(|error| error.to_string())?;
         *pending = Some((delivery.delivery_id, consumed));
         Ok(Some(delivery))
     }
@@ -173,8 +192,10 @@ impl ModuleBuildDeliverySource for IggyModuleBuildDeliverySource {
         // Any ACK failure is terminal for this cursor, including uncertain
         // broker outcomes or a confirmed ACK with SQL cleanup failure. Do not
         // allow a subsequent receive on this outstanding delivery.
-        self.consumer.acknowledge_published_delivery(consumed)
-            .await.map_err(|error| error.to_string())?;
+        self.consumer
+            .acknowledge_published_delivery(consumed)
+            .await
+            .map_err(|error| error.to_string())?;
         *pending = None;
         Ok(())
     }

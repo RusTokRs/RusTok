@@ -42,7 +42,11 @@ impl DynamicFormPayload {
             }
         }
         for name in self.selections.keys().chain(selections.keys()) {
-            let before = self.selections.get(name).map(Vec::as_slice).unwrap_or_default();
+            let before = self
+                .selections
+                .get(name)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
             let after = selections.get(name).map(Vec::as_slice).unwrap_or_default();
             if before != after {
                 dirty.mark(name.as_str());
@@ -544,27 +548,42 @@ mod initial_payload_tests {
     #[test]
     fn dirty_fields_reconcile_changes_and_reversions() {
         let initial = DynamicFormPayload {
-            values: HashMap::from([("title".into(), "Saved".into()), ("empty".into(), "".into())]),
+            values: HashMap::from([
+                ("title".into(), "Saved".into()),
+                ("empty".into(), "".into()),
+            ]),
             selections: HashMap::from([("tags".into(), vec!["a".into(), "b".into()])]),
         };
         let mut current = initial.clone();
         current.values.insert("title".into(), "Edited".into());
-        current.selections.insert("tags".into(), vec!["b".into(), "a".into()]);
+        current
+            .selections
+            .insert("tags".into(), vec!["b".into(), "a".into()]);
         assert_eq!(
-            initial.dirty_fields(&current.values, &current.selections).dirty_fields(),
+            initial
+                .dirty_fields(&current.values, &current.selections)
+                .dirty_fields(),
             vec!["tags", "title"]
         );
 
         current.values.insert("title".into(), "Saved".into());
-        current.selections.insert("tags".into(), vec!["a".into(), "b".into()]);
+        current
+            .selections
+            .insert("tags".into(), vec!["a".into(), "b".into()]);
         current.selections.insert("unused".into(), Vec::new());
-        assert!(initial.dirty_fields(&current.values, &current.selections).is_empty());
+        assert!(
+            initial
+                .dirty_fields(&current.values, &current.selections)
+                .is_empty()
+        );
 
         current.values.remove("empty");
         current.values.insert("new".into(), "".into());
         current.selections.remove("tags");
         assert_eq!(
-            initial.dirty_fields(&current.values, &current.selections).dirty_fields(),
+            initial
+                .dirty_fields(&current.values, &current.selections)
+                .dirty_fields(),
             vec!["empty", "new", "tags"]
         );
     }

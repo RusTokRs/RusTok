@@ -291,7 +291,11 @@ pub async fn delete_resolution_policy_set(
     let path = format!("/api/channels/policies/{policy_set_id}");
     dispatch(
         "channel.admin.delete_resolution_policy_set",
-        || native_server_adapter::channel_delete_resolution_policy_set_native(policy_set_id.to_string()),
+        || {
+            native_server_adapter::channel_delete_resolution_policy_set_native(
+                policy_set_id.to_string(),
+            )
+        },
         || rest_adapter::delete_json(&path, token, tenant_slug),
     )
     .await

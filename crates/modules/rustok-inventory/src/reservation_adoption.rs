@@ -14,13 +14,13 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::entities::{inventory_item, inventory_level, reservation_item, stock_location};
-use rustok_inventory_ports::{
-    InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
-    InventoryIdentityReservationAdoptionSnapshot, MAX_RESERVATION_ADOPTION_ITEMS,
-};
 use crate::ports_impl::{
     load_inventory_item_for_update, load_tenant_variants, normalize_external_id,
     parse_port_tenant_id, storage_unavailable_with_context, validate_non_nil_uuid,
+};
+use rustok_inventory_ports::{
+    InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
+    InventoryIdentityReservationAdoptionSnapshot, MAX_RESERVATION_ADOPTION_ITEMS,
 };
 
 const ADOPT_OPERATION: &str = "adopt_inventory_by_identity";

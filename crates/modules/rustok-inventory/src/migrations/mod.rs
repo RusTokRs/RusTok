@@ -1,5 +1,5 @@
-mod shared;
 mod m20261218_000031_create_inventory_reservation_identities;
+mod shared;
 
 mod m20250130_000016_create_commerce_inventory;
 mod m20260411_000001_add_stock_location_translations;

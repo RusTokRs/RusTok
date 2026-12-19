@@ -6,8 +6,8 @@ use crate::topic_move_model::{
 };
 
 use super::topic_candidates::{
-    ForumCursorItem, ForumCursorPageCollector, FORUM_ADMIN_CURSOR_LOAD_LIMIT,
-    FORUM_ADMIN_CURSOR_PAGE_SIZE,
+    FORUM_ADMIN_CURSOR_LOAD_LIMIT, FORUM_ADMIN_CURSOR_PAGE_SIZE, ForumCursorItem,
+    ForumCursorPageCollector,
 };
 
 impl ForumCursorItem for ForumTopicMoveCandidate {
@@ -190,8 +190,7 @@ pub async fn fetch_candidates(
         if page.items.len() != expected_length {
             return Err("Forum category page is incomplete".to_string());
         }
-        let expected_has_next =
-            category_collector.len() + page.items.len() < total as usize;
+        let expected_has_next = category_collector.len() + page.items.len() < total as usize;
         if page.page_info.has_next_page != expected_has_next {
             return Err("Forum category page info is inconsistent".to_string());
         }

@@ -327,7 +327,10 @@ pub fn render_password_reset(
     Ok(RenderedEmail {
         subject: render_tera_string(subj_t.trim(), &vars)?,
         text: render_tera_string(text_t, &vars)?,
-        html: render_tera_string(html_t, &serde_json::json!({ "reset_url": escape_html(reset_url) }))?,
+        html: render_tera_string(
+            html_t,
+            &serde_json::json!({ "reset_url": escape_html(reset_url) }),
+        )?,
     })
 }
 
@@ -431,7 +434,10 @@ pub fn render_email_change_notification(
     Ok(RenderedEmail {
         subject: render_tera_string(subject.trim(), &vars)?,
         text: render_tera_string(text, &vars)?,
-        html: render_tera_string(html, &serde_json::json!({ "new_email": escape_html(new_email) }))?,
+        html: render_tera_string(
+            html,
+            &serde_json::json!({ "new_email": escape_html(new_email) }),
+        )?,
     })
 }
 
@@ -569,7 +575,9 @@ impl BuiltInAuthEmailSender for TemplatedSmtpMailerAdapter {
 
 // ── Factory ──────────────────────────────────────────────────────────────────
 
-pub use rustok_auth::recovery_email::{EMAIL_VERIFICATION_TOKEN_TTL_SECS, PASSWORD_RESET_TOKEN_TTL_SECS};
+pub use rustok_auth::recovery_email::{
+    EMAIL_VERIFICATION_TOKEN_TTL_SECS, PASSWORD_RESET_TOKEN_TTL_SECS,
+};
 
 /// Email-change confirmation challenges are short-lived and one-time.
 pub const EMAIL_CHANGE_TOKEN_TTL_SECS: u64 = 30 * 60;
@@ -876,7 +884,9 @@ async fn admit_auth_email_with_budget(
     budget: Duration,
     admission: impl std::future::Future<Output = bool>,
 ) -> bool {
-    tokio::time::timeout(budget, admission).await.unwrap_or(false)
+    tokio::time::timeout(budget, admission)
+        .await
+        .unwrap_or(false)
 }
 
 fn spawn_email_task<F, Fut>(
@@ -925,7 +935,9 @@ where
                 if !admit_auth_email_with_budget(
                     AUTH_EMAIL_ADMISSION_TIMEOUT,
                     recovery_email_admitted(&db, &credential),
-                ).await {
+                )
+                .await
+                {
                     return None;
                 }
             }
@@ -1109,16 +1121,23 @@ async fn admit_selected_recovery_email(
         // legacy effect on a configured durable host during a failed startup.
         return (ctx.settings().email.durable_auth_recovery_enabled
             && !ctx.settings().runtime.is_registry_only())
-            || ctx.shared_get::<Arc<rustok_core::ModuleRuntimeExtensions>>()
-                .is_some_and(|extensions| extensions.get::<RecoveryEmailListenerBinding>().is_some());
+            || ctx
+                .shared_get::<Arc<rustok_core::ModuleRuntimeExtensions>>()
+                .is_some_and(|extensions| {
+                    extensions.get::<RecoveryEmailListenerBinding>().is_some()
+                });
     }
-    if ctx.shared_get::<crate::services::stop_handle::StopHandle>()
+    if ctx
+        .shared_get::<crate::services::stop_handle::StopHandle>()
         .is_some_and(|stop| stop.is_stopping())
     {
         return true;
     }
     let Ok(locale) = rustok_api::locale::RuntimeLocale::new(locale) else {
-        tracing::warn!(error_code = "auth_recovery_email_locale_invalid", "Recovery email admission refused");
+        tracing::warn!(
+            error_code = "auth_recovery_email_locale_invalid",
+            "Recovery email admission refused"
+        );
         return true;
     };
     let events = crate::services::event_bus::transactional_event_bus_from_context(ctx);
@@ -1150,19 +1169,24 @@ pub(crate) async fn request_recovery_email_runtime(
     locale: &str,
     purpose: rustok_auth::recovery_email::RecoveryEmailPurpose,
 ) -> std::result::Result<(), super::auth_lifecycle::AuthLifecycleError> {
-    use rustok_auth::recovery_email::RecoveryEmailPurpose;
     use super::auth_lifecycle::AuthLifecycleError;
+    use rustok_auth::recovery_email::RecoveryEmailPurpose;
     let requested_at = rustok_auth::application_clock::admit_now(ctx.db()).await?;
     let tenant = tenant_rows::Entity::find_by_id(tenant_id)
         .filter(tenant_rows::Column::IsActive.eq(true))
-        .one(ctx.db()).await.map_err(AuthLifecycleError::from)?;
+        .one(ctx.db())
+        .await
+        .map_err(AuthLifecycleError::from)?;
     let user = if tenant.is_some() {
         users::Entity::find_by_email(ctx.db(), tenant_id, address.trim())
-            .await.map_err(AuthLifecycleError::from)?
+            .await
+            .map_err(AuthLifecycleError::from)?
     } else {
         None
     };
-    crate::auth::mask_auth_lookup_timing().await.map_err(AuthLifecycleError::from)?;
+    crate::auth::mask_auth_lookup_timing()
+        .await
+        .map_err(AuthLifecycleError::from)?;
     let (Some(tenant), Some(user)) = (tenant, user.filter(users::Model::is_active)) else {
         return Ok(());
     };
@@ -1172,11 +1196,16 @@ pub(crate) async fn request_recovery_email_runtime(
     match purpose {
         RecoveryEmailPurpose::PasswordReset => {
             let prepared = (|| {
-                let deadline = requested_at.checked_add_signed(
-                    chrono::Duration::seconds(PASSWORD_RESET_TOKEN_TTL_SECS as i64),
-                ).ok_or(Error::InternalServerError)?;
+                let deadline = requested_at
+                    .checked_add_signed(chrono::Duration::seconds(
+                        PASSWORD_RESET_TOKEN_TTL_SECS as i64,
+                    ))
+                    .ok_or(Error::InternalServerError)?;
                 let token = crate::auth::encode_password_reset_token_bounded(
-                    config, &user, PASSWORD_RESET_TOKEN_TTL_SECS, Some(deadline),
+                    config,
+                    &user,
+                    PASSWORD_RESET_TOKEN_TTL_SECS,
+                    Some(deadline),
                 )?;
                 let service = email_service_from_ctx(ctx, locale)?;
                 let url = password_reset_url(ctx, &token, &tenant.slug)?;
@@ -1184,7 +1213,8 @@ pub(crate) async fn request_recovery_email_runtime(
             })();
             match prepared {
                 Ok((service, url, token)) => {
-                    let _task = spawn_password_reset_email(ctx, service, user.email, url, config, token);
+                    let _task =
+                        spawn_password_reset_email(ctx, service, user.email, url, config, token);
                 }
                 Err(_) => tracing::warn!(
                     error_code = "password_reset_preparation_failed",
@@ -1218,10 +1248,14 @@ pub async fn spawn_email_verification(
         return;
     };
     if admit_selected_recovery_email(
-        ctx, user, locale,
+        ctx,
+        user,
+        locale,
         rustok_auth::recovery_email::RecoveryEmailPurpose::EmailVerification,
         requested_at,
-    ).await {
+    )
+    .await
+    {
         return;
     }
     spawn_email_verification_at(ctx, config, user, locale, requested_at);
@@ -1235,11 +1269,14 @@ fn prepare_verification_token(
     if !user.is_active() || user.is_email_verified() {
         return None;
     }
-    let deadline = requested_at.checked_add_signed(
-        chrono::Duration::seconds(EMAIL_VERIFICATION_TOKEN_TTL_SECS as i64),
-    )?;
+    let deadline = requested_at.checked_add_signed(chrono::Duration::seconds(
+        EMAIL_VERIFICATION_TOKEN_TTL_SECS as i64,
+    ))?;
     match crate::auth::encode_email_verification_token_bounded(
-        config, user, EMAIL_VERIFICATION_TOKEN_TTL_SECS, Some(deadline),
+        config,
+        user,
+        EMAIL_VERIFICATION_TOKEN_TTL_SECS,
+        Some(deadline),
     ) {
         Ok(token) => Some(token),
         Err(_) => {
@@ -1273,7 +1310,12 @@ fn spawn_email_verification_at(
         }
     };
     let _task = spawn_email_verification_send(
-        ctx, email_service, user.email.clone(), token, user.tenant_id, config,
+        ctx,
+        email_service,
+        user.email.clone(),
+        token,
+        user.tenant_id,
+        config,
     );
 }
 
@@ -1326,11 +1368,15 @@ fn smtp_sender_from_ctx(
 
 /// Readiness checks use the same configured sender as the actual auth path.
 /// The health controller supplies the overall timeout and circuit guard.
-pub(crate) async fn check_email_backend(ctx: &ServerRuntimeContext) -> std::result::Result<(), String> {
+pub(crate) async fn check_email_backend(
+    ctx: &ServerRuntimeContext,
+) -> std::result::Result<(), String> {
     let sender = smtp_sender_from_ctx(ctx)
         .map_err(|_| "SMTP transport configuration is invalid".to_string())?
         .ok_or_else(|| "SMTP provider is disabled".to_string())?;
-    sender.check_connection().await
+    sender
+        .check_connection()
+        .await
         .map_err(|_| "SMTP connection probe failed".to_string())
 }
 
@@ -1358,22 +1404,39 @@ mod tests {
 
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
         let tenant = tenants::ActiveModel::new("Recovery tenant", "durable-recovery")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let user = users::ActiveModel::new(tenant.id, "recovery@example.test", "hash")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let ctx = crate::services::event_bus::outbox_test_context(db.clone(), Default::default());
         let config = crate::auth::test_auth_config("durable-recovery-request-test".to_string());
         ctx.shared_insert(DurableRecoveryEmailAdmission);
-        let requested_at = rustok_auth::application_clock::admit_now(&db).await.unwrap();
-        for purpose in [RecoveryEmailPurpose::PasswordReset, RecoveryEmailPurpose::EmailVerification] {
-            assert!(admit_selected_recovery_email(&ctx, &user, "ru-RU", purpose, requested_at).await);
+        let requested_at = rustok_auth::application_clock::admit_now(&db)
+            .await
+            .unwrap();
+        for purpose in [
+            RecoveryEmailPurpose::PasswordReset,
+            RecoveryEmailPurpose::EmailVerification,
+        ] {
+            assert!(
+                admit_selected_recovery_email(&ctx, &user, "ru-RU", purpose, requested_at).await
+            );
         }
         let count = |table: &'static str| {
             let db = db.clone();
             async move {
                 db.query_one_raw(Statement::from_string(
-                    sea_orm::DbBackend::Sqlite, format!("SELECT COUNT(*) AS total FROM {table}"),
-                )).await.unwrap().unwrap().try_get::<i64>("", "total").unwrap()
+                    sea_orm::DbBackend::Sqlite,
+                    format!("SELECT COUNT(*) AS total FROM {table}"),
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get::<i64>("", "total")
+                .unwrap()
             }
         };
         assert_eq!(count("auth_recovery_email_intents").await, 2);
@@ -1385,13 +1448,26 @@ mod tests {
         let unavailable = ServerRuntimeContext::new(db.clone(), Default::default());
         unavailable.shared_insert(DurableRecoveryEmailAdmission);
         request_recovery_email_runtime(
-            &unavailable, &config, tenant.id, &user.email, "en", RecoveryEmailPurpose::PasswordReset,
-        ).await.unwrap();
+            &unavailable,
+            &config,
+            tenant.id,
+            &user.email,
+            "en",
+            RecoveryEmailPurpose::PasswordReset,
+        )
+        .await
+        .unwrap();
         spawn_email_verification(&unavailable, &config, &user, "en").await;
         assert!(!unavailable.shared_contains::<Arc<AuthEmailTaskRegistry>>());
-        let row = unavailable.db().query_one_raw(Statement::from_string(
-            sea_orm::DbBackend::Sqlite, "SELECT COUNT(*) AS total FROM auth_recovery_email_intents",
-        )).await.unwrap().unwrap();
+        let row = unavailable
+            .db()
+            .query_one_raw(Statement::from_string(
+                sea_orm::DbBackend::Sqlite,
+                "SELECT COUNT(*) AS total FROM auth_recovery_email_intents",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "total").unwrap(), 2);
 
         // Even a working writer must not admit work or launch a legacy
@@ -1400,8 +1476,15 @@ mod tests {
         settings.email.durable_auth_recovery_enabled = true;
         let configuring = crate::services::event_bus::outbox_test_context(db.clone(), settings);
         request_recovery_email_runtime(
-            &configuring, &config, tenant.id, &user.email, "en", RecoveryEmailPurpose::PasswordReset,
-        ).await.unwrap();
+            &configuring,
+            &config,
+            tenant.id,
+            &user.email,
+            "en",
+            RecoveryEmailPurpose::PasswordReset,
+        )
+        .await
+        .unwrap();
         spawn_email_verification(&configuring, &config, &user, "en").await;
         assert!(!configuring.shared_contains::<Arc<AuthEmailTaskRegistry>>());
         assert_eq!(count("auth_recovery_email_intents").await, 2);
@@ -1417,9 +1500,13 @@ mod tests {
 
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
         let tenant = tenants::ActiveModel::new("Verification tenant", "verify-signing")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let user = users::ActiveModel::new(tenant.id, "verify@example.com", "hash")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let config = crate::auth::test_auth_config(
             "verification-request-signing-failure-test-secret".to_string(),
         );
@@ -1427,12 +1514,15 @@ mod tests {
         let token = prepare_verification_token(&config, &user, requested_at)
             .expect("healthy signer prepares a verification token");
         let claims = crate::auth::decode_email_verification_token(&config, &token).unwrap();
-        assert_eq!(claims.expires_at.timestamp(),
-            requested_at.timestamp() + EMAIL_VERIFICATION_TOKEN_TTL_SECS as i64);
+        assert_eq!(
+            claims.expires_at.timestamp(),
+            requested_at.timestamp() + EMAIL_VERIFICATION_TOKEN_TTL_SECS as i64
+        );
         let expired = Utc::now() - chrono::Duration::days(2);
         assert!(prepare_verification_token(&config, &user, expired).is_none());
 
-        let (unleased, _publisher) = config.into_cluster_jwt(1)
+        let (unleased, _publisher) = config
+            .into_cluster_jwt(1)
             .expect("prepare runtime without granting a signing lease");
         assert!(prepare_verification_token(&unleased, &user, requested_at).is_none());
     }
@@ -1441,10 +1531,13 @@ mod tests {
     async fn auth_email_admission_fails_closed_on_timeout_or_denial() {
         assert!(admit_auth_email_with_budget(Duration::from_secs(1), async { true }).await);
         assert!(!admit_auth_email_with_budget(Duration::from_secs(1), async { false }).await);
-        assert!(!admit_auth_email_with_budget(
-            Duration::from_millis(20),
-            std::future::pending::<bool>(),
-        ).await);
+        assert!(
+            !admit_auth_email_with_budget(
+                Duration::from_millis(20),
+                std::future::pending::<bool>(),
+            )
+            .await
+        );
     }
 
     #[test]
@@ -1496,8 +1589,12 @@ mod tests {
             "https://example.test/reset?token=old&tenant=old&lang=ru#stale",
             "current",
             "new",
-        ).unwrap();
-        assert_eq!(result, "https://example.test/reset?lang=ru&token=current&tenant=new");
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            "https://example.test/reset?lang=ru&token=current&tenant=new"
+        );
     }
 
     #[test]
@@ -1790,18 +1887,30 @@ mod tests {
             recipient: user.email.clone(),
         };
         let reset_expiry = crate::auth::decode_password_reset_token(&config, &reset)
-            .unwrap().expires_at;
+            .unwrap()
+            .expires_at;
         let verify_expiry = crate::auth::decode_email_verification_token(&config, &verify)
-            .unwrap().expires_at;
-        assert!(recovery_email_key_is_current(&reset_credential(&user.email), reset_expiry));
-        assert!(recovery_email_key_is_current(&verify_credential(), verify_expiry));
+            .unwrap()
+            .expires_at;
+        assert!(recovery_email_key_is_current(
+            &reset_credential(&user.email),
+            reset_expiry
+        ));
+        assert!(recovery_email_key_is_current(
+            &verify_credential(),
+            verify_expiry
+        ));
         assert!(!recovery_email_key_is_current(
-            &reset_credential(&user.email), reset_expiry + chrono::Duration::seconds(1),
+            &reset_credential(&user.email),
+            reset_expiry + chrono::Duration::seconds(1),
         ));
         assert!(!recovery_email_key_is_current(
             &RecoveryEmailCredential::Verification {
-                config: config.clone(), token: reset.clone(), recipient: user.email.clone(),
-            }, reset_expiry,
+                config: config.clone(),
+                token: reset.clone(),
+                recipient: user.email.clone(),
+            },
+            reset_expiry,
         ));
         let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
         let dispatch = |credential, expected| {

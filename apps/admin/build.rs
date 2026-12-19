@@ -224,12 +224,16 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
             continue;
         };
         let package_manifest_path = module_root.join("rustok-module.toml");
-        println!("cargo::rerun-if-changed={}", package_manifest_path.display());
+        println!(
+            "cargo::rerun-if-changed={}",
+            package_manifest_path.display()
+        );
         if !package_manifest_path.is_file() {
             return Err(format!(
                 "module '{manifest_slug}' is missing {}",
                 package_manifest_path.display()
-            ).into());
+            )
+            .into());
         }
         let package_manifest: ModulePackageManifest =
             toml::from_str(&fs::read_to_string(&package_manifest_path)?)?;
@@ -237,16 +241,20 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
             return Err(format!(
                 "module '{manifest_slug}' has mismatched package slug '{}'",
                 package_manifest.module.slug
-            ).into());
+            )
+            .into());
         }
         validate_admin_ui_wiring(&module_root, &package_manifest)?;
         if required {
-            core_modules.push(CoreModuleEntry { slug: manifest_slug.clone() });
+            core_modules.push(CoreModuleEntry {
+                slug: manifest_slug.clone(),
+            });
         }
         let Some(admin_ui) = package_manifest.provides.admin_ui else {
             continue;
         };
-        let leptos_crate = admin_ui.leptos_crate
+        let leptos_crate = admin_ui
+            .leptos_crate
             .filter(|name| !name.trim().is_empty())
             .ok_or_else(|| format!("module '{manifest_slug}' admin surface has no Leptos crate"))?;
 
@@ -262,7 +270,11 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
         if declared_feature.is_some() && std::env::var_os(cargo_feature_env).is_none() {
             continue;
         }
-        if host_cargo.get("dependencies").and_then(|deps| deps.get(leptos_crate.as_str())).is_none() {
+        if host_cargo
+            .get("dependencies")
+            .and_then(|deps| deps.get(leptos_crate.as_str()))
+            .is_none()
+        {
             return Err(format!("module '{slug}' admin UI dependency '{leptos_crate}' is missing from host Cargo.toml").into());
         }
         let name = package_manifest.module.name;
@@ -291,7 +303,11 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
                 .map(|page| {
                     let subpath = page.subpath.trim_matches('/').to_string();
                     if subpath.is_empty() || !subpath.split('/').all(valid_route_segment) {
-                        return Err(format!("module '{slug}' has invalid admin child path '{}'", page.subpath).into());
+                        return Err(format!(
+                            "module '{slug}' has invalid admin child path '{}'",
+                            page.subpath
+                        )
+                        .into());
                     }
                     let fallback = title_case(subpath.rsplit('/').next().unwrap_or("page"));
                     Ok(AdminChildPageEntry {
@@ -308,7 +324,9 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
                 .enumerate()
                 .map(|(idx, comp)| {
                     if comp.slot.trim().is_empty() {
-                        return Err(format!("module '{slug}' has an empty admin component slot").into());
+                        return Err(
+                            format!("module '{slug}' has an empty admin component slot").into()
+                        );
                     }
                     let slot = admin_slot_from_manifest(Some(&comp.slot))?;
                     let component_name = if comp.component.trim().is_empty() {
@@ -337,18 +355,32 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
     let mut routes = std::collections::HashSet::new();
     let mut ids = std::collections::HashSet::new();
     for entry in &entries {
-        if !valid_route_segment(&entry.route_segment) || !routes.insert(entry.route_segment.as_str()) {
-            return Err(format!("invalid or duplicate admin route '{}' from module '{}'", entry.route_segment, entry.slug).into());
+        if !valid_route_segment(&entry.route_segment)
+            || !routes.insert(entry.route_segment.as_str())
+        {
+            return Err(format!(
+                "invalid or duplicate admin route '{}' from module '{}'",
+                entry.route_segment, entry.slug
+            )
+            .into());
         }
         let mut children = std::collections::HashSet::new();
         for page in &entry.child_pages {
             if !children.insert(page.subpath.as_str()) {
-                return Err(format!("duplicate admin child path '{}' from module '{}'", page.subpath, entry.slug).into());
+                return Err(format!(
+                    "duplicate admin child path '{}' from module '{}'",
+                    page.subpath, entry.slug
+                )
+                .into());
             }
         }
         for component in &entry.components {
             if !ids.insert(component.id.as_str()) {
-                return Err(format!("duplicate admin component id '{}' from module '{}'", component.id, entry.slug).into());
+                return Err(format!(
+                    "duplicate admin component id '{}' from module '{}'",
+                    component.id, entry.slug
+                )
+                .into());
             }
         }
     }
@@ -395,7 +427,11 @@ fn validate_admin_ui_wiring(
     if package_manifest.provides.admin_ui.is_some()
         && package_manifest.provides.admin_support.is_some()
     {
-        return Err(format!("module '{}' declares both admin surface and support", package_manifest.module.slug).into());
+        return Err(format!(
+            "module '{}' declares both admin surface and support",
+            package_manifest.module.slug
+        )
+        .into());
     }
     // The admin/ sub-crate is declared either as a UI surface
     // ([provides.admin_ui]) or as a support crate
@@ -531,7 +567,10 @@ fn render_admin_registry_codegen(
     let mut labels = String::new();
     for entry in entries {
         let pages = std::iter::once(("", &entry.nav_label_key)).chain(
-            entry.child_pages.iter().map(|page| (page.subpath.as_str(), &page.nav_label_key)),
+            entry
+                .child_pages
+                .iter()
+                .map(|page| (page.subpath.as_str(), &page.nav_label_key)),
         );
         for (path, key) in pages {
             if let Some(key) = key {

@@ -12,7 +12,8 @@ impl MigrationTrait for Migration {
         let backend = manager.get_database_backend();
         let extra_checks = match backend {
             DatabaseBackend::Postgres => "",
-            DatabaseBackend::Sqlite => r#",
+            DatabaseBackend::Sqlite => {
+                r#",
                 CHECK (typeof(recovery_revision) = 'integer'
                     AND typeof(created_at) = 'integer'
                     AND typeof(expires_at) = 'integer'
@@ -20,8 +21,13 @@ impl MigrationTrait for Migration {
                     AND (attempt_started_at IS NULL OR typeof(attempt_started_at) = 'integer')
                     AND (settled_at IS NULL OR typeof(settled_at) = 'integer')
                     AND (next_attempt_at IS NULL OR typeof(next_attempt_at) = 'integer')),
-                CHECK (id <> X'00000000000000000000000000000000')"#,
-            _ => return Err(DbErr::Custom("unsupported recovery email intent backend".into())),
+                CHECK (id <> X'00000000000000000000000000000000')"#
+            }
+            _ => {
+                return Err(DbErr::Custom(
+                    "unsupported recovery email intent backend".into(),
+                ));
+            }
         };
         // PostgreSQL already has the composite parent index from Auth's
         // tenant integrity migration; SQLite needs an equivalent unique key.
@@ -79,7 +85,8 @@ impl MigrationTrait for Migration {
         .await?;
         match backend {
             DatabaseBackend::Postgres => {
-                db.execute_unprepared(r#"
+                db.execute_unprepared(
+                    r#"
 CREATE FUNCTION auth_guard_recovery_email_intent_identity() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -95,10 +102,13 @@ END; $$;
 CREATE TRIGGER auth_recovery_email_intent_identity_guard
 BEFORE UPDATE ON auth_recovery_email_intents
 FOR EACH ROW EXECUTE FUNCTION auth_guard_recovery_email_intent_identity();
-"#).await?;
+"#,
+                )
+                .await?;
             }
             DatabaseBackend::Sqlite => {
-                db.execute_unprepared(r#"
+                db.execute_unprepared(
+                    r#"
 CREATE TRIGGER auth_recovery_email_intent_identity_guard
 BEFORE UPDATE ON auth_recovery_email_intents
 WHEN NEW.id IS NOT OLD.id OR NEW.tenant_id IS NOT OLD.tenant_id
@@ -107,9 +117,15 @@ WHEN NEW.id IS NOT OLD.id OR NEW.tenant_id IS NOT OLD.tenant_id
     OR NEW.locale IS NOT OLD.locale OR NEW.created_at IS NOT OLD.created_at
     OR NEW.expires_at IS NOT OLD.expires_at
 BEGIN SELECT RAISE(ABORT, 'Auth recovery email intent identity is immutable'); END
-"#).await?;
+"#,
+                )
+                .await?;
             }
-            _ => return Err(DbErr::Custom("unsupported recovery email intent backend".into())),
+            _ => {
+                return Err(DbErr::Custom(
+                    "unsupported recovery email intent backend".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -118,21 +134,34 @@ BEGIN SELECT RAISE(ABORT, 'Auth recovery email intent identity is immutable'); E
         let db = manager.get_connection();
         let backend = manager.get_database_backend();
         // Never silently discard possibly unresolved external effects.
-        if db.query_one_raw(Statement::from_string(
-            backend,
-            "SELECT 1 FROM auth_recovery_email_intents LIMIT 1".to_owned(),
-        )).await?.is_some() {
-            return Err(DbErr::Custom("recovery email intent rollback requires an empty ledger".into()));
+        if db
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT 1 FROM auth_recovery_email_intents LIMIT 1".to_owned(),
+            ))
+            .await?
+            .is_some()
+        {
+            return Err(DbErr::Custom(
+                "recovery email intent rollback requires an empty ledger".into(),
+            ));
         }
-        db.execute_unprepared("DROP TABLE auth_recovery_email_intents").await?;
+        db.execute_unprepared("DROP TABLE auth_recovery_email_intents")
+            .await?;
         match backend {
             DatabaseBackend::Postgres => {
-                db.execute_unprepared("DROP FUNCTION auth_guard_recovery_email_intent_identity()").await?;
+                db.execute_unprepared("DROP FUNCTION auth_guard_recovery_email_intent_identity()")
+                    .await?;
             }
             DatabaseBackend::Sqlite => {
-                db.execute_unprepared("DROP INDEX uq_auth_recovery_email_users_tenant_id").await?;
+                db.execute_unprepared("DROP INDEX uq_auth_recovery_email_users_tenant_id")
+                    .await?;
             }
-            _ => return Err(DbErr::Custom("unsupported recovery email intent backend".into())),
+            _ => {
+                return Err(DbErr::Custom(
+                    "unsupported recovery email intent backend".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -146,15 +175,25 @@ mod tests {
     #[tokio::test]
     async fn sqlite_intent_preserves_scope_and_original_deadline() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("PRAGMA foreign_keys = ON").await.unwrap();
-        db.execute_unprepared("CREATE TABLE users (id UUID NOT NULL PRIMARY KEY, tenant_id UUID NOT NULL)").await.unwrap();
-        db.execute_unprepared("INSERT INTO users (id, tenant_id) VALUES ('user', 'tenant')").await.unwrap();
+        db.execute_unprepared("PRAGMA foreign_keys = ON")
+            .await
+            .unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE users (id UUID NOT NULL PRIMARY KEY, tenant_id UUID NOT NULL)",
+        )
+        .await
+        .unwrap();
+        db.execute_unprepared("INSERT INTO users (id, tenant_id) VALUES ('user', 'tenant')")
+            .await
+            .unwrap();
         let manager = SchemaManager::new(&db);
         Migration.up(&manager).await.unwrap();
 
         let insert = "INSERT INTO auth_recovery_email_intents (id, tenant_id, user_id, purpose, recovery_revision, locale, created_at, expires_at) VALUES";
         let valid = "('12345678-1234-1234-1234-123456789abc', 'tenant', 'user', 'password_reset', 2, 'en', 100, 200)";
-        db.execute_unprepared(&format!("{insert} {valid}")).await.unwrap();
+        db.execute_unprepared(&format!("{insert} {valid}"))
+            .await
+            .unwrap();
         for invalid in [
             "('12345678-1234-1234-1234-123456789abd', 'other', 'user', 'password_reset', 2, 'en', 100, 200)",
             "('00000000-0000-0000-0000-000000000000', 'tenant', 'user', 'password_reset', 2, 'en', 100, 200)",
@@ -162,7 +201,11 @@ mod tests {
             "('12345678-1234-1234-1234-123456789abd', 'tenant', 'user', 'password_reset', -1, 'en', 100, 200)",
             "('12345678-1234-1234-1234-123456789abd', 'tenant', 'user', 'password_reset', 2, 'en', 100, 100)",
         ] {
-            assert!(db.execute_unprepared(&format!("{insert} {invalid}")).await.is_err());
+            assert!(
+                db.execute_unprepared(&format!("{insert} {invalid}"))
+                    .await
+                    .is_err()
+            );
         }
         for invalid in [
             "UPDATE auth_recovery_email_intents SET expires_at = 201",
@@ -174,7 +217,9 @@ mod tests {
             assert!(db.execute_unprepared(invalid).await.is_err());
         }
         assert!(Migration.down(&manager).await.is_err());
-        db.execute_unprepared("DELETE FROM auth_recovery_email_intents").await.unwrap();
+        db.execute_unprepared("DELETE FROM auth_recovery_email_intents")
+            .await
+            .unwrap();
         Migration.down(&manager).await.unwrap();
     }
 }

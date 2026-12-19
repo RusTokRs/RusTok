@@ -244,7 +244,11 @@ fn ProfilePanel(
             return;
         };
         let scope = auth.client_scope_untracked();
-        let expected_actor = auth.user().try_get_untracked().flatten().map(|user| user.id);
+        let expected_actor = auth
+            .user()
+            .try_get_untracked()
+            .flatten()
+            .map(|user| user.id);
         let expected_tenant = auth.get_tenant();
         if !scope.is_ready()
             || expected_actor.as_deref() != mutation_transport.current_user_id.as_deref()
@@ -296,7 +300,8 @@ fn ProfilePanel(
                     let _ = set_follow_state.try_update(|current| *current = Some(state));
                 }
                 Ok(_) => {
-                    let _ = set_mutation_message.try_update(|message| *message = Some(failure_label));
+                    let _ =
+                        set_mutation_message.try_update(|message| *message = Some(failure_label));
                 }
                 Err(_) => {
                     let recovered = load_profiles_storefront_page(
@@ -313,9 +318,11 @@ fn ProfilePanel(
                     }
                     if let Some(state) = recovered {
                         let _ = set_follow_state.try_update(|current| *current = Some(state));
-                        let _ = set_mutation_message.try_update(|message| *message = Some(recovered_label));
+                        let _ = set_mutation_message
+                            .try_update(|message| *message = Some(recovered_label));
                     } else {
-                        let _ = set_mutation_message.try_update(|message| *message = Some(failure_label));
+                        let _ = set_mutation_message
+                            .try_update(|message| *message = Some(failure_label));
                     }
                 }
             }

@@ -5,7 +5,7 @@ use crate::topic_merge_model::{
     ForumTopicMergeCandidate, ForumTopicMergeCommand, ForumTopicMergeReceipt,
 };
 
-use super::topic_candidates::{ForumCursorPageCollector, FORUM_ADMIN_CURSOR_PAGE_SIZE};
+use super::topic_candidates::{FORUM_ADMIN_CURSOR_PAGE_SIZE, ForumCursorPageCollector};
 
 pub type ApiError = String;
 

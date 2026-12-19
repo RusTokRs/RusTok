@@ -31,17 +31,20 @@ impl MigrationTrait for Migration {
                 CHECK ((after_rank IS NULL) = (after_id IS NULL)),
                 CHECK (scan_kind <> 'copy_intent' OR after_rank IS NULL OR after_rank = 0)
             )"
-        )).await?;
+        ))
+        .await?;
         if backend == SupportedBackend::Postgres {
             db.execute_unprepared(
-                "ALTER TABLE module_artifact_data_snapshot_scan_cursors ENABLE ROW LEVEL SECURITY"
-            ).await?;
+                "ALTER TABLE module_artifact_data_snapshot_scan_cursors ENABLE ROW LEVEL SECURITY",
+            )
+            .await?;
             db.execute_unprepared(
                 "CREATE POLICY module_artifact_data_snapshot_scan_cursors_scope
                  ON module_artifact_data_snapshot_scan_cursors
                  USING (tenant_id::text = current_setting('rustok.tenant_id', true))
-                 WITH CHECK (tenant_id::text = current_setting('rustok.tenant_id', true))"
-            ).await?;
+                 WITH CHECK (tenant_id::text = current_setting('rustok.tenant_id', true))",
+            )
+            .await?;
         }
         Ok(())
     }
@@ -49,8 +52,10 @@ impl MigrationTrait for Migration {
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         // Losing a scheduling checkpoint causes another bounded scan, not
         // loss of a claim, retention decision, or physical object identity.
-        manager.get_connection()
+        manager
+            .get_connection()
             .execute_unprepared("DROP TABLE module_artifact_data_snapshot_scan_cursors")
-            .await.map(|_| ())
+            .await
+            .map(|_| ())
     }
 }

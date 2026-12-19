@@ -123,7 +123,12 @@ mod tests {
         };
         let expected = auth.session_id.to_string();
         assert!(require_expected_session(&auth, Some(&expected)).is_ok());
-        for invalid in [None, Some(""), Some("invalid"), Some("00000000-0000-0000-0000-000000000000")] {
+        for invalid in [
+            None,
+            Some(""),
+            Some("invalid"),
+            Some("00000000-0000-0000-0000-000000000000"),
+        ] {
             assert!(require_expected_session(&auth, invalid).is_err());
         }
         // Reauthentication by the same user cannot execute an old intent.

@@ -10,32 +10,31 @@ mod persistence;
 mod prepared_core;
 mod prepared_update;
 mod recovery_cutover;
-mod update_maintenance;
-mod update_launch;
-mod update_workers;
-mod update_traffic;
-mod update_ingress;
-mod update_activation;
-mod update_serving;
 mod seaorm_ports;
+mod update_activation;
+mod update_ingress;
+mod update_launch;
+mod update_maintenance;
+mod update_serving;
+mod update_traffic;
+mod update_workers;
 
 pub use distribution_observation::{
     InstallerDeployment, InstallerOperationsTools, bind_install_rollout_command,
-    observe_install_distribution_deployment,
-    submit_install_distribution_rollout,
+    observe_install_distribution_deployment, submit_install_distribution_rollout,
 };
 pub use entities::install_http_job::Model as InstallHttpJobModel;
 pub use persistence::{
     HTTP_INSTALL_JOB_RECOVERY_REQUIRED_MESSAGE, InstallStepReceiptItem, InstallerPersistenceService,
 };
 pub use prepared_core::{
-    CORE_INSTALL_PREPARATION_CONTRACT, CoreInstallPreparation, CoreInstallPreparationPayload,
-    CoreInstallTarget, CoreUpdateLaunch, CoreUpdateLaunchPayload, CoreUpdateLaunchTrust,
-    PreparedCoreFiles, CORE_UPDATE_LAUNCH_CONTRACT, CORE_RECOVERY_LAUNCH_CONTRACT,
+    CORE_INSTALL_PREPARATION_CONTRACT, CORE_RECOVERY_LAUNCH_CONTRACT, CORE_UPDATE_LAUNCH_CONTRACT,
+    CoreInstallPreparation, CoreInstallPreparationPayload, CoreInstallTarget, CoreUpdateLaunch,
+    CoreUpdateLaunchPayload, CoreUpdateLaunchTrust, PreparedCoreFiles,
 };
 pub use prepared_update::{
-    CORE_UPDATE_PREPARATION_CONTRACT, CoreUpdateDrainPlan, CoreUpdatePreparation, CoreUpdatePreparationPayload,
-    CoreUpdateHost,
+    CORE_UPDATE_PREPARATION_CONTRACT, CoreUpdateDrainPlan, CoreUpdateHost, CoreUpdatePreparation,
+    CoreUpdatePreparationPayload,
 };
 pub use seaorm_ports::{
     SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
@@ -46,26 +45,31 @@ pub use recovery_cutover::{
     CORE_RECOVERY_CUTOVER_CONTRACT, CoreRecoveryCutover, CoreRecoveryCutoverCheck,
     CoreRecoveryCutoverPayload, inspect_core_recovery_cutover,
 };
-pub use update_launch::{CoreUpdateLaunchPlanView, authorize_core_update_launch_file, authorize_core_recovery_launch_file};
+pub use update_launch::{
+    CoreUpdateLaunchPlanView, authorize_core_recovery_launch_file,
+    authorize_core_update_launch_file,
+};
 pub use update_maintenance::{
-    CORE_RECOVERY_MAINTENANCE_CONTRACT, CORE_RECOVERY_TARGET_REHEARSAL_CONTRACT, CoreRecoveryDrainTarget,
-    CORE_UPDATE_MAINTENANCE_CONTRACT, CoreUpdateMaintenance, CoreUpdateMaintenancePayload,
-    CoreUpdateMaintenanceReceipt, CORE_UPDATE_ROLLBACK_REHEARSAL_CONTRACT,
-    CoreUpdateRollbackRehearsal, CoreUpdateRollbackRehearsalOutcome, CoreUpdateRollbackRehearsalPayload,
+    CORE_RECOVERY_MAINTENANCE_CONTRACT, CORE_RECOVERY_TARGET_REHEARSAL_CONTRACT,
+    CORE_UPDATE_MAINTENANCE_CONTRACT, CORE_UPDATE_ROLLBACK_REHEARSAL_CONTRACT,
+    CoreRecoveryDrainTarget, CoreUpdateMaintenance, CoreUpdateMaintenancePayload,
+    CoreUpdateMaintenanceReceipt, CoreUpdateRollbackRehearsal, CoreUpdateRollbackRehearsalOutcome,
+    CoreUpdateRollbackRehearsalPayload,
 };
 pub use update_workers::{
-    CORE_RECOVERY_WORKERS_CONTRACT, CORE_UPDATE_WORKERS_CONTRACT, CoreUpdateWorkerPlanView, CoreUpdateWorkers,
-    CoreUpdateWorkersPayload,
+    CORE_RECOVERY_WORKERS_CONTRACT, CORE_UPDATE_WORKERS_CONTRACT, CoreUpdateWorkerPlanView,
+    CoreUpdateWorkers, CoreUpdateWorkersPayload,
 };
 
 pub use update_traffic::{
-    CORE_RECOVERY_TRAFFIC_CONTRACT, CORE_UPDATE_TRAFFIC_CONTRACT, CoreUpdateTraffic, CoreUpdateTrafficHost,
-    CoreUpdateTrafficPayload, CoreUpdateTrafficPlanView,
+    CORE_RECOVERY_TRAFFIC_CONTRACT, CORE_UPDATE_TRAFFIC_CONTRACT, CoreUpdateTraffic,
+    CoreUpdateTrafficHost, CoreUpdateTrafficPayload, CoreUpdateTrafficPlanView,
 };
 
 pub use update_ingress::{
-    CORE_RECOVERY_INGRESS_CONTRACT, CORE_UPDATE_INGRESS_CONTRACT, CoreUpdateIngress, CoreUpdateIngressPayload,
-    CoreUpdateIngressPlanView, inspect_core_recovery_ingress, inspect_core_update_ingress,
+    CORE_RECOVERY_INGRESS_CONTRACT, CORE_UPDATE_INGRESS_CONTRACT, CoreUpdateIngress,
+    CoreUpdateIngressPayload, CoreUpdateIngressPlanView, inspect_core_recovery_ingress,
+    inspect_core_update_ingress,
 };
 
 pub use update_activation::{

@@ -25,8 +25,8 @@ use super::types::{
     SearchSettingsPayload, SearchSuggestionPayload, SearchSuggestionsInput,
 };
 use crate::storefront_rate_limit::{
-    STOREFRONT_SEARCH_SURFACE, TRUSTED_CLIENT_IP_HEADER, SearchRateLimitError,
-    SearchRateLimiterHandle, storefront_rate_limit_key,
+    STOREFRONT_SEARCH_SURFACE, SearchRateLimitError, SearchRateLimiterHandle,
+    TRUSTED_CLIENT_IP_HEADER, storefront_rate_limit_key,
 };
 
 #[derive(Default)]
@@ -1053,7 +1053,8 @@ fn build_storefront_rate_limit_key(
     storefront_rate_limit_key(
         tenant.id,
         auth.map(|auth| auth.user_id).or(request_context.user_id),
-        headers.and_then(|headers| headers.get(TRUSTED_CLIENT_IP_HEADER))
+        headers
+            .and_then(|headers| headers.get(TRUSTED_CLIENT_IP_HEADER))
             .and_then(|value| value.to_str().ok()),
         surface,
     )
@@ -1211,7 +1212,7 @@ mod tests {
         resolve_surface_tenant_scope,
     };
     use axum::http::HeaderMap;
-    use rustok_api::{TenantContext, RequestContext};
+    use rustok_api::{RequestContext, TenantContext};
     use uuid::Uuid;
 
     fn tenant_context(id: Uuid) -> TenantContext {
@@ -1285,12 +1286,23 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         let tenant = tenant_context(tenant_id);
         let request = RequestContext {
-            tenant_id, user_id: None, channel_id: None, channel_slug: None,
-            channel_resolution_source: None, locale: "en".into(), correlation_id: "test".into(),
+            tenant_id,
+            user_id: None,
+            channel_id: None,
+            channel_slug: None,
+            channel_resolution_source: None,
+            locale: "en".into(),
+            correlation_id: "test".into(),
         };
-        let key = |headers| build_storefront_rate_limit_key(
-            &tenant, &request, None, Some(headers), STOREFRONT_SEARCH_SURFACE,
-        );
+        let key = |headers| {
+            build_storefront_rate_limit_key(
+                &tenant,
+                &request,
+                None,
+                Some(headers),
+                STOREFRONT_SEARCH_SURFACE,
+            )
+        };
         assert!(key(&headers).ends_with(":ip:203.0.113.7"));
 
         // Rotating client-supplied forwarding headers must not mint fresh

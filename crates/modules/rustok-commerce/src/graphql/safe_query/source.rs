@@ -9,15 +9,16 @@ mod async_graphql_shim {
 mod rustok_api_shim {
     pub use ::rustok_api::{
         AuthContext, ChannelContext, Permission, PortActor, PortContext, PortError, PortErrorKind,
-        RequestContext, SiteLocaleAdmission, TenantContext, locale_tags_match, normalize_locale_tag,
+        RequestContext, SiteLocaleAdmission, TenantContext, locale_tags_match,
+        normalize_locale_tag,
     };
 
     /// The scoped alias surface `query.rs` consumes when it is compiled inside this
     /// boundary. Expose only the constructors and runtime inputs used by the
     /// query implementation; errors still cross the typed BoundaryError adapter.
     pub mod graphql {
-        pub use ::rustok_api::graphql::GraphqlRuntimeInputs;
         use super::super::super::query_error_boundary::BoundaryError;
+        pub use ::rustok_api::graphql::GraphqlRuntimeInputs;
 
         pub trait GraphQLError {
             fn unauthenticated() -> BoundaryError;

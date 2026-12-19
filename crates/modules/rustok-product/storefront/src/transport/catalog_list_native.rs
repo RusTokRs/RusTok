@@ -109,21 +109,32 @@ async fn storefront_catalog_list_native(
         }
 
         let per_page = per_page.unwrap_or(crate::core::CATALOG_PER_PAGE);
-        if !crate::core::catalog_accepts_page_size(per_page) && !crate::core::is_shop_preview_limit(per_page) {
-            return Err(ServerFnError::new("Unsupported storefront catalog page size"));
+        if !crate::core::catalog_accepts_page_size(per_page)
+            && !crate::core::is_shop_preview_limit(per_page)
+        {
+            return Err(ServerFnError::new(
+                "Unsupported storefront catalog page size",
+            ));
         }
         let scope =
             native_server_adapter::product_buyer_scope(PRODUCT_STOREFRONT_CATALOG_OPERATION)
                 .await?;
         let requested_locale = scope.locale(locale.as_deref());
-        native_server_adapter::require_admitted_catalog_brand(&scope, brand_id, &requested_locale).await?;
+        native_server_adapter::require_admitted_catalog_brand(&scope, brand_id, &requested_locale)
+            .await?;
         let public_channel_slug = scope.request.channel_slug.clone();
         let price_filter = rustok_product::StorefrontPriceFilter::from_wire(
-            currency_code.as_deref(), min_price.as_deref(), max_price.as_deref(),
-        ).map_err(native_server_adapter::map_product_port_error)?;
+            currency_code.as_deref(),
+            min_price.as_deref(),
+            max_price.as_deref(),
+        )
+        .map_err(native_server_adapter::map_product_port_error)?;
         let probe_price_filter = native_server_adapter::catalog_price_filter_probe(
-            &scope, probe_price_filter.unwrap_or(false), price_filter.is_some(),
-        ).await?;
+            &scope,
+            probe_price_filter.unwrap_or(false),
+            price_filter.is_some(),
+        )
+        .await?;
         let list_query = StorefrontProductListQuery::try_from_transport_with_attribute_filters(
             search,
             category_id,
@@ -170,18 +181,24 @@ async fn storefront_catalog_list_native(
         .map_err(native_server_adapter::map_product_port_error)?;
 
         if products.applied_brand_id != brand_id {
-            return Err(ServerFnError::new("Product did not confirm the requested brand scope"));
+            return Err(ServerFnError::new(
+                "Product did not confirm the requested brand scope",
+            ));
         }
 
         if !probe_price_filter {
             products.price_filter_available = None;
         }
         native_server_adapter::resolve_image_urls(
-            &scope, &requested_locale,
+            &scope,
+            &requested_locale,
             products.items.iter_mut().filter_map(|item| {
-                item.primary_image.as_mut().map(|image| (image.media_id, &mut image.url))
+                item.primary_image
+                    .as_mut()
+                    .map(|image| (image.media_id, &mut image.url))
             }),
-        ).await;
+        )
+        .await;
         Ok(map_product_list(products))
     }
     #[cfg(not(feature = "ssr"))]

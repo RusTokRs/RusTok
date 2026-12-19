@@ -1,9 +1,9 @@
 use leptos::ev::MouseEvent;
 use leptos::prelude::*;
-use rustok_forms_leptos::{DocumentForm, DocumentFormMethod, FormInput};
 use leptos::task::spawn_local;
 use leptos::web_sys;
 use leptos_ui_routing::read_route_query_value;
+use rustok_forms_leptos::{DocumentForm, DocumentFormMethod, FormInput};
 use rustok_ui_core::UiRouteContext;
 
 use crate::i18n::t;
@@ -130,7 +130,10 @@ fn MixedSearchView(
     let attribute_values = route_filters.attribute_values.join(",");
     let attribute_min = route_filters.attribute_min.clone().unwrap_or_default();
     let attribute_max = route_filters.attribute_max.clone().unwrap_or_default();
-    let sort_attribute_code = route_filters.sort_attribute_code.clone().unwrap_or_default();
+    let sort_attribute_code = route_filters
+        .sort_attribute_code
+        .clone()
+        .unwrap_or_default();
     let sort_desc = route_filters.sort_desc;
     let filters = core::search_preview_filters_from_route(route_filters);
     let query_for_resource = query.clone();

@@ -7,7 +7,8 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    advance_category_owner_revision_in_tx, TaxonomyError, TaxonomyResult, TaxonomyScopeType, TaxonomyTermKind,
+    TaxonomyError, TaxonomyResult, TaxonomyScopeType, TaxonomyTermKind,
+    advance_category_owner_revision_in_tx,
     category_hierarchy::validate_candidate_hierarchy,
     entities::{taxonomy_category_hierarchy, taxonomy_term},
     lock_category_hierarchy_writer_in_tx,
@@ -150,9 +151,9 @@ pub async fn move_module_category_in_tx(
                 "Module Category owner revision is missing for {term_id} during move"
             ))
         })?;
-        let next_revision = advance_category_owner_revision_in_tx(
-            txn, tenant_id, term_id, expected_revision,
-        ).await?;
+        let next_revision =
+            advance_category_owner_revision_in_tx(txn, tenant_id, term_id, expected_revision)
+                .await?;
         owner_revisions.insert(term_id, next_revision);
         placements.push(crate::dto::TaxonomyCategoryPlacement {
             term_id: row.term_id,

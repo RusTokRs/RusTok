@@ -123,7 +123,8 @@ async fn require_public_channel_enabled(ctx: &Context<'_>) -> Result<()> {
         return Ok(());
     };
     let tenant = ctx.data::<TenantContext>()?;
-    let channels = ctx.data_opt::<GraphqlRuntimeInputs>()
+    let channels = ctx
+        .data_opt::<GraphqlRuntimeInputs>()
         .and_then(|inputs| inputs.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>());
     let enabled = public_menu_channel_available(channels.as_deref(), tenant.id, request)
         .await

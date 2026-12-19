@@ -24,12 +24,11 @@ use tokio::sync::RwLock;
 mod deployment;
 mod layout;
 mod module_cache;
-mod worker_stop;
 mod update_control;
+mod worker_stop;
 pub use update_control::{
-    MANAGED_UPDATE_WORKER_FRAME_MAX, ManagedUpdateServingAdmission,
-    ManagedUpdateTrafficAdmission, ManagedUpdateWorkerAdmission, NativeUpdateLaunchHandoff,
-    NativeUpdateWorkerHandoff,
+    MANAGED_UPDATE_WORKER_FRAME_MAX, ManagedUpdateServingAdmission, ManagedUpdateTrafficAdmission,
+    ManagedUpdateWorkerAdmission, NativeUpdateLaunchHandoff, NativeUpdateWorkerHandoff,
 };
 #[cfg(windows)]
 mod windows_listener;
@@ -42,10 +41,10 @@ pub use worker_stop::{may_admit_next_worker_operation, wait_for_worker_retry_or_
 mod contract_tests;
 
 pub use deployment::{
-    MAX_DEPLOYMENT_ARTIFACT_BYTES, RoleMaterializationError, RoleMaterializationReceipt,
-    RoleMaterializationRequest, NATIVE_STARTUP_PROBE_COMMAND, NativeRoleProbeSnapshot, NativeStartupProbeResponse,
-    snapshot_native_role_for_probe,
-    materialize_role, verify_native_artifact_digest, verify_open_native_artifact,
+    MAX_DEPLOYMENT_ARTIFACT_BYTES, NATIVE_STARTUP_PROBE_COMMAND, NativeRoleProbeSnapshot,
+    NativeStartupProbeResponse, RoleMaterializationError, RoleMaterializationReceipt,
+    RoleMaterializationRequest, materialize_role, snapshot_native_role_for_probe,
+    verify_native_artifact_digest, verify_open_native_artifact,
 };
 
 pub use layout::{

@@ -1,12 +1,12 @@
 pub mod admin_catalog_graphql;
 pub mod admin_catalog_native;
-pub mod category_image_native;
-pub(crate) mod category_image;
 pub(crate) mod attribute_lifecycle;
 #[cfg(not(any(feature = "ssr", feature = "hydrate")))]
 mod attribute_lifecycle_graphql;
 #[cfg(any(feature = "ssr", feature = "hydrate"))]
 mod attribute_lifecycle_native;
+pub(crate) mod category_image;
+pub mod category_image_native;
 pub mod graphql_adapter;
 pub mod graphql_error_safety;
 pub mod graphql_fallback_mutation_error_safety;
@@ -15,6 +15,7 @@ pub mod native_server_adapter;
 pub mod product_lifecycle_graphql;
 pub mod retry;
 
+pub(crate) mod peer_write;
 pub(crate) mod variant_axes;
 #[cfg(not(any(feature = "ssr", feature = "hydrate")))]
 mod variant_axes_graphql;
@@ -26,11 +27,10 @@ mod variant_create_graphql;
 #[cfg(any(feature = "ssr", feature = "hydrate"))]
 mod variant_create_native;
 pub(crate) mod write_journal;
-pub(crate) mod peer_write;
 
-pub(crate) mod media_write;
-pub(crate) mod document_write;
 pub(crate) mod catalog_write;
+pub(crate) mod document_write;
+pub(crate) mod media_write;
 
 use crate::model::{
     BindCategoryAttributeDraft, BindSchemaAttributeDraft, CatalogCategoryDraft,

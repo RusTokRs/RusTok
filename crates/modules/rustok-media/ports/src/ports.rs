@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{
-    PortActorKind, PortCallPolicy, PortContext, PortError, module_policy::SharedModuleEffectivePolicyReader,
+    PortActorKind, PortCallPolicy, PortContext, PortError,
+    module_policy::SharedModuleEffectivePolicyReader,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -33,7 +34,10 @@ pub fn require_media_reference_access(
     owner_module: &str,
     access: MediaReferenceAccess,
 ) -> Result<(), PortError> {
-    if !owner_module.trim().eq_ignore_ascii_case(TAXONOMY_MEDIA_REFERENCE_OWNER) {
+    if !owner_module
+        .trim()
+        .eq_ignore_ascii_case(TAXONOMY_MEDIA_REFERENCE_OWNER)
+    {
         return Ok(());
     }
     let claim = match access {

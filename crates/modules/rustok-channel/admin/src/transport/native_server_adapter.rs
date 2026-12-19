@@ -29,20 +29,28 @@ fn map_target_expectation(
 #[cfg(feature = "ssr")]
 fn map_target_edit_state(row: crate::model::TargetEditState) -> rustok_channel::TargetEditState {
     rustok_channel::TargetEditState {
-        id: row.id, target_type: row.target_type, value: row.value,
-        is_primary: row.is_primary, settings: row.settings,
+        id: row.id,
+        target_type: row.target_type,
+        value: row.value,
+        is_primary: row.is_primary,
+        settings: row.settings,
     }
 }
 
 #[cfg(feature = "ssr")]
-fn map_module_binding_expectation(expected: crate::model::BindingExpectation<crate::model::ModuleBindingState>) -> rustok_channel::BindingExpectation<rustok_channel::ModuleBindingState> {
+fn map_module_binding_expectation(
+    expected: crate::model::BindingExpectation<crate::model::ModuleBindingState>,
+) -> rustok_channel::BindingExpectation<rustok_channel::ModuleBindingState> {
     map_binding_expectation(expected, |value| rustok_channel::ModuleBindingState {
-        is_enabled: value.is_enabled, settings: value.settings,
+        is_enabled: value.is_enabled,
+        settings: value.settings,
     })
 }
 
 #[cfg(feature = "ssr")]
-fn map_oauth_binding_expectation(expected: crate::model::BindingExpectation<Option<String>>) -> rustok_channel::BindingExpectation<Option<String>> {
+fn map_oauth_binding_expectation(
+    expected: crate::model::BindingExpectation<Option<String>>,
+) -> rustok_channel::BindingExpectation<Option<String>> {
     map_binding_expectation(expected, |value| value)
 }
 
@@ -54,7 +62,10 @@ fn map_binding_expectation<T, U>(
     match expected {
         crate::model::BindingExpectation::Missing => rustok_channel::BindingExpectation::Missing,
         crate::model::BindingExpectation::Existing { id, value } => {
-            rustok_channel::BindingExpectation::Existing { id, value: map(value) }
+            rustok_channel::BindingExpectation::Existing {
+                id,
+                value: map(value),
+            }
         }
     }
 }
@@ -1252,7 +1263,11 @@ pub(super) async fn channel_delete_target_native(
         let target_uuid = parse_uuid(&target_id, "target_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let target = service
-            .delete_target_checked(channel_uuid, target_uuid, Some(map_target_edit_state(expected)))
+            .delete_target_checked(
+                channel_uuid,
+                target_uuid,
+                Some(map_target_edit_state(expected)),
+            )
             .await
             .map_err(map_owner_error)?;
 
@@ -1296,7 +1311,11 @@ pub(super) async fn channel_delete_module_binding_native(
         let binding_uuid = parse_uuid(&binding_id, "binding_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let binding = service
-            .remove_module_binding_checked(channel_uuid, binding_uuid, Some(map_module_binding_expectation(expected)))
+            .remove_module_binding_checked(
+                channel_uuid,
+                binding_uuid,
+                Some(map_module_binding_expectation(expected)),
+            )
             .await
             .map_err(map_owner_error)?;
 
@@ -1340,7 +1359,11 @@ pub(super) async fn channel_delete_oauth_app_binding_native(
         let binding_uuid = parse_uuid(&binding_id, "binding_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let binding = service
-            .revoke_oauth_app_binding_checked(channel_uuid, binding_uuid, Some(map_oauth_binding_expectation(expected)))
+            .revoke_oauth_app_binding_checked(
+                channel_uuid,
+                binding_uuid,
+                Some(map_oauth_binding_expectation(expected)),
+            )
             .await
             .map_err(map_owner_error)?;
 
@@ -1499,14 +1522,18 @@ pub(super) async fn channel_delete_resolution_policy_set_native(
 
         let runtime = expect_context::<HostRuntimeContext>();
         let auth = leptos_axum::extract::<AuthContext>()
-            .await.map_err(ServerFnError::new)?;
+            .await
+            .map_err(ServerFnError::new)?;
         let tenant = leptos_axum::extract::<TenantContext>()
-            .await.map_err(ServerFnError::new)?;
+            .await
+            .map_err(ServerFnError::new)?;
         ensure_manage_permission(&auth, tenant.id)?;
         let id = parse_uuid(&policy_set_id, "policy_set_id")?;
         let service = with_channel_request_locale(ChannelService::new(runtime.db_clone())).await?;
-        let policy = service.delete_resolution_policy_set(tenant.id, id)
-            .await.map_err(map_owner_error)?;
+        let policy = service
+            .delete_resolution_policy_set(tenant.id, id)
+            .await
+            .map_err(map_owner_error)?;
         Ok(map_policy_set_record(policy))
     }
     #[cfg(not(feature = "ssr"))]
@@ -1852,20 +1879,32 @@ mod tests {
         use rustok_channel::ChannelError;
 
         let secret = "private_sql_schema_detail";
-        let error = super::map_owner_error(ChannelError::Database(
-            sea_orm::DbErr::Custom(secret.into()),
-        ));
+        let error = super::map_owner_error(ChannelError::Database(sea_orm::DbErr::Custom(
+            secret.into(),
+        )));
         assert!(!error.to_string().contains(secret));
-        assert!(error.to_string().contains("Channel storage operation failed"));
+        assert!(
+            error
+                .to_string()
+                .contains("Channel storage operation failed")
+        );
 
         let serialization = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
         let error = super::map_owner_error(ChannelError::Serialization(serialization));
-        assert!(error.to_string().contains("Channel response could not be encoded"));
+        assert!(
+            error
+                .to_string()
+                .contains("Channel response could not be encoded")
+        );
 
         let error = super::map_owner_error(ChannelError::stale_rule_order());
         assert!(error.to_string().contains("The rule order changed"));
         let error = super::map_owner_error(ChannelError::stale_name_edit());
-        assert!(error.to_string().contains("The name or its editing language changed"));
+        assert!(
+            error
+                .to_string()
+                .contains("The name or its editing language changed")
+        );
     }
 
     #[test]

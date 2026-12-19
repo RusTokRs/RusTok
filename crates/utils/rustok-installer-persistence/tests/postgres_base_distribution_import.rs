@@ -95,12 +95,18 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
             StdDuration::from_secs(15),
             Command::new(binary)
                 .env_clear()
-                .args([rustok_runtime::NATIVE_STARTUP_PROBE_COMMAND, &nonce.to_string()])
+                .args([
+                    rustok_runtime::NATIVE_STARTUP_PROBE_COMMAND,
+                    &nonce.to_string(),
+                ])
                 .kill_on_drop(true)
                 .output(),
         )
         .await??;
-        assert!(output.status.success(), "offline composition identity failed");
+        assert!(
+            output.status.success(),
+            "offline composition identity failed"
+        );
         let identity: rustok_runtime::NativeStartupProbeResponse =
             serde_json::from_slice(&output.stdout)?;
         assert!(identity.matches_challenge(nonce));
@@ -108,8 +114,8 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
     }
 
     let stock_cli = std::env::var_os("RUSTOK_STOCK_INSTALL_CLI_BINARY").map(PathBuf::from);
-    let other_server = std::env::var_os("RUSTOK_STOCK_INSTALL_OTHER_PROFILE_SERVER")
-        .map(PathBuf::from);
+    let other_server =
+        std::env::var_os("RUSTOK_STOCK_INSTALL_OTHER_PROFILE_SERVER").map(PathBuf::from);
     if other_server.is_some() && stock_cli.is_none() {
         return Err("the other profile check requires the stock installer CLI".into());
     }

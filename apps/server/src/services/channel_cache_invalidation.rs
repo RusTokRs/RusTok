@@ -235,7 +235,9 @@ impl ChannelCacheInvalidationListenerHandle {
 }
 
 #[derive(Clone, Default)]
-struct ChannelCacheInvalidationListenerStartLock(Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>);
+struct ChannelCacheInvalidationListenerStartLock(
+    Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+);
 
 /// Registration survives cancelled startup and shutdown's handle extraction.
 /// Only hosts that never attempted durable startup may use the local-only cache.
@@ -661,7 +663,8 @@ pub async fn start_channel_cache_invalidation_listener(
             Error::Cache("channel invalidation start lock is unavailable".to_string())
         })?;
     let stop = StopHandle::ensure(ctx);
-    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
+    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await
+    else {
         return Ok(());
     };
 
@@ -754,7 +757,8 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
 ) -> Vec<JoinHandle<()>> {
     let start_lock =
         ctx.shared_get_or_insert_with(ChannelCacheInvalidationListenerStartLock::default);
-    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
+    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock())
+        .await
     {
         Ok(guard) => guard,
         Err(_) => {
@@ -862,9 +866,9 @@ mod tests {
         health.mark_ready(Instant::now(), old_epoch);
         assert!(!health.is_ready());
 
-        db.execute_unprepared(
-            "UPDATE channel_resolution_invalidation_state SET generation = 2",
-        ).await.unwrap();
+        db.execute_unprepared("UPDATE channel_resolution_invalidation_state SET generation = 2")
+            .await
+            .unwrap();
         drop(held);
         assert_eq!(notification.await.unwrap(), Some(2));
         assert!(health.is_ready());

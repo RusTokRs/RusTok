@@ -179,8 +179,8 @@ impl ProductCatalogReadPort for crate::CatalogService {
         let tenant_id = parse_port_tenant_id(&context, owner_operation)?;
         let locale = request.locale.as_deref().unwrap_or(context.locale.as_str());
         let currencies = request.query.currency_code.clone();
-        let apply_external_after_page = self.storefront_card_price_port.is_some()
-            && request.query.price_filter.is_none();
+        let apply_external_after_page =
+            self.storefront_card_price_port.is_some() && request.query.price_filter.is_none();
         let mut page = crate::CatalogService::list_published_products_in_brand_scope(
             self,
             tenant_id,

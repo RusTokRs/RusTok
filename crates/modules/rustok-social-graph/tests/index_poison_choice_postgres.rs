@@ -13,9 +13,12 @@ use rustok_social_graph::index_dlq_receipt::{
     SocialGraphIndexDlqIdentity, SocialGraphIndexDlqPublishClaim, SocialGraphIndexDlqReceiptError,
     SocialGraphIndexDlqReceiptStore,
 };
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait};
-use sha2::Digest;
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    TransactionTrait,
+};
 use sea_orm_migration::SchemaManager;
+use sha2::Digest;
 use uuid::Uuid;
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -24,24 +27,42 @@ const LEASE: Duration = Duration::from_secs(30);
 
 async fn connect(url: &str, schema: Option<&str>) -> TestResult<DatabaseConnection> {
     let mut options = ConnectOptions::new(url.to_owned());
-    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
     let db = Database::connect(options).await?;
     if let Some(schema) = schema {
-        db.execute_unprepared(&format!(r#"SET search_path TO "{schema}", public"#)).await?;
+        db.execute_unprepared(&format!(r#"SET search_path TO "{schema}", public"#))
+            .await?;
     }
     Ok(db)
 }
 
-fn identities(tenant: Uuid, offset: u64) -> TestResult<(SocialGraphIndexDlqIdentity, ConsumerPoisonIdentity)> {
+fn identities(
+    tenant: Uuid,
+    offset: u64,
+) -> TestResult<(SocialGraphIndexDlqIdentity, ConsumerPoisonIdentity)> {
     let bytes = vec![0xff, 0x01];
     Ok((
         SocialGraphIndexDlqIdentity::new(
-            tenant, Uuid::new_v4(), SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-            "rustok", "domain", 1, offset, bytes.clone(),
+            tenant,
+            Uuid::new_v4(),
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+            "rustok",
+            "domain",
+            1,
+            offset,
+            bytes.clone(),
         )?,
         ConsumerPoisonIdentity::new(
-            Uuid::new_v4(), SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-            "rustok", "domain", 1, offset, bytes,
+            Uuid::new_v4(),
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+            "rustok",
+            "domain",
+            1,
+            offset,
+            bytes,
         )?,
     ))
 }
@@ -51,13 +72,17 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
     let url = match std::env::var(DATABASE_ENV).or_else(|_| std::env::var("DATABASE_URL")) {
         Ok(url) if url.starts_with("postgres://") || url.starts_with("postgresql://") => url,
         _ => {
-            tracing::warn!("{DATABASE_ENV} is not configured; skipping PostgreSQL poison-choice fixture");
+            tracing::warn!(
+                "{DATABASE_ENV} is not configured; skipping PostgreSQL poison-choice fixture"
+            );
             return Ok(());
         }
     };
     let control = connect(&url, None).await?;
     let schema = format!("rustok_sg_choice_{}", Uuid::new_v4().simple());
-    control.execute_unprepared(&format!(r#"CREATE SCHEMA "{schema}""#)).await?;
+    control
+        .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema}""#))
+        .await?;
     let result: TestResult<()> = async {
         let owner_db = connect(&url, Some(&schema)).await?;
         let neutral_db = connect(&url, Some(&schema)).await?;
@@ -410,6 +435,8 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             Err(SocialGraphIndexDlqReceiptError::NamespaceRetired)));
         Ok(())
     }.await;
-    control.execute_unprepared(&format!(r#"DROP SCHEMA "{schema}" CASCADE"#)).await?;
+    control
+        .execute_unprepared(&format!(r#"DROP SCHEMA "{schema}" CASCADE"#))
+        .await?;
     result
 }

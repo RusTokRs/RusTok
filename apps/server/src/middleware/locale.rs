@@ -13,11 +13,11 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use rustok_cache::LocalCache;
 use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, locale::RuntimeLocalePreferences,
     request::resolve_request_locale_with_preferences,
 };
+use rustok_cache::LocalCache;
 use rustok_core::i18n::Locale;
 use rustok_tenant::{TenantLocalePolicyPort, TenantLocalePolicyProjection, TenantService};
 use rustok_web::HttpError;
@@ -296,25 +296,21 @@ pub async fn resolve_locale(
         "locale::resolve_locale entry"
     );
     if let Some(tenant) = tenant_context.as_ref() {
-        let (effective, admission) = match resolve_tenant_locale_snapshot(
-            &ctx,
-            tenant.id,
-            &preferences,
-        )
-        .await
-        {
-            Ok(snapshot) => snapshot,
-            Err(_error) => {
-                tracing::error!(
-                    tenant_id = %tenant.id,
-                    error_code = "tenant_locale_cache_lookup_failed",
-                    "Tenant locale policy lookup failed"
-                );
-                return Ok(
-                    HttpError::internal("Failed to resolve tenant locale policy").into_response(),
-                );
-            }
-        };
+        let (effective, admission) =
+            match resolve_tenant_locale_snapshot(&ctx, tenant.id, &preferences).await {
+                Ok(snapshot) => snapshot,
+                Err(_error) => {
+                    tracing::error!(
+                        tenant_id = %tenant.id,
+                        error_code = "tenant_locale_cache_lookup_failed",
+                        "Tenant locale policy lookup failed"
+                    );
+                    return Ok(
+                        HttpError::internal("Failed to resolve tenant locale policy")
+                            .into_response(),
+                    );
+                }
+            };
         resolved.effective_locale = effective;
         parts.extensions.insert(admission);
     }
@@ -392,22 +388,27 @@ async fn read_tenant_locale_policy(
         format!("tenant-locale-policy:{tenant_id}"),
     )
     .with_deadline(TENANT_LOCALE_PORT_TIMEOUT);
-    tokio::time::timeout(TENANT_LOCALE_PORT_TIMEOUT, service.read_locale_policy(context))
-        .await
-        .map_err(|_| sea_orm::DbErr::Custom("tenant locale policy read timed out".into()))?
-        .map_err(|error| {
-            sea_orm::DbErr::Custom(format!(
-                "tenant locale policy port failed [{}]: {}",
-                error.code, error.message
-            ))
-        })
+    tokio::time::timeout(
+        TENANT_LOCALE_PORT_TIMEOUT,
+        service.read_locale_policy(context),
+    )
+    .await
+    .map_err(|_| sea_orm::DbErr::Custom("tenant locale policy read timed out".into()))?
+    .map_err(|error| {
+        sea_orm::DbErr::Custom(format!(
+            "tenant locale policy port failed [{}]: {}",
+            error.code, error.message
+        ))
+    })
 }
 
 async fn load_tenant_locales(
     ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
 ) -> Result<TenantLocaleSnapshot, sea_orm::DbErr> {
-    Ok(snapshot_from_owner(read_tenant_locale_policy(ctx, tenant_id).await?))
+    Ok(snapshot_from_owner(
+        read_tenant_locale_policy(ctx, tenant_id).await?,
+    ))
 }
 
 fn snapshot_from_owner(policy: TenantLocalePolicyProjection) -> TenantLocaleSnapshot {
@@ -438,7 +439,9 @@ pub(crate) struct WsLocalePolicyLease {
 impl WsLocalePolicyLease {
     pub(crate) fn is_current_locally(&self, ctx: &ServerRuntimeContext) -> bool {
         ctx.shared_get::<Arc<TenantLocaleCache>>()
-            .is_some_and(|cache| cache.tenant_version(self.policy.tenant_id) == Some(self.local_version))
+            .is_some_and(|cache| {
+                cache.tenant_version(self.policy.tenant_id) == Some(self.local_version)
+            })
     }
 
     pub(crate) async fn revalidate(
@@ -480,8 +483,12 @@ pub(crate) async fn resolve_ws_locale_policy(
         if cache.tenant_version(tenant_id) != Some(local_version) {
             continue;
         }
-        let (effective, admission) = locale_snapshot(&snapshot_from_owner(policy.clone()), preferences);
-        let lease = WsLocalePolicyLease { policy, local_version };
+        let (effective, admission) =
+            locale_snapshot(&snapshot_from_owner(policy.clone()), preferences);
+        let lease = WsLocalePolicyLease {
+            policy,
+            local_version,
+        };
         if lease.is_current_locally(ctx) {
             return Ok((effective, admission, lease));
         }
@@ -628,10 +635,8 @@ mod tests {
                 },
             ],
         };
-        let (effective, admission) = locale_snapshot(
-            &policy,
-            &RuntimeLocalePreferences::explicit(Some("fr-CA")),
-        );
+        let (effective, admission) =
+            locale_snapshot(&policy, &RuntimeLocalePreferences::explicit(Some("fr-CA")));
         assert_eq!(effective, "fr");
         assert_eq!(admission.default_locale(), "en");
 
@@ -639,10 +644,8 @@ mod tests {
             default_locale: "en".into(),
             locales: vec![],
         };
-        let (effective, admission) = locale_snapshot(
-            &legacy,
-            &RuntimeLocalePreferences::explicit(Some("fr")),
-        );
+        let (effective, admission) =
+            locale_snapshot(&legacy, &RuntimeLocalePreferences::explicit(Some("fr")));
         assert_eq!(effective, "en");
         assert_eq!(admission.default_locale(), "en");
     }
@@ -776,26 +779,34 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         let calls = std::sync::atomic::AtomicUsize::new(0);
         let policy = cache
-            .get_or_load_with(tenant_id, || true, || async {
-                let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let default_locale = if call == 0 {
-                    cache.invalidate_all().await;
-                    "en"
-                } else {
-                    "fr"
-                };
-                Ok(TenantLocaleSnapshot {
-                    default_locale: default_locale.into(),
-                    locales: vec![],
-                })
-            })
+            .get_or_load_with(
+                tenant_id,
+                || true,
+                || async {
+                    let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let default_locale = if call == 0 {
+                        cache.invalidate_all().await;
+                        "en"
+                    } else {
+                        "fr"
+                    };
+                    Ok(TenantLocaleSnapshot {
+                        default_locale: default_locale.into(),
+                        locales: vec![],
+                    })
+                },
+            )
             .await
             .expect("retry loads the current locale policy");
 
         assert_eq!(policy.default_locale, "fr");
         assert_eq!(cache.stats().db_queries, 2);
         assert_eq!(
-            cache.get(tenant_id).await.expect("current cache hit").default_locale,
+            cache
+                .get(tenant_id)
+                .await
+                .expect("current cache hit")
+                .default_locale,
             "fr"
         );
     }
@@ -805,13 +816,17 @@ mod tests {
         let cache = TenantLocaleCache::new();
         let tenant_id = Uuid::new_v4();
         let result = cache
-            .get_or_load_with(tenant_id, || true, || async {
-                cache.invalidate_all().await;
-                Ok(TenantLocaleSnapshot {
-                    default_locale: "en".into(),
-                    locales: vec![],
-                })
-            })
+            .get_or_load_with(
+                tenant_id,
+                || true,
+                || async {
+                    cache.invalidate_all().await;
+                    Ok(TenantLocaleSnapshot {
+                        default_locale: "en".into(),
+                        locales: vec![],
+                    })
+                },
+            )
             .await;
 
         assert!(result.is_err());
@@ -826,24 +841,32 @@ mod tests {
         let cache = TenantLocaleCache::new();
         let tenant_id = Uuid::new_v4();
         let cached = cache
-            .get_or_load_with(tenant_id, || true, || async {
-                Ok(TenantLocaleSnapshot {
-                    default_locale: "en".into(),
-                    locales: vec![],
-                })
-            })
+            .get_or_load_with(
+                tenant_id,
+                || true,
+                || async {
+                    Ok(TenantLocaleSnapshot {
+                        default_locale: "en".into(),
+                        locales: vec![],
+                    })
+                },
+            )
             .await
             .unwrap();
         assert_eq!(cached.default_locale, "en");
 
         for expected in ["fr", "de"] {
             let policy = cache
-                .get_or_load_with(tenant_id, || false, || async {
-                    Ok(TenantLocaleSnapshot {
-                        default_locale: expected.into(),
-                        locales: vec![],
-                    })
-                })
+                .get_or_load_with(
+                    tenant_id,
+                    || false,
+                    || async {
+                        Ok(TenantLocaleSnapshot {
+                            default_locale: expected.into(),
+                            locales: vec![],
+                        })
+                    },
+                )
                 .await
                 .unwrap();
             assert_eq!(policy.default_locale, expected);
@@ -999,15 +1022,27 @@ mod tests {
                 .collect(),
         };
         assert_eq!(
-            locale_snapshot(&policy, &RuntimeLocalePreferences::from_accept_language("de, fr")).0,
+            locale_snapshot(
+                &policy,
+                &RuntimeLocalePreferences::from_accept_language("de, fr")
+            )
+            .0,
             "fr"
         );
         assert_eq!(
-            locale_snapshot(&policy, &RuntimeLocalePreferences::from_accept_language("de, zh-Hant-TW, fr")).0,
+            locale_snapshot(
+                &policy,
+                &RuntimeLocalePreferences::from_accept_language("de, zh-Hant-TW, fr")
+            )
+            .0,
             "zh-Hant"
         );
         assert_eq!(
-            locale_snapshot(&policy, &RuntimeLocalePreferences::from_accept_language("de, und, ja")).0,
+            locale_snapshot(
+                &policy,
+                &RuntimeLocalePreferences::from_accept_language("de, und, ja")
+            )
+            .0,
             "en"
         );
         assert_eq!(
@@ -1046,8 +1081,10 @@ mod tests {
             ("en;q=0, fr;q=0, ru;q=0", "en"),
             ("*;q=0", "en"),
         ] {
-            let (effective, admission) =
-                locale_snapshot(&policy, &RuntimeLocalePreferences::from_accept_language(header));
+            let (effective, admission) = locale_snapshot(
+                &policy,
+                &RuntimeLocalePreferences::from_accept_language(header),
+            );
             assert_eq!(effective, expected, "{header}");
             assert_eq!(admission.default_locale(), "en");
         }
@@ -1055,10 +1092,9 @@ mod tests {
 
     #[test]
     fn tenant_locale_snapshot_preserves_script_and_regional_parents() {
-        for (requested, parent, generic) in [
-            ("zh-Hant-TW", "zh-Hant", "zh"),
-            ("es-MX", "es-419", "es"),
-        ] {
+        for (requested, parent, generic) in
+            [("zh-Hant-TW", "zh-Hant", "zh"), ("es-MX", "es-419", "es")]
+        {
             let policy = TenantLocaleSnapshot {
                 default_locale: "en".into(),
                 locales: ["en", generic, parent]

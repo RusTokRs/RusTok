@@ -62,11 +62,9 @@ pub(crate) async fn render_forum_category_route_response(
         };
 
     match forum_category_host_action(requested_path.as_str(), &resolution) {
-        ForumCategoryHostAction::Redirect(location) => {
-            private_permanent_redirect(crate::locale_urls::presentation_location(
-                location.as_str(), &effective_locale,
-            ))
-        }
+        ForumCategoryHostAction::Redirect(location) => private_permanent_redirect(
+            crate::locale_urls::presentation_location(location.as_str(), &effective_locale),
+        ),
         ForumCategoryHostAction::Invalid => private_status_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "Forum category route resolution is temporarily unavailable",

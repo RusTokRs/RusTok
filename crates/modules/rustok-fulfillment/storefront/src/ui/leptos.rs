@@ -4,8 +4,8 @@ use rustok_ui_core::UiRouteContext;
 use crate::core::{
     SelectShippingOptionRequest, ShippingSelectionLabels, build_select_shipping_option_request,
     confirmed_shipping_option, delivery_group_key, delivery_groups_addressable,
-    format_line_items_label, format_provider_label,
-    format_shipping_option_price, is_shipping_option_selected, selection_action_label,
+    format_line_items_label, format_provider_label, format_shipping_option_price,
+    is_shipping_option_selected, selection_action_label,
 };
 use crate::model::{StorefrontDeliveryGroup, StorefrontShippingOption};
 
@@ -56,10 +56,17 @@ pub fn FulfillmentDeliveryCountry(
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let locale = locale.as_deref();
     let t = |key, fallback| crate::i18n::t(locale, key, fallback);
-    let label = t("fulfillment-delivery-countryCode", "Delivery country (2-letter code)");
+    let label = t(
+        "fulfillment-delivery-countryCode",
+        "Delivery country (2-letter code)",
+    );
     let action = t("fulfillment-delivery-countryApply", "Update delivery");
-    let hint = t("fulfillment-delivery-countryHint", "For example, US. Changing the country resets the selected shipping rates.");
-    let current_country = current_country.and_then(|value| crate::core::normalize_delivery_country(&value));
+    let hint = t(
+        "fulfillment-delivery-countryHint",
+        "For example, US. Changing the country resets the selected shipping rates.",
+    );
+    let current_country =
+        current_country.and_then(|value| crate::core::normalize_delivery_country(&value));
     let confirmed = StoredValue::new(current_country.clone());
     let (draft, set_draft) = signal(current_country.unwrap_or_default());
     let requested = Signal::derive(move || {
@@ -158,21 +165,32 @@ fn DeliveryGroupCard(
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let has_confirmed_selection = confirmed_shipping_option(&group).is_some();
-    let has_options = group.available_shipping_options.iter().any(|option| option.active);
+    let has_options = group
+        .available_shipping_options
+        .iter()
+        .any(|option| option.active);
     let selected_expired = group.selected_shipping_option_id.is_some() && !has_confirmed_selection;
     let status = if !has_options {
         Some(crate::i18n::t(
-            locale.as_deref(), "fulfillment-shipping-noOptions", "No delivery options are available for this group.",
+            locale.as_deref(),
+            "fulfillment-shipping-noOptions",
+            "No delivery options are available for this group.",
         ))
     } else if selected_expired {
         Some(crate::i18n::t(
-            locale.as_deref(), "fulfillment-shipping-selectionExpired", "The previous delivery option is no longer available. Choose another one.",
+            locale.as_deref(),
+            "fulfillment-shipping-selectionExpired",
+            "The previous delivery option is no longer available. Choose another one.",
         ))
     } else {
         None
     };
     let group_for_clear = group.clone();
-    let clear_label = crate::i18n::t(locale.as_deref(), "fulfillment-shipping-clear", "Clear delivery selection");
+    let clear_label = crate::i18n::t(
+        locale.as_deref(),
+        "fulfillment-shipping-clear",
+        "Clear delivery selection",
+    );
     let select_clear = move |_| {
         on_select_shipping_option.run(build_select_shipping_option_request(&group_for_clear, None));
     };

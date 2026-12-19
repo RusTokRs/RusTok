@@ -139,8 +139,12 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     migrations.push(Box::new(
         m20261218_000001_scope_checkout_inventory_cancellation_triggers::Migration,
     ));
-    migrations.push(Box::new(m20261218_000002_checkout_inventory_retirement_checkpoint::Migration));
-    migrations.push(Box::new(m20261218_000003_fence_compensating_inventory_cancellation::Migration));
+    migrations.push(Box::new(
+        m20261218_000002_checkout_inventory_retirement_checkpoint::Migration,
+    ));
+    migrations.push(Box::new(
+        m20261218_000003_fence_compensating_inventory_cancellation::Migration,
+    ));
     migrations
 }
 

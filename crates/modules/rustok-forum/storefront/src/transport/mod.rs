@@ -50,7 +50,8 @@ pub async fn fetch_storefront_quote_content(
         )
         .await
     } else {
-        graphql_adapter::fetch_storefront_quote_content_graphql(None,
+        graphql_adapter::fetch_storefront_quote_content_graphql(
+            None,
             target_kind,
             target_id,
             revision_id,
@@ -69,9 +70,23 @@ pub(crate) async fn fetch_storefront_quote_content_scoped(
 ) -> Result<Option<StorefrontForumQuoteContent>, TransportError> {
     let audience = scope.audience()?;
     if use_native_transport() {
-        native_server_adapter::fetch_storefront_quote_content_scoped_server(audience, target_kind, target_id, revision_id, locale).await
+        native_server_adapter::fetch_storefront_quote_content_scoped_server(
+            audience,
+            target_kind,
+            target_id,
+            revision_id,
+            locale,
+        )
+        .await
     } else {
-        graphql_adapter::fetch_storefront_quote_content_graphql(Some(scope), target_kind, target_id, revision_id, locale).await
+        graphql_adapter::fetch_storefront_quote_content_graphql(
+            Some(scope),
+            target_kind,
+            target_id,
+            revision_id,
+            locale,
+        )
+        .await
     }
 }
 
@@ -116,7 +131,8 @@ pub async fn fetch_storefront_forum(
         )
         .await
     } else {
-        graphql_adapter::fetch_storefront_forum_graphql(None,
+        graphql_adapter::fetch_storefront_forum_graphql(
+            None,
             selected_category_id,
             selected_topic_id,
             locale,
@@ -135,9 +151,23 @@ pub(crate) async fn fetch_storefront_forum_scoped(
 ) -> Result<StorefrontForumData, TransportError> {
     let audience = scope.audience()?;
     if use_native_transport() {
-        native_server_adapter::fetch_storefront_forum_scoped_server(audience, selected_category_id, selected_topic_id, locale, selection).await
+        native_server_adapter::fetch_storefront_forum_scoped_server(
+            audience,
+            selected_category_id,
+            selected_topic_id,
+            locale,
+            selection,
+        )
+        .await
     } else {
-        graphql_adapter::fetch_storefront_forum_graphql(Some(scope), selected_category_id, selected_topic_id, locale, selection).await
+        graphql_adapter::fetch_storefront_forum_graphql(
+            Some(scope),
+            selected_category_id,
+            selected_topic_id,
+            locale,
+            selection,
+        )
+        .await
     }
 }
 
@@ -156,9 +186,25 @@ pub(crate) async fn fetch_storefront_forum_topic_page(
 ) -> Result<ForumTopicPage, TransportError> {
     let audience = scope.audience()?;
     if use_native_transport() {
-        native_server_adapter_pages::fetch_storefront_forum_topic_page_scoped_server(audience, selected_category_id, after, locale, read_state_available, selection).await
+        native_server_adapter_pages::fetch_storefront_forum_topic_page_scoped_server(
+            audience,
+            selected_category_id,
+            after,
+            locale,
+            read_state_available,
+            selection,
+        )
+        .await
     } else {
-        graphql_adapter::fetch_storefront_forum_topic_page_graphql(Some(scope), selected_category_id, after, locale, read_state_available, selection).await
+        graphql_adapter::fetch_storefront_forum_topic_page_graphql(
+            Some(scope),
+            selected_category_id,
+            after,
+            locale,
+            read_state_available,
+            selection,
+        )
+        .await
     }
 }
 
@@ -171,9 +217,18 @@ pub(crate) async fn fetch_storefront_forum_reply_page(
 ) -> Result<ForumReplyPage, TransportError> {
     let audience = scope.audience()?;
     if use_native_transport() {
-        native_server_adapter_pages::fetch_storefront_forum_reply_page_scoped_server(audience, topic_id, after, locale).await
+        native_server_adapter_pages::fetch_storefront_forum_reply_page_scoped_server(
+            audience, topic_id, after, locale,
+        )
+        .await
     } else {
-        graphql_adapter::fetch_storefront_forum_reply_page_graphql(Some(scope), topic_id, after, locale).await
+        graphql_adapter::fetch_storefront_forum_reply_page_graphql(
+            Some(scope),
+            topic_id,
+            after,
+            locale,
+        )
+        .await
     }
 }
 
@@ -211,7 +266,8 @@ pub(crate) async fn report_storefront_topic(
     if use_native_transport() {
         native_server_adapter::report_storefront_topic_server(topic_id, reason_code, locale).await
     } else {
-        graphql_adapter::report_storefront_topic_graphql(Some(scope), topic_id, reason_code, locale).await
+        graphql_adapter::report_storefront_topic_graphql(Some(scope), topic_id, reason_code, locale)
+            .await
     }
 }
 
@@ -225,7 +281,8 @@ pub(crate) async fn report_storefront_reply(
     if use_native_transport() {
         native_server_adapter::report_storefront_reply_server(reply_id, reason_code, locale).await
     } else {
-        graphql_adapter::report_storefront_reply_graphql(Some(scope), reply_id, reason_code, locale).await
+        graphql_adapter::report_storefront_reply_graphql(Some(scope), reply_id, reason_code, locale)
+            .await
     }
 }
 
@@ -287,7 +344,7 @@ pub async fn mark_storefront_topic_read(
     if use_native_transport() {
         native_server_adapter::mark_storefront_topic_read_server(topic_id, locale).await
     } else {
-        graphql_adapter::mark_storefront_topic_read_graphql(None,topic_id, locale).await
+        graphql_adapter::mark_storefront_topic_read_graphql(None, topic_id, locale).await
     }
 }
 

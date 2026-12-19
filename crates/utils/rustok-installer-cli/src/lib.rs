@@ -16,19 +16,21 @@ use rustok_installer::{
     DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE, DatabaseConfig, DatabaseEngine,
     InstallApplyOptions, InstallDeploymentPort, InstallEnvironment, InstallEventDelivery,
     InstallPlan, InstallProfile, InstallTopology, InstallTopologyMode, MAX_INSTALL_LOCK_TTL_SECS,
-    ModuleSelection, SecretMode, SecretRef,
-    SecretValue, SeedExecutionRequest, SeedProfile, SeedTenantRequest, SeedUserRequest,
-    TenantBootstrap, bind_instance_placement, build_install_lock_owner, execute_install_apply,
-    execute_seed_profile, is_valid_install_lock_ttl_secs, load_base_distribution_receipt,
-    redact_install_plan,
+    ModuleSelection, SecretMode, SecretRef, SecretValue, SeedExecutionRequest, SeedProfile,
+    SeedTenantRequest, SeedUserRequest, TenantBootstrap, bind_instance_placement,
+    build_install_lock_owner, execute_install_apply, execute_seed_profile,
+    is_valid_install_lock_ttl_secs, load_base_distribution_receipt, redact_install_plan,
 };
 use rustok_installer_persistence::{
-    CoreRecoveryCutover, inspect_core_recovery_cutover,
-    CoreInstallPreparation, CoreInstallTarget, CoreRecoveryDrainTarget, CoreUpdateActivation, CoreUpdateHost, CoreUpdateIngress, CoreUpdateMaintenance,
-    CoreUpdatePreparation, CoreUpdateRollbackRehearsal, CoreUpdateServing, CoreUpdateTraffic, CoreUpdateTrafficHost, CoreUpdateWorkers,
-    InstallerDeployment, InstallerOperationsTools, InstallerPersistenceService,
-    PreparedCoreFiles, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts,
-    SeaOrmInstallerPorts, authorize_core_recovery_launch_file, authorize_core_update_launch_file, inspect_core_update_activation, inspect_core_recovery_ingress, inspect_core_update_ingress, inspect_core_update_serving,
+    CoreInstallPreparation, CoreInstallTarget, CoreRecoveryCutover, CoreRecoveryDrainTarget,
+    CoreUpdateActivation, CoreUpdateHost, CoreUpdateIngress, CoreUpdateMaintenance,
+    CoreUpdatePreparation, CoreUpdateRollbackRehearsal, CoreUpdateServing, CoreUpdateTraffic,
+    CoreUpdateTrafficHost, CoreUpdateWorkers, InstallerDeployment, InstallerOperationsTools,
+    InstallerPersistenceService, PreparedCoreFiles, SeaOrmInstallerApplyPorts,
+    SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts, authorize_core_recovery_launch_file,
+    authorize_core_update_launch_file, inspect_core_recovery_cutover,
+    inspect_core_recovery_ingress, inspect_core_update_activation, inspect_core_update_ingress,
+    inspect_core_update_serving,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
 use rustok_worker_transport::MutualTlsClientConfig;
@@ -45,7 +47,10 @@ impl InstallerCommandProvider {
             .host()
             .and_then(|host| host.shared_get::<InstallerDeployment>())
             .unwrap_or_default();
-        Self { runtime, deployment }
+        Self {
+            runtime,
+            deployment,
+        }
     }
 
     /// Binds trusted local deployment tools during fresh bootstrap, before a
@@ -63,12 +68,19 @@ impl InstallerCommandProvider {
             return Ok(InstallerDeployment::default());
         };
         let config = load_prepared_core_config(Path::new(&path))?;
-        let tls = MutualTlsClientConfig::from_env_prefix("RUSTOK_INSTALL_CONTROLLER").map_err(failed)?;
-        let controller = GrpcInstallerController::new(config.controller_endpoint, &tls).map_err(failed)?;
+        let tls =
+            MutualTlsClientConfig::from_env_prefix("RUSTOK_INSTALL_CONTROLLER").map_err(failed)?;
+        let controller =
+            GrpcInstallerController::new(config.controller_endpoint, &tls).map_err(failed)?;
         InstallerDeployment::prepared_core(
-            config.preparation, &config.supervisor_public_key, config.files, config.tools, controller,
+            config.preparation,
+            &config.supervisor_public_key,
+            config.files,
+            config.tools,
+            controller,
             Duration::from_secs(config.rollout_timeout_secs),
-        ).map_err(failed)
+        )
+        .map_err(failed)
     }
 
     pub fn runtime(&self) -> &RuntimeComposition {
@@ -100,9 +112,16 @@ struct PreparedCoreUpdateConfig {
     recovery_backup: std::path::PathBuf,
 }
 
-fn load_provisioned_json<T: serde::de::DeserializeOwned>(path: &Path, name: &str) -> CliCoreResult<T> {
+fn load_provisioned_json<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    name: &str,
+) -> CliCoreResult<T> {
     const MAX_CONFIG_BYTES: u64 = 128 * 1024;
-    let invalid = || failed(format!("{name} must be a bounded absolute regular JSON file"));
+    let invalid = || {
+        failed(format!(
+            "{name} must be a bounded absolute regular JSON file"
+        ))
+    };
     if !path.is_absolute() {
         return Err(invalid());
     }
@@ -115,7 +134,9 @@ fn load_provisioned_json<T: serde::de::DeserializeOwned>(path: &Path, name: &str
         return Err(invalid());
     }
     let mut bytes = Vec::new();
-    file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes).map_err(|_| invalid())?;
+    file.take(MAX_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| invalid())?;
     if bytes.len() as u64 > MAX_CONFIG_BYTES {
         return Err(invalid());
     }
@@ -132,8 +153,10 @@ fn update_target_options(
         return Err(input("native update requires an absolute --root"));
     }
     if options.as_object().is_some_and(|fields| {
-        fields.keys().any(|name| !matches!(name.as_str(), "root" | "database_secret_ref")
-            && !(inspect && name == "rollout_id"))
+        fields.keys().any(|name| {
+            !matches!(name.as_str(), "root" | "database_secret_ref")
+                && !(inspect && name == "rollout_id")
+        })
     }) {
         return Err(input("unsupported native update option"));
     }
@@ -144,12 +167,15 @@ fn update_target_options(
 
 fn update_database_url(reference: SecretRef) -> CliCoreResult<String> {
     rustok_installer::resolve_local_secret_value(
-        &SecretValue::Reference { reference }, "native update database URL",
-    ).map_err(failed)
+        &SecretValue::Reference { reference },
+        "native update database URL",
+    )
+    .map_err(failed)
 }
 
 fn update_controller(endpoint: String) -> CliCoreResult<GrpcInstallerController> {
-    let tls = MutualTlsClientConfig::from_env_prefix("RUSTOK_INSTALL_CONTROLLER").map_err(failed)?;
+    let tls =
+        MutualTlsClientConfig::from_env_prefix("RUSTOK_INSTALL_CONTROLLER").map_err(failed)?;
     GrpcInstallerController::new(endpoint, &tls).map_err(failed)
 }
 
@@ -167,18 +193,26 @@ async fn install_update_preparation_command(
     let inspect = !matches!(command, UpdatePreparationCommand::Stage);
     let (root, database_ref) = update_target_options(args, inspect)?;
     let rollout = if inspect {
-        Some(option(&args["options"], "rollout_id")
-            .and_then(|value| Uuid::parse_str(&value).ok()).filter(|id| !id.is_nil())
-            .ok_or_else(|| input("native update plan inspection requires a valid --rollout-id"))?)
+        Some(
+            option(&args["options"], "rollout_id")
+                .and_then(|value| Uuid::parse_str(&value).ok())
+                .filter(|id| !id.is_nil())
+                .ok_or_else(|| {
+                    input("native update plan inspection requires a valid --rollout-id")
+                })?,
+        )
     } else {
         None
     };
-    let path = std::env::var_os("RUSTOK_INSTALL_PREPARED_UPDATE_CONFIG")
-        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_PREPARED_UPDATE_CONFIG"))?;
+    let path = std::env::var_os("RUSTOK_INSTALL_PREPARED_UPDATE_CONFIG").ok_or_else(|| {
+        failed("no independently provisioned RUSTOK_INSTALL_PREPARED_UPDATE_CONFIG")
+    })?;
     let config: PreparedCoreUpdateConfig =
         load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_PREPARED_UPDATE_CONFIG")?;
     let supervisor_public_key = std::env::var("RUSTOK_INSTALL_UPDATE_SUPERVISOR_PUBLIC_KEY")
-        .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_UPDATE_SUPERVISOR_PUBLIC_KEY"))?;
+        .map_err(|_| {
+            failed("no independently provisioned RUSTOK_INSTALL_UPDATE_SUPERVISOR_PUBLIC_KEY")
+        })?;
     let database_url = update_database_url(database_ref)?;
     let host = CoreUpdateHost {
         supervisor_public_key: &supervisor_public_key,
@@ -190,29 +224,48 @@ async fn install_update_preparation_command(
     if let Some(rollout_id) = rollout {
         return match command {
             UpdatePreparationCommand::DrainPlan => {
-                let plan = config.preparation.inspect_drain_plan(host, &database_url, rollout_id)
-                    .await.map_err(failed)?;
-                Ok(CommandOutcome::success("Native drain plan inspected; no stop authorized")
-                    .with_data(serde_json::to_value(plan).map_err(failed)?))
+                let plan = config
+                    .preparation
+                    .inspect_drain_plan(host, &database_url, rollout_id)
+                    .await
+                    .map_err(failed)?;
+                Ok(
+                    CommandOutcome::success("Native drain plan inspected; no stop authorized")
+                        .with_data(serde_json::to_value(plan).map_err(failed)?),
+                )
             }
             UpdatePreparationCommand::LaunchPlan => {
-                let plan = config.preparation.inspect_launch_plan(host, &database_url, rollout_id)
-                    .await.map_err(failed)?;
-                Ok(CommandOutcome::success("Native launch plan inspected; no start authorized")
-                    .with_data(serde_json::to_value(plan).map_err(failed)?))
+                let plan = config
+                    .preparation
+                    .inspect_launch_plan(host, &database_url, rollout_id)
+                    .await
+                    .map_err(failed)?;
+                Ok(
+                    CommandOutcome::success("Native launch plan inspected; no start authorized")
+                        .with_data(serde_json::to_value(plan).map_err(failed)?),
+                )
             }
             UpdatePreparationCommand::WorkerPlan => {
-                let plan = config.preparation.inspect_worker_plan(host, &database_url, rollout_id)
-                    .await.map_err(failed)?;
+                let plan = config
+                    .preparation
+                    .inspect_worker_plan(host, &database_url, rollout_id)
+                    .await
+                    .map_err(failed)?;
                 Ok(CommandOutcome::success("")
                     .with_data(serde_json::to_value(plan).map_err(failed)?))
             }
             UpdatePreparationCommand::Stage => Err(input("staging does not accept a rollout ID")),
         };
     }
-    let receipt = config.preparation.stage(host, &database_url).await.map_err(failed)?;
-    Ok(CommandOutcome::success("Native update queued for preparation only")
-        .with_data(serde_json::to_value(receipt).map_err(failed)?))
+    let receipt = config
+        .preparation
+        .stage(host, &database_url)
+        .await
+        .map_err(failed)?;
+    Ok(
+        CommandOutcome::success("Native update queued for preparation only")
+            .with_data(serde_json::to_value(receipt).map_err(failed)?),
+    )
 }
 
 #[derive(serde::Deserialize)]
@@ -246,7 +299,8 @@ async fn install_recovery_plan_command(
 ) -> CliCoreResult<CommandOutcome> {
     let (root, database_ref) = update_target_options(args, true)?;
     let rollout_id = option(&args["options"], "rollout_id")
-        .and_then(|value| Uuid::parse_str(&value).ok()).filter(|id| !id.is_nil())
+        .and_then(|value| Uuid::parse_str(&value).ok())
+        .filter(|id| !id.is_nil())
         .ok_or_else(|| input("native recovery plan inspection requires a valid --rollout-id"))?;
     const CONFIG: &str = "RUSTOK_INSTALL_RECOVERY_DRAIN_CONFIG";
     let path = std::env::var_os(CONFIG)
@@ -262,15 +316,28 @@ async fn install_recovery_plan_command(
     };
     let plan = match kind {
         RecoveryPlanCommand::Launch => serde_json::to_value(
-            config.inspection.inspect_launch(host, &database_url, rollout_id).await.map_err(failed)?
+            config
+                .inspection
+                .inspect_launch(host, &database_url, rollout_id)
+                .await
+                .map_err(failed)?,
         ),
         RecoveryPlanCommand::Drain => serde_json::to_value(
-            config.inspection.inspect(host, &database_url, rollout_id).await.map_err(failed)?
+            config
+                .inspection
+                .inspect(host, &database_url, rollout_id)
+                .await
+                .map_err(failed)?,
         ),
         RecoveryPlanCommand::Workers => serde_json::to_value(
-            config.inspection.inspect_worker_plan(host, &database_url, rollout_id).await.map_err(failed)?
+            config
+                .inspection
+                .inspect_worker_plan(host, &database_url, rollout_id)
+                .await
+                .map_err(failed)?,
         ),
-    }.map_err(failed)?;
+    }
+    .map_err(failed)?;
     Ok(CommandOutcome::success("").with_data(plan))
 }
 
@@ -280,13 +347,17 @@ async fn install_update_maintenance_command(
 ) -> CliCoreResult<CommandOutcome> {
     let (root, database_ref) = update_target_options(args, false)?;
     let (config_key, supervisor_key, rehearsal_key) = if recovery {
-        ("RUSTOK_INSTALL_RECOVERY_MAINTENANCE_CONFIG",
-         "RUSTOK_INSTALL_RECOVERY_SUPERVISOR_PUBLIC_KEY",
-         "RUSTOK_INSTALL_RECOVERY_REHEARSAL_PUBLIC_KEY")
+        (
+            "RUSTOK_INSTALL_RECOVERY_MAINTENANCE_CONFIG",
+            "RUSTOK_INSTALL_RECOVERY_SUPERVISOR_PUBLIC_KEY",
+            "RUSTOK_INSTALL_RECOVERY_REHEARSAL_PUBLIC_KEY",
+        )
     } else {
-        ("RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG",
-         "RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY",
-         "RUSTOK_INSTALL_ROLLBACK_REHEARSAL_PUBLIC_KEY")
+        (
+            "RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG",
+            "RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY",
+            "RUSTOK_INSTALL_ROLLBACK_REHEARSAL_PUBLIC_KEY",
+        )
     };
     let path = std::env::var_os(config_key)
         .ok_or_else(|| failed(format!("no independently provisioned {config_key}")))?;
@@ -304,11 +375,31 @@ async fn install_update_maintenance_command(
         controller: update_controller(config.controller_endpoint)?,
     };
     let (message, receipt) = if recovery {
-        ("",
-         config.maintenance.authorize_recovery(host, &database_url, &config.rollback_rehearsal, &rehearsal_public_key).await)
+        (
+            "",
+            config
+                .maintenance
+                .authorize_recovery(
+                    host,
+                    &database_url,
+                    &config.rollback_rehearsal,
+                    &rehearsal_public_key,
+                )
+                .await,
+        )
     } else {
-        ("Native maintenance authorized; process stop not yet observed",
-         config.maintenance.authorize(host, &database_url, &config.rollback_rehearsal, &rehearsal_public_key).await)
+        (
+            "Native maintenance authorized; process stop not yet observed",
+            config
+                .maintenance
+                .authorize(
+                    host,
+                    &database_url,
+                    &config.rollback_rehearsal,
+                    &rehearsal_public_key,
+                )
+                .await,
+        )
     };
     Ok(CommandOutcome::success(message)
         .with_data(serde_json::to_value(receipt.map_err(failed)?).map_err(failed)?))
@@ -324,12 +415,21 @@ struct CoreUpdateLaunchConfig {
     tools: InstallerOperationsTools,
 }
 
-async fn install_launch_command(args: &serde_json::Value, recovery: bool) -> CliCoreResult<CommandOutcome> {
+async fn install_launch_command(
+    args: &serde_json::Value,
+    recovery: bool,
+) -> CliCoreResult<CommandOutcome> {
     let (root, database_ref) = update_target_options(args, false)?;
     let (config_var, key_var) = if recovery {
-        ("RUSTOK_INSTALL_RECOVERY_LAUNCH_CONFIG", "RUSTOK_INSTALL_RECOVERY_LAUNCH_SUPERVISOR_PUBLIC_KEY")
+        (
+            "RUSTOK_INSTALL_RECOVERY_LAUNCH_CONFIG",
+            "RUSTOK_INSTALL_RECOVERY_LAUNCH_SUPERVISOR_PUBLIC_KEY",
+        )
     } else {
-        ("RUSTOK_INSTALL_UPDATE_LAUNCH_CONFIG", "RUSTOK_INSTALL_LAUNCH_SUPERVISOR_PUBLIC_KEY")
+        (
+            "RUSTOK_INSTALL_UPDATE_LAUNCH_CONFIG",
+            "RUSTOK_INSTALL_LAUNCH_SUPERVISOR_PUBLIC_KEY",
+        )
     };
     let path = std::env::var_os(config_var)
         .ok_or_else(|| failed(format!("no independently provisioned {config_var}")))?;
@@ -345,10 +445,23 @@ async fn install_launch_command(args: &serde_json::Value, recovery: bool) -> Cli
         controller: update_controller(config.controller_endpoint)?,
     };
     let handoff = if recovery {
-        authorize_core_recovery_launch_file(host, &database_url, &config.launch_file, &config.schema_evidence).await
+        authorize_core_recovery_launch_file(
+            host,
+            &database_url,
+            &config.launch_file,
+            &config.schema_evidence,
+        )
+        .await
     } else {
-        authorize_core_update_launch_file(host, &database_url, &config.launch_file, &config.schema_evidence).await
-    }.map_err(failed)?;
+        authorize_core_update_launch_file(
+            host,
+            &database_url,
+            &config.launch_file,
+            &config.schema_evidence,
+        )
+        .await
+    }
+    .map_err(failed)?;
     Ok(CommandOutcome::success("").with_data(serde_json::to_value(handoff).map_err(failed)?))
 }
 
@@ -361,12 +474,21 @@ struct CoreUpdateWorkersConfig {
     tools: InstallerOperationsTools,
 }
 
-async fn install_workers_command(args: &serde_json::Value, recovery: bool) -> CliCoreResult<CommandOutcome> {
+async fn install_workers_command(
+    args: &serde_json::Value,
+    recovery: bool,
+) -> CliCoreResult<CommandOutcome> {
     let (root, database_ref) = update_target_options(args, false)?;
     let (config_var, key_var) = if recovery {
-        ("RUSTOK_INSTALL_RECOVERY_WORKERS_CONFIG", "RUSTOK_INSTALL_RECOVERY_WORKERS_SUPERVISOR_PUBLIC_KEY")
+        (
+            "RUSTOK_INSTALL_RECOVERY_WORKERS_CONFIG",
+            "RUSTOK_INSTALL_RECOVERY_WORKERS_SUPERVISOR_PUBLIC_KEY",
+        )
     } else {
-        ("RUSTOK_INSTALL_UPDATE_WORKERS_CONFIG", "RUSTOK_INSTALL_WORKERS_SUPERVISOR_PUBLIC_KEY")
+        (
+            "RUSTOK_INSTALL_UPDATE_WORKERS_CONFIG",
+            "RUSTOK_INSTALL_WORKERS_SUPERVISOR_PUBLIC_KEY",
+        )
     };
     let path = std::env::var_os(config_var)
         .ok_or_else(|| failed(format!("no independently provisioned {config_var}")))?;
@@ -385,7 +507,8 @@ async fn install_workers_command(args: &serde_json::Value, recovery: bool) -> Cl
         config.workers.authorize_recovery(host, &database_url).await
     } else {
         config.workers.authorize(host, &database_url).await
-    }.map_err(failed)?;
+    }
+    .map_err(failed)?;
     Ok(CommandOutcome::success("").with_data(serde_json::to_value(handoff).map_err(failed)?))
 }
 
@@ -407,9 +530,15 @@ async fn install_traffic_command(
 ) -> CliCoreResult<CommandOutcome> {
     let (root, reference) = update_target_options(args, false)?;
     let (config_var, key_var) = if recovery {
-        ("RUSTOK_INSTALL_RECOVERY_TRAFFIC_CONFIG", "RUSTOK_INSTALL_RECOVERY_TRAFFIC_SUPERVISOR_PUBLIC_KEY")
+        (
+            "RUSTOK_INSTALL_RECOVERY_TRAFFIC_CONFIG",
+            "RUSTOK_INSTALL_RECOVERY_TRAFFIC_SUPERVISOR_PUBLIC_KEY",
+        )
     } else {
-        ("RUSTOK_INSTALL_UPDATE_TRAFFIC_CONFIG", "RUSTOK_INSTALL_TRAFFIC_SUPERVISOR_PUBLIC_KEY")
+        (
+            "RUSTOK_INSTALL_UPDATE_TRAFFIC_CONFIG",
+            "RUSTOK_INSTALL_TRAFFIC_SUPERVISOR_PUBLIC_KEY",
+        )
     };
     let path = std::env::var_os(config_var)
         .ok_or_else(|| failed(format!("no independently provisioned {config_var}")))?;
@@ -423,22 +552,26 @@ async fn install_traffic_command(
         controller: update_controller(config.controller_endpoint)?,
     };
     let data = if inspect {
-        let observation = load_provisioned_json(&config.observation_file, "native readiness observation")?;
+        let observation =
+            load_provisioned_json(&config.observation_file, "native readiness observation")?;
         let plan = if recovery {
             host.inspect_recovery(&url, &observation).await
         } else {
             host.inspect(&url, &observation).await
-        }.map_err(failed)?;
+        }
+        .map_err(failed)?;
         serde_json::to_value(plan)
     } else {
         let key = std::env::var(key_var)
             .map_err(|_| failed(format!("no independently provisioned {key_var}")))?;
-        let evidence: CoreUpdateTraffic = load_provisioned_json(&config.traffic_file, "native traffic evidence")?;
+        let evidence: CoreUpdateTraffic =
+            load_provisioned_json(&config.traffic_file, "native traffic evidence")?;
         let handoff = if recovery {
             evidence.authorize_recovery(host, &url, &key).await
         } else {
             evidence.authorize(host, &url, &key).await
-        }.map_err(failed)?;
+        }
+        .map_err(failed)?;
         serde_json::to_value(handoff)
     };
     Ok(CommandOutcome::success("").with_data(data.map_err(failed)?))
@@ -462,9 +595,15 @@ async fn install_ingress_command(
 ) -> CliCoreResult<CommandOutcome> {
     let (root, reference) = update_target_options(args, false)?;
     let (config_var, key_var) = if recovery {
-        ("RUSTOK_INSTALL_RECOVERY_INGRESS_CONFIG", "RUSTOK_INSTALL_RECOVERY_INGRESS_SUPERVISOR_PUBLIC_KEY")
+        (
+            "RUSTOK_INSTALL_RECOVERY_INGRESS_CONFIG",
+            "RUSTOK_INSTALL_RECOVERY_INGRESS_SUPERVISOR_PUBLIC_KEY",
+        )
     } else {
-        ("RUSTOK_INSTALL_UPDATE_INGRESS_CONFIG", "RUSTOK_INSTALL_INGRESS_SUPERVISOR_PUBLIC_KEY")
+        (
+            "RUSTOK_INSTALL_UPDATE_INGRESS_CONFIG",
+            "RUSTOK_INSTALL_INGRESS_SUPERVISOR_PUBLIC_KEY",
+        )
     };
     let path = std::env::var_os(config_var)
         .ok_or_else(|| failed(format!("no independently provisioned {config_var}")))?;
@@ -483,17 +622,20 @@ async fn install_ingress_command(
             inspect_core_recovery_ingress(host, &url, &request).await
         } else {
             inspect_core_update_ingress(host, &url, &request).await
-        }.map_err(failed)?;
+        }
+        .map_err(failed)?;
         serde_json::to_value(plan)
     } else {
         let key = std::env::var(key_var)
             .map_err(|_| failed(format!("no independently provisioned {key_var}")))?;
-        let evidence: CoreUpdateIngress = load_provisioned_json(&config.ingress_file, "native ingress evidence")?;
+        let evidence: CoreUpdateIngress =
+            load_provisioned_json(&config.ingress_file, "native ingress evidence")?;
         let handoff = if recovery {
             evidence.authorize_recovery(host, &url, &key).await
         } else {
             evidence.authorize(host, &url, &key).await
-        }.map_err(failed)?;
+        }
+        .map_err(failed)?;
         serde_json::to_value(handoff)
     };
     Ok(CommandOutcome::success("").with_data(data.map_err(failed)?))
@@ -516,8 +658,9 @@ async fn install_recovery_cutover_command(
     inspect: bool,
 ) -> CliCoreResult<CommandOutcome> {
     let (root, reference) = update_target_options(args, false)?;
-    let path = std::env::var_os("RUSTOK_INSTALL_RECOVERY_CUTOVER_CONFIG")
-        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_RECOVERY_CUTOVER_CONFIG"))?;
+    let path = std::env::var_os("RUSTOK_INSTALL_RECOVERY_CUTOVER_CONFIG").ok_or_else(|| {
+        failed("no independently provisioned RUSTOK_INSTALL_RECOVERY_CUTOVER_CONFIG")
+    })?;
     let config: CoreRecoveryCutoverConfig =
         load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_RECOVERY_CUTOVER_CONFIG")?;
     let url = update_database_url(reference)?;
@@ -528,18 +671,31 @@ async fn install_recovery_cutover_command(
         tools: config.tools,
         controller: update_controller(config.controller_endpoint)?,
     };
-    let receipt = load_provisioned_json(&config.receipt_file, "Recovery ingress observation receipt")?;
+    let receipt =
+        load_provisioned_json(&config.receipt_file, "Recovery ingress observation receipt")?;
     let data = if inspect {
-        serde_json::to_value(inspect_core_recovery_cutover(host, &url, &receipt, config.node_id).await.map_err(failed)?)
+        serde_json::to_value(
+            inspect_core_recovery_cutover(host, &url, &receipt, config.node_id)
+                .await
+                .map_err(failed)?,
+        )
     } else {
-        let key = std::env::var("RUSTOK_INSTALL_RECOVERY_CUTOVER_PUBLIC_KEY")
-            .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_RECOVERY_CUTOVER_PUBLIC_KEY"))?;
+        let key = std::env::var("RUSTOK_INSTALL_RECOVERY_CUTOVER_PUBLIC_KEY").map_err(|_| {
+            failed("no independently provisioned RUSTOK_INSTALL_RECOVERY_CUTOVER_PUBLIC_KEY")
+        })?;
         let evidence: CoreRecoveryCutover =
             load_provisioned_json(&config.cutover_file, "signed Recovery cutover intent")?;
         if evidence.payload.node_id != config.node_id {
-            return Err(failed("signed Recovery intent differs from the provisioned node"));
+            return Err(failed(
+                "signed Recovery intent differs from the provisioned node",
+            ));
         }
-        serde_json::to_value(evidence.check(host, &url, &receipt, &key).await.map_err(failed)?)
+        serde_json::to_value(
+            evidence
+                .check(host, &url, &receipt, &key)
+                .await
+                .map_err(failed)?,
+        )
     };
     Ok(CommandOutcome::success("").with_data(data.map_err(failed)?))
 }
@@ -561,8 +717,9 @@ async fn install_update_serving_command(
     inspect: bool,
 ) -> CliCoreResult<CommandOutcome> {
     let (root, reference) = update_target_options(args, false)?;
-    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_SERVING_CONFIG")
-        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_UPDATE_SERVING_CONFIG"))?;
+    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_SERVING_CONFIG").ok_or_else(|| {
+        failed("no independently provisioned RUSTOK_INSTALL_UPDATE_SERVING_CONFIG")
+    })?;
     let config: CoreUpdateServingConfig =
         load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_UPDATE_SERVING_CONFIG")?;
     let url = update_database_url(reference)?;
@@ -573,15 +730,24 @@ async fn install_update_serving_command(
         tools: config.tools,
         controller: update_controller(config.controller_endpoint)?,
     };
-    let receipt = load_provisioned_json(&config.receipt_file, "native ingress observation receipt")?;
+    let receipt =
+        load_provisioned_json(&config.receipt_file, "native ingress observation receipt")?;
     let data = if inspect {
-        serde_json::to_value(inspect_core_update_serving(host, &url, &receipt, config.node_id).await.map_err(failed)?)
+        serde_json::to_value(
+            inspect_core_update_serving(host, &url, &receipt, config.node_id)
+                .await
+                .map_err(failed)?,
+        )
     } else {
-        let key = std::env::var("RUSTOK_INSTALL_SERVING_SUPERVISOR_PUBLIC_KEY")
-            .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_SERVING_SUPERVISOR_PUBLIC_KEY"))?;
-        let evidence: CoreUpdateServing = load_provisioned_json(&config.serving_file, "native serving evidence")?;
+        let key = std::env::var("RUSTOK_INSTALL_SERVING_SUPERVISOR_PUBLIC_KEY").map_err(|_| {
+            failed("no independently provisioned RUSTOK_INSTALL_SERVING_SUPERVISOR_PUBLIC_KEY")
+        })?;
+        let evidence: CoreUpdateServing =
+            load_provisioned_json(&config.serving_file, "native serving evidence")?;
         if evidence.payload.node_id != config.node_id || evidence.payload.receipt != receipt {
-            return Err(failed("signed serving approval differs from the provisioned node receipt"));
+            return Err(failed(
+                "signed serving approval differs from the provisioned node receipt",
+            ));
         }
         serde_json::to_value(evidence.authorize(host, &url, &key).await.map_err(failed)?)
     };
@@ -606,22 +772,29 @@ async fn install_update_activation_command(
     inspect: bool,
 ) -> CliCoreResult<CommandOutcome> {
     let (root, reference) = update_target_options(args, false)?;
-    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_ACTIVATION_CONFIG")
-        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_UPDATE_ACTIVATION_CONFIG"))?;
+    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_ACTIVATION_CONFIG").ok_or_else(|| {
+        failed("no independently provisioned RUSTOK_INSTALL_UPDATE_ACTIVATION_CONFIG")
+    })?;
     let config: CoreUpdateActivationConfig =
         load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_UPDATE_ACTIVATION_CONFIG")?;
     let approval = if inspect {
         None
     } else {
-        let key = std::env::var("RUSTOK_INSTALL_ACTIVATION_SUPERVISOR_PUBLIC_KEY")
-            .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_ACTIVATION_SUPERVISOR_PUBLIC_KEY"))?;
+        let key =
+            std::env::var("RUSTOK_INSTALL_ACTIVATION_SUPERVISOR_PUBLIC_KEY").map_err(|_| {
+                failed(
+                    "no independently provisioned RUSTOK_INSTALL_ACTIVATION_SUPERVISOR_PUBLIC_KEY",
+                )
+            })?;
         let evidence: CoreUpdateActivation =
             load_provisioned_json(&config.activation_file, "native activation evidence")?;
         if evidence.payload.node_id != config.node_id
             || evidence.payload.rollout_id != config.rollout_id
             || evidence.payload.lease_key != config.lease_key
         {
-            return Err(failed("signed activation does not match the provisioned node and lease"));
+            return Err(failed(
+                "signed activation does not match the provisioned node and lease",
+            ));
         }
         Some((evidence, key))
     };
@@ -634,12 +807,19 @@ async fn install_update_activation_command(
         controller: update_controller(config.controller_endpoint)?,
     };
     let data = match approval {
-        Some((evidence, key)) => serde_json::to_value(
-            evidence.authorize(host, &url, &key).await.map_err(failed)?,
-        ),
+        Some((evidence, key)) => {
+            serde_json::to_value(evidence.authorize(host, &url, &key).await.map_err(failed)?)
+        }
         None => serde_json::to_value(
-            inspect_core_update_activation(host, &url, config.rollout_id, config.lease_key, config.node_id)
-                .await.map_err(failed)?,
+            inspect_core_update_activation(
+                host,
+                &url,
+                config.rollout_id,
+                config.lease_key,
+                config.node_id,
+            )
+            .await
+            .map_err(failed)?,
         ),
     };
     Ok(CommandOutcome::success("").with_data(data.map_err(failed)?))
@@ -789,33 +969,106 @@ impl CommandProvider for InstallerCommandProvider {
                     .install_apply_command(&request.args, request.dry_run)
                     .await;
             }
-            ("install", "update-stage") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::Stage).await,
-            ("install", "update-drain-plan") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::DrainPlan).await,
-            ("install", "update-maintenance") => return install_update_maintenance_command(&request.args, false).await,
-            ("install", "recovery-drain-plan") => return install_recovery_plan_command(&request.args, RecoveryPlanCommand::Drain).await,
-            ("install", "recovery-maintenance") => return install_update_maintenance_command(&request.args, true).await,
-            ("install", "update-launch-plan") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::LaunchPlan).await,
-            ("install", "update-launch") => return install_launch_command(&request.args, false).await,
-            ("install", "recovery-launch-plan") => return install_recovery_plan_command(&request.args, RecoveryPlanCommand::Launch).await,
-            ("install", "recovery-launch") => return install_launch_command(&request.args, true).await,
-            ("install", "update-worker-plan") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::WorkerPlan).await,
-            ("install", "update-workers") => return install_workers_command(&request.args, false).await,
-            ("install", "recovery-worker-plan") => return install_recovery_plan_command(&request.args, RecoveryPlanCommand::Workers).await,
-            ("install", "recovery-workers") => return install_workers_command(&request.args, true).await,
-            ("install", "update-traffic-plan") => return install_traffic_command(&request.args, true, false).await,
-            ("install", "update-traffic") => return install_traffic_command(&request.args, false, false).await,
-            ("install", "recovery-traffic-plan") => return install_traffic_command(&request.args, true, true).await,
-            ("install", "recovery-traffic") => return install_traffic_command(&request.args, false, true).await,
-            ("install", "update-ingress-plan") => return install_ingress_command(&request.args, true, false).await,
-            ("install", "update-ingress") => return install_ingress_command(&request.args, false, false).await,
-            ("install", "recovery-cutover-plan") => return install_recovery_cutover_command(&request.args, true).await,
-            ("install", "recovery-cutover-check") => return install_recovery_cutover_command(&request.args, false).await,
-            ("install", "recovery-ingress-plan") => return install_ingress_command(&request.args, true, true).await,
-            ("install", "recovery-ingress") => return install_ingress_command(&request.args, false, true).await,
-            ("install", "update-serving-plan") => return install_update_serving_command(&request.args, true).await,
-            ("install", "update-serving") => return install_update_serving_command(&request.args, false).await,
-            ("install", "update-activate-plan") => return install_update_activation_command(&request.args, true).await,
-            ("install", "update-activate") => return install_update_activation_command(&request.args, false).await,
+            ("install", "update-stage") => {
+                return install_update_preparation_command(
+                    &request.args,
+                    UpdatePreparationCommand::Stage,
+                )
+                .await;
+            }
+            ("install", "update-drain-plan") => {
+                return install_update_preparation_command(
+                    &request.args,
+                    UpdatePreparationCommand::DrainPlan,
+                )
+                .await;
+            }
+            ("install", "update-maintenance") => {
+                return install_update_maintenance_command(&request.args, false).await;
+            }
+            ("install", "recovery-drain-plan") => {
+                return install_recovery_plan_command(&request.args, RecoveryPlanCommand::Drain)
+                    .await;
+            }
+            ("install", "recovery-maintenance") => {
+                return install_update_maintenance_command(&request.args, true).await;
+            }
+            ("install", "update-launch-plan") => {
+                return install_update_preparation_command(
+                    &request.args,
+                    UpdatePreparationCommand::LaunchPlan,
+                )
+                .await;
+            }
+            ("install", "update-launch") => {
+                return install_launch_command(&request.args, false).await;
+            }
+            ("install", "recovery-launch-plan") => {
+                return install_recovery_plan_command(&request.args, RecoveryPlanCommand::Launch)
+                    .await;
+            }
+            ("install", "recovery-launch") => {
+                return install_launch_command(&request.args, true).await;
+            }
+            ("install", "update-worker-plan") => {
+                return install_update_preparation_command(
+                    &request.args,
+                    UpdatePreparationCommand::WorkerPlan,
+                )
+                .await;
+            }
+            ("install", "update-workers") => {
+                return install_workers_command(&request.args, false).await;
+            }
+            ("install", "recovery-worker-plan") => {
+                return install_recovery_plan_command(&request.args, RecoveryPlanCommand::Workers)
+                    .await;
+            }
+            ("install", "recovery-workers") => {
+                return install_workers_command(&request.args, true).await;
+            }
+            ("install", "update-traffic-plan") => {
+                return install_traffic_command(&request.args, true, false).await;
+            }
+            ("install", "update-traffic") => {
+                return install_traffic_command(&request.args, false, false).await;
+            }
+            ("install", "recovery-traffic-plan") => {
+                return install_traffic_command(&request.args, true, true).await;
+            }
+            ("install", "recovery-traffic") => {
+                return install_traffic_command(&request.args, false, true).await;
+            }
+            ("install", "update-ingress-plan") => {
+                return install_ingress_command(&request.args, true, false).await;
+            }
+            ("install", "update-ingress") => {
+                return install_ingress_command(&request.args, false, false).await;
+            }
+            ("install", "recovery-cutover-plan") => {
+                return install_recovery_cutover_command(&request.args, true).await;
+            }
+            ("install", "recovery-cutover-check") => {
+                return install_recovery_cutover_command(&request.args, false).await;
+            }
+            ("install", "recovery-ingress-plan") => {
+                return install_ingress_command(&request.args, true, true).await;
+            }
+            ("install", "recovery-ingress") => {
+                return install_ingress_command(&request.args, false, true).await;
+            }
+            ("install", "update-serving-plan") => {
+                return install_update_serving_command(&request.args, true).await;
+            }
+            ("install", "update-serving") => {
+                return install_update_serving_command(&request.args, false).await;
+            }
+            ("install", "update-activate-plan") => {
+                return install_update_activation_command(&request.args, true).await;
+            }
+            ("install", "update-activate") => {
+                return install_update_activation_command(&request.args, false).await;
+            }
             ("install", "status") => return self.install_status_command().await,
             ("starter", "import") => {
                 return self
@@ -1004,8 +1257,7 @@ impl InstallerCommandProvider {
         }
 
         let registry = rustok_distribution::build_registry();
-        let ports = SeaOrmInstallerApplyPorts::new(&registry)
-            .with_deployment(deployment);
+        let ports = SeaOrmInstallerApplyPorts::new(&registry).with_deployment(deployment);
         let output = execute_install_apply(&ports, plan, parse_apply_options(args)?)
             .await
             .map_err(failed)?;

@@ -37,11 +37,15 @@ fn reaction_binding(auth: Option<&AuthContext>) -> Option<ReactionBinding> {
     // Never downgrade an expired, restricted or partially observed pair
     // to guest just because its usable bearer is absent.
     let actor = match (session, user) {
-        (Some(session), Some(user)) if context.access_token.as_ref() == Some(&session.token)
-            && context.tenant_slug.as_ref() == Some(&session.tenant) => Some(user.id),
+        (Some(session), Some(user))
+            if context.access_token.as_ref() == Some(&session.token)
+                && context.tenant_slug.as_ref() == Some(&session.tenant) =>
+        {
+            Some(user.id)
+        }
         (None, None) if context.access_token.is_none() => {
-            context.tenant_slug = rustok_auth_ui::ui::leptos::storage::get_tenant()
-                .or(context.tenant_slug);
+            context.tenant_slug =
+                rustok_auth_ui::ui::leptos::storage::get_tenant().or(context.tenant_slug);
             None
         }
         _ => return None,
@@ -56,7 +60,11 @@ fn reaction_binding(auth: Option<&AuthContext>) -> Option<ReactionBinding> {
     if auth.client_scope() != scope {
         return None;
     }
-    Some(ReactionBinding { generation: scope.generation, context, actor })
+    Some(ReactionBinding {
+        generation: scope.generation,
+        context,
+        actor,
+    })
 }
 
 #[component]
@@ -145,7 +153,10 @@ fn ReactionSession(
 
     let session_owner = Owner::current();
     let on_toggle = Callback::new(move |(reaction, action): (String, ReactionAction)| {
-        if !authenticated || is_current.try_run(()) != Some(true) || mutation_busy.try_get_untracked() != Some(false) {
+        if !authenticated
+            || is_current.try_run(()) != Some(true)
+            || mutation_busy.try_get_untracked() != Some(false)
+        {
             return;
         }
         let context = mutation_context.clone();
@@ -304,7 +315,8 @@ mod tests {
         let original = ReactionBinding {
             generation: 1,
             context: transport::ReactionStorefrontTransportContext::new(
-                Some("access".into()), Some("shop".into()),
+                Some("access".into()),
+                Some("shop".into()),
             ),
             actor: Some("actor".into()),
         };

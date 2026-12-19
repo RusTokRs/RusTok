@@ -18,6 +18,8 @@ pub use core::page_builder::{
     blog_widget_preview_contribution, build_blog_admin_contribution_registry,
     register_blog_fly_widgets,
 };
+#[cfg(feature = "ssr")]
+pub use model::{BlogPublishedArticleOption, BlogTagOption};
 pub use model::{
     BlogWidgetIssue, BlogWidgetPreviewRequest, BlogWidgetPropertyRequest, BlogWidgetPropertySchema,
     BlogWidgetValidation, BlogWidgetValidationRequest,
@@ -31,8 +33,6 @@ pub use transport::{
     load_page_builder_category_options, load_page_builder_published_articles,
     load_page_builder_tag_options,
 };
-#[cfg(feature = "ssr")]
-pub use model::{BlogPublishedArticleOption, BlogTagOption};
 pub use ui::BlogAdmin;
 
 #[cfg(test)]

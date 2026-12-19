@@ -343,14 +343,16 @@ fn map_admin_order_change_apply_error(
             "apply_change",
             source,
         ),
-        OrderChangeOrchestrationError::Payment(source) => super::payments::map_payment_command_error(
-            context.tenant_id,
-            context.actor_id,
-            context.order_change_id.unwrap_or_default(),
-            "exchange_difference_refund",
-            command_context,
-            source,
-        ),
+        OrderChangeOrchestrationError::Payment(source) => {
+            super::payments::map_payment_command_error(
+                context.tenant_id,
+                context.actor_id,
+                context.order_change_id.unwrap_or_default(),
+                "exchange_difference_refund",
+                command_context,
+                source,
+            )
+        }
         OrderChangeOrchestrationError::PostOrder(source) => {
             map_admin_order_change_orchestration_error(context, source)
         }

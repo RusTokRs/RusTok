@@ -40,7 +40,11 @@ impl EditorialPage {
         category: Option<&str>,
         tag: &str,
     ) -> Option<String> {
-        if !self.latest.iter().any(|post| category.is_none_or(|id| post.category_id.as_deref() == Some(id))) {
+        if !self
+            .latest
+            .iter()
+            .any(|post| category.is_none_or(|id| post.category_id.as_deref() == Some(id)))
+        {
             return None;
         }
         let base = category.map_or_else(|| archive_href(index), |id| category_href(index, id));
@@ -104,8 +108,14 @@ mod tests {
     #[test]
     fn publication_date_uses_the_locale_and_the_utc_day() {
         let instant = "2026-12-18T00:10:00+03:00";
-        assert_eq!(format_publication_date(instant, "en-US").as_deref(), Some("Dec 17, 2026"));
-        assert_eq!(format_publication_date(instant, "de-DE").as_deref(), Some("17.12.2026"));
+        assert_eq!(
+            format_publication_date(instant, "en-US").as_deref(),
+            Some("Dec 17, 2026")
+        );
+        assert_eq!(
+            format_publication_date(instant, "de-DE").as_deref(),
+            Some("17.12.2026")
+        );
         assert!(format_publication_date("unknown", "en-US").is_none());
     }
 
@@ -133,25 +143,40 @@ mod tests {
     fn tagged_archive_retains_both_filters_only_when_latest_confirms_them() {
         let mut latest = posts();
         let featured = latest.remove(0);
-        let page = EditorialPage { featured: Some(featured), latest };
+        let page = EditorialPage {
+            featured: Some(featured),
+            latest,
+        };
         assert_eq!(
-            page.latest_collection_archive_href("/ru/stati", None, "rust & web").as_deref(),
+            page.latest_collection_archive_href("/ru/stati", None, "rust & web")
+                .as_deref(),
             Some("/ru/stati?view=archive&tag=rust%20%26%20web"),
         );
         assert_eq!(
-            page.latest_collection_archive_href("/ru/stati", Some("2"), "rust & web").as_deref(),
+            page.latest_collection_archive_href("/ru/stati", Some("2"), "rust & web")
+                .as_deref(),
             Some("/ru/stati?view=archive&category=2&tag=rust%20%26%20web"),
         );
-        assert!(page.latest_collection_archive_href("/ru/stati", Some("1"), "rust").is_none(),
-            "a separately selected featured article cannot confirm a tagged collection");
-        assert!(EditorialPage::default().latest_collection_archive_href("/ru/stati", None, "rust").is_none());
+        assert!(
+            page.latest_collection_archive_href("/ru/stati", Some("1"), "rust")
+                .is_none(),
+            "a separately selected featured article cannot confirm a tagged collection"
+        );
+        assert!(
+            EditorialPage::default()
+                .latest_collection_archive_href("/ru/stati", None, "rust")
+                .is_none()
+        );
     }
 
     #[test]
     fn category_archive_uses_only_the_saved_category_in_the_public_feed() {
         let mut latest = posts();
         let featured = latest.remove(0);
-        let page = EditorialPage { featured: Some(featured), latest };
+        let page = EditorialPage {
+            featured: Some(featured),
+            latest,
+        };
         assert_eq!(
             page.category_archive_href("/ru/stati", "2").as_deref(),
             Some("/ru/stati?view=archive&category=2"),
@@ -162,7 +187,11 @@ mod tests {
             Some("/ru/stati?view=archive&category=1"),
         );
         assert!(page.category_archive_href("/ru/stati", "9").is_none());
-        assert!(EditorialPage::default().category_archive_href("/ru/stati", "2").is_none());
+        assert!(
+            EditorialPage::default()
+                .category_archive_href("/ru/stati", "2")
+                .is_none()
+        );
     }
 
     fn posts() -> Vec<BlogPostListItem> {

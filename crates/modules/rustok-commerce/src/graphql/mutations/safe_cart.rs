@@ -58,7 +58,9 @@ mod cart_context_boundary {
                 false,
                 "tenant_boundary",
             ),
-            StoreContextError::RegionBoundary { retryable: true, .. } => (
+            StoreContextError::RegionBoundary {
+                retryable: true, ..
+            } => (
                 "Store context is temporarily unavailable",
                 "STORE_CONTEXT_TEMPORARILY_UNAVAILABLE",
                 true,

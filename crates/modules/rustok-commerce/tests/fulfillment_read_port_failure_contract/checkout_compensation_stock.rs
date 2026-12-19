@@ -85,7 +85,10 @@ impl StockPhase {
     fn checkpointed(self) -> bool {
         matches!(
             self,
-            Self::Confirmed | Self::ConfirmedForAdoption | Self::MismatchedConfirmedVariant | Self::MismatchedConfirmedLocation
+            Self::Confirmed
+                | Self::ConfirmedForAdoption
+                | Self::MismatchedConfirmedVariant
+                | Self::MismatchedConfirmedLocation
         )
     }
 }
@@ -425,7 +428,8 @@ impl StockRecoveryProof {
     }
 
     pub(super) async fn assert(&self, fixture: &CompensationFixture, released: bool) {
-        self.assert_state(fixture, released, released, released).await;
+        self.assert_state(fixture, released, released, released)
+            .await;
     }
 
     pub(super) async fn assert_late_reserve_refused(&self, fixture: &CompensationFixture) {
@@ -516,7 +520,12 @@ impl StockRecoveryProof {
             .unwrap()
             .unwrap();
         assert_eq!(owner_row.line_item_id, Some(order_line_item_id));
-        assert!(owner_row.metadata.get("identity_release_quantity").is_none());
+        assert!(
+            owner_row
+                .metadata
+                .get("identity_release_quantity")
+                .is_none()
+        );
         let saved = CheckoutInventoryReservationJournal::new(fixture.db.clone())
             .get(fixture.operation.tenant_id, self.reservation)
             .await

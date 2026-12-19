@@ -59,9 +59,10 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
             tenant: tenant.get()?,
         })
     });
-    let can_edit = Signal::derive(move || user.get().is_some_and(|user| {
-        effective_permissions_grant(&user.permissions, "pages:manage")
-    }));
+    let can_edit = Signal::derive(move || {
+        user.get()
+            .is_some_and(|user| effective_permissions_grant(&user.permissions, "pages:manage"))
+    });
     let (channel, set_channel) = signal(String::new());
     let (target, set_target) = signal(CHANNEL_DEFAULT.to_string());
     let busy = RwSignal::new(false);
@@ -73,7 +74,8 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
         |(session, token)| async move {
             let session = session?;
             let result = transport::fetch_homepage_channels(token, Some(session.tenant.clone()))
-                .await.map_err(|_| ());
+                .await
+                .map_err(|_| ());
             Some((session, result))
         },
     );
@@ -96,9 +98,14 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
         if raw == CHANNEL_DEFAULT {
             return selected_channel.get().is_some();
         }
-        Uuid::parse_str(raw.as_str()).ok().is_some_and(|id| selected_channel.get().is_some_and(|channel| {
-            channel.targets.iter().any(|target| target.id == id && target.supports_pages)
-        }))
+        Uuid::parse_str(raw.as_str()).ok().is_some_and(|id| {
+            selected_channel.get().is_some_and(|channel| {
+                channel
+                    .targets
+                    .iter()
+                    .any(|target| target.id == id && target.supports_pages)
+            })
+        })
     });
     let scope = Signal::derive(move || {
         let channel = selected_channel.get()?;
@@ -110,14 +117,21 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
             channel.targets.iter().find(|target| target.id == id)?;
             Some(id)
         };
-        Some(Scope { session: session.get()?, channel: channel.id, target })
+        Some(Scope {
+            session: session.get()?,
+            channel: channel.id,
+            target,
+        })
     });
     let workspace = Resource::new(
         move || (scope.get(), token.get(), refresh.get()),
         |(scope, token, epoch)| async move {
             let scope = scope?;
             let result = transport::fetch_homepage_workspace(
-                token, Some(scope.session.tenant.clone()), scope.channel, scope.target,
+                token,
+                Some(scope.session.tenant.clone()),
+                scope.channel,
+                scope.target,
             )
             .await
             .ok()
@@ -137,7 +151,10 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
         refresh.update(|epoch| *epoch = epoch.wrapping_add(1));
     };
     let heading = text("pages-homepages-title", "Homepages");
-    let description = text("pages-homepages-help", "Choose a channel and a delivery target. Empty targets inherit only that channel’s default.");
+    let description = text(
+        "pages-homepages-help",
+        "Choose a channel and a delivery target. Empty targets inherit only that channel’s default.",
+    );
     let channel_label = text("pages-homepages-channel", "Channel");
     let target_label = text("pages-homepages-target", "Delivery target");
     let default_label = text("pages-homepages-default", "Channel default");
@@ -351,21 +368,35 @@ fn AssignmentEditor(
     on_save: Callback<HomepageAssignmentInput>,
 ) -> impl IntoView {
     let text = |key, fallback| t(Some(&locale), key, fallback);
-    let locales: Vec<_> = snapshot.locales.iter().map(|value| SelectOption::new(value, value)).collect();
-    let sections: Vec<_> = snapshot.sections.iter().filter_map(|section| {
-        section_label(&locale, &section.key).map(|label| SelectOption::new(&section.key, label))
-    }).collect();
+    let locales: Vec<_> = snapshot
+        .locales
+        .iter()
+        .map(|value| SelectOption::new(value, value))
+        .collect();
+    let sections: Vec<_> = snapshot
+        .sections
+        .iter()
+        .filter_map(|section| {
+            section_label(&locale, &section.key).map(|label| SelectOption::new(&section.key, label))
+        })
+        .collect();
     if locales.is_empty() || sections.is_empty() {
         return view! {
             <p>{text("pages-homepages-no-slots", "No languages or homepage sections are available for this scope.")}</p>
         }.into_any();
     }
-    let initial_locale = previous_slot.as_ref().map(|(locale, _)| locale)
+    let initial_locale = previous_slot
+        .as_ref()
+        .map(|(locale, _)| locale)
         .filter(|locale| locales.iter().any(|option| &option.value == *locale))
-        .cloned().unwrap_or_else(|| locales[0].value.clone());
-    let initial_section = previous_slot.as_ref().map(|(_, section)| section)
+        .cloned()
+        .unwrap_or_else(|| locales[0].value.clone());
+    let initial_section = previous_slot
+        .as_ref()
+        .map(|(_, section)| section)
         .filter(|section| sections.iter().any(|option| &option.value == *section))
-        .cloned().unwrap_or_else(|| sections[0].value.clone());
+        .cloned()
+        .unwrap_or_else(|| sections[0].value.clone());
     let (active_locale, set_locale) = signal(initial_locale);
     let (active_section, set_section) = signal(initial_section);
     let ui_locale = StoredValue::new(locale.clone());

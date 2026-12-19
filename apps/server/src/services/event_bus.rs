@@ -156,13 +156,14 @@ fn shared_event_transport(ctx: &ServerRuntimeContext) -> Option<Arc<dyn EventTra
 /// Reliability alone does not establish owner-transaction admission.
 pub(crate) fn durable_transactional_writer_available(ctx: &ServerRuntimeContext) -> bool {
     use rustok_core::events::ReliabilityLevel;
-    ctx.shared_get::<Arc<EventRuntime>>().is_some_and(|runtime| {
-        runtime.transport.supports_transactional_writes()
-            && matches!(
-                runtime.transport.reliability_level(),
-                ReliabilityLevel::Outbox | ReliabilityLevel::Streaming
-            )
-    })
+    ctx.shared_get::<Arc<EventRuntime>>()
+        .is_some_and(|runtime| {
+            runtime.transport.supports_transactional_writes()
+                && matches!(
+                    runtime.transport.reliability_level(),
+                    ReliabilityLevel::Outbox | ReliabilityLevel::Streaming
+                )
+        })
 }
 
 fn ensure_event_forwarder(ctx: &ServerRuntimeContext, bus: Arc<EventBus>) {
@@ -662,14 +663,14 @@ pub(crate) async fn with_events_acceptance_runtime<F, Fut>(
 ) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>
 where
     F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>>,
+    Fut: std::future::Future<
+            Output = std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>,
+        >,
 {
     use crate::services::app_lifecycle::{
         admit_iggy_journal_for_bootstrap, shutdown_runtime_workers,
     };
-    use crate::services::event_transport_factory::{
-        IggyConnectorInstalled, build_event_runtime,
-    };
+    use crate::services::event_transport_factory::{IggyConnectorInstalled, build_event_runtime};
 
     // This fixture explicitly includes the connector in its serving manifest.
     // The normal Events startup still validates the selected profile and route.
@@ -1385,11 +1386,12 @@ mod tests {
             Arc::new(rustok_core::events::MemoryTransport::with_capacity(8));
         ctx.shared_insert(memory);
         assert!(!super::durable_transactional_writer_available(&ctx));
-        let outbox: Arc<dyn EventTransport> =
-            Arc::new(rustok_outbox::OutboxTransport::new(db));
+        let outbox: Arc<dyn EventTransport> = Arc::new(rustok_outbox::OutboxTransport::new(db));
         ctx.shared_insert(outbox.clone());
-        assert!(!super::durable_transactional_writer_available(&ctx),
-            "a standalone transport is not an admitted Events runtime");
+        assert!(
+            !super::durable_transactional_writer_available(&ctx),
+            "a standalone transport is not an admitted Events runtime"
+        );
 
         // Exercise capability checks on the admitted graph, including its
         // precedence over the standalone writer. No network is needed.
@@ -1409,7 +1411,10 @@ mod tests {
                 channel_capacity: 8,
                 relay_fallback_active: false,
             }));
-            assert_eq!(super::durable_transactional_writer_available(&ctx), expected);
+            assert_eq!(
+                super::durable_transactional_writer_available(&ctx),
+                expected
+            );
         }
     }
 

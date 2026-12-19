@@ -1,7 +1,7 @@
 //! Terminal non-published reservations for drained restores.
+use crate::backend::SupportedBackend;
 use sea_orm::ConnectionTrait;
 use sea_orm_migration::prelude::*;
-use crate::backend::SupportedBackend;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -42,7 +42,9 @@ const PUT_REFERENCE: &str = r#"EXISTS (SELECT 1 FROM module_artifact_data_snapsh
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
@@ -52,12 +54,16 @@ impl MigrationTrait for Migration {
             SupportedBackend::Sqlite => "TEXT",
         };
         if backend == SupportedBackend::Postgres {
-            db.execute_unprepared("LOCK TABLE module_artifact_data_physical_keys IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            db.execute_unprepared(
+                "LOCK TABLE module_artifact_data_physical_keys IN ACCESS EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
         }
         db.execute_unprepared(&format!(
             "ALTER TABLE module_artifact_data_physical_keys ADD COLUMN abandoned_at {time} NULL
              CHECK (abandoned_at IS NULL OR (state='reserved' AND retired_at IS NULL))"
-        )).await?;
+        ))
+        .await?;
         match backend {
             SupportedBackend::Postgres => {
                 db.execute_unprepared(&format!(
@@ -127,6 +133,8 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Abandoned physical key identities cannot be reopened safely".into()))
+        Err(DbErr::Migration(
+            "Abandoned physical key identities cannot be reopened safely".into(),
+        ))
     }
 }

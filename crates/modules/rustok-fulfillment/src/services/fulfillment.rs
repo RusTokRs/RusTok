@@ -24,21 +24,11 @@ use super::provider_operation::{
     PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PROVIDER_OPERATION_SUCCEEDED,
 };
 use crate::dto::{
-    CancelFulfillmentInput,
-    CreateFulfillmentInput,
-    CreateShippingOptionInput,
-    DeliverFulfillmentInput,
-    FulfillmentItemQuantityInput,
-    FulfillmentItemResponse,
-    FulfillmentResponse,
-    ListFulfillmentsInput,
-    ReopenFulfillmentInput,
-    ReshipFulfillmentInput,
-    ShipFulfillmentInput,
-    ShippingOptionTranslationInput,
-    UpdateShippingOptionInput,
+    CancelFulfillmentInput, CreateFulfillmentInput, CreateShippingOptionInput,
+    DeliverFulfillmentInput, FulfillmentItemQuantityInput, FulfillmentItemResponse,
+    FulfillmentResponse, ListFulfillmentsInput, ReopenFulfillmentInput, ReshipFulfillmentInput,
+    ShipFulfillmentInput, ShippingOptionTranslationInput, UpdateShippingOptionInput,
 };
-use rustok_fulfillment_ports::{ShippingOptionResponse, ShippingOptionTranslationResponse};
 use crate::entities;
 use crate::error::{FulfillmentError, FulfillmentResult};
 use crate::providers::{
@@ -51,6 +41,7 @@ use crate::shipment_stock::{
 use crate::translation_changes::{
     ShippingOptionTranslationChangeLifecycle, record_shipping_option_translation_change_in_tx,
 };
+use rustok_fulfillment_ports::{ShippingOptionResponse, ShippingOptionTranslationResponse};
 
 use super::shipping_option_translation::{
     ShippingOptionTranslationExactLocaleError,
@@ -2627,7 +2618,9 @@ fn merge_fulfillment_metadata(
     strip_fulfillment_identity_metadata(merged)
 }
 
-pub(crate) fn strip_fulfillment_metadata(value: serde_json::Value) -> FulfillmentResult<serde_json::Value> {
+pub(crate) fn strip_fulfillment_metadata(
+    value: serde_json::Value,
+) -> FulfillmentResult<serde_json::Value> {
     let value = match value {
         Value::Object(_) => value,
         _ => {

@@ -12,7 +12,11 @@ pub fn generated_providers(runtime: &RuntimeComposition) -> Vec<Box<dyn CommandP
         // core / core
         rustok_cli_platform::command_provider(runtime),
         // media / media
-        #[cfg(any(feature = "content", feature = "digital-case", feature = "full-distribution"))]
+        #[cfg(any(
+            feature = "content",
+            feature = "digital-case",
+            feature = "full-distribution"
+        ))]
         rustok_media_cli::command_provider(runtime),
         // modules / module
         rustok_modules_cli::command_provider(runtime),

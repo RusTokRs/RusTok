@@ -3,9 +3,8 @@
 use std::borrow::Cow;
 
 fn spreadsheet_text(value: &str) -> Cow<'_, [u8]> {
-    let trimmed = value.trim_start_matches(|character: char| {
-        character.is_whitespace() || character == '\u{feff}'
-    });
+    let trimmed = value
+        .trim_start_matches(|character: char| character.is_whitespace() || character == '\u{feff}');
     if value.starts_with(['\t', '\r', '\n']) || trimmed.starts_with(['=', '+', '-', '@']) {
         Cow::Owned(format!("'{value}").into_bytes())
     } else {
@@ -32,7 +31,9 @@ pub fn encode_csv(
     for row in rows {
         writer.write_record(row.iter().map(|value| spreadsheet_text(value)))?;
     }
-    writer.into_inner().map_err(|error| error.into_error().into())
+    writer
+        .into_inner()
+        .map_err(|error| error.into_error().into())
 }
 
 #[cfg(test)]

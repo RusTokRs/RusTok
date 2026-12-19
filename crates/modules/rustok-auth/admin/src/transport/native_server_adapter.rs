@@ -361,8 +361,7 @@ pub async fn user_details_native(id: String) -> Result<UserDetailsSnapshot, Serv
             return Err(ServerFnError::new("users:read required"));
         }
 
-        let user_id =
-            Uuid::parse_str(&id).map_err(|_| server_error("Invalid user ID"))?;
+        let user_id = Uuid::parse_str(&id).map_err(|_| server_error("Invalid user ID"))?;
         if user_id.is_nil() {
             return Err(server_error("user id must not be nil"));
         }
@@ -1026,7 +1025,10 @@ fn parse_app_type(value: &str) -> AppType {
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/list-oauth-apps")]
-pub async fn list_oauth_apps_native(scope: UserAdminScope, limit: i64) -> Result<Vec<OAuthApp>, ServerFnError> {
+pub async fn list_oauth_apps_native(
+    scope: UserAdminScope,
+    limit: i64,
+) -> Result<Vec<OAuthApp>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         let (context, runtime) = oauth_mutation_context(&scope).await?;
@@ -1086,7 +1088,9 @@ fn oauth_app_from_mutation_record(record: rustok_auth::OAuthAppMutationRecord) -
 }
 
 #[cfg(feature = "ssr")]
-async fn oauth_mutation_context(expected_scope: &UserAdminScope) -> Result<
+async fn oauth_mutation_context(
+    expected_scope: &UserAdminScope,
+) -> Result<
     (
         rustok_auth::AuthAdminMutationContext,
         rustok_auth::OAuthAdminRuntime,
@@ -1122,7 +1126,8 @@ async fn oauth_mutation_context(expected_scope: &UserAdminScope) -> Result<
 
 #[server(prefix = "/api/fn", endpoint = "admin/create-oauth-app")]
 pub async fn create_oauth_app_native(
-    scope: UserAdminScope, input: CreateOAuthAppInput,
+    scope: UserAdminScope,
+    input: CreateOAuthAppInput,
 ) -> Result<super::CreateOAuthAppResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -1168,7 +1173,8 @@ pub async fn create_oauth_app_native(
 
 #[server(prefix = "/api/fn", endpoint = "admin/update-oauth-app")]
 pub async fn update_oauth_app_native(
-    scope: UserAdminScope, id: uuid::Uuid,
+    scope: UserAdminScope,
+    id: uuid::Uuid,
     input: UpdateOAuthAppInput,
 ) -> Result<OAuthApp, ServerFnError> {
     #[cfg(feature = "ssr")]
@@ -1207,7 +1213,8 @@ pub async fn update_oauth_app_native(
 
 #[server(prefix = "/api/fn", endpoint = "admin/rotate-oauth-app-secret")]
 pub async fn rotate_oauth_app_secret_native(
-    scope: UserAdminScope, id: uuid::Uuid,
+    scope: UserAdminScope,
+    id: uuid::Uuid,
 ) -> Result<super::RotateOAuthAppSecretResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -1235,7 +1242,10 @@ pub async fn rotate_oauth_app_secret_native(
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/revoke-oauth-app")]
-pub async fn revoke_oauth_app_native(scope: UserAdminScope, id: uuid::Uuid) -> Result<uuid::Uuid, ServerFnError> {
+pub async fn revoke_oauth_app_native(
+    scope: UserAdminScope,
+    id: uuid::Uuid,
+) -> Result<uuid::Uuid, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         if id.is_nil() {

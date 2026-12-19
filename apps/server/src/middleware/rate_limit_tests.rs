@@ -689,8 +689,12 @@ async fn distributed_limiter_never_admits_from_local_memory_after_redis_failure(
     )
     .expect("configured distributed limiter");
     let result = tokio::time::timeout(Duration::from_secs(6), limiter.check_rate_limit("client"))
-        .await.expect("Redis admission must settle within bounded I/O");
-    assert!(matches!(result, Err(RateLimitCheckError::BackendUnavailable(_))));
+        .await
+        .expect("Redis admission must settle within bounded I/O");
+    assert!(matches!(
+        result,
+        Err(RateLimitCheckError::BackendUnavailable(_))
+    ));
     assert!(limiter.is_distributed());
     assert_eq!(limiter.backend_kind(), "redis");
     drop(listener);

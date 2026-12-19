@@ -3,8 +3,8 @@ use leptos::task::spawn_local;
 use rustok_auth_ui::model::ClientAuthScope;
 use rustok_auth_ui::ui::leptos::storage::matches_request_tenant;
 use rustok_auth_ui::ui::leptos::{AuthContext, use_auth};
-use rustok_ui_core::UiRouteContext;
 use rustok_forms_leptos::{FormField, FormInput, FormLabel};
+use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Input as DesignInput, Label};
 
@@ -334,8 +334,11 @@ fn EmailChangeForm(
             }
             match result {
                 Ok(confirmed_email) => {
-                    let reconciled = auth.reconcile_account_email(active, &actor, &confirmed_email).await;
-                    if busy.try_get_untracked().is_none() || auth.client_scope_untracked() != active {
+                    let reconciled = auth
+                        .reconcile_account_email(active, &actor, &confirmed_email)
+                        .await;
+                    if busy.try_get_untracked().is_none() || auth.client_scope_untracked() != active
+                    {
                         return;
                     }
                     if reconciled {
@@ -353,16 +356,23 @@ fn EmailChangeForm(
                 }
                 Err(_) => {
                     let refreshed = auth.refresh_account_email(active, &actor).await;
-                    if busy.try_get_untracked().is_none() || auth.client_scope_untracked() != active {
+                    if busy.try_get_untracked().is_none() || auth.client_scope_untracked() != active
+                    {
                         return;
                     }
                     if !refreshed {
                         reconciliation_required.set(true);
                     }
                     let (key, fallback) = if refreshed {
-                        ("profile.emailChangeUnconfirmed", "Email change not confirmed. The current address was refreshed. Review it before requesting a new token.")
+                        (
+                            "profile.emailChangeUnconfirmed",
+                            "Email change not confirmed. The current address was refreshed. Review it before requesting a new token.",
+                        )
                     } else {
-                        ("profile.emailChangeRecoveryRequired", "Email change not confirmed and the current address could not be refreshed. Reload this page before requesting a new token.")
+                        (
+                            "profile.emailChangeRecoveryRequired",
+                            "Email change not confirmed and the current address could not be refreshed. Reload this page before requesting a new token.",
+                        )
                     };
                     error.set(Some(t_local(key, fallback)));
                 }

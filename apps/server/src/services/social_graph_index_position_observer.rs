@@ -169,10 +169,7 @@ async fn position_observer_loop(
 
         if observer.is_none() {
             match runtime
-                .open_position_observer(
-                    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-                    SOCIAL_GRAPH_INDEX_TOPIC,
-                )
+                .open_position_observer(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC)
                 .await
             {
                 Ok(connected) => observer = Some(connected),

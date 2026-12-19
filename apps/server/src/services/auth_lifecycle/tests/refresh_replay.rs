@@ -62,7 +62,11 @@ async fn refresh_retry_proof_recovers_both_cookie_outcomes_without_rotating_agai
     .expect("login");
     let first_claims = decode_access_token(&config, &first.access_token).unwrap();
     assert!(first_claims.jti.is_none());
-    assert!(first_claims.direct_nonce.is_some_and(|nonce| !nonce.is_nil()));
+    assert!(
+        first_claims
+            .direct_nonce
+            .is_some_and(|nonce| !nonce.is_nil())
+    );
     let mut access_tokens = std::collections::HashSet::from([first.access_token.clone()]);
     let mut nonces = std::collections::HashSet::from([first_claims.direct_nonce.unwrap()]);
     let proof_raw = "a1".repeat(32);

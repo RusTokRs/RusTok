@@ -2,8 +2,8 @@
 //! or change assignments, readiness, ingress or the observed release.
 use super::native_drain::native_drain_transaction;
 use super::native_launch::{
-    load_confirmed_native_boot, load_confirmed_native_recovery_boot,
-    load_current_launch_decision, load_launch_plan, load_recovery_launch_plan,
+    load_confirmed_native_boot, load_confirmed_native_recovery_boot, load_current_launch_decision,
+    load_launch_plan, load_recovery_launch_plan,
 };
 use super::*;
 
@@ -76,7 +76,8 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         node_id: &str,
     ) -> Result<(ModuleStaticNativeWorkerPlan, DateTime<Utc>), ModuleStaticDistributionRolloutError>
     {
-        self.inspect_current_worker_plan(rollout_id, node_id, false).await
+        self.inspect_current_worker_plan(rollout_id, node_id, false)
+            .await
     }
 
     pub async fn inspect_current_native_recovery_worker_plan(
@@ -85,7 +86,8 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         node_id: &str,
     ) -> Result<(ModuleStaticNativeWorkerPlan, DateTime<Utc>), ModuleStaticDistributionRolloutError>
     {
-        self.inspect_current_worker_plan(rollout_id, node_id, true).await
+        self.inspect_current_worker_plan(rollout_id, node_id, true)
+            .await
     }
 
     async fn inspect_current_worker_plan(
@@ -340,7 +342,10 @@ async fn load_worker_plan(
     } else {
         load_confirmed_native_boot(tx, boot).await?
     };
-    Ok((worker_plan(launch, boot, executor_actor_id, recovery)?, launch_expiry))
+    Ok((
+        worker_plan(launch, boot, executor_actor_id, recovery)?,
+        launch_expiry,
+    ))
 }
 
 fn worker_plan(

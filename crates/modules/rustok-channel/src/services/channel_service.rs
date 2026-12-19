@@ -18,17 +18,16 @@ use rustok_core::{
 use rustok_events::SalesChannelIndexRefreshEvent;
 
 use crate::dto::{
-    BindChannelModuleInput, BindChannelOauthAppInput, BindingExpectation, ModuleBindingState,
-    ChannelAdminCatalog, ChannelAdminExactNames,
-    ChannelAdminLegacyNames, ChannelAdminOption, ChannelAdminPage, ChannelBootstrapRequest,
-    ChannelDetailResponse, ChannelModuleBindingResponse, ChannelNameDisplaySource, ChannelNameEdit,
-    ChannelOauthAppResponse, ChannelResolutionPolicySetDetailResponse,
-    ChannelResolutionPolicySetResponse, ChannelResolutionRuleResponse, ChannelResponse,
-    ChannelRuleFieldEdit, ChannelTargetResponse, CreateChannelInput,
-    CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
-    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, TargetEditState,
-    TargetWriteExpectation, UpdateChannelInput,
-    UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
+    BindChannelModuleInput, BindChannelOauthAppInput, BindingExpectation, ChannelAdminCatalog,
+    ChannelAdminExactNames, ChannelAdminLegacyNames, ChannelAdminOption, ChannelAdminPage,
+    ChannelBootstrapRequest, ChannelDetailResponse, ChannelModuleBindingResponse,
+    ChannelNameDisplaySource, ChannelNameEdit, ChannelOauthAppResponse,
+    ChannelResolutionPolicySetDetailResponse, ChannelResolutionPolicySetResponse,
+    ChannelResolutionRuleResponse, ChannelResponse, ChannelRuleFieldEdit, ChannelTargetResponse,
+    CreateChannelInput, CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
+    CreateChannelTargetInput, ModuleBindingState, ReorderChannelResolutionRulesInput,
+    TargetEditState, TargetWriteExpectation, UpdateChannelInput, UpdateChannelResolutionRuleInput,
+    UpdateChannelTargetInput,
 };
 use crate::entities::channel::{self, ActiveModel as ChannelActiveModel};
 use crate::entities::channel_module_binding::{
@@ -530,16 +529,18 @@ impl ChannelService {
         } else {
             None
         };
-        let settings = settings.map(|mut settings| {
-            if let Some(object) = settings.as_object_mut() {
-                let key = crate::homepage_assignments::HOMEPAGE_ASSIGNMENTS_KEY;
-                object.remove(key);
-                if let Some(profile) = channel.settings.get(key) {
-                    object.insert(key.to_owned(), profile.clone());
+        let settings = settings
+            .map(|mut settings| {
+                if let Some(object) = settings.as_object_mut() {
+                    let key = crate::homepage_assignments::HOMEPAGE_ASSIGNMENTS_KEY;
+                    object.remove(key);
+                    if let Some(profile) = channel.settings.get(key) {
+                        object.insert(key.to_owned(), profile.clone());
+                    }
                 }
-            }
-            settings
-        }).filter(|settings| *settings != channel.settings);
+                settings
+            })
+            .filter(|settings| *settings != channel.settings);
         if name_change.is_none() && settings.is_none() {
             let response = self.project_channel(&txn, channel).await?;
             txn.commit().await?;
@@ -1202,7 +1203,8 @@ impl ChannelService {
             .one(&self.db)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))?;
-        self.replace_default_channel(channel.tenant_id, channel_id).await
+        self.replace_default_channel(channel.tenant_id, channel_id)
+            .await
     }
 
     /// Sets the explicit default channel for a tenant, proving the channel scope
@@ -1299,8 +1301,8 @@ impl ChannelService {
             return Err(ChannelError::NotFound(channel_id));
         }
         let module_slug = normalize_module_slug(module_slug)?;
-        let query = channel::Entity::find_by_id(channel_id)
-            .filter(channel::Column::TenantId.eq(tenant_id));
+        let query =
+            channel::Entity::find_by_id(channel_id).filter(channel::Column::TenantId.eq(tenant_id));
         Self::read_module_availability(&self.db, query, &module_slug)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))
@@ -1426,7 +1428,8 @@ impl ChannelService {
         target_id: Uuid,
         input: UpdateChannelTargetInput,
     ) -> ChannelResult<ChannelTargetResponse> {
-        self.update_target_checked(channel_id, target_id, input, None).await
+        self.update_target_checked(channel_id, target_id, input, None)
+            .await
     }
 
     #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, target_id = %target_id))]
@@ -1515,7 +1518,8 @@ impl ChannelService {
         channel_id: Uuid,
         target_id: Uuid,
     ) -> ChannelResult<ChannelTargetResponse> {
-        self.delete_target_checked(channel_id, target_id, None).await
+        self.delete_target_checked(channel_id, target_id, None)
+            .await
     }
 
     #[instrument(skip(self, expected), fields(channel_id = %channel_id, target_id = %target_id))]
@@ -1684,13 +1688,15 @@ impl ChannelService {
         if let Some(expected) = expected {
             require_binding_expectation(
                 expected,
-                existing.as_ref().map(|row| (
-                    row.id,
-                    ModuleBindingState {
-                        is_enabled: row.is_enabled,
-                        settings: row.settings.clone(),
-                    },
-                )),
+                existing.as_ref().map(|row| {
+                    (
+                        row.id,
+                        ModuleBindingState {
+                            is_enabled: row.is_enabled,
+                            settings: row.settings.clone(),
+                        },
+                    )
+                }),
             )?;
         }
         // An absent local binding and an enabled one both defer to the tenant.
@@ -1755,7 +1761,8 @@ impl ChannelService {
         channel_id: Uuid,
         binding_id: Uuid,
     ) -> ChannelResult<ChannelModuleBindingResponse> {
-        self.remove_module_binding_checked(channel_id, binding_id, None).await
+        self.remove_module_binding_checked(channel_id, binding_id, None)
+            .await
     }
 
     #[instrument(skip(self, expected), fields(channel_id = %channel_id, binding_id = %binding_id))]
@@ -1779,10 +1786,16 @@ impl ChannelService {
             .await?
             .ok_or(ChannelError::NotFound(binding_id))?;
         if let Some(expected) = expected {
-            require_binding_expectation(expected, Some((binding.id, ModuleBindingState {
-                is_enabled: binding.is_enabled,
-                settings: binding.settings.clone(),
-            })))?;
+            require_binding_expectation(
+                expected,
+                Some((
+                    binding.id,
+                    ModuleBindingState {
+                        is_enabled: binding.is_enabled,
+                        settings: binding.settings.clone(),
+                    },
+                )),
+            )?;
         }
         let commerce_admission_changed = binding.module_slug == "commerce" && !binding.is_enabled;
         let response = to_channel_module_binding_response(binding);
@@ -1853,7 +1866,10 @@ impl ChannelService {
             .one(&txn)
             .await?;
         if let Some(expected) = expected {
-            require_binding_expectation(expected, existing.as_ref().map(|row| (row.id, row.role.clone())))?;
+            require_binding_expectation(
+                expected,
+                existing.as_ref().map(|row| (row.id, row.role.clone())),
+            )?;
         }
         if let Some(existing) = existing
             && existing.role == input.role
@@ -1943,8 +1959,7 @@ impl ChannelService {
         // Channel already owns lower-ranked resource/lifecycle locks, so never
         // wait for an Auth writer that may need those rows or their cascades.
         let backend = txn.get_database_backend();
-        let query =
-            "SELECT id FROM oauth_apps WHERE id = $1 AND tenant_id = $2 AND is_active = TRUE AND revoked_at IS NULL";
+        let query = "SELECT id FROM oauth_apps WHERE id = $1 AND tenant_id = $2 AND is_active = TRUE AND revoked_at IS NULL";
         let sql = if backend == DbBackend::Postgres {
             format!("{query} FOR SHARE NOWAIT")
         } else {
@@ -1977,7 +1992,8 @@ impl ChannelService {
         channel_id: Uuid,
         binding_id: Uuid,
     ) -> ChannelResult<ChannelOauthAppResponse> {
-        self.revoke_oauth_app_binding_checked(channel_id, binding_id, None).await
+        self.revoke_oauth_app_binding_checked(channel_id, binding_id, None)
+            .await
     }
 
     #[instrument(skip(self, expected), fields(channel_id = %channel_id, binding_id = %binding_id))]
@@ -2345,11 +2361,7 @@ impl ChannelService {
                     });
 
             if let Some(edit) = input.action_channel_id {
-                require_rule_field(
-                    "action_channel_id",
-                    &rule.action_channel_id,
-                    &edit.expected,
-                )?;
+                require_rule_field("action_channel_id", &rule.action_channel_id, &edit.expected)?;
                 let channel_id = edit.value;
                 if channel_id.is_nil() {
                     return Err(ChannelError::InvalidPolicyDefinition(
@@ -2439,7 +2451,9 @@ impl ChannelService {
             // A disabled legacy rule remains editable, but cannot be published
             // again without passing the same admission as a new rule.
             next_definition.clone().validated()?;
-            if !has_definition_patch && next_definition.action_channel_id() != rule.action_channel_id {
+            if !has_definition_patch
+                && next_definition.action_channel_id() != rule.action_channel_id
+            {
                 return Err(ChannelError::InvalidPolicyOperation(
                     "policy action is inconsistent; explicitly select its channel before enabling the rule".into(),
                 ));
@@ -2461,8 +2475,9 @@ impl ChannelService {
 
         let definition_change = if has_definition_patch {
             let value = serde_json::to_value(&next_definition)?;
-            (rule.definition != value || rule.action_channel_id != next_definition.action_channel_id())
-                .then_some(value)
+            (rule.definition != value
+                || rule.action_channel_id != next_definition.action_channel_id())
+            .then_some(value)
         } else {
             None
         };
@@ -3106,7 +3121,11 @@ impl ChannelService {
                 "SELECT c.id FROM channels c JOIN tenants t ON t.id = c.tenant_id
                  WHERE c.tenant_id = $1 AND c.id = $2 AND c.slug = $3
                  FOR KEY SHARE OF t, c NOWAIT",
-                [tenant_id.into(), identity.id.into(), identity.slug.clone().into()],
+                [
+                    tenant_id.into(),
+                    identity.id.into(),
+                    identity.slug.clone().into(),
+                ],
             ))
             .await
             .map_err(|error| {
@@ -3762,9 +3781,9 @@ fn map_unique_violation(error: DbErr, operation: &str) -> ChannelError {
 /// straight into a `varchar(500)` column, so an over-long value surfaced as a
 /// database error instead of a rejected input.
 pub(crate) fn normalize_target_value(target_type: ChannelTargetType, raw: &str) -> Option<String> {
-    target_type
-        .normalize_value(raw)
-        .filter(|value| !value.contains('\0') && value.chars().count() <= CHANNEL_TARGET_VALUE_MAX_CHARS)
+    target_type.normalize_value(raw).filter(|value| {
+        !value.contains('\0') && value.chars().count() <= CHANNEL_TARGET_VALUE_MAX_CHARS
+    })
 }
 
 fn validate_rule_permutation(expected: &[Uuid], desired: &[Uuid]) -> ChannelResult<()> {
@@ -3880,11 +3899,11 @@ mod tests {
         CreateChannelTargetInput, ReorderChannelResolutionRulesInput,
         UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
     };
-    use crate::{entities::channel_resolution_policy_rule, migrations};
     use crate::{
         ChannelBootstrapRequest, ChannelError, ChannelResolutionRuleDefinition, ResolutionAction,
         ResolutionPredicate,
     };
+    use crate::{entities::channel_resolution_policy_rule, migrations};
     use rustok_test_utils::setup_test_db;
     use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, Statement};
     use sea_orm_migration::SchemaManager;
@@ -4048,38 +4067,67 @@ mod tests {
         let service = ChannelService::new(db.clone());
         let first = create_channel(&service, tenant_id, "first").await;
         let second = create_channel(&service, tenant_id, "second").await;
-        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        let generation = crate::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap();
 
         // The mutation itself does not need localized names; its response does.
         // A missing projection source must not leave a committed default switch.
         db.execute_unprepared(
             "ALTER TABLE channel_translations RENAME TO unavailable_channel_translations",
-        ).await.unwrap();
-        assert!(service.set_default_channel_for_tenant(tenant_id, second).await.is_err());
+        )
+        .await
+        .unwrap();
+        assert!(
+            service
+                .set_default_channel_for_tenant(tenant_id, second)
+                .await
+                .is_err()
+        );
         assert!(service.set_default_channel(second).await.is_err());
         db.execute_unprepared(
             "ALTER TABLE unavailable_channel_translations RENAME TO channel_translations",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
 
         assert_eq!(
-            service.get_default_channel(tenant_id).await.unwrap().unwrap().channel.id,
+            service
+                .get_default_channel(tenant_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .channel
+                .id,
             first
         );
-        assert!(!service.get_channel_for_tenant(tenant_id, second).await.unwrap().is_default);
+        assert!(
+            !service
+                .get_channel_for_tenant(tenant_id, second)
+                .await
+                .unwrap()
+                .is_default
+        );
         assert_eq!(
-            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
             generation
         );
-        let promoted = service.set_default_channel_for_tenant(tenant_id, second).await.unwrap();
+        let promoted = service
+            .set_default_channel_for_tenant(tenant_id, second)
+            .await
+            .unwrap();
         assert!(promoted.is_default);
         assert_eq!(promoted.id, second);
-        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        let generation = crate::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap();
+        assert_eq!(service.set_default_channel(second).await.unwrap(), promoted);
         assert_eq!(
-            service.set_default_channel(second).await.unwrap(),
-            promoted
-        );
-        assert_eq!(
-            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
             generation
         );
     }
@@ -4094,7 +4142,9 @@ mod tests {
         let service = ChannelService::new(db.clone());
         let channel_id = create_channel(&service, tenant_id, "web").await;
         let app_id = seed_oauth_app(&db, tenant_id, "app").await;
-        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        let generation = crate::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap();
         for (slug, name, settings) in [
             ("bad\0slug", "Name", None),
             ("other", "Bad\0name", None),
@@ -4102,68 +4152,99 @@ mod tests {
             ("other", "Name", Some(json!({"nested": {"bad\0key": true}}))),
         ] {
             assert!(matches!(
-                service.create_channel(CreateChannelInput {
-                    tenant_id,
-                    slug: slug.into(),
-                    name: name.into(),
-                    settings,
-                }).await,
+                service
+                    .create_channel(CreateChannelInput {
+                        tenant_id,
+                        slug: slug.into(),
+                        name: name.into(),
+                        settings,
+                    })
+                    .await,
                 Err(ChannelError::Validation(_))
             ));
         }
         for (slug, name) in [("bad\0slug", "Name"), ("policy", "Bad\0name")] {
             assert!(matches!(
-                service.create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
-                    tenant_id,
-                    slug: slug.into(),
-                    name: name.into(),
-                    is_active: true,
-                }).await,
+                service
+                    .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+                        tenant_id,
+                        slug: slug.into(),
+                        name: name.into(),
+                        is_active: true,
+                    })
+                    .await,
                 Err(ChannelError::Validation(_))
             ));
         }
         assert!(matches!(
-            service.bind_module(channel_id, crate::dto::BindChannelModuleInput {
-                module_slug: "bad\0module".into(),
-                is_enabled: true,
-                settings: None,
-            }).await,
+            service
+                .bind_module(
+                    channel_id,
+                    crate::dto::BindChannelModuleInput {
+                        module_slug: "bad\0module".into(),
+                        is_enabled: true,
+                        settings: None,
+                    }
+                )
+                .await,
             Err(ChannelError::Validation(_))
         ));
         assert!(matches!(
-            service.bind_oauth_app(channel_id, BindChannelOauthAppInput {
-                oauth_app_id: app_id,
-                role: Some("bad\0role".into()),
-            }).await,
+            service
+                .bind_oauth_app(
+                    channel_id,
+                    BindChannelOauthAppInput {
+                        oauth_app_id: app_id,
+                        role: Some("bad\0role".into()),
+                    }
+                )
+                .await,
             Err(ChannelError::Validation(_))
         ));
         assert!(matches!(
-            service.add_target(channel_id, CreateChannelTargetInput {
-                target_type: "mobile_app".into(),
-                value: "bad\0target".into(),
-                is_primary: false,
-                settings: None,
-            }).await,
+            service
+                .add_target(
+                    channel_id,
+                    CreateChannelTargetInput {
+                        target_type: "mobile_app".into(),
+                        value: "bad\0target".into(),
+                        is_primary: false,
+                        settings: None,
+                    }
+                )
+                .await,
             Err(ChannelError::InvalidTargetValue(_))
         ));
-        assert!(service.get_channel_by_slug(tenant_id, "web\0").await.unwrap().is_none());
+        assert!(
+            service
+                .get_channel_by_slug(tenant_id, "web\0")
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert!(matches!(
-            ChannelService::resolve_channel_identity_in_conn(&db, tenant_id, None, Some("web\0")).await,
+            ChannelService::resolve_channel_identity_in_conn(&db, tenant_id, None, Some("web\0"))
+                .await,
             Err(ChannelError::Validation(_))
         ));
         assert_eq!(
-            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
             generation
         );
 
         // A literal escape is not a NUL character and remains valid JSON.
         let settings = json!({"value": "\\u0000"});
-        let channel = service.create_channel(CreateChannelInput {
-            tenant_id,
-            slug: "literal-escape".into(),
-            name: "Valid".into(),
-            settings: Some(settings.clone()),
-        }).await.unwrap();
+        let channel = service
+            .create_channel(CreateChannelInput {
+                tenant_id,
+                slug: "literal-escape".into(),
+                name: "Valid".into(),
+                settings: Some(settings.clone()),
+            })
+            .await
+            .unwrap();
         assert_eq!(channel.settings, settings);
     }
 
@@ -4372,34 +4453,80 @@ mod tests {
         let first = create_channel(&service, tenant, "first").await;
         let second = create_channel(&service, tenant, "second").await;
         let create = |kind: &str, value: &str, is_primary| CreateChannelTargetInput {
-            target_type: kind.into(), value: value.into(), is_primary, settings: None,
+            target_type: kind.into(),
+            value: value.into(),
+            is_primary,
+            settings: None,
         };
-        let primary = service.add_target(first, create("mobile_app", "App.Example", true)).await.unwrap();
-        let candidate = service.add_target(first, create("mobile_app", "Other.App", false)).await.unwrap();
-        service.add_target(second, create("mobile_app", "App.Example", true)).await.unwrap();
-        service.add_target(first, create("external", "App.Example", false)).await.unwrap();
-        service.add_target(first, create("mobile_app", "app.example", false)).await.unwrap();
+        let primary = service
+            .add_target(first, create("mobile_app", "App.Example", true))
+            .await
+            .unwrap();
+        let candidate = service
+            .add_target(first, create("mobile_app", "Other.App", false))
+            .await
+            .unwrap();
+        service
+            .add_target(second, create("mobile_app", "App.Example", true))
+            .await
+            .unwrap();
+        service
+            .add_target(first, create("external", "App.Example", false))
+            .await
+            .unwrap();
+        service
+            .add_target(first, create("mobile_app", "app.example", false))
+            .await
+            .unwrap();
         let generation = read_resolution_invalidation_generation(&db).await.unwrap();
         assert!(matches!(
-            service.add_target(first, create(" MOBILE_APP ", " App.Example ", true)).await,
+            service
+                .add_target(first, create(" MOBILE_APP ", " App.Example ", true))
+                .await,
             Err(ChannelError::TargetAlreadyExists(_, _))
         ));
         assert!(matches!(
-            service.update_target(first, candidate.id, UpdateChannelTargetInput {
-                target_type: "mobile_app".into(), value: "App.Example".into(),
-                is_primary: true, settings: None,
-            }).await,
+            service
+                .update_target(
+                    first,
+                    candidate.id,
+                    UpdateChannelTargetInput {
+                        target_type: "mobile_app".into(),
+                        value: "App.Example".into(),
+                        is_primary: true,
+                        settings: None,
+                    }
+                )
+                .await,
             Err(ChannelError::TargetAlreadyExists(_, _))
         ));
-        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        assert_eq!(
+            read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
         let detail = service.get_channel_detail(first).await.unwrap();
-        assert_eq!(detail.targets.iter().filter(|row| row.is_primary).map(|row| row.id).collect::<Vec<_>>(), vec![primary.id]);
-        assert!(detail.targets.iter().any(|row| row.id == candidate.id && row.value == "Other.App"));
+        assert_eq!(
+            detail
+                .targets
+                .iter()
+                .filter(|row| row.is_primary)
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+            vec![primary.id]
+        );
+        assert!(
+            detail
+                .targets
+                .iter()
+                .any(|row| row.id == candidate.id && row.value == "Other.App")
+        );
     }
 
     #[tokio::test]
     async fn target_expectations_protect_edits_and_primary_promotion() {
-        use crate::{TargetEditState, TargetWriteExpectation, read_resolution_invalidation_generation};
+        use crate::{
+            TargetEditState, TargetWriteExpectation, read_resolution_invalidation_generation,
+        };
         let db = setup_channel_db().await;
         let tenant = Uuid::new_v4();
         seed_tenant(&db, tenant, "target-expectations").await;
@@ -4417,15 +4544,31 @@ mod tests {
             is_primary,
             settings: None,
         };
-        let initial = TargetWriteExpectation { target: None, primary_id: None };
-        let first = service.add_target_checked(channel_id, create("first.example.test", true), Some(initial.clone())).await.unwrap();
+        let initial = TargetWriteExpectation {
+            target: None,
+            primary_id: None,
+        };
+        let first = service
+            .add_target_checked(
+                channel_id,
+                create("first.example.test", true),
+                Some(initial.clone()),
+            )
+            .await
+            .unwrap();
         let generation = read_resolution_invalidation_generation(&db).await.unwrap();
         assert!(matches!(
             service.add_target_checked(channel_id, create("second.example.test", true), Some(initial)).await,
             Err(error) if error.is_stale_target_edit()
         ));
-        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
-        let second = service.add_target(channel_id, create("second.example.test", false)).await.unwrap();
+        assert_eq!(
+            read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+        let second = service
+            .add_target(channel_id, create("second.example.test", false))
+            .await
+            .unwrap();
         let observed = TargetWriteExpectation {
             target: Some(TargetEditState {
                 id: second.id,
@@ -4436,37 +4579,78 @@ mod tests {
             }),
             primary_id: Some(first.id),
         };
-        let third = service.add_target(channel_id, create("third.example.test", true)).await.unwrap();
+        let third = service
+            .add_target(channel_id, create("third.example.test", true))
+            .await
+            .unwrap();
         let generation = read_resolution_invalidation_generation(&db).await.unwrap();
         assert!(matches!(
             service.update_target_checked(channel_id, second.id, edit("second.example.test", true), Some(observed.clone())).await,
             Err(error) if error.is_stale_target_edit()
         ));
-        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        assert_eq!(
+            read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
         // An unrelated primary change does not prevent an ordinary non-primary edit.
-        let changed = service.update_target_checked(channel_id, second.id, edit("renamed.example.test", false), Some(observed.clone())).await.unwrap();
+        let changed = service
+            .update_target_checked(
+                channel_id,
+                second.id,
+                edit("renamed.example.test", false),
+                Some(observed.clone()),
+            )
+            .await
+            .unwrap();
         assert_eq!(changed.value, "renamed.example.test");
         let generation = read_resolution_invalidation_generation(&db).await.unwrap();
         assert!(matches!(
             service.update_target_checked(channel_id, second.id, edit("stale.example.test", false), Some(observed)).await,
             Err(error) if error.is_stale_target_edit()
         ));
-        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        assert_eq!(
+            read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
         let stale = TargetEditState {
-            id: second.id, target_type: second.target_type.clone(), value: second.value.clone(),
-            is_primary: second.is_primary, settings: second.settings.clone(),
+            id: second.id,
+            target_type: second.target_type.clone(),
+            value: second.value.clone(),
+            is_primary: second.is_primary,
+            settings: second.settings.clone(),
         };
         assert!(matches!(
             service.delete_target_checked(channel_id, second.id, Some(stale)).await,
             Err(error) if error.is_stale_target_edit()
         ));
-        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
-        service.delete_target_checked(channel_id, changed.id, Some(TargetEditState {
-            id: changed.id, target_type: changed.target_type, value: changed.value,
-            is_primary: changed.is_primary, settings: changed.settings,
-        })).await.unwrap();
+        assert_eq!(
+            read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+        service
+            .delete_target_checked(
+                channel_id,
+                changed.id,
+                Some(TargetEditState {
+                    id: changed.id,
+                    target_type: changed.target_type,
+                    value: changed.value,
+                    is_primary: changed.is_primary,
+                    settings: changed.settings,
+                }),
+            )
+            .await
+            .unwrap();
         let detail = service.get_channel_detail(channel_id).await.unwrap();
-        assert_eq!(detail.targets.iter().filter(|row| row.is_primary).map(|row| row.id).collect::<Vec<_>>(), vec![third.id]);
+        assert_eq!(
+            detail
+                .targets
+                .iter()
+                .filter(|row| row.is_primary)
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+            vec![third.id]
+        );
         assert!(!detail.targets.iter().any(|row| row.id == second.id));
     }
 
@@ -4557,9 +4741,24 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(!service.is_module_enabled(channel_id, " PAGES ").await.unwrap());
-        assert!(!service.is_module_enabled_for_tenant(tenant_id, channel_id, "PAGES").await.unwrap());
-        assert!(service.is_module_enabled_for_tenant(tenant_id, channel_id, "blog").await.unwrap());
+        assert!(
+            !service
+                .is_module_enabled(channel_id, " PAGES ")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !service
+                .is_module_enabled_for_tenant(tenant_id, channel_id, "PAGES")
+                .await
+                .unwrap()
+        );
+        assert!(
+            service
+                .is_module_enabled_for_tenant(tenant_id, channel_id, "blog")
+                .await
+                .unwrap()
+        );
         assert!(matches!(
             service.is_module_enabled_for_tenant(other_tenant, channel_id, "pages").await,
             Err(ChannelError::NotFound(id)) if id == channel_id
@@ -4568,8 +4767,16 @@ mod tests {
             service.is_module_enabled(channel_id, " ").await,
             Err(ChannelError::Validation(_))
         ));
-        service.set_channel_active(tenant_id, channel_id, false).await.unwrap();
-        assert!(!service.is_module_enabled_for_tenant(tenant_id, channel_id, "blog").await.unwrap());
+        service
+            .set_channel_active(tenant_id, channel_id, false)
+            .await
+            .unwrap();
+        assert!(
+            !service
+                .is_module_enabled_for_tenant(tenant_id, channel_id, "blog")
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]
@@ -4604,13 +4811,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(updated.settings, settings);
-        let generation = crate::read_resolution_invalidation_generation(&service.db).await.unwrap();
+        let generation = crate::read_resolution_invalidation_generation(&service.db)
+            .await
+            .unwrap();
         let unchanged = service
             .update_target(channel_id, target.id, target_patch(Some(settings.clone())))
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(unchanged, updated);
         assert_eq!(
-            crate::read_resolution_invalidation_generation(&service.db).await.unwrap(),
+            crate::read_resolution_invalidation_generation(&service.db)
+                .await
+                .unwrap(),
             generation
         );
 
@@ -4647,17 +4859,27 @@ mod tests {
             );
         }
 
-        for invalid in [json!([]), json!(true), json!({"large": "x".repeat(64 * 1024)})] {
+        for invalid in [
+            json!([]),
+            json!(true),
+            json!({"large": "x".repeat(64 * 1024)}),
+        ] {
             assert!(matches!(
-                service.add_target(channel_id, target_input(Some(invalid.clone()))).await,
+                service
+                    .add_target(channel_id, target_input(Some(invalid.clone())))
+                    .await,
                 Err(ChannelError::Validation(_))
             ));
             assert!(matches!(
-                service.update_target(channel_id, target.id, target_patch(Some(invalid.clone()))).await,
+                service
+                    .update_target(channel_id, target.id, target_patch(Some(invalid.clone())))
+                    .await,
                 Err(ChannelError::Validation(_))
             ));
             assert!(matches!(
-                service.bind_module(channel_id, binding_input(true, Some(invalid))).await,
+                service
+                    .bind_module(channel_id, binding_input(true, Some(invalid)))
+                    .await,
                 Err(ChannelError::Validation(_))
             ));
         }
@@ -4680,7 +4902,10 @@ mod tests {
 
     #[tokio::test]
     async fn binding_expectations_reject_stale_creates_edits_and_replacements() {
-        use crate::{BindingExpectation, BindChannelModuleInput, ModuleBindingState, read_resolution_invalidation_generation};
+        use crate::{
+            BindChannelModuleInput, BindingExpectation, ModuleBindingState,
+            read_resolution_invalidation_generation,
+        };
 
         let db = setup_channel_db().await;
         let tenant = Uuid::new_v4();
@@ -4689,13 +4914,30 @@ mod tests {
         let channel_id = create_channel(&service, tenant, "web").await;
         let app_id = seed_oauth_app(&db, tenant, "app").await;
         let module_input = |is_enabled, settings| BindChannelModuleInput {
-            module_slug: "pages".into(), is_enabled, settings,
+            module_slug: "pages".into(),
+            is_enabled,
+            settings,
         };
         let oauth_input = |role: Option<&str>| BindChannelOauthAppInput {
-            oauth_app_id: app_id, role: role.map(str::to_owned),
+            oauth_app_id: app_id,
+            role: role.map(str::to_owned),
         };
-        let module = service.bind_module_checked(channel_id, module_input(true, Some(serde_json::json!({"key": "value"}))), Some(BindingExpectation::Missing)).await.unwrap();
-        let oauth = service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(BindingExpectation::Missing)).await.unwrap();
+        let module = service
+            .bind_module_checked(
+                channel_id,
+                module_input(true, Some(serde_json::json!({"key": "value"}))),
+                Some(BindingExpectation::Missing),
+            )
+            .await
+            .unwrap();
+        let oauth = service
+            .bind_oauth_app_checked(
+                channel_id,
+                oauth_input(Some("reader")),
+                Some(BindingExpectation::Missing),
+            )
+            .await
+            .unwrap();
         let module_expected = || BindingExpectation::Existing {
             id: module.id,
             value: ModuleBindingState {
@@ -4709,26 +4951,66 @@ mod tests {
         };
         let generation = read_resolution_invalidation_generation(&db).await.unwrap();
         assert!(matches!(
-            service.bind_module_checked(channel_id, module_input(false, None), Some(BindingExpectation::Missing)).await,
+            service
+                .bind_module_checked(
+                    channel_id,
+                    module_input(false, None),
+                    Some(BindingExpectation::Missing)
+                )
+                .await,
             Err(ChannelError::Conflict(_))
         ));
         assert!(matches!(
-            service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(BindingExpectation::Missing)).await,
+            service
+                .bind_oauth_app_checked(
+                    channel_id,
+                    oauth_input(None),
+                    Some(BindingExpectation::Missing)
+                )
+                .await,
             Err(ChannelError::Conflict(_))
         ));
-        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
-        service.bind_module_checked(channel_id, module_input(false, None), Some(module_expected())).await.unwrap();
-        service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected())).await.unwrap();
+        assert_eq!(
+            read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+        service
+            .bind_module_checked(
+                channel_id,
+                module_input(false, None),
+                Some(module_expected()),
+            )
+            .await
+            .unwrap();
+        service
+            .bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected()))
+            .await
+            .unwrap();
         let generation = read_resolution_invalidation_generation(&db).await.unwrap();
         assert!(matches!(
-            service.bind_module_checked(channel_id, module_input(true, None), Some(module_expected())).await,
+            service
+                .bind_module_checked(
+                    channel_id,
+                    module_input(true, None),
+                    Some(module_expected())
+                )
+                .await,
             Err(ChannelError::Conflict(_))
         ));
         assert!(matches!(
-            service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(oauth_expected())).await,
+            service
+                .bind_oauth_app_checked(
+                    channel_id,
+                    oauth_input(Some("reader")),
+                    Some(oauth_expected())
+                )
+                .await,
             Err(ChannelError::Conflict(_))
         ));
-        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        assert_eq!(
+            read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
         assert!(matches!(
             service.remove_module_binding_checked(channel_id, module.id, Some(module_expected())).await,
             Err(error) if error.is_stale_binding_edit()
@@ -4737,28 +5019,74 @@ mod tests {
             service.revoke_oauth_app_binding_checked(channel_id, oauth.id, Some(oauth_expected())).await,
             Err(error) if error.is_stale_binding_edit()
         ));
-        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
-        service.remove_module_binding_checked(channel_id, module.id, Some(BindingExpectation::Existing {
-            id: module.id,
-            value: ModuleBindingState { is_enabled: false, settings: module.settings.clone() },
-        })).await.unwrap();
-        service.revoke_oauth_app_binding_checked(channel_id, oauth.id, Some(BindingExpectation::Existing {
-            id: oauth.id, value: None,
-        })).await.unwrap();
-        let new_module = service.bind_module_checked(channel_id, module_input(true, Some(module.settings.clone())), Some(BindingExpectation::Missing)).await.unwrap();
-        let new_oauth = service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(BindingExpectation::Missing)).await.unwrap();
+        assert_eq!(
+            read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+        service
+            .remove_module_binding_checked(
+                channel_id,
+                module.id,
+                Some(BindingExpectation::Existing {
+                    id: module.id,
+                    value: ModuleBindingState {
+                        is_enabled: false,
+                        settings: module.settings.clone(),
+                    },
+                }),
+            )
+            .await
+            .unwrap();
+        service
+            .revoke_oauth_app_binding_checked(
+                channel_id,
+                oauth.id,
+                Some(BindingExpectation::Existing {
+                    id: oauth.id,
+                    value: None,
+                }),
+            )
+            .await
+            .unwrap();
+        let new_module = service
+            .bind_module_checked(
+                channel_id,
+                module_input(true, Some(module.settings.clone())),
+                Some(BindingExpectation::Missing),
+            )
+            .await
+            .unwrap();
+        let new_oauth = service
+            .bind_oauth_app_checked(
+                channel_id,
+                oauth_input(Some("reader")),
+                Some(BindingExpectation::Missing),
+            )
+            .await
+            .unwrap();
         assert_ne!(new_module.id, module.id);
         assert_ne!(new_oauth.id, oauth.id);
         let generation = read_resolution_invalidation_generation(&db).await.unwrap();
         assert!(matches!(
-            service.bind_module_checked(channel_id, module_input(false, None), Some(module_expected())).await,
+            service
+                .bind_module_checked(
+                    channel_id,
+                    module_input(false, None),
+                    Some(module_expected())
+                )
+                .await,
             Err(ChannelError::Conflict(_))
         ));
         assert!(matches!(
-            service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected())).await,
+            service
+                .bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected()))
+                .await,
             Err(ChannelError::Conflict(_))
         ));
-        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        assert_eq!(
+            read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
     }
 
     #[tokio::test]
@@ -4900,28 +5228,74 @@ mod tests {
             name: slug.into(),
             is_active,
         };
-        let active = service.create_resolution_policy_set(input("active", true)).await.unwrap();
-        let retired = service.create_resolution_policy_set(input("retired", false)).await.unwrap();
-        let rule = service.create_resolution_rule(retired.id, CreateChannelResolutionRuleInput {
-            priority: 10,
-            is_active: true,
-            definition: ChannelResolutionRuleDefinition {
-                predicates: vec![ResolutionPredicate::HostSuffix("example.test".into())],
-                action: ResolutionAction::ResolveToChannel { channel_id },
-            },
-        }).await.unwrap();
-        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
-        assert!(matches!(service.delete_resolution_policy_set(other, retired.id).await,
-            Err(ChannelError::NotFound(id)) if id == retired.id));
-        assert!(matches!(service.delete_resolution_policy_set(tenant, active.id).await,
-            Err(ChannelError::Conflict(_))));
-        assert_eq!(crate::read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        let active = service
+            .create_resolution_policy_set(input("active", true))
+            .await
+            .unwrap();
+        let retired = service
+            .create_resolution_policy_set(input("retired", false))
+            .await
+            .unwrap();
+        let rule = service
+            .create_resolution_rule(
+                retired.id,
+                CreateChannelResolutionRuleInput {
+                    priority: 10,
+                    is_active: true,
+                    definition: ChannelResolutionRuleDefinition {
+                        predicates: vec![ResolutionPredicate::HostSuffix("example.test".into())],
+                        action: ResolutionAction::ResolveToChannel { channel_id },
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        let generation = crate::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap();
+        assert!(
+            matches!(service.delete_resolution_policy_set(other, retired.id).await,
+            Err(ChannelError::NotFound(id)) if id == retired.id)
+        );
+        assert!(matches!(
+            service
+                .delete_resolution_policy_set(tenant, active.id)
+                .await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            generation
+        );
 
-        assert_eq!(service.delete_resolution_policy_set(tenant, retired.id).await.unwrap().id, retired.id);
-        assert!(channel_resolution_policy_rule::Entity::find_by_id(rule.id).one(&db).await.unwrap().is_none());
-        assert!(matches!(service.delete_resolution_policy_set(tenant, retired.id).await,
-            Err(ChannelError::NotFound(id)) if id == retired.id));
-        assert!(service.get_resolution_policy_set_for_tenant(tenant, active.id).await.unwrap().is_active);
+        assert_eq!(
+            service
+                .delete_resolution_policy_set(tenant, retired.id)
+                .await
+                .unwrap()
+                .id,
+            retired.id
+        );
+        assert!(
+            channel_resolution_policy_rule::Entity::find_by_id(rule.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            matches!(service.delete_resolution_policy_set(tenant, retired.id).await,
+            Err(ChannelError::NotFound(id)) if id == retired.id)
+        );
+        assert!(
+            service
+                .get_resolution_policy_set_for_tenant(tenant, active.id)
+                .await
+                .unwrap()
+                .is_active
+        );
     }
 
     #[tokio::test]
@@ -4999,16 +5373,19 @@ mod tests {
             db.get_database_backend(),
             "UPDATE oauth_apps SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?",
             [revoked.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
 
-        let policy = service.create_resolution_policy_set(
-            CreateChannelResolutionPolicySetInput {
+        let policy = service
+            .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
                 tenant_id: tenant,
                 slug: "policy".into(),
                 name: "Policy".into(),
                 is_active: true,
-            },
-        ).await.unwrap();
+            })
+            .await
+            .unwrap();
         let rule_input = |id| CreateChannelResolutionRuleInput {
             priority: 10,
             is_active: true,
@@ -5017,7 +5394,10 @@ mod tests {
                 action: ResolutionAction::ResolveToChannel { channel_id },
             },
         };
-        let rule = service.create_resolution_rule(policy.id, rule_input(app)).await.unwrap();
+        let rule = service
+            .create_resolution_rule(policy.id, rule_input(app))
+            .await
+            .unwrap();
         for denied in [foreign, revoked, Uuid::new_v4()] {
             assert!(matches!(
                 service.create_resolution_rule(policy.id, rule_input(denied)).await,
@@ -5029,7 +5409,10 @@ mod tests {
                 action_channel_id: None,
                 host_equals: None,
                 host_suffix: None,
-                oauth_app_id: Some(ChannelRuleFieldEdit::new(app.to_string(), denied.to_string())),
+                oauth_app_id: Some(ChannelRuleFieldEdit::new(
+                    app.to_string(),
+                    denied.to_string(),
+                )),
                 surface: None,
                 locale: None,
             };
@@ -5047,7 +5430,10 @@ mod tests {
         }
         let rules = service.list_active_resolution_rules(tenant).await.unwrap();
         assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].definition.predicates, vec![ResolutionPredicate::OAuthAppEquals(app)]);
+        assert_eq!(
+            rules[0].definition.predicates,
+            vec![ResolutionPredicate::OAuthAppEquals(app)]
+        );
 
         let toggle = |expected, value| UpdateChannelResolutionRuleInput {
             priority: None,
@@ -5059,21 +5445,35 @@ mod tests {
             surface: None,
             locale: None,
         };
-        service.update_resolution_rule(policy.id, rule.id, toggle(true, false))
-            .await.unwrap();
+        service
+            .update_resolution_rule(policy.id, rule.id, toggle(true, false))
+            .await
+            .unwrap();
         db.execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
             "UPDATE oauth_apps SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?",
             [app.into()],
-        )).await.unwrap();
-        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        ))
+        .await
+        .unwrap();
+        let generation = crate::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap();
         assert!(matches!(
             service.update_resolution_rule(policy.id, rule.id, toggle(false, true)).await,
             Err(ChannelError::NotFound(id)) if id == app
         ));
-        assert!(service.list_active_resolution_rules(tenant).await.unwrap().is_empty());
+        assert!(
+            service
+                .list_active_resolution_rules(tenant)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
-            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
             generation
         );
         // Removing the revoked predicate and supplying a valid replacement
@@ -5081,9 +5481,15 @@ mod tests {
         let mut repair = toggle(false, true);
         repair.oauth_app_id = Some(ChannelRuleFieldEdit::new(app.to_string(), String::new()));
         repair.surface = Some(ChannelRuleFieldEdit::new(String::new(), "http".into()));
-        let repaired = service.update_resolution_rule(policy.id, rule.id, repair).await.unwrap();
+        let repaired = service
+            .update_resolution_rule(policy.id, rule.id, repair)
+            .await
+            .unwrap();
         assert!(repaired.is_active);
-        assert_eq!(repaired.definition.predicates, vec![ResolutionPredicate::SurfaceIs(crate::TargetSurface::Http)]);
+        assert_eq!(
+            repaired.definition.predicates,
+            vec![ResolutionPredicate::SurfaceIs(crate::TargetSurface::Http)]
+        );
     }
 
     #[tokio::test]
@@ -5190,24 +5596,29 @@ mod tests {
         let generation = crate::read_resolution_invalidation_generation(&db)
             .await
             .unwrap();
-        let unchanged = service.update_resolution_rule(
-            policy_set.id,
-            rule.id,
-            UpdateChannelResolutionRuleInput {
-                priority: Some(ChannelRuleFieldEdit::new(40, 40)),
-                is_active: Some(ChannelRuleFieldEdit::new(false, false)),
-                action_channel_id: Some(ChannelRuleFieldEdit::new(channel_id, channel_id)),
-                host_equals: None,
-                host_suffix: None,
-                oauth_app_id: None,
-                surface: Some(ChannelRuleFieldEdit::new("http".into(), "http".into())),
-                locale: None,
-            },
-        ).await.unwrap();
+        let unchanged = service
+            .update_resolution_rule(
+                policy_set.id,
+                rule.id,
+                UpdateChannelResolutionRuleInput {
+                    priority: Some(ChannelRuleFieldEdit::new(40, 40)),
+                    is_active: Some(ChannelRuleFieldEdit::new(false, false)),
+                    action_channel_id: Some(ChannelRuleFieldEdit::new(channel_id, channel_id)),
+                    host_equals: None,
+                    host_suffix: None,
+                    oauth_app_id: None,
+                    surface: Some(ChannelRuleFieldEdit::new("http".into(), "http".into())),
+                    locale: None,
+                },
+            )
+            .await
+            .unwrap();
         assert_eq!(unchanged.updated_at, updated.updated_at);
         assert_eq!(unchanged.definition, updated.definition);
         assert_eq!(
-            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
             generation
         );
 
@@ -6012,7 +6423,9 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, ChannelError::Validation(message) if message.contains("role")));
-        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        let generation = crate::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap();
         let replay = service
             .bind_oauth_app(
                 channel_id,
@@ -6025,7 +6438,9 @@ mod tests {
             .unwrap();
         assert_eq!(replay, binding);
         assert_eq!(
-            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
             generation
         );
         db.execute_raw(Statement::from_sql_and_values(

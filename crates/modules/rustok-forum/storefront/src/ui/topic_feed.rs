@@ -3,12 +3,12 @@ use rustok_api::normalize_locale_tag;
 use rustok_ui_core::UiRouteContext;
 
 use super::composer::ComposerSignal;
-use crate::transport::ForumAuth;
 use super::member_card::ForumAuthorBadge;
 use crate::core::ForumTopicFeedMode;
 use crate::core::forum_storefront_topic_card_view_model;
 use crate::i18n::{count_message, slug_message, t};
 use crate::model::{ForumTopicPage, ForumTopicSelection};
+use crate::transport::ForumAuth;
 
 fn forum_storefront_content_lang(locale: &str) -> String {
     normalize_locale_tag(locale).unwrap_or_else(|| "en".to_string())

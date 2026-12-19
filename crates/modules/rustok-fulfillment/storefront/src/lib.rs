@@ -13,7 +13,8 @@ mod ui;
 
 pub use model::{StorefrontDeliveryGroup, StorefrontShippingOption};
 pub use ui::{
-    FulfillmentDeliveryCountry, FulfillmentShippingHandoffNotice, FulfillmentShippingSelectionPanel, FulfillmentView,
+    FulfillmentDeliveryCountry, FulfillmentShippingHandoffNotice,
+    FulfillmentShippingSelectionPanel, FulfillmentView,
 };
 
 #[cfg(test)]

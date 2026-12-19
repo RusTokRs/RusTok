@@ -178,8 +178,8 @@ fn decode_row(
         let axis_values: Vec<rustok_product_ports::VariantAxisValueInput> =
             serde_json::from_value(column::<serde_json::Value>(row, "axis_values")?)
                 .map_err(|_| invalid_row())?;
-        let axis_count = usize::try_from(column::<i64>(row, "axis_count")?)
-            .map_err(|_| invalid_row())?;
+        let axis_count =
+            usize::try_from(column::<i64>(row, "axis_count")?).map_err(|_| invalid_row())?;
         if axis_count != axis_values.len() {
             return Err(invalid_row());
         }

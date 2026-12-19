@@ -435,7 +435,6 @@ pub struct SiteSymbolSummary {
     pub updated_at: String,
 }
 
-
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HomepageChannel {
@@ -491,7 +490,6 @@ pub(crate) struct HomepageAssignmentInput {
     pub page_id: Option<uuid::Uuid>,
 }
 
-
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HomepageWebRouting {
@@ -534,7 +532,6 @@ pub(crate) struct HomepageWebRoutingInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forum_segment: Option<String>,
 }
-
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct HomepagePageOption {

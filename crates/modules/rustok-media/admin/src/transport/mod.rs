@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 
 use crate::model::{
-    MediaImagePreview, MediaListItem, MediaListPayload, MediaTranslationPayload, MediaUsageSnapshot,
-    UpsertTranslationPayload,
+    MediaImagePreview, MediaListItem, MediaListPayload, MediaTranslationPayload,
+    MediaUsageSnapshot, UpsertTranslationPayload,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,7 +139,9 @@ pub async fn fetch_media_image_preview(
 ) -> Result<Option<MediaImagePreview>, ApiError> {
     let parse = |value: &str| uuid::Uuid::parse_str(value).ok().filter(|id| !id.is_nil());
     let (Some(asset), Some(tenant)) = (parse(&media_id), parse(&expected_tenant_id)) else {
-        return Err(ApiError::Validation("Invalid Media image preview scope".into()));
+        return Err(ApiError::Validation(
+            "Invalid Media image preview scope".into(),
+        ));
     };
     Ok(fetch_media_detail(media_id, token, tenant_slug)
         .await?

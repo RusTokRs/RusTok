@@ -188,7 +188,10 @@ async fn paid_order_sweep_does_not_starve_earlier_ready_ops_before_later_orphans
         .await
         .unwrap();
     assert_eq!(saved.idempotency_key, "ready-k1");
-    assert_eq!(saved.status, rustok_fulfillment::PROVIDER_OPERATION_COMMITTED);
+    assert_eq!(
+        saved.status,
+        rustok_fulfillment::PROVIDER_OPERATION_COMMITTED
+    );
     assert!(saved.provider_result.is_some());
 
     let second_report = sweep.process_pending_once(1).await.unwrap();

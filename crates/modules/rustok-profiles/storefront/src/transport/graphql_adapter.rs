@@ -244,9 +244,7 @@ pub async fn load_profile(
         .await
         .ok()
         .map(|response| response.state)
-        .filter(|state| {
-            valid_follow_read_state(state, expected_target_user_id.as_str())
-        })
+        .filter(|state| valid_follow_read_state(state, expected_target_user_id.as_str()))
         .map(Into::into)
     } else {
         None
@@ -292,8 +290,7 @@ pub async fn set_follow(
         &response.state,
         expected_target_user_id.as_str(),
         command.following,
-    )
-    {
+    ) {
         return Err("follow mutation returned an invalid owner or revision".into());
     }
 
@@ -350,12 +347,12 @@ impl From<FollowMutationStateWire> for ProfilesStorefrontFollowState {
     }
 }
 
-
 fn valid_follow_read_state(state: &FollowReadStateWire, expected_user_id: &str) -> bool {
     state.user_id == expected_user_id
-        && state.revision.as_deref().is_none_or(|revision| {
-            revision.parse::<i64>().is_ok_and(|value| value > 0)
-        })
+        && state
+            .revision
+            .as_deref()
+            .is_none_or(|revision| revision.parse::<i64>().is_ok_and(|value| value > 0))
 }
 
 fn valid_follow_mutation_state(
@@ -418,5 +415,4 @@ mod tests {
             true,
         ));
     }
-
 }

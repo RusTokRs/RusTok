@@ -31,5 +31,4 @@ mod tests {
         assert!(picker.contains("on_click=Box::new(apply_search)"));
         assert!(picker.contains("on_pick.run(image.id.clone())"));
     }
-
 }

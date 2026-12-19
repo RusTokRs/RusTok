@@ -41,11 +41,20 @@ fn media_picker_prefills_the_existing_journaled_attach_form() {
         "rustok-media-admin/hydrate",
         "rustok-media-admin/ssr",
     ] {
-        assert!(manifest.contains(marker), "missing Media UI composition: {marker}");
+        assert!(
+            manifest.contains(marker),
+            "missing Media UI composition: {marker}"
+        );
     }
-    let (_, media_panel) = panel.split_once("pub(super) fn ProductMediaPanel(").unwrap();
-    let (media_panel, _) = media_panel.split_once("/// Mounted editor section").unwrap();
-    let (_, picker) = media_panel.split_once("<rustok_media_admin::MediaImagePicker").unwrap();
+    let (_, media_panel) = panel
+        .split_once("pub(super) fn ProductMediaPanel(")
+        .unwrap();
+    let (media_panel, _) = media_panel
+        .split_once("/// Mounted editor section")
+        .unwrap();
+    let (_, picker) = media_panel
+        .split_once("<rustok_media_admin::MediaImagePicker")
+        .unwrap();
     let (picker, _) = picker.split_once("/>").unwrap();
     assert!(picker.contains("disabled=picker_disabled"));
     assert!(picker.contains("picker_disabled.get_untracked()"));
@@ -64,16 +73,26 @@ fn media_recovery_is_mounted_before_the_document_lock_and_fences_settlement() {
     let panel = include_str!("../ui/leptos.rs");
     let transport = include_str!("../transport/media_write.rs");
     let mount = editor.find("<ProductMediaPanel").unwrap();
-    let lock = editor.find("// Recovery is deliberately outside the locked document fieldset.").unwrap();
+    let lock = editor
+        .find("// Recovery is deliberately outside the locked document fieldset.")
+        .unwrap();
     assert!(mount < lock);
-    assert!(editor.contains("media_bootstrap.set(Some((stamp.generation, tok.clone(), ten.clone(), bootstrap.clone())))"));
+    assert!(editor.contains(
+        "media_bootstrap.set(Some((stamp.generation, tok.clone(), ten.clone(), bootstrap.clone())))"
+    ));
     assert!(editor.contains("media_locked.get_untracked() || media_unavailable"));
-    let (_, panel) = panel.split_once("pub(super) fn ProductMediaPanel(").unwrap();
+    let (_, panel) = panel
+        .split_once("pub(super) fn ProductMediaPanel(")
+        .unwrap();
     let (panel, _) = panel.split_once("/// Mounted editor section").unwrap();
     assert!(panel.contains("product: Signal<Option<ProductDetail>>"));
     assert!(panel.contains("None if saved.state.is_pending() => saved"));
-    let fence = panel.find("auth_scope.try_get_untracked() != Some(stamp)").unwrap();
-    let settlement = panel.find("write_journal::store(&pending, &settled)").unwrap();
+    let fence = panel
+        .find("auth_scope.try_get_untracked() != Some(stamp)")
+        .unwrap();
+    let settlement = panel
+        .find("write_journal::store(&pending, &settled)")
+        .unwrap();
     assert!(fence < settlement);
     let (_, send) = transport.split_once("pub(crate) async fn send(").unwrap();
     assert!(!send.contains("write_journal::store("));
@@ -104,10 +123,19 @@ fn mounted_document_save_and_retry_share_immutable_owner_gateway() {
     assert!(!editor.contains("catalog_transport::create_product("));
     assert!(!editor.contains("catalog_transport::update_product("));
     let dispatch = editor.split_once("let send_document =").unwrap().1;
-    let fence = dispatch.find("auth_scope.try_get_untracked() != Some(stamp)").unwrap();
-    let settled = dispatch.find("write_journal::store(&pending, &settled)").unwrap();
+    let fence = dispatch
+        .find("auth_scope.try_get_untracked() != Some(stamp)")
+        .unwrap();
+    let settled = dispatch
+        .find("write_journal::store(&pending, &settled)")
+        .unwrap();
     assert!(fence < settled);
-    assert!(editor.find("on:click=retry_document").unwrap() < editor.find("// Recovery is deliberately outside the locked document fieldset.").unwrap());
+    assert!(
+        editor.find("on:click=retry_document").unwrap()
+            < editor
+                .find("// Recovery is deliberately outside the locked document fieldset.")
+                .unwrap()
+    );
     assert!(editor.contains("document_locked.get_untracked()"));
     assert!(editor.contains("on:click=fresh_document"));
     let send = transport.split_once("pub(crate) async fn send(").unwrap().1;
@@ -124,16 +152,23 @@ fn catalog_quick_and_bulk_actions_share_the_durable_serial_dispatch() {
     let editor = include_str!("../ui/product_editor.rs");
     assert!(grid.contains("catalog_write::prepare(&saved, operation, ids, scope.locale)"));
     assert!(grid.contains("start_batch.run((CatalogOperation::Delete, vec![id]))"));
-    assert!(grid.contains("start_batch.run((CatalogOperation::Delete, selection.get_untracked().to_vec()))"));
+    assert!(grid.contains(
+        "start_batch.run((CatalogOperation::Delete, selection.get_untracked().to_vec()))"
+    ));
     assert!(grid.contains("start_batch.run((operation, vec![id]))"));
     assert!(grid.contains("start_batch.run((operation, selection.get_untracked().to_vec()))"));
     assert!(grid.contains("on:click=retry_batch"));
     assert!(!grid.contains("catalog_transport::delete_product("));
     assert!(!grid.contains("catalog_transport::change_product_status("));
-    let loop_body = grid.split_once("while pending.state.is_pending()").unwrap().1;
+    let loop_body = grid
+        .split_once("while pending.state.is_pending()")
+        .unwrap()
+        .1;
     let fence = loop_body.find("if !current()").unwrap();
     let send = loop_body.find("catalog_write::send_next(").unwrap();
-    let store = loop_body.find("write_journal::store(&pending, &settled)").unwrap();
+    let store = loop_body
+        .find("write_journal::store(&pending, &settled)")
+        .unwrap();
     let advance = loop_body.find("pending = settled").unwrap();
     assert!(fence < send && send < store && store < advance);
     assert!(transport.contains("Ok(false) => Ok(CatalogItemOutcome::Unknown"));

@@ -306,7 +306,11 @@ async fn run_semantic_poison_proof(
     }
     let publishing_receipt = require_receipt(&store, &identity).await?;
     assert_eq!(publishing_receipt.publication_id, publication_id);
-    ensure_receipt(&publishing_receipt, ConsumerPoisonReceiptState::Publishing, 1)?;
+    ensure_receipt(
+        &publishing_receipt,
+        ConsumerPoisonReceiptState::Publishing,
+        1,
+    )?;
 
     first_transport.move_to_dlq(first_entry).await?;
     let physical_dlq = receive_cursor_message(&mut dlq_cursor).await?;

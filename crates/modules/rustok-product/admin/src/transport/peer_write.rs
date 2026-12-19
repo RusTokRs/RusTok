@@ -37,18 +37,40 @@ struct PeerWriteBase {
 }
 
 impl PeerWriteBase {
-    fn new(tenant_id: String, actor_id: String, product_id: String, sender_id: String) -> Option<Self> {
-        if !valid_uuid(&tenant_id) || !valid_uuid(&actor_id)
-            || !valid_uuid(&product_id) || !valid_uuid(&sender_id) { return None; }
-        Some(Self { tenant_id, actor_id, product_id, sender_id, conflicted: false })
+    fn new(
+        tenant_id: String,
+        actor_id: String,
+        product_id: String,
+        sender_id: String,
+    ) -> Option<Self> {
+        if !valid_uuid(&tenant_id)
+            || !valid_uuid(&actor_id)
+            || !valid_uuid(&product_id)
+            || !valid_uuid(&sender_id)
+        {
+            return None;
+        }
+        Some(Self {
+            tenant_id,
+            actor_id,
+            product_id,
+            sender_id,
+            conflicted: false,
+        })
     }
 
     fn observe(&mut self, message: PeerWriteMessage) -> bool {
-        if self.conflicted || message.kind != "confirmed-write"
-            || !valid_uuid(&message.tenant_id) || !valid_uuid(&message.actor_id)
-            || !valid_uuid(&message.product_id) || !valid_uuid(&message.sender_id)
-            || message.tenant_id != self.tenant_id || message.actor_id != self.actor_id
-            || message.product_id != self.product_id || message.sender_id == self.sender_id {
+        if self.conflicted
+            || message.kind != "confirmed-write"
+            || !valid_uuid(&message.tenant_id)
+            || !valid_uuid(&message.actor_id)
+            || !valid_uuid(&message.product_id)
+            || !valid_uuid(&message.sender_id)
+            || message.tenant_id != self.tenant_id
+            || message.actor_id != self.actor_id
+            || message.product_id != self.product_id
+            || message.sender_id == self.sender_id
+        {
             return false;
         }
         self.conflicted = true;
@@ -70,13 +92,24 @@ impl ProductPeerWriteChannel {
     ) -> Self {
         #[cfg(target_arch = "wasm32")]
         {
-            Self { _inner: browser::BrowserProductPeerWriteChannel::new(
-                tenant_id.into(), actor_id.into(), product_id.into(), on_conflict
-            ).ok() }
+            Self {
+                _inner: browser::BrowserProductPeerWriteChannel::new(
+                    tenant_id.into(),
+                    actor_id.into(),
+                    product_id.into(),
+                    on_conflict,
+                )
+                .ok(),
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let _ = (tenant_id.into(), actor_id.into(), product_id.into(), on_conflict);
+            let _ = (
+                tenant_id.into(),
+                actor_id.into(),
+                product_id.into(),
+                on_conflict,
+            );
             Self {}
         }
     }
@@ -85,9 +118,14 @@ impl ProductPeerWriteChannel {
 #[allow(dead_code)]
 pub(crate) fn publish_confirmed_write(tenant_id: &str, actor_id: &str, product_id: &str) -> bool {
     #[cfg(target_arch = "wasm32")]
-    { browser::publish_confirmed_write(tenant_id, actor_id, product_id) }
+    {
+        browser::publish_confirmed_write(tenant_id, actor_id, product_id)
+    }
     #[cfg(not(target_arch = "wasm32"))]
-    { let _ = (tenant_id, actor_id, product_id); false }
+    {
+        let _ = (tenant_id, actor_id, product_id);
+        false
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -102,28 +140,51 @@ mod browser {
         let global = js_sys::global();
         let key = JsValue::from_str(TAB_ID_PROPERTY);
         if let Ok(existing) = js_sys::Reflect::get(&global, &key)
-            && !existing.is_undefined() && !existing.is_null() {
+            && !existing.is_undefined()
+            && !existing.is_null()
+        {
             let existing = existing.as_string()?;
             return valid_uuid(&existing).then_some(existing);
         }
         let generated = uuid::Uuid::new_v4().to_string();
         let stored = js_sys::Reflect::set(&global, &key, &JsValue::from_str(&generated)).ok()?;
-        if !stored { return None; }
+        if !stored {
+            return None;
+        }
         let confirmed = js_sys::Reflect::get(&global, &key).ok()?.as_string()?;
         (confirmed == generated && valid_uuid(&confirmed)).then_some(confirmed)
     }
 
-    pub(super) fn publish_confirmed_write(tenant_id: &str, actor_id: &str, product_id: &str) -> bool {
-        if !valid_uuid(tenant_id) || !valid_uuid(actor_id) || !valid_uuid(product_id) { return false; }
-        let Some(sender_id) = tab_id() else { return false; };
-        let message = PeerWriteMessage {
-            kind: "confirmed-write".into(), tenant_id: tenant_id.into(),
-            actor_id: actor_id.into(), product_id: product_id.into(), sender_id,
+    pub(super) fn publish_confirmed_write(
+        tenant_id: &str,
+        actor_id: &str,
+        product_id: &str,
+    ) -> bool {
+        if !valid_uuid(tenant_id) || !valid_uuid(actor_id) || !valid_uuid(product_id) {
+            return false;
+        }
+        let Some(sender_id) = tab_id() else {
+            return false;
         };
-        let Ok(serialized) = serde_json::to_string(&message) else { return false; };
-        if serialized.len() > MAX_MESSAGE_BYTES { return false; }
-        let Ok(value) = js_sys::JSON::parse(&serialized) else { return false; };
-        let Ok(channel) = BroadcastChannel::new(CHANNEL) else { return false; };
+        let message = PeerWriteMessage {
+            kind: "confirmed-write".into(),
+            tenant_id: tenant_id.into(),
+            actor_id: actor_id.into(),
+            product_id: product_id.into(),
+            sender_id,
+        };
+        let Ok(serialized) = serde_json::to_string(&message) else {
+            return false;
+        };
+        if serialized.len() > MAX_MESSAGE_BYTES {
+            return false;
+        }
+        let Ok(value) = js_sys::JSON::parse(&serialized) else {
+            return false;
+        };
+        let Ok(channel) = BroadcastChannel::new(CHANNEL) else {
+            return false;
+        };
         let posted = channel.post_message(&value).is_ok();
         channel.close();
         posted
@@ -137,25 +198,47 @@ mod browser {
 
     impl BrowserProductPeerWriteChannel {
         pub(super) fn new(
-            tenant_id: String, actor_id: String, product_id: String,
+            tenant_id: String,
+            actor_id: String,
+            product_id: String,
             mut on_conflict: impl FnMut() + 'static,
         ) -> Result<Self, String> {
-            let sender_id = tab_id().ok_or_else(|| "Product peer identity is unavailable".to_string())?;
-            let base = Rc::new(RefCell::new(PeerWriteBase::new(tenant_id, actor_id, product_id, sender_id)
-                .ok_or_else(|| "Product peer scope is invalid".to_string())?));
+            let sender_id =
+                tab_id().ok_or_else(|| "Product peer identity is unavailable".to_string())?;
+            let base = Rc::new(RefCell::new(
+                PeerWriteBase::new(tenant_id, actor_id, product_id, sender_id)
+                    .ok_or_else(|| "Product peer scope is invalid".to_string())?,
+            ));
             let channel = BroadcastChannel::new(CHANNEL)
                 .map_err(|_| "Product peer-write channel is unavailable".to_string())?;
             let callback_base = Rc::clone(&base);
             let callback = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
                 let data = event.data();
-                if !data.is_object() || js_sys::Array::is_array(&data) { return; }
-                let Some(serialized) = js_sys::JSON::stringify(&data).ok().and_then(|value| value.as_string()) else { return; };
-                if serialized.len() > MAX_MESSAGE_BYTES { return; }
-                let Ok(message) = serde_json::from_str::<PeerWriteMessage>(&serialized) else { return; };
-                if callback_base.borrow_mut().observe(message) { on_conflict(); }
+                if !data.is_object() || js_sys::Array::is_array(&data) {
+                    return;
+                }
+                let Some(serialized) = js_sys::JSON::stringify(&data)
+                    .ok()
+                    .and_then(|value| value.as_string())
+                else {
+                    return;
+                };
+                if serialized.len() > MAX_MESSAGE_BYTES {
+                    return;
+                }
+                let Ok(message) = serde_json::from_str::<PeerWriteMessage>(&serialized) else {
+                    return;
+                };
+                if callback_base.borrow_mut().observe(message) {
+                    on_conflict();
+                }
             });
             channel.set_onmessage(Some(callback.as_ref().unchecked_ref()));
-            Ok(Self { channel, _callback: callback, _base: base })
+            Ok(Self {
+                channel,
+                _callback: callback,
+                _base: base,
+            })
         }
     }
 
@@ -188,7 +271,8 @@ mod tests {
             "22222222-2222-2222-2222-222222222222".into(),
             "33333333-3333-3333-3333-333333333333".into(),
             "44444444-4444-4444-4444-444444444444".into(),
-        ).unwrap();
+        )
+        .unwrap();
         assert!(!base.observe(message("44444444-4444-4444-4444-444444444444")));
         let mut foreign = message("55555555-5555-4555-8555-555555555555");
         foreign.tenant_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into();

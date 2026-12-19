@@ -4,8 +4,7 @@ use super::native_server_adapter::ApiError;
 use crate::catalog_controls::CatalogListInput;
 use crate::model::{
     ProductCatalogCategoryOption, ProductCatalogFacet, ProductCatalogSearchOption,
-    ProductCatalogSearchOptions, ProductDetail,
-    ProductList, ProductPricingDetail,
+    ProductCatalogSearchOptions, ProductDetail, ProductList, ProductPricingDetail,
 };
 use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
@@ -256,7 +255,8 @@ pub(super) async fn fetch_shop_categories(
     let response: Response = request(
         STOREFRONT_SHOP_CATEGORIES_QUERY,
         CatalogSearchOptionsVariables { locale },
-    ).await?;
+    )
+    .await?;
     Ok(response.storefront_catalog_search_options.category_options)
 }
 
@@ -285,11 +285,16 @@ pub(super) async fn fetch_catalog_brands(
     search: Option<String>,
 ) -> Result<Option<crate::model::CatalogBrandDirectory>, ApiError> {
     #[derive(Serialize)]
-    struct Variables { locale: Option<String>, search: Option<String> }
+    struct Variables {
+        locale: Option<String>,
+        search: Option<String>,
+    }
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Response { storefront_catalog_brands: Option<crate::model::CatalogBrandDirectory> }
+    struct Response {
+        storefront_catalog_brands: Option<crate::model::CatalogBrandDirectory>,
+    }
 
     let response: Response = request(
         "query StorefrontCatalogBrands($locale: String, $search: String) { storefrontCatalogBrands(locale: $locale, search: $search) { entries { id name } hasMore } }",
@@ -357,11 +362,22 @@ pub(super) async fn fetch_product_detail(
 ) -> Result<Option<ProductDetail>, ApiError> {
     let response: StorefrontProductResponse = request(
         STOREFRONT_PRODUCT_QUERY,
-        StorefrontProductVariables { locale: locale.clone(), id, handle, include_primary_brand },
+        StorefrontProductVariables {
+            locale: locale.clone(),
+            id,
+            handle,
+            include_primary_brand,
+        },
     )
     .await?;
-    let Some(GraphqlProductWithBrand { detail: mut product, brands, primary_brand }) =
-        response.storefront_product else { return Ok(None); };
+    let Some(GraphqlProductWithBrand {
+        detail: mut product,
+        brands,
+        primary_brand,
+    }) = response.storefront_product
+    else {
+        return Ok(None);
+    };
     // Only the independently admitted public summary can supply this field.
     product.primary_brand_name = None;
     product.primary_brand_id = None;
@@ -370,7 +386,9 @@ pub(super) async fn fetch_product_detail(
         && id.is_none_or(|expected| expected == product_id)
     {
         let primary_id = crate::core::sole_primary_brand(
-            brands.into_iter().map(|link| (link.is_primary, uuid::Uuid::parse_str(&link.brand_id).ok())),
+            brands
+                .into_iter()
+                .map(|link| (link.is_primary, uuid::Uuid::parse_str(&link.brand_id).ok())),
         );
         if include_primary_brand {
             product.primary_brand_name = verified_graphql_brand_name(primary_id, primary_brand);
@@ -387,12 +405,15 @@ pub(super) async fn fetch_product_detail(
                     locale: recommendations_locale,
                     currency_code: recommendations_currency,
                 },
-            ).await
+            )
+            .await
         };
         // Both optional reads fail independently. Work is bounded to the
         // current Product and one page from the guarded public catalog.
         let same_brand = async move {
-            let Some(brand_id) = brand_id else { return Vec::new(); };
+            let Some(brand_id) = brand_id else {
+                return Vec::new();
+            };
             let result = request::<_, SameBrandResponse>(
                 STOREFRONT_SAME_BRAND_QUERY,
                 serde_json::json!({
@@ -400,24 +421,41 @@ pub(super) async fn fetch_product_detail(
                     "brandId": brand_id,
                     "filter": { "page": 1, "perPage": crate::core::SAME_BRAND_PAGE_SIZE }
                 }),
-            ).await;
-            let Ok(result) = result else { return Vec::new(); };
+            )
+            .await;
+            let Ok(result) = result else {
+                return Vec::new();
+            };
             crate::core::same_brand_cards(
                 product_id,
-                result.storefront_product_catalog.items.into_iter()
+                result
+                    .storefront_product_catalog
+                    .items
+                    .into_iter()
                     .take(crate::core::SAME_BRAND_PAGE_SIZE as usize)
-                    .filter(|row| row.status.eq_ignore_ascii_case("active")
-                        && row.published_at.as_deref().is_some_and(|date| !date.trim().is_empty()))
+                    .filter(|row| {
+                        row.status.eq_ignore_ascii_case("active")
+                            && row
+                                .published_at
+                                .as_deref()
+                                .is_some_and(|date| !date.trim().is_empty())
+                    })
                     .map(|row| row.card),
             )
         };
         let (related, same_brand) = futures_util::future::join(recommendations, same_brand).await;
         product.same_brand = same_brand;
         if let Ok(mut related) = related {
-            for card in related.products.related.iter_mut().chain(&mut related.products.accessories) {
-                card.price_from = card.price_from.take().filter(|price| {
-                    currency_code.as_deref() == Some(price.currency_code.as_str())
-                });
+            for card in related
+                .products
+                .related
+                .iter_mut()
+                .chain(&mut related.products.accessories)
+            {
+                card.price_from = card
+                    .price_from
+                    .take()
+                    .filter(|price| currency_code.as_deref() == Some(price.currency_code.as_str()));
             }
             product.related_products = related.products.related;
             product.accessories = related.products.accessories;
@@ -495,9 +533,16 @@ mod primary_brand_tests {
     #[test]
     fn primary_brand_requires_exact_non_nil_admitted_identity_and_trimmed_name() {
         let id = uuid::Uuid::from_u128(1);
-        assert_eq!(verified_graphql_brand_name(Some(id), Some(serde_json::json!({
-            "id": id, "name": "  Verified Brand  "
-        }))).as_deref(), Some("Verified Brand"));
+        assert_eq!(
+            verified_graphql_brand_name(
+                Some(id),
+                Some(serde_json::json!({
+                    "id": id, "name": "  Verified Brand  "
+                }))
+            )
+            .as_deref(),
+            Some("Verified Brand")
+        );
         for value in [
             serde_json::json!({"id": id, "name": ""}),
             serde_json::json!({"id": uuid::Uuid::from_u128(2), "name": "Wrong Brand"}),
@@ -507,8 +552,14 @@ mod primary_brand_tests {
         ] {
             assert_eq!(verified_graphql_brand_name(Some(id), Some(value)), None);
         }
-        assert_eq!(verified_graphql_brand_name(None, Some(serde_json::json!({
-            "id": id, "name": "No sole primary link"
-        }))), None);
+        assert_eq!(
+            verified_graphql_brand_name(
+                None,
+                Some(serde_json::json!({
+                    "id": id, "name": "No sole primary link"
+                }))
+            ),
+            None
+        );
     }
 }

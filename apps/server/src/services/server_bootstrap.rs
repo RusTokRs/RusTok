@@ -704,7 +704,10 @@ mod tests {
         })));
 
         drop(attempt);
-        assert!(stop.is_stopping(), "admission closes before bootstrap unlocks");
+        assert!(
+            stop.is_stopping(),
+            "admission closes before bootstrap unlocks"
+        );
         drop(guard);
         tokio::time::timeout(std::time::Duration::from_secs(2), finished_rx)
             .await

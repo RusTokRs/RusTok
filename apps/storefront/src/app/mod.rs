@@ -106,10 +106,7 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
 }
 
 #[component]
-fn StorefrontShellContent(
-    locale: String,
-    published_home: Option<ChildrenFn>,
-) -> impl IntoView {
+fn StorefrontShellContent(locale: String, published_home: Option<ChildrenFn>) -> impl IntoView {
     if let Some(render_home) = published_home {
         let body = view! { <main class="w-full">{render_home()}</main> }.into_any();
         return view! { <StorefrontLayout locale=locale body=body /> }.into_any();
@@ -169,12 +166,12 @@ pub fn StorefrontRouteNotFound(locale: String) -> impl IntoView {
 #[cfg(feature = "ssr")]
 #[derive(Clone)]
 pub(crate) struct StorefrontSectionDecoration(
-    pub std::sync::Arc<
+    pub  std::sync::Arc<
         dyn Fn(
-            Option<ChildrenFn>,
-            Option<rustok_pages_storefront::ShopCatalogSlotRenderer>,
-            Option<rustok_pages_storefront::BlogEditorialSlotRenderer>,
-        ) -> AnyView
+                Option<ChildrenFn>,
+                Option<rustok_pages_storefront::ShopCatalogSlotRenderer>,
+                Option<rustok_pages_storefront::BlogEditorialSlotRenderer>,
+            ) -> AnyView
             + Send
             + Sync,
     >,
@@ -196,7 +193,8 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                         <rustok_product_storefront::ShopCatalogPreview
                             locale=product_locale.clone() catalog_href=product_catalog_href.clone()
                         />
-                    }.into_any()
+                    }
+                    .into_any()
                 });
                 let decoration = Some(match section_owner {
                     Some(render) => {
@@ -225,17 +223,21 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                     }
                     None => fallback(),
                 });
-                let catalog_tools = Some(view! {
-                    <rustok_product_storefront::ShopCatalogSearch
-                        locale=locale.clone() catalog_href=catalog_href.clone()
-                    />
-                }.into_any());
+                let catalog_tools = Some(
+                    view! {
+                        <rustok_product_storefront::ShopCatalogSearch
+                            locale=locale.clone() catalog_href=catalog_href.clone()
+                        />
+                    }
+                    .into_any(),
+                );
                 view! {
                     <main>
                         <rustok_commerce_storefront::ShopHome locale=locale.clone()
                             catalog_href catalog_tools decoration />
                     </main>
-                }.into_any()
+                }
+                .into_any()
             }
             None => view! { <StorefrontRouteNotFound locale=locale.clone() /> }.into_any(),
         };
@@ -244,7 +246,8 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
     #[cfg(all(feature = "ssr", feature = "ui-blog"))]
     if route_segment == "blog"
         && let Some(render) = section_owner.as_ref()
-        && let StorefrontPageLookup::Found(page) = page_for_route_segment("blog", Some(&enabled_modules))
+        && let StorefrontPageLookup::Found(page) =
+            page_for_route_segment("blog", Some(&enabled_modules))
     {
         let render_archive = page.render;
         let fallback: ChildrenFn = std::sync::Arc::new(move || render_archive().into_any());
@@ -255,45 +258,48 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                 .module_route_base("blog")
         });
         let slot_locale = locale.clone();
-        let slot: rustok_pages_storefront::BlogEditorialSlotRenderer = std::sync::Arc::new(move |plan| {
-            use rustok_pages_storefront::BlogEditorialSlot;
-            let marker = |kind: BlogEditorialSlot| plan.slots.contains(&kind).then_some(kind.marker());
-            view! {
-                <rustok_blog_storefront::BlogEditorialContent
-                    locale=slot_locale.clone() index_href=index_href.clone()
-                    featured=marker(BlogEditorialSlot::Featured)
-                    categories=marker(BlogEditorialSlot::Categories)
-                    latest=marker(BlogEditorialSlot::Latest)
-                    search=marker(BlogEditorialSlot::Search)
-                    search_category_id=plan.search_category_id
-                    rss=marker(BlogEditorialSlot::Rss)
-                    tags=marker(BlogEditorialSlot::Tags)
-                    archive=marker(BlogEditorialSlot::Archive)
-                    archive_label=plan.archive_label
-                    tag_limit=plan.tag_limit.count()
-                    latest_limit=plan.latest_limit.count()
-                    latest_list=plan.latest_layout.is_list()
-                    latest_category_id=plan.latest_category_id
-                    latest_tag=plan.latest_tag
-                    root_categories_only=plan.category_depth.root_only()
-                    category_limit=plan.category_limit.count()
-                    published_categories_only=plan.category_content.published_only()
-                    featured_pinned_only=plan.featured_source.pinned_only()
-                    featured_slug=plan.featured_slug
-                    featured_wide=plan.featured_layout.is_wide()
-                    featured_hide_excerpt=plan.featured_hide_excerpt
-                    latest_hide_excerpt=plan.latest_hide_excerpt
-                    featured_byline=rustok_blog_storefront::EditorialByline {
-                        show_author: plan.featured_byline.show_author(),
-                        show_date: plan.featured_byline.show_date(),
-                    }
-                    latest_byline=rustok_blog_storefront::EditorialByline {
-                        show_author: plan.latest_byline.show_author(),
-                        show_date: plan.latest_byline.show_date(),
-                    }
-                />
-            }.into_any()
-        });
+        let slot: rustok_pages_storefront::BlogEditorialSlotRenderer =
+            std::sync::Arc::new(move |plan| {
+                use rustok_pages_storefront::BlogEditorialSlot;
+                let marker =
+                    |kind: BlogEditorialSlot| plan.slots.contains(&kind).then_some(kind.marker());
+                view! {
+                    <rustok_blog_storefront::BlogEditorialContent
+                        locale=slot_locale.clone() index_href=index_href.clone()
+                        featured=marker(BlogEditorialSlot::Featured)
+                        categories=marker(BlogEditorialSlot::Categories)
+                        latest=marker(BlogEditorialSlot::Latest)
+                        search=marker(BlogEditorialSlot::Search)
+                        search_category_id=plan.search_category_id
+                        rss=marker(BlogEditorialSlot::Rss)
+                        tags=marker(BlogEditorialSlot::Tags)
+                        archive=marker(BlogEditorialSlot::Archive)
+                        archive_label=plan.archive_label
+                        tag_limit=plan.tag_limit.count()
+                        latest_limit=plan.latest_limit.count()
+                        latest_list=plan.latest_layout.is_list()
+                        latest_category_id=plan.latest_category_id
+                        latest_tag=plan.latest_tag
+                        root_categories_only=plan.category_depth.root_only()
+                        category_limit=plan.category_limit.count()
+                        published_categories_only=plan.category_content.published_only()
+                        featured_pinned_only=plan.featured_source.pinned_only()
+                        featured_slug=plan.featured_slug
+                        featured_wide=plan.featured_layout.is_wide()
+                        featured_hide_excerpt=plan.featured_hide_excerpt
+                        latest_hide_excerpt=plan.latest_hide_excerpt
+                        featured_byline=rustok_blog_storefront::EditorialByline {
+                            show_author: plan.featured_byline.show_author(),
+                            show_date: plan.featured_byline.show_date(),
+                        }
+                        latest_byline=rustok_blog_storefront::EditorialByline {
+                            show_author: plan.latest_byline.show_author(),
+                            show_date: plan.latest_byline.show_date(),
+                        }
+                    />
+                }
+                .into_any()
+            });
         let content = (render.0)(Some(fallback), None, Some(slot));
         let body = view! { <main class="container-app px-4 py-10">{content}</main> }.into_any();
         return view! { <StorefrontLayout locale body /> }.into_any();

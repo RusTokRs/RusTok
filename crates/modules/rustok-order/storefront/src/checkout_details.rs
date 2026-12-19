@@ -56,10 +56,18 @@ fn required(value: &str, max: usize) -> Option<String> {
 }
 
 impl CheckoutDetailsDraft {
-    pub fn prepare(&self, country: Option<&str>, requires_shipping: bool) -> Option<CheckoutDetails> {
+    pub fn prepare(
+        &self,
+        country: Option<&str>,
+        requires_shipping: bool,
+    ) -> Option<CheckoutDetails> {
         let email = required(&self.email, 254)?;
         let (local, domain) = email.split_once('@')?;
-        if local.is_empty() || domain.is_empty() || domain.contains('@') || email.chars().any(char::is_whitespace) {
+        if local.is_empty()
+            || domain.is_empty()
+            || domain.contains('@')
+            || email.chars().any(char::is_whitespace)
+        {
             return None;
         }
         let customer = CheckoutCustomer {
@@ -69,7 +77,9 @@ impl CheckoutDetailsDraft {
         };
         let shipping_address = if requires_shipping {
             let country_code = required(country?, 2)?;
-            if country_code.len() != 2 || !country_code.bytes().all(|byte| byte.is_ascii_uppercase()) {
+            if country_code.len() != 2
+                || !country_code.bytes().all(|byte| byte.is_ascii_uppercase())
+            {
                 return None;
             }
             Some(CheckoutShippingAddress {
@@ -102,10 +112,13 @@ impl CheckoutDetails {
             street_address: address.map_or_else(String::new, |value| value.street_address.clone()),
             postal_code: address.map_or_else(String::new, |value| value.postal_code.clone()),
             notes: self.notes.clone().unwrap_or_default(),
-        }.prepare(address.map(|value| value.country_code.as_str()), address.is_some())
+        }
+        .prepare(
+            address.map(|value| value.country_code.as_str()),
+            address.is_some(),
+        )
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -129,7 +142,10 @@ mod tests {
         assert!(draft.prepare(Some("us"), true).is_none());
         let shipped = serde_json::to_value(draft.prepare(Some("US"), true).unwrap()).unwrap();
         assert_eq!(shipped["shippingAddress"]["countryCode"], "US");
-        assert_eq!(shipped["shippingAddress"]["streetAddress"], "123 Main Street");
+        assert_eq!(
+            shipped["shippingAddress"]["streetAddress"],
+            "123 Main Street"
+        );
 
         draft.email = "bad@@example.test".into();
         assert!(draft.prepare(Some("US"), true).is_none());

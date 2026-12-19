@@ -1,6 +1,6 @@
+use super::root::ForumAdminScope;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
-use super::root::ForumAdminScope;
 use rustok_api::normalize_locale_tag;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
@@ -127,20 +127,30 @@ pub fn ForumTopicForkAdmin() -> impl IntoView {
             )
         },
         move |(source_topic_id, token, tenant, locale)| async move {
-            auth_scope.read(async move {
-                let page = if source_topic_id.trim().is_empty() {
-                    ForumTopicForkReplyPage { items: Vec::new() }
-                } else {
-                    transport::fetch_topic_fork_replies(token, tenant, source_topic_id.clone(), locale.clone()).await?
-                };
-                Ok((source_topic_id, locale, page))
-            }).await
+            auth_scope
+                .read(async move {
+                    let page = if source_topic_id.trim().is_empty() {
+                        ForumTopicForkReplyPage { items: Vec::new() }
+                    } else {
+                        transport::fetch_topic_fork_replies(
+                            token,
+                            tenant,
+                            source_topic_id.clone(),
+                            locale.clone(),
+                        )
+                        .await?
+                    };
+                    Ok((source_topic_id, locale, page))
+                })
+                .await
         },
     );
 
     let submit = move |event: SubmitEvent| {
         event.prevent_default();
-        if !auth_scope.current() || busy.get_untracked() { return; }
+        if !auth_scope.current() || busy.get_untracked() {
+            return;
+        }
         set_error.set(None);
         let Some(Ok((loaded_topic, loaded_locale, reply_page))) = replies.get_untracked() else {
             set_error.set(Some("Source replies are not available".to_string()));

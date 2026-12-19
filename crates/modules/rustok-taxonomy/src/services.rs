@@ -468,9 +468,16 @@ impl TaxonomyService {
             ));
         }
         let media_deletion = if term.kind == TaxonomyTermKind::Category {
-            Some(crate::category_presentation::CategoryMediaDeletion::capture_in_tx(
-                &txn, tenant_id, term_id, security.user_id, self.event_bus(),
-            ).await?)
+            Some(
+                crate::category_presentation::CategoryMediaDeletion::capture_in_tx(
+                    &txn,
+                    tenant_id,
+                    term_id,
+                    security.user_id,
+                    self.event_bus(),
+                )
+                .await?,
+            )
         } else {
             None
         };

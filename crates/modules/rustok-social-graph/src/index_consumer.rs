@@ -21,8 +21,8 @@ use crate::index::{
 };
 use crate::index_dlq_message_id::social_graph_index_dlq_broker_message_id;
 use crate::index_dlq_receipt::{
-    PhysicalOwnerDlqReceipt, SocialGraphIndexDlqIdentity, SocialGraphIndexDlqPublishClaim, SocialGraphIndexDlqReceipt,
-    SocialGraphIndexDlqReceiptError, SocialGraphIndexDlqReceiptState,
+    PhysicalOwnerDlqReceipt, SocialGraphIndexDlqIdentity, SocialGraphIndexDlqPublishClaim,
+    SocialGraphIndexDlqReceipt, SocialGraphIndexDlqReceiptError, SocialGraphIndexDlqReceiptState,
     SocialGraphIndexDlqReceiptStore,
 };
 
@@ -62,11 +62,17 @@ pub enum SocialGraphIndexConsumerError {
     Transport(String),
     #[error("Social Graph Index DLQ publication is owned by another live publisher")]
     DlqPublishInProgress,
-    #[error("Reserved Social Graph Index DLQ receipt requires a compatible envelope decoder before publication")]
+    #[error(
+        "Reserved Social Graph Index DLQ receipt requires a compatible envelope decoder before publication"
+    )]
     DlqRecoveryRequiresCompatibleDecoder,
-    #[error("Social Graph Index DLQ publication outcome is ambiguous and requires operator reconciliation")]
+    #[error(
+        "Social Graph Index DLQ publication outcome is ambiguous and requires operator reconciliation"
+    )]
     DlqPublishReconciliationRequired,
-    #[error("Social Graph Index DLQ publication was confirmed but durable receipt settlement failed")]
+    #[error(
+        "Social Graph Index DLQ publication was confirmed but durable receipt settlement failed"
+    )]
     DlqPublicationConfirmed {
         #[source]
         error: SocialGraphIndexDlqReceiptError,
@@ -96,7 +102,9 @@ impl SocialGraphIndexConsumerError {
         match self {
             Self::Transport(_) => "social_graph.index.transport_unavailable",
             Self::DlqPublishInProgress => "social_graph.index.dlq_publish_in_progress",
-            Self::DlqRecoveryRequiresCompatibleDecoder => "social_graph.index.dlq_recovery_decoder_required",
+            Self::DlqRecoveryRequiresCompatibleDecoder => {
+                "social_graph.index.dlq_recovery_decoder_required"
+            }
             Self::DlqPublishReconciliationRequired => {
                 "social_graph.index.dlq_reconciliation_required"
             }
@@ -356,7 +364,10 @@ impl SocialGraphIndexProjector {
             return Ok(());
         }
         OutboxConsumer::new(self.db.clone())
-            .backfill_contract_envelope_acknowledgement(SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY, envelope)
+            .backfill_contract_envelope_acknowledgement(
+                SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY,
+                envelope,
+            )
             .await
             .map(|_| ())
             .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))
@@ -402,11 +413,7 @@ async fn backfill_terminal_dlq_outbox_acknowledgements(
     let mut inserted = 0_u64;
     loop {
         let page = receipts
-            .terminal_identities_after(
-                physical_group,
-                cursor,
-                OUTBOX_BACKFILL_PAGE_SIZE,
-            )
+            .terminal_identities_after(physical_group, cursor, OUTBOX_BACKFILL_PAGE_SIZE)
             .await?;
         if page.is_empty() {
             break;
@@ -481,9 +488,9 @@ impl SocialGraphIndexConsumer {
         route: &str,
         generation: i64,
     ) -> Result<(), SocialGraphIndexConsumerError> {
-        self.dlq_receipts.check_physical_route_admission(
-            &self.physical_group, route, generation,
-        ).await?;
+        self.dlq_receipts
+            .check_physical_route_admission(&self.physical_group, route, generation)
+            .await?;
         Ok(())
     }
 
@@ -491,7 +498,12 @@ impl SocialGraphIndexConsumer {
     pub async fn prepare(
         db: DatabaseConnection,
     ) -> Result<SocialGraphIndexConsumerPreparation, SocialGraphIndexConsumerError> {
-        Self::prepare_with_source_retention(db, SourceRetention::Outbox, SOCIAL_GRAPH_INDEX_CONSUMER_GROUP).await
+        Self::prepare_with_source_retention(
+            db,
+            SourceRetention::Outbox,
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+        )
+        .await
     }
 
     /// Resolve and admit the selected standalone physical namespace before
@@ -502,10 +514,10 @@ impl SocialGraphIndexConsumer {
         route: &str,
     ) -> Result<(SocialGraphIndexConsumerPreparation, i64), SocialGraphIndexConsumerError> {
         let (group, generation) = SocialGraphIndexDlqReceiptStore::new(db.clone())
-            .bind_selected_physical_route(route).await?;
-        let preparation = Self::prepare_with_source_retention(
-            db, SourceRetention::Iggy, &group,
-        ).await?;
+            .bind_selected_physical_route(route)
+            .await?;
+        let preparation =
+            Self::prepare_with_source_retention(db, SourceRetention::Iggy, &group).await?;
         Ok((preparation, generation))
     }
 
@@ -514,7 +526,12 @@ impl SocialGraphIndexConsumer {
     pub async fn prepare_standalone(
         db: DatabaseConnection,
     ) -> Result<SocialGraphIndexConsumerPreparation, SocialGraphIndexConsumerError> {
-        Self::prepare_with_source_retention(db, SourceRetention::Iggy, SOCIAL_GRAPH_INDEX_CONSUMER_GROUP).await
+        Self::prepare_with_source_retention(
+            db,
+            SourceRetention::Iggy,
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+        )
+        .await
     }
 
     async fn prepare_with_source_retention(
@@ -533,8 +550,12 @@ impl SocialGraphIndexConsumer {
                 .await
                 .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
             let index_backfilled = projector.backfill_outbox_acknowledgements(&outbox).await?;
-            let dlq_backfilled =
-                backfill_terminal_dlq_outbox_acknowledgements(&dlq_receipts, &outbox, physical_group).await?;
+            let dlq_backfilled = backfill_terminal_dlq_outbox_acknowledgements(
+                &dlq_receipts,
+                &outbox,
+                physical_group,
+            )
+            .await?;
             tracing::info!(
                 index_receipts_backfilled = index_backfilled,
                 dlq_receipts_backfilled = dlq_backfilled,
@@ -600,29 +621,49 @@ impl SocialGraphIndexConsumer {
         let identity = self.dlq_identity(consumed)?;
         // Schema registration is not an Index delivery result and takes place
         // before the physical admission transaction.
-        self.projector.schema_store.register(envelope.tenant_id(), &self.projector.schema).await?;
-        let transaction = self.projector.db.begin().await
+        self.projector
+            .schema_store
+            .register(envelope.tenant_id(), &self.projector.schema)
+            .await?;
+        let transaction = self
+            .projector
+            .db
+            .begin()
+            .await
             .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
         let result = async {
-            if let Some(receipt) = SocialGraphIndexDlqReceiptStore::admit_projection(&transaction, &identity).await? {
+            if let Some(receipt) =
+                SocialGraphIndexDlqReceiptStore::admit_projection(&transaction, &identity).await?
+            {
                 return match receipt.state {
-                    SocialGraphIndexDlqReceiptState::Published | SocialGraphIndexDlqReceiptState::Acknowledged =>
+                    SocialGraphIndexDlqReceiptState::Published
+                    | SocialGraphIndexDlqReceiptState::Acknowledged => {
                         Ok(SocialGraphIndexProcessOutcome::DeadLettered {
                             error_code: SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
-                        }),
-                    SocialGraphIndexDlqReceiptState::Reserved | SocialGraphIndexDlqReceiptState::Publishing =>
-                        Err(SocialGraphIndexConsumerError::DlqPublishInProgress),
+                        })
+                    }
+                    SocialGraphIndexDlqReceiptState::Reserved
+                    | SocialGraphIndexDlqReceiptState::Publishing => {
+                        Err(SocialGraphIndexConsumerError::DlqPublishInProgress)
+                    }
                 };
             }
 
             // The physical completion cannot authorize a different decoded
             // mutation after a schema upgrade. Index owns the exact hash check.
-            if SocialGraphIndexDlqReceiptStore::projection_completed_on(&transaction, &identity).await?
-                && !PostgresMutationStore::has_terminal_delivery_in_transaction(&transaction, &delivery).await?
+            if SocialGraphIndexDlqReceiptStore::projection_completed_on(&transaction, &identity)
+                .await?
+                && !PostgresMutationStore::has_terminal_delivery_in_transaction(
+                    &transaction,
+                    &delivery,
+                )
+                .await?
             {
                 return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
             }
-            let outcome = self.projector.store
+            let outcome = self
+                .projector
+                .store
                 .apply_in_transaction(&transaction, &self.projector.registry, &delivery)
                 .await?;
             if self.projector.source_retention == SourceRetention::Outbox {
@@ -630,24 +671,38 @@ impl SocialGraphIndexConsumer {
                     // Only the exact terminal Index duplicate authorizes a
                     // missing-source backfill inside this transaction.
                     OutboxConsumer::backfill_contract_envelope_acknowledgement_in_transaction(
-                        &transaction, SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY, envelope,
-                    ).await.map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+                        &transaction,
+                        SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY,
+                        envelope,
+                    )
+                    .await
+                    .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
                 } else {
                     SocialGraphIndexProjector::acknowledge_outbox_envelope_in_transaction(
-                        &transaction, envelope,
-                    ).await.map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+                        &transaction,
+                        envelope,
+                    )
+                    .await
+                    .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
                 }
             }
-            SocialGraphIndexDlqReceiptStore::record_projection_completion(&transaction, &identity).await?;
+            SocialGraphIndexDlqReceiptStore::record_projection_completion(&transaction, &identity)
+                .await?;
             Ok(SocialGraphIndexProcessOutcome::Projected(outcome))
-        }.await;
+        }
+        .await;
         match result {
             Ok(outcome) => {
-                transaction.commit().await.map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+                transaction
+                    .commit()
+                    .await
+                    .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
                 Ok(outcome)
             }
             Err(error) => {
-                transaction.rollback().await.map_err(|rollback| SocialGraphIndexConsumerError::Outbox(rollback.to_string()))?;
+                transaction.rollback().await.map_err(|rollback| {
+                    SocialGraphIndexConsumerError::Outbox(rollback.to_string())
+                })?;
                 Err(error)
             }
         }
@@ -732,29 +787,43 @@ impl SocialGraphIndexConsumer {
         &self,
         failure: &ContractDecodeFailure,
     ) -> Result<bool, SocialGraphIndexConsumerError> {
-        let Some(identity) = self.dlq_receipts.find_raw_projection_completion(
-            &self.physical_group, failure.stream(), failure.topic(),
-            failure.partition(), failure.offset(), failure.raw_payload(),
-        ).await? else {
+        let Some(identity) = self
+            .dlq_receipts
+            .find_raw_projection_completion(
+                &self.physical_group,
+                failure.stream(),
+                failure.topic(),
+                failure.partition(),
+                failure.offset(),
+                failure.raw_payload(),
+            )
+            .await?
+        else {
             return Ok(false);
         };
         let candidate = failure.candidate_envelope_identity();
         if let Some((event_id, tenant_id, event_type, _)) = candidate
-            && (event_id != identity.event_id || tenant_id != identity.tenant_id
+            && (event_id != identity.event_id
+                || tenant_id != identity.tenant_id
                 || event_type != SOCIAL_GRAPH_INDEX_EVENT_TYPE)
         {
             return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
         }
         if self.projector.source_retention == SourceRetention::Outbox {
             if let Some((event_id, tenant_id, event_type, payload)) = candidate {
-                self.projector.acknowledge_outbox_payload(event_id, tenant_id, event_type, payload)
+                self.projector
+                    .acknowledge_outbox_payload(event_id, tenant_id, event_type, payload)
                     .await?;
             } else {
                 OutboxConsumer::new(self.projector.db.clone())
                     .backfill_contract_acknowledgement(
-                        SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY, identity.event_id,
-                        identity.tenant_id, SOCIAL_GRAPH_INDEX_EVENT_TYPE,
-                    ).await.map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+                        SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY,
+                        identity.event_id,
+                        identity.tenant_id,
+                        SOCIAL_GRAPH_INDEX_EVENT_TYPE,
+                    )
+                    .await
+                    .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
             }
         }
         Ok(true)
@@ -765,10 +834,17 @@ impl SocialGraphIndexConsumer {
         &self,
         failure: &ContractDecodeFailure,
     ) -> Result<Option<SocialGraphIndexRawOwnerRecovery>, SocialGraphIndexConsumerError> {
-        let receipt = self.dlq_receipts.find_by_physical_source(
-            &self.physical_group, failure.stream(), failure.topic(),
-            failure.partition(), failure.offset(), failure.raw_payload(),
-        ).await?;
+        let receipt = self
+            .dlq_receipts
+            .find_by_physical_source(
+                &self.physical_group,
+                failure.stream(),
+                failure.topic(),
+                failure.partition(),
+                failure.offset(),
+                failure.raw_payload(),
+            )
+            .await?;
         let Some(receipt) = receipt else {
             return Ok(None);
         };
@@ -778,14 +854,19 @@ impl SocialGraphIndexConsumer {
             return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
         }
         match receipt.receipt.state {
-            SocialGraphIndexDlqReceiptState::Published | SocialGraphIndexDlqReceiptState::Acknowledged => {
+            SocialGraphIndexDlqReceiptState::Published
+            | SocialGraphIndexDlqReceiptState::Acknowledged => {
                 Ok(Some(SocialGraphIndexRawOwnerRecovery(receipt)))
             }
-            SocialGraphIndexDlqReceiptState::Reserved => Err(SocialGraphIndexConsumerError::DlqRecoveryRequiresCompatibleDecoder),
+            SocialGraphIndexDlqReceiptState::Reserved => {
+                Err(SocialGraphIndexConsumerError::DlqRecoveryRequiresCompatibleDecoder)
+            }
             SocialGraphIndexDlqReceiptState::Publishing if receipt.publishing_expired => {
                 Err(SocialGraphIndexConsumerError::DlqPublishReconciliationRequired)
             }
-            SocialGraphIndexDlqReceiptState::Publishing => Err(SocialGraphIndexConsumerError::DlqPublishInProgress),
+            SocialGraphIndexDlqReceiptState::Publishing => {
+                Err(SocialGraphIndexConsumerError::DlqPublishInProgress)
+            }
         }
     }
 
@@ -812,25 +893,37 @@ impl SocialGraphIndexConsumer {
             return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
         }
         if self.projector.source_retention == SourceRetention::Outbox {
-            if let Some((event_id, tenant_id, event_type, payload)) = failure.candidate_envelope_identity() {
+            if let Some((event_id, tenant_id, event_type, payload)) =
+                failure.candidate_envelope_identity()
+            {
                 if event_id != identity.event_id || tenant_id != identity.tenant_id {
                     return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
                 }
-                self.projector.acknowledge_outbox_payload(event_id, tenant_id, event_type, payload).await?;
+                self.projector
+                    .acknowledge_outbox_payload(event_id, tenant_id, event_type, payload)
+                    .await?;
             } else {
                 // Same trusted owner-receipt authority as startup backfill:
                 // no tenant or event identity is fabricated from raw bytes.
                 OutboxConsumer::new(self.projector.db.clone())
                     .backfill_contract_acknowledgement(
-                        SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY, identity.event_id,
-                        identity.tenant_id, SOCIAL_GRAPH_INDEX_EVENT_TYPE,
-                    ).await.map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+                        SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY,
+                        identity.event_id,
+                        identity.tenant_id,
+                        SOCIAL_GRAPH_INDEX_EVENT_TYPE,
+                    )
+                    .await
+                    .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
             }
         }
-        acknowledge().await.map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?;
+        acknowledge()
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?;
         if let Err(error) = self.dlq_receipts.mark_acknowledged(&identity).await {
-            tracing::warn!(error_code = error.stable_code(),
-                "Recovered owner DLQ offset committed but receipt acknowledgement bookkeeping failed");
+            tracing::warn!(
+                error_code = error.stable_code(),
+                "Recovered owner DLQ offset committed but receipt acknowledgement bookkeeping failed"
+            );
         }
         Ok(())
     }
@@ -860,18 +953,28 @@ impl SocialGraphIndexConsumer {
         &self,
         consumed: &ContractEventDelivery,
     ) -> Result<(), SocialGraphIndexConsumerError> {
-        consumed.validate_connector_metadata()
+        consumed
+            .validate_connector_metadata()
             .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?;
-        let offset = consumed.offset().ok_or(
-            SocialGraphIndexDlqReceiptError::InvalidIdentity {
+        let offset = consumed
+            .offset()
+            .ok_or(SocialGraphIndexDlqReceiptError::InvalidIdentity {
                 field: "source_offset",
                 reason: "connector metadata did not provide an offset",
-            },
-        )?;
-        if self.dlq_receipts.find_by_physical_source(
-            &self.physical_group, consumed.stream(), consumed.topic(),
-            consumed.partition(), offset, consumed.raw_payload(),
-        ).await?.is_some() {
+            })?;
+        if self
+            .dlq_receipts
+            .find_by_physical_source(
+                &self.physical_group,
+                consumed.stream(),
+                consumed.topic(),
+                consumed.partition(),
+                offset,
+                consumed.raw_payload(),
+            )
+            .await?
+            .is_some()
+        {
             return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
         }
         Ok(())
@@ -885,7 +988,9 @@ impl SocialGraphIndexConsumer {
         consumed: &ContractEventDelivery,
     ) -> Result<(), SocialGraphIndexConsumerError> {
         if self.projector.source_retention == SourceRetention::Outbox {
-            self.projector.acknowledge_outbox_event(consumed.envelope()).await?;
+            self.projector
+                .acknowledge_outbox_event(consumed.envelope())
+                .await?;
         }
         Ok(())
     }
@@ -998,7 +1103,8 @@ impl SocialGraphIndexConsumer {
         confirmation: &SocialGraphIndexDlqPublicationConfirmation,
     ) -> Result<(), SocialGraphIndexConsumerError> {
         if confirmation.publisher_id != self.dlq_publisher_id
-            || confirmation.identity.consumer_group != self.physical_group {
+            || confirmation.identity.consumer_group != self.physical_group
+        {
             return Err(SocialGraphIndexDlqReceiptError::ClaimLost.into());
         }
         self.mark_dlq_published(&confirmation.identity, &confirmation.consumed)

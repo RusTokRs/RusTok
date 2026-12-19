@@ -342,12 +342,16 @@ mod tests {
             if site == "same-origin" {
                 assert!(matches!(
                     response.status(),
-                    axum::http::StatusCode::BAD_REQUEST | axum::http::StatusCode::UNPROCESSABLE_ENTITY
+                    axum::http::StatusCode::BAD_REQUEST
+                        | axum::http::StatusCode::UNPROCESSABLE_ENTITY
                 ));
             } else {
                 assert_eq!(response.status(), status);
             }
-            assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
             assert!(!response.headers().contains_key(header::SET_COOKIE));
             assert!(!response.headers().contains_key(header::LOCATION));
         }
@@ -464,15 +468,27 @@ mod tests {
             "/api/fn/module/write",
         ] {
             let mut headers = HeaderMap::new();
-            assert!(!request_needs_snapshot(&Method::POST, path, &headers), "{path}");
+            assert!(
+                !request_needs_snapshot(&Method::POST, path, &headers),
+                "{path}"
+            );
             for site in ["same-site", "cross-site", "none"] {
                 headers.insert("sec-fetch-site", HeaderValue::from_static(site));
-                assert!(!request_needs_snapshot(&Method::POST, path, &headers), "{path}");
+                assert!(
+                    !request_needs_snapshot(&Method::POST, path, &headers),
+                    "{path}"
+                );
             }
             headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
-            assert!(request_needs_snapshot(&Method::POST, path, &headers), "{path}");
+            assert!(
+                request_needs_snapshot(&Method::POST, path, &headers),
+                "{path}"
+            );
             headers.append("sec-fetch-site", HeaderValue::from_static("same-origin"));
-            assert!(!request_needs_snapshot(&Method::POST, path, &headers), "{path}");
+            assert!(
+                !request_needs_snapshot(&Method::POST, path, &headers),
+                "{path}"
+            );
         }
     }
 
@@ -480,10 +496,25 @@ mod tests {
     fn explicit_graphql_relay_never_consumes_the_browser_refresh_cookie() {
         let mut headers = HeaderMap::new();
         headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
-        headers.insert(header::COOKIE, HeaderValue::from_static("rustok-admin-refresh-v1=opaque"));
-        assert!(!request_needs_snapshot(&Method::POST, "/api/fn/admin/graphql", &headers));
-        assert!(request_needs_snapshot(&Method::POST, "/api/fn/admin/graphql-other", &headers));
-        assert!(request_needs_snapshot(&Method::POST, "/api/fn/module/write", &headers));
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static("rustok-admin-refresh-v1=opaque"),
+        );
+        assert!(!request_needs_snapshot(
+            &Method::POST,
+            "/api/fn/admin/graphql",
+            &headers
+        ));
+        assert!(request_needs_snapshot(
+            &Method::POST,
+            "/api/fn/admin/graphql-other",
+            &headers
+        ));
+        assert!(request_needs_snapshot(
+            &Method::POST,
+            "/api/fn/module/write",
+            &headers
+        ));
     }
 
     #[tokio::test]
@@ -492,18 +523,39 @@ mod tests {
         use tower::ServiceExt;
 
         let app = Router::new()
-            .route("/api/fn/admin/graphql", post(|Extension(snapshot): Extension<ServerAuthSnapshot>| async move {
-                assert_eq!(snapshot, ServerAuthSnapshot::default());
-                ([(header::ETAG, "\"stale\""), (header::CACHE_CONTROL, "public, max-age=60")], "relay").into_response()
-            }))
+            .route(
+                "/api/fn/admin/graphql",
+                post(
+                    |Extension(snapshot): Extension<ServerAuthSnapshot>| async move {
+                        assert_eq!(snapshot, ServerAuthSnapshot::default());
+                        (
+                            [
+                                (header::ETAG, "\"stale\""),
+                                (header::CACHE_CONTROL, "public, max-age=60"),
+                            ],
+                            "relay",
+                        )
+                            .into_response()
+                    },
+                ),
+            )
             .layer(middleware::from_fn(verify_auth_snapshot));
-        let response = app.oneshot(Request::builder()
-            .method(Method::POST)
-            .uri("/api/fn/admin/graphql")
-            .header("sec-fetch-site", "same-origin")
-            .body(Body::empty()).unwrap()).await.unwrap();
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/fn/admin/graphql")
+                    .header("sec-fetch-site", "same-origin")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(response.status(), axum::http::StatusCode::OK);
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
         assert!(!response.headers().contains_key(header::ETAG));
         assert!(!response.headers().contains_key(header::SET_COOKIE));
     }

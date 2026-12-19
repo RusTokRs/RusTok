@@ -177,7 +177,10 @@ mod tests {
     #[test]
     fn consumer_idle_poll_checks_both_boundaries() {
         assert!(consumer_idle_poll("POLL", 0).is_err());
-        assert_eq!(consumer_idle_poll("POLL", 1).unwrap(), Duration::from_millis(1));
+        assert_eq!(
+            consumer_idle_poll("POLL", 1).unwrap(),
+            Duration::from_millis(1)
+        );
         assert_eq!(
             consumer_idle_poll("POLL", MAX_IDLE_POLL_MS).unwrap(),
             Duration::from_secs(60)

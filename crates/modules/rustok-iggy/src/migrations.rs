@@ -342,8 +342,10 @@ impl MigrationTrait for JournalRebindObservationMigration {
         if manager.get_database_backend() != DbBackend::Postgres {
             return Ok(());
         }
-        manager.get_connection().execute_unprepared(
-            "LOCK TABLE iggy_journal_rebind_observations IN ACCESS EXCLUSIVE MODE;
+        manager
+            .get_connection()
+            .execute_unprepared(
+                "LOCK TABLE iggy_journal_rebind_observations IN ACCESS EXCLUSIVE MODE;
             DO $$
             BEGIN
                 IF EXISTS (SELECT 1 FROM iggy_journal_rebind_observations) THEN
@@ -352,7 +354,8 @@ impl MigrationTrait for JournalRebindObservationMigration {
             END;
             $$;
             DROP TABLE iggy_journal_rebind_observations;",
-        ).await?;
+            )
+            .await?;
         Ok(())
     }
 }
@@ -442,7 +445,6 @@ impl MigrationTrait for JournalPublicationGenerationMigration {
     }
 }
 
-
 /// Atomic first route handover; the successor stays closed until a separate
 /// activation protocol is implemented.
 pub struct JournalClosedRebindMigration;
@@ -455,10 +457,14 @@ impl MigrationName for JournalClosedRebindMigration {
 
 #[async_trait::async_trait]
 impl MigrationTrait for JournalClosedRebindMigration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
         manager.get_connection().execute_unprepared(
             "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint IN ACCESS EXCLUSIVE MODE NOWAIT;
             CREATE TABLE iggy_journal_closed_rebind (
@@ -522,7 +528,9 @@ impl MigrationTrait for JournalClosedRebindMigration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
         manager.get_connection().execute_unprepared(
             "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_closed_rebind IN ACCESS EXCLUSIVE MODE NOWAIT;
             DO $$
@@ -543,7 +551,6 @@ impl MigrationTrait for JournalClosedRebindMigration {
     }
 }
 
-
 /// Preserve the historical drain boundary while authorizing exactly one
 /// release of the first successor. All runtime scope remains generation-bound.
 pub struct JournalSuccessorReleaseMigration;
@@ -556,10 +563,14 @@ impl MigrationName for JournalSuccessorReleaseMigration {
 
 #[async_trait::async_trait]
 impl MigrationTrait for JournalSuccessorReleaseMigration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
         manager.get_connection().execute_unprepared(
             "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_closed_rebind IN ACCESS EXCLUSIVE MODE NOWAIT;
             CREATE TABLE iggy_journal_successor_releases (
@@ -697,7 +708,9 @@ impl MigrationTrait for JournalSuccessorReleaseMigration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
         manager.get_connection().execute_unprepared(
             "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_closed_rebind, iggy_journal_successor_releases IN ACCESS EXCLUSIVE MODE NOWAIT;
             DO $$
@@ -763,10 +776,14 @@ impl MigrationName for JournalCompletionCompactionMigration {
 
 #[async_trait::async_trait]
 impl MigrationTrait for JournalCompletionCompactionMigration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
         manager.get_connection().execute_unprepared(
             "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement,
                         iggy_event_publications, iggy_module_completions IN ACCESS EXCLUSIVE MODE NOWAIT;
@@ -912,7 +929,9 @@ impl MigrationTrait for JournalCompletionCompactionMigration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
         manager.get_connection().execute_unprepared(
             "LOCK TABLE iggy_event_publications, iggy_module_completions IN ACCESS EXCLUSIVE MODE NOWAIT;
             DO $$
@@ -955,10 +974,14 @@ impl MigrationName for JournalCheckpointFinalityMigration {
 
 #[async_trait::async_trait]
 impl MigrationTrait for JournalCheckpointFinalityMigration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
         manager.get_connection().execute_unprepared(
             "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN ACCESS EXCLUSIVE MODE NOWAIT;
             CREATE FUNCTION iggy_guard_checkpoint_finality() RETURNS trigger
@@ -991,7 +1014,9 @@ impl MigrationTrait for JournalCheckpointFinalityMigration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
         manager.get_connection().execute_unprepared(
             "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN ACCESS EXCLUSIVE MODE NOWAIT;
             DO $$
@@ -1008,7 +1033,6 @@ impl MigrationTrait for JournalCheckpointFinalityMigration {
         Ok(())
     }
 }
-
 
 /// One immutable enrollment of the original journal's physical subscription
 /// inventory. Generation two continues to use the released rebind evidence.
@@ -1054,8 +1078,10 @@ impl MigrationTrait for JournalFirstSubscriptionInventoryMigration {
         if manager.get_database_backend() != DbBackend::Postgres {
             return Ok(());
         }
-        manager.get_connection().execute_unprepared(
-            "LOCK TABLE iggy_journal_first_subscription_inventory IN ACCESS EXCLUSIVE MODE;
+        manager
+            .get_connection()
+            .execute_unprepared(
+                "LOCK TABLE iggy_journal_first_subscription_inventory IN ACCESS EXCLUSIVE MODE;
             DO $$
             BEGIN
                 IF EXISTS (SELECT 1 FROM iggy_journal_first_subscription_inventory) THEN
@@ -1064,11 +1090,11 @@ impl MigrationTrait for JournalFirstSubscriptionInventoryMigration {
             END;
             $$;
             DROP TABLE iggy_journal_first_subscription_inventory;",
-        ).await?;
+            )
+            .await?;
         Ok(())
     }
 }
-
 
 /// Distinguish pristine enrollment from an explicitly settled historical
 /// baseline without rewriting the existing immutable inventory.
@@ -1082,22 +1108,33 @@ impl MigrationName for JournalSubscriptionAdmissionKindMigration {
 
 #[async_trait::async_trait]
 impl MigrationTrait for JournalSubscriptionAdmissionKindMigration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
-        manager.get_connection().execute_unprepared(
-            "ALTER TABLE iggy_journal_first_subscription_inventory
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager
+            .get_connection()
+            .execute_unprepared(
+                "ALTER TABLE iggy_journal_first_subscription_inventory
                 ADD COLUMN admission_kind text NOT NULL DEFAULT 'fresh'
                     CHECK (admission_kind IN ('fresh', 'historical'));",
-        ).await?;
+            )
+            .await?;
         Ok(())
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
-        manager.get_connection().execute_unprepared(
-            "LOCK TABLE iggy_journal_first_subscription_inventory IN ACCESS EXCLUSIVE MODE;
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager
+            .get_connection()
+            .execute_unprepared(
+                "LOCK TABLE iggy_journal_first_subscription_inventory IN ACCESS EXCLUSIVE MODE;
             DO $$
             BEGIN
                 IF EXISTS (SELECT 1 FROM iggy_journal_first_subscription_inventory
@@ -1107,7 +1144,8 @@ impl MigrationTrait for JournalSubscriptionAdmissionKindMigration {
             END;
             $$;
             ALTER TABLE iggy_journal_first_subscription_inventory DROP COLUMN admission_kind;",
-        ).await?;
+            )
+            .await?;
         Ok(())
     }
 }

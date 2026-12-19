@@ -858,7 +858,11 @@ pub fn FormSwitch(
     let name_attr = name.or(field_name);
     let switch_id = id.or(field_id.clone()).or_else(|| name_attr.clone());
     let aria_desc = field_id.or_else(|| switch_id.clone()).map(|id| {
-        if is_invalid { format!("{id}-message") } else { format!("{id}-description") }
+        if is_invalid {
+            format!("{id}-message")
+        } else {
+            format!("{id}-description")
+        }
     });
     let custom_class = class.unwrap_or_default();
 
@@ -947,7 +951,9 @@ pub fn FormRadioGroup(
         .unwrap_or_else(|| "radio_group".to_string());
 
     let field_id = field.as_ref().map(|f| f.id.clone());
-    let group_id = id.or_else(|| field_id.clone()).unwrap_or_else(|| name_attr.clone());
+    let group_id = id
+        .or_else(|| field_id.clone())
+        .unwrap_or_else(|| name_attr.clone());
     let group_labelledby = if aria_label.is_none() {
         field_id.as_ref().map(|id| format!("{id}-label"))
     } else {
@@ -956,7 +962,11 @@ pub fn FormRadioGroup(
     let aria_label = aria_label.or_else(|| field_id.is_none().then(|| name_attr.clone()));
     let is_invalid = field.as_ref().is_some_and(|f| f.is_invalid());
     let desc_id = field_id.unwrap_or_else(|| group_id.clone());
-    let aria_desc = if is_invalid { format!("{desc_id}-message") } else { format!("{desc_id}-description") };
+    let aria_desc = if is_invalid {
+        format!("{desc_id}-message")
+    } else {
+        format!("{desc_id}-description")
+    };
 
     let layout_class = if horizontal {
         "flex flex-wrap gap-4"
@@ -1282,7 +1292,9 @@ pub fn FormOtpInput(
 
     let name_attr = name.or(field_name);
     let input_id = id.or(field_id.clone()).or_else(|| name_attr.clone());
-    let error_id = field_id.filter(|_| is_invalid).map(|id| format!("{id}-message"));
+    let error_id = field_id
+        .filter(|_| is_invalid)
+        .map(|id| format!("{id}-message"));
 
     let state_border = if is_invalid {
         "border-destructive text-destructive"

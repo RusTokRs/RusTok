@@ -201,11 +201,20 @@ mod tests {
 
     #[test]
     fn public_comment_offsets_are_bounded_without_truncating_moderation() {
-        use super::{MAX_COMMENTS_PER_PAGE, MAX_PUBLIC_COMMENTS_PAGE, bounded_comment_page, bounded_public_comment_page};
+        use super::{
+            MAX_COMMENTS_PER_PAGE, MAX_PUBLIC_COMMENTS_PAGE, bounded_comment_page,
+            bounded_public_comment_page,
+        };
 
         assert_eq!(bounded_public_comment_page(0, 0), (1, 1));
-        assert_eq!(bounded_public_comment_page(u64::MAX, u64::MAX), (MAX_PUBLIC_COMMENTS_PAGE, MAX_COMMENTS_PER_PAGE));
-        assert_eq!(bounded_comment_page(MAX_PUBLIC_COMMENTS_PAGE + 1, 20), (MAX_PUBLIC_COMMENTS_PAGE + 1, 20));
+        assert_eq!(
+            bounded_public_comment_page(u64::MAX, u64::MAX),
+            (MAX_PUBLIC_COMMENTS_PAGE, MAX_COMMENTS_PER_PAGE)
+        );
+        assert_eq!(
+            bounded_comment_page(MAX_PUBLIC_COMMENTS_PAGE + 1, 20),
+            (MAX_PUBLIC_COMMENTS_PAGE + 1, 20)
+        );
     }
 
     #[test]

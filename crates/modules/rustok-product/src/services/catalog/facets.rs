@@ -16,8 +16,7 @@
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, JoinType, Order, Query};
 use sea_orm::{
     Condition, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, FromQueryResult,
-    QueryFilter, Statement,
-    sea_query,
+    QueryFilter, Statement, sea_query,
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -136,7 +135,8 @@ impl super::CatalogService {
         super::tags::validate_storefront_product_tag(list_query.tag_id)?;
         super::helpers::validate_storefront_brand(brand_id)?;
         if let Some(filter) = &list_query.price_filter {
-            filter.validate_against(list_query.currency_code.as_deref())
+            filter
+                .validate_against(list_query.currency_code.as_deref())
                 .map_err(|_| CommerceError::Validation("Invalid storefront price filter".into()))?;
         }
         load_catalog_facets(
@@ -176,10 +176,21 @@ impl super::CatalogService {
         brand_id: Option<Uuid>,
         context: Option<&PortContext>,
     ) -> CommerceResult<Vec<rustok_product_ports::StorefrontVariantAxisFacet>> {
-        Ok(self.storefront_scoped_catalog_facets(
-            tenant_id, locale, fallback_locale, public_channel_slug, list_query,
-            selection, &[], attribute_ids, brand_id, context,
-        ).await?.axis_facets)
+        Ok(self
+            .storefront_scoped_catalog_facets(
+                tenant_id,
+                locale,
+                fallback_locale,
+                public_channel_slug,
+                list_query,
+                selection,
+                &[],
+                attribute_ids,
+                brand_id,
+                context,
+            )
+            .await?
+            .axis_facets)
     }
 
     /// Product facets omit only the root filter for their own code. Axis facets
@@ -204,14 +215,24 @@ impl super::CatalogService {
             || attribute_ids.iter().any(Uuid::is_nil)
             || codes.len() + attribute_ids.len() > MAX_CATALOG_FACETS
         {
-            return Err(CommerceError::Validation("Invalid scoped facet attributes".into()));
+            return Err(CommerceError::Validation(
+                "Invalid scoped facet attributes".into(),
+            ));
         }
         if selection.is_empty() && attribute_ids.is_empty() {
             return Ok(rustok_product_ports::StorefrontScopedCatalogFacets {
-                product_facets: self.storefront_catalog_facets_with_context(
-                    tenant_id, locale, fallback_locale, public_channel_slug,
-                    list_query, &codes, brand_id, context,
-                ).await?,
+                product_facets: self
+                    .storefront_catalog_facets_with_context(
+                        tenant_id,
+                        locale,
+                        fallback_locale,
+                        public_channel_slug,
+                        list_query,
+                        &codes,
+                        brand_id,
+                        context,
+                    )
+                    .await?,
                 axis_facets: Vec::new(),
             });
         }
@@ -222,24 +243,37 @@ impl super::CatalogService {
         }
         if self.category_parents_port.is_some() || self.taxonomy_port.is_none() {
             return Err(rustok_core::error::Error::External(
-                "Scoped variant axis facets require transaction-bound Taxonomy schema admission".into(),
-            ).into());
+                "Scoped variant axis facets require transaction-bound Taxonomy schema admission"
+                    .into(),
+            )
+            .into());
         }
         super::types::validate_storefront_product_search(list_query.search.as_deref())?;
         super::tags::validate_storefront_product_tag(list_query.tag_id)?;
         super::helpers::validate_storefront_brand(brand_id)?;
         let fallback = fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE);
-        let deadline = catalog_sql_deadline(Instant::now(), context.and_then(|ctx| ctx.deadline_ms));
+        let deadline =
+            catalog_sql_deadline(Instant::now(), context.and_then(|ctx| ctx.deadline_ms));
         let tx = begin_catalog_read_snapshot(&self.db).await?;
         let result = async {
             configure_catalog_read_sql(&tx, deadline).await?;
-            let admission = self.load_catalog_axis_admission_in(&tx, tenant_id, selection).await?;
+            let admission = self
+                .load_catalog_axis_admission_in(&tx, tenant_id, selection)
+                .await?;
             // Validate every root filter, even one later self-excluded by a facet.
             let root_conditions = load_catalog_attribute_filter_conditions(
-                &tx, tenant_id, locale, fallback, &list_query.attribute_filters,
-            ).await?;
+                &tx,
+                tenant_id,
+                locale,
+                fallback,
+                &list_query.attribute_filters,
+            )
+            .await?;
             let subtree = match list_query.category_id {
-                Some(id) => Some(self.storefront_category_subtree_on(&tx, tenant_id, id, context, deadline).await?),
+                Some(id) => Some(
+                    self.storefront_category_subtree_on(&tx, tenant_id, id, context, deadline)
+                        .await?,
+                ),
                 None => None,
             };
             let filters = CatalogFacetFilters {
@@ -251,33 +285,73 @@ impl super::CatalogService {
                 price_filter: None,
                 attribute_filters: &list_query.attribute_filters,
             };
-            let scope = CatalogFacetScope::Storefront { public_channel_slug };
+            let scope = CatalogFacetScope::Storefront {
+                public_channel_slug,
+            };
             configure_catalog_read_sql(&tx, deadline).await?;
             let axis_condition = super::attribute_filters::catalog_axis_assignment_condition(
-                tx.get_database_backend(), tenant_id, selection,
-            ).map(|condition| {
-                let required = selection.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
+                tx.get_database_backend(),
+                tenant_id,
+                selection,
+            )
+            .map(|condition| {
+                let required = selection
+                    .pairs()
+                    .iter()
+                    .map(|pair| pair.attribute_id)
+                    .collect::<Vec<_>>();
                 condition.add(super::attribute_filters::catalog_axis_category_condition(
                     admission.categories_for_attributes(&required),
                 ))
             });
-            let product_facets = if codes.is_empty() { Vec::new() } else {
+            let product_facets = if codes.is_empty() {
+                Vec::new()
+            } else {
                 load_catalog_facets_in_snapshot(
-                    &tx, self, deadline, tenant_id, locale, fallback, scope,
-                    filters, &codes, subtree.as_deref(), axis_condition.as_ref(),
-                ).await?
+                    &tx,
+                    self,
+                    deadline,
+                    tenant_id,
+                    locale,
+                    fallback,
+                    scope,
+                    filters,
+                    &codes,
+                    subtree.as_deref(),
+                    axis_condition.as_ref(),
+                )
+                .await?
             };
             let axis_facets = load_axis_facets_in_snapshot(
-                &tx, deadline, tenant_id, locale, fallback, scope, filters,
-                root_conditions, subtree.as_deref(), selection, attribute_ids, &admission,
-            ).await?;
+                &tx,
+                deadline,
+                tenant_id,
+                locale,
+                fallback,
+                scope,
+                filters,
+                root_conditions,
+                subtree.as_deref(),
+                selection,
+                attribute_ids,
+                &admission,
+            )
+            .await?;
             Ok::<_, CommerceError>(rustok_product_ports::StorefrontScopedCatalogFacets {
-                product_facets, axis_facets,
+                product_facets,
+                axis_facets,
             })
-        }.await;
+        }
+        .await;
         match result {
-            Ok(facets) => { tx.commit().await?; Ok(facets) }
-            Err(error) => { tx.rollback().await?; Err(error) }
+            Ok(facets) => {
+                tx.commit().await?;
+                Ok(facets)
+            }
+            Err(error) => {
+                tx.rollback().await?;
+                Err(error)
+            }
         }
     }
 
@@ -368,8 +442,12 @@ async fn load_axis_facets_in_snapshot(
     admission: &crate::services::catalog_schema_service::policy::CatalogAxisCategoryAdmission,
 ) -> CommerceResult<Vec<rustok_product_ports::StorefrontVariantAxisFacet>> {
     let root = facet_products_condition(
-        db.get_database_backend(), tenant_id, scope,
-        &filters, root_conditions, subtree,
+        db.get_database_backend(),
+        tenant_id,
+        scope,
+        &filters,
+        root_conditions,
+        subtree,
     );
     let mut seen = HashSet::new();
     let mut facets = Vec::new();
@@ -383,36 +461,58 @@ async fn load_axis_facets_in_snapshot(
             "Axis facet attribute is not available".into(),
         ))?;
         let other = selection.without_axis(attribute_id);
-        let mut required = other.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
+        let mut required = other
+            .pairs()
+            .iter()
+            .map(|pair| pair.attribute_id)
+            .collect::<Vec<_>>();
         required.push(attribute_id);
         let categories = admission.categories_for_attributes(&required);
-        let mut condition = root.clone().add(
-            super::attribute_filters::catalog_axis_category_condition(categories),
-        );
+        let mut condition =
+            root.clone()
+                .add(super::attribute_filters::catalog_axis_category_condition(
+                    categories,
+                ));
         condition = condition.add(super::attribute_filters::catalog_axis_bucket_condition(
-            db.get_database_backend(), tenant_id, &other, attribute_id,
+            db.get_database_backend(),
+            tenant_id,
+            &other,
+            attribute_id,
         ));
         configure_catalog_read_sql(db, deadline).await?;
-        let (total_products, mut buckets) = aggregate_axis_facet(db, attribute_id, &condition).await?;
+        let (total_products, mut buckets) =
+            aggregate_axis_facet(db, attribute_id, &condition).await?;
         let is_truncated = buckets.len() > MAX_CATALOG_FACET_VALUES;
         buckets.truncate(MAX_CATALOG_FACET_VALUES);
         let ids = buckets.iter().map(|row| row.option_id).collect::<Vec<_>>();
         configure_catalog_read_sql(db, deadline).await?;
-        let labels = if ids.is_empty() { HashMap::new() } else {
+        let labels = if ids.is_empty() {
+            HashMap::new()
+        } else {
             load_facet_option_labels(db, &ids, locale, fallback).await?
         };
-        let attribute_labels = load_facet_attribute_labels(db, &[definition.id], locale, fallback).await?;
+        let attribute_labels =
+            load_facet_attribute_labels(db, &[definition.id], locale, fallback).await?;
         facets.push(rustok_product_ports::StorefrontVariantAxisFacet {
             attribute_id,
-            label: attribute_labels.get(&attribute_id).cloned().unwrap_or_else(|| definition.code.clone()),
+            label: attribute_labels
+                .get(&attribute_id)
+                .cloned()
+                .unwrap_or_else(|| definition.code.clone()),
             code: definition.code,
             total_products,
             is_truncated,
-            values: buckets.into_iter().map(|row| StorefrontCatalogFacetValue {
-                value: row.option_id.to_string(),
-                label: labels.get(&row.option_id).cloned().unwrap_or_else(|| row.option_id.to_string()),
-                count: std::cmp::max(row.product_count, 0) as u64,
-            }).collect(),
+            values: buckets
+                .into_iter()
+                .map(|row| StorefrontCatalogFacetValue {
+                    value: row.option_id.to_string(),
+                    label: labels
+                        .get(&row.option_id)
+                        .cloned()
+                        .unwrap_or_else(|| row.option_id.to_string()),
+                    count: std::cmp::max(row.product_count, 0) as u64,
+                })
+                .collect(),
         });
     }
     Ok(facets)
@@ -443,19 +543,35 @@ async fn load_catalog_facets(
         // selected Taxonomy provider as the list; admin stays on its native path.
         let category_subtree = match (filters.category_id, scope) {
             (Some(category_id), CatalogFacetScope::Storefront { .. }) => Some(
-                catalog.storefront_category_subtree_on(&tx, tenant_id, category_id, context, deadline).await?,
+                catalog
+                    .storefront_category_subtree_on(&tx, tenant_id, category_id, context, deadline)
+                    .await?,
             ),
             (Some(category_id), CatalogFacetScope::Admin { .. }) => {
                 let taxonomy = catalog.taxonomy();
-                Some(load_category_filter_subtree(&tx, taxonomy.as_ref(), tenant_id, category_id).await?)
+                Some(
+                    load_category_filter_subtree(&tx, taxonomy.as_ref(), tenant_id, category_id)
+                        .await?,
+                )
             }
             (None, _) => None,
         };
         load_catalog_facets_in_snapshot(
-            &tx, catalog, deadline, tenant_id, locale, fallback_locale, scope, filters,
-            &codes, category_subtree.as_deref(), None,
-        ).await
-    }.await;
+            &tx,
+            catalog,
+            deadline,
+            tenant_id,
+            locale,
+            fallback_locale,
+            scope,
+            filters,
+            &codes,
+            category_subtree.as_deref(),
+            None,
+        )
+        .await
+    }
+    .await;
     match facets {
         Ok(facets) => {
             tx.commit().await?;
@@ -484,26 +600,47 @@ async fn load_catalog_facets_in_snapshot(
     configure_catalog_read_sql(db, deadline).await?;
     let definitions = load_facet_definitions(db, tenant_id, codes).await?;
     configure_catalog_read_sql(db, deadline).await?;
-    let attribute_ids = definitions.iter().map(|definition| definition.id).collect::<Vec<_>>();
+    let attribute_ids = definitions
+        .iter()
+        .map(|definition| definition.id)
+        .collect::<Vec<_>>();
     let labels = load_facet_attribute_labels(db, &attribute_ids, locale, fallback_locale).await?;
 
     // A drill-down facet omits its own attribute. Price eligibility must
     // therefore cover their shared non-attribute population, never just the
     // Product grid's selected attribute buckets or its current page.
-    let price_membership = if let Some(filter) = filters.price_filter.filter(|_| !definitions.is_empty()) {
-        let CatalogFacetScope::Storefront { public_channel_slug } = scope else {
-            return Err(CommerceError::Validation("Price filtering is storefront-only".into()));
+    let price_membership =
+        if let Some(filter) = filters.price_filter.filter(|_| !definitions.is_empty()) {
+            let CatalogFacetScope::Storefront {
+                public_channel_slug,
+            } = scope
+            else {
+                return Err(CommerceError::Validation(
+                    "Price filtering is storefront-only".into(),
+                ));
+            };
+            let candidates = ProductEntity::find().filter(facet_products_condition(
+                db.get_database_backend(),
+                tenant_id,
+                scope,
+                &filters,
+                Vec::new(),
+                category_subtree,
+            ));
+            let prices = catalog
+                .match_storefront_price_filter(
+                    db,
+                    tenant_id,
+                    candidates,
+                    public_channel_slug,
+                    filter,
+                    deadline,
+                )
+                .await?;
+            Some(super::queries::storefront_price_membership(&prices))
+        } else {
+            None
         };
-        let candidates = ProductEntity::find().filter(facet_products_condition(
-            db.get_database_backend(), tenant_id, scope, &filters, Vec::new(), category_subtree,
-        ));
-        let prices = catalog.match_storefront_price_filter(
-            db, tenant_id, candidates, public_channel_slug, filter, deadline,
-        ).await?;
-        Some(super::queries::storefront_price_membership(&prices))
-    } else {
-        None
-    };
 
     let mut facets = Vec::with_capacity(definitions.len());
     let mut option_ids = Vec::<Uuid>::new();
@@ -964,10 +1101,14 @@ fn facet_products_condition(
 ) -> Condition {
     let mut condition = facet_scope_condition(backend, tenant_id, scope);
     if let Some(brand_id) = filters.brand_id {
-        condition = condition.add(super::helpers::storefront_brand_condition(tenant_id, brand_id));
+        condition = condition.add(super::helpers::storefront_brand_condition(
+            tenant_id, brand_id,
+        ));
     }
     if let Some(tag_id) = filters.tag_id {
-        condition = condition.add(super::tags::storefront_product_tag_condition(tenant_id, tag_id));
+        condition = condition.add(super::tags::storefront_product_tag_condition(
+            tenant_id, tag_id,
+        ));
     }
     if let Some(subtree) = category_subtree {
         if subtree.is_empty() {
@@ -1026,21 +1167,43 @@ async fn aggregate_axis_facet(
         .cond_where(condition.clone());
     let backend = db.get_database_backend();
     let mut total = base.clone();
-    total.expr_as(Expr::cust("COUNT(DISTINCT products.id)"), Alias::new("product_count"));
-    let total = FacetCountRow::find_by_statement(backend.build(&total)).one(db).await?
-        .ok_or_else(|| CommerceError::Database(sea_orm::DbErr::Custom("Axis facet total missing".into())))?;
+    total.expr_as(
+        Expr::cust("COUNT(DISTINCT products.id)"),
+        Alias::new("product_count"),
+    );
+    let total = FacetCountRow::find_by_statement(backend.build(&total))
+        .one(db)
+        .await?
+        .ok_or_else(|| {
+            CommerceError::Database(sea_orm::DbErr::Custom("Axis facet total missing".into()))
+        })?;
     base.column((Alias::new("facet_selected"), Alias::new("option_id")))
-        .expr_as(Expr::cust("COUNT(DISTINCT products.id)"), Alias::new("product_count"))
+        .expr_as(
+            Expr::cust("COUNT(DISTINCT products.id)"),
+            Alias::new("product_count"),
+        )
         .group_by_col((Alias::new("facet_selected"), Alias::new("option_id")))
         .order_by_expr(Expr::cust("product_count"), Order::Desc)
-        .order_by((Alias::new("facet_selected"), Alias::new("option_id")), Order::Asc)
+        .order_by(
+            (Alias::new("facet_selected"), Alias::new("option_id")),
+            Order::Asc,
+        )
         .limit(MAX_CATALOG_FACET_VALUES as u64 + 1);
-    let buckets = FacetOptionBucketRow::find_by_statement(backend.build(&base)).all(db).await?;
+    let buckets = FacetOptionBucketRow::find_by_statement(backend.build(&base))
+        .all(db)
+        .await?;
     Ok((std::cmp::max(total.product_count, 0) as u64, buckets))
 }
 
-fn root_filters_without_facet(filters: &[ProductAttributeFilter], code: &str) -> Vec<ProductAttributeFilter> {
-    filters.iter().filter(|filter| !filter.code.eq_ignore_ascii_case(code)).cloned().collect()
+fn root_filters_without_facet(
+    filters: &[ProductAttributeFilter],
+    code: &str,
+) -> Vec<ProductAttributeFilter> {
+    filters
+        .iter()
+        .filter(|filter| !filter.code.eq_ignore_ascii_case(code))
+        .cloned()
+        .collect()
 }
 
 /// Attributes whose bucket vocabulary is bounded and therefore enumerable for a storefront UI.
@@ -1217,11 +1380,20 @@ mod tests {
         let selection = ProductVariantAxisSelection::try_from(vec![VariantAxisValueInput {
             attribute_id: Uuid::from_u128(3),
             option_id: Uuid::from_u128(31),
-        }]).unwrap();
-        let sql = Query::select().column(Alias::new("id")).from(Alias::new("products"))
-            .cond_where(super::super::attribute_filters::catalog_axis_bucket_condition(
-                DbBackend::Sqlite, Uuid::from_u128(1), &selection, Uuid::from_u128(4),
-            )).to_string(sea_query::SqliteQueryBuilder);
+        }])
+        .unwrap();
+        let sql = Query::select()
+            .column(Alias::new("id"))
+            .from(Alias::new("products"))
+            .cond_where(
+                super::super::attribute_filters::catalog_axis_bucket_condition(
+                    DbBackend::Sqlite,
+                    Uuid::from_u128(1),
+                    &selection,
+                    Uuid::from_u128(4),
+                ),
+            )
+            .to_string(sea_query::SqliteQueryBuilder);
         assert_eq!(sql.matches("pv.id = axis_variant.id").count(), 2);
         assert!(sql.contains("pvao.option_id = facet_selected.option_id"));
         assert!(sql.contains("pvav.detached_at IS NULL"));
@@ -1233,13 +1405,26 @@ mod tests {
         let color = Uuid::from_u128(10);
         let size = Uuid::from_u128(20);
         let root = vec![
-            ProductAttributeFilter { code: "Color".into(), value: "cotton-red".into() },
-            ProductAttributeFilter { code: "material".into(), value: "cotton".into() },
+            ProductAttributeFilter {
+                code: "Color".into(),
+                value: "cotton-red".into(),
+            },
+            ProductAttributeFilter {
+                code: "material".into(),
+                value: "cotton".into(),
+            },
         ];
         let axes = ProductVariantAxisSelection::try_from(vec![
-            VariantAxisValueInput { attribute_id: color, option_id: Uuid::from_u128(11) },
-            VariantAxisValueInput { attribute_id: size, option_id: Uuid::from_u128(21) },
-        ]).unwrap();
+            VariantAxisValueInput {
+                attribute_id: color,
+                option_id: Uuid::from_u128(11),
+            },
+            VariantAxisValueInput {
+                attribute_id: size,
+                option_id: Uuid::from_u128(21),
+            },
+        ])
+        .unwrap();
         let remaining_root = root_filters_without_facet(&root, "color");
         assert_eq!(remaining_root, vec![root[1].clone()]);
         assert_eq!(axes.pairs().len(), 2);

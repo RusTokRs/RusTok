@@ -51,16 +51,21 @@ pub fn NavigationView() -> impl IntoView {
 
 #[component]
 fn ActiveMenu(location: StorefrontMenuLocation, presentation: MenuPresentation) -> AnyView {
-    let fallback = use_context::<NavigationMenuFallbacks>().and_then(|fallbacks| match presentation {
-        MenuPresentation::Header => fallbacks.header,
-        MenuPresentation::Footer => fallbacks.footer,
-    });
+    let fallback =
+        use_context::<NavigationMenuFallbacks>().and_then(|fallbacks| match presentation {
+            MenuPresentation::Header => fallbacks.header,
+            MenuPresentation::Footer => fallbacks.footer,
+        });
     if let Some(snapshot) = use_context::<StorefrontNavigationSnapshot>() {
         return snapshot
             .menu(location)
             .cloned()
             .map(|menu| render_menu(menu, presentation))
-            .unwrap_or_else(|| fallback.as_ref().map_or_else(hidden_menu, |render| render()));
+            .unwrap_or_else(|| {
+                fallback
+                    .as_ref()
+                    .map_or_else(hidden_menu, |render| render())
+            });
     }
 
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;

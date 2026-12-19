@@ -8,7 +8,10 @@ use super::TransportError;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum ForumAudience {
     Guest,
-    Authenticated { user_id: String, tenant_slug: String },
+    Authenticated {
+        user_id: String,
+        tenant_slug: String,
+    },
 }
 
 impl ForumAudience {
@@ -24,7 +27,10 @@ impl ForumAudience {
     ) -> bool {
         match self {
             Self::Guest => auth.is_none(),
-            Self::Authenticated { user_id, tenant_slug } => {
+            Self::Authenticated {
+                user_id,
+                tenant_slug,
+            } => {
                 tenant_slug == &tenant.slug
                     && auth.is_some_and(|auth| {
                         auth.is_human_user_principal()
@@ -45,19 +51,24 @@ pub(crate) struct ForumAuth {
 
 impl ForumAuth {
     pub(crate) fn new(auth: AuthContext, scope: ClientAuthScope, authenticated: bool) -> Self {
-        Self { auth: StoredValue::new(auth), scope, authenticated }
+        Self {
+            auth: StoredValue::new(auth),
+            scope,
+            authenticated,
+        }
     }
 
     pub(crate) fn current(self) -> bool {
-        self.scope.is_ready() && self.auth.try_get_value().is_some_and(|auth| {
-            auth.client_scope_untracked() == self.scope
-                && if self.authenticated {
-                    untrack(|| auth.is_authenticated())
-                } else {
-                    matches!(auth.user().try_get_untracked(), Some(None))
-                        && matches!(auth.session().try_get_untracked(), Some(None))
-                }
-        })
+        self.scope.is_ready()
+            && self.auth.try_get_value().is_some_and(|auth| {
+                auth.client_scope_untracked() == self.scope
+                    && if self.authenticated {
+                        untrack(|| auth.is_authenticated())
+                    } else {
+                        matches!(auth.user().try_get_untracked(), Some(None))
+                            && matches!(auth.session().try_get_untracked(), Some(None))
+                    }
+            })
     }
 
     pub(crate) fn can_write(self) -> bool {
@@ -65,7 +76,11 @@ impl ForumAuth {
     }
 
     pub(crate) fn require_write(self) -> Result<(), TransportError> {
-        if self.can_write() { Ok(()) } else { Err(scope_unavailable()) }
+        if self.can_write() {
+            Ok(())
+        } else {
+            Err(scope_unavailable())
+        }
     }
 
     pub(crate) fn credentials(self) -> Result<(Option<String>, Option<String>), TransportError> {
@@ -89,7 +104,12 @@ impl ForumAuth {
         if !self.authenticated {
             return Ok(ForumAudience::Guest);
         }
-        let user = self.auth.get_value().user().try_get_untracked().flatten()
+        let user = self
+            .auth
+            .get_value()
+            .user()
+            .try_get_untracked()
+            .flatten()
             .ok_or_else(scope_unavailable)?;
         Ok(ForumAudience::Authenticated {
             user_id: user.id,

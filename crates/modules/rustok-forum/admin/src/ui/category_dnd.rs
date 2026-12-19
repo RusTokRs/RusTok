@@ -1,6 +1,6 @@
+use super::root::ForumAdminScope;
 use leptos::ev::DragEvent;
 use leptos::prelude::*;
-use super::root::ForumAdminScope;
 use rustok_api::normalize_locale_tag;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_leptos::{Button, ButtonVariant, Size};
@@ -103,7 +103,8 @@ pub(super) fn CategoryDndGrid(
             let tenant_value = tenant.get_untracked();
             let move_error_prefix = move_error_prefix.clone();
             set_busy_key.set(Some(forum_admin_busy_key(
-                ForumAdminBusySurface::Category, ForumAdminBusyAction::Save,
+                ForumAdminBusySurface::Category,
+                ForumAdminBusyAction::Save,
                 Some(request.category_id.as_str()),
             )));
             auth_scope.spawn(async move {
@@ -122,9 +123,7 @@ pub(super) fn CategoryDndGrid(
                 .await
                 {
                     Ok(()) => set_refresh_nonce.update(|value| *value += 1),
-                    Err(error) => {
-                        set_error.set(Some(format!("{}: {}", move_error_prefix, error)))
-                    }
+                    Err(error) => set_error.set(Some(format!("{}: {}", move_error_prefix, error))),
                 }
                 set_busy_key.set(None);
             });

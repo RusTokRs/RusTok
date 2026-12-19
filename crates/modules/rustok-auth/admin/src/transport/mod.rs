@@ -8,8 +8,8 @@ use rustok_ui_transport::UiTransportPath;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use crate::model::{CreateOAuthAppInput, UpdateOAuthAppInput};
 use crate::core::{AuthTransportErrorKind, classify_auth_transport_error};
+pub use crate::model::{CreateOAuthAppInput, UpdateOAuthAppInput};
 use crate::model::{
     USER_ADMIN_SCOPE_CHANGED, UserAdminScope, UserCreationFailure, UserDetailsSnapshot,
 };
@@ -490,8 +490,8 @@ pub async fn list_oauth_apps(
     token: Option<String>,
     tenant: Option<String>,
 ) -> Result<Vec<OAuthApp>, String> {
-    let scope = oauth_request_scope(token.as_deref(), tenant.clone())
-        .map_err(|error| error.to_string())?;
+    let scope =
+        oauth_request_scope(token.as_deref(), tenant.clone()).map_err(|error| error.to_string())?;
     match selected_transport_path() {
         UiTransportPath::NativeServer => native_server_adapter::list_oauth_apps_native(scope, 100)
             .await
@@ -823,7 +823,10 @@ async fn create_user_graphql(
 ) -> Result<Option<crate::model::GraphqlUser>, UserCreationFailure> {
     let response: CreateUserResponse = rustok_graphql::execute_with_metadata(
         &get_graphql_url(),
-        rustok_graphql::GraphqlRequest::new(CREATE_USER_MUTATION, Some(CreateUserVariables { input })),
+        rustok_graphql::GraphqlRequest::new(
+            CREATE_USER_MUTATION,
+            Some(CreateUserVariables { input }),
+        ),
         token,
         tenant,
         None,
@@ -1016,7 +1019,8 @@ pub async fn update_user_details(
     )
     .ok_or_else(|| {
         ApiError::Graphql(
-            "User update was not confirmed for the requested user, role, status and name".to_string(),
+            "User update was not confirmed for the requested user, role, status and name"
+                .to_string(),
         )
     })
 }
@@ -1520,7 +1524,10 @@ fn oauth_request_scope(
     token: Option<&str>,
     tenant: Option<String>,
 ) -> Result<UserAdminScope, ApiError> {
-    if tenant.as_deref().is_none_or(|value| value.trim().is_empty()) {
+    if tenant
+        .as_deref()
+        .is_none_or(|value| value.trim().is_empty())
+    {
         return Err(ApiError::Graphql(USER_ADMIN_SCOPE_CHANGED.to_string()));
     }
     user_creation_scope(token, tenant)
@@ -1534,15 +1541,23 @@ pub async fn create_oauth_app(
 ) -> Result<CreateOAuthAppResult, ApiError> {
     let scope = oauth_request_scope(token.as_deref(), tenant.clone())?;
     let receipt = match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::create_oauth_app_native(scope, input)
-            .await
-            .map_err(ApiError::from),
+        UiTransportPath::NativeServer => {
+            native_server_adapter::create_oauth_app_native(scope, input)
+                .await
+                .map_err(ApiError::from)
+        }
         UiTransportPath::Graphql => create_oauth_app_graphql(token, tenant, input).await,
     }?;
-    if receipt.app.id.is_nil() || receipt.app.client_id.is_nil()
-        || receipt.client_secret.as_ref().is_some_and(|secret| secret.trim().is_empty())
+    if receipt.app.id.is_nil()
+        || receipt.app.client_id.is_nil()
+        || receipt
+            .client_secret
+            .as_ref()
+            .is_some_and(|secret| secret.trim().is_empty())
     {
-        return Err(ApiError::Graphql("OAuth creation acknowledgement was not confirmed".to_string()));
+        return Err(ApiError::Graphql(
+            "OAuth creation acknowledgement was not confirmed".to_string(),
+        ));
     }
     Ok(receipt)
 }
@@ -1555,9 +1570,11 @@ pub async fn update_oauth_app(
 ) -> Result<OAuthApp, ApiError> {
     let scope = oauth_request_scope(token.as_deref(), tenant.clone())?;
     let receipt = match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::update_oauth_app_native(scope, id, input)
-            .await
-            .map_err(ApiError::from),
+        UiTransportPath::NativeServer => {
+            native_server_adapter::update_oauth_app_native(scope, id, input)
+                .await
+                .map_err(ApiError::from)
+        }
         UiTransportPath::Graphql => update_oauth_app_graphql(token, tenant, id, input).await,
     }?;
     confirm_oauth_target(id, receipt.id)?;
@@ -1571,9 +1588,11 @@ pub async fn rotate_oauth_app_secret(
 ) -> Result<RotateOAuthAppSecretResult, ApiError> {
     let scope = oauth_request_scope(token.as_deref(), tenant.clone())?;
     let receipt = match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::rotate_oauth_app_secret_native(scope, id)
-            .await
-            .map_err(ApiError::from),
+        UiTransportPath::NativeServer => {
+            native_server_adapter::rotate_oauth_app_secret_native(scope, id)
+                .await
+                .map_err(ApiError::from)
+        }
         UiTransportPath::Graphql => rotate_oauth_app_secret_graphql(token, tenant, id).await,
     }?;
 
@@ -1583,7 +1602,9 @@ pub async fn rotate_oauth_app_secret(
 
 fn confirm_oauth_target(expected: uuid::Uuid, actual: uuid::Uuid) -> Result<(), ApiError> {
     if expected.is_nil() || expected != actual {
-        return Err(ApiError::Graphql("OAuth operation acknowledgement was not confirmed".to_string()));
+        return Err(ApiError::Graphql(
+            "OAuth operation acknowledgement was not confirmed".to_string(),
+        ));
     }
     Ok(())
 }

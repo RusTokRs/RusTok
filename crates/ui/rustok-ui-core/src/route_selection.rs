@@ -452,10 +452,16 @@ mod tests {
     #[test]
     fn search_preview_retains_typed_filters_and_excludes_foreign_selection() {
         let source = query(&[
-            ("q", " boots "), ("channel_id", "channel"), ("category_ids", "one,two"),
-            ("attribute_code", "size"), ("attribute_min", "1"),
-            ("ranking_profile", "catalog"), ("preset", "winter"),
-            ("sort_desc", "true"), ("run_preview", "1"), ("order_id", "foreign"),
+            ("q", " boots "),
+            ("channel_id", "channel"),
+            ("category_ids", "one,two"),
+            ("attribute_code", "size"),
+            ("attribute_min", "1"),
+            ("ranking_profile", "catalog"),
+            ("preset", "winter"),
+            ("sort_desc", "true"),
+            ("run_preview", "1"),
+            ("order_id", "foreign"),
         ]);
         let selected = sanitize_admin_route_query(Some("search"), Some("playground"), &source);
         assert_eq!(selected.get("q").map(String::as_str), Some("boots"));

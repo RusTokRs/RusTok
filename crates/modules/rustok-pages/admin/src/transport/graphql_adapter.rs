@@ -537,7 +537,9 @@ pub(crate) async fn fetch_homepage_page_options(
 ) -> Result<crate::model::HomepagePageOptions, ApiError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Response { pages_homepage_page_options: crate::model::HomepagePageOptions }
+    struct Response {
+        pages_homepage_page_options: crate::model::HomepagePageOptions,
+    }
     let response: Response = request(
         HOMEPAGE_PAGE_OPTIONS_QUERY,
         serde_json::json!({
@@ -546,7 +548,8 @@ pub(crate) async fn fetch_homepage_page_options(
         }),
         token,
         Some(tenant_slug),
-    ).await?;
+    )
+    .await?;
     Ok(response.pages_homepage_page_options)
 }
 
@@ -556,8 +559,16 @@ pub(crate) async fn fetch_homepage_channels(
 ) -> Result<Vec<crate::model::HomepageChannel>, ApiError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Response { pages_homepage_channels: Vec<crate::model::HomepageChannel> }
-    let response: Response = request(HOMEPAGE_CHANNELS_QUERY, serde_json::json!({}), token, tenant_slug).await?;
+    struct Response {
+        pages_homepage_channels: Vec<crate::model::HomepageChannel>,
+    }
+    let response: Response = request(
+        HOMEPAGE_CHANNELS_QUERY,
+        serde_json::json!({}),
+        token,
+        tenant_slug,
+    )
+    .await?;
     Ok(response.pages_homepage_channels)
 }
 
@@ -569,13 +580,16 @@ pub(crate) async fn fetch_homepage_workspace(
 ) -> Result<crate::model::HomepageWorkspace, ApiError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Response { pages_homepage_workspace: crate::model::HomepageWorkspace }
+    struct Response {
+        pages_homepage_workspace: crate::model::HomepageWorkspace,
+    }
     let response: Response = request(
         HOMEPAGE_WORKSPACE_QUERY,
         serde_json::json!({ "channelId": channel_id, "targetId": target_id }),
         token,
         tenant_slug,
-    ).await?;
+    )
+    .await?;
     Ok(response.pages_homepage_workspace)
 }
 
@@ -586,13 +600,16 @@ pub(crate) async fn save_homepage_assignment(
 ) -> Result<crate::model::HomepageWorkspace, ApiError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Response { set_pages_homepage_assignment: crate::model::HomepageWorkspace }
+    struct Response {
+        set_pages_homepage_assignment: crate::model::HomepageWorkspace,
+    }
     let response: Response = request(
         HOMEPAGE_ASSIGNMENT_MUTATION,
         serde_json::json!({ "input": input }),
         token,
         tenant_slug,
-    ).await?;
+    )
+    .await?;
     Ok(response.set_pages_homepage_assignment)
 }
 
@@ -607,13 +624,16 @@ pub(crate) async fn fetch_homepage_web_routing(
 ) -> Result<crate::model::HomepageWebRouting, ApiError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Response { pages_homepage_web_routing: crate::model::HomepageWebRouting }
+    struct Response {
+        pages_homepage_web_routing: crate::model::HomepageWebRouting,
+    }
     let response: Response = request(
         HOMEPAGE_WEB_ROUTING_QUERY,
         serde_json::json!({ "channelId": channel_id, "targetId": target_id }),
         token,
         Some(tenant_slug),
-    ).await?;
+    )
+    .await?;
     Ok(response.pages_homepage_web_routing)
 }
 
@@ -624,13 +644,16 @@ pub(crate) async fn save_homepage_web_routing(
 ) -> Result<crate::model::HomepageWebRouting, ApiError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Response { set_pages_homepage_web_routing: crate::model::HomepageWebRouting }
+    struct Response {
+        set_pages_homepage_web_routing: crate::model::HomepageWebRouting,
+    }
     let response: Response = request(
         HOMEPAGE_WEB_ROUTING_MUTATION,
         serde_json::json!({ "input": input }),
         token,
         Some(tenant_slug),
-    ).await?;
+    )
+    .await?;
     Ok(response.set_pages_homepage_web_routing)
 }
 

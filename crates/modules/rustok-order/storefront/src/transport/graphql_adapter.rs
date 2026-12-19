@@ -378,9 +378,13 @@ pub(super) async fn fetch_storefront_order(
     };
 
     if token.as_deref().is_none_or(|value| value.trim().is_empty())
-        || tenant.as_deref().is_none_or(|value| value.trim().is_empty())
+        || tenant
+            .as_deref()
+            .is_none_or(|value| value.trim().is_empty())
     {
-        return Err(OrderQueryTransportError("Storefront order session unavailable".into()));
+        return Err(OrderQueryTransportError(
+            "Storefront order session unavailable".into(),
+        ));
     }
 
     let response: StorefrontOrderQueryResponse = execute(
@@ -418,9 +422,13 @@ pub(super) async fn fetch_storefront_orders(
     }
 
     if token.as_deref().is_none_or(|value| value.trim().is_empty())
-        || tenant.as_deref().is_none_or(|value| value.trim().is_empty())
+        || tenant
+            .as_deref()
+            .is_none_or(|value| value.trim().is_empty())
     {
-        return Err(OrderQueryTransportError("Storefront order session unavailable".into()));
+        return Err(OrderQueryTransportError(
+            "Storefront order session unavailable".into(),
+        ));
     }
 
     let response: StorefrontOrdersQueryResponse = execute(

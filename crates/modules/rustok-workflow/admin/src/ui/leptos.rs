@@ -164,10 +164,7 @@ pub fn WorkflowAdmin() -> impl IntoView {
 }
 
 #[component]
-fn WorkflowList(
-    workflows: Vec<WorkflowSummary>,
-    layout_key: Option<String>,
-) -> impl IntoView {
+fn WorkflowList(workflows: Vec<WorkflowSummary>, layout_key: Option<String>) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let is_ru = locale
         .as_deref()

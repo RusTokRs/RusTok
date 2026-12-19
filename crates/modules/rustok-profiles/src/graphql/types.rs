@@ -374,8 +374,12 @@ mod profile_media_presentation_tests {
         };
         let query = "{ profile { handle avatarImage { url alt } bannerImage { url } } }";
 
-        let schema = Schema::build(ProfileQuery(profile.clone()), EmptyMutation, EmptySubscription)
-            .finish();
+        let schema = Schema::build(
+            ProfileQuery(profile.clone()),
+            EmptyMutation,
+            EmptySubscription,
+        )
+        .finish();
         let result = schema.execute(query).await;
         assert!(result.errors.is_empty(), "{:?}", result.errors);
         assert_eq!(

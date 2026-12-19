@@ -1092,7 +1092,8 @@ unsafe impl Send for Example {}
         "[dev-dependencies]\nmy-helper = { package = 'rustok-test-kit', version = '1' }",
     )
     .expect("valid manifest");
-    let findings = rustok_doctor::scan_crate_source(Path::new("src/simulation.rs"), source, &dev_only);
+    let findings =
+        rustok_doctor::scan_crate_source(Path::new("src/simulation.rs"), source, &dev_only);
     assert!(findings.is_empty(), "{findings:?}");
     let production = rustok_doctor::scan_crate_source(
         Path::new("src/lib.rs"),
@@ -1952,23 +1953,47 @@ struct TestConditional(Arc<Box<u8>>);
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/ownership.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-OWNED-ARGUMENT-NOT-CONSUMED", &["fn inspect(", "fn inspect_vec("][..]),
-        ("P-RUST-REFERENCE-COUNTING-OVERUSE", &["let owner =", "let immediate ="][..]),
-        ("P-RUST-LARGE-STACK-ALLOCATION", &["let buffer =", "let words:"][..]),
-        ("P-RUST-UNNECESSARY-NESTED-INDIRECTION", &["type Nested", "struct Mixed"][..]),
-        ("P-RUST-LOCK-FOR-ATOMIC", &["type Scalar", "type Counter"][..]),
+        (
+            "P-RUST-OWNED-ARGUMENT-NOT-CONSUMED",
+            &["fn inspect(", "fn inspect_vec("][..],
+        ),
+        (
+            "P-RUST-REFERENCE-COUNTING-OVERUSE",
+            &["let owner =", "let immediate ="][..],
+        ),
+        (
+            "P-RUST-LARGE-STACK-ALLOCATION",
+            &["let buffer =", "let words:"][..],
+        ),
+        (
+            "P-RUST-UNNECESSARY-NESTED-INDIRECTION",
+            &["type Nested", "struct Mixed"][..],
+        ),
+        (
+            "P-RUST-LOCK-FOR-ATOMIC",
+            &["type Scalar", "type Counter"][..],
+        ),
         ("P-RUST-OVERALIGNMENT", &["#[repr(align(64))]"][..]),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
@@ -2021,23 +2046,50 @@ fn custom_methods(value: Custom) {
     let findings = rustok_doctor::scan_source(Path::new("src/capacity.rs"), source);
     for (rule, expected) in [
         ("P-RUST-SMALLVEC-OVERUSE", &["type Large"][..]),
-        ("P-RUST-UNPLANNED-COLLECTION-GROWTH", &["let mut items ="][..]),
-        ("P-RUST-REUSE-HOT-ALLOCATIONS", &["let fresh =", "let text ="][..]),
-        ("P-RUST-BLOCK-ON-IN-ASYNC", &["futures::executor::block_on", "let future = async"][..]),
-        ("P-RUST-UNNECESSARY-TASK-SPAWN", &["tokio::spawn(work()).await", "tokio::task::spawn(work()).await"][..]),
-        ("P-RUST-UNBOUNDED-TASK-FANOUT", &["handles.push(tokio::spawn"][..]),
+        (
+            "P-RUST-UNPLANNED-COLLECTION-GROWTH",
+            &["let mut items ="][..],
+        ),
+        (
+            "P-RUST-REUSE-HOT-ALLOCATIONS",
+            &["let fresh =", "let text ="][..],
+        ),
+        (
+            "P-RUST-BLOCK-ON-IN-ASYNC",
+            &["futures::executor::block_on", "let future = async"][..],
+        ),
+        (
+            "P-RUST-UNNECESSARY-TASK-SPAWN",
+            &[
+                "tokio::spawn(work()).await",
+                "tokio::task::spawn(work()).await",
+            ][..],
+        ),
+        (
+            "P-RUST-UNBOUNDED-TASK-FANOUT",
+            &["handles.push(tokio::spawn"][..],
+        ),
         ("P-RUST-UNNECESSARY-CLONE", &[][..]),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
@@ -2097,23 +2149,50 @@ fn calls() {
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/api.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-STRINGLY-TYPED-API", &["match mode { // finite dispatch candidate"][..]),
-        ("P-RUST-ASYNC-MUTEX-OVERUSE", &["state.lock().await.len() // short lock candidate", "tokio::sync::Mutex::lock(state).await.is_empty()"][..]),
-        ("P-RUST-BOOLEAN-PARAMETER-TRAP", &["execute(true, false);", "config.set(false, true);"][..]),
+        (
+            "P-RUST-STRINGLY-TYPED-API",
+            &["match mode { // finite dispatch candidate"][..],
+        ),
+        (
+            "P-RUST-ASYNC-MUTEX-OVERUSE",
+            &[
+                "state.lock().await.len() // short lock candidate",
+                "tokio::sync::Mutex::lock(state).await.is_empty()",
+            ][..],
+        ),
+        (
+            "P-RUST-BOOLEAN-PARAMETER-TRAP",
+            &["execute(true, false);", "config.set(false, true);"][..],
+        ),
         ("P-RUST-ERROR-TYPE-ERASURE", &["let erased ="][..]),
-        ("P-RUST-ALLOCATING-TELEMETRY-HOTPATH", &["tracing::info!(\"{}\", format!(\"item {item}\"));", "log::debug!(\"{}\", format!(\"item {item}\"));"][..]),
+        (
+            "P-RUST-ALLOCATING-TELEMETRY-HOTPATH",
+            &[
+                "tracing::info!(\"{}\", format!(\"item {item}\"));",
+                "log::debug!(\"{}\", format!(\"item {item}\"));",
+            ][..],
+        ),
         ("P-RUST-UNNECESSARY-CLONE", &[][..]),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
@@ -2158,23 +2237,46 @@ fn excluded<T: Send + Send>() { let c = RefCell::new(1).into_inner(); }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/wrappers.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-OVERGENERALIZED-GENERICS", &["fn duplicates", "T: Send + Sync,", "U: Clone,", "fn lifetimes"][..]),
+        (
+            "P-RUST-OVERGENERALIZED-GENERICS",
+            &[
+                "fn duplicates",
+                "T: Send + Sync,",
+                "U: Clone,",
+                "fn lifetimes",
+            ][..],
+        ),
         ("P-RUST-REDUNDANT-COW", &["let owned ="][..]),
-        ("P-RUST-REDUNDANT-REFCELL", &["let cell =", "let ufcs ="][..]),
+        (
+            "P-RUST-REDUNDANT-REFCELL",
+            &["let cell =", "let ufcs ="][..],
+        ),
         ("P-RUST-REDUNDANT-PIN", &["let pinned ="][..]),
-        ("P-RUST-IDENTITY-CONVERSION", &["let same =", "let same_bool ="][..]),
+        (
+            "P-RUST-IDENTITY-CONVERSION",
+            &["let same =", "let same_bool ="][..],
+        ),
         ("P-RUST-UNNECESSARY-CLONE", &[][..]),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
@@ -2223,23 +2325,45 @@ fn synchronous() { while pending() { std::hint::spin_loop(); } }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/concurrency.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-UNBOUNDED-CHANNEL", &["let unbounded =", "let standard =", "let futures ="][..]),
+        (
+            "P-RUST-UNBOUNDED-CHANNEL",
+            &["let unbounded =", "let standard =", "let futures ="][..],
+        ),
         ("P-RUST-POISON-RECOVERY", &["let recovered ="][..]),
         ("P-RUST-RUNTIME-CREATION-IN-LOOP", &["let runtime ="][..]),
         ("P-RUST-THREAD-SPAWN-IN-LOOP", &["let thread ="][..]),
-        ("P-RUST-RETRY-WITHOUT-BOUND", &["loop { match attempt() { Ok(_) => break, Err(_) => continue } } // retry"][..]),
-        ("P-RUST-ASYNC-BUSY-WAIT", &["while pending() {} // busy", "while pending() { core::hint::spin_loop(); } // busy", "loop { std::hint::spin_loop(); } // busy"][..]),
+        (
+            "P-RUST-RETRY-WITHOUT-BOUND",
+            &["loop { match attempt() { Ok(_) => break, Err(_) => continue } } // retry"][..],
+        ),
+        (
+            "P-RUST-ASYNC-BUSY-WAIT",
+            &[
+                "while pending() {} // busy",
+                "while pending() { core::hint::spin_loop(); } // busy",
+                "loop { std::hint::spin_loop(); } // busy",
+            ][..],
+        ),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
@@ -2297,22 +2421,54 @@ fn fallbacks() {
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/lifecycle.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-DROP-BLOCKING", &["std::thread::sleep(duration);", "std::fs::write(path, data);", "futures::executor::block_on(close());"][..]),
-        ("P-RUST-DROP-PANIC", &["assert!(ready);", "std::panic::panic_any(error);"][..]),
-        ("P-RUST-BLOCKING-TASK-CANCELLATION", &["tokio::time::timeout(duration, tokio::task::spawn_blocking", "tokio::task::spawn_blocking(work).abort()", "tokio::time::timeout_at(deadline, tokio::runtime::Handle::spawn_blocking"][..]),
-        ("P-RUST-IO-ERROR-DISCARDED", &["let absent =", "let ignored ="][..]),
-        ("P-RUST-EAGER-FALLBACK-ALLOCATION", &["let eager =", "let eager_text ="][..]),
+        (
+            "P-RUST-DROP-BLOCKING",
+            &[
+                "std::thread::sleep(duration);",
+                "std::fs::write(path, data);",
+                "futures::executor::block_on(close());",
+            ][..],
+        ),
+        (
+            "P-RUST-DROP-PANIC",
+            &["assert!(ready);", "std::panic::panic_any(error);"][..],
+        ),
+        (
+            "P-RUST-BLOCKING-TASK-CANCELLATION",
+            &[
+                "tokio::time::timeout(duration, tokio::task::spawn_blocking",
+                "tokio::task::spawn_blocking(work).abort()",
+                "tokio::time::timeout_at(deadline, tokio::runtime::Handle::spawn_blocking",
+            ][..],
+        ),
+        (
+            "P-RUST-IO-ERROR-DISCARDED",
+            &["let absent =", "let ignored ="][..],
+        ),
+        (
+            "P-RUST-EAGER-FALLBACK-ALLOCATION",
+            &["let eager =", "let eager_text ="][..],
+        ),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
@@ -2373,23 +2529,54 @@ fn conversions() {
     let findings = rustok_doctor::scan_source(Path::new("src/iterators.rs"), source);
     for (rule, expected) in [
         ("P-RUST-CLONE-BEFORE-FILTER", &["let early ="][..]),
-        ("P-RUST-COUNT-FOR-EXISTENCE", &["let exists =", "let empty ="][..]),
-        ("P-RUST-INTERMEDIATE-COLLECT", &["let chain =", "let zip ="][..]),
+        (
+            "P-RUST-COUNT-FOR-EXISTENCE",
+            &["let exists =", "let empty ="][..],
+        ),
+        (
+            "P-RUST-INTERMEDIATE-COLLECT",
+            &["let chain =", "let zip ="][..],
+        ),
         ("P-RUST-REPEATED-SORT", &["values.sort(); // repeat"][..]),
-        ("P-RUST-SORT-FOR-EXTREMUM", &["values.sort(); // endpoint", "values.sort_unstable(); // endpoint"][..]),
-        ("P-RUST-JSON-ROUND-TRIP", &["let value = serde_json::from_value", "let text = serde_json::from_str", "let bytes = serde_json::from_slice"][..]),
-        ("P-RUST-STRING-REBUILD-IN-LOOP", &["result = format!(\"{}{}\", result, part); // rebuild"][..]),
+        (
+            "P-RUST-SORT-FOR-EXTREMUM",
+            &[
+                "values.sort(); // endpoint",
+                "values.sort_unstable(); // endpoint",
+            ][..],
+        ),
+        (
+            "P-RUST-JSON-ROUND-TRIP",
+            &[
+                "let value = serde_json::from_value",
+                "let text = serde_json::from_str",
+                "let bytes = serde_json::from_slice",
+            ][..],
+        ),
+        (
+            "P-RUST-STRING-REBUILD-IN-LOOP",
+            &["result = format!(\"{}{}\", result, part); // rebuild"][..],
+        ),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
@@ -2437,35 +2624,73 @@ fn fixture() { Box::into_raw(value); }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/raw_memory.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-DISCARDED-RAW-OWNER", &["Box::into_raw(value); // discarded", "let _ = std::sync::Arc::into_raw"][..]),
-        ("P-RUST-FORGOTTEN-FRESH-OWNER", &["std::mem::forget(Box::new", "core::mem::forget(std::rc::Rc::new"][..]),
-        ("P-RUST-REDUNDANT-MANUALLYDROP", &["let value = std::mem::ManuallyDrop::into_inner"][..]),
+        (
+            "P-RUST-DISCARDED-RAW-OWNER",
+            &[
+                "Box::into_raw(value); // discarded",
+                "let _ = std::sync::Arc::into_raw",
+            ][..],
+        ),
+        (
+            "P-RUST-FORGOTTEN-FRESH-OWNER",
+            &[
+                "std::mem::forget(Box::new",
+                "core::mem::forget(std::rc::Rc::new",
+            ][..],
+        ),
+        (
+            "P-RUST-REDUNDANT-MANUALLYDROP",
+            &["let value = std::mem::ManuallyDrop::into_inner"][..],
+        ),
         ("P-RUST-RAW-OWNER-ROUND-TRIP", &["let recovered ="][..]),
-        ("P-RUST-REDUNDANT-ZERO-FILL", &["bytes.fill(0); // duplicate"][..]),
-        ("P-RUST-REDUNDANT-UNSAFE-BLOCK", &["let literal =", "unsafe {} // empty"][..]),
+        (
+            "P-RUST-REDUNDANT-ZERO-FILL",
+            &["bytes.fill(0); // duplicate"][..],
+        ),
+        (
+            "P-RUST-REDUNDANT-UNSAFE-BLOCK",
+            &["let literal =", "unsafe {} // empty"][..],
+        ),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
-    let immediate: Vec<_> = findings.iter()
-        .filter(|finding| finding.pattern_id == "P-RUST-MAYBEUNINIT-PROOF"
-            && finding.rule_name == "Fresh Uninitialized Storage Assumed Initialized")
+    let immediate: Vec<_> = findings
+        .iter()
+        .filter(|finding| {
+            finding.pattern_id == "P-RUST-MAYBEUNINIT-PROOF"
+                && finding.rule_name == "Fresh Uninitialized Storage Assumed Initialized"
+        })
         .map(|finding| finding.line)
         .collect();
-    let expected: Vec<_> = source.lines().enumerate()
-        .filter(|(_, line)| line.trim_start().starts_with("let immediate =")
-            || line.trim_start().starts_with("let direct ="))
-        .map(|(index, _)| index + 1).collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            line.trim_start().starts_with("let immediate =")
+                || line.trim_start().starts_with("let direct =")
+        })
+        .map(|(index, _)| index + 1)
+        .collect();
     assert_eq!(immediate, expected);
 }
 
@@ -2527,24 +2752,63 @@ fn fixture() {
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/numeric.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-NAN-COMPARISON", &["let nan =", "let unordered ="][..]),
-        ("P-RUST-INTEGER-DIVISION-BEFORE-FLOAT", &["let fraction =", "let fraction2 =", "let right_typed ="][..]),
-        ("P-RUST-LITERAL-OVERFLOW-POLICY", &["let wrapped =", "let clamped =", "let product =", "let huge ="][..]),
-        ("P-RUST-REVERSED-LITERAL-RANGE", &["for _ in 10..2 {}", "for _ in 10u32..=2u32", "for _ in 10..2u32"][..]),
-        ("P-RUST-UNCHECKED-ALLOCATION-SIZE", &["let layout =", "let layout2 ="][..]),
-        ("P-RUST-DURATION-UNIT-MISMATCH", &["let seconds =", "let nanos ="][..]),
-        ("P-RUST-STRING-FORMAT-ALLOCATION", &["text.push_str(&std::format!"][..]),
+        (
+            "P-RUST-NAN-COMPARISON",
+            &["let nan =", "let unordered ="][..],
+        ),
+        (
+            "P-RUST-INTEGER-DIVISION-BEFORE-FLOAT",
+            &["let fraction =", "let fraction2 =", "let right_typed ="][..],
+        ),
+        (
+            "P-RUST-LITERAL-OVERFLOW-POLICY",
+            &[
+                "let wrapped =",
+                "let clamped =",
+                "let product =",
+                "let huge =",
+            ][..],
+        ),
+        (
+            "P-RUST-REVERSED-LITERAL-RANGE",
+            &[
+                "for _ in 10..2 {}",
+                "for _ in 10u32..=2u32",
+                "for _ in 10..2u32",
+            ][..],
+        ),
+        (
+            "P-RUST-UNCHECKED-ALLOCATION-SIZE",
+            &["let layout =", "let layout2 ="][..],
+        ),
+        (
+            "P-RUST-DURATION-UNIT-MISMATCH",
+            &["let seconds =", "let nanos ="][..],
+        ),
+        (
+            "P-RUST-STRING-FORMAT-ALLOCATION",
+            &["text.push_str(&std::format!"][..],
+        ),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
@@ -2588,23 +2852,50 @@ async fn io() {
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/io_review.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-REGEX-COMPILE-IN-LOOP", &["let compiled =", "let byte_pattern ="][..]),
-        ("P-CLIENT-PER-REQUEST", &["let client =", "let blocking_client ="][..]),
-        ("P-RUST-FLUSH-IN-LOOP", &["std::io::Write::flush", "tokio::io::AsyncWriteExt::flush"][..]),
-        ("P-RUST-INTERVAL-RECREATED-IN-LOOP", &["let timer =", "let timer_at ="][..]),
-        ("P-RUST-UNBUFFERED-FILE-BYTES", &["let bytes =", "let bytes2 ="][..]),
-        ("P-RUST-HTTP-FULL-BODY-BUFFER", &["let body =", "let text =", "let json ="][..]),
+        (
+            "P-RUST-REGEX-COMPILE-IN-LOOP",
+            &["let compiled =", "let byte_pattern ="][..],
+        ),
+        (
+            "P-CLIENT-PER-REQUEST",
+            &["let client =", "let blocking_client ="][..],
+        ),
+        (
+            "P-RUST-FLUSH-IN-LOOP",
+            &["std::io::Write::flush", "tokio::io::AsyncWriteExt::flush"][..],
+        ),
+        (
+            "P-RUST-INTERVAL-RECREATED-IN-LOOP",
+            &["let timer =", "let timer_at ="][..],
+        ),
+        (
+            "P-RUST-UNBUFFERED-FILE-BYTES",
+            &["let bytes =", "let bytes2 ="][..],
+        ),
+        (
+            "P-RUST-HTTP-FULL-BODY-BUFFER",
+            &["let body =", "let text =", "let json ="][..],
+        ),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
@@ -2651,22 +2942,46 @@ async fn fixture() -> u32 { 42 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/abstraction.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-CONSTANT-ASYNC-FUNCTION", &["async fn constant()", "async fn unit()"][..]),
-        ("P-RUST-IGNORED-ARGUMENT-SUCCESS", &["fn save(", "fn reset("][..]),
-        ("P-RUST-IMMEDIATE-CONSTANT-ASYNC", &["let literal =", "let unit ="][..]),
-        ("P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT", &["let boxed =", "let boxed_move ="][..]),
-        ("P-RUST-IDENTICAL-CONSTANT-BRANCHES", &["let equal =", "let same_text ="][..]),
+        (
+            "P-RUST-CONSTANT-ASYNC-FUNCTION",
+            &["async fn constant()", "async fn unit()"][..],
+        ),
+        (
+            "P-RUST-IGNORED-ARGUMENT-SUCCESS",
+            &["fn save(", "fn reset("][..],
+        ),
+        (
+            "P-RUST-IMMEDIATE-CONSTANT-ASYNC",
+            &["let literal =", "let unit ="][..],
+        ),
+        (
+            "P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT",
+            &["let boxed =", "let boxed_move ="][..],
+        ),
+        (
+            "P-RUST-IDENTICAL-CONSTANT-BRANCHES",
+            &["let equal =", "let same_text ="][..],
+        ),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
@@ -2718,22 +3033,52 @@ async fn fixture() {
     let findings = rustok_doctor::scan_source(Path::new("src/io_limits.rs"), source);
     for (rule, expected) in [
         ("P-RUST-SEQUENTIAL-HTTP-GET", &["let second ="][..]),
-        ("P-RUST-REPEATED-FILE-READ", &["let same_file =", "let same_open ="][..]),
-        ("P-RUST-FILE-SYNC-IN-LOOP", &["std::fs::File::sync_all(&file)?;", "tokio::fs::File::sync_data(&file).await?;"][..]),
-        ("P-RUST-FULL-STREAM-BUFFER", &["let count =", "let socket =", "let async_file =", "let async_socket ="][..]),
-        ("P-CLIENT-PER-REQUEST", &["let request =", "let blocking_request ="][..]),
+        (
+            "P-RUST-REPEATED-FILE-READ",
+            &["let same_file =", "let same_open ="][..],
+        ),
+        (
+            "P-RUST-FILE-SYNC-IN-LOOP",
+            &[
+                "std::fs::File::sync_all(&file)?;",
+                "tokio::fs::File::sync_data(&file).await?;",
+            ][..],
+        ),
+        (
+            "P-RUST-FULL-STREAM-BUFFER",
+            &[
+                "let count =",
+                "let socket =",
+                "let async_file =",
+                "let async_socket =",
+            ][..],
+        ),
+        (
+            "P-CLIENT-PER-REQUEST",
+            &["let request =", "let blocking_request ="][..],
+        ),
         ("P-RUST-HTTP-FULL-BODY-BUFFER", &["let json ="][..]),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| !line.contains("// outside") && expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                !line.contains("// outside")
+                    && expected
+                        .iter()
+                        .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
@@ -2789,23 +3134,53 @@ fn fixture() {
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/algorithms.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-SLICE-MEMBERSHIP-IN-LOOP", &["let found = values.as_slice()"][..]),
+        (
+            "P-RUST-SLICE-MEMBERSHIP-IN-LOOP",
+            &["let found = values.as_slice()"][..],
+        ),
         ("P-RUST-LINEAR-MEMBERSHIP-FILTER", &["let overlap ="][..]),
-        ("P-RUST-CLONE-BEFORE-SEARCH", &["let found = values.clone()", "let exists ="][..]),
-        ("P-RUST-ALLOCATING-SORT-KEY", &["values.sort_by_key(|item| item.to_string())", "values.sort_unstable_by_key(|item| item.to_string())"][..]),
-        ("P-RUST-LINEAR-DEDUP-LOOP", &["if !unique.contains(&item) { unique.push(item); } // dedup"][..]),
-        ("P-RUST-HASHMAP-DOUBLE-LOOKUP", &["if !map.contains_key(&key) { map.insert(key.clone(), value); } // same key", "if !map.contains_key(\"literal\") { map.insert(\"literal\", value); } // same literal"][..]),
+        (
+            "P-RUST-CLONE-BEFORE-SEARCH",
+            &["let found = values.clone()", "let exists ="][..],
+        ),
+        (
+            "P-RUST-ALLOCATING-SORT-KEY",
+            &[
+                "values.sort_by_key(|item| item.to_string())",
+                "values.sort_unstable_by_key(|item| item.to_string())",
+            ][..],
+        ),
+        (
+            "P-RUST-LINEAR-DEDUP-LOOP",
+            &["if !unique.contains(&item) { unique.push(item); } // dedup"][..],
+        ),
+        (
+            "P-RUST-HASHMAP-DOUBLE-LOOKUP",
+            &[
+                "if !map.contains_key(&key) { map.insert(key.clone(), value); } // same key",
+                "if !map.contains_key(\"literal\") { map.insert(\"literal\", value); } // same literal",
+            ][..],
+        ),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
@@ -2857,27 +3232,56 @@ fn validate_fixture(_: Data) -> bool { true }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/contracts.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-CONSTANT-VALIDATION", &["fn validate_payload(", "fn authorize(", "fn validate_record("][..]),
-        ("P-RUST-EMPTY-LOOKUP-CONTRACT", &["fn lookup_record(", "fn list_records(", "fn search_records(", "fn find_record("][..]),
+        (
+            "P-RUST-CONSTANT-VALIDATION",
+            &[
+                "fn validate_payload(",
+                "fn authorize(",
+                "fn validate_record(",
+            ][..],
+        ),
+        (
+            "P-RUST-EMPTY-LOOKUP-CONTRACT",
+            &[
+                "fn lookup_record(",
+                "fn list_records(",
+                "fn search_records(",
+                "fn find_record(",
+            ][..],
+        ),
         ("P-RUST-PASSTHROUGH-FUNCTION", &["fn forwarding("][..]),
-        ("P-RUST-IGNORED-ARGUMENT-SUCCESS", &["fn save(", "fn update("][..]),
-        ("P-RUST-ERROR-CAUSE-DISCARDED", &["let constant =", "let variant ="][..]),
+        (
+            "P-RUST-IGNORED-ARGUMENT-SUCCESS",
+            &["fn save(", "fn update("][..],
+        ),
+        (
+            "P-RUST-ERROR-CAUSE-DISCARDED",
+            &["let constant =", "let variant ="][..],
+        ),
     ] {
-        let expected_lines: Vec<_> = source.lines().enumerate()
-            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        let expected_lines: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                expected
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(*prefix))
+            })
             .map(|(index, _)| index + 1)
             .collect();
-        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
             .map(|finding| {
                 assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
                 assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
                 finding.line
-            }).collect();
+            })
+            .collect();
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
-
 
 #[test]
 fn reference_counting_review_stops_on_shadowing_conditional_and_incomplete_uses() {
@@ -2909,13 +3313,17 @@ fn nested() {
 "#;
     let rule = "P-RUST-REFERENCE-COUNTING-OVERUSE";
     let findings = rustok_doctor::scan_source(Path::new("src/ownership.rs"), source);
-    let actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
-        .map(|finding| finding.line).collect();
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == rule)
+        .map(|finding| finding.line)
+        .collect();
     assert_eq!(actual, [3]);
 
     // Never report a candidate when its complete suffix exceeds the budget,
     // even if all inspected prefix statements look harmless.
-    let mut long = String::from("fn long() {\nlet owner = std::sync::Arc::new(value);\nowner.as_ref();\n");
+    let mut long =
+        String::from("fn long() {\nlet owner = std::sync::Arc::new(value);\nowner.as_ref();\n");
     for _ in 0..64 {
         long.push_str("let unrelated = 0;\n");
     }
@@ -2940,8 +3348,18 @@ fn event_discard_is_advisory_and_excludes_propagated_results() {
         .iter()
         .filter(|finding| finding.pattern_id == "P-SILENT-EVENT-DISCARD")
         .collect();
-    assert_eq!(event_findings.iter().map(|finding| finding.line).collect::<Vec<_>>(), [5, 6]);
-    assert!(event_findings.iter().all(|finding| finding.confidence == rustok_doctor::Confidence::Heuristic));
+    assert_eq!(
+        event_findings
+            .iter()
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>(),
+        [5, 6]
+    );
+    assert!(
+        event_findings
+            .iter()
+            .all(|finding| finding.confidence == rustok_doctor::Confidence::Heuristic)
+    );
 }
 
 #[test]
@@ -2969,7 +3387,10 @@ fn length_conversion_advice_preserves_the_target_type() {
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
-    let conversions: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-TRY-FROM-LEN-PANIC").collect();
+    let conversions: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-TRY-FROM-LEN-PANIC")
+        .collect();
     assert_eq!(conversions.len(), 4);
     for (finding, severity) in conversions.iter().zip([
         rustok_doctor::Severity::Medium,
@@ -2980,7 +3401,13 @@ fn length_conversion_advice_preserves_the_target_type() {
         assert_eq!(finding.severity, severity);
         assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
     }
-    assert!(conversions[3].suggested_fix.as_deref().unwrap().contains("Preserve the target integer type"));
+    assert!(
+        conversions[3]
+            .suggested_fix
+            .as_deref()
+            .unwrap()
+            .contains("Preserve the target integer type")
+    );
 }
 
 #[test]
@@ -2997,11 +3424,22 @@ include!(b"byte.rs");
 include!(c"c-string.rs");
 "####;
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
-    let includes: Vec<_> = findings.iter()
+    let includes: Vec<_> = findings
+        .iter()
         .filter(|finding| finding.pattern_id == "P-ZERO-INCLUDE")
         .collect();
-    assert_eq!(includes.iter().map(|finding| finding.line).collect::<Vec<_>>(), [2, 3, 4, 5, 6]);
-    for (finding, module) in includes.iter().zip(["raw", "escaped", "braced", "with-comma", "comment"]) {
+    assert_eq!(
+        includes
+            .iter()
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>(),
+        [2, 3, 4, 5, 6]
+    );
+    for (finding, module) in
+        includes
+            .iter()
+            .zip(["raw", "escaped", "braced", "with-comma", "comment"])
+    {
         let fix = finding.suggested_fix.as_deref().unwrap();
         if module == "with-comma" {
             assert!(fix.contains("valid Rust module identifier"));
@@ -3020,15 +3458,31 @@ mod pricing_shim {}
 include!("third.rs"); include!("fourth.rs");
 "##;
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
-    let includes: Vec<_> = findings.iter()
+    let includes: Vec<_> = findings
+        .iter()
         .filter(|finding| finding.pattern_id == "P-ZERO-INCLUDE")
         .collect();
-    assert_eq!(includes.iter().map(|finding| finding.line).collect::<Vec<_>>(), [2, 2, 2, 4, 4]);
-    for (finding, name) in includes.iter().zip(["first", "second", "first", "third", "fourth"]) {
+    assert_eq!(
+        includes
+            .iter()
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>(),
+        [2, 2, 2, 4, 4]
+    );
+    for (finding, name) in includes
+        .iter()
+        .zip(["first", "second", "first", "third", "fourth"])
+    {
         assert!(finding.message.contains(&format!("{name}.rs")));
         assert_eq!(finding.confidence, rustok_doctor::Confidence::High);
     }
-    assert_eq!(findings.iter().filter(|finding| finding.pattern_id == "P-SHADOW-MACRO-HIJACK").count(), 2);
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-SHADOW-MACRO-HIJACK")
+            .count(),
+        2
+    );
 }
 
 #[test]
@@ -3042,9 +3496,16 @@ mod pricing_shim {}
 include!("second.rs");
 "##;
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
-    let includes: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-ZERO-INCLUDE").map(|f| f.line).collect();
+    let includes: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-ZERO-INCLUDE")
+        .map(|f| f.line)
+        .collect();
     assert_eq!(includes, [3, 7]);
-    let shadow: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-SHADOW-MACRO-HIJACK").collect();
+    let shadow: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-SHADOW-MACRO-HIJACK")
+        .collect();
     assert_eq!(shadow.len(), 1);
     assert_eq!(shadow[0].line, 7);
     assert_eq!(shadow[0].confidence, rustok_doctor::Confidence::Heuristic);
@@ -3058,7 +3519,10 @@ fn lease_owner_format_is_a_review_candidate_not_proof_of_collision() {
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
-    let leases: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-DISTRIBUTED-LEASE-OWNER").collect();
+    let leases: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-DISTRIBUTED-LEASE-OWNER")
+        .collect();
     assert_eq!(leases.len(), 1);
     assert_eq!(leases[0].line, 2);
     assert_eq!(leases[0].confidence, rustok_doctor::Confidence::Heuristic);
@@ -3080,7 +3544,8 @@ fn unsafe_rationale_requires_a_real_comment_at_the_correct_block() {
 }
 "##;
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
-    let missing: Vec<_> = findings.iter()
+    let missing: Vec<_> = findings
+        .iter()
         .filter(|finding| finding.pattern_id == "P-RUST-UNSAFE-BLOCK-INVARIANT")
         .map(|finding| finding.line)
         .collect();
@@ -3127,8 +3592,11 @@ async fn select_review() {
         ("P-RUST-DROP-PANIC", &[][..]),
         ("P-RUST-SELECT-CANCEL-UNSAFE", &[29][..]),
     ] {
-        let actual: Vec<_> = findings.iter().filter(|f| f.pattern_id == rule)
-            .map(|f| f.line).collect();
+        let actual: Vec<_> = findings
+            .iter()
+            .filter(|f| f.pattern_id == rule)
+            .map(|f| f.line)
+            .collect();
         assert_eq!(actual, lines, "{rule}");
     }
 }
@@ -3168,7 +3636,10 @@ fn lock_order_index_uses_earlier_methods_and_respects_conditional_barriers() {
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/store.rs"), source);
-    let cycles: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-RUST-LOCK-ORDER-CYCLE").collect();
+    let cycles: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-LOCK-ORDER-CYCLE")
+        .collect();
     assert_eq!(cycles.len(), 1);
     assert_eq!(cycles[0].line, 29);
     assert!(cycles[0].message.contains("'first'"));
@@ -3207,13 +3678,27 @@ struct InvalidAttribute {
 struct Ordinary { source: String }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/errors.rs"), source);
-    let collisions: Vec<_> = findings.iter()
+    let collisions: Vec<_> = findings
+        .iter()
         .filter(|f| f.pattern_id == "P-THISERROR-SOURCE-FIELD-COLLISION")
         .collect();
-    assert_eq!(collisions.iter().map(|f| f.line).collect::<Vec<_>>(), [5, 17, 19, 20, 26]);
-    assert!(collisions.iter().all(|f| f.confidence == rustok_doctor::Confidence::Heuristic));
-    assert!(collisions.iter().all(|f| f.evidence == rustok_doctor::Evidence::Ast
-        && !f.suggested_fix.as_deref().unwrap_or("").contains("source(false)")));
+    assert_eq!(
+        collisions.iter().map(|f| f.line).collect::<Vec<_>>(),
+        [5, 17, 19, 20, 26]
+    );
+    assert!(
+        collisions
+            .iter()
+            .all(|f| f.confidence == rustok_doctor::Confidence::Heuristic)
+    );
+    assert!(collisions.iter().all(|f| {
+        f.evidence == rustok_doctor::Evidence::Ast
+            && !f
+                .suggested_fix
+                .as_deref()
+                .unwrap_or("")
+                .contains("source(false)")
+    }));
 }
 
 #[test]
@@ -3241,7 +3726,8 @@ fn ast_execution_context_does_not_leak_into_nested_const_or_static_items() {
         ("P-BLOCKING-IO-IN-ASYNC", &[][..]),
         ("P-RUST-REUSE-HOT-ALLOCATIONS", &[12][..]),
     ] {
-        let lines: Vec<_> = findings.iter()
+        let lines: Vec<_> = findings
+            .iter()
             .filter(|f| f.pattern_id == rule && f.evidence == rustok_doctor::Evidence::Ast)
             .map(|f| f.line)
             .collect();
@@ -3266,7 +3752,8 @@ fn ast_test_only_array_and_repeat_expressions_do_not_leak_into_production() {
         ("P-BLOCKING-IO-IN-ASYNC", &[7][..]),
         ("P-SYNC-SLEEP-AWAIT", &[8][..]),
     ] {
-        let lines: Vec<_> = findings.iter()
+        let lines: Vec<_> = findings
+            .iter()
             .filter(|f| f.pattern_id == rule && f.evidence == rustok_doctor::Evidence::Ast)
             .map(|f| f.line)
             .collect();
@@ -3295,8 +3782,14 @@ fn sync() {
         ("P-SYNC-SLEEP-AWAIT", &[2, 12][..]),
         ("P-BLOCKING-IO-IN-ASYNC", &[3, 5, 9][..]),
     ] {
-        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == rule)
-            .map(|f| { assert_eq!(f.evidence, rustok_doctor::Evidence::Ast); f.line }).collect();
+        let lines: Vec<_> = findings
+            .iter()
+            .filter(|f| f.pattern_id == rule)
+            .map(|f| {
+                assert_eq!(f.evidence, rustok_doctor::Evidence::Ast);
+                f.line
+            })
+            .collect();
         assert_eq!(lines, expected, "{rule}");
     }
 }
@@ -3321,8 +3814,11 @@ fn bounded() {
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/protocol.rs"), source);
-    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-UNBOUNDED-ALLOC-OOM")
-        .map(|f| f.line).collect();
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-UNBOUNDED-ALLOC-OOM")
+        .map(|f| f.line)
+        .collect();
     assert_eq!(lines, [2]);
 }
 
@@ -3336,8 +3832,11 @@ fn select_review_requires_a_call_in_a_tokio_shaped_macro() {
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/runtime.rs"), source);
-    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-RUST-SELECT-CANCEL-UNSAFE")
-        .map(|f| f.line).collect();
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-SELECT-CANCEL-UNSAFE")
+        .map(|f| f.line)
+        .collect();
     assert_eq!(lines, [2]);
 }
 
@@ -3374,7 +3873,8 @@ fn sql_interpolation_tracks_direct_appends_and_scope_sensitive_clears() {
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/sql.rs"), source);
-    let lines: Vec<_> = findings.iter()
+    let lines: Vec<_> = findings
+        .iter()
         .filter(|finding| finding.pattern_id == "P-RAW-SQL-INTERP")
         .map(|finding| finding.line)
         .collect();
@@ -3406,7 +3906,8 @@ fn sql_interpolation_follows_direct_aliases_and_nearest_shadow() {
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/sql.rs"), source);
-    let lines: Vec<_> = findings.iter()
+    let lines: Vec<_> = findings
+        .iter()
         .filter(|finding| finding.pattern_id == "P-RAW-SQL-INTERP")
         .map(|finding| finding.line)
         .collect();
@@ -3436,8 +3937,11 @@ fn sql_interpolation_preserves_outer_assignments_and_scans_all_calls_on_a_line()
 }
 "##;
     let findings = rustok_doctor::scan_source(Path::new("src/sql.rs"), source);
-    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-RAW-SQL-INTERP")
-        .map(|f| f.line).collect();
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RAW-SQL-INTERP")
+        .map(|f| f.line)
+        .collect();
     assert_eq!(lines, [4, 8, 14, 16, 17]);
 }
 
@@ -3461,12 +3965,21 @@ async fn independent() {
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
-    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-OUTBOX-DETACHED")
-        .map(|f| { assert_eq!(f.evidence, rustok_doctor::Evidence::Ast); f.line }).collect();
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-OUTBOX-DETACHED")
+        .map(|f| {
+            assert_eq!(f.evidence, rustok_doctor::Evidence::Ast);
+            f.line
+        })
+        .collect();
     assert_eq!(lines, [2, 14]);
     let method = "impl Service { async fn write(&self, tx: &DatabaseTransaction) { self.event_bus.publish(event()).await; } }";
-    assert!(rustok_doctor::scan_source(Path::new("src/service.rs"), method)
-        .iter().any(|f| f.pattern_id == "P-OUTBOX-DETACHED"));
+    assert!(
+        rustok_doctor::scan_source(Path::new("src/service.rs"), method)
+            .iter()
+            .any(|f| f.pattern_id == "P-OUTBOX-DETACHED")
+    );
 }
 
 #[test]
@@ -3500,8 +4013,11 @@ async fn release() {
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/store.rs"), source);
-    let cycles: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-RUST-LOCK-ORDER-CYCLE")
-        .map(|f| f.line).collect();
+    let cycles: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-LOCK-ORDER-CYCLE")
+        .map(|f| f.line)
+        .collect();
     assert_eq!(cycles, [16]);
     assert!(findings.iter().all(|f| f.pattern_id != "P-SYNC-LOCK-AWAIT"));
 }
@@ -3516,11 +4032,26 @@ fn tenant_fallback_prefers_specific_diagnostic_without_hiding_independent_identi
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
-    let tenant: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-TENANT-FALLBACK-LEAK").collect();
-    assert_eq!(tenant.iter().map(|f| f.line).collect::<Vec<_>>(), [2, 3, 4, 5]);
-    assert!(tenant[3].suggested_fix.as_deref().unwrap_or("").contains("Keep the defensive check"));
-    let identities: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-NIL-IDENTITY-FALLBACK")
-        .map(|f| f.line).collect();
+    let tenant: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-TENANT-FALLBACK-LEAK")
+        .collect();
+    assert_eq!(
+        tenant.iter().map(|f| f.line).collect::<Vec<_>>(),
+        [2, 3, 4, 5]
+    );
+    assert!(
+        tenant[3]
+            .suggested_fix
+            .as_deref()
+            .unwrap_or("")
+            .contains("Keep the defensive check")
+    );
+    let identities: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-NIL-IDENTITY-FALLBACK")
+        .map(|f| f.line)
+        .collect();
     assert_eq!(identities, [3]);
 }
 
@@ -3539,8 +4070,11 @@ fn invariant_comments_do_not_leak_from_completed_statements() {
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
-    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-ZERO-PANIC-PROD")
-        .map(|f| f.line).collect();
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-ZERO-PANIC-PROD")
+        .map(|f| f.line)
+        .collect();
     assert_eq!(lines, [2, 3, 10]);
 }
 
@@ -3568,7 +4102,10 @@ fn test_skip_requires_unconditional_log_and_success_shaped_return() {
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("tests/skip.rs"), source);
-    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-TEST-SKIP-AS-PASS")
-        .map(|f| f.line).collect();
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-TEST-SKIP-AS-PASS")
+        .map(|f| f.line)
+        .collect();
     assert_eq!(lines, [18]);
 }

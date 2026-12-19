@@ -122,9 +122,7 @@ impl PasswordResetEmailSender for EmailService {
     async fn send_password_reset(&self, email: PasswordResetEmail) -> Result<()> {
         match self {
             Self::Disabled => {
-                tracing::info!(
-                    "Password reset email provider disabled; skipping outbound send"
-                );
+                tracing::info!("Password reset email provider disabled; skipping outbound send");
                 Ok(())
             }
             Self::Smtp(sender) => sender.send_password_reset(email).await,
@@ -254,7 +252,8 @@ impl SmtpEmailSender {
         if let Some(message_id) = message_id {
             builder = builder.message_id(Some(message_id));
         }
-        builder.multipart(body)
+        builder
+            .multipart(body)
             .map_err(|e| EmailError::Build(e.to_string()))
     }
 
@@ -403,11 +402,17 @@ mod tests {
             let (result, ()) = tokio::join!(sender.check_connection(), async {
                 let (stream, _) = listener.accept().await.unwrap();
                 let mut peer = BufReader::new(stream);
-                peer.get_mut().write_all(b"220 test SMTP\r\n").await.unwrap();
+                peer.get_mut()
+                    .write_all(b"220 test SMTP\r\n")
+                    .await
+                    .unwrap();
                 let mut line = String::new();
                 peer.read_line(&mut line).await.unwrap();
                 assert!(line.starts_with("EHLO "));
-                peer.get_mut().write_all(b"250 test SMTP\r\n").await.unwrap();
+                peer.get_mut()
+                    .write_all(b"250 test SMTP\r\n")
+                    .await
+                    .unwrap();
                 // Some pool configurations may test the connection more than once.
                 let mut saw_noop = false;
                 loop {
@@ -430,10 +435,14 @@ mod tests {
                 assert!(saw_noop);
             });
             result.unwrap();
-        }).await.expect("SMTP probe test deadline");
+        })
+        .await
+        .expect("SMTP probe test deadline");
     }
 
-    async fn smtp_exchange(final_reply: Option<&str>) -> (
+    async fn smtp_exchange(
+        final_reply: Option<&str>,
+    ) -> (
         std::result::Result<rustok_email_ports::EmailDeliveryReceipt, rustok_api::PortError>,
         String,
     ) {
@@ -505,7 +514,11 @@ mod tests {
                     command.clear();
                     if stream.read_line(&mut command).await.unwrap() != 0 {
                         assert_eq!(command, "QUIT\r\n");
-                        stream.get_mut().write_all(b"221 goodbye\r\n").await.unwrap();
+                        stream
+                            .get_mut()
+                            .write_all(b"221 goodbye\r\n")
+                            .await
+                            .unwrap();
                     }
                 } else {
                     command.clear();
@@ -562,7 +575,11 @@ mod tests {
         assert!(!error.retryable);
 
         let message_id = |message: &str| {
-            message.lines().find(|line| line.starts_with("Message-ID:")).unwrap().to_string()
+            message
+                .lines()
+                .find(|line| line.starts_with("Message-ID:"))
+                .unwrap()
+                .to_string()
         };
         assert_eq!(message_id(&first), message_id(&second));
     }
@@ -646,7 +663,11 @@ mod tests {
 
     #[test]
     fn submission_port_requires_starttls_without_plaintext_fallback() {
-        let parameters = || TlsParameters::builder("smtp.example.test".into()).build().unwrap();
+        let parameters = || {
+            TlsParameters::builder("smtp.example.test".into())
+                .build()
+                .unwrap()
+        };
         assert!(matches!(smtp_tls(587, parameters()), Tls::Required(_)));
         for port in [465, 25, 1025, 2525] {
             assert!(matches!(smtp_tls(port, parameters()), Tls::Wrapper(_)));
@@ -667,7 +688,10 @@ mod tests {
             transport: AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
                 .port(listener.local_addr().unwrap().port())
                 .tls(smtp_tls(587, tls))
-                .credentials(Credentials::new("fixture-user".into(), "fixture-secret".into()))
+                .credentials(Credentials::new(
+                    "fixture-user".into(),
+                    "fixture-secret".into(),
+                ))
                 .build(),
             providers: Vec::new(),
         };
@@ -675,12 +699,18 @@ mod tests {
             let (result, ()) = tokio::join!(sender.check_connection(), async {
                 let (stream, _) = listener.accept().await.unwrap();
                 let mut peer = BufReader::new(stream);
-                peer.get_mut().write_all(b"220 test SMTP\r\n").await.unwrap();
+                peer.get_mut()
+                    .write_all(b"220 test SMTP\r\n")
+                    .await
+                    .unwrap();
                 let mut line = String::new();
                 peer.read_line(&mut line).await.unwrap();
                 assert!(line.starts_with("EHLO "));
                 // Advertise authentication but not STARTTLS.
-                peer.get_mut().write_all(b"250-test SMTP\r\n250 AUTH PLAIN LOGIN\r\n").await.unwrap();
+                peer.get_mut()
+                    .write_all(b"250-test SMTP\r\n250 AUTH PLAIN LOGIN\r\n")
+                    .await
+                    .unwrap();
                 line.clear();
                 let received = peer.read_line(&mut line).await.unwrap();
                 if received != 0 {
@@ -689,7 +719,9 @@ mod tests {
                 }
             });
             assert!(result.is_err());
-        }).await.expect("STARTTLS refusal test deadline");
+        })
+        .await
+        .expect("STARTTLS refusal test deadline");
     }
 
     #[test]
@@ -777,7 +809,10 @@ mod tests {
                 "<test@example.test>".into(),
             )
             .unwrap_err();
-        assert_eq!(error, EmailError::Template("Invalid template variables".into()));
+        assert_eq!(
+            error,
+            EmailError::Template("Invalid template variables".into())
+        );
     }
 
     struct DummyProvider;

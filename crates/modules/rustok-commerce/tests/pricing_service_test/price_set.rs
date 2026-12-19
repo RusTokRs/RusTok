@@ -1260,7 +1260,10 @@ async fn batch_base_price_inserts_persist_both_channel_aliases() {
         )
         .await
         .unwrap();
-    let rows = service.get_variant_prices(tenant_id, variant_id).await.unwrap();
+    let rows = service
+        .get_variant_prices(tenant_id, variant_id)
+        .await
+        .unwrap();
     for (currency, amount) in [("USD", dec!(11)), ("EUR", dec!(12))] {
         let row = rows
             .iter()

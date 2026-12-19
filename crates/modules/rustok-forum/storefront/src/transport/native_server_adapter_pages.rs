@@ -18,10 +18,6 @@ use super::native_server_adapter::{
     server_error,
 };
 
-
-
-
-
 /// One more page of the topic list the surface already holds.
 ///
 /// `read_state_available` names the list variant the first page came from: unread-aware cursors
@@ -61,7 +57,10 @@ async fn storefront_forum_topic_page_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
-        if audience.as_ref().is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant)) {
+        if audience
+            .as_ref()
+            .is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant))
+        {
             return Err(ServerFnError::new("Forum session unavailable"));
         }
         let request = leptos_axum::extract::<RequestContext>()
@@ -187,7 +186,14 @@ async fn storefront_forum_topic_page_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (category_id, after, locale, read_state_available, selection, audience);
+        let _ = (
+            category_id,
+            after,
+            locale,
+            read_state_available,
+            selection,
+            audience,
+        );
         Err(ServerFnError::new(
             "forum/storefront-topic-page requires the `ssr` feature",
         ))
@@ -203,9 +209,25 @@ pub(crate) async fn fetch_storefront_forum_topic_page_scoped_server(
     selection: crate::model::ForumTopicSelection,
 ) -> Result<ForumTopicPage, ApiError> {
     let result = if audience.is_authenticated() {
-        storefront_forum_topic_page_authenticated_native(category_id, after, locale, read_state_available, selection, audience).await
+        storefront_forum_topic_page_authenticated_native(
+            category_id,
+            after,
+            locale,
+            read_state_available,
+            selection,
+            audience,
+        )
+        .await
     } else {
-        storefront_forum_topic_page_native(category_id, after, locale, read_state_available, selection, Some(audience)).await
+        storefront_forum_topic_page_native(
+            category_id,
+            after,
+            locale,
+            read_state_available,
+            selection,
+            Some(audience),
+        )
+        .await
     };
     result.map_err(|error| ApiError::ServerFn(error.to_string()))
 }
@@ -228,15 +250,29 @@ async fn storefront_forum_topic_page_authenticated_native(
         if !audience.is_authenticated() {
             return Err(ServerFnError::new("Forum session unavailable"));
         }
-        storefront_forum_topic_page_native(category_id, after, locale, read_state_available, selection, Some(audience)).await
+        storefront_forum_topic_page_native(
+            category_id,
+            after,
+            locale,
+            read_state_available,
+            selection,
+            Some(audience),
+        )
+        .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (category_id, after, locale, read_state_available, selection, audience);
+        let _ = (
+            category_id,
+            after,
+            locale,
+            read_state_available,
+            selection,
+            audience,
+        );
         Err(ServerFnError::new("Forum session unavailable"))
     }
 }
-
 
 /// One more page of replies for the opened topic, on the same audience variant and approved-status
 /// filter the first page used.
@@ -270,7 +306,10 @@ async fn storefront_forum_reply_page_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
-        if audience.as_ref().is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant)) {
+        if audience
+            .as_ref()
+            .is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant))
+        {
             return Err(ServerFnError::new("Forum session unavailable"));
         }
         let request = leptos_axum::extract::<RequestContext>()
@@ -417,4 +456,3 @@ async fn storefront_forum_reply_page_authenticated_native(
         Err(ServerFnError::new("Forum session unavailable"))
     }
 }
-

@@ -212,7 +212,9 @@ async fn verify_embedded_snapshot(database: &TestDatabase) -> TestResult<()> {
     old.commit().await?;
 
     let current = database.source.begin().await?;
-    let after = port.read_index_identity_in(&current, context, selector).await?;
+    let after = port
+        .read_index_identity_in(&current, context, selector)
+        .await?;
     assert_eq!(after.channel_ids, [ALPHA_CHANNEL, BETA_CHANNEL]);
     assert_eq!(after.generation, before.generation + 1);
     current.commit().await?;

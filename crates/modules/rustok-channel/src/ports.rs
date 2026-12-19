@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use rustok_channel_ports::{
     ActiveChannelOption, AdminChannelOption, CHANNEL_ACTIVE_IDENTITY_READ_CLAIM,
-    CHANNEL_ADMIN_OPTIONS_READ_CLAIM, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM,
-    CHANNEL_LOCALE_PREFIX_READ_CLAIM, ChannelActiveIdentityReadPort, ChannelAdminOptionsReadPort,
+    CHANNEL_ADMIN_OPTIONS_READ_CLAIM, CHANNEL_LOCALE_PREFIX_READ_CLAIM,
+    CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelActiveIdentityReadPort, ChannelAdminOptionsReadPort,
     ChannelLocalePrefixReadPort, ChannelPublicOptionsReadPort,
 };
 use rustok_channel_ports::{
@@ -10,13 +10,13 @@ use rustok_channel_ports::{
     ChannelSelection, normalize_channel_selection_slug,
 };
 use rustok_channel_ports::{
-    ChannelIdentity, ChannelReferenceConnection, ChannelReferenceReadError,
-    ChannelReferenceReadPort, ChannelWriteReferenceError, ChannelWriteReferencePort,
+    CHANNEL_SECTION_ROUTES_READ_CLAIM, CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelSectionAliases,
+    ChannelSectionRoutesReadPort, ChannelShopRoutes, ChannelShopRoutesReadPort,
+    DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT,
 };
 use rustok_channel_ports::{
-    CHANNEL_SECTION_ROUTES_READ_CLAIM, ChannelSectionAliases, ChannelSectionRoutesReadPort,
-    CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelShopRoutes, ChannelShopRoutesReadPort,
-    DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT,
+    ChannelIdentity, ChannelReferenceConnection, ChannelReferenceReadError,
+    ChannelReferenceReadPort, ChannelWriteReferenceError, ChannelWriteReferencePort,
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
@@ -140,7 +140,10 @@ impl ChannelLocalePrefixReadPort for crate::ChannelService {
         context.require_read_semantics()?;
         if context.actor.kind != rustok_api::PortActorKind::Service
             || context.actor.id.trim().is_empty()
-            || !context.claims.iter().any(|claim| claim == CHANNEL_LOCALE_PREFIX_READ_CLAIM)
+            || !context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_LOCALE_PREFIX_READ_CLAIM)
         {
             return Err(PortError::forbidden(
                 "channel.locale_prefix_forbidden",
@@ -182,7 +185,10 @@ impl ChannelSectionRoutesReadPort for crate::ChannelService {
         context.require_read_semantics()?;
         if context.actor.kind != rustok_api::PortActorKind::Service
             || context.actor.id.trim().is_empty()
-            || !context.claims.iter().any(|claim| claim == CHANNEL_SECTION_ROUTES_READ_CLAIM)
+            || !context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_SECTION_ROUTES_READ_CLAIM)
         {
             return Err(PortError::forbidden(
                 "channel.section_routes_forbidden",
@@ -206,15 +212,18 @@ impl ChannelSectionRoutesReadPort for crate::ChannelService {
             map_channel_error,
         )
         .await?;
-        Ok(locales.iter().map(|locale| {
-            let blog = routing.blog_segment(locale, locales);
-            let forum = routing.forum_segment(locale, locales);
-            ChannelSectionAliases {
-                locale: locale.clone(),
-                blog_segment: (blog != DEFAULT_BLOG_SEGMENT).then_some(blog),
-                forum_segment: (forum != DEFAULT_FORUM_SEGMENT).then_some(forum),
-            }
-        }).collect())
+        Ok(locales
+            .iter()
+            .map(|locale| {
+                let blog = routing.blog_segment(locale, locales);
+                let forum = routing.forum_segment(locale, locales);
+                ChannelSectionAliases {
+                    locale: locale.clone(),
+                    blog_segment: (blog != DEFAULT_BLOG_SEGMENT).then_some(blog),
+                    forum_segment: (forum != DEFAULT_FORUM_SEGMENT).then_some(forum),
+                }
+            })
+            .collect())
     }
 }
 
@@ -235,7 +244,10 @@ impl ChannelShopRoutesReadPort for crate::ChannelService {
         context.require_read_semantics()?;
         if context.actor.kind != rustok_api::PortActorKind::Service
             || context.actor.id.trim().is_empty()
-            || !context.claims.iter().any(|claim| claim == CHANNEL_SHOP_ROUTES_READ_CLAIM)
+            || !context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_SHOP_ROUTES_READ_CLAIM)
         {
             return Err(PortError::forbidden(
                 "channel.shop_routes_forbidden",
@@ -277,7 +289,10 @@ impl ChannelPublicOptionsReadPort for crate::ChannelService {
         context.require_read_semantics()?;
         if context.actor.kind != rustok_api::PortActorKind::Service
             || context.actor.id.trim().is_empty()
-            || !context.claims.iter().any(|claim| claim == CHANNEL_PUBLIC_OPTIONS_READ_CLAIM)
+            || !context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_PUBLIC_OPTIONS_READ_CLAIM)
         {
             return Err(PortError::forbidden(
                 "channel.public_options_forbidden",
@@ -298,12 +313,15 @@ impl ChannelPublicOptionsReadPort for crate::ChannelService {
             project_channel_error,
         )
         .await?;
-        Ok(options.into_iter().map(|channel| ActiveChannelOption {
-            id: channel.id,
-            slug: channel.slug,
-            name: channel.name,
-            is_default: channel.is_default,
-        }).collect())
+        Ok(options
+            .into_iter()
+            .map(|channel| ActiveChannelOption {
+                id: channel.id,
+                slug: channel.slug,
+                name: channel.name,
+                is_default: channel.is_default,
+            })
+            .collect())
     }
 }
 
@@ -619,12 +637,12 @@ pub trait ChannelReadPort: Send + Sync {
                 "channel read port call exceeded the caller's deadline budget",
             )
         })??
-            .ok_or_else(|| {
-                PortError::not_found(
-                    "channel.not_found",
-                    "The selected channel is not available in this tenant",
-                )
-            })?;
+        .ok_or_else(|| {
+            PortError::not_found(
+                "channel.not_found",
+                "The selected channel is not available in this tenant",
+            )
+        })?;
         ensure_tenant_scope(tenant_id, &projection.detail)?;
         let channel = &mut projection.detail.channel;
         let slug = normalize_channel_slug(&channel.slug).map_err(|_| {

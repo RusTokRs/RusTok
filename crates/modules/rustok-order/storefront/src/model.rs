@@ -81,8 +81,12 @@ impl StorefrontOrder {
     pub fn parse_delivery_address(&self) -> Option<StorefrontCustomerAddress> {
         let metadata: serde_json::Value = serde_json::from_str(&self.metadata).ok()?;
         let metadata = metadata.as_object()?;
-        let customer = metadata.get("customer").and_then(serde_json::Value::as_object);
-        let shipping = metadata.get("shippingAddress").and_then(serde_json::Value::as_object);
+        let customer = metadata
+            .get("customer")
+            .and_then(serde_json::Value::as_object);
+        let shipping = metadata
+            .get("shippingAddress")
+            .and_then(serde_json::Value::as_object);
 
         fn text(value: Option<&serde_json::Value>) -> Option<String> {
             value
@@ -179,8 +183,11 @@ mod tests {
             "phone": "legacy phone",
             "shippingAddress": null,
             "notes": " Order note ",
-        }).to_string();
-        let details = order.parse_delivery_address().expect("contact and notes parsed");
+        })
+        .to_string();
+        let details = order
+            .parse_delivery_address()
+            .expect("contact and notes parsed");
         assert!(details.has_contact());
         assert!(!details.has_destination());
         assert_eq!(details.full_name.as_deref(), Some("Buyer"));
@@ -196,11 +203,15 @@ mod tests {
             "streetAddress": "Legacy street",
             "city": "Legacy city",
             "notes": "Current note",
-        }).to_string();
+        })
+        .to_string();
         let destination = order.parse_delivery_address().expect("destination parsed");
         assert!(destination.has_destination());
         assert!(!destination.has_contact());
-        assert_eq!(destination.street_address.as_deref(), Some("Current street"));
+        assert_eq!(
+            destination.street_address.as_deref(),
+            Some("Current street")
+        );
         assert_eq!(destination.city.as_deref(), Some("Legacy city"));
         assert_eq!(destination.postal_code.as_deref(), Some("1234"));
         assert_eq!(destination.country_code.as_deref(), Some("US"));

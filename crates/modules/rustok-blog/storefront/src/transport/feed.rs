@@ -93,7 +93,12 @@ pub async fn render_rss_feed(
     let posts = PostService::new(runtime.db_clone(), event_bus)
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(runtime))
         .with_channel_availability(BlogChannelAvailability::from_runtime(runtime))
-        .list_public_feed_posts(tenant_id, locale, Some(fallback_locale.as_str()), channel_slug)
+        .list_public_feed_posts(
+            tenant_id,
+            locale,
+            Some(fallback_locale.as_str()),
+            channel_slug,
+        )
         .await
         .map_err(|_| "Blog feed cannot be loaded")?;
 

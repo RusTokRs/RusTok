@@ -216,30 +216,58 @@ pub(super) fn ChannelCard(
     let editing_module_slug = RwSignal::new(Option::<String>::None);
     let editing_oauth_app_id = RwSignal::new(Option::<String>::None);
     let bound_module_keys = RwSignal::new(
-        channel.module_bindings.iter().map(|binding| binding.module_slug.clone()).collect::<Vec<_>>(),
+        channel
+            .module_bindings
+            .iter()
+            .map(|binding| binding.module_slug.clone())
+            .collect::<Vec<_>>(),
     );
     let bound_oauth_keys = RwSignal::new(
-        channel.oauth_apps.iter().map(|binding| binding.oauth_app_id.clone()).collect::<Vec<_>>(),
+        channel
+            .oauth_apps
+            .iter()
+            .map(|binding| binding.oauth_app_id.clone())
+            .collect::<Vec<_>>(),
     );
     let module_descriptors = StoredValue::new(
-        available_modules.iter().map(|item| {
-            (item.slug.clone(), format!("{} ({})", item.name, item.kind))
-        }).collect::<Vec<_>>(),
+        available_modules
+            .iter()
+            .map(|item| (item.slug.clone(), format!("{} ({})", item.name, item.kind)))
+            .collect::<Vec<_>>(),
     );
     let oauth_descriptors = StoredValue::new(
-        oauth_apps.iter().filter(|item| item.is_active).map(|item| {
-            (item.id.clone(), format!("{} ({})", item.name, item.app_type))
-        }).collect::<Vec<_>>(),
+        oauth_apps
+            .iter()
+            .filter(|item| item.is_active)
+            .map(|item| {
+                (
+                    item.id.clone(),
+                    format!("{} ({})", item.name, item.app_type),
+                )
+            })
+            .collect::<Vec<_>>(),
     );
     let initial_module_slug = Signal::derive(move || {
         crate::core::binding_form_options(
-            &module_descriptors.get_value(), &bound_module_keys.get(), None,
-        ).into_iter().next().map(|(key, _)| key).unwrap_or_default()
+            &module_descriptors.get_value(),
+            &bound_module_keys.get(),
+            None,
+        )
+        .into_iter()
+        .next()
+        .map(|(key, _)| key)
+        .unwrap_or_default()
     });
     let initial_oauth_app_id = Signal::derive(move || {
         crate::core::binding_form_options(
-            &oauth_descriptors.get_value(), &bound_oauth_keys.get(), None,
-        ).into_iter().next().map(|(key, _)| key).unwrap_or_default()
+            &oauth_descriptors.get_value(),
+            &bound_oauth_keys.get(),
+            None,
+        )
+        .into_iter()
+        .next()
+        .map(|(key, _)| key)
+        .unwrap_or_default()
     });
     let module_options = Signal::derive(move || {
         crate::core::binding_form_options(
@@ -462,10 +490,8 @@ pub(super) fn ChannelCard(
                             Some(&rustok_ui_i18n::fluent_args!("slug" => channel.slug.to_string())),
                             "Channel `{slug}` is now the tenant default channel.",
                         )));
-                        select_channel_query_writer.replace_value(
-                            AdminQueryKey::ChannelId.as_str(),
-                            channel_id.clone(),
-                        );
+                        select_channel_query_writer
+                            .replace_value(AdminQueryKey::ChannelId.as_str(), channel_id.clone());
                     }
                     Err(err) => set_error.set(Some(err.to_string())),
                 }
@@ -511,7 +537,8 @@ pub(super) fn ChannelCard(
                 return;
             }
             let next_is_active = lifecycle_toggle.next_is_active;
-            let result = transport::set_channel_active(token, tenant, &channel_id, next_is_active).await;
+            let result =
+                transport::set_channel_active(token, tenant, &channel_id, next_is_active).await;
             if !mutation.can_publish() {
                 return;
             }
@@ -587,7 +614,8 @@ pub(super) fn ChannelCard(
             if !mutation.can_publish() {
                 return;
             }
-            let result = transport::update_channel(token, tenant, &channel_id, &command.payload).await;
+            let result =
+                transport::update_channel(token, tenant, &channel_id, &command.payload).await;
             if !mutation.can_publish() {
                 return;
             }
@@ -767,7 +795,8 @@ pub(super) fn ChannelCard(
             return;
         };
         let Some(expected) = crate::core::module_binding_expectation(
-            editing.as_deref(), &module_binding_snapshot.get_value(),
+            editing.as_deref(),
+            &module_binding_snapshot.get_value(),
         ) else {
             return;
         };
@@ -793,13 +822,7 @@ pub(super) fn ChannelCard(
                 if !mutation.can_publish() {
                     return;
                 }
-                let result = transport::bind_module(
-                    token,
-                    tenant,
-                    &channel_id,
-                    &payload,
-                )
-                .await;
+                let result = transport::bind_module(token, tenant, &channel_id, &payload).await;
                 if !mutation.can_publish() {
                     return;
                 }
@@ -858,7 +881,8 @@ pub(super) fn ChannelCard(
             return;
         };
         let Some(expected) = crate::core::oauth_binding_expectation(
-            editing.as_deref(), &oauth_binding_snapshot.get_value(),
+            editing.as_deref(),
+            &oauth_binding_snapshot.get_value(),
         ) else {
             return;
         };
@@ -883,13 +907,7 @@ pub(super) fn ChannelCard(
                 if !mutation.can_publish() {
                     return;
                 }
-                let result = transport::bind_oauth_app(
-                    token,
-                    tenant,
-                    &channel_id,
-                    &payload,
-                )
-                .await;
+                let result = transport::bind_oauth_app(token, tenant, &channel_id, &payload).await;
                 if !mutation.can_publish() {
                     return;
                 }

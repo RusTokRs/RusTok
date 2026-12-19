@@ -428,13 +428,15 @@ fn order_change_graphql_error(
             command_context,
             source,
         ),
-        OrderChangeOrchestrationError::Payment(source) => super::provider_operations::payment_provider_graphql_error(
-            tenant_id,
-            resource_id,
-            "exchange_difference_refund",
-            command_context,
-            source,
-        ),
+        OrderChangeOrchestrationError::Payment(source) => {
+            super::provider_operations::payment_provider_graphql_error(
+                tenant_id,
+                resource_id,
+                "exchange_difference_refund",
+                command_context,
+                source,
+            )
+        }
         OrderChangeOrchestrationError::PostOrder(source) => {
             post_order_graphql_error(tenant_id, resource_id, "apply_order_change", source)
         }

@@ -1,17 +1,18 @@
 use leptos::prelude::*;
-use rustok_forms_leptos::{FormInput};
 use leptos::task::spawn_local;
+use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_params};
 use leptos_router::params::Params;
-use leptos_router::components::A;
 use rustok_api::{Permission, has_effective_permission};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_forms_leptos::FormInput;
 use rustok_ui_core::{AdminQueryKey, UiRouteContext, encode_ui_query_pairs};
 use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Select, SelectOption};
 
 use crate::core::{
-    AuthTransportErrorKind, UserEditFormValues, graphql_user_view, prepare_update_user_input, selected_user_role,
+    AuthTransportErrorKind, UserEditFormValues, graphql_user_view, prepare_update_user_input,
+    selected_user_role,
 };
 use crate::i18n::{localized_auth_transport_error, t};
 use crate::model::{UserAdminScope, UserDetailsSnapshot, UserRoleChoice, matches_user_identity};
@@ -93,7 +94,12 @@ enum RoleChoicesState {
     Ready(Vec<UserRoleChoice>),
 }
 
-type UserDetailsRead = (u64, u64, String, Result<UserDetailsSnapshot, AuthTransportErrorKind>);
+type UserDetailsRead = (
+    u64,
+    u64,
+    String,
+    Result<UserDetailsSnapshot, AuthTransportErrorKind>,
+);
 
 // Resource may retain its old value during refetch. Admission applies to
 // every consumer (display, edit, delete and history), not just the write.
@@ -106,13 +112,20 @@ fn current_user_details_result(
     scope: Option<&UserAdminScope>,
 ) -> Option<Result<UserDetailsSnapshot, AuthTransportErrorKind>> {
     let (read_generation, read_revision, read_id, result) = read?;
-    if !ready || read_generation != generation || read_revision != revision || read_id != requested_id {
+    if !ready
+        || read_generation != generation
+        || read_revision != revision
+        || read_id != requested_id
+    {
         return None;
     }
     Some(result.and_then(|snapshot| {
         if scope.is_none()
             || snapshot.scope.as_ref() != scope
-            || snapshot.user.as_ref().is_some_and(|user| !matches_user_identity(requested_id, &user.id))
+            || snapshot
+                .user
+                .as_ref()
+                .is_some_and(|user| !matches_user_identity(requested_id, &user.id))
         {
             Err(AuthTransportErrorKind::Unknown)
         } else {
@@ -145,7 +158,11 @@ pub fn UserDetails(
                 user.as_ref().is_some_and(|user| {
                     !user.email_verification_required
                         && has_effective_permission(
-                            &user.permissions.iter().filter_map(|key| key.parse::<Permission>().ok()).collect::<Vec<_>>(),
+                            &user
+                                .permissions
+                                .iter()
+                                .filter_map(|key| key.parse::<Permission>().ok())
+                                .collect::<Vec<_>>(),
                             &Permission::USERS_READ,
                         )
                 })
@@ -165,12 +182,15 @@ pub fn UserDetails(
         })
     };
     let intent_is_current = move |intent: &UserDetailsIntent| {
-        client_scope.try_get_untracked().is_some_and(|scope| scope.is_ready() && scope.generation == intent.generation)
+        client_scope
+            .try_get_untracked()
+            .is_some_and(|scope| scope.is_ready() && scope.generation == intent.generation)
             && can_read.try_get_untracked() == Some(true)
             && token.try_get_untracked().as_ref() == Some(&intent.token)
             && tenant.try_get_untracked().as_ref() == Some(&intent.tenant)
             && matches_user_identity(&current_user_id(), &intent.id)
-            && user_creation_scope(intent.token.as_deref(), intent.tenant.clone()).as_ref() == Some(&intent.scope)
+            && user_creation_scope(intent.token.as_deref(), intent.tenant.clone()).as_ref()
+                == Some(&intent.scope)
     };
     let (read_revision, set_read_revision) = signal(0_u64);
     let reload_user = move || set_read_revision.update(|value| *value = value.wrapping_add(1));
@@ -186,7 +206,9 @@ pub fn UserDetails(
             )
         },
         move |(user_id, token_value, tenant_value, generation, revision, admitted)| async move {
-            let result = if admitted && user_creation_scope(token_value.as_deref(), tenant_value.clone()).is_some() {
+            let result = if admitted
+                && user_creation_scope(token_value.as_deref(), tenant_value.clone()).is_some()
+            {
                 fetch_user(user_id.clone(), token_value, tenant_value).await
             } else {
                 Err(AuthTransportErrorKind::Unauthorized)
@@ -815,7 +837,14 @@ mod scope_tests {
 
     #[test]
     fn previous_read_is_not_published_after_scope_or_route_change() {
-        let read = || Some((7, 1, "original".to_string(), Err(AuthTransportErrorKind::Unknown)));
+        let read = || {
+            Some((
+                7,
+                1,
+                "original".to_string(),
+                Err(AuthTransportErrorKind::Unknown),
+            ))
+        };
         assert!(current_user_details_result(read(), true, 7, 1, "original", None).is_some());
         assert!(current_user_details_result(read(), false, 7, 1, "original", None).is_none());
         assert!(current_user_details_result(read(), true, 8, 1, "original", None).is_none());
@@ -833,13 +862,32 @@ mod scope_tests {
             tenant_slug: Some("b".to_string()),
             session_id: uuid::Uuid::from_u128(1),
         };
-        let read = || Some((7, 1, "original".to_string(), Ok(UserDetailsSnapshot {
-            user: None,
-            scope: Some(scope.clone()),
-            role_history_allowed: false,
-        })));
-        assert!(current_user_details_result(read(), true, 7, 1, "original", Some(&scope)).unwrap().is_ok());
-        assert!(current_user_details_result(read(), true, 7, 1, "original", Some(&other)).unwrap().is_err());
-        assert!(current_user_details_result(read(), true, 7, 1, "original", None).unwrap().is_err());
+        let read = || {
+            Some((
+                7,
+                1,
+                "original".to_string(),
+                Ok(UserDetailsSnapshot {
+                    user: None,
+                    scope: Some(scope.clone()),
+                    role_history_allowed: false,
+                }),
+            ))
+        };
+        assert!(
+            current_user_details_result(read(), true, 7, 1, "original", Some(&scope))
+                .unwrap()
+                .is_ok()
+        );
+        assert!(
+            current_user_details_result(read(), true, 7, 1, "original", Some(&other))
+                .unwrap()
+                .is_err()
+        );
+        assert!(
+            current_user_details_result(read(), true, 7, 1, "original", None)
+                .unwrap()
+                .is_err()
+        );
     }
 }

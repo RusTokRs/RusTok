@@ -236,7 +236,10 @@ impl CacheService {
             .encode_with_limit(policy.max_encoded_bytes)
             .map_err(envelope_error_to_core)?;
 
-        backend.set_with_ttl(key, bytes, ttl).await.map_err(Into::into)
+        backend
+            .set_with_ttl(key, bytes, ttl)
+            .await
+            .map_err(Into::into)
     }
 
     pub async fn invalidate_negative(

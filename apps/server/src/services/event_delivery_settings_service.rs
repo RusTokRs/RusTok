@@ -101,13 +101,13 @@ async fn prepare_outbox_return(
     let settings = ctx.settings().events.iggy_journal.as_ref().ok_or_else(|| {
         crate::error::Error::BadRequest("Iggy journal settings are missing".into())
     })?;
-    let runtime = ctx
-        .shared_get::<Arc<EventRuntime>>()
-        .ok_or_else(|| {
-            crate::error::Error::BadRequest("Run the reverse cutover on an active Iggy host".into())
-        })?;
+    let runtime = ctx.shared_get::<Arc<EventRuntime>>().ok_or_else(|| {
+        crate::error::Error::BadRequest("Run the reverse cutover on an active Iggy host".into())
+    })?;
     let groups = required_iggy_consumer_groups(settings)?;
-    Ok(runtime.prepare_iggy_retirement(ctx.db(), settings, groups).await?)
+    Ok(runtime
+        .prepare_iggy_retirement(ctx.db(), settings, groups)
+        .await?)
 }
 
 /// Use one host group inventory for initial admission and retirement. External

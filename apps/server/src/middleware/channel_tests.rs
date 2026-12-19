@@ -240,13 +240,36 @@ fn required_web_host_uses_only_the_trusted_forwarded_authority() {
     let peer = Some(IpAddr::from([10, 20, 30, 4]));
     let mut headers = HeaderMap::new();
     headers.insert(HOST, HeaderValue::from_static("backend.example.test"));
-    assert_eq!(super::required_web_host(&headers, peer, &settings), Ok(None));
-    headers.insert(super::REQUIRED_WEB_HOST_HEADER, HeaderValue::from_static("shop.example.test"));
-    headers.insert("x-forwarded-host", HeaderValue::from_static("shop.example.test"));
-    assert_eq!(super::required_web_host(&headers, peer, &settings).unwrap().as_deref(), Some("shop.example.test"));
-    assert_eq!(super::required_web_host(&headers, None, &settings), Err(StatusCode::MISDIRECTED_REQUEST));
-    headers.insert("x-forwarded-host", HeaderValue::from_static("other.example.test"));
-    assert_eq!(super::required_web_host(&headers, peer, &settings), Err(StatusCode::MISDIRECTED_REQUEST));
+    assert_eq!(
+        super::required_web_host(&headers, peer, &settings),
+        Ok(None)
+    );
+    headers.insert(
+        super::REQUIRED_WEB_HOST_HEADER,
+        HeaderValue::from_static("shop.example.test"),
+    );
+    headers.insert(
+        "x-forwarded-host",
+        HeaderValue::from_static("shop.example.test"),
+    );
+    assert_eq!(
+        super::required_web_host(&headers, peer, &settings)
+            .unwrap()
+            .as_deref(),
+        Some("shop.example.test")
+    );
+    assert_eq!(
+        super::required_web_host(&headers, None, &settings),
+        Err(StatusCode::MISDIRECTED_REQUEST)
+    );
+    headers.insert(
+        "x-forwarded-host",
+        HeaderValue::from_static("other.example.test"),
+    );
+    assert_eq!(
+        super::required_web_host(&headers, peer, &settings),
+        Err(StatusCode::MISDIRECTED_REQUEST)
+    );
 }
 
 #[test]
@@ -256,7 +279,10 @@ fn required_web_target_never_accepts_channel_fallback() {
     assert!(!super::matches_required_web_target(host, Some(&context)));
     context.resolution_source = ChannelResolutionSource::Host;
     assert!(super::matches_required_web_target(host, Some(&context)));
-    assert!(!super::matches_required_web_target("other.example.test", Some(&context)));
+    assert!(!super::matches_required_web_target(
+        "other.example.test",
+        Some(&context)
+    ));
     context.target_type = Some("mobile_app".to_owned());
     assert!(!super::matches_required_web_target(host, Some(&context)));
 }
@@ -358,7 +384,14 @@ fn request_facts_include_auth_and_locale_extensions() {
     let foreign_tenant = Uuid::new_v4();
     extensions.remove::<AuthContextExtension>();
     assert!(matches!(
-        try_build_request_facts(foreign_tenant, &HeaderMap::new(), None, None, &test_settings(), &extensions),
+        try_build_request_facts(
+            foreign_tenant,
+            &HeaderMap::new(),
+            None,
+            None,
+            &test_settings(),
+            &extensions
+        ),
         Err(axum::http::StatusCode::FORBIDDEN)
     ));
 }
@@ -404,7 +437,11 @@ async fn resolve_request_facts_maps_client_id_to_internal_oauth_app_id_and_resol
 
     let ctx = ServerRuntimeContext::new(db, test_settings());
     let (mut parts, _body) = req.into_parts();
-    let original_auth = parts.extensions.get::<AuthContextExtension>().unwrap().clone();
+    let original_auth = parts
+        .extensions
+        .get::<AuthContextExtension>()
+        .unwrap()
+        .clone();
     let mut foreign_auth = original_auth.0.clone();
     foreign_auth.tenant_id = Uuid::new_v4();
     parts.extensions.insert(AuthContextExtension(foreign_auth));

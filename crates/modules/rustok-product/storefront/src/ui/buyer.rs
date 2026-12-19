@@ -1,6 +1,8 @@
 //! Framework bindings only: Product owns selection/quotes, Cart owns its buyer lifecycle.
 
-use crate::core::buyer::{self, BuyerInput, BuyerQuoteCycle, BuyerQuoteObservation, ProductBuyerSnapshot, QuantityStep};
+use crate::core::buyer::{
+    self, BuyerInput, BuyerQuoteCycle, BuyerQuoteObservation, ProductBuyerSnapshot, QuantityStep,
+};
 use leptos::prelude::*;
 use rustok_ui::{BadgeVariant, ButtonVariant, SelectOption, Size, button_classes};
 use rustok_ui_leptos::{Alert, Badge, Button, Input, Label, Select};
@@ -16,7 +18,12 @@ pub(super) async fn read_initial_quote(
     let result = crate::transport::fetch_buyer_quote(request.clone())
         .await
         .map_err(|error| error.to_string());
-    Some(buyer::observe_quote(product, request, BuyerQuoteCycle::default(), result))
+    Some(buyer::observe_quote(
+        product,
+        request,
+        BuyerQuoteCycle::default(),
+        result,
+    ))
 }
 
 #[component]
@@ -28,9 +35,14 @@ pub(super) fn ProductBuyerIsland(
     let encoded = match buyer::encode_snapshot(&snapshot) {
         Ok(encoded) => encoded,
         Err(error) => {
-            let input = buyer::build_input(&snapshot.product, &snapshot.route, &snapshot.input).ok();
-            let availability = input.as_ref().and_then(|input| buyer::selected_availability(&snapshot.product, input));
-            let sku = input.as_ref().and_then(|input| buyer::selected_sku(&snapshot.product, &input.values))
+            let input =
+                buyer::build_input(&snapshot.product, &snapshot.route, &snapshot.input).ok();
+            let availability = input
+                .as_ref()
+                .and_then(|input| buyer::selected_availability(&snapshot.product, input));
+            let sku = input
+                .as_ref()
+                .and_then(|input| buyer::selected_sku(&snapshot.product, &input.values))
                 .map(str::to_owned);
             let message = buyer::error_message(error, locale.as_deref());
             return view! {
@@ -74,9 +86,12 @@ pub(super) fn ProductBuyerInteraction(
     let snapshot = StoredValue::new(snapshot);
     let input = RwSignal::new(initial);
     let selected_axes = Memo::new(move |_| input.with(|input| input.values.clone()));
-    let sku = Signal::derive(move || snapshot.with_value(|snapshot| {
-        selected_axes.with(|values| buyer::selected_sku(&snapshot.product, values).map(str::to_owned))
-    }));
+    let sku = Signal::derive(move || {
+        snapshot.with_value(|snapshot| {
+            selected_axes
+                .with(|values| buyer::selected_sku(&snapshot.product, values).map(str::to_owned))
+        })
+    });
     let buyer_axes = Memo::new(move |_| {
         snapshot.with_value(|snapshot| buyer::axis_views(&snapshot.product, &selected_axes.get()))
     });
@@ -101,9 +116,16 @@ pub(super) fn ProductBuyerInteraction(
         // gallery's native thumbnail navigation independent of buyer quote changes.
         Effect::new(move |previous: Option<Option<String>>| {
             let selected = selection.get();
-            if previous.as_ref().is_some_and(|previous| previous != &selected) {
+            if previous
+                .as_ref()
+                .is_some_and(|previous| previous != &selected)
+            {
                 snapshot.with_value(|snapshot| {
-                    let variant = snapshot.product.variants.iter().find(|variant| Some(&variant.id) == selected.as_ref());
+                    let variant = snapshot
+                        .product
+                        .variants
+                        .iter()
+                        .find(|variant| Some(&variant.id) == selected.as_ref());
                     let index = crate::core::variant_gallery_index(&snapshot.product, variant);
                     let id = crate::core::gallery_radio_id(&snapshot.product.id, index);
                     use web_sys::wasm_bindgen::JsCast;
@@ -120,7 +142,9 @@ pub(super) fn ProductBuyerInteraction(
                             if article.get_attribute("data-product-detail-id").as_deref()
                                 == Some(snapshot.product.id.as_str())
                             {
-                                if let Ok(Some(gallery)) = article.query_selector("[data-product-gallery]") {
+                                if let Ok(Some(gallery)) =
+                                    article.query_selector("[data-product-gallery]")
+                                {
                                     let _ = gallery.set_attribute(
                                         "data-product-gallery-sku",
                                         selected.as_deref().unwrap_or(""),
@@ -137,26 +161,42 @@ pub(super) fn ProductBuyerInteraction(
     let sync_share_link = Callback::new(move |()| {
         #[cfg(target_arch = "wasm32")]
         {
-            let Some(section) = buyer_section.get_untracked() else { return; };
-            let Ok(Some(article)) = section.closest("[data-product-detail-id]") else { return; };
+            let Some(section) = buyer_section.get_untracked() else {
+                return;
+            };
+            let Ok(Some(article)) = section.closest("[data-product-detail-id]") else {
+                return;
+            };
             snapshot.with_value(|snapshot| {
                 if article.get_attribute("data-product-detail-id").as_deref()
                     != Some(snapshot.product.id.as_str())
                 {
                     return;
                 }
-                let Ok(Some(root)) = article.query_selector("[data-product-share]") else { return; };
+                let Ok(Some(root)) = article.query_selector("[data-product-share]") else {
+                    return;
+                };
                 input.with_untracked(|input| {
                     let variant = buyer::share_variant_id(&snapshot.product, &input.values);
                     let Some(href) = buyer::public_product_share_href(
-                        &base.get_value(), &snapshot.product.id, variant,
-                    ) else { return; };
-                    if root.get_attribute("data-product-share-href").as_deref() == Some(href.as_str()) {
+                        &base.get_value(),
+                        &snapshot.product.id,
+                        variant,
+                    ) else {
+                        return;
+                    };
+                    if root.get_attribute("data-product-share-href").as_deref()
+                        == Some(href.as_str())
+                    {
                         return;
                     }
-                    let generation = root.get_attribute("data-product-share-generation")
-                        .and_then(|value| value.parse::<u64>().ok()).unwrap_or_default().saturating_add(1);
-                    let _ = root.set_attribute("data-product-share-generation", &generation.to_string());
+                    let generation = root
+                        .get_attribute("data-product-share-generation")
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .unwrap_or_default()
+                        .saturating_add(1);
+                    let _ = root
+                        .set_attribute("data-product-share-generation", &generation.to_string());
                     let _ = root.set_attribute("data-product-share-href", &href);
                     if let Ok(Some(link)) = root.query_selector("[data-product-share-direct]") {
                         let _ = link.set_attribute("href", &href);
@@ -288,10 +328,16 @@ pub(super) fn ProductBuyerInteraction(
     let locked = Signal::derive(move || !interactive.get() || cart.busy.try_get().unwrap_or(true));
     let quantity = Signal::derive(move || input.with(|input| input.quantity_text.clone()));
     let decrease_disabled = Signal::derive(move || {
-        locked.get() || input.with(|input| buyer::step_quantity(&input.quantity_text, QuantityStep::Decrease).is_none())
+        locked.get()
+            || input.with(|input| {
+                buyer::step_quantity(&input.quantity_text, QuantityStep::Decrease).is_none()
+            })
     });
     let increase_disabled = Signal::derive(move || {
-        locked.get() || input.with(|input| buyer::step_quantity(&input.quantity_text, QuantityStep::Increase).is_none())
+        locked.get()
+            || input.with(|input| {
+                buyer::step_quantity(&input.quantity_text, QuantityStep::Increase).is_none()
+            })
     });
     let step_quantity = Callback::new(move |step: QuantityStep| {
         if locked.get_untracked() {
@@ -299,7 +345,11 @@ pub(super) fn ProductBuyerInteraction(
         }
         let current = input.get_untracked();
         if let Some(next) = buyer::step_quantity(&current.quantity_text, step) {
-            change_input(input, generation, buyer::change_quantity(&current, next.to_string()));
+            change_input(
+                input,
+                generation,
+                buyer::change_quantity(&current, next.to_string()),
+            );
         }
     });
     let edit_quantity = Callback::new(move |text: String| {
@@ -349,7 +399,8 @@ pub(super) fn ProductBuyerInteraction(
             || !cart.can_write()
             || !view_model.get().can_purchase
     });
-    let added = RwSignal::new(None::<(BuyerQuoteCycle, rustok_cart_storefront::BuyerCartAddReceipt)>);
+    let added =
+        RwSignal::new(None::<(BuyerQuoteCycle, rustok_cart_storefront::BuyerCartAddReceipt)>);
     let checkout_href = move || {
         let (submitted_cycle, receipt) = added.try_get()??;
         if cycle.try_get() != Some(submitted_cycle) {
@@ -584,11 +635,13 @@ pub(super) fn ProductSku(
     locale: Option<String>,
 ) -> impl IntoView {
     let label = StoredValue::new(buyer::labels(locale.as_deref()).sku);
-    move || sku.get().map(|sku| view! {
+    move || {
+        sku.get().map(|sku| view! {
         <p class="text-sm text-muted-foreground [overflow-wrap:anywhere]">
             {label.get_value()}": "<bdi dir="auto" class="font-mono text-foreground">{sku}</bdi>
         </p>
     })
+    }
 }
 
 #[component]
@@ -605,19 +658,24 @@ fn BuyerAxisControl(
     let group_id = format!("product-axis-{attribute_id}");
     let attribute_id = StoredValue::new(attribute_id);
     let axis_view = Memo::new(move |_| {
-        buyer_axes.with(|axes| axes.iter()
-            .find(|axis| axis.attribute_id == attribute_id.get_value())
-            .cloned())
+        buyer_axes.with(|axes| {
+            axes.iter()
+                .find(|axis| axis.attribute_id == attribute_id.get_value())
+                .cloned()
+        })
     });
     let clear_label = StoredValue::new(
-        snapshot.with_value(|snapshot| buyer::labels(snapshot.route.locale.as_deref()).not_selected),
+        snapshot
+            .with_value(|snapshot| buyer::labels(snapshot.route.locale.as_deref()).not_selected),
     );
     let choices = Signal::derive(move || {
         let mut choices = vec![(String::new(), clear_label.get_value())];
         axis_view.with(|axis| {
             if let Some(axis) = axis {
                 choices.extend(
-                    axis.options.iter().map(|option| (option.value.clone(), option.label.clone())),
+                    axis.options
+                        .iter()
+                        .map(|option| (option.value.clone(), option.label.clone())),
                 );
             }
         });
@@ -709,7 +767,9 @@ pub fn mount_product_buyer(
     let handle = mount_to(root, move || {
         provide_context(cart);
         if let Some(refresh) = refresh {
-            provide_context(Callback::new(move |currency| refresh.change_currency(currency)));
+            provide_context(Callback::new(move |currency| {
+                refresh.change_currency(currency)
+            }));
         }
         view! { <ProductBuyerInteraction snapshot /> }
     });

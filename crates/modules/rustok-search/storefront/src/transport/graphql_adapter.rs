@@ -111,7 +111,11 @@ where
     request_with_locale(query, variables, None).await
 }
 
-async fn request_with_locale<V, T>(query: &str, variables: V, locale: Option<String>) -> Result<T, ApiError>
+async fn request_with_locale<V, T>(
+    query: &str,
+    variables: V,
+    locale: Option<String>,
+) -> Result<T, ApiError>
 where
     V: Serialize,
     T: for<'de> Deserialize<'de>,

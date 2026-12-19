@@ -24,21 +24,21 @@ use rust_decimal::Decimal;
 use rustok_api::{PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::{
-    CancelAdminFulfillmentRequest, FulfillmentAdminCommandPort,
-    FulfillmentReadPort, FulfillmentStatusKind, ListFulfillmentProjectionsRequest,
+    CancelAdminFulfillmentRequest, FulfillmentAdminCommandPort, FulfillmentReadPort,
+    FulfillmentStatusKind, ListFulfillmentProjectionsRequest,
 };
 use rustok_order::{
     CancelOrderRequest, DeliverOrderRequest, MarkOrderPaidRequest, OrderAdminCommandPort,
     OrderAdminCommandRuntime, OrderError, OrderResponse, OrderService, ShipOrderRequest,
 };
+use rustok_payment::dto::{
+    CancelPaymentInput, CreateRefundInput, PaymentCollectionResponse, PaymentCollectionStatusKind,
+    RefundStatusKind,
+};
 use rustok_payment::{
     CancelAdminPaymentCollectionRequest, CreateAdminRefundRequest,
     ListPaymentCollectionProjectionsRequest, PaymentAdminCollectionCommandPort,
     PaymentAdminReadPort, PaymentAdminRefundCommandPort,
-};
-use rustok_payment::dto::{
-    CancelPaymentInput, CreateRefundInput, PaymentCollectionResponse,
-    PaymentCollectionStatusKind, RefundStatusKind,
 };
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
@@ -461,17 +461,20 @@ impl OrderCancellationOrchestrator {
         tenant_id: Uuid,
         order_id: Uuid,
     ) -> Result<Vec<PaymentCollectionResponse>, PortError> {
-        let page = self.payment_reads.list_payment_collection_projections(
-            context.clone(),
-            ListPaymentCollectionProjectionsRequest {
-                page: 1,
-                per_page: COLLECTION_PAGE_SIZE,
-                status: None,
-                order_id: Some(order_id),
-                cart_id: None,
-                customer_id: None,
-            },
-        ).await?;
+        let page = self
+            .payment_reads
+            .list_payment_collection_projections(
+                context.clone(),
+                ListPaymentCollectionProjectionsRequest {
+                    page: 1,
+                    per_page: COLLECTION_PAGE_SIZE,
+                    status: None,
+                    order_id: Some(order_id),
+                    cart_id: None,
+                    customer_id: None,
+                },
+            )
+            .await?;
         // A truncated plan could close the order while leaving a payment behind.
         if page.total > COLLECTION_PAGE_SIZE || page.items.len() as u64 != page.total {
             return Err(unverified_payment_scope());
@@ -510,18 +513,21 @@ impl OrderCancellationOrchestrator {
         for action in actions {
             match *action {
                 PaymentCancellationAction::Void { collection_id } => {
-                    let collection = self.payment_collections.cancel_payment_collection(
-                        context.clone().with_idempotency_key(format!(
-                            "payment_collection:{collection_id}:cancel"
-                        )),
-                        CancelAdminPaymentCollectionRequest {
-                            collection_id,
-                            input: CancelPaymentInput {
-                                reason: request.reason.clone(),
-                                metadata: cancellation_metadata(request.order_id),
+                    let collection = self
+                        .payment_collections
+                        .cancel_payment_collection(
+                            context.clone().with_idempotency_key(format!(
+                                "payment_collection:{collection_id}:cancel"
+                            )),
+                            CancelAdminPaymentCollectionRequest {
+                                collection_id,
+                                input: CancelPaymentInput {
+                                    reason: request.reason.clone(),
+                                    metadata: cancellation_metadata(request.order_id),
+                                },
                             },
-                        },
-                    ).await?;
+                        )
+                        .await?;
                     if collection.tenant_id != tenant_id
                         || collection.order_id != Some(request.order_id)
                         || collection.id != collection_id
@@ -530,25 +536,37 @@ impl OrderCancellationOrchestrator {
                         return Err(unverified_payment_scope());
                     }
                 }
-                PaymentCancellationAction::Refund { collection_id, amount } => {
+                PaymentCancellationAction::Refund {
+                    collection_id,
+                    amount,
+                } => {
                     let creation_key = refund_creation_key(collection_id);
-                    let refund = self.payment_refunds.create_refund(
-                        context.clone().with_idempotency_key(creation_key.clone()),
-                        CreateAdminRefundRequest {
-                            collection_id,
-                            creation_key,
-                            input: CreateRefundInput {
-                                amount,
-                                reason: request.reason.clone().or_else(|| Some("order_cancelled".into())),
-                                metadata: cancellation_metadata(request.order_id),
+                    let refund = self
+                        .payment_refunds
+                        .create_refund(
+                            context.clone().with_idempotency_key(creation_key.clone()),
+                            CreateAdminRefundRequest {
+                                collection_id,
+                                creation_key,
+                                input: CreateRefundInput {
+                                    amount,
+                                    reason: request
+                                        .reason
+                                        .clone()
+                                        .or_else(|| Some("order_cancelled".into())),
+                                    metadata: cancellation_metadata(request.order_id),
+                                },
                             },
-                        },
-                    ).await?;
+                        )
+                        .await?;
                     if refund.id.is_nil()
                         || refund.tenant_id != tenant_id
                         || refund.payment_collection_id != collection_id
                         || refund.amount != amount
-                        || !matches!(refund.status_kind(), RefundStatusKind::Pending | RefundStatusKind::Refunded)
+                        || !matches!(
+                            refund.status_kind(),
+                            RefundStatusKind::Pending | RefundStatusKind::Refunded
+                        )
                     {
                         return Err(unverified_payment_scope());
                     }

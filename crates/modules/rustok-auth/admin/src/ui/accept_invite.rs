@@ -1,9 +1,9 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::hooks::use_query_map;
+use rustok_forms_leptos::{Form, FormField, FormInput, FormLabel, SubmitButton};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
-use rustok_forms_leptos::{Form, FormField, FormInput, FormLabel, SubmitButton};
 
 use crate::core::{
     ConfirmationFailure, PasswordConfirmationInputError, confirmation_failure,

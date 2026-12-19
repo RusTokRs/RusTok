@@ -201,7 +201,11 @@ pub fn ResetButton(
         }
     };
 
-    let button_type = if on_reset.is_some() { "button" } else { "reset" };
+    let button_type = if on_reset.is_some() {
+        "button"
+    } else {
+        "reset"
+    };
     let on_click = move |_| {
         if let Some(cb) = on_reset {
             if is_disabled() {
@@ -287,12 +291,15 @@ mod tests {
     fn document_form_has_native_reset_and_explicit_button_action_stays_local() {
         use crate::{DocumentForm, DocumentFormMethod};
         let owner = Owner::new();
-        let html = owner.with(|| view! {
-            <DocumentForm method=DocumentFormMethod::Get action="/search">
-                <ResetButton>"Reset"</ResetButton>
-                <ResetButton on_reset=Callback::new(|()| ())>"Custom"</ResetButton>
-            </DocumentForm>
-        }.to_html());
+        let html = owner.with(|| {
+            view! {
+                <DocumentForm method=DocumentFormMethod::Get action="/search">
+                    <ResetButton>"Reset"</ResetButton>
+                    <ResetButton on_reset=Callback::new(|()| ())>"Custom"</ResetButton>
+                </DocumentForm>
+            }
+            .to_html()
+        });
         assert!(html.contains("type=\"reset\""));
         assert!(html.contains("type=\"button\""));
     }

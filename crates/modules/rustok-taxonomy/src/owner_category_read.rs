@@ -2,11 +2,11 @@ use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
 use rustok_api::locale::resolve_by_locale_with_fallback;
+use rustok_taxonomy_ports::MAX_PRODUCT_CATEGORY_PARENT_IDS;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
 };
 use uuid::Uuid;
-use rustok_taxonomy_ports::MAX_PRODUCT_CATEGORY_PARENT_IDS;
 
 use crate::{
     TaxonomyCategoryMediaId, TaxonomyError, TaxonomyResult, TaxonomyScopeType, TaxonomyTermKind,
@@ -77,14 +77,17 @@ impl TaxonomyOwnerCategoryReader {
             .filter(taxonomy_term::Column::Kind.eq(TaxonomyTermKind::Category))
             .filter(taxonomy_term::Column::ScopeType.eq(TaxonomyScopeType::Module))
             .filter(taxonomy_term::Column::ScopeValue.eq(&scope_value))
-            .one(connection).await?;
+            .one(connection)
+            .await?;
         if term.is_none() {
             return Err(TaxonomyError::TermNotFound(category_id));
         }
         Ok(taxonomy_category_hierarchy::Entity::find()
             .filter(taxonomy_category_hierarchy::Column::TenantId.eq(tenant_id))
             .filter(taxonomy_category_hierarchy::Column::ParentTermId.eq(category_id))
-            .one(connection).await?.is_some())
+            .one(connection)
+            .await?
+            .is_some())
     }
 
     /// Load direct sibling identities for a module-owned Category parent.
@@ -172,12 +175,7 @@ impl TaxonomyOwnerCategoryReader {
             ));
         }
         Self::load_module_category_parents_in_strict_before(
-            connection,
-            tenant_id,
-            "product",
-            term_ids,
-            None,
-            true,
+            connection, tenant_id, "product", term_ids, None, true,
         )
         .await
     }

@@ -642,8 +642,9 @@ impl CheckoutPaymentCompensationPort for InProcessCheckoutPaymentCompensationPor
 
         // Reject an identity-changing local metadata patch before starting any provider
         // cancellation that could succeed externally but fail to commit locally.
-        let merged = merge_collection_metadata(collection.metadata.clone(), request.metadata.clone())
-            .map_err(|error| payment_error_to_port_error(&context, owner_operation, error))?;
+        let merged =
+            merge_collection_metadata(collection.metadata.clone(), request.metadata.clone())
+                .map_err(|error| payment_error_to_port_error(&context, owner_operation, error))?;
         validate_payment_metadata(&merged, "checkout compensation")
             .map_err(|error| payment_error_to_port_error(&context, owner_operation, error))?;
 

@@ -263,7 +263,10 @@ async fn scheduled_publish_outbox_failure_preserves_draft_and_retries() {
     .await
     .unwrap();
 
-    let report = service.publish_scheduled_posts(tenant_id, 10).await.unwrap();
+    let report = service
+        .publish_scheduled_posts(tenant_id, 10)
+        .await
+        .unwrap();
     assert!(report.published_ids.is_empty());
     assert_eq!(report.unconfirmed_attempts, 1);
     assert!(report.interruption.is_none());
@@ -278,7 +281,10 @@ async fn scheduled_publish_outbox_failure_preserves_draft_and_retries() {
     db.execute_unprepared("DROP TRIGGER reject_scheduled_event")
         .await
         .unwrap();
-    let report = service.publish_scheduled_posts(tenant_id, 10).await.unwrap();
+    let report = service
+        .publish_scheduled_posts(tenant_id, 10)
+        .await
+        .unwrap();
     assert!(!report.needs_retry());
     assert_eq!(report.published_ids, vec![post_id]);
     assert_eq!(outbox_event_count(&db, "blog.post.published").await, 1);
@@ -353,7 +359,10 @@ async fn scheduled_publish_claims_only_due_drafts_of_the_tenant() {
         .publish_scheduled_posts(tenant_id, MAX_SCHEDULED_PUBLISH_BATCH)
         .await
         .expect("the second scan should run");
-    assert!(second.published_ids.is_empty(), "a drained queue must not republish");
+    assert!(
+        second.published_ids.is_empty(),
+        "a drained queue must not republish"
+    );
     assert_eq!(second.unconfirmed_attempts, 0);
     assert_eq!(
         outbox_event_count(&db, "blog.post.published").await,

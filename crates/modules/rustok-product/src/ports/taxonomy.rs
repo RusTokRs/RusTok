@@ -193,7 +193,8 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
     ) -> Result<ProductTaxonomyCategoryCopySnapshot, CommerceError> {
         Err(rustok_core::error::Error::External(
             "Product category copy requires an active Taxonomy read capability".to_owned(),
-        ).into())
+        )
+        .into())
     }
 
     /// Lock the canonical Product Category hierarchy and target owner in Taxonomy lock order.
@@ -205,7 +206,8 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
     ) -> Result<i64, CommerceError> {
         Err(rustok_core::error::Error::External(
             "Product category move requires an active Taxonomy owner lock capability".to_owned(),
-        ).into())
+        )
+        .into())
     }
 
     /// Read exact destination siblings in canonical position/identity order.
@@ -216,8 +218,10 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
         _parent_id: Option<Uuid>,
     ) -> Result<Vec<Uuid>, CommerceError> {
         Err(rustok_core::error::Error::External(
-            "Product category move requires an active Taxonomy hierarchy read capability".to_owned(),
-        ).into())
+            "Product category move requires an active Taxonomy hierarchy read capability"
+                .to_owned(),
+        )
+        .into())
     }
 
     /// Compare the locked canonical owner revision before updating one locale.
@@ -230,7 +234,8 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
     ) -> Result<ProductTaxonomyCategoryCopySnapshot, CommerceError> {
         Err(rustok_core::error::Error::External(
             "Product category copy requires an active Taxonomy write capability".to_owned(),
-        ).into())
+        )
+        .into())
     }
 
     /// Lock the exact scoped owner before checking dependencies; no deletion
@@ -244,7 +249,8 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
     ) -> Result<(), CommerceError> {
         Err(rustok_core::error::Error::External(
             "Product category deletion requires an active owner cleanup capability".into(),
-        ).into())
+        )
+        .into())
     }
 
     /// Delete the canonical leaf and attached capability data in the same
@@ -259,7 +265,8 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
     ) -> Result<Vec<Uuid>, CommerceError> {
         Err(rustok_core::error::Error::External(
             "Product category deletion requires an active owner cleanup capability".into(),
-        ).into())
+        )
+        .into())
     }
 
     /// Read direct canonical deletion dependencies in the caller's snapshot.
@@ -271,7 +278,8 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
     ) -> Result<ProductTaxonomyCategoryDeleteFacts, CommerceError> {
         Err(rustok_core::error::Error::External(
             "Product category deletion preflight requires an active Taxonomy capability".to_owned(),
-        ).into())
+        )
+        .into())
     }
 
     /// Move a Product-owned category and return every affected sibling identity.
@@ -286,7 +294,8 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
     ) -> Result<Vec<Uuid>, CommerceError> {
         Err(rustok_core::error::Error::External(
             "Product category move requires an active Taxonomy write capability".to_owned(),
-        ).into())
+        )
+        .into())
     }
 
     /// Loads scoped product categories from the taxonomy provider using the supplied
@@ -442,11 +451,13 @@ mod tests {
             assert!(port.retryable);
             assert!(!crate::product_catalog_command_error_is_terminal(&port));
         }
-        assert!(NoopProductTaxonomyPort
-            .ensure_product_tags_in_tx(&txn, tenant_id, "en", &[])
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            NoopProductTaxonomyPort
+                .ensure_product_tags_in_tx(&txn, tenant_id, "en", &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
         txn.rollback().await.unwrap();
     }
 

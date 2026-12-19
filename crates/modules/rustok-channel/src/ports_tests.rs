@@ -245,7 +245,10 @@ async fn overlong_slug_is_rejected_before_selected_provider_lookup() {
         selector: ChannelReadSelector::Slug("x".repeat(101)),
         include_inactive: false,
     };
-    assert_eq!(validate_channel_read_request(&request).unwrap_err().code, "channel.slug_invalid");
+    assert_eq!(
+        validate_channel_read_request(&request).unwrap_err().code,
+        "channel.slug_invalid"
+    );
     // The storage bound is in characters, not UTF-8 bytes.
     assert!(validate_slug_selector(&"é".repeat(100)).is_ok());
 }
@@ -426,20 +429,45 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
         .await
         .unwrap();
 
-    service.bind_module(web_channel.id, crate::dto::BindChannelModuleInput {
-        module_slug: "blog".into(), is_enabled: false, settings: None,
-    }).await.unwrap();
-    service.bind_module(web_channel.id, crate::dto::BindChannelModuleInput {
-        module_slug: "commerce".into(), is_enabled: true, settings: None,
-    }).await.unwrap();
+    service
+        .bind_module(
+            web_channel.id,
+            crate::dto::BindChannelModuleInput {
+                module_slug: "blog".into(),
+                is_enabled: false,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .bind_module(
+            web_channel.id,
+            crate::dto::BindChannelModuleInput {
+                module_slug: "commerce".into(),
+                is_enabled: true,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap();
     let available = vec!["blog".to_owned(), "pages".to_owned()];
     let storefront_context = |channel: &crate::ChannelResponse| rustok_api::ChannelContext {
-        id: channel.id, tenant_id: channel.tenant_id, slug: channel.slug.clone(), name: channel.name.clone(),
-        is_active: channel.is_active, status: channel.status.as_str().to_owned(),
-        target_type: None, target_value: None, settings: serde_json::Value::Null,
-        resolution_source: rustok_api::ChannelResolutionSource::Host, resolution_trace: Vec::new(),
+        id: channel.id,
+        tenant_id: channel.tenant_id,
+        slug: channel.slug.clone(),
+        name: channel.name.clone(),
+        is_active: channel.is_active,
+        status: channel.status.as_str().to_owned(),
+        target_type: None,
+        target_value: None,
+        settings: serde_json::Value::Null,
+        resolution_source: rustok_api::ChannelResolutionSource::Host,
+        resolution_trace: Vec::new(),
     };
-    fn request_for(channel: &crate::ChannelResponse) -> rustok_channel_ports::StorefrontModuleRequestChannel<'_> {
+    fn request_for(
+        channel: &crate::ChannelResponse,
+    ) -> rustok_channel_ports::StorefrontModuleRequestChannel<'_> {
         rustok_channel_ports::StorefrontModuleRequestChannel {
             tenant_id: channel.tenant_id,
             id: Some(channel.id),
@@ -449,32 +477,78 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
     let batch = crate::in_process_storefront_module_admission_port(db.clone());
     let ungranted = || {
         PortContext::new(
-            tenant_id.to_string(), PortActor::service("batch-reader"), "en", "channel-batch-test",
+            tenant_id.to_string(),
+            PortActor::service("batch-reader"),
+            "en",
+            "channel-batch-test",
         )
         .with_deadline(std::time::Duration::from_secs(2))
     };
     let context = || ungranted().with_claim(rustok_channel_ports::CHANNEL_PUBLIC_MODULE_READ_CLAIM);
     let web = storefront_context(&web_channel);
     let denied = batch
-        .admit_storefront_modules(ungranted(), request_for(&web_channel), Some(&web), available.clone())
+        .admit_storefront_modules(
+            ungranted(),
+            request_for(&web_channel),
+            Some(&web),
+            available.clone(),
+        )
         .await
         .unwrap_err();
     assert_eq!(denied.kind, rustok_api::PortErrorKind::Forbidden);
-    assert_eq!(batch.admit_storefront_modules(
-        context(), request_for(&web_channel), Some(&web), available.clone(),
-    ).await.unwrap(), vec!["pages".to_owned()]);
-    assert_eq!(batch.admit_storefront_modules(
-        context(), request_for(&default_channel), Some(&storefront_context(&default_channel)), available.clone(),
-    ).await.unwrap(), available);
-    assert!(batch.admit_storefront_modules(
-        context(), request_for(&web_channel), Some(&storefront_context(&foreign_channel)), available.clone(),
-    ).await.is_err());
-    let unscoped = rustok_channel_ports::StorefrontModuleRequestChannel { tenant_id, id: None, slug: None };
     assert_eq!(
-        batch.admit_storefront_modules(context(), unscoped, None, available.clone()).await.unwrap(),
+        batch
+            .admit_storefront_modules(
+                context(),
+                request_for(&web_channel),
+                Some(&web),
+                available.clone(),
+            )
+            .await
+            .unwrap(),
+        vec!["pages".to_owned()]
+    );
+    assert_eq!(
+        batch
+            .admit_storefront_modules(
+                context(),
+                request_for(&default_channel),
+                Some(&storefront_context(&default_channel)),
+                available.clone(),
+            )
+            .await
+            .unwrap(),
         available
     );
-    assert!(batch.admit_storefront_modules(context(), unscoped, Some(&web), available.clone()).await.is_err());
+    assert!(
+        batch
+            .admit_storefront_modules(
+                context(),
+                request_for(&web_channel),
+                Some(&storefront_context(&foreign_channel)),
+                available.clone(),
+            )
+            .await
+            .is_err()
+    );
+    let unscoped = rustok_channel_ports::StorefrontModuleRequestChannel {
+        tenant_id,
+        id: None,
+        slug: None,
+    };
+    assert_eq!(
+        batch
+            .admit_storefront_modules(context(), unscoped, None, available.clone())
+            .await
+            .unwrap(),
+        available
+    );
+    assert!(
+        batch
+            .admit_storefront_modules(context(), unscoped, Some(&web), available.clone())
+            .await
+            .is_err()
+    );
 
     let public_port = crate::in_process_public_module_read_port(db.clone());
     {
@@ -495,7 +569,10 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
         };
         assert_eq!(
             public_port
-                .is_public_module_available(context.clone(), request(ChannelPublicModuleSelector::Id(Uuid::nil())))
+                .is_public_module_available(
+                    context.clone(),
+                    request(ChannelPublicModuleSelector::Id(Uuid::nil()))
+                )
                 .await
                 .unwrap_err()
                 .kind,
@@ -503,20 +580,33 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
         );
         assert_eq!(
             public_port
-                .is_public_module_available(context.clone(), request(ChannelPublicModuleSelector::Id(foreign_channel.id)))
+                .is_public_module_available(
+                    context.clone(),
+                    request(ChannelPublicModuleSelector::Id(foreign_channel.id))
+                )
                 .await
                 .unwrap_err()
                 .kind,
             PortErrorKind::NotFound
         );
-        assert!(!public_port
-            .is_public_module_available(context.clone(), request(ChannelPublicModuleSelector::Slug("unknown".into())))
-            .await
-            .unwrap());
-        assert!(public_port
-            .is_public_module_available(context, request(ChannelPublicModuleSelector::Slug(" STOREFRONT ".into())))
-            .await
-            .unwrap());
+        assert!(
+            !public_port
+                .is_public_module_available(
+                    context.clone(),
+                    request(ChannelPublicModuleSelector::Slug("unknown".into()))
+                )
+                .await
+                .unwrap()
+        );
+        assert!(
+            public_port
+                .is_public_module_available(
+                    context,
+                    request(ChannelPublicModuleSelector::Slug(" STOREFRONT ".into()))
+                )
+                .await
+                .unwrap()
+        );
     }
     let port = in_process_channel_read_port(db);
     let context = PortContext::new(
@@ -716,34 +806,85 @@ async fn active_identity_port_is_tenant_scoped_and_independent_of_public_module_
     .await
     .unwrap();
     let owner = crate::ChannelService::new(db.clone());
-    let channel = owner.create_channel(crate::CreateChannelInput {
-        tenant_id: tenant,
-        slug: "web".into(),
-        name: "Web".into(),
-        settings: None,
-    }).await.unwrap();
-    owner.bind_module(channel.id, crate::BindChannelModuleInput {
-        module_slug: "navigation".into(),
-        is_enabled: false,
-        settings: None,
-    }).await.unwrap();
+    let channel = owner
+        .create_channel(crate::CreateChannelInput {
+            tenant_id: tenant,
+            slug: "web".into(),
+            name: "Web".into(),
+            settings: None,
+        })
+        .await
+        .unwrap();
+    owner
+        .bind_module(
+            channel.id,
+            crate::BindChannelModuleInput {
+                module_slug: "navigation".into(),
+                is_enabled: false,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap();
 
     let port = in_process_active_identity_read_port(db);
-    let context = |tenant: Uuid| PortContext::new(
-        tenant.to_string(), PortActor::service("navigation"), "en", "active-identity-test",
-    ).with_claim(CHANNEL_ACTIVE_IDENTITY_READ_CLAIM).with_deadline(Duration::from_secs(2));
+    let context = |tenant: Uuid| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service("navigation"),
+            "en",
+            "active-identity-test",
+        )
+        .with_claim(CHANNEL_ACTIVE_IDENTITY_READ_CLAIM)
+        .with_deadline(Duration::from_secs(2))
+    };
     let trusted = context(tenant);
     let mut no_claim = trusted.clone();
     no_claim.claims.clear();
-    assert_eq!(port.is_channel_active(no_claim, channel.id).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert_eq!(
+        port.is_channel_active(no_claim, channel.id)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
     let mut no_deadline = trusted.clone();
     no_deadline.deadline_ms = None;
-    assert_eq!(port.is_channel_active(no_deadline, channel.id).await.unwrap_err().kind, PortErrorKind::Timeout);
-    assert_eq!(port.is_channel_active(trusted.clone(), Uuid::nil()).await.unwrap_err().kind, PortErrorKind::Validation);
-    assert!(port.is_channel_active(trusted.clone(), channel.id).await.unwrap());
-    assert!(!port.is_channel_active(context(Uuid::new_v4()), channel.id).await.unwrap());
-    assert!(!port.is_channel_active(trusted.clone(), Uuid::new_v4()).await.unwrap());
-    owner.set_channel_active(tenant, channel.id, false).await.unwrap();
+    assert_eq!(
+        port.is_channel_active(no_deadline, channel.id)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Timeout
+    );
+    assert_eq!(
+        port.is_channel_active(trusted.clone(), Uuid::nil())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
+    assert!(
+        port.is_channel_active(trusted.clone(), channel.id)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !port
+            .is_channel_active(context(Uuid::new_v4()), channel.id)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !port
+            .is_channel_active(trusted.clone(), Uuid::new_v4())
+            .await
+            .unwrap()
+    );
+    owner
+        .set_channel_active(tenant, channel.id, false)
+        .await
+        .unwrap();
     assert!(!port.is_channel_active(trusted, channel.id).await.unwrap());
 }
 
@@ -760,33 +901,55 @@ async fn public_module_port_checks_exact_id_slug_pair_and_current_module_binding
         db.get_database_backend(),
         "INSERT INTO tenants (id, name, slug) VALUES (?, 'Tenant', 'tenant')",
         [tenant.into()],
-    )).await.unwrap();
+    ))
+    .await
+    .unwrap();
     let owner = crate::ChannelService::new(db.clone());
-    let channel = owner.create_channel(crate::CreateChannelInput {
-        tenant_id: tenant,
-        slug: "web".into(),
-        name: "Web".into(),
-        settings: None,
-    }).await.unwrap();
-    let other = owner.create_channel(crate::CreateChannelInput {
-        tenant_id: tenant,
-        slug: "mobile".into(),
-        name: "Mobile".into(),
-        settings: None,
-    }).await.unwrap();
-    owner.bind_module(channel.id, crate::BindChannelModuleInput {
-        module_slug: "product".into(),
-        is_enabled: false,
-        settings: None,
-    }).await.unwrap();
+    let channel = owner
+        .create_channel(crate::CreateChannelInput {
+            tenant_id: tenant,
+            slug: "web".into(),
+            name: "Web".into(),
+            settings: None,
+        })
+        .await
+        .unwrap();
+    let other = owner
+        .create_channel(crate::CreateChannelInput {
+            tenant_id: tenant,
+            slug: "mobile".into(),
+            name: "Mobile".into(),
+            settings: None,
+        })
+        .await
+        .unwrap();
+    owner
+        .bind_module(
+            channel.id,
+            crate::BindChannelModuleInput {
+                module_slug: "product".into(),
+                is_enabled: false,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap();
     let port = crate::in_process_public_module_read_port(db);
     let check = |tenant: Uuid, id: Uuid, slug: &str, module_slug: &str| {
         port.is_public_module_available(
-            PortContext::new(tenant.to_string(), PortActor::service("commerce"), "en", "pair-test")
-                .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
-                .with_deadline(std::time::Duration::from_secs(2)),
+            PortContext::new(
+                tenant.to_string(),
+                PortActor::service("commerce"),
+                "en",
+                "pair-test",
+            )
+            .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+            .with_deadline(std::time::Duration::from_secs(2)),
             ReadChannelPublicModule {
-                channel: ChannelPublicModuleSelector::IdAndSlug { id, slug: slug.into() },
+                channel: ChannelPublicModuleSelector::IdAndSlug {
+                    id,
+                    slug: slug.into(),
+                },
                 module_slug: module_slug.into(),
             },
         )
@@ -794,9 +957,20 @@ async fn public_module_port_checks_exact_id_slug_pair_and_current_module_binding
     assert!(check(tenant, channel.id, "web", "commerce").await.unwrap());
     assert!(!check(tenant, channel.id, "web", "product").await.unwrap());
     assert!(!check(tenant, other.id, "web", "commerce").await.unwrap());
-    assert!(!check(tenant, channel.id, " WEB ", "commerce").await.unwrap());
-    assert!(!check(Uuid::new_v4(), channel.id, "web", "commerce").await.unwrap());
-    owner.set_channel_active(tenant, channel.id, false).await.unwrap();
+    assert!(
+        !check(tenant, channel.id, " WEB ", "commerce")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !check(Uuid::new_v4(), channel.id, "web", "commerce")
+            .await
+            .unwrap()
+    );
+    owner
+        .set_channel_active(tenant, channel.id, false)
+        .await
+        .unwrap();
     assert!(!check(tenant, channel.id, "web", "commerce").await.unwrap());
 }
 
@@ -820,42 +994,102 @@ async fn public_and_admin_options_ports_enforce_distinct_tenant_directories() {
     }
     let owner = crate::ChannelService::new(db.clone());
     let create = |tenant_id, slug: String, name: String| {
-        owner.create_channel(crate::CreateChannelInput { tenant_id, slug, name, settings: None })
+        owner.create_channel(crate::CreateChannelInput {
+            tenant_id,
+            slug,
+            name,
+            settings: None,
+        })
     };
-    let primary = create(tenant, "web".into(), "Web catalog".into()).await.unwrap();
-    let inactive = create(tenant, "hidden".into(), "Hidden".into()).await.unwrap();
-    let foreign = create(foreign_tenant, "web".into(), "Foreign catalog".into()).await.unwrap();
-    owner.set_channel_active(tenant, inactive.id, false).await.unwrap();
+    let primary = create(tenant, "web".into(), "Web catalog".into())
+        .await
+        .unwrap();
+    let inactive = create(tenant, "hidden".into(), "Hidden".into())
+        .await
+        .unwrap();
+    let foreign = create(foreign_tenant, "web".into(), "Foreign catalog".into())
+        .await
+        .unwrap();
+    owner
+        .set_channel_active(tenant, inactive.id, false)
+        .await
+        .unwrap();
     for index in 0..250 {
-        create(tenant, format!("channel-{index}"), format!("Channel {index}"))
-            .await.unwrap();
+        create(
+            tenant,
+            format!("channel-{index}"),
+            format!("Channel {index}"),
+        )
+        .await
+        .unwrap();
     }
 
     let port = in_process_public_options_read_port(db.clone());
     let admin = in_process_admin_options_read_port(db);
-    let context = |tenant: Uuid| PortContext::new(
-        tenant.to_string(), PortActor::service("test-storefront"), "fr", "public-options-test",
-    ).with_claim(CHANNEL_PUBLIC_OPTIONS_READ_CLAIM).with_deadline(Duration::from_secs(5));
+    let context = |tenant: Uuid| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service("test-storefront"),
+            "fr",
+            "public-options-test",
+        )
+        .with_claim(CHANNEL_PUBLIC_OPTIONS_READ_CLAIM)
+        .with_deadline(Duration::from_secs(5))
+    };
     let mut untrusted = context(tenant);
     untrusted.actor = PortActor::user("browser");
-    assert_eq!(port.list_active_channel_options(untrusted).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert_eq!(
+        port.list_active_channel_options(untrusted)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
     let mut missing_claim = context(tenant);
     missing_claim.claims.clear();
-    assert_eq!(port.list_active_channel_options(missing_claim).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert_eq!(
+        port.list_active_channel_options(missing_claim)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
     let mut missing_deadline = context(tenant);
     missing_deadline.deadline_ms = None;
-    assert_eq!(port.list_active_channel_options(missing_deadline).await.unwrap_err().kind, PortErrorKind::Timeout);
     assert_eq!(
-        port.list_active_channel_options(context(Uuid::nil())).await.unwrap_err().kind,
+        port.list_active_channel_options(missing_deadline)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Timeout
+    );
+    assert_eq!(
+        port.list_active_channel_options(context(Uuid::nil()))
+            .await
+            .unwrap_err()
+            .kind,
         PortErrorKind::Validation,
     );
-    let options = port.list_active_channel_options(context(tenant)).await.unwrap();
+    let options = port
+        .list_active_channel_options(context(tenant))
+        .await
+        .unwrap();
     assert_eq!(options.len(), 251);
     assert_eq!(options[0].id, primary.id);
     assert!(options[0].is_default);
     assert_eq!(options[0].name, "Web catalog");
-    assert!(options.iter().all(|option| option.id != inactive.id && option.id != foreign.id));
-    assert_eq!(port.list_active_channel_options(context(foreign_tenant)).await.unwrap()[0].id, foreign.id);
+    assert!(
+        options
+            .iter()
+            .all(|option| option.id != inactive.id && option.id != foreign.id)
+    );
+    assert_eq!(
+        port.list_active_channel_options(context(foreign_tenant))
+            .await
+            .unwrap()[0]
+            .id,
+        foreign.id
+    );
 
     let mut admin_context = context(tenant);
     admin_context.actor = PortActor::user(Uuid::new_v4().to_string());
@@ -1106,13 +1340,21 @@ async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
     .await
     .unwrap();
     let shop = super::in_process_shop_routes_read_port(db.clone());
-    let shop_context = || PortContext::new(
-        tenant.to_string(), PortActor::service("test-shop"), "en", "shop-routes",
-    ).with_claim(CHANNEL_SHOP_ROUTES_READ_CLAIM)
-     .with_deadline(std::time::Duration::from_secs(2));
+    let shop_context = || {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service("test-shop"),
+            "en",
+            "shop-routes",
+        )
+        .with_claim(CHANNEL_SHOP_ROUTES_READ_CLAIM)
+        .with_deadline(std::time::Duration::from_secs(2))
+    };
     let shop_locales = ["en".into(), "EN".into(), "ru".into()];
     assert_eq!(
-        shop.read_shop_routes(shop_context(), None, &shop_locales).await.unwrap(),
+        shop.read_shop_routes(shop_context(), None, &shop_locales)
+            .await
+            .unwrap(),
         ChannelShopRoutes::TenantWithoutChannels,
     );
     let owner = crate::ChannelService::new(db.clone());
@@ -1126,21 +1368,29 @@ async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
         .await
         .unwrap();
     let target = owner
-        .add_target(channel.id, crate::CreateChannelTargetInput {
-            target_type: "web_domain".into(),
-            value: "store.example.test".into(),
-            is_primary: true,
-            settings: None,
-        })
+        .add_target(
+            channel.id,
+            crate::CreateChannelTargetInput {
+                target_type: "web_domain".into(),
+                value: "store.example.test".into(),
+                is_primary: true,
+                settings: None,
+            },
+        )
         .await
         .unwrap();
 
     let read = super::in_process_locale_prefix_read_port(db.clone());
     let section_routes = super::in_process_section_routes_read_port(db);
     let context = |tenant: Uuid| {
-        PortContext::new(tenant.to_string(), PortActor::service("test-storefront"), "en", "locale-urls")
-            .with_claim(CHANNEL_LOCALE_PREFIX_READ_CLAIM)
-            .with_deadline(std::time::Duration::from_secs(2))
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service("test-storefront"),
+            "en",
+            "locale-urls",
+        )
+        .with_claim(CHANNEL_LOCALE_PREFIX_READ_CLAIM)
+        .with_deadline(std::time::Duration::from_secs(2))
     };
     let mut selected = ChannelContext {
         id: channel.id,
@@ -1155,12 +1405,24 @@ async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
         resolution_source: ChannelResolutionSource::Host,
         resolution_trace: Vec::new(),
     };
-    assert_eq!(read.hide_locale_prefix(context(tenant), &selected).await.unwrap(), None);
+    assert_eq!(
+        read.hide_locale_prefix(context(tenant), &selected)
+            .await
+            .unwrap(),
+        None
+    );
     let edit = |target_id: Option<Uuid>, expected_revision, hide_locale_prefix| HomepageWebEdit {
         target_id,
         expected_revision,
         locale: "en".into(),
-        segment: Some(if target_id.is_some() { "store" } else { "catalog" }.into()),
+        segment: Some(
+            if target_id.is_some() {
+                "store"
+            } else {
+                "catalog"
+            }
+            .into(),
+        ),
         hide_locale_prefix,
         blog_segment: target_id.is_none().then(|| "stories".into()),
         forum_segment: target_id.is_some().then(|| "community".into()),
@@ -1171,42 +1433,89 @@ async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
         .await
         .unwrap();
     owner
-        .set_homepage_web_routing(tenant, channel.id, edit(Some(target.id), updated.revision, Some(false)))
+        .set_homepage_web_routing(
+            tenant,
+            channel.id,
+            edit(Some(target.id), updated.revision, Some(false)),
+        )
         .await
         .unwrap();
-    assert_eq!(read.hide_locale_prefix(context(tenant), &selected).await.unwrap(), Some(false));
-    let resolved = shop.read_shop_routes(shop_context(), Some(&selected), &shop_locales)
-        .await.unwrap();
-    assert_eq!(resolved, ChannelShopRoutes::Resolved(vec![
-        ChannelShopLocaleRoute { locale: "en".into(), segment: "store".into() },
-        ChannelShopLocaleRoute { locale: "ru".into(), segment: "shop".into() },
-    ]));
+    assert_eq!(
+        read.hide_locale_prefix(context(tenant), &selected)
+            .await
+            .unwrap(),
+        Some(false)
+    );
+    let resolved = shop
+        .read_shop_routes(shop_context(), Some(&selected), &shop_locales)
+        .await
+        .unwrap();
+    assert_eq!(
+        resolved,
+        ChannelShopRoutes::Resolved(vec![
+            ChannelShopLocaleRoute {
+                locale: "en".into(),
+                segment: "store".into()
+            },
+            ChannelShopLocaleRoute {
+                locale: "ru".into(),
+                segment: "shop".into()
+            },
+        ])
+    );
     let locales = ["ru".into(), "en".into()];
     let aliases = section_routes
-        .read_section_aliases(context(tenant).with_claim(CHANNEL_SECTION_ROUTES_READ_CLAIM), &selected, &locales)
-        .await.unwrap();
+        .read_section_aliases(
+            context(tenant).with_claim(CHANNEL_SECTION_ROUTES_READ_CLAIM),
+            &selected,
+            &locales,
+        )
+        .await
+        .unwrap();
     assert_eq!(aliases[0].locale, "ru");
     assert_eq!(aliases[0].blog_segment, None);
     assert_eq!(aliases[1].blog_segment.as_deref(), Some("stories"));
     assert_eq!(aliases[1].forum_segment.as_deref(), Some("community"));
     selected.target_value = Some("not-attached.example.test".into());
     let aliases = section_routes
-        .read_section_aliases(context(tenant).with_claim(CHANNEL_SECTION_ROUTES_READ_CLAIM), &selected, &locales)
-        .await.unwrap();
+        .read_section_aliases(
+            context(tenant).with_claim(CHANNEL_SECTION_ROUTES_READ_CLAIM),
+            &selected,
+            &locales,
+        )
+        .await
+        .unwrap();
     assert_eq!(aliases[1].blog_segment.as_deref(), Some("stories"));
     assert_eq!(aliases[1].forum_segment, None);
 
-    assert_eq!(read.hide_locale_prefix(context(tenant), &selected).await.unwrap(), Some(true));
     assert_eq!(
-        read.hide_locale_prefix(context(Uuid::new_v4()), &selected).await.unwrap_err().kind,
+        read.hide_locale_prefix(context(tenant), &selected)
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        read.hide_locale_prefix(context(Uuid::new_v4()), &selected)
+            .await
+            .unwrap_err()
+            .kind,
         PortErrorKind::NotFound
     );
     let mut denied = context(tenant);
     denied.claims.clear();
-    assert_eq!(read.hide_locale_prefix(denied, &selected).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert_eq!(
+        read.hide_locale_prefix(denied, &selected)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
     selected.target_value = Some(target.value.clone());
     owner.delete_target(channel.id, target.id).await.unwrap();
-    let stale = shop.read_shop_routes(shop_context(), Some(&selected), &shop_locales).await.unwrap_err();
+    let stale = shop
+        .read_shop_routes(shop_context(), Some(&selected), &shop_locales)
+        .await
+        .unwrap_err();
     assert_eq!(stale.kind, PortErrorKind::NotFound);
 
     // A channel-only selection still inherits the live Channel settings.
@@ -1214,52 +1523,85 @@ async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
     channel_only.target_type = None;
     channel_only.target_value = None;
     let inherited = ChannelShopRoutes::Resolved(vec![
-        ChannelShopLocaleRoute { locale: "en".into(), segment: "catalog".into() },
-        ChannelShopLocaleRoute { locale: "ru".into(), segment: "shop".into() },
+        ChannelShopLocaleRoute {
+            locale: "en".into(),
+            segment: "catalog".into(),
+        },
+        ChannelShopLocaleRoute {
+            locale: "ru".into(),
+            segment: "shop".into(),
+        },
     ]);
     assert_eq!(
-        shop.read_shop_routes(shop_context(), Some(&channel_only), &shop_locales).await.unwrap(),
+        shop.read_shop_routes(shop_context(), Some(&channel_only), &shop_locales)
+            .await
+            .unwrap(),
         inherited,
     );
-    let mobile = owner.add_target(channel.id, crate::CreateChannelTargetInput {
-        target_type: "mobile_app".into(),
-        value: "mobile-app".into(),
-        is_primary: false,
-        settings: None,
-    }).await.unwrap();
+    let mobile = owner
+        .add_target(
+            channel.id,
+            crate::CreateChannelTargetInput {
+                target_type: "mobile_app".into(),
+                value: "mobile-app".into(),
+                is_primary: false,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap();
     let mut mobile_selected = channel_only.clone();
     mobile_selected.target_type = Some(mobile.target_type);
     mobile_selected.target_value = Some(mobile.value);
     assert_eq!(
-        shop.read_shop_routes(shop_context(), Some(&mobile_selected), &shop_locales).await.unwrap(),
+        shop.read_shop_routes(shop_context(), Some(&mobile_selected), &shop_locales)
+            .await
+            .unwrap(),
         inherited,
     );
     mobile_selected.target_value = None;
     assert_eq!(
-        shop.read_shop_routes(shop_context(), Some(&mobile_selected), &shop_locales).await.unwrap_err().kind,
+        shop.read_shop_routes(shop_context(), Some(&mobile_selected), &shop_locales)
+            .await
+            .unwrap_err()
+            .kind,
         PortErrorKind::NotFound,
     );
 
-    owner.set_channel_active(tenant, channel.id, false).await.unwrap();
+    owner
+        .set_channel_active(tenant, channel.id, false)
+        .await
+        .unwrap();
     assert_eq!(
-        shop.read_shop_routes(shop_context(), None, &shop_locales[..1]).await.unwrap(),
-        ChannelShopRoutes::Resolved(vec![
-            ChannelShopLocaleRoute { locale: "en".into(), segment: "shop".into() },
-        ]),
+        shop.read_shop_routes(shop_context(), None, &shop_locales[..1])
+            .await
+            .unwrap(),
+        ChannelShopRoutes::Resolved(vec![ChannelShopLocaleRoute {
+            locale: "en".into(),
+            segment: "shop".into()
+        },]),
     );
     assert_eq!(
-        shop.read_shop_routes(shop_context(), Some(&selected), &shop_locales).await.unwrap_err().kind,
+        shop.read_shop_routes(shop_context(), Some(&selected), &shop_locales)
+            .await
+            .unwrap_err()
+            .kind,
         PortErrorKind::NotFound,
     );
     assert_eq!(
-        read.hide_locale_prefix(context(tenant), &selected).await.unwrap_err().kind,
+        read.hide_locale_prefix(context(tenant), &selected)
+            .await
+            .unwrap_err()
+            .kind,
         PortErrorKind::NotFound
     );
 }
 
 #[tokio::test]
 async fn homepage_projection_keeps_target_locale_and_tenant_scopes() {
-    use crate::homepage_assignments::{ChannelHomepages, HomepageEdit, in_process_homepage_read_port};
+    use crate::homepage_assignments::{
+        ChannelHomepages, HomepageEdit, in_process_homepage_read_port,
+    };
     use rustok_channel_ports::{
         CHANNEL_HOMEPAGE_READ_CLAIM, ChannelHomepageAssignment as Assignment,
         ChannelHomepageSelection, ChannelHomepageSlot as Slot,
@@ -1272,75 +1614,166 @@ async fn homepage_projection_keeps_target_locale_and_tenant_scopes() {
         db.get_database_backend(),
         "INSERT INTO tenants (id, name, slug) VALUES (?, 'Tenant', 'homepage-tenant')",
         [tenant.into()],
-    )).await.unwrap();
+    ))
+    .await
+    .unwrap();
 
     let port = in_process_homepage_read_port(db.clone());
-    let context = |tenant: Uuid, locale: &str| PortContext::new(
-        tenant.to_string(), PortActor::service("pages"), locale, "homepage-test",
-    ).with_claim(CHANNEL_HOMEPAGE_READ_CLAIM)
-     .with_deadline(std::time::Duration::from_secs(2));
-    assert_eq!(port.read_homepage(context(tenant, "en"), None, Slot::Site).await.unwrap(),
-        Assignment::TenantWithoutChannels);
+    let context = |tenant: Uuid, locale: &str| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service("pages"),
+            locale,
+            "homepage-test",
+        )
+        .with_claim(CHANNEL_HOMEPAGE_READ_CLAIM)
+        .with_deadline(std::time::Duration::from_secs(2))
+    };
+    assert_eq!(
+        port.read_homepage(context(tenant, "en"), None, Slot::Site)
+            .await
+            .unwrap(),
+        Assignment::TenantWithoutChannels
+    );
     let owner = crate::ChannelService::new(db.clone());
     let shared = Uuid::new_v4();
     let per_target = Uuid::new_v4();
     let legacy = Uuid::new_v4();
     let mut profile = ChannelHomepages::default();
     profile.legacy.insert("site".into(), legacy);
-    let channel = owner.create_channel(crate::CreateChannelInput {
-        tenant_id: tenant,
-        slug: "web".into(),
-        name: "Web".into(),
-        settings: None,
-    }).await.unwrap();
+    let channel = owner
+        .create_channel(crate::CreateChannelInput {
+            tenant_id: tenant,
+            slug: "web".into(),
+            name: "Web".into(),
+            settings: None,
+        })
+        .await
+        .unwrap();
     // Model an assignment imported by the pre-channel settings migration.
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
         "UPDATE channels SET settings = ? WHERE id = ?",
-        [profile.into_settings(serde_json::json!({})).unwrap().to_string().into(), channel.id.into()],
-    )).await.unwrap();
-    let target = owner.add_target(channel.id, crate::CreateChannelTargetInput {
-        target_type: "web_domain".into(),
-        value: "store.example.test".into(),
-        is_primary: true,
-        settings: None,
-    }).await.unwrap();
+        [
+            profile
+                .into_settings(serde_json::json!({}))
+                .unwrap()
+                .to_string()
+                .into(),
+            channel.id.into(),
+        ],
+    ))
+    .await
+    .unwrap();
+    let target = owner
+        .add_target(
+            channel.id,
+            crate::CreateChannelTargetInput {
+                target_type: "web_domain".into(),
+                value: "store.example.test".into(),
+                is_primary: true,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap();
     let edit = |target_id, expected_revision, page_id| HomepageEdit {
-        target_id, expected_revision, page_id, locale: "en".into(), section: "site".into(),
+        target_id,
+        expected_revision,
+        page_id,
+        locale: "en".into(),
+        section: "site".into(),
     };
-    let profile = owner.set_homepage_assignment(tenant, channel.id, edit(None, 0, Some(shared)))
-        .await.unwrap();
-    owner.set_homepage_assignment(tenant, channel.id, edit(Some(target.id), profile.revision, Some(per_target)))
-        .await.unwrap();
+    let profile = owner
+        .set_homepage_assignment(tenant, channel.id, edit(None, 0, Some(shared)))
+        .await
+        .unwrap();
+    owner
+        .set_homepage_assignment(
+            tenant,
+            channel.id,
+            edit(Some(target.id), profile.revision, Some(per_target)),
+        )
+        .await
+        .unwrap();
     let mut selection = ChannelHomepageSelection {
-        id: channel.id, slug: "web".into(), web_domain: Some("store.example.test".into()),
+        id: channel.id,
+        slug: "web".into(),
+        web_domain: Some("store.example.test".into()),
     };
-    let exact = |page_id| Assignment::Assigned { page_id, allow_locale_fallback: false };
-    assert_eq!(port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Site).await.unwrap(),
-        exact(per_target));
-    assert_eq!(port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Category).await.unwrap(),
-        Assignment::Unassigned);
-    assert_eq!(port.read_homepage(context(tenant, "fr"), Some(&selection), Slot::Site).await.unwrap(),
-        Assignment::Assigned { page_id: legacy, allow_locale_fallback: true });
-    assert_eq!(port.read_homepage(context(Uuid::new_v4(), "en"), Some(&selection), Slot::Site).await.unwrap(),
-        Assignment::Unassigned);
+    let exact = |page_id| Assignment::Assigned {
+        page_id,
+        allow_locale_fallback: false,
+    };
+    assert_eq!(
+        port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Site)
+            .await
+            .unwrap(),
+        exact(per_target)
+    );
+    assert_eq!(
+        port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Category)
+            .await
+            .unwrap(),
+        Assignment::Unassigned
+    );
+    assert_eq!(
+        port.read_homepage(context(tenant, "fr"), Some(&selection), Slot::Site)
+            .await
+            .unwrap(),
+        Assignment::Assigned {
+            page_id: legacy,
+            allow_locale_fallback: true
+        }
+    );
+    assert_eq!(
+        port.read_homepage(context(Uuid::new_v4(), "en"), Some(&selection), Slot::Site)
+            .await
+            .unwrap(),
+        Assignment::Unassigned
+    );
     let mut denied = context(tenant, "en");
     denied.claims.clear();
-    assert_eq!(port.read_homepage(denied, Some(&selection), Slot::Site).await.unwrap_err().kind,
-        rustok_api::PortErrorKind::Forbidden);
+    assert_eq!(
+        port.read_homepage(denied, Some(&selection), Slot::Site)
+            .await
+            .unwrap_err()
+            .kind,
+        rustok_api::PortErrorKind::Forbidden
+    );
     selection.web_domain = Some("other.example.test".into());
-    assert_eq!(port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Site).await.unwrap(),
-        exact(shared));
+    assert_eq!(
+        port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Site)
+            .await
+            .unwrap(),
+        exact(shared)
+    );
     selection.slug = "different".into();
-    assert_eq!(port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Site).await.unwrap(),
-        Assignment::Unassigned);
+    assert_eq!(
+        port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Site)
+            .await
+            .unwrap(),
+        Assignment::Unassigned
+    );
 
     db.execute_raw(Statement::from_sql_and_values(
-        db.get_database_backend(), "UPDATE channels SET is_active = 0, is_default = 0 WHERE id = ?", [channel.id.into()],
-    )).await.unwrap();
+        db.get_database_backend(),
+        "UPDATE channels SET is_active = 0, is_default = 0 WHERE id = ?",
+        [channel.id.into()],
+    ))
+    .await
+    .unwrap();
     selection.slug = "web".into();
-    assert_eq!(port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Site).await.unwrap(),
-        Assignment::Unassigned);
-    assert_eq!(port.read_homepage(context(tenant, "en"), None, Slot::Site).await.unwrap(),
-        Assignment::Unassigned);
+    assert_eq!(
+        port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Site)
+            .await
+            .unwrap(),
+        Assignment::Unassigned
+    );
+    assert_eq!(
+        port.read_homepage(context(tenant, "en"), None, Slot::Site)
+            .await
+            .unwrap(),
+        Assignment::Unassigned
+    );
 }

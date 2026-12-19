@@ -623,21 +623,32 @@ fn related_articles_keep_category_priority_and_never_recommend_the_selected_arti
         category_name: None,
     };
     let mut related = Vec::new();
-    add_related_posts(&selected, &mut related, [
-        candidate("current", Some("current")),
-        candidate("category-first", Some("category-first")),
-        candidate("no-slug", None),
-    ]);
-    add_related_posts(&selected, &mut related, [
-        candidate("alias", Some("current")),
-        candidate("category-first", Some("retired")),
-        candidate("global-first", Some("global-first")),
-        candidate("duplicate-slug", Some("global-first")),
-        candidate("global-second", Some("global-second")),
-        candidate("over-limit", Some("over-limit")),
-    ]);
+    add_related_posts(
+        &selected,
+        &mut related,
+        [
+            candidate("current", Some("current")),
+            candidate("category-first", Some("category-first")),
+            candidate("no-slug", None),
+        ],
+    );
+    add_related_posts(
+        &selected,
+        &mut related,
+        [
+            candidate("alias", Some("current")),
+            candidate("category-first", Some("retired")),
+            candidate("global-first", Some("global-first")),
+            candidate("duplicate-slug", Some("global-first")),
+            candidate("global-second", Some("global-second")),
+            candidate("over-limit", Some("over-limit")),
+        ],
+    );
     assert_eq!(
-        related.iter().map(|post| post.id.as_str()).collect::<Vec<_>>(),
+        related
+            .iter()
+            .map(|post| post.id.as_str())
+            .collect::<Vec<_>>(),
         ["category-first", "global-first", "global-second"],
     );
 }

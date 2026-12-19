@@ -4,12 +4,11 @@ use crate::catalog_controls::{
 };
 use crate::core::{
     CatalogCategoryNavigation, CatalogFacetFiltersViewModel, build_catalog_category_navigation,
-    build_catalog_facet_codes,
-    build_catalog_facet_filters_view_model, build_catalog_rail_view_model, build_fetch_request,
-    build_product_catalog_rail_labels, build_selected_product_empty_view_model,
-    build_selected_product_view_model, build_shell_view_model, build_transport_error_dom_evidence,
-    catalog_numbered_pages, catalog_page_href, catalog_page_targets, catalog_pagination_labels,
-    parse_catalog_page,
+    build_catalog_facet_codes, build_catalog_facet_filters_view_model,
+    build_catalog_rail_view_model, build_fetch_request, build_product_catalog_rail_labels,
+    build_selected_product_empty_view_model, build_selected_product_view_model,
+    build_shell_view_model, build_transport_error_dom_evidence, catalog_numbered_pages,
+    catalog_page_href, catalog_page_targets, catalog_pagination_labels, parse_catalog_page,
     resolve_route_segment,
 };
 use crate::i18n::t;
@@ -54,11 +53,17 @@ pub fn ProductView() -> impl IntoView {
     .with_currency_code(read_route_query_value(&route_context, "currency"));
     catalog_input.per_page = crate::core::catalog_page_size(route_context.query_value("per_page"));
     let per_page_field = crate::core::catalog_page_size_field(catalog_input.per_page).1;
-    let tag_id = match crate::catalog_controls::parse_catalog_tag_id(route_context.query_value("tag_id")) {
+    let tag_id = match crate::catalog_controls::parse_catalog_tag_id(
+        route_context.query_value("tag_id"),
+    ) {
         Ok(tag_id) => tag_id,
         Err(_) => {
             let locale = route_input.locale.as_deref();
-            let label = t(locale, "product-list-invalid-tag", "This tag filter is invalid.");
+            let label = t(
+                locale,
+                "product-list-invalid-tag",
+                "This tag filter is invalid.",
+            );
             let clear = t(locale, "product-list-remove-tag", "Remove tag");
             let base = route_context.module_route_base(
                 resolve_route_segment(route_context.route_segment.as_deref()).as_str(),
@@ -73,11 +78,17 @@ pub fn ProductView() -> impl IntoView {
         }
     };
     catalog_input.tag_id = tag_id;
-    let brand_id = match crate::catalog_controls::parse_catalog_brand_id(route_context.query_value("brand_id")) {
+    let brand_id = match crate::catalog_controls::parse_catalog_brand_id(
+        route_context.query_value("brand_id"),
+    ) {
         Ok(brand_id) => brand_id,
         Err(_) => {
             let locale = route_input.locale.as_deref();
-            let label = t(locale, "product-list-invalid-brand", "This brand filter is invalid.");
+            let label = t(
+                locale,
+                "product-list-invalid-brand",
+                "This brand filter is invalid.",
+            );
             let clear = t(locale, "product-list-remove-brand", "Remove brand");
             let base = route_context.module_route_base(
                 resolve_route_segment(route_context.route_segment.as_deref()).as_str(),
@@ -92,15 +103,23 @@ pub fn ProductView() -> impl IntoView {
         }
     };
     catalog_input.brand_id = brand_id;
-    catalog_input.probe_price_filter = route_input.product_id.is_none() && route_input.handle.is_none();
+    catalog_input.probe_price_filter =
+        route_input.product_id.is_none() && route_input.handle.is_none();
     if catalog_input.probe_price_filter {
         let Ok((min, max)) = crate::core::catalog_route_price_range(
-            &route_context, catalog_input.currency_code.as_deref(),
+            &route_context,
+            catalog_input.currency_code.as_deref(),
         ) else {
-            let base = route_context.module_route_base(resolve_route_segment(route_context.route_segment.as_deref()).as_str());
+            let base = route_context.module_route_base(
+                resolve_route_segment(route_context.route_segment.as_deref()).as_str(),
+            );
             let href = crate::core::clear_catalog_price_href(&base, &catalog_input);
             let locale = route_input.locale.as_deref();
-            let invalid = t(locale, "product-list-price-invalid", "Enter a valid price range and currency.");
+            let invalid = t(
+                locale,
+                "product-list-price-invalid",
+                "Enter a valid price range and currency.",
+            );
             let clear = t(locale, "product-list-price-clear", "Clear price range");
             return view! {
                 <div class="space-y-2">
@@ -109,7 +128,8 @@ pub fn ProductView() -> impl IntoView {
                         {clear}
                     </a>
                 </div>
-            }.into_any();
+            }
+            .into_any();
         };
         catalog_input.min_price = min;
         catalog_input.max_price = max;
@@ -137,7 +157,14 @@ pub fn ProductView() -> impl IntoView {
     let list_view = crate::core::catalog_list_view(&route_context);
     let brand_search = crate::core::catalog_brand_search(route_context.query_value("brand_search"));
     let brand_base = facet_route_base.clone();
-    let facet_route_base = apply_ui_query_pairs(&facet_route_base, &[("brand_search", brand_search.clone()), ("view", list_view.then(|| "list".to_owned())), ("per_page", per_page_field.clone())]);
+    let facet_route_base = apply_ui_query_pairs(
+        &facet_route_base,
+        &[
+            ("brand_search", brand_search.clone()),
+            ("view", list_view.then(|| "list".to_owned())),
+            ("per_page", per_page_field.clone()),
+        ],
+    );
     let page = parse_catalog_page(route_context.query_value("page"));
     let catalog_only = route_input.product_id.is_none() && route_input.handle.is_none();
     let catalog_return_href = StoredValue::new((!catalog_only).then(|| {
@@ -147,12 +174,29 @@ pub fn ProductView() -> impl IntoView {
         let path = route_context.module_route_base(route_segment.as_str());
         apply_ui_query_pairs(&format!("{path}#product-results"), &fields)
     }));
-    let price_panel_context = StoredValue::new((brand_base.clone(), catalog_input.clone(), brand_search.clone(), route_input.locale.clone()));
-    let brand_directory_context = StoredValue::new((brand_base, catalog_input.clone(), brand_search.clone(), route_input.locale.clone()));
+    let price_panel_context = StoredValue::new((
+        brand_base.clone(),
+        catalog_input.clone(),
+        brand_search.clone(),
+        route_input.locale.clone(),
+    ));
+    let brand_directory_context = StoredValue::new((
+        brand_base,
+        catalog_input.clone(),
+        brand_search.clone(),
+        route_input.locale.clone(),
+    ));
     let brand_directory = Resource::new(
-        move || brand_directory_context.with_value(|(_, _, search, locale)| (locale.clone(), search.clone())),
+        move || {
+            brand_directory_context
+                .with_value(|(_, _, search, locale)| (locale.clone(), search.clone()))
+        },
         move |(locale, search)| async move {
-            if catalog_only { transport::fetch_catalog_brands(locale, search).await } else { Ok(None) }
+            if catalog_only {
+                transport::fetch_catalog_brands(locale, search).await
+            } else {
+                Ok(None)
+            }
         },
     );
     let facet_labels = build_catalog_facet_labels(route_input.locale.as_deref());
@@ -176,7 +220,15 @@ pub fn ProductView() -> impl IntoView {
             )
         });
     let category_navigation_context = StoredValue::new((
-        apply_ui_query_pairs(&facet_route_base, &[("tag_id", current_tag_id.clone()), ("brand_id", current_brand_id.clone()), ("min_price", sidebar_min_price.clone()), ("max_price", sidebar_max_price.clone())]),
+        apply_ui_query_pairs(
+            &facet_route_base,
+            &[
+                ("tag_id", current_tag_id.clone()),
+                ("brand_id", current_brand_id.clone()),
+                ("min_price", sidebar_min_price.clone()),
+                ("max_price", sidebar_max_price.clone()),
+            ],
+        ),
         current_category_id.clone(),
         catalog_input.currency_code.clone(),
         route_input.locale.clone(),
@@ -185,7 +237,8 @@ pub fn ProductView() -> impl IntoView {
         && route_input.product_id.is_none()
         && route_input.handle.is_none();
     let category_decoration = StoredValue::new(
-        use_context::<CatalogCategoryDecoration>().filter(|_| tag_id.is_none() && brand_id.is_none()),
+        use_context::<CatalogCategoryDecoration>()
+            .filter(|_| tag_id.is_none() && brand_id.is_none()),
     );
     let facet_controls = catalog_input.clone();
     let support_controls = catalog_input.clone();
@@ -234,24 +287,48 @@ pub fn ProductView() -> impl IntoView {
     let category_load_error = shell.load_error.clone();
     let facets_load_error = shell.load_error.clone();
     let detail_load_error = shell.load_error.clone();
-    let back_to_catalog = t(route_input.locale.as_deref(), "product-list-backToCatalog", "Back to catalog");
+    let back_to_catalog = t(
+        route_input.locale.as_deref(),
+        "product-list-backToCatalog",
+        "Back to catalog",
+    );
     let catalog_results = crate::core::catalog_results_title(route_input.locale.as_deref());
     let fetch_request = build_fetch_request(&route_input);
 
     let breadcrumb_route = StoredValue::new(route_context.clone());
     let price_failure_recovery = StoredValue::new(
-        (catalog_input.min_price.is_some() || catalog_input.max_price.is_some()).then(|| (
-            crate::core::clear_catalog_price_href(&facet_route_base, &catalog_input),
-            t(route_input.locale.as_deref(), "product-list-price-clear", "Clear price range"),
-        )),
+        (catalog_input.min_price.is_some() || catalog_input.max_price.is_some()).then(|| {
+            (
+                crate::core::clear_catalog_price_href(&facet_route_base, &catalog_input),
+                t(
+                    route_input.locale.as_deref(),
+                    "product-list-price-clear",
+                    "Clear price range",
+                ),
+            )
+        }),
     );
     let catalog_retry = StoredValue::new(
         (route_input.product_id.is_none() && route_input.handle.is_none()).then(|| {
             (
                 crate::core::catalog_list_retry_href(&facet_route_base, &catalog_input, page),
-                t(route_input.locale.as_deref(), "product-shop-retry", "Try again"),
-                crate::core::clear_catalog_brand_href(&facet_route_base, &catalog_input)
-                    .map(|href| (href, t(route_input.locale.as_deref(), "product-list-remove-brand", "Remove brand"))),
+                t(
+                    route_input.locale.as_deref(),
+                    "product-shop-retry",
+                    "Try again",
+                ),
+                crate::core::clear_catalog_brand_href(&facet_route_base, &catalog_input).map(
+                    |href| {
+                        (
+                            href,
+                            t(
+                                route_input.locale.as_deref(),
+                                "product-list-remove-brand",
+                                "Remove brand",
+                            ),
+                        )
+                    },
+                ),
             )
         }),
     );
@@ -263,11 +340,23 @@ pub fn ProductView() -> impl IntoView {
     );
 
     let shell_title = shell.title;
-    let ajax_catalog = cfg!(feature = "ssr")
-        && route_input.product_id.is_none() && route_input.handle.is_none();
-    let updating = t(route_input.locale.as_deref(), "product-list-ajax-updating", "Updating products…");
-    let update_failed = t(route_input.locale.as_deref(), "product-list-ajax-error", "Could not update the catalog. The previous results are still shown.");
-    let try_again = t(route_input.locale.as_deref(), "product-shop-retry", "Try again");
+    let ajax_catalog =
+        cfg!(feature = "ssr") && route_input.product_id.is_none() && route_input.handle.is_none();
+    let updating = t(
+        route_input.locale.as_deref(),
+        "product-list-ajax-updating",
+        "Updating products…",
+    );
+    let update_failed = t(
+        route_input.locale.as_deref(),
+        "product-list-ajax-error",
+        "Could not update the catalog. The previous results are still shown.",
+    );
+    let try_again = t(
+        route_input.locale.as_deref(),
+        "product-shop-retry",
+        "Try again",
+    );
     view! {
         <section data-product-catalog-navigation=ajax_catalog.then_some("true")
             class="rounded-[2rem] border border-border bg-card p-4 shadow-sm sm:p-6 lg:p-8">
@@ -577,8 +666,15 @@ fn CatalogPriceRange(
     use rustok_ui_leptos::{Button, Input, Label};
     let locale = locale.as_deref();
     let active = controls.min_price.is_some() || controls.max_price.is_some();
-    let list_view = use_context::<UiRouteContext>().is_some_and(|route| crate::core::catalog_list_view(&route));
-    let scoped = apply_ui_query_pairs(&base, &[("brand_search", brand_search.clone()), ("view", list_view.then(|| "list".to_owned()))]);
+    let list_view =
+        use_context::<UiRouteContext>().is_some_and(|route| crate::core::catalog_list_view(&route));
+    let scoped = apply_ui_query_pairs(
+        &base,
+        &[
+            ("brand_search", brand_search.clone()),
+            ("view", list_view.then(|| "list".to_owned())),
+        ],
+    );
     let clear_href = crate::core::clear_catalog_price_href(&scoped, &controls);
     let clear = t(locale, "product-list-price-clear", "Clear price range");
     let heading = t(locale, "product-list-price-range", "Price range");
@@ -587,10 +683,16 @@ fn CatalogPriceRange(
     let maximum = t(locale, "product-list-price-max", "Maximum price");
     let currency = t(locale, "product-list-price-currency", "Currency code");
     let apply = t(locale, "product-list-price-apply", "Apply price range");
-    let invalid = t(locale, "product-list-price-invalid", "Enter a valid price range and currency.");
-    let fields = crate::core::catalog_brand_search_fields(&controls).into_iter()
+    let invalid = t(
+        locale,
+        "product-list-price-invalid",
+        "Enter a valid price range and currency.",
+    );
+    let fields = crate::core::catalog_brand_search_fields(&controls)
+        .into_iter()
         .filter(|(key, _)| !matches!(*key, "min_price" | "max_price" | "currency"))
-        .chain([("brand_search", brand_search)]).collect::<Vec<_>>();
+        .chain([("brand_search", brand_search)])
+        .collect::<Vec<_>>();
     view! {
         {(available || active).then(|| view! {
             <section aria-label=section_label class="space-y-2 rounded-lg border border-border p-3">
@@ -647,19 +749,38 @@ fn CatalogBrandPanel(
     let section_label = heading.clone();
     let search_label = t(locale, "product-list-brand-search", "Search brands");
     let submit_label = search_label.clone();
-    let truncated = t(locale, "product-list-brand-truncated", "More brands are available. Search by name to narrow the list.");
-    let empty = t(locale, "product-list-brand-empty", "No brands match this search.");
+    let truncated = t(
+        locale,
+        "product-list-brand-truncated",
+        "More brands are available. Search by name to narrow the list.",
+    );
+    let empty = t(
+        locale,
+        "product-list-brand-empty",
+        "No brands match this search.",
+    );
     if directory.entries.len() > 24 {
         return ().into_any();
     }
     let has_more = directory.has_more;
     let mut seen = std::collections::HashSet::new();
-    let entries = directory.entries.into_iter().filter(|entry| {
-        !entry.id.is_nil() && !entry.name.trim().is_empty() && seen.insert(entry.id)
-    }).collect::<Vec<_>>();
+    let entries = directory
+        .entries
+        .into_iter()
+        .filter(|entry| {
+            !entry.id.is_nil() && !entry.name.trim().is_empty() && seen.insert(entry.id)
+        })
+        .collect::<Vec<_>>();
     let show_empty = entries.is_empty();
-    let list_view = use_context::<UiRouteContext>().is_some_and(|route| crate::core::catalog_list_view(&route));
-    let scoped = apply_ui_query_pairs(&base, &[("brand_search", search.clone()), ("view", list_view.then(|| "list".to_owned()))]);
+    let list_view =
+        use_context::<UiRouteContext>().is_some_and(|route| crate::core::catalog_list_view(&route));
+    let scoped = apply_ui_query_pairs(
+        &base,
+        &[
+            ("brand_search", search.clone()),
+            ("view", list_view.then(|| "list".to_owned())),
+        ],
+    );
     let fields = crate::core::catalog_brand_search_fields(&controls);
     let remove_brand = crate::core::clear_catalog_brand_href(&scoped, &controls);
     let remove_label = t(locale, "product-list-remove-brand", "Remove brand");
@@ -757,8 +878,16 @@ pub fn CatalogFacetFilters(
     let clear_href = view_model.clear_href;
     let facets = view_model.facets;
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
-    let more = t(route_context.locale.as_deref(), "product-list-facet-more", "Show more options");
-    let fewer = t(route_context.locale.as_deref(), "product-list-facet-fewer", "Show fewer options");
+    let more = t(
+        route_context.locale.as_deref(),
+        "product-list-facet-more",
+        "Show more options",
+    );
+    let fewer = t(
+        route_context.locale.as_deref(),
+        "product-list-facet-fewer",
+        "Show fewer options",
+    );
 
     view! {
         <section class="border-t border-border pt-3">
@@ -900,13 +1029,15 @@ fn SelectedProductCard(
         .into_any();
     };
 
-    let related_base = route_context.module_route_base(
-        &resolve_route_segment(route_context.route_segment.as_deref()),
-    );
+    let related_base = route_context.module_route_base(&resolve_route_segment(
+        route_context.route_segment.as_deref(),
+    ));
     let same_brand = std::mem::take(&mut product.same_brand);
     let has_same_brand = !same_brand.is_empty();
     let brand_base = related_base.clone();
-    let primary_brand_href = product.primary_brand_id.filter(|id| !id.is_nil())
+    let primary_brand_href = product
+        .primary_brand_id
+        .filter(|id| !id.is_nil())
         .map(|id| crate::core::catalog_brand_href(&related_base, id));
     let tag_base = related_base.clone();
     let related_currency = crate::core::buyer::route_input(&route_context)
@@ -916,16 +1047,27 @@ fn SelectedProductCard(
         related: std::mem::take(&mut product.related_products),
         accessories: std::mem::take(&mut product.accessories),
     };
-    let recommendation_seed = (!recommendations.related.is_empty() || !recommendations.accessories.is_empty())
-        .then(|| serde_json::to_string(&recommendations).ok())
-        .flatten();
-    let has_recommendations = !recommendations.related.is_empty() || !recommendations.accessories.is_empty();
+    let recommendation_seed = (!recommendations.related.is_empty()
+        || !recommendations.accessories.is_empty())
+    .then(|| serde_json::to_string(&recommendations).ok())
+    .flatten();
+    let has_recommendations =
+        !recommendations.related.is_empty() || !recommendations.accessories.is_empty();
     let view_model = build_selected_product_view_model(&product, locale.as_deref());
-    let breadcrumbs = crate::core::build_product_breadcrumbs(&route_context, category.clone(), view_model.title.clone());
-    let purchase_category = category.and_then(|category| category.href.map(|href| (category.label, href)));
+    let breadcrumbs = crate::core::build_product_breadcrumbs(
+        &route_context,
+        category.clone(),
+        view_model.title.clone(),
+    );
+    let purchase_category =
+        category.and_then(|category| category.href.map(|href| (category.label, href)));
     let category_label = t(locale.as_deref(), "product.list.categoryLabel", "Category");
     let tags_label = t(locale.as_deref(), "product-selected-tags-label", "Tags");
-    let breadcrumb_label = t(locale.as_deref(), "product.selected.breadcrumbLabel", "Breadcrumb");
+    let breadcrumb_label = t(
+        locale.as_deref(),
+        "product.selected.breadcrumbLabel",
+        "Breadcrumb",
+    );
     #[cfg(feature = "ssr")]
     let tenant = use_context::<rustok_api::TenantContext>().map(|tenant| tenant.slug);
     #[cfg(not(feature = "ssr"))]
@@ -944,24 +1086,34 @@ fn SelectedProductCard(
             .any(|t| t.eq_ignore_ascii_case("bundle"));
 
     let gallery_product_id = product.id.clone();
-    let initial_input = crate::core::buyer::route_input(&route_context).ok()
+    let initial_input = crate::core::buyer::route_input(&route_context)
+        .ok()
         .and_then(|input| crate::core::buyer::build_input(&product, &route_context, &input).ok());
-    let initial_availability = initial_input.as_ref()
+    let initial_availability = initial_input
+        .as_ref()
         .and_then(|input| crate::core::buyer::selected_availability(&product, input));
-    let initial_sku = initial_input.as_ref()
+    let initial_sku = initial_input
+        .as_ref()
         .and_then(|input| crate::core::buyer::selected_sku(&product, &input.values))
         .map(str::to_owned);
-    let initial_photo = initial_input.as_ref()
-        .map(|input| crate::core::variant_gallery_index(
-            &product, crate::core::buyer::selected_variant(&product, &input.values),
-        )).unwrap_or(0);
-    let share_variant = initial_input.as_ref()
+    let initial_photo = initial_input
+        .as_ref()
+        .map(|input| {
+            crate::core::variant_gallery_index(
+                &product,
+                crate::core::buyer::selected_variant(&product, &input.values),
+            )
+        })
+        .unwrap_or(0);
+    let share_variant = initial_input
+        .as_ref()
         .and_then(|input| crate::core::buyer::share_variant_id(&product, &input.values));
     let share_href = crate::core::buyer::public_product_share_href(
-        &route_context.canonical_module_route_base(
-            &resolve_route_segment(route_context.route_segment.as_deref()),
-        ),
-        &product.id, share_variant,
+        &route_context.canonical_module_route_base(&resolve_route_segment(
+            route_context.route_segment.as_deref(),
+        )),
+        &product.id,
+        share_variant,
     );
     let bundle_label = crate::i18n::t(locale.as_deref(), "product.selected.bundle", "Bundle");
     let brand_label = t(locale.as_deref(), "product-selected-brand-label", "Brand");
@@ -977,7 +1129,11 @@ fn SelectedProductCard(
         "Product description",
     );
 
-    let about_label = t(locale.as_deref(), "product.selected.sections", "On this product page");
+    let about_label = t(
+        locale.as_deref(),
+        "product.selected.sections",
+        "On this product page",
+    );
     let description_id = format!("product-description-{}", product.id);
     let specs_id = format!("product-specifications-{}", product.id);
     let has_description = view_model.description.is_some();
@@ -1147,7 +1303,9 @@ fn ProductInformationTabs(
     let tab_class = tabs_trigger_classes(
         false,
         false,
-        Some("min-w-0 max-w-full whitespace-normal! aria-selected:bg-background aria-selected:font-semibold aria-selected:text-foreground aria-selected:shadow-xs"),
+        Some(
+            "min-w-0 max-w-full whitespace-normal! aria-selected:bg-background aria-selected:font-semibold aria-selected:text-foreground aria-selected:shadow-xs",
+        ),
     );
     view! {
         <nav aria-label=label data-product-detail-tab-list="true" class=list_class>
@@ -1201,7 +1359,11 @@ fn SameBrandRail(
     route_base: String,
     locale: Option<String>,
 ) -> impl IntoView {
-    let title = t(locale.as_deref(), "product.selected.sameBrand", "Same Brand");
+    let title = t(
+        locale.as_deref(),
+        "product.selected.sameBrand",
+        "Same Brand",
+    );
     let aria_label = title.clone();
     view! {
         <aside aria-label=aria_label class="min-w-0 space-y-3 rounded-lg border border-border bg-card p-3 sm:p-4">
@@ -1240,8 +1402,16 @@ fn ProductShare(href: String, locale: Option<String>) -> impl IntoView {
     let locale = locale.as_deref();
     let open = t(locale, "product.selected.shareOpen", "Open product link");
     let copy = t(locale, "product.selected.shareCopy", "Copy product link");
-    let copied = t(locale, "product.selected.shareCopied", "Product link copied.");
-    let manual = t(locale, "product.selected.shareManual", "Couldn’t copy automatically. Copy the link below.");
+    let copied = t(
+        locale,
+        "product.selected.shareCopied",
+        "Product link copied.",
+    );
+    let manual = t(
+        locale,
+        "product.selected.shareManual",
+        "Couldn’t copy automatically. Copy the link below.",
+    );
     let field = t(locale, "product.selected.shareField", "Product link");
     let share_href = href.clone();
 
@@ -1288,9 +1458,14 @@ fn ProductGallery(
     selected: usize,
     locale: Option<String>,
 ) -> impl IntoView {
-    const FRAME: &str = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-lg";
+    const FRAME: &str =
+        "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-lg";
     let locale = locale.as_deref();
-    let enlarge_label = t(locale, "product.selected.galleryEnlarge", "Open full-size photo (new tab)");
+    let enlarge_label = t(
+        locale,
+        "product.selected.galleryEnlarge",
+        "Open full-size photo (new tab)",
+    );
     if images.is_empty() {
         let empty = crate::i18n::t(locale, "product.selected.galleryEmpty", "No product photo");
         return view! {
@@ -1394,7 +1569,11 @@ fn ProductGalleryImage(
     } else {
         format!("{enlarge_label}: {}", image.alt_text)
     };
-    let (loading, fetch_priority) = if eager { ("eager", "high") } else { ("lazy", "auto") };
+    let (loading, fetch_priority) = if eager {
+        ("eager", "high")
+    } else {
+        ("lazy", "auto")
+    };
     let photo = view! {
         <img
             src=image.url
@@ -1449,13 +1628,29 @@ fn ProductGalleryDialog(id: String, locale: Option<String>, multiple: bool) -> i
     let labelled_by = title_id.clone();
     let viewport_id = format!("{id}-viewport");
     let zoom_controls = viewport_id.clone();
-    let close = t(locale, "product.selected.galleryClose", "Close photo viewer");
+    let close = t(
+        locale,
+        "product.selected.galleryClose",
+        "Close photo viewer",
+    );
     let previous = t(locale, "product.selected.galleryPrevious", "Previous photo");
     let next = t(locale, "product.selected.galleryNext", "Next photo");
-    let original = t(locale, "product.selected.galleryOriginal", "Open original in new tab");
+    let original = t(
+        locale,
+        "product.selected.galleryOriginal",
+        "Open original in new tab",
+    );
     let zoom = t(locale, "product-selected-galleryZoom", "2× zoom");
-    let pan = t(locale, "product-selected-galleryPan", "Zoomed photo. Use the arrow keys to pan.");
-    let swipe_class = if multiple { "data-[zoomed=false]:[touch-action:pan-y_pinch-zoom]" } else { "" };
+    let pan = t(
+        locale,
+        "product-selected-galleryPan",
+        "Zoomed photo. Use the arrow keys to pan.",
+    );
+    let swipe_class = if multiple {
+        "data-[zoomed=false]:[touch-action:pan-y_pinch-zoom]"
+    } else {
+        ""
+    };
     const TOOL: &str = "text-white hover:bg-white/15! hover:text-white! focus-visible:ring-white!";
     const NAV: &str = "pointer-events-auto rounded-full bg-black/45 text-white hover:bg-black/70! hover:text-white! focus-visible:ring-white!";
     view! {
@@ -1530,13 +1725,35 @@ fn CatalogSortMenu(route_context: UiRouteContext, catalog_base: String) -> impl 
     );
     let page_one = catalog_page_href(&route_context, &catalog_base, 1);
     let options = [
-        ("published_at", "desc", "product-list-sortPublishedNewest", "Publication date: newest first"),
-        ("published_at", "asc", "product-list-sortPublishedOldest", "Publication date: oldest first"),
-        ("created_at", "desc", "product-list-sortCreatedNewest", "Creation date: newest first"),
-        ("created_at", "asc", "product-list-sortCreatedOldest", "Creation date: oldest first"),
-    ].map(|(by, direction, key, fallback)| (by, direction, t(locale, key, fallback)));
+        (
+            "published_at",
+            "desc",
+            "product-list-sortPublishedNewest",
+            "Publication date: newest first",
+        ),
+        (
+            "published_at",
+            "asc",
+            "product-list-sortPublishedOldest",
+            "Publication date: oldest first",
+        ),
+        (
+            "created_at",
+            "desc",
+            "product-list-sortCreatedNewest",
+            "Creation date: newest first",
+        ),
+        (
+            "created_at",
+            "asc",
+            "product-list-sortCreatedOldest",
+            "Creation date: oldest first",
+        ),
+    ]
+    .map(|(by, direction, key, fallback)| (by, direction, t(locale, key, fallback)));
     let sort_label = t(locale, "product-list-sortByLabel", "Sort by");
-    let active_index = options.iter()
+    let active_index = options
+        .iter()
         .position(|(by, direction, _)| (*by, *direction) == active)
         .unwrap_or(0);
     let active_label = options[active_index].2.clone();
@@ -1571,8 +1788,12 @@ fn CatalogRail(
     catalog: ProductList,
     controls: crate::catalog_controls::CatalogListInput,
     standalone: bool,
-    catalog_options: Resource<transport::TransportResult<crate::model::ProductCatalogSearchOptions>>,
-    catalog_facets: Resource<Option<transport::TransportResult<Vec<crate::model::ProductCatalogFacet>>>>,
+    catalog_options: Resource<
+        transport::TransportResult<crate::model::ProductCatalogSearchOptions>,
+    >,
+    catalog_facets: Resource<
+        Option<transport::TransportResult<Vec<crate::model::ProductCatalogFacet>>>,
+    >,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
@@ -1583,11 +1804,21 @@ fn CatalogRail(
     let list_href = crate::core::catalog_view_href(&route_context, &module_route_base, true);
     let grid_label = t(locale.as_deref(), "product-list-view-grid", "Grid");
     let list_label = t(locale.as_deref(), "product-list-view-list", "List");
-    let layout_label = t(locale.as_deref(), "product-list-view-layout", "Catalog layout");
-    let discovery_base = apply_ui_query_pairs(&module_route_base, &[
-        ("view", list_view.then(|| "list".to_owned())),
-        ("brand_search", crate::core::catalog_brand_search(route_context.query_value("brand_search"))),
-    ]);
+    let layout_label = t(
+        locale.as_deref(),
+        "product-list-view-layout",
+        "Catalog layout",
+    );
+    let discovery_base = apply_ui_query_pairs(
+        &module_route_base,
+        &[
+            ("view", list_view.then(|| "list".to_owned())),
+            (
+                "brand_search",
+                crate::core::catalog_brand_search(route_context.query_value("brand_search")),
+            ),
+        ],
+    );
     let view_model = build_catalog_rail_view_model(
         module_route_base.as_str(),
         &catalog.items,
@@ -1596,9 +1827,8 @@ fn CatalogRail(
         build_product_catalog_rail_labels(locale.as_deref()),
     );
 
-    let (previous, next) = catalog_page_targets(
-        catalog.page, catalog.has_next, catalog.items.is_empty(),
-    );
+    let (previous, next) =
+        catalog_page_targets(catalog.page, catalog.has_next, catalog.items.is_empty());
     let navigation_fields = crate::core::catalog_navigation_fields(&route_context, &controls);
     let page_href = |target| {
         let mut fields = navigation_fields.clone();
@@ -1608,7 +1838,8 @@ fn CatalogRail(
     let previous = previous.map(page_href);
     let next = next.map(page_href);
     let pagination = catalog_pagination_labels(locale.as_deref());
-    let reset_filters = crate::core::catalog_zero_match_reset_href(&discovery_base, &controls, catalog.total);
+    let reset_filters =
+        crate::core::catalog_zero_match_reset_href(&discovery_base, &controls, catalog.total);
     let applied_search = crate::core::applied_catalog_search(&discovery_base, &controls).map(|applied| {
         let label = t(locale.as_deref(), "product-list-applied-search", "Search");
         let clear = t(locale.as_deref(), "product-list-clear-search", "Clear search");
@@ -1637,18 +1868,23 @@ fn CatalogRail(
             </a>
         }
     });
-    let brand_filter = crate::core::clear_catalog_brand_href(&discovery_base, &controls).map(|href| {
-        let label = t(locale.as_deref(), "product-list-brand-filter", "Brand");
-        let remove = t(locale.as_deref(), "product-list-remove-brand", "Remove brand");
-        view! {
-            <a data-product-catalog-link="" href=href aria-label=remove
-                class=button_classes(ButtonVariant::Outline, Size::Sm,
-                    Some("h-auto max-w-full whitespace-normal text-start"))>
-                {label}
-                <Icon name=IconName::X size=14 class="shrink-0" />
-            </a>
-        }
-    });
+    let brand_filter =
+        crate::core::clear_catalog_brand_href(&discovery_base, &controls).map(|href| {
+            let label = t(locale.as_deref(), "product-list-brand-filter", "Brand");
+            let remove = t(
+                locale.as_deref(),
+                "product-list-remove-brand",
+                "Remove brand",
+            );
+            view! {
+                <a data-product-catalog-link="" href=href aria-label=remove
+                    class=button_classes(ButtonVariant::Outline, Size::Sm,
+                        Some("h-auto max-w-full whitespace-normal text-start"))>
+                    {label}
+                    <Icon name=IconName::X size=14 class="shrink-0" />
+                </a>
+            }
+        });
     let price_filter = standalone.then(|| {
         let currency = controls.currency_code.as_deref()?;
         let min = controls.min_price.as_deref();
@@ -1677,18 +1913,20 @@ fn CatalogRail(
             </a>
         })
     }).flatten();
-    let controls_page_size = standalone
-        .then(|| controls.per_page.unwrap_or(crate::core::CATALOG_PER_PAGE));
+    let controls_page_size =
+        standalone.then(|| controls.per_page.unwrap_or(crate::core::CATALOG_PER_PAGE));
     let active_filters = if controls.attribute_filters.is_empty() {
         None
     } else {
         let input = StoredValue::new((discovery_base, controls, locale.clone()));
-        let fallback = move || input.with_value(|(base, controls, locale)| {
-            active_attribute_filter_links(
-                crate::core::active_catalog_attribute_filters(base, controls, &[], &[]),
-                locale.as_deref(),
-            )
-        });
+        let fallback = move || {
+            input.with_value(|(base, controls, locale)| {
+                active_attribute_filter_links(
+                    crate::core::active_catalog_attribute_filters(base, controls, &[], &[]),
+                    locale.as_deref(),
+                )
+            })
+        };
         Some(view! {
             <Suspense fallback=fallback>
                 {move || {
@@ -1761,7 +1999,11 @@ fn CatalogRail(
     };
 
     if view_model.show_empty_state {
-        let previous = if reset_filters.is_some() { None } else { previous };
+        let previous = if reset_filters.is_some() {
+            None
+        } else {
+            previous
+        };
         let empty_message = if previous.is_some() {
             pagination.empty_page
         } else {
@@ -1858,7 +2100,6 @@ fn CatalogRail(
     }.into_any()
 }
 
-
 fn active_attribute_filter_links(
     filters: Vec<crate::core::ActiveCatalogAttributeFilter>,
     locale: Option<&str>,
@@ -1867,7 +2108,11 @@ fn active_attribute_filter_links(
         return ().into_any();
     }
     let locale = locale.map(str::to_owned);
-    let heading = t(locale.as_deref(), "product-list-active-filters", "Active filters");
+    let heading = t(
+        locale.as_deref(),
+        "product-list-active-filters",
+        "Active filters",
+    );
     let aria_label = heading.clone();
     view! {
         <nav aria-label=aria_label class="min-w-0 space-y-2">
@@ -1993,9 +2238,17 @@ fn ShopPreviewError(
     error: transport::ProductTransportError,
 ) -> impl IntoView {
     let label = if categories {
-        t(Some(&locale), "product-shop-categories-error", "Categories could not be loaded.")
+        t(
+            Some(&locale),
+            "product-shop-categories-error",
+            "Categories could not be loaded.",
+        )
     } else {
-        t(Some(&locale), "product-shop-products-error", "Products could not be loaded.")
+        t(
+            Some(&locale),
+            "product-shop-products-error",
+            "Products could not be loaded.",
+        )
     };
     view! {
         <div class="space-y-2">
@@ -2011,7 +2264,11 @@ fn ShopPreviewError(
 #[component]
 pub fn ShopCatalogSearch(locale: String, catalog_href: String) -> impl IntoView {
     let labels = build_catalog_search_labels(Some(&locale));
-    let submit = t(Some(&locale), "product-shop-search-submit", "Search catalog");
+    let submit = t(
+        Some(&locale),
+        "product-shop-search-submit",
+        "Search catalog",
+    );
     let aria_label = submit.clone();
     view! {
         <form method="get" action=catalog_href role="search" aria-label=aria_label
@@ -2043,8 +2300,11 @@ pub fn ShopCatalogPreview(locale: String, catalog_href: String) -> impl IntoView
 pub fn ShopCatalogCategories(locale: String, catalog_href: String) -> impl IntoView {
     let locale = StoredValue::new(locale);
     let catalog_href = StoredValue::new(catalog_href);
-    let categories = Resource::new_blocking(move || locale.get_value(), transport::fetch_shop_categories);
-    let loading = move || locale.with_value(|locale| t(Some(locale), "product-shop-loading", "Loading catalog…"));
+    let categories =
+        Resource::new_blocking(move || locale.get_value(), transport::fetch_shop_categories);
+    let loading = move || {
+        locale.with_value(|locale| t(Some(locale), "product-shop-loading", "Loading catalog…"))
+    };
     view! {
         <Suspense fallback=move || view! { <p role="status" class="text-sm text-muted-foreground">{loading()}</p> }>
             {move || Suspend::new(async move {
@@ -2123,13 +2383,19 @@ pub fn ShopNewProducts(
     // Shop category cards. It never runs for an unfiltered or legacy block.
     let category_directory = category_id.as_ref().map(|_| {
         let category_locale = locale.clone();
-        Resource::new_blocking(move || category_locale.clone(), transport::fetch_shop_categories)
+        Resource::new_blocking(
+            move || category_locale.clone(),
+            transport::fetch_shop_categories,
+        )
     });
     let category_id = StoredValue::new(category_id);
     let locale = StoredValue::new(locale);
     let catalog_href = StoredValue::new(catalog_href);
-    let title = locale.with_value(|locale| t(Some(locale), "product-shop-new-products", "New products"));
-    let loading = move || locale.with_value(|locale| t(Some(locale), "product-shop-loading", "Loading catalog…"));
+    let title =
+        locale.with_value(|locale| t(Some(locale), "product-shop-new-products", "New products"));
+    let loading = move || {
+        locale.with_value(|locale| t(Some(locale), "product-shop-loading", "Loading catalog…"))
+    };
     view! {
         <section class="space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -2214,7 +2480,8 @@ mod shop_catalog_search_tests {
             let html = Owner::new().with(|| {
                 view! {
                     <ShopCatalogSearch locale="ru".to_string() catalog_href=path.to_string() />
-                }.to_html()
+                }
+                .to_html()
             });
             assert!(html.contains("method=\"get\""), "{html}");
             assert!(html.contains(&format!("action=\"{path}\"")), "{html}");

@@ -1,14 +1,16 @@
-#[cfg(feature = "ssr")]
-mod channel_admission;
 mod catalog_facets_native;
 mod catalog_list_native;
+#[cfg(feature = "ssr")]
+mod channel_admission;
 mod graphql_adapter;
 mod graphql_error_safety;
 mod native_server_adapter;
 
 use crate::catalog_controls::CatalogListInput;
 use crate::core::{CatalogPreviewSelector, FetchRequest, resolve_catalog_preview_selector};
-use crate::model::{ProductCatalogFacet, ProductCatalogSearchOptions, ProductList, StorefrontProductsData};
+use crate::model::{
+    ProductCatalogFacet, ProductCatalogSearchOptions, ProductList, StorefrontProductsData,
+};
 use rustok_ui_transport::{
     UiTransportError, UiTransportPath, UiTransportResult, execute_selected_transport,
 };
@@ -50,9 +52,11 @@ async fn fetch_catalog_list(
         move || catalog_list_native::fetch_products(native_locale, native_controls, page, per_page),
         move || async move {
             graphql_adapter::fetch_products(graphql_locale, controls, page, per_page)
-                .await.map_err(|error| list_context.map_error(error))
+                .await
+                .map_err(|error| list_context.map_error(error))
         },
-    ).await
+    )
+    .await
 }
 
 pub(crate) async fn fetch_shop_categories(
@@ -64,16 +68,29 @@ pub(crate) async fn fetch_shop_categories(
         selected_transport_path(),
         move || native_server_adapter::fetch_shop_categories(native_locale),
         move || async move {
-            let context = graphql_error_safety::GraphqlCallContext::fetch_catalog_search_options(&locale);
+            let context =
+                graphql_error_safety::GraphqlCallContext::fetch_catalog_search_options(&locale);
             graphql_adapter::fetch_shop_categories(locale)
-                .await.map_err(|error| context.map_error(error))
+                .await
+                .map_err(|error| context.map_error(error))
         },
-    ).await
+    )
+    .await
 }
 
-pub(crate) async fn fetch_shop_catalog(locale: String, limit: u64, category_id: Option<String>) -> TransportResult<ProductList> {
-    let request = FetchRequest { locale: Some(locale), ..Default::default() };
-    let controls = CatalogListInput { category_id, ..CatalogListInput::newest_published() };
+pub(crate) async fn fetch_shop_catalog(
+    locale: String,
+    limit: u64,
+    category_id: Option<String>,
+) -> TransportResult<ProductList> {
+    let request = FetchRequest {
+        locale: Some(locale),
+        ..Default::default()
+    };
+    let controls = CatalogListInput {
+        category_id,
+        ..CatalogListInput::newest_published()
+    };
     fetch_catalog_list(&request, controls, 1, limit).await
 }
 
@@ -92,7 +109,9 @@ pub async fn fetch_products(
     })?;
     let preview_context =
         graphql_error_safety::GraphqlCallContext::fetch_products(&request, &controls);
-    let per_page = controls.per_page.filter(|size| crate::core::catalog_accepts_page_size(*size))
+    let per_page = controls
+        .per_page
+        .filter(|size| crate::core::catalog_accepts_page_size(*size))
         .unwrap_or(crate::core::CATALOG_PER_PAGE);
     let products = fetch_catalog_list(&request, controls, page, per_page).await?;
     let selector = resolve_catalog_preview_selector(&request, products.items.first())
@@ -120,9 +139,16 @@ pub async fn fetch_products(
                     )
                 },
                 move || async move {
-                    graphql_adapter::fetch_product_detail(product_id, handle, request.locale, request.currency_code, false, true)
-                        .await
-                        .map_err(|error| preview_context.map_error(error))
+                    graphql_adapter::fetch_product_detail(
+                        product_id,
+                        handle,
+                        request.locale,
+                        request.currency_code,
+                        false,
+                        true,
+                    )
+                    .await
+                    .map_err(|error| preview_context.map_error(error))
                 },
             )
             .await
@@ -156,23 +182,42 @@ pub(super) async fn refresh_recommendation_prices(
     let detail = execute_selected_transport(
         "product",
         selected_transport_path(),
-        move || native_server_adapter::fetch_product_detail(
-            Some(product_id), None, native_locale, native_currency, true, false,
-        ),
-        move || graphql_adapter::fetch_product_detail(
-            Some(product_id), None, locale, currency, true, false,
-        ),
-    ).await?;
+        move || {
+            native_server_adapter::fetch_product_detail(
+                Some(product_id),
+                None,
+                native_locale,
+                native_currency,
+                true,
+                false,
+            )
+        },
+        move || {
+            graphql_adapter::fetch_product_detail(
+                Some(product_id),
+                None,
+                locale,
+                currency,
+                true,
+                false,
+            )
+        },
+    )
+    .await?;
     let Some(product) = detail else {
         return Ok(rustok_product_relations_storefront::ProductRecommendations::default());
     };
     if product.id != product_id.to_string() {
-        return Err(storefront_identity_error("Product recommendation response identity mismatch"));
+        return Err(storefront_identity_error(
+            "Product recommendation response identity mismatch",
+        ));
     }
-    Ok(rustok_product_relations_storefront::ProductRecommendations {
-        related: product.related_products,
-        accessories: product.accessories,
-    })
+    Ok(
+        rustok_product_relations_storefront::ProductRecommendations {
+            related: product.related_products,
+            accessories: product.accessories,
+        },
+    )
 }
 
 /// Facet bucket counts for the requested attribute codes on the selected transport path.
@@ -219,10 +264,16 @@ pub(crate) async fn fetch_catalog_brands(
         selected_transport_path(),
         move || native_server_adapter::fetch_catalog_brands(native_locale, native_search),
         move || async move {
-            let context = graphql_error_safety::GraphqlCallContext::fetch_catalog_brands(locale.as_deref(), search.as_deref());
-            graphql_adapter::fetch_catalog_brands(locale, search).await.map_err(|error| context.map_error(error))
+            let context = graphql_error_safety::GraphqlCallContext::fetch_catalog_brands(
+                locale.as_deref(),
+                search.as_deref(),
+            );
+            graphql_adapter::fetch_catalog_brands(locale, search)
+                .await
+                .map_err(|error| context.map_error(error))
         },
-    ).await
+    )
+    .await
 }
 
 pub async fn fetch_catalog_search_options(

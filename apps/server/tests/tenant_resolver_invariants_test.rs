@@ -9,8 +9,8 @@ use rustok_cache::CacheService;
 use rustok_migrations::SqliteTestMigrator as Migrator;
 use rustok_server::{
     common::settings::{RustokSettings, TenantResolutionMode},
-    extractors::tenant::CurrentTenant,
     context::{ChannelContext, ChannelContextExtension, ChannelResolutionSource, OptionalChannel},
+    extractors::tenant::CurrentTenant,
     middleware::{channel, tenant},
     services::{
         app_lifecycle::shutdown_runtime_workers, server_runtime_context::ServerRuntimeContext,
@@ -204,12 +204,18 @@ async fn channel_selectors_never_establish_or_replace_the_tenant() {
     };
     let a_channel = service.create_channel(create(a.id)).await.unwrap();
     let b_channel = service.create_channel(create(b.id)).await.unwrap();
-    service.add_target(b_channel.id, CreateChannelTargetInput {
-        target_type: "web_domain".into(),
-        value: "foreign-store.example.test".into(),
-        is_primary: true,
-        settings: None,
-    }).await.unwrap();
+    service
+        .add_target(
+            b_channel.id,
+            CreateChannelTargetInput {
+                target_type: "web_domain".into(),
+                value: "foreign-store.example.test".into(),
+                is_primary: true,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap();
 
     let request = |tenant_id: Option<Uuid>| {
         let mut request = Request::builder()
@@ -226,30 +232,39 @@ async fn channel_selectors_never_establish_or_replace_the_tenant() {
         app.clone().oneshot(request(None)).await.unwrap().status(),
         StatusCode::BAD_REQUEST
     );
-    for (tenant_id, expected) in [(a.id, Some(a_channel.id)), (b.id, Some(b_channel.id)), (empty.id, None)] {
+    for (tenant_id, expected) in [
+        (a.id, Some(a_channel.id)),
+        (b.id, Some(b_channel.id)),
+        (empty.id, None),
+    ] {
         let mut request = request(Some(tenant_id));
         // Simulate stale context from another host adapter. In particular,
         // an empty tenant must never inherit a channel after a lookup miss.
-        request.extensions_mut().insert(ChannelContextExtension(ChannelContext {
-            id: b_channel.id,
-            tenant_id: b.id,
-            slug: "store".into(),
-            name: "Foreign store".into(),
-            is_active: true,
-            status: "active".into(),
-            target_type: None,
-            target_value: None,
-            settings: serde_json::json!({}),
-            resolution_source: ChannelResolutionSource::HeaderId,
-            resolution_trace: vec![],
-        }));
+        request
+            .extensions_mut()
+            .insert(ChannelContextExtension(ChannelContext {
+                id: b_channel.id,
+                tenant_id: b.id,
+                slug: "store".into(),
+                name: "Foreign store".into(),
+                is_active: true,
+                status: "active".into(),
+                target_type: None,
+                target_value: None,
+                settings: serde_json::json!({}),
+                resolution_source: ChannelResolutionSource::HeaderId,
+                resolution_trace: vec![],
+            }));
         let response = app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["tenant_id"], serde_json::json!(tenant_id));
         assert_eq!(payload["channel_id"], serde_json::json!(expected));
-        assert_eq!(payload["channel_tenant_id"], serde_json::json!(expected.map(|_| tenant_id)));
+        assert_eq!(
+            payload["channel_tenant_id"],
+            serde_json::json!(expected.map(|_| tenant_id))
+        );
     }
 }
 
@@ -263,18 +278,27 @@ async fn host_tenant_resolution_does_not_search_channel_targets() {
     let (db, _runtime_ctx, app) = setup_tenant_router(settings).await;
     let tenant = insert_tenant(&db, "boundary-host", Some("workspace.example.test"), true).await;
     let service = ChannelService::new(db);
-    let channel = service.create_channel(CreateChannelInput {
-        tenant_id: tenant.id,
-        slug: "store".into(),
-        name: "Store".into(),
-        settings: None,
-    }).await.unwrap();
-    service.add_target(channel.id, CreateChannelTargetInput {
-        target_type: "web_domain".into(),
-        value: "storefront.example.test".into(),
-        is_primary: true,
-        settings: None,
-    }).await.unwrap();
+    let channel = service
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant.id,
+            slug: "store".into(),
+            name: "Store".into(),
+            settings: None,
+        })
+        .await
+        .unwrap();
+    service
+        .add_target(
+            channel.id,
+            CreateChannelTargetInput {
+                target_type: "web_domain".into(),
+                value: "storefront.example.test".into(),
+                is_primary: true,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap();
 
     let (status, slug) = request_host_tenant_slug(&app, "storefront.example.test").await;
     assert_eq!(status, StatusCode::NOT_FOUND);

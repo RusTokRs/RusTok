@@ -25,7 +25,9 @@ const ELIGIBLE: &str = r#"EXISTS (
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
@@ -47,7 +49,8 @@ impl MigrationTrait for Migration {
                     REFERENCES module_artifact_data_restore_cleanup_authorizations
                     (tenant_id,data_owner_id,namespace_instance_id,restore_id)
             )"
-        )).await?;
+        ))
+        .await?;
         match backend {
             SupportedBackend::Postgres => {
                 db.execute_unprepared(&format!(
@@ -94,6 +97,8 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Restore cleanup absence observations cannot be discarded safely".into()))
+        Err(DbErr::Migration(
+            "Restore cleanup absence observations cannot be discarded safely".into(),
+        ))
     }
 }

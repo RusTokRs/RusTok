@@ -7,13 +7,12 @@ use axum::{
 };
 use rustok_cache::LocalCache;
 use sha2::{Digest, Sha256};
-use std::{
-    sync::Arc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
-use crate::common::{RustokSettings, extract_effective_host, forwarded_headers_trusted, peer_ip_from_extensions};
+use crate::common::{
+    RustokSettings, extract_effective_host, forwarded_headers_trusted, peer_ip_from_extensions,
+};
 use crate::context::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, TenantContextExt,
 };
@@ -225,7 +224,9 @@ pub async fn resolve(
         "channel::resolve entry"
     );
     let required_web_host = required_web_host(
-        req.headers(), peer_ip_from_extensions(req.extensions()), ctx.settings(),
+        req.headers(),
+        peer_ip_from_extensions(req.extensions()),
+        ctx.settings(),
     )?;
     let Some(tenant) = req.extensions().tenant_context().cloned() else {
         if required_web_host.is_some() {
@@ -277,14 +278,19 @@ fn required_web_host(
 
     let markers = headers.get_all(REQUIRED_WEB_HOST_HEADER);
     let mut markers = markers.iter();
-    let Some(marker) = markers.next() else { return Ok(None) };
+    let Some(marker) = markers.next() else {
+        return Ok(None);
+    };
     let trust = &settings.runtime.request_trust;
-    if markers.next().is_some() || !headers.contains_key("x-forwarded-host")
+    if markers.next().is_some()
+        || !headers.contains_key("x-forwarded-host")
         || !forwarded_headers_trusted(peer_ip, trust)
     {
         return Err(StatusCode::MISDIRECTED_REQUEST);
     }
-    let marker = marker.to_str().map_err(|_| StatusCode::MISDIRECTED_REQUEST)?;
+    let marker = marker
+        .to_str()
+        .map_err(|_| StatusCode::MISDIRECTED_REQUEST)?;
     let host = extract_effective_host(headers, peer_ip, trust)
         .and_then(|value| ChannelTargetType::WebDomain.normalize_value(&value))
         .filter(|host| host.as_str() == marker)
@@ -297,7 +303,9 @@ fn matches_required_web_target(host: &str, context: Option<&ChannelContext>) -> 
         context.is_active
             && context.resolution_source == ChannelResolutionSource::Host
             && context.target_type.as_deref() == Some("web_domain")
-            && context.target_value.as_deref()
+            && context
+                .target_value
+                .as_deref()
                 .and_then(|value| ChannelTargetType::WebDomain.normalize_value(value))
                 .is_some_and(|target| target == host)
     })
@@ -831,19 +839,26 @@ mod version_registry_tests {
         ).await.unwrap();
         db.execute_unprepared(
             "INSERT INTO channel_resolution_invalidation_state VALUES ('resolution', 1)",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
         assert!(super::channel_resolution_cache_usable(&ctx));
         let cache = ensure_cache_service(&ctx);
         let held = db.begin().await.unwrap();
-        let mut startup = Box::pin(start_channel_cache_invalidation_listener(&ctx, cache.clone()));
+        let mut startup = Box::pin(start_channel_cache_invalidation_listener(
+            &ctx,
+            cache.clone(),
+        ));
         assert!(futures_util::poll!(&mut startup).is_pending());
         assert!(!super::channel_resolution_cache_usable(&ctx));
         drop(startup);
         assert!(!super::channel_resolution_cache_usable(&ctx));
         held.commit().await.unwrap();
 
-        start_channel_cache_invalidation_listener(&ctx, cache).await.unwrap();
+        start_channel_cache_invalidation_listener(&ctx, cache)
+            .await
+            .unwrap();
         assert!(super::channel_resolution_cache_usable(&ctx));
         let tasks = take_listener_tasks_for_shutdown(&ctx).await;
         assert!(!super::channel_resolution_cache_usable(&ctx));

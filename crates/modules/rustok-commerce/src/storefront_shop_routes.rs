@@ -14,13 +14,13 @@ use rustok_api::{
     ChannelContext, HostRuntimeContext, PortActor, PortContext, PortError, RequestContext,
     TenantLocale,
 };
-use rustok_channel_ports::{
-    CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelShopRoutes, ChannelShopRoutesReadPort,
-};
 pub use rustok_channel::homepage_web_routing::{
     DEFAULT_SHOP_SEGMENT, LEGACY_SHOP_URLS_SETTING as SHOP_URLS_SETTING,
 };
 use rustok_channel::homepage_web_routing::{MAX_ROUTE_LOCALES, normalize_shop_segment};
+use rustok_channel_ports::{
+    CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelShopRoutes, ChannelShopRoutesReadPort,
+};
 use rustok_tenant::{TenantError, TenantService};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -40,7 +40,9 @@ pub fn normalize_shop_url_settings(
     let Some(raw) = settings.get_mut(SHOP_URLS_SETTING) else {
         return Ok(());
     };
-    let map = raw.as_object().ok_or_else(|| "Shop URLs must be an object keyed by language".to_owned())?;
+    let map = raw
+        .as_object()
+        .ok_or_else(|| "Shop URLs must be an object keyed by language".to_owned())?;
     if map.len() > MAX_ROUTE_LOCALES {
         return Err("Too many localized Shop URLs".to_owned());
     }
@@ -52,14 +54,20 @@ pub fn normalize_shop_url_settings(
             .map_err(|_| "Shop URLs contain an invalid language code".to_owned())?
             .into_inner();
         if !seen.insert(locale.clone()) {
-            return Err(format!("Shop URLs contain more than one entry for {locale}"));
+            return Err(format!(
+                "Shop URLs contain more than one entry for {locale}"
+            ));
         }
-        let value = value.as_str().ok_or_else(|| format!("Shop URL for {locale} must be text"))?;
+        let value = value
+            .as_str()
+            .ok_or_else(|| format!("Shop URL for {locale} must be text"))?;
         if value.trim().is_empty() {
             continue;
         }
         let segment = normalize_shop_segment(value, site_locales).ok_or_else(|| {
-            format!("Shop URL for {locale} must be one available path segment, for example /shopper")
+            format!(
+                "Shop URL for {locale} must be one available path segment, for example /shopper"
+            )
         })?;
         if segment != DEFAULT_SHOP_SEGMENT {
             normalized.insert(locale, Value::String(segment));
@@ -97,7 +105,9 @@ pub async fn read_shop_routes(
 ) -> Result<Vec<ShopLocaleRoute>, TenantError> {
     let unavailable = || TenantError::Validation("Channel Shop addresses are unavailable".into());
     let host = host.ok_or_else(unavailable)?;
-    let port = host.shared_get::<Arc<dyn ChannelShopRoutesReadPort>>().ok_or_else(unavailable)?;
+    let port = host
+        .shared_get::<Arc<dyn ChannelShopRoutesReadPort>>()
+        .ok_or_else(unavailable)?;
     let context = PortContext::new(
         tenant_id.to_string(),
         PortActor::service("commerce.shop-routes"),
@@ -106,12 +116,19 @@ pub async fn read_shop_routes(
     )
     .with_claim(CHANNEL_SHOP_ROUTES_READ_CLAIM)
     .with_deadline(Duration::from_secs(2));
-    match port.read_shop_routes(context, selected, locales).await.map_err(|_| unavailable())? {
+    match port
+        .read_shop_routes(context, selected, locales)
+        .await
+        .map_err(|_| unavailable())?
+    {
         ChannelShopRoutes::Resolved(rows) => {
-            return Ok(rows.into_iter().map(|row| ShopLocaleRoute {
-                locale: row.locale,
-                segment: row.segment,
-            }).collect());
+            return Ok(rows
+                .into_iter()
+                .map(|row| ShopLocaleRoute {
+                    locale: row.locale,
+                    segment: row.segment,
+                })
+                .collect());
         }
         ChannelShopRoutes::TenantWithoutChannels if selected.is_none() => {}
         ChannelShopRoutes::TenantWithoutChannels => return Err(unavailable()),
@@ -120,7 +137,10 @@ pub async fn read_shop_routes(
     let module = TenantService::new(host.db_clone())
         .find_tenant_module(tenant_id, "commerce")
         .await?;
-    if module.as_ref().is_some_and(|record| record.enabled == Some(false)) {
+    if module
+        .as_ref()
+        .is_some_and(|record| record.enabled == Some(false))
+    {
         return Ok(Vec::new());
     }
     let settings = module.map(|record| record.settings).unwrap_or_default();
@@ -155,11 +175,17 @@ mod tests {
     #[test]
     fn exact_localized_routes_are_independent() {
         let locales = ["en".into(), "ru".into(), "fr".into()];
-        let mut settings = json!({ "storefront_shop_urls": {"en": "/Shopper", "ru": "magazin", "fr": ""} });
+        let mut settings =
+            json!({ "storefront_shop_urls": {"en": "/Shopper", "ru": "magazin", "fr": ""} });
         normalize_shop_url_settings(&mut settings, &locales).unwrap();
-        assert_eq!(settings, json!({ "storefront_shop_urls": {"en": "shopper", "ru": "magazin"} }));
+        assert_eq!(
+            settings,
+            json!({ "storefront_shop_urls": {"en": "shopper", "ru": "magazin"} })
+        );
         let segments: Vec<_> = project_shop_routes(&settings, &locales)
-            .into_iter().map(|entry| entry.segment).collect();
+            .into_iter()
+            .map(|entry| entry.segment)
+            .collect();
         assert_eq!(segments, ["shopper", "magazin", "shop"]);
     }
 
@@ -167,9 +193,19 @@ mod tests {
     fn cannot_claim_platform_or_locale_roots_or_external_paths() {
         let locales = ["en".into(), "ru".into()];
         for segment in [
-            "blog", "products", "account", "ru", "https://example.com", "//elsewhere",
-            "/two/parts", "/ shopper", "shopper?cart=1", "%2fshopper", "../shopper",
-            "shop--here", "shopper-",
+            "blog",
+            "products",
+            "account",
+            "ru",
+            "https://example.com",
+            "//elsewhere",
+            "/two/parts",
+            "/ shopper",
+            "shopper?cart=1",
+            "%2fshopper",
+            "../shopper",
+            "shop--here",
+            "shopper-",
         ] {
             let mut settings = json!({ "storefront_shop_urls": {"en": segment} });
             assert!(normalize_shop_url_settings(&mut settings, &locales).is_err());
@@ -182,10 +218,18 @@ mod tests {
     #[async_trait::async_trait]
     impl ChannelShopRoutesReadPort for ShopRoutes {
         async fn read_shop_routes(
-            &self, context: PortContext, _: Option<&ChannelContext>, locales: &[String],
+            &self,
+            context: PortContext,
+            _: Option<&ChannelContext>,
+            locales: &[String],
         ) -> Result<ChannelShopRoutes, PortError> {
             assert_eq!(context.actor, PortActor::service("commerce.shop-routes"));
-            assert!(context.claims.iter().any(|claim| claim == CHANNEL_SHOP_ROUTES_READ_CLAIM));
+            assert!(
+                context
+                    .claims
+                    .iter()
+                    .any(|claim| claim == CHANNEL_SHOP_ROUTES_READ_CLAIM)
+            );
             assert_eq!(locales, ["en"]);
             Ok(self.0.clone())
         }
@@ -203,8 +247,10 @@ mod tests {
             "CREATE TABLE tenant_modules (
                 id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL,
                 enabled BOOLEAN, settings TEXT, created_at TEXT, updated_at TEXT
-            )"
-        ).await.unwrap();
+            )",
+        )
+        .await
+        .unwrap();
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "INSERT INTO tenant_modules VALUES (?, ?, 'commerce', 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
@@ -220,27 +266,49 @@ mod tests {
         };
         let absent = HostRuntimeContext::new(db.clone());
         let locales = ["en".to_string()];
-        assert!(read_shop_routes(Some(&absent), tenant, &locales, None).await.is_err());
-        let configured = host(ChannelShopRoutes::Resolved(vec![
-            ChannelShopLocaleRoute { locale: "en".into(), segment: "shop".into() }
-        ]));
+        assert!(
+            read_shop_routes(Some(&absent), tenant, &locales, None)
+                .await
+                .is_err()
+        );
+        let configured = host(ChannelShopRoutes::Resolved(vec![ChannelShopLocaleRoute {
+            locale: "en".into(),
+            segment: "shop".into(),
+        }]));
         assert_eq!(
-            read_shop_routes(Some(&configured), tenant, &locales, None).await.unwrap()[0].segment,
+            read_shop_routes(Some(&configured), tenant, &locales, None)
+                .await
+                .unwrap()[0]
+                .segment,
             "shop",
         );
 
         let no_channels = host(ChannelShopRoutes::TenantWithoutChannels);
         assert_eq!(
-            read_shop_routes(Some(&no_channels), tenant, &locales, None).await.unwrap()[0].segment,
+            read_shop_routes(Some(&no_channels), tenant, &locales, None)
+                .await
+                .unwrap()[0]
+                .segment,
             "legacy-store",
         );
         let selected = ChannelContext {
-            id: Uuid::new_v4(), tenant_id: tenant, slug: "web".into(), name: "Web".into(),
-            is_active: true, status: "active".into(), target_type: None, target_value: None,
-            settings: serde_json::Value::Null, resolution_source: ChannelResolutionSource::Host,
+            id: Uuid::new_v4(),
+            tenant_id: tenant,
+            slug: "web".into(),
+            name: "Web".into(),
+            is_active: true,
+            status: "active".into(),
+            target_type: None,
+            target_value: None,
+            settings: serde_json::Value::Null,
+            resolution_source: ChannelResolutionSource::Host,
             resolution_trace: Vec::new(),
         };
-        assert!(read_shop_routes(Some(&no_channels), tenant, &locales, Some(&selected)).await.is_err());
+        assert!(
+            read_shop_routes(Some(&no_channels), tenant, &locales, Some(&selected))
+                .await
+                .is_err()
+        );
     }
 
     struct TestChannel {

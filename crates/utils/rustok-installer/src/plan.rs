@@ -265,7 +265,9 @@ impl InstallEventDelivery {
         match value.trim().to_ascii_lowercase().as_str() {
             "outbox" => Ok(Self::Outbox),
             "iggy" => Ok(Self::Iggy),
-            _ => Err(format!("unknown installer event delivery profile `{value}`")),
+            _ => Err(format!(
+                "unknown installer event delivery profile `{value}`"
+            )),
         }
     }
 }

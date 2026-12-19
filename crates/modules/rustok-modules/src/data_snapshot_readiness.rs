@@ -96,9 +96,13 @@ impl ArtifactDataRecoveryReadinessService {
     ) -> Result<ArtifactDataSnapshotReadiness, SnapshotReadinessError> {
         let backend = SupportedBackend::new(self.db.get_database_backend())
             .map_err(|e| SnapshotReadinessError::Storage(e.to_string()))?;
-        let transaction = self.db.begin().await
+        let transaction = self
+            .db
+            .begin()
+            .await
             .map_err(|e| SnapshotReadinessError::Storage(e.to_string()))?;
-        crate::backend::set_tenant_scope(&transaction, tenant_id).await
+        crate::backend::set_tenant_scope(&transaction, tenant_id)
+            .await
             .map_err(|e| SnapshotReadinessError::Storage(e.to_string()))?;
         let row_opt = transaction
             .query_one_raw(Statement::from_sql_and_values(
@@ -123,7 +127,9 @@ impl ArtifactDataRecoveryReadinessService {
             .await
             .map_err(|e| SnapshotReadinessError::Storage(e.to_string()))?;
 
-        transaction.commit().await
+        transaction
+            .commit()
+            .await
             .map_err(|e| SnapshotReadinessError::Storage(e.to_string()))?;
         let row = match row_opt {
             Some(r) => r,

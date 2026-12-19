@@ -25,8 +25,6 @@ pub mod graphql;
 #[cfg(feature = "server")]
 pub mod image;
 #[cfg(feature = "server")]
-pub mod storage_inventory;
-#[cfg(feature = "server")]
 pub mod lifecycle;
 #[cfg(feature = "migrations")]
 pub mod migrations;
@@ -38,6 +36,8 @@ pub mod ports;
 pub mod public_image;
 #[cfg(feature = "server")]
 pub mod service;
+#[cfg(feature = "server")]
+pub mod storage_inventory;
 #[cfg(feature = "server")]
 mod translation_evidence;
 #[cfg(feature = "server")]
@@ -76,8 +76,8 @@ pub use ports::{
     MEDIA_OWNER_STREAMING_UPLOAD_PATH, MediaAssetPorts, MediaAssetReadPort,
     MediaAssetReferenceListPage, MediaAssetReferenceListRequest, MediaAssetReferenceLookupRequest,
     MediaAssetReferenceLookupResult, MediaAssetWritePort, MediaOwnReadyImageProvider,
-    MediaOwnReadyImageReadPort, MediaReconciliationRequest,
-    MediaUploadRequest, MediaUploadTarget, MediaUploadTransport,
+    MediaOwnReadyImageReadPort, MediaReconciliationRequest, MediaUploadRequest, MediaUploadTarget,
+    MediaUploadTransport,
 };
 #[cfg(feature = "server")]
 pub use public_image::{

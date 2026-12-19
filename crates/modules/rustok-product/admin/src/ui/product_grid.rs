@@ -16,14 +16,17 @@ use crate::catalog_controls::{
     build_product_admin_list_input, serialize_attribute_filters,
 };
 use crate::catalog_transport;
-use crate::core::catalog_write::{CatalogItemState, CatalogOperation, CatalogWritePhase, CatalogWriteRecord, CatalogWriteScope, MAX_CATALOG_BATCH, valid_catalog_targets};
+use crate::core::catalog_write::{
+    CatalogItemState, CatalogOperation, CatalogWritePhase, CatalogWriteRecord, CatalogWriteScope,
+    MAX_CATALOG_BATCH, valid_catalog_targets,
+};
 use crate::core::write_journal::JournalScope;
-use crate::transport::{catalog_write, write_journal};
 use crate::core::{
     ProductKind, item_product_kind, product_admin_pagination_from_response, product_grid_columns,
 };
 use crate::facets::{build_product_admin_facet_labels, build_product_admin_facet_panel};
 use crate::model::{ProductList, ProductListItem};
+use crate::transport::{catalog_write, write_journal};
 
 fn product_admin_grid_filters(controls: &ProductAdminListInput) -> ColumnFilters {
     let mut filters = ColumnFilters::new();
@@ -450,20 +453,30 @@ pub fn ProductGridPage() -> impl IntoView {
     // mounted independently of list/facet availability and selection/pagination.
     let catalog_record = RwSignal::new(None::<CatalogWriteRecord>);
     let catalog_storage_error = RwSignal::new(false);
-    let journal_locale = StoredValue::new(locale.clone().unwrap_or_else(|| rustok_api::PLATFORM_FALLBACK_LOCALE.to_owned()));
+    let journal_locale = StoredValue::new(
+        locale
+            .clone()
+            .unwrap_or_else(|| rustok_api::PLATFORM_FALLBACK_LOCALE.to_owned()),
+    );
     let recovery_bootstrap = LocalResource::new(move || {
         let stamp = auth_scope.get();
         let tok = token.get();
         let ten = tenant.get();
         async move {
-            if !stamp.is_ready() || tok.is_none() { return None; }
-            let bootstrap = catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await.ok()?;
+            if !stamp.is_ready() || tok.is_none() {
+                return None;
+            }
+            let bootstrap = catalog_transport::fetch_bootstrap(tok.clone(), ten.clone())
+                .await
+                .ok()?;
             Some((stamp, tok, ten, bootstrap))
         }
     });
     let catalog_scope = Signal::derive(move || {
         let (stamp, tok, ten, bootstrap) = recovery_bootstrap.get().flatten()?;
-        if stamp != auth_scope.get() || tok != token.get() || ten != tenant.get() { return None; }
+        if stamp != auth_scope.get() || tok != token.get() || ten != tenant.get() {
+            return None;
+        }
         Some(CatalogWriteScope {
             tenant_id: bootstrap.current_tenant.id,
             actor_id: bootstrap.me.id,
@@ -476,9 +489,16 @@ pub fn ProductGridPage() -> impl IntoView {
         "Catalog recovery is unavailable. Reload without clearing browser storage."
     });
     Effect::new(move |_| {
-        let Some(scope) = catalog_scope.get() else { return; };
+        let Some(scope) = catalog_scope.get() else {
+            return;
+        };
         match write_journal::load::<CatalogWritePhase>(&scope) {
-            Ok(live) if catalog_record.get_untracked().as_ref().is_none_or(|previous| previous.can_restore(&live)) => {
+            Ok(live)
+                if catalog_record
+                    .get_untracked()
+                    .as_ref()
+                    .is_none_or(|previous| previous.can_restore(&live)) =>
+            {
                 catalog_record.set(Some(live));
                 catalog_storage_error.set(false);
             }
@@ -486,16 +506,26 @@ pub fn ProductGridPage() -> impl IntoView {
         }
     });
     let catalog_locked = Signal::derive(move || {
-        is_busy.get() || catalog_storage_error.get() || catalog_scope.get().is_none_or(|scope| {
-            catalog_record.get().is_none_or(|record| !record.scope.same_identity(&scope) || record.state.is_pending())
-        })
+        is_busy.get()
+            || catalog_storage_error.get()
+            || catalog_scope.get().is_none_or(|scope| {
+                catalog_record.get().is_none_or(|record| {
+                    !record.scope.same_identity(&scope) || record.state.is_pending()
+                })
+            })
     });
     let run_batch = Callback::new(move |mut pending: CatalogWriteRecord| {
-        if is_busy.get_untracked() || catalog_storage_error.get_untracked() { return; }
+        if is_busy.get_untracked() || catalog_storage_error.get_untracked() {
+            return;
+        }
         let stamp = auth_scope.get_untracked();
         let tok = token.get_untracked();
         let ten = tenant.get_untracked();
-        if !stamp.is_ready() || catalog_scope.get_untracked().is_none_or(|scope| !pending.scope.same_identity(&scope)) {
+        if !stamp.is_ready()
+            || catalog_scope
+                .get_untracked()
+                .is_none_or(|scope| !pending.scope.same_identity(&scope))
+        {
             return;
         }
         catalog_record.set(Some(pending.clone()));
@@ -505,21 +535,31 @@ pub fn ProductGridPage() -> impl IntoView {
         set_confirm_bulk.set(false);
         selection.update(|selected| selected.clear());
         leptos::task::spawn_local(async move {
-            let current = || is_busy.try_get_untracked().is_some()
-                && auth_scope.try_get_untracked() == Some(stamp)
-                && token.try_get_untracked() == Some(tok.clone())
-                && tenant.try_get_untracked() == Some(ten.clone());
+            let current = || {
+                is_busy.try_get_untracked().is_some()
+                    && auth_scope.try_get_untracked() == Some(stamp)
+                    && token.try_get_untracked() == Some(tok.clone())
+                    && tenant.try_get_untracked() == Some(ten.clone())
+            };
             while pending.state.is_pending() {
-                if !current() || catalog_record.try_get_untracked().flatten().as_ref() != Some(&pending) {
-                    if is_busy.try_get_untracked().is_some() { set_is_busy.set(false); }
+                if !current()
+                    || catalog_record.try_get_untracked().flatten().as_ref() != Some(&pending)
+                {
+                    if is_busy.try_get_untracked().is_some() {
+                        set_is_busy.set(false);
+                    }
                     return;
                 }
                 let outcome = catalog_write::send_next(tok.clone(), ten.clone(), &pending).await;
                 if !current()
                     || catalog_record.try_get_untracked().flatten().as_ref() != Some(&pending)
-                    || catalog_scope.get_untracked().is_none_or(|scope| !pending.scope.same_identity(&scope))
+                    || catalog_scope
+                        .get_untracked()
+                        .is_none_or(|scope| !pending.scope.same_identity(&scope))
                 {
-                    if is_busy.try_get_untracked().is_some() { set_is_busy.set(false); }
+                    if is_busy.try_get_untracked().is_some() {
+                        set_is_busy.set(false);
+                    }
                     return;
                 }
                 let settled = match outcome {
@@ -547,7 +587,8 @@ pub fn ProductGridPage() -> impl IntoView {
                 };
                 // Persist each terminal item before authorizing any subsequent IO.
                 if write_journal::verify_or_attach(&pending)
-                    .and_then(|_| write_journal::store(&pending, &settled)).is_err()
+                    .and_then(|_| write_journal::store(&pending, &settled))
+                    .is_err()
                 {
                     catalog_storage_error.set(true);
                     set_error_msg.set(Some(recovery_copy.get_value().to_owned()));
@@ -562,51 +603,71 @@ pub fn ProductGridPage() -> impl IntoView {
             }
         });
     });
-    let start_batch = Callback::new(move |(operation, mut ids): (CatalogOperation, Vec<String>)| {
-        if catalog_locked.get_untracked() || ids.is_empty() { return; }
-        if ids.len() > MAX_CATALOG_BATCH {
-            set_error_msg.set(Some(if is_ru {
-                format!("За одну операцию можно обработать не более {MAX_CATALOG_BATCH} товаров.")
-            } else {
-                format!("Select at most {MAX_CATALOG_BATCH} products per operation.")
-            }));
-            return;
-        }
-        if !valid_catalog_targets(&ids) {
-            set_error_msg.set(Some(if is_ru { "Некорректный список товаров." } else { "Invalid Product selection." }.to_owned()));
-            return;
-        }
-        ids.sort();
-        let Some(scope) = catalog_scope.get_untracked() else { return; };
-        let Some(saved) = catalog_record.get_untracked() else { return; };
-        // Do not start new status/delete commands over unresolved editor writes.
-        for id in &ids {
-            match catalog_write::editor_pending(&scope, id) {
-                Ok(false) => {}
-                Ok(true) => {
-                    set_error_msg.set(Some(if is_ru {
+    let start_batch = Callback::new(
+        move |(operation, mut ids): (CatalogOperation, Vec<String>)| {
+            if catalog_locked.get_untracked() || ids.is_empty() {
+                return;
+            }
+            if ids.len() > MAX_CATALOG_BATCH {
+                set_error_msg.set(Some(if is_ru {
+                    format!(
+                        "За одну операцию можно обработать не более {MAX_CATALOG_BATCH} товаров."
+                    )
+                } else {
+                    format!("Select at most {MAX_CATALOG_BATCH} products per operation.")
+                }));
+                return;
+            }
+            if !valid_catalog_targets(&ids) {
+                set_error_msg.set(Some(
+                    if is_ru {
+                        "Некорректный список товаров."
+                    } else {
+                        "Invalid Product selection."
+                    }
+                    .to_owned(),
+                ));
+                return;
+            }
+            ids.sort();
+            let Some(scope) = catalog_scope.get_untracked() else {
+                return;
+            };
+            let Some(saved) = catalog_record.get_untracked() else {
+                return;
+            };
+            // Do not start new status/delete commands over unresolved editor writes.
+            for id in &ids {
+                match catalog_write::editor_pending(&scope, id) {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        set_error_msg.set(Some(if is_ru {
                         format!("У товара {id} есть незавершённая операция редактора. Сначала восстановите её.")
                     } else {
                         format!("Product {id} has an unresolved editor write. Recover it first.")
                     }));
-                    return;
+                        return;
+                    }
+                    Err(_) => {
+                        set_error_msg.set(Some(recovery_copy.get_value().to_owned()));
+                        return;
+                    }
                 }
+            }
+            match catalog_write::prepare(&saved, operation, ids, scope.locale) {
+                Ok(pending) => run_batch.run(pending),
                 Err(_) => {
+                    catalog_storage_error.set(true);
                     set_error_msg.set(Some(recovery_copy.get_value().to_owned()));
-                    return;
                 }
             }
-        }
-        match catalog_write::prepare(&saved, operation, ids, scope.locale) {
-            Ok(pending) => run_batch.run(pending),
-            Err(_) => {
-                catalog_storage_error.set(true);
-                set_error_msg.set(Some(recovery_copy.get_value().to_owned()));
-            }
-        }
-    });
+        },
+    );
     let retry_batch = move || {
-        if let Some(pending) = catalog_record.get_untracked().filter(|record| record.state.is_pending()) {
+        if let Some(pending) = catalog_record
+            .get_untracked()
+            .filter(|record| record.state.is_pending())
+        {
             run_batch.run(pending);
         }
     };

@@ -1519,7 +1519,9 @@ fn replay_admission_receipt(
         .ok_or(ModuleStaticDistributionReleaseError::IdempotencyConflict)?;
     let release_revision = optional_revision_from_row(row, "release_revision")?
         .ok_or(ModuleStaticDistributionReleaseError::IdempotencyConflict)?;
-    let completed = backend.bool_from_row(row, "completed").map_err(store_error)?;
+    let completed = backend
+        .bool_from_row(row, "completed")
+        .map_err(store_error)?;
     if !completed {
         return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
     }
@@ -1640,7 +1642,9 @@ async fn query_revocation_operation<C: ConnectionTrait>(
     if stored_digest != request_digest || stored_actor != context.actor_id {
         return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
     }
-    let completed = backend.bool_from_row(&row, "completed").map_err(store_error)?;
+    let completed = backend
+        .bool_from_row(&row, "completed")
+        .map_err(store_error)?;
     if !completed {
         return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
     }

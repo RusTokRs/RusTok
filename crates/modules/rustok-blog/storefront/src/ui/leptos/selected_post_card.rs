@@ -108,17 +108,22 @@ pub(super) fn SelectedPostCard(
     };
     let share_slug = slug.clone();
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
-    let index_href = use_context::<crate::BlogIndexHref>().map(|index| index.0).unwrap_or_else(|| {
-        route_context.module_route_base(
-            route_context
-                .route_segment
-                .as_deref()
-                .unwrap_or(core::DEFAULT_ROUTE_SEGMENT),
-        )
-    });
+    let index_href = use_context::<crate::BlogIndexHref>()
+        .map(|index| index.0)
+        .unwrap_or_else(|| {
+            route_context.module_route_base(
+                route_context
+                    .route_segment
+                    .as_deref()
+                    .unwrap_or(core::DEFAULT_ROUTE_SEGMENT),
+            )
+        });
     let archive_href = core::editorial::archive_href(&index_href);
     let article_base = route_context.module_route_base(
-        route_context.route_segment.as_deref().unwrap_or(core::DEFAULT_ROUTE_SEGMENT),
+        route_context
+            .route_segment
+            .as_deref()
+            .unwrap_or(core::DEFAULT_ROUTE_SEGMENT),
     );
     let related_cards = related_posts.into_iter().filter_map(|related| {
         let href = core::module_href(&article_base, &core::percent_encode(related.slug.as_deref()?));

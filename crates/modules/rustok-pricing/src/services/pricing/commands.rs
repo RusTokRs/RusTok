@@ -920,12 +920,7 @@ impl PricingService {
                 &normalized_currency,
             )?;
 
-            prepared.push((
-                price_input,
-                normalized_currency,
-                resolved_channel,
-                scope,
-            ));
+            prepared.push((price_input, normalized_currency, resolved_channel, scope));
         }
 
         let mut last_catalog_price_event = None;

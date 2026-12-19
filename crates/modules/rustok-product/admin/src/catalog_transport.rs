@@ -12,15 +12,15 @@
 pub(crate) use crate::transport::attribute_lifecycle::{
     read as read_attribute_lifecycle, update as update_attribute_definition,
 };
-pub(crate) use crate::transport::{
-    category_image::request as request_category_image, category_image_native::AdminCategoryImage,
-};
 use crate::transport::graphql_error_safety;
 pub(crate) use crate::transport::graphql_fallback_mutations::{
     bind_category_attribute, bind_schema_attribute, clear_detached_product_attribute_values,
     create_attribute_schema, create_catalog_category, create_category_attribute_group,
     create_product_attribute, create_product_attribute_option,
     create_product_attribute_schema_group, set_category_schema_mode,
+};
+pub(crate) use crate::transport::{
+    category_image::request as request_category_image, category_image_native::AdminCategoryImage,
 };
 
 use rustok_graphql::{GraphqlHttpError, GraphqlOperationError};

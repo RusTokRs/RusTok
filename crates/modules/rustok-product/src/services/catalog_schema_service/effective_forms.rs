@@ -130,8 +130,7 @@ impl SearchCategoryForms<'_> {
             .into_iter()
             .map(|id| resolve_checked_category_form(id, &self.categories, &self.schemas, &[]))
             .collect::<CommerceResult<Vec<_>>>()?;
-        load_effective_attribute_validation_for_forms(self.txn, self.tenant_id, &mut forms)
-            .await?;
+        load_effective_attribute_validation_for_forms(self.txn, self.tenant_id, &mut forms).await?;
         self.forms
             .extend(forms.into_iter().map(|form| (form.category_id, form)));
         Ok(())

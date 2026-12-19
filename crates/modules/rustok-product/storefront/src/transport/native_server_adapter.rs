@@ -80,9 +80,16 @@ pub async fn fetch_product_detail(
     omit_same_brand: bool,
     include_primary_brand: bool,
 ) -> Result<Option<ProductDetail>, ApiError> {
-    storefront_product_detail_native(product_id, handle, locale, currency_code, omit_same_brand, Some(include_primary_brand))
-        .await
-        .map_err(ApiError::from)
+    storefront_product_detail_native(
+        product_id,
+        handle,
+        locale,
+        currency_code,
+        omit_same_brand,
+        Some(include_primary_brand),
+    )
+    .await
+    .map_err(ApiError::from)
 }
 
 pub async fn fetch_buyer_quote(
@@ -146,9 +153,14 @@ pub(super) fn map_product_detail(value: rustok_product::dto::ProductResponse) ->
         vendor: value.vendor,
         product_type: value.product_type,
         tags: value.tags,
-        catalog_tags: value.storefront_catalog_tags.into_iter().map(|tag| crate::model::CatalogProductTag {
-            id: tag.id.to_string(), name: tag.name,
-        }).collect(),
+        catalog_tags: value
+            .storefront_catalog_tags
+            .into_iter()
+            .map(|tag| crate::model::CatalogProductTag {
+                id: tag.id.to_string(),
+                name: tag.name,
+            })
+            .collect(),
         published_at: value.published_at.map(|item| item.to_rfc3339()),
         images: value
             .images
@@ -263,7 +275,8 @@ fn structural_category_options(
     categories: Vec<rustok_product::services::StorefrontCategoryOption>,
     mut images: std::collections::HashMap<String, String>,
 ) -> Vec<crate::model::ProductCatalogCategoryOption> {
-    categories.into_iter()
+    categories
+        .into_iter()
         .map(|category| crate::model::ProductCatalogCategoryOption {
             image_url: images.remove(&category.value),
             value: category.value,
@@ -287,21 +300,38 @@ async fn shop_category_images(
 
     let read = async {
         let media = scope.host.shared_get::<MediaPublicImageProvider>()?;
-        let policy = scope.host.shared_get::<SharedModuleEffectivePolicyReader>()?
-            .0.resolve(scope.tenant.id).await.ok()?;
+        let policy = scope
+            .host
+            .shared_get::<SharedModuleEffectivePolicyReader>()?
+            .0
+            .resolve(scope.tenant.id)
+            .await
+            .ok()?;
         let required = ["product", "media"];
         if !required.iter().all(|slug| {
-            policy.decisions.iter().any(|row| row.module_slug == *slug && row.enabled)
+            policy
+                .decisions
+                .iter()
+                .any(|row| row.module_slug == *slug && row.enabled)
         }) {
             return None;
         }
         if !scope.channel_modules_available(&required).await.ok()? {
             return None;
         }
-        let remaining = scope.deadline.saturating_duration_since(tokio::time::Instant::now());
-        Some(resolve_shop_category_image_urls(&media, context.with_deadline(remaining), categories).await)
+        let remaining = scope
+            .deadline
+            .saturating_duration_since(tokio::time::Instant::now());
+        Some(
+            resolve_shop_category_image_urls(&media, context.with_deadline(remaining), categories)
+                .await,
+        )
     };
-    tokio::time::timeout_at(scope.deadline, read).await.ok().flatten().unwrap_or_default()
+    tokio::time::timeout_at(scope.deadline, read)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
 }
 
 #[cfg(feature = "ssr")]
@@ -398,15 +428,22 @@ async fn admit_product_buyer_request(
         .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
         .ok_or(())?;
     let policy = reader.0.resolve(tenant_id).await.map_err(|_| ())?;
-    if !policy.decisions.iter().any(|decision| {
-        decision.module_slug == "commerce" && decision.enabled
-    }) {
+    if !policy
+        .decisions
+        .iter()
+        .any(|decision| decision.module_slug == "commerce" && decision.enabled)
+    {
         return Err(());
     }
-    let channel_enabled =
-        super::channel_admission::modules_available(host, tenant_id, request, &["commerce"], deadline)
-            .await
-            .map_err(|_| ())?;
+    let channel_enabled = super::channel_admission::modules_available(
+        host,
+        tenant_id,
+        request,
+        &["commerce"],
+        deadline,
+    )
+    .await
+    .map_err(|_| ())?;
     if !channel_enabled {
         return Err(());
     }
@@ -426,9 +463,16 @@ pub(super) struct ProductBuyerScope {
 
 #[cfg(feature = "ssr")]
 impl ProductBuyerScope {
-    async fn channel_modules_available(&self, modules: &[&str]) -> Result<bool, rustok_api::PortError> {
+    async fn channel_modules_available(
+        &self,
+        modules: &[&str],
+    ) -> Result<bool, rustok_api::PortError> {
         super::channel_admission::modules_available(
-            &self.host, self.tenant.id, &self.request, modules, self.deadline,
+            &self.host,
+            self.tenant.id,
+            &self.request,
+            modules,
+            self.deadline,
         )
         .await
     }
@@ -516,12 +560,11 @@ pub(super) async fn resolve_image_urls<'a>(
     locale: &str,
     images: impl IntoIterator<Item = (uuid::Uuid, &'a mut String)>,
 ) {
-    use rustok_product::media_presentation::{
-        MediaPublicImageProvider, resolve_product_image_url,
-    };
+    use rustok_product::media_presentation::{MediaPublicImageProvider, resolve_product_image_url};
 
     let provider = scope.host.shared_get::<MediaPublicImageProvider>();
-    let context = product_read_context(scope, locale.to_owned(), scope.request.channel_slug.clone());
+    let context =
+        product_read_context(scope, locale.to_owned(), scope.request.channel_slug.clone());
     let mut targets = Vec::new();
     let mut requests = Vec::new();
     for (media_id, url) in images {
@@ -532,11 +575,14 @@ pub(super) async fn resolve_image_urls<'a>(
     let mut jobs = tokio::task::JoinSet::new();
     loop {
         while jobs.len() < 16 {
-            let Some((index, (media_id, url))) = pending.next() else { break; };
+            let Some((index, (media_id, url))) = pending.next() else {
+                break;
+            };
             let provider = provider.clone();
             let context = context.clone();
             jobs.spawn(async move {
-                let resolved = resolve_product_image_url(provider.as_ref(), context, media_id, &url).await;
+                let resolved =
+                    resolve_product_image_url(provider.as_ref(), context, media_id, &url).await;
                 (index, resolved)
             });
         }
@@ -544,7 +590,10 @@ pub(super) async fn resolve_image_urls<'a>(
             Ok(Some(Ok((index, Some(url))))) => *targets[index] = url,
             Ok(Some(Ok((_, None)))) => {}
             Ok(Some(Err(error))) => {
-                tracing::debug!(cancelled = error.is_cancelled(), "Product image lookup did not complete");
+                tracing::debug!(
+                    cancelled = error.is_cancelled(),
+                    "Product image lookup did not complete"
+                );
             }
             _ => break,
         }
@@ -608,7 +657,9 @@ async fn read_recommendations_for_detail(
     currency_code: Option<String>,
 ) -> rustok_product_relations_storefront::ProductRecommendations {
     use rustok_product_relations::storefront::ProductRecommendations;
-    use rustok_product_relations_storefront::{RecommendationPrice, RelatedProduct, RelatedProductImage};
+    use rustok_product_relations_storefront::{
+        RecommendationPrice, RelatedProduct, RelatedProductImage,
+    };
 
     let result = tokio::time::timeout_at(scope.deadline, async {
         use rustok_api::module_policy::SharedModuleEffectivePolicyReader;
@@ -621,23 +672,33 @@ async fn read_recommendations_for_detail(
         };
         const REQUIRED_MODULES: [&str; 2] = ["product", "product_relations"];
         if !REQUIRED_MODULES.into_iter().all(|slug| {
-            policy.decisions.iter().any(|decision| decision.module_slug == slug && decision.enabled)
+            policy
+                .decisions
+                .iter()
+                .any(|decision| decision.module_slug == slug && decision.enabled)
         }) {
             return (ProductRecommendations::default(), false);
         }
-        if !scope.channel_modules_available(&REQUIRED_MODULES).await.unwrap_or(false) {
+        if !scope
+            .channel_modules_available(&REQUIRED_MODULES)
+            .await
+            .unwrap_or(false)
+        {
             return (ProductRecommendations::default(), false);
         }
-        let pricing_enabled = policy.decisions.iter().any(|decision| {
-            decision.module_slug == "pricing" && decision.enabled
-        });
+        let pricing_enabled = policy
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == "pricing" && decision.enabled);
         let products = match rustok_product_relations::storefront::read_product_recommendations(
             scope.host.db_clone(),
             product_read_port(scope),
             product_read_context(scope, locale.to_owned(), scope.request.channel_slug.clone()),
             product_id,
             scope.tenant.default_locale.clone(),
-        ).await {
+        )
+        .await
+        {
             Ok(products) => products,
             Err(error) => {
                 tracing::debug!(kind = ?error.kind, "Related products projection unavailable");
@@ -645,22 +706,30 @@ async fn read_recommendations_for_detail(
             }
         };
         (products, pricing_enabled)
-    }).await;
+    })
+    .await;
     let (mut recommendations, pricing_enabled) = result.unwrap_or_default();
     let currency_code = crate::catalog_controls::normalize_currency_code(currency_code);
-    let pricing_cards = (pricing_enabled && currency_code.is_some()
+    let pricing_cards = (pricing_enabled
+        && currency_code.is_some()
         && !(recommendations.related.is_empty() && recommendations.accessories.is_empty()))
-        .then(|| ProductRecommendations {
-            related: recommendations.related.clone(),
-            accessories: recommendations.accessories.clone(),
-        });
+    .then(|| ProductRecommendations {
+        related: recommendations.related.clone(),
+        accessories: recommendations.accessories.clone(),
+    });
     let price_lookup = async {
         let mut cards = pricing_cards?;
         let (Some(currency_code), Some(channel_id), Some(channel_slug)) = (
             currency_code,
             scope.request.channel_id.filter(|id| !id.is_nil()),
-            scope.request.channel_slug.as_deref().filter(|slug| !slug.trim().is_empty()),
-        ) else { return None; };
+            scope
+                .request
+                .channel_slug
+                .as_deref()
+                .filter(|slug| !slug.trim().is_empty()),
+        ) else {
+            return None;
+        };
         if !scope.channel_modules_available(&["pricing"]).await.ok()? {
             return None;
         }
@@ -675,20 +744,31 @@ async fn read_recommendations_for_detail(
             product_read_context(scope, locale.to_owned(), Some(channel_slug.to_owned())),
             currency_code,
             channel_id,
-        ).await.ok()?;
+        )
+        .await
+        .ok()?;
         Some(cards)
     };
     let (_, priced_cards) = tokio::join!(
         resolve_image_urls(
             scope,
             locale,
-            recommendations.related.iter_mut().chain(&mut recommendations.accessories).filter_map(|product| {
-                product.image.as_mut().map(|image| (image.media_id, &mut image.url))
-            }),
+            recommendations
+                .related
+                .iter_mut()
+                .chain(&mut recommendations.accessories)
+                .filter_map(|product| {
+                    product
+                        .image
+                        .as_mut()
+                        .map(|image| (image.media_id, &mut image.url))
+                }),
         ),
         tokio::time::timeout_at(scope.deadline, price_lookup),
     );
-    let prices: std::collections::HashMap<_, _> = priced_cards.ok().flatten()
+    let prices: std::collections::HashMap<_, _> = priced_cards
+        .ok()
+        .flatten()
         .into_iter()
         .flat_map(|cards| cards.related.into_iter().chain(cards.accessories))
         .filter_map(|card| card.price_from.map(|price| (card.id, price)))
@@ -703,34 +783,54 @@ async fn read_recommendations_for_detail(
             compare_at_amount: price.compare_at_amount.map(|amount| amount.to_string()),
             on_sale: price.on_sale,
         }),
-        image: product.image.filter(|image| !image.url.is_empty()).map(|image| RelatedProductImage {
-            media_id: image.media_id,
-            url: image.url,
-            alt_text: image.alt_text,
-            position: image.position,
-        }),
+        image: product
+            .image
+            .filter(|image| !image.url.is_empty())
+            .map(|image| RelatedProductImage {
+                media_id: image.media_id,
+                url: image.url,
+                alt_text: image.alt_text,
+                position: image.position,
+            }),
     };
     rustok_product_relations_storefront::ProductRecommendations {
         related: recommendations.related.into_iter().map(map_card).collect(),
-        accessories: recommendations.accessories.into_iter().map(map_card).collect(),
+        accessories: recommendations
+            .accessories
+            .into_iter()
+            .map(map_card)
+            .collect(),
     }
 }
 
 #[cfg(feature = "ssr")]
-async fn storefront_catalog_module_enabled(scope: &ProductBuyerScope, owner: &str) -> Result<bool, ServerFnError> {
+async fn storefront_catalog_module_enabled(
+    scope: &ProductBuyerScope,
+    owner: &str,
+) -> Result<bool, ServerFnError> {
     use rustok_api::module_policy::SharedModuleEffectivePolicyReader;
     let required = ["product", owner];
 
-    let reader = scope.host.shared_get::<SharedModuleEffectivePolicyReader>()
+    let reader = scope
+        .host
+        .shared_get::<SharedModuleEffectivePolicyReader>()
         .ok_or_else(map_product_internal_error)?;
-    let policy = reader.0.resolve(scope.tenant.id).await.map_err(|_| map_product_internal_error())?;
+    let policy = reader
+        .0
+        .resolve(scope.tenant.id)
+        .await
+        .map_err(|_| map_product_internal_error())?;
     if !required.into_iter().all(|slug| {
-        policy.decisions.iter().any(|decision| decision.module_slug == slug && decision.enabled)
+        policy
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == slug && decision.enabled)
     }) {
         return Ok(false);
     }
 
-    scope.channel_modules_available(&required)
+    scope
+        .channel_modules_available(&required)
         .await
         .map_err(|_| map_product_internal_error())
 }
@@ -744,22 +844,32 @@ async fn read_admitted_storefront_brand(
     use rustok_brand::BrandReadPort;
 
     tokio::time::timeout_at(scope.deadline, async {
-        if !storefront_catalog_module_enabled(scope, "brand").await.ok()? {
+        if !storefront_catalog_module_enabled(scope, "brand")
+            .await
+            .ok()?
+        {
             return None;
         }
         let brand_owner = rustok_brand::BrandService::new(scope.host.db_clone());
         let brand = BrandReadPort::get_brand(&brand_owner, scope.tenant.id, brand_id, Some(locale))
-            .await.ok().flatten()?;
+            .await
+            .ok()
+            .flatten()?;
         (brand.tenant_id == scope.tenant.id && brand.id == brand_id && brand.is_active)
             .then_some(brand)
-    }).await.ok().flatten()
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 pub(super) async fn fetch_catalog_brands(
     locale: Option<String>,
     search: Option<String>,
 ) -> Result<Option<crate::model::CatalogBrandDirectory>, ApiError> {
-    storefront_catalog_brands_native(locale, search).await.map_err(ApiError::from)
+    storefront_catalog_brands_native(locale, search)
+        .await
+        .map_err(ApiError::from)
 }
 
 #[server(
@@ -781,24 +891,40 @@ async fn storefront_catalog_brands_native(
             }
             let locale = scope.locale(locale.as_deref());
             let owner = BrandService::new(scope.host.db_clone());
-            let directory = BrandReadPort::storefront_directory(&owner, scope.tenant.id, &locale, search.as_deref())
-                .await
-                .map_err(|err| match err {
-                    rustok_brand::BrandError::InvalidInput(_) => ServerFnError::new("Invalid Brand directory search"),
-                    _ => ServerFnError::new("Brand directory is unavailable"),
-                })?;
+            let directory = BrandReadPort::storefront_directory(
+                &owner,
+                scope.tenant.id,
+                &locale,
+                search.as_deref(),
+            )
+            .await
+            .map_err(|err| match err {
+                rustok_brand::BrandError::InvalidInput(_) => {
+                    ServerFnError::new("Invalid Brand directory search")
+                }
+                _ => ServerFnError::new("Brand directory is unavailable"),
+            })?;
             Ok(Some(crate::model::CatalogBrandDirectory {
-                entries: directory.entries.into_iter().map(|entry| crate::model::CatalogBrandOption {
-                    id: entry.id, name: entry.name,
-                }).collect(),
+                entries: directory
+                    .entries
+                    .into_iter()
+                    .map(|entry| crate::model::CatalogBrandOption {
+                        id: entry.id,
+                        name: entry.name,
+                    })
+                    .collect(),
                 has_more: directory.has_more,
             }))
-        }).await.map_err(|_| ServerFnError::new("Brand directory read exceeded its request budget"))?
+        })
+        .await
+        .map_err(|_| ServerFnError::new("Brand directory read exceeded its request budget"))?
     }
     #[cfg(not(feature = "ssr"))]
     {
         let _ = (locale, search);
-        Err(ServerFnError::new("Product catalog brands requires the SSR server"))
+        Err(ServerFnError::new(
+            "Product catalog brands requires the SSR server",
+        ))
     }
 }
 
@@ -810,17 +936,26 @@ pub(super) async fn catalog_price_filter_probe(
 ) -> Result<bool, ServerFnError> {
     if filter_active {
         let enabled = tokio::time::timeout_at(
-            scope.deadline, storefront_catalog_module_enabled(scope, "pricing"),
-        ).await.map_err(|_| map_product_internal_error())??;
+            scope.deadline,
+            storefront_catalog_module_enabled(scope, "pricing"),
+        )
+        .await
+        .map_err(|_| map_product_internal_error())??;
         if !enabled {
-            return Err(ServerFnError::new("Price filtering is not available in this storefront"));
+            return Err(ServerFnError::new(
+                "Price filtering is not available in this storefront",
+            ));
         }
         Ok(requested)
     } else if requested {
-        Ok(matches!(tokio::time::timeout(
-            std::time::Duration::from_millis(150),
-            storefront_catalog_module_enabled(scope, "pricing"),
-        ).await, Ok(Ok(true))))
+        Ok(matches!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(150),
+                storefront_catalog_module_enabled(scope, "pricing"),
+            )
+            .await,
+            Ok(Ok(true))
+        ))
     } else {
         Ok(false)
     }
@@ -833,8 +968,14 @@ pub(super) async fn require_admitted_catalog_brand(
     locale: &str,
 ) -> Result<(), ServerFnError> {
     if let Some(id) = brand_id {
-        if id.is_nil() || read_admitted_storefront_brand(scope, id, locale).await.is_none() {
-            return Err(ServerFnError::new("Brand is not available in this storefront"));
+        if id.is_nil()
+            || read_admitted_storefront_brand(scope, id, locale)
+                .await
+                .is_none()
+        {
+            return Err(ServerFnError::new(
+                "Brand is not available in this storefront",
+            ));
         }
     }
     Ok(())
@@ -852,25 +993,36 @@ async fn read_same_brand_for_detail(
     use rustok_product::StorefrontProductListQuery;
 
     let mut cards = tokio::time::timeout_at(scope.deadline, async {
-        let runtime = scope.host.shared_get::<rustok_product::ProductStorefrontCatalogListRuntime>()?;
+        let runtime = scope
+            .host
+            .shared_get::<rustok_product::ProductStorefrontCatalogListRuntime>()?;
         let public_channel_slug = scope.request.channel_slug.clone();
-        let list = runtime.list_filtered_published_products(
-            product_read_context(scope, locale.to_owned(), public_channel_slug.clone()),
-            rustok_product::FilteredPublishedProductsRequest {
-                brand_id: Some(admitted_brand_id),
-                locale: Some(locale.to_owned()),
-                fallback_locale: Some(scope.tenant.default_locale.clone()),
-                public_channel_slug,
-                query: StorefrontProductListQuery::default().with_pagination(1, SAME_BRAND_PAGE_SIZE),
-            },
-        ).await.ok()?;
+        let list = runtime
+            .list_filtered_published_products(
+                product_read_context(scope, locale.to_owned(), public_channel_slug.clone()),
+                rustok_product::FilteredPublishedProductsRequest {
+                    brand_id: Some(admitted_brand_id),
+                    locale: Some(locale.to_owned()),
+                    fallback_locale: Some(scope.tenant.default_locale.clone()),
+                    public_channel_slug,
+                    query: StorefrontProductListQuery::default()
+                        .with_pagination(1, SAME_BRAND_PAGE_SIZE),
+                },
+            )
+            .await
+            .ok()?;
         if list.applied_brand_id != Some(admitted_brand_id) {
             return None;
         }
         Some(same_brand_cards(
             product_id,
-            list.items.into_iter().take(SAME_BRAND_PAGE_SIZE as usize)
-                .filter(|item| item.status == rustok_product::dto::ProductStatus::Active && item.published_at.is_some())
+            list.items
+                .into_iter()
+                .take(SAME_BRAND_PAGE_SIZE as usize)
+                .filter(|item| {
+                    item.status == rustok_product::dto::ProductStatus::Active
+                        && item.published_at.is_some()
+                })
                 .map(|item| SameBrandCard {
                     id: item.id,
                     title: item.title,
@@ -881,10 +1033,21 @@ async fn read_same_brand_for_detail(
                     }),
                 }),
         ))
-    }).await.ok().flatten().unwrap_or_default();
-    resolve_image_urls(scope, locale, cards.iter_mut().filter_map(|card| {
-        card.primary_image.as_mut().map(|image| (image.media_id, &mut image.url))
-    })).await;
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+    resolve_image_urls(
+        scope,
+        locale,
+        cards.iter_mut().filter_map(|card| {
+            card.primary_image
+                .as_mut()
+                .map(|image| (image.media_id, &mut image.url))
+        }),
+    )
+    .await;
     cards
 }
 
@@ -900,13 +1063,15 @@ async fn read_brand_for_detail(
     if omit_same_brand && !include_primary_brand {
         return (None, Vec::new());
     }
-    let Some(brand_id) = brand_id else { return (None, Vec::new()); };
+    let Some(brand_id) = brand_id else {
+        return (None, Vec::new());
+    };
     let Some(brand) = read_admitted_storefront_brand(scope, brand_id, locale).await else {
         return (None, Vec::new());
     };
-    let name = include_primary_brand.then(|| {
-        crate::core::verified_primary_brand_name(brand_id, brand.id, &brand.name)
-    }).flatten();
+    let name = include_primary_brand
+        .then(|| crate::core::verified_primary_brand_name(brand_id, brand.id, &brand.name))
+        .flatten();
     let cards = if omit_same_brand {
         Vec::new()
     } else {
@@ -953,23 +1118,38 @@ async fn storefront_product_detail_native(
         )
         .await
         .map_err(map_product_port_error)?;
-        let Some(mut product) = product else { return Ok(None); };
+        let Some(mut product) = product else {
+            return Ok(None);
+        };
         let product_id = product.id;
         let brand_id = (product.tenant_id == scope.tenant.id
             && product.status == rustok_product::ProductStatus::Active
             && product.published_at.is_some())
-            .then(|| crate::core::sole_primary_brand(
-                product.brands.iter().map(|link| (link.is_primary, Some(link.brand_id))),
-            ))
-            .flatten();
+        .then(|| {
+            crate::core::sole_primary_brand(
+                product
+                    .brands
+                    .iter()
+                    .map(|link| (link.is_primary, Some(link.brand_id))),
+            )
+        })
+        .flatten();
         let (_, recommendations, (primary_brand_name, same_brand)) = tokio::join!(
             resolve_image_urls(
-                &scope, &locale,
-                product.images.iter_mut().map(|image| (image.media_id, &mut image.url)),
+                &scope,
+                &locale,
+                product
+                    .images
+                    .iter_mut()
+                    .map(|image| (image.media_id, &mut image.url)),
             ),
             read_recommendations_for_detail(&scope, product_id, &locale, currency_code),
             read_brand_for_detail(
-                &scope, product_id, brand_id, &locale, omit_same_brand,
+                &scope,
+                product_id,
+                brand_id,
+                &locale,
+                omit_same_brand,
                 include_primary_brand.unwrap_or(true),
             ),
         );
@@ -983,7 +1163,14 @@ async fn storefront_product_detail_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (product_id, handle, locale, currency_code, omit_same_brand, include_primary_brand);
+        let _ = (
+            product_id,
+            handle,
+            locale,
+            currency_code,
+            omit_same_brand,
+            include_primary_brand,
+        );
         Err(ServerFnError::new(
             "Native product details require the SSR server",
         ))
@@ -1153,16 +1340,19 @@ mod filterable_search_option_tests {
             kind,
             name: id.to_owned(),
         };
-        let options = structural_category_options(rustok_product::services::storefront_category_options([
-            category(
-                "root",
-                rustok_product::services::CatalogCategoryKind::Structural,
-            ),
-            category(
-                "smart",
-                rustok_product::services::CatalogCategoryKind::Virtual,
-            ),
-        ]), Default::default());
+        let options = structural_category_options(
+            rustok_product::services::storefront_category_options([
+                category(
+                    "root",
+                    rustok_product::services::CatalogCategoryKind::Structural,
+                ),
+                category(
+                    "smart",
+                    rustok_product::services::CatalogCategoryKind::Virtual,
+                ),
+            ]),
+            Default::default(),
+        );
         let ids = options
             .into_iter()
             .map(|option| option.label)

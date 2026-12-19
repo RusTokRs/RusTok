@@ -72,7 +72,10 @@ fn stdout_failures_return_operational_error_in_every_output_mode() {
         (root, &["--help"]),
         (root, &["hygiene", "--path", "source.rs"]),
         (root, &["hygiene", "--path", "source.rs", "--json"]),
-        (root, &["hygiene", "--path", "source.rs", "--github-annotations"]),
+        (
+            root,
+            &["hygiene", "--path", "source.rs", "--github-annotations"],
+        ),
         (root, &["hotspots", "--path", "source.rs"]),
         (root, &["hotspots", "--path", "source.rs", "--json"]),
         (&repo, &["coverage"]),
@@ -80,7 +83,10 @@ fn stdout_failures_return_operational_error_in_every_output_mode() {
         (&repo, &["coverage", "--help"]),
     ];
     for (cwd, args) in cases {
-        let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_rustok-doctor"))
             .current_dir(cwd)
             .args(*args)
@@ -96,7 +102,10 @@ fn stdout_failures_return_operational_error_in_every_output_mode() {
 #[test]
 fn stderr_failure_does_not_panic_while_reporting_an_error() {
     let dir = TempDir::new().unwrap();
-    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let full = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_rustok-doctor"))
         .current_dir(dir.path())
         .arg("--invalid-option")
@@ -153,8 +162,14 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
-    assert_eq!(report["patterns"]["P-RUST-RAW-POINTER-ALIASING"], "owner_review");
-    assert_eq!(report["patterns"]["P-RUST-UNBOUNDED-RAW-LIFETIME"], "owner_review");
+    assert_eq!(
+        report["patterns"]["P-RUST-RAW-POINTER-ALIASING"],
+        "owner_review"
+    );
+    assert_eq!(
+        report["patterns"]["P-RUST-UNBOUNDED-RAW-LIFETIME"],
+        "owner_review"
+    );
     for rule in [
         "P-RUST-NAN-COMPARISON",
         "P-RUST-INTEGER-DIVISION-BEFORE-FLOAT",
@@ -238,7 +253,10 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
-    assert_eq!(report["patterns"]["P-RUST-DEFAULT-INVALID-STATE"], "owner_review");
+    assert_eq!(
+        report["patterns"]["P-RUST-DEFAULT-INVALID-STATE"],
+        "owner_review"
+    );
     for rule in [
         "P-RUST-OVERGENERALIZED-GENERICS",
         "P-RUST-REDUNDANT-COW",
@@ -249,9 +267,15 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
     assert_eq!(report["patterns"]["P-RUST-DEREF-ABUSE"], "owner_review");
-    assert_eq!(report["patterns"]["P-RUST-DYNAMIC-DISPATCH-HOTPATH"], "owner_review");
+    assert_eq!(
+        report["patterns"]["P-RUST-DYNAMIC-DISPATCH-HOTPATH"],
+        "owner_review"
+    );
     assert_eq!(report["patterns"]["P-RUST-FALSE-SHARING"], "owner_review");
-    assert_eq!(report["patterns"]["P-RUST-STRUCT-LAYOUT-PADDING"], "owner_review");
+    assert_eq!(
+        report["patterns"]["P-RUST-STRUCT-LAYOUT-PADDING"],
+        "owner_review"
+    );
     let total: u64 = ["source_rules", "compiler_rules", "owner_review"]
         .iter()
         .map(|&field| report[field].as_u64().unwrap())
@@ -271,7 +295,10 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     assert!(stderr.contains("Missing from docs/standards/logic-hygiene-patterns.md"));
     assert!(stderr.contains("P-LINT-SUPPRESSION"));
 
-    let mut headings = report["patterns"].as_object().unwrap().keys()
+    let mut headings = report["patterns"]
+        .as_object()
+        .unwrap()
+        .keys()
         .filter(|id| id.as_str() != "P-LINT-SUPPRESSION")
         .map(|id| format!("### {id}\n"))
         .collect::<String>();
@@ -283,7 +310,11 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("P-LINT-SUPPRESSION"));
     headings.push_str("| `P-LINT-SUPPRESSION` | Documented rule |\n");
     fs::write(catalog, headings).unwrap();
-    assert!(doctor(checkout.path(), &["coverage", "--json"]).status.success());
+    assert!(
+        doctor(checkout.path(), &["coverage", "--json"])
+            .status
+            .success()
+    );
 }
 
 #[test]
@@ -361,15 +392,31 @@ fn cargo_diagnostics_normalize_aliases_and_preserve_parallel_report_order() {
         let name = format!("file-{number:02}.rs");
         let alias = root.join("nested").join("..").join(&name);
         messages.push(compiler_message("static_mut_refs", &alias, 1, 1, line));
-        messages.push(compiler_message("let_underscore_lock", Path::new(&name), 1, 1, line));
+        messages.push(compiler_message(
+            "let_underscore_lock",
+            Path::new(&name),
+            1,
+            1,
+            line,
+        ));
         messages.push(compiler_message("let_underscore_lock", &alias, 1, 1, line));
     }
     let capture = root.join("cargo.jsonl");
     let run = |threads| {
-        doctor(root, &[
-            "hygiene", "--path", ".", "--cargo-diagnostics", "cargo.jsonl",
-            "--threads", threads, "--strict", "--json",
-        ])
+        doctor(
+            root,
+            &[
+                "hygiene",
+                "--path",
+                ".",
+                "--cargo-diagnostics",
+                "cargo.jsonl",
+                "--threads",
+                threads,
+                "--strict",
+                "--json",
+            ],
+        )
     };
     write_cargo_capture(&capture, &messages, Some(true));
     let serial = run("1");
@@ -392,7 +439,11 @@ fn cargo_diagnostics_normalize_aliases_and_preserve_parallel_report_order() {
     }
 
     let stale = compiler_message(
-        "static_mut_refs", Path::new("nested/../file-00.rs"), 1, 1, "stale source",
+        "static_mut_refs",
+        Path::new("nested/../file-00.rs"),
+        1,
+        1,
+        "stale source",
     );
     write_cargo_capture(&capture, &[stale], Some(true));
     let output = run("4");
@@ -500,18 +551,33 @@ fn cargo_diagnostics_join_selected_sources_and_existing_reports() {
     let findings = report["findings"].as_array().unwrap();
     assert_eq!(findings.len(), mappings.len());
     let mut csv = csv::Reader::from_path(root.join("out.csv")).unwrap();
-    let column = csv.headers().unwrap().iter().position(|name| name == "column").unwrap();
+    let column = csv
+        .headers()
+        .unwrap()
+        .iter()
+        .position(|name| name == "column")
+        .unwrap();
     let records: Vec<_> = csv.records().map(Result::unwrap).collect();
     assert_eq!(records.len(), findings.len());
     assert!(records.iter().all(|record| record.get(column) == Some("1")));
     let markdown = fs::read_to_string(root.join("out.md")).unwrap();
     assert!(markdown.contains("| Line | Column | Confidence |"));
     assert!(markdown.contains("| `selected.rs:1` | 1 | 1 |"));
-    let annotations = doctor(root, &[
-        "--path", "selected.rs", "--cargo-diagnostics", "cargo.jsonl", "--github-annotations",
-    ]);
+    let annotations = doctor(
+        root,
+        &[
+            "--path",
+            "selected.rs",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--github-annotations",
+        ],
+    );
     assert!(annotations.status.success());
-    assert!(String::from_utf8_lossy(&annotations.stdout).contains("file=selected.rs,line=1,col=1,title="));
+    assert!(
+        String::from_utf8_lossy(&annotations.stdout)
+            .contains("file=selected.rs,line=1,col=1,title=")
+    );
     let patch = fs::read_to_string(root.join("out.patch")).unwrap();
     for (code, id, kind, confidence) in mappings {
         let finding = findings
@@ -664,7 +730,16 @@ fn markdown_keeps_distinct_diagnostic_causes_and_escapes_prose() {
         "use alpha::A; use beta::B;\ninclude!(\"<tag>.rs\");\n",
     )
     .unwrap();
-    let output = doctor(root, &["--path", "source.rs", "--json", "--markdown-report", "out.md"]);
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            "source.rs",
+            "--json",
+            "--markdown-report",
+            "out.md",
+        ],
+    );
     assert!(output.status.success(), "{output:?}");
     let json: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(json["total_findings"], 3);
@@ -998,10 +1073,20 @@ fn patch_rejects_git_metadata_and_outside_paths_before_writing_reports() {
     fs::write(root.join(".git/source.rs"), "include!(\"local.rs\");\n").unwrap();
 
     for path in [".git/source.rs", external.to_str().unwrap()] {
-        let output = doctor(root, &[
-            "--path", path, "--csv", "out.csv", "--markdown-report", "out.md",
-            "--patch", "out.patch", "--json",
-        ]);
+        let output = doctor(
+            root,
+            &[
+                "--path",
+                path,
+                "--csv",
+                "out.csv",
+                "--markdown-report",
+                "out.md",
+                "--patch",
+                "out.patch",
+                "--json",
+            ],
+        );
         assert_eq!(output.status.code(), Some(2), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("--patch requires safe"));
         assert!(output.stdout.is_empty());
@@ -1026,7 +1111,10 @@ fn patch_rejects_working_tree_symlinks_but_preserves_staged_blob_semantics() {
     symlink("real/source.rs", root.join("alias.rs")).unwrap();
     symlink("real", root.join("linked")).unwrap();
     for path in ["alias.rs", "linked/source.rs"] {
-        let output = doctor(root, &["--path", path, "--csv", "out.csv", "--patch", "out.patch"]);
+        let output = doctor(
+            root,
+            &["--path", path, "--csv", "out.csv", "--patch", "out.patch"],
+        );
         assert_eq!(output.status.code(), Some(2), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("symbolic link"));
         assert!(!root.join("out.csv").exists());
@@ -1108,7 +1196,12 @@ fn changed_and_diff_select_complete_working_tree_files() {
 #[test]
 fn git_selectors_reject_unmerged_rust_and_manifests_even_with_clean_working_content() {
     for (name, base, ours, theirs) in [
-        ("source.rs", "fn base() {}\n", "fn ours() {}\n", "fn theirs() {}\n"),
+        (
+            "source.rs",
+            "fn base() {}\n",
+            "fn ours() {}\n",
+            "fn theirs() {}\n",
+        ),
         (
             "Cargo.toml",
             "[dependencies]\nhelper = '1'\n",
@@ -1149,7 +1242,10 @@ fn git_selectors_reject_unmerged_rust_and_manifests_even_with_clean_working_cont
             let output = doctor(root, &args);
             assert_eq!(output.status.code(), Some(2), "{name} {args:?}: {output:?}");
             let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(stderr.contains("Unmerged") && stderr.contains(name), "{stderr}");
+            assert!(
+                stderr.contains("Unmerged") && stderr.contains(name),
+                "{stderr}"
+            );
             assert!(output.stdout.is_empty());
             assert!(!root.join("out.csv").exists());
         }
@@ -1306,13 +1402,24 @@ fn only_new_preserves_distinct_dependency_causes_on_unchanged_or_renamed_lines()
     )
     .unwrap();
     git(root, &["add", "."]);
-    git(root, &[
-        "-c", "user.name=Doctor Test", "-c", "user.email=doctor@example.invalid",
-        "commit", "-qm", "baseline",
-    ]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
 
     let check = |expected_existing, expected_file: &str| {
-        let output = doctor(root, &["--diff", "HEAD", "--only-new", "--strict", "--json"]);
+        let output = doctor(
+            root,
+            &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+        );
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["baseline"]["existing_findings"], expected_existing);
@@ -1386,7 +1493,11 @@ fn parallel_scan_keeps_findings_in_file_order() {
         )
         .unwrap();
     }
-    fs::write(root.join("file-08.rs"), "include!(\"child.rs\");\nfn broken(").unwrap();
+    fs::write(
+        root.join("file-08.rs"),
+        "include!(\"child.rs\");\nfn broken(",
+    )
+    .unwrap();
     let serial = doctor(root, &["--path", ".", "--threads", "1", "--json"]);
     let parallel = doctor(root, &["--path", ".", "--threads", "4", "--json"]);
     assert!(
@@ -1633,8 +1744,12 @@ fn report_outputs_cannot_replace_or_create_cargo_manifests() {
     let output = doctor(
         root,
         &[
-            "--path", "nested", "--csv", "clean.csv",
-            "--markdown-report", "nested/Cargo.toml",
+            "--path",
+            "nested",
+            "--csv",
+            "clean.csv",
+            "--markdown-report",
+            "nested/Cargo.toml",
         ],
     );
     assert_eq!(output.status.code(), Some(2), "{output:?}");
@@ -1751,7 +1866,11 @@ fn hotspots_measure_staged_contents() {
 fn confidence_and_severity_filters_cannot_hide_gate_findings() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
-    fs::write(root.join("source.rs"), "include!(\"local.rs\");\nfn run(v: Option<u8>) { v.unwrap(); }\n").unwrap();
+    fs::write(
+        root.join("source.rs"),
+        "include!(\"local.rs\");\nfn run(v: Option<u8>) { v.unwrap(); }\n",
+    )
+    .unwrap();
     for args in [
         &["--severity", "P0", "--fail-on", "P1"][..],
         &["--severity", "P1", "--strict"][..],
@@ -1772,7 +1891,11 @@ fn confidence_and_severity_filters_cannot_hide_gate_findings() {
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         let findings = report["findings"].as_array().unwrap();
         assert!(!findings.is_empty());
-        assert!(findings.iter().all(|finding| finding["confidence"] == confidence));
+        assert!(
+            findings
+                .iter()
+                .all(|finding| finding["confidence"] == confidence)
+        );
     }
 }
 
@@ -1780,15 +1903,35 @@ fn confidence_and_severity_filters_cannot_hide_gate_findings() {
 fn incomplete_ast_scan_reports_lexical_findings_and_fails_gates() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
-    fs::write(root.join("broken.rs"), "include!(\"local.rs\");\nfn broken(").unwrap();
-    let args = ["--path", "broken.rs", "--json", "--markdown-report", "report.md"];
+    fs::write(
+        root.join("broken.rs"),
+        "include!(\"local.rs\");\nfn broken(",
+    )
+    .unwrap();
+    let args = [
+        "--path",
+        "broken.rs",
+        "--json",
+        "--markdown-report",
+        "report.md",
+    ];
     let output = doctor(root, &args);
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(report["findings"].as_array().unwrap().iter().any(|finding| finding["pattern_id"] == "P-ZERO-INCLUDE"));
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["pattern_id"] == "P-ZERO-INCLUDE")
+    );
     assert_eq!(report["ast_parse_failures"][0]["file"], "broken.rs");
     assert_eq!(report["ast_parse_failures"][0]["baseline"], false);
-    assert!(fs::read_to_string(root.join("report.md")).unwrap().contains("AST coverage incomplete"));
+    assert!(
+        fs::read_to_string(root.join("report.md"))
+            .unwrap()
+            .contains("AST coverage incomplete")
+    );
 
     let gated = doctor(root, &[&args[..], &["--strict"]].concat());
     assert_eq!(gated.status.code(), Some(2), "{gated:?}");
@@ -1806,9 +1949,23 @@ fn incomplete_baseline_ast_cannot_pass_a_new_findings_gate() {
     git(root, &["init", "-q", "--template="]);
     fs::write(root.join("source.rs"), "fn broken(").unwrap();
     git(root, &["add", "source.rs"]);
-    git(root, &["-c", "user.name=Doctor", "-c", "user.email=doctor@example.invalid", "commit", "-qm", "baseline"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
     fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
-    let output = doctor(root, &["--diff", "HEAD", "--only-new", "--strict", "--json"]);
+    let output = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["total_findings"], 0);
@@ -1824,7 +1981,10 @@ fn report_groups_do_not_mislabel_mixed_severity_for_one_pattern() {
         root.join("source.rs"),
         "fn convert(items: &[u8]) {\n    let a = u64::try_from(items.len()).unwrap();\n    let b = u32::try_from(items.len()).unwrap();\n}\n",
     ).unwrap();
-    let output = doctor(root, &["--path", "source.rs", "--markdown-report", "report.md"]);
+    let output = doctor(
+        root,
+        &["--path", "source.rs", "--markdown-report", "report.md"],
+    );
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let markdown = fs::read_to_string(root.join("report.md")).unwrap();
@@ -1843,10 +2003,22 @@ fn parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes() {
         fs::write(
             root.join(format!("file-{number:02}.rs")),
             "include!(\"existing.rs\");\n",
-        ).unwrap();
+        )
+        .unwrap();
     }
     git(root, &["add", "."]);
-    git(root, &["-c", "user.name=Doctor Test", "-c", "user.email=doctor@example.invalid", "commit", "-qm", "baseline"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
     for number in 0..24 {
         fs::write(
             root.join(format!("file-{number:02}.rs")),
@@ -1855,12 +2027,26 @@ fn parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes() {
             } else {
                 "\ninclude!(\"existing.rs\");\nfn unwrap_value(v: Option<u8>) { v.unwrap(); }\n"
             },
-        ).unwrap();
+        )
+        .unwrap();
     }
 
     let run = |threads, patch| {
-        doctor(root, &["--diff", "HEAD", "--only-new", "--confidence", "high",
-            "--threads", threads, "--json", "--patch", patch])
+        doctor(
+            root,
+            &[
+                "--diff",
+                "HEAD",
+                "--only-new",
+                "--confidence",
+                "high",
+                "--threads",
+                threads,
+                "--json",
+                "--patch",
+                patch,
+            ],
+        )
     };
     let serial = run("1", "serial.patch");
     let parallel = run("4", "parallel.patch");
@@ -1871,7 +2057,10 @@ fn parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes() {
     assert_eq!(report["baseline"]["existing_findings"], 24);
     assert_eq!(report["total_findings"], 12);
     let patch = fs::read_to_string(root.join("serial.patch")).unwrap();
-    assert_eq!(patch, fs::read_to_string(root.join("parallel.patch")).unwrap());
+    assert_eq!(
+        patch,
+        fs::read_to_string(root.join("parallel.patch")).unwrap()
+    );
     assert_eq!(patch.matches("REMEDIATION (P-ZERO-INCLUDE").count(), 12);
     assert!(!patch.contains("file-01.rs"));
     git(root, &["apply", "--check", "serial.patch"]);
@@ -1884,9 +2073,9 @@ fn benchmark_parallel_hygiene() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     // Many independent files, predictable findings, and enough work to exercise workers.
-    let source = (0..64).map(|index| {
-        format!("fn run_{index}(v: Option<u8>) {{ let _ = v.unwrap(); }}\n")
-    }).collect::<String>();
+    let source = (0..64)
+        .map(|index| format!("fn run_{index}(v: Option<u8>) {{ let _ = v.unwrap(); }}\n"))
+        .collect::<String>();
     for index in 0..128 {
         fs::write(root.join(format!("file-{index:03}.rs")), &source).unwrap();
     }
@@ -1902,7 +2091,10 @@ fn benchmark_parallel_hygiene() {
             } else {
                 reference = Some(output.stdout);
             }
-            eprintln!("threads={threads} iteration={iteration} files=128 functions=8192 elapsed_ms={}", elapsed.as_millis());
+            eprintln!(
+                "threads={threads} iteration={iteration} files=128 functions=8192 elapsed_ms={}",
+                elapsed.as_millis()
+            );
         }
     }
 }
@@ -1920,8 +2112,17 @@ fn report_outputs_reject_hard_links_and_dangling_symlinks_before_writing() {
     assert_eq!(fs::read(root.join("source.rs")).unwrap(), original);
 
     std::os::unix::fs::symlink(root.join("missing"), root.join("dangling.md")).unwrap();
-    let output = doctor(root, &["--path", "source.rs", "--csv", "clean.csv",
-        "--markdown-report", "dangling.md"]);
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            "source.rs",
+            "--csv",
+            "clean.csv",
+            "--markdown-report",
+            "dangling.md",
+        ],
+    );
     assert_eq!(output.status.code(), Some(2));
     assert!(!root.join("clean.csv").exists());
     assert!(!root.join("missing").exists());
@@ -1934,7 +2135,10 @@ fn markdown_escapes_unusual_source_paths() {
     let root = dir.path();
     let name = "pipe|tick`\nline.rs";
     fs::write(root.join(name), "include!(\"local.rs\");\n").unwrap();
-    let output = doctor(root, &["--path", name, "--json", "--markdown-report", "out.md"]);
+    let output = doctor(
+        root,
+        &["--path", name, "--json", "--markdown-report", "out.md"],
+    );
     assert!(output.status.success(), "{output:?}");
     let json: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(json["findings"][0]["file"], name);
@@ -1951,25 +2155,53 @@ fn shifted_sync_guard_baseline_preserves_cause_but_not_a_different_guard() {
     let source = "async fn run() {\n    let first = a.lock();\n    let second = b.lock();\n    remote().await;\n}\n";
     fs::write(root.join("source.rs"), source).unwrap();
     git(root, &["add", "source.rs"]);
-    git(root, &["-c", "user.name=Doctor", "-c", "user.email=doctor@example.invalid",
-        "commit", "-qm", "baseline"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
     let shifted = format!("\n\n{source}");
     fs::write(root.join("source.rs"), &shifted).unwrap();
     let output = doctor(root, &["--diff", "HEAD", "--only-new", "--json"]);
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(report["baseline"]["existing_findings"].as_u64().unwrap() >= 2);
-    assert!(report["findings"].as_array().unwrap().iter()
-        .all(|finding| finding["pattern_id"] != "P-SYNC-LOCK-AWAIT"));
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| finding["pattern_id"] != "P-SYNC-LOCK-AWAIT")
+    );
 
-    fs::write(root.join("source.rs"), shifted.replace("let second", "let changed")).unwrap();
+    fs::write(
+        root.join("source.rs"),
+        shifted.replace("let second", "let changed"),
+    )
+    .unwrap();
     let output = doctor(root, &["--diff", "HEAD", "--only-new", "--json"]);
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let guards: Vec<_> = report["findings"].as_array().unwrap().iter()
-        .filter(|finding| finding["pattern_id"] == "P-SYNC-LOCK-AWAIT").collect();
+    let guards: Vec<_> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["pattern_id"] == "P-SYNC-LOCK-AWAIT")
+        .collect();
     assert_eq!(guards.len(), 1);
-    assert!(guards[0]["message"].as_str().unwrap().contains("'changed' from line 5"));
+    assert!(
+        guards[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("'changed' from line 5")
+    );
 }
 
 #[test]
@@ -1984,17 +2216,42 @@ fn migrated_rule_baseline_preserves_shifted_identity_and_added_occurrences() {
 "#;
     fs::write(root.join("source.rs"), source).unwrap();
     git(root, &["add", "source.rs"]);
-    git(root, &["-c", "user.name=Doctor Test", "-c",
-        "user.email=doctor@example.invalid", "commit", "-qm", "baseline"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
 
     let rules = ["P-RAW-SQL-INTERP", "P-RUST-IGNORED-VALIDATION-RESULT"];
     let shifted = format!("\n// Shifted without changing the finding.\n{source}");
     fs::write(root.join("source.rs"), &shifted).unwrap();
-    let unchanged = doctor(root, &["hygiene", "--diff", "HEAD", "--only-new", "--strict", "--json"]);
+    let unchanged = doctor(
+        root,
+        &[
+            "hygiene",
+            "--diff",
+            "HEAD",
+            "--only-new",
+            "--strict",
+            "--json",
+        ],
+    );
     assert!(unchanged.status.success(), "{unchanged:?}");
     let unchanged_report: Value = serde_json::from_slice(&unchanged.stdout).unwrap();
     assert_eq!(unchanged_report["total_findings"], 0);
-    assert!(unchanged_report["baseline"]["existing_findings"].as_u64().unwrap() >= 2);
+    assert!(
+        unchanged_report["baseline"]["existing_findings"]
+            .as_u64()
+            .unwrap()
+            >= 2
+    );
 
     // Add one more occurrence of each rule, with exactly the same source
     // line content. Each baseline occurrence may offset at most one finding.
@@ -2005,25 +2262,46 @@ fn migrated_rule_baseline_preserves_shifted_identity_and_added_occurrences() {
     let full_report: Value = serde_json::from_slice(&full.stdout).unwrap();
     let full_findings = full_report["findings"].as_array().unwrap();
     for rule in rules {
-        assert_eq!(full_findings.iter().filter(|finding| finding["pattern_id"] == rule).count(),
-            2, "{rule}: {full_report}");
+        assert_eq!(
+            full_findings
+                .iter()
+                .filter(|finding| finding["pattern_id"] == rule)
+                .count(),
+            2,
+            "{rule}: {full_report}"
+        );
     }
 
-    let args = ["hygiene", "--diff", "HEAD", "--only-new", "--strict", "--json",
-        "--csv", "new.csv", "--markdown-report", "new.md"];
+    let args = [
+        "hygiene",
+        "--diff",
+        "HEAD",
+        "--only-new",
+        "--strict",
+        "--json",
+        "--csv",
+        "new.csv",
+        "--markdown-report",
+        "new.md",
+    ];
     let added = doctor(root, &args);
     // Strict mode fails only on high-confidence findings; these two rules are heuristic.
     assert_eq!(added.status.code(), Some(0), "{added:?}");
     let report: Value = serde_json::from_slice(&added.stdout).unwrap();
     let findings = report["findings"].as_array().unwrap();
     for (rule, evidence) in [(rules[0], "lexical"), (rules[1], "ast")] {
-        let matches: Vec<_> = findings.iter()
-            .filter(|finding| finding["pattern_id"] == rule).collect();
+        let matches: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding["pattern_id"] == rule)
+            .collect();
         assert_eq!(matches.len(), 1, "{rule}: {report}");
         assert_eq!(matches[0]["evidence"]["kind"], evidence);
         assert_eq!(matches[0]["file"], "source.rs");
     }
-    assert_eq!(report["baseline"]["existing_findings"], unchanged_report["baseline"]["existing_findings"]);
+    assert_eq!(
+        report["baseline"]["existing_findings"],
+        unchanged_report["baseline"]["existing_findings"]
+    );
     let mut csv = csv::Reader::from_path(root.join("new.csv")).unwrap();
     assert_eq!(csv.records().count(), findings.len());
     let markdown = fs::read_to_string(root.join("new.md")).unwrap();

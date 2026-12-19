@@ -67,18 +67,22 @@ async fn storefront_order_fetch_native(
         if order_id.is_nil() {
             return Ok(None);
         }
-        let order = match reads.read_order_projection(
-            context,
-            ReadOrderProjectionRequest {
-                order_id,
-                tenant_default_locale: Some(tenant.default_locale),
-            },
-        ).await {
+        let order = match reads
+            .read_order_projection(
+                context,
+                ReadOrderProjectionRequest {
+                    order_id,
+                    tenant_default_locale: Some(tenant.default_locale),
+                },
+            )
+            .await
+        {
             Ok(order) => order,
             Err(error) if error.code == "order.order_not_found" => return Ok(None),
             Err(error) => return Err(order_read_error(error)),
         };
-        if order.id != order_id || order.tenant_id != tenant.id
+        if order.id != order_id
+            || order.tenant_id != tenant.id
             || order.customer_id != Some(customer_id)
         {
             return Ok(None);
@@ -109,19 +113,24 @@ async fn storefront_orders_fetch_native(
         let (reads, context, tenant, customer_id) = admitted_order_reads().await?;
         let page = page.unwrap_or(1).max(1);
         let per_page = per_page.unwrap_or(20).clamp(1, 100);
-        let result = reads.list_order_projections(
-            context,
-            ListOrderProjectionsRequest {
-                page,
-                per_page,
-                status,
-                customer_id: Some(customer_id),
-                tenant_default_locale: Some(tenant.default_locale),
-            },
-        ).await.map_err(order_read_error)?;
-        if result.items.iter().any(|order| {
-            order.tenant_id != tenant.id || order.customer_id != Some(customer_id)
-        }) {
+        let result = reads
+            .list_order_projections(
+                context,
+                ListOrderProjectionsRequest {
+                    page,
+                    per_page,
+                    status,
+                    customer_id: Some(customer_id),
+                    tenant_default_locale: Some(tenant.default_locale),
+                },
+            )
+            .await
+            .map_err(order_read_error)?;
+        if result
+            .items
+            .iter()
+            .any(|order| order.tenant_id != tenant.id || order.customer_id != Some(customer_id))
+        {
             return Err(ServerFnError::new("Storefront order service unavailable"));
         }
         Ok(crate::model::StorefrontOrdersResponse {
@@ -140,27 +149,44 @@ async fn storefront_orders_fetch_native(
 }
 
 #[cfg(feature = "ssr")]
-async fn admitted_order_reads() -> Result<(
-    std::sync::Arc<dyn rustok_order::OrderReadPort>,
-    rustok_api::PortContext,
-    rustok_api::TenantContext,
-    Uuid,
-), ServerFnError> {
+async fn admitted_order_reads() -> Result<
+    (
+        std::sync::Arc<dyn rustok_order::OrderReadPort>,
+        rustok_api::PortContext,
+        rustok_api::TenantContext,
+        Uuid,
+    ),
+    ServerFnError,
+> {
     use rustok_api::{AuthContext, HostRuntimeContext, PortContext, RequestContext, TenantContext};
     use rustok_commerce::graphql_runtime::CommerceOrderReadRuntime;
 
     let unavailable = || ServerFnError::new("Storefront order service unavailable");
     let runtime = use_context::<HostRuntimeContext>().ok_or_else(unavailable)?;
-    let tenant = leptos_axum::extract::<TenantContext>().await.map_err(|_| unavailable())?;
-    let request = leptos_axum::extract::<RequestContext>().await.map_err(|_| unavailable())?;
-    let auth = leptos_axum::extract::<AuthContext>().await.map_err(|_| unavailable())?;
-    if !auth.is_human_user_principal() || auth.tenant_id != tenant.id
-        || request.tenant_id != tenant.id || auth.user_id.is_nil()
+    let tenant = leptos_axum::extract::<TenantContext>()
+        .await
+        .map_err(|_| unavailable())?;
+    let request = leptos_axum::extract::<RequestContext>()
+        .await
+        .map_err(|_| unavailable())?;
+    let auth = leptos_axum::extract::<AuthContext>()
+        .await
+        .map_err(|_| unavailable())?;
+    if !auth.is_human_user_principal()
+        || auth.tenant_id != tenant.id
+        || request.tenant_id != tenant.id
+        || auth.user_id.is_nil()
     {
         return Err(unavailable());
     }
-    rustok_commerce::admit_storefront_buyer_request(runtime.db(), Some(&runtime), tenant.id, &request)
-        .await.map_err(order_read_error)?;
+    rustok_commerce::admit_storefront_buyer_request(
+        runtime.db(),
+        Some(&runtime),
+        tenant.id,
+        &request,
+    )
+    .await
+    .map_err(order_read_error)?;
     let customer_id = rustok_commerce::resolve_host_storefront_customer_id(
         &runtime,
         tenant.id,
@@ -170,14 +196,17 @@ async fn admitted_order_reads() -> Result<(
     .await
     .map_err(order_read_error)?
     .ok_or_else(unavailable)?;
-    let reads = runtime.shared_get::<CommerceOrderReadRuntime>()
-        .ok_or_else(unavailable)?.order_read_port();
+    let reads = runtime
+        .shared_get::<CommerceOrderReadRuntime>()
+        .ok_or_else(unavailable)?
+        .order_read_port();
     let mut context = PortContext::new(
         tenant.id.to_string(),
         auth.port_actor(),
         request.locale.as_str(),
         request.correlation_id.clone(),
-    ).with_deadline(std::time::Duration::from_secs(2));
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
     if let Some(channel) = request.channel_slug.as_deref() {
         context = context.with_channel(channel);
     }
@@ -222,25 +251,33 @@ fn map_native_order(order: rustok_order::OrderResponse) -> crate::model::Storefr
         shipped_at: order.shipped_at.map(|value| value.to_rfc3339()),
         delivered_at: order.delivered_at.map(|value| value.to_rfc3339()),
         cancelled_at: order.cancelled_at.map(|value| value.to_rfc3339()),
-        line_items: order.line_items.into_iter().map(|item| StorefrontOrderLineItem {
-            id: item.id.to_string(),
-            product_id: item.product_id.map(|value| value.to_string()),
-            variant_id: item.variant_id.map(|value| value.to_string()),
-            sku: item.sku,
-            title: item.title,
-            quantity: item.quantity,
-            unit_price: item.unit_price.to_string(),
-            total_price: item.total_price.to_string(),
-            currency_code: item.currency_code,
-        }).collect(),
-        adjustments: order.adjustments.into_iter().map(|item| StorefrontOrderAdjustment {
-            id: item.id.to_string(),
-            line_item_id: item.line_item_id.map(|value| value.to_string()),
-            source_type: item.source_type,
-            source_id: item.source_id,
-            amount: item.amount.to_string(),
-            currency_code: item.currency_code,
-        }).collect(),
+        line_items: order
+            .line_items
+            .into_iter()
+            .map(|item| StorefrontOrderLineItem {
+                id: item.id.to_string(),
+                product_id: item.product_id.map(|value| value.to_string()),
+                variant_id: item.variant_id.map(|value| value.to_string()),
+                sku: item.sku,
+                title: item.title,
+                quantity: item.quantity,
+                unit_price: item.unit_price.to_string(),
+                total_price: item.total_price.to_string(),
+                currency_code: item.currency_code,
+            })
+            .collect(),
+        adjustments: order
+            .adjustments
+            .into_iter()
+            .map(|item| StorefrontOrderAdjustment {
+                id: item.id.to_string(),
+                line_item_id: item.line_item_id.map(|value| value.to_string()),
+                source_type: item.source_type,
+                source_id: item.source_id,
+                amount: item.amount.to_string(),
+                currency_code: item.currency_code,
+            })
+            .collect(),
     }
 }
 
@@ -308,7 +345,8 @@ async fn storefront_order_complete_checkout_native(
         if idempotency_key.is_empty() || idempotency_key.len() > 191 {
             return Err(ServerFnError::new("Checkout request is invalid"));
         }
-        let metadata = request.owner_metadata()
+        let metadata = request
+            .owner_metadata()
             .map_err(|_| ServerFnError::new("Checkout details are invalid"))?;
         let create_fulfillment = request.metadata.create_fulfillment;
         let correlation_id = Uuid::new_v4();

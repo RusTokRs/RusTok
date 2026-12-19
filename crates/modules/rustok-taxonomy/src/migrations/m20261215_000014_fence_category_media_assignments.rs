@@ -63,7 +63,11 @@ impl MigrationTrait for Migration {
         let sql = match manager.get_database_backend() {
             DbBackend::Postgres => POSTGRES_UP,
             DbBackend::Sqlite => SQLITE_UP,
-            backend => return Err(DbErr::Custom(format!("Category Media assignment fence unsupported on {backend:?}"))),
+            backend => {
+                return Err(DbErr::Custom(format!(
+                    "Category Media assignment fence unsupported on {backend:?}"
+                )));
+            }
         };
         let txn = manager.get_connection().begin().await?;
         txn.execute_unprepared(sql).await?;
@@ -81,14 +85,19 @@ impl MigrationTrait for Migration {
         };
         let txn = manager.get_connection().begin().await?;
         if backend == DbBackend::Postgres {
-            txn.execute_unprepared("LOCK TABLE taxonomy_category_presentations IN ACCESS EXCLUSIVE MODE").await?;
+            txn.execute_unprepared(
+                "LOCK TABLE taxonomy_category_presentations IN ACCESS EXCLUSIVE MODE",
+            )
+            .await?;
         }
         let populated = txn.query_one_raw(sea_orm_migration::sea_orm::Statement::from_string(
             backend,
             "SELECT 1 FROM taxonomy_category_presentations WHERE image_assignment_id IS NOT NULL OR cover_assignment_id IS NOT NULL LIMIT 1".to_owned(),
         )).await?;
         if populated.is_some() {
-            return Err(DbErr::Custom("Cannot remove Category Media fence while assignments exist".into()));
+            return Err(DbErr::Custom(
+                "Cannot remove Category Media fence while assignments exist".into(),
+            ));
         }
         txn.execute_unprepared(sql).await?;
         txn.commit().await

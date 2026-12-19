@@ -134,7 +134,9 @@ where
     T: for<'de> Deserialize<'de>,
 {
     if token.as_deref().is_none_or(|value| value.trim().is_empty())
-        || tenant_slug.as_deref().is_none_or(|value| value.trim().is_empty())
+        || tenant_slug
+            .as_deref()
+            .is_none_or(|value| value.trim().is_empty())
     {
         return Err(ApiError::Unauthorized);
     }
@@ -205,7 +207,8 @@ pub async fn fetch_order_detail(
     )
     .await?;
     if response.order.as_ref().is_some_and(|detail| {
-        detail.order.id != id || detail.order.tenant_id != tenant_id
+        detail.order.id != id
+            || detail.order.tenant_id != tenant_id
             || detail.fulfillment.as_ref().is_some_and(|fulfillment| {
                 fulfillment.order_id != id || fulfillment.tenant_id != tenant_id
             })

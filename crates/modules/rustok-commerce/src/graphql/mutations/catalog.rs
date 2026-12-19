@@ -1508,8 +1508,13 @@ impl CommerceCatalogMutation {
         image_media_id: MaybeUndefined<Uuid>,
     ) -> Result<crate::graphql::category_image_admin::GqlProductCategoryImage> {
         crate::graphql::category_image_admin::write(
-            ctx, &locale, category_id, &expected_revision, image_media_id,
-        ).await
+            ctx,
+            &locale,
+            category_id,
+            &expected_revision,
+            image_media_id,
+        )
+        .await
     }
 
     async fn create_catalog_category(
@@ -1576,7 +1581,10 @@ impl CommerceCatalogMutation {
         let expected_owner_revision =
             parse_category_copy_owner_revision(&input.expected_owner_revision)?;
         let port_context = product_schema_write_context(
-            ctx, (tenant_id, user_id), Some(input.category_id), idempotency_key,
+            ctx,
+            (tenant_id, user_id),
+            Some(input.category_id),
+            idempotency_key,
             "delete_category",
         )?;
         let domain_input = rustok_product::services::DeleteCatalogCategoryInput {
@@ -1606,7 +1614,10 @@ impl CommerceCatalogMutation {
         )?;
         let (tenant_id, user_id) = product_mutation_actor(ctx)?;
         let port_context = product_schema_write_context(
-            ctx, (tenant_id, user_id), Some(input.category_id), idempotency_key,
+            ctx,
+            (tenant_id, user_id),
+            Some(input.category_id),
+            idempotency_key,
             "update_category_seo",
         )?;
         let domain_input = rustok_product::services::UpdateCatalogCategorySeoInput {
@@ -1620,7 +1631,9 @@ impl CommerceCatalogMutation {
             .update_category_seo(port_context.clone(), domain_input)
             .await
             .map(Into::into)
-            .map_err(|error| product_command_port_error(&port_context, error, "update_category_seo"))
+            .map_err(|error| {
+                product_command_port_error(&port_context, error, "update_category_seo")
+            })
     }
 
     /// Replace one exact locale's canonical copy without changing hierarchy, image or SEO.
@@ -1637,9 +1650,13 @@ impl CommerceCatalogMutation {
             "Permission denied: products:manage required",
         )?;
         let (tenant_id, user_id) = product_mutation_actor(ctx)?;
-        let expected_owner_revision = parse_category_copy_owner_revision(&input.expected_owner_revision)?;
+        let expected_owner_revision =
+            parse_category_copy_owner_revision(&input.expected_owner_revision)?;
         let port_context = product_schema_write_context(
-            ctx, (tenant_id, user_id), Some(input.category_id), idempotency_key,
+            ctx,
+            (tenant_id, user_id),
+            Some(input.category_id),
+            idempotency_key,
             "update_category_copy",
         )?;
         let domain_input = rustok_product::services::UpdateCatalogCategoryCopyInput {
@@ -1654,7 +1671,9 @@ impl CommerceCatalogMutation {
             .update_category_copy(port_context.clone(), domain_input)
             .await
             .map(Into::into)
-            .map_err(|error| product_command_port_error(&port_context, error, "update_category_copy"))
+            .map_err(|error| {
+                product_command_port_error(&port_context, error, "update_category_copy")
+            })
     }
 
     /// Move a category under the Product schema-policy fence; return the saved placement.
@@ -1672,13 +1691,19 @@ impl CommerceCatalogMutation {
         )?;
         let (tenant_id, user_id) = product_mutation_actor(ctx)?;
         let port_context = product_schema_write_context(
-            ctx, (tenant_id, user_id), Some(input.category_id), idempotency_key, "move_category",
+            ctx,
+            (tenant_id, user_id),
+            Some(input.category_id),
+            idempotency_key,
+            "move_category",
         )?;
         let domain_input = rustok_product::services::MoveCatalogCategoryInput {
             category_id: input.category_id,
             expected_parent_id: input.expected_parent_id,
             expected_position: input.expected_position,
-            expected_owner_revision: parse_category_copy_owner_revision(&input.expected_owner_revision)?,
+            expected_owner_revision: parse_category_copy_owner_revision(
+                &input.expected_owner_revision,
+            )?,
             expected_destination_parent_id: input.expected_destination_parent_id,
             expected_destination_sibling_ids: input.expected_destination_sibling_ids,
             parent_id: input.parent_id,
@@ -2161,9 +2186,14 @@ fn parse_attribute_value_type(value: &str) -> Result<rustok_product::services::A
 
 fn parse_category_copy_owner_revision(value: &str) -> Result<i64> {
     if value.is_empty() || value.len() > 19 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(invalid_product_idempotency_key("Invalid category owner revision"));
+        return Err(invalid_product_idempotency_key(
+            "Invalid category owner revision",
+        ));
     }
-    value.parse::<i64>().ok().filter(|revision| *revision > 0)
+    value
+        .parse::<i64>()
+        .ok()
+        .filter(|revision| *revision > 0)
         .ok_or_else(|| invalid_product_idempotency_key("Invalid category owner revision"))
 }
 
@@ -2174,10 +2204,25 @@ mod category_copy_revision_tests {
     #[test]
     fn category_copy_revision_preserves_full_positive_i64_range() {
         for revision in [1, 9_007_199_254_740_993, i64::MAX] {
-            assert_eq!(parse_category_copy_owner_revision(&revision.to_string()).unwrap(), revision);
+            assert_eq!(
+                parse_category_copy_owner_revision(&revision.to_string()).unwrap(),
+                revision
+            );
         }
-        for invalid in ["", "0", "-1", "+1", " 1", "1 ", "1.0", "9223372036854775808"] {
-            assert!(parse_category_copy_owner_revision(invalid).is_err(), "{invalid}");
+        for invalid in [
+            "",
+            "0",
+            "-1",
+            "+1",
+            " 1",
+            "1 ",
+            "1.0",
+            "9223372036854775808",
+        ] {
+            assert!(
+                parse_category_copy_owner_revision(invalid).is_err(),
+                "{invalid}"
+            );
         }
     }
 }

@@ -62,7 +62,9 @@ FOR EACH STATEMENT EXECUTE FUNCTION taxonomy_refuse_media_tenant_truncate();
 "#;
 
 fn sqlite_uuid(column: &str) -> String {
-    format!("CASE typeof({column}) WHEN 'blob' THEN lower(hex({column})) WHEN 'text' THEN lower(replace({column}, '-', '')) END")
+    format!(
+        "CASE typeof({column}) WHEN 'blob' THEN lower(hex({column})) WHEN 'text' THEN lower(replace({column}, '-', '')) END"
+    )
 }
 
 fn sqlite_sql() -> String {
@@ -71,7 +73,8 @@ fn sqlite_sql() -> String {
     let old = sqlite_uuid("OLD.id");
     let new = sqlite_uuid("NEW.tenant_id");
     let populated = "(NEW.image_media_id IS NOT NULL OR NEW.cover_media_id IS NOT NULL OR NEW.image_assignment_id IS NOT NULL OR NEW.cover_assignment_id IS NOT NULL)";
-    format!(r#"
+    format!(
+        r#"
 CREATE TRIGGER taxonomy_media_tenant_delete_fence BEFORE DELETE ON tenants
 WHEN EXISTS (SELECT 1 FROM taxonomy_category_presentations WHERE ({child})=({old})
              AND (image_media_id IS NOT NULL OR cover_media_id IS NOT NULL OR image_assignment_id IS NOT NULL OR cover_assignment_id IS NOT NULL))
@@ -86,7 +89,8 @@ BEGIN SELECT RAISE(ABORT, 'Category Media tenant is absent'); END;
 CREATE TRIGGER taxonomy_media_attempt_tenant_guard BEFORE INSERT ON taxonomy_category_media_retain_attempts
 WHEN NOT EXISTS (SELECT 1 FROM tenants WHERE ({tenant})=({new}))
 BEGIN SELECT RAISE(ABORT, 'Category Media tenant is absent'); END;
-"#)
+"#
+    )
 }
 
 #[async_trait::async_trait]
@@ -94,7 +98,9 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let backend = manager.get_database_backend();
         if !matches!(backend, DbBackend::Postgres | DbBackend::Sqlite) {
-            return Err(DbErr::Migration("Unsupported Category Media tenant fence backend".into()));
+            return Err(DbErr::Migration(
+                "Unsupported Category Media tenant fence backend".into(),
+            ));
         }
         let txn = manager.get_connection().begin().await?;
         // Taxonomy can be independently deployed without the Tenant owner.
@@ -110,7 +116,9 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Category Media tenant retirement fence cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "Category Media tenant retirement fence cannot be downgraded safely".into(),
+        ))
     }
 }
 
@@ -137,16 +145,47 @@ mod tests {
                  ('10000000-0000-0000-0000-000000000002',FALSE);"
         ).await.unwrap();
         Migration.up(&SchemaManager::new(&db)).await.unwrap();
-        for id in ["10000000-0000-0000-0000-000000000001","10000000-0000-0000-0000-000000000002"] {
-            assert!(db.execute_unprepared(&format!("DELETE FROM tenants WHERE id='{id}'")).await.is_err());
+        for id in [
+            "10000000-0000-0000-0000-000000000001",
+            "10000000-0000-0000-0000-000000000002",
+        ] {
+            assert!(
+                db.execute_unprepared(&format!("DELETE FROM tenants WHERE id='{id}'"))
+                    .await
+                    .is_err()
+            );
         }
-        db.execute_unprepared("DELETE FROM tenants WHERE id='10000000-0000-0000-0000-000000000003'").await.unwrap();
-        assert!(db.execute_unprepared("INSERT INTO taxonomy_category_media_retain_attempts VALUES
-            ('10000000-0000-0000-0000-000000000003',FALSE)").await.is_err());
-        assert!(db.execute_unprepared("INSERT INTO taxonomy_category_presentations VALUES
-            ('10000000-0000-0000-0000-000000000003','asset',NULL,NULL,NULL)").await.is_err());
+        db.execute_unprepared(
+            "DELETE FROM tenants WHERE id='10000000-0000-0000-0000-000000000003'",
+        )
+        .await
+        .unwrap();
+        assert!(
+            db.execute_unprepared(
+                "INSERT INTO taxonomy_category_media_retain_attempts VALUES
+            ('10000000-0000-0000-0000-000000000003',FALSE)"
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            db.execute_unprepared(
+                "INSERT INTO taxonomy_category_presentations VALUES
+            ('10000000-0000-0000-0000-000000000003','asset',NULL,NULL,NULL)"
+            )
+            .await
+            .is_err()
+        );
         // Committed journal history still requires release/retirement evidence.
-        db.execute_unprepared("UPDATE taxonomy_category_media_retain_attempts SET committed=TRUE").await.unwrap();
-        assert!(db.execute_unprepared("DELETE FROM tenants WHERE id='10000000-0000-0000-0000-000000000002'").await.is_err());
+        db.execute_unprepared("UPDATE taxonomy_category_media_retain_attempts SET committed=TRUE")
+            .await
+            .unwrap();
+        assert!(
+            db.execute_unprepared(
+                "DELETE FROM tenants WHERE id='10000000-0000-0000-0000-000000000002'"
+            )
+            .await
+            .is_err()
+        );
     }
 }

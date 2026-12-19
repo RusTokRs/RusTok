@@ -68,7 +68,9 @@ fn DynamicFieldItem(
 ) -> Element {
     let mut field = field;
     let name = field.name.clone();
-    if field.label.is_none() { field.label = Some(name.clone()); }
+    if field.label.is_none() {
+        field.label = Some(name.clone());
+    }
     let cur_val = values.read().get(&name).cloned().unwrap_or_default();
     let cur_bool = cur_val == "true" || cur_val == "1";
     let required = field.constraints.required;
@@ -379,7 +381,9 @@ pub fn DynamicForm(
 
     use_effect(move || {
         if let Some(mut tracker) = dirty_tracker {
-            let next = initial.read().dirty_fields(&local_values.read(), &local_selections.read());
+            let next = initial
+                .read()
+                .dirty_fields(&local_values.read(), &local_selections.read());
             let changed = *tracker.read() != next;
             if changed {
                 tracker.set(next);

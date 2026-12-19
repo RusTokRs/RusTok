@@ -182,14 +182,16 @@ mod tests {
     fn document_form_preserves_native_validation_and_controls() {
         use crate::{FormField, FormInput, FormLabel};
         let owner = Owner::new();
-        let html = owner.with(|| view! {
+        let html = owner.with(|| {
+            view! {
             <DocumentForm method=DocumentFormMethod::Get action="/admin/modules/search/playground">
                 <FormField name="q">
                     <FormLabel required=true>"Query"</FormLabel>
                     <FormInput value=Signal::derive(|| "boots".to_string()) required=true />
                 </FormField>
             </DocumentForm>
-        }.to_html());
+        }.to_html()
+        });
         assert!(html.contains("method=\"get\""));
         assert!(html.contains("action=\"/admin/modules/search/playground\""));
         assert!(html.contains("name=\"q\""));

@@ -586,7 +586,10 @@ pub async fn execute_checkout_reconciliation_action(
             )
         })?;
     log_admin_checkout_reconciliation_recorded(tenant.id, auth.user_id, &record);
-    Ok((StatusCode::CREATED, Json(map_reconciliation_action(record, None))))
+    Ok((
+        StatusCode::CREATED,
+        Json(map_reconciliation_action(record, None)),
+    ))
 }
 
 #[utoipa::path(
@@ -638,9 +641,13 @@ pub async fn list_checkout_reconciliation_actions(
         tenant.id,
         id,
         query.limit.unwrap_or(50),
-        ensure_permissions(&auth, &[Permission::ORDERS_MANAGE], "orders:manage required")
-            .is_ok()
-            .then_some(auth.user_id),
+        ensure_permissions(
+            &auth,
+            &[Permission::ORDERS_MANAGE],
+            "orders:manage required",
+        )
+        .is_ok()
+        .then_some(auth.user_id),
     )
     .await
     .map_err(|error| {
@@ -655,7 +662,8 @@ pub async fn list_checkout_reconciliation_actions(
         )
     })?;
     Ok(Json(
-        actions.into_iter()
+        actions
+            .into_iter()
             .map(|(record, actionable)| map_reconciliation_action(record, actionable))
             .collect(),
     ))
@@ -703,12 +711,14 @@ pub async fn sweep_checkout_compensations(
             "Checkout Order compensation is temporarily unavailable",
         )
     })?;
-    let payment_port = runtime.selected_payment_compensation_port().ok_or_else(|| {
-        HttpError::service_unavailable(
-            "checkout_payment_compensation_unavailable",
-            "Checkout Payment compensation is temporarily unavailable",
-        )
-    })?;
+    let payment_port = runtime
+        .selected_payment_compensation_port()
+        .ok_or_else(|| {
+            HttpError::service_unavailable(
+                "checkout_payment_compensation_unavailable",
+                "Checkout Payment compensation is temporarily unavailable",
+            )
+        })?;
     let report = crate::CheckoutCompensationSweepService::new(
         runtime.db_clone(),
         runtime.event_bus(),
@@ -1141,25 +1151,31 @@ fn map_compensation_error(
             "rustok_commerce.checkout_compensation",
         ),
         CheckoutCompensationError::Boundary { code, .. }
-            if code == "checkout.order_compensation_provider_missing" => (
+            if code == "checkout.order_compensation_provider_missing" =>
+        {
             (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "checkout_order_compensation_unavailable",
-                "Checkout Order compensation is temporarily unavailable",
-                "missing_order_owner",
-            ),
-            "rustok_order.checkout_compensation",
-        ),
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "checkout_order_compensation_unavailable",
+                    "Checkout Order compensation is temporarily unavailable",
+                    "missing_order_owner",
+                ),
+                "rustok_order.checkout_compensation",
+            )
+        }
         CheckoutCompensationError::Boundary { code, .. }
-            if code == "checkout.payment_compensation_provider_missing" => (
+            if code == "checkout.payment_compensation_provider_missing" =>
+        {
             (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "checkout_payment_compensation_unavailable",
-                "Checkout Payment compensation is temporarily unavailable",
-                "missing_payment_owner",
-            ),
-            "rustok_payment.checkout_compensation",
-        ),
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "checkout_payment_compensation_unavailable",
+                    "Checkout Payment compensation is temporarily unavailable",
+                    "missing_payment_owner",
+                ),
+                "rustok_payment.checkout_compensation",
+            )
+        }
         CheckoutCompensationError::Boundary {
             stage,
             retryable: true,

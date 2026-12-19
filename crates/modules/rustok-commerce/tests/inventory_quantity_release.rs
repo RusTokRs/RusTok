@@ -3,9 +3,7 @@
 
 use super::*;
 use rustok_inventory::in_process_inventory_reservation_port;
-use rustok_inventory_ports::{
-    InventoryReservationReleaseRequest, InventoryReservationRequest,
-};
+use rustok_inventory_ports::{InventoryReservationReleaseRequest, InventoryReservationRequest};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, Set, Statement};
 
 struct Stock {

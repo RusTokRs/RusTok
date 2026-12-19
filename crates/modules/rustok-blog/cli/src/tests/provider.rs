@@ -80,7 +80,11 @@ async fn ambiguous_uuid_options_fail_before_runtime_admission() {
     let tenant = "11111111-2222-3333-4444-555555555555";
     let other = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 
-    for name in ["publish-scheduled", "cleanup-tokens", "reconcile-comment-counts"] {
+    for name in [
+        "publish-scheduled",
+        "cleanup-tokens",
+        "reconcile-comment-counts",
+    ] {
         for alias in [
             serde_json::json!(other),
             serde_json::json!(null),

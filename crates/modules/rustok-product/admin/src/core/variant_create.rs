@@ -188,7 +188,9 @@ impl JournalState for VariantCreatePhase {
     fn is_terminal(&self) -> bool {
         matches!(self, Self::Confirmed { .. } | Self::Rejected { .. })
     }
-    fn is_confirmed(&self) -> bool { matches!(self, Self::Confirmed { .. }) }
+    fn is_confirmed(&self) -> bool {
+        matches!(self, Self::Confirmed { .. })
+    }
     fn valid(&self) -> bool {
         match self {
             Self::Ready => true,

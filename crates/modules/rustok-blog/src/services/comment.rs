@@ -7,6 +7,7 @@ use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind,
     SharedStaticModuleSettingsReader,
 };
+use rustok_comments::ports::{CommentRecoveryCommand, CommentRecoveryOutcome};
 use rustok_comments::{
     CommentListItem as ApiCommentListItem, CommentRecord as ApiCommentRecord,
     CommentStatus as ApiCommentStatus, CommentsThreadPort,
@@ -14,7 +15,6 @@ use rustok_comments::{
     SetCommentStatusRequest as ApiSetCommentStatusRequest,
     UpdateCommentInput as ApiUpdateCommentInput,
 };
-use rustok_comments::ports::{CommentRecoveryCommand, CommentRecoveryOutcome};
 use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
 use std::{future::Future, sync::Arc, time::Duration};
 
@@ -320,8 +320,13 @@ impl CommentService {
             .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string());
         let (page, per_page) = if owner_read {
             let (page, per_page) = bounded_comment_page(filter.page, filter.per_page);
-            if (page - 1).checked_mul(per_page).is_none_or(|offset| offset > i64::MAX as u64) {
-                return Err(BlogError::validation("Comment page offset exceeds the database range"));
+            if (page - 1)
+                .checked_mul(per_page)
+                .is_none_or(|offset| offset > i64::MAX as u64)
+            {
+                return Err(BlogError::validation(
+                    "Comment page offset exceeds the database range",
+                ));
             }
             (page, per_page)
         } else {
@@ -724,8 +729,12 @@ fn comments_port_error_to_blog_error(error: PortError) -> BlogError {
         PortErrorKind::Timeout => rustok_core::error::ErrorKind::Timeout,
         PortErrorKind::InvariantViolation => rustok_core::error::ErrorKind::Internal,
     };
-    let rejected = !error.retryable && matches!(error.code.as_str(),
-        rustok_comments::ports::MODERATION_REJECTED | rustok_comments::ports::MODERATION_STALE_REVISION);
+    let rejected = !error.retryable
+        && matches!(
+            error.code.as_str(),
+            rustok_comments::ports::MODERATION_REJECTED
+                | rustok_comments::ports::MODERATION_STALE_REVISION
+        );
     let mapped = BlogError::Rich(Box::new(
         rustok_core::error::RichError::new(kind, error.message).with_error_code(error.code),
     ));
@@ -742,21 +751,49 @@ mod moderation_outcome_tests {
 
     #[test]
     fn only_the_confirmed_owner_rejection_code_is_terminal() {
-        let ordinary = PortError::conflict("outbox.operation_receipt_conflict", "identity conflict");
-        assert!(!matches!(comments_port_error_to_blog_error(ordinary), BlogError::ModerationRejected(_)));
+        let ordinary =
+            PortError::conflict("outbox.operation_receipt_conflict", "identity conflict");
+        assert!(!matches!(
+            comments_port_error_to_blog_error(ordinary),
+            BlogError::ModerationRejected(_)
+        ));
         let permission = PortError::forbidden("comments.forbidden", "permission denied");
-        assert!(!matches!(comments_port_error_to_blog_error(permission), BlogError::ModerationRejected(_)));
-        let marker = PortError::conflict(rustok_comments::ports::MODERATION_REJECTED, "confirmed rejection");
-        assert!(matches!(comments_port_error_to_blog_error(marker.clone()), BlogError::ModerationRejected(_)));
-        assert!(!matches!(comments_port_error_to_blog_error(marker.with_retryable(true)), BlogError::ModerationRejected(_)));
+        assert!(!matches!(
+            comments_port_error_to_blog_error(permission),
+            BlogError::ModerationRejected(_)
+        ));
+        let marker = PortError::conflict(
+            rustok_comments::ports::MODERATION_REJECTED,
+            "confirmed rejection",
+        );
+        assert!(matches!(
+            comments_port_error_to_blog_error(marker.clone()),
+            BlogError::ModerationRejected(_)
+        ));
+        assert!(!matches!(
+            comments_port_error_to_blog_error(marker.with_retryable(true)),
+            BlogError::ModerationRejected(_)
+        ));
         let raw_stale = PortError::conflict("comments.stale_revision", "unconfirmed");
-        assert!(!matches!(comments_port_error_to_blog_error(raw_stale), BlogError::ModerationRejected(_)));
-        let stale = PortError::conflict(rustok_comments::ports::MODERATION_STALE_REVISION, "confirmed stale revision");
+        assert!(!matches!(
+            comments_port_error_to_blog_error(raw_stale),
+            BlogError::ModerationRejected(_)
+        ));
+        let stale = PortError::conflict(
+            rustok_comments::ports::MODERATION_STALE_REVISION,
+            "confirmed stale revision",
+        );
         match comments_port_error_to_blog_error(stale.clone()) {
-            BlogError::ModerationRejected(public) => assert_eq!(public.code, rustok_comments::ports::MODERATION_STALE_REVISION),
+            BlogError::ModerationRejected(public) => assert_eq!(
+                public.code,
+                rustok_comments::ports::MODERATION_STALE_REVISION
+            ),
             other => panic!("expected confirmed stale revision, got {other:?}"),
         }
-        assert!(!matches!(comments_port_error_to_blog_error(stale.with_retryable(true)), BlogError::ModerationRejected(_)));
+        assert!(!matches!(
+            comments_port_error_to_blog_error(stale.with_retryable(true)),
+            BlogError::ModerationRejected(_)
+        ));
     }
 }
 

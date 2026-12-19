@@ -77,18 +77,28 @@ fn validate_edit(edit: &PendingEdit) -> Result<(), JournalError> {
         || edit.update.command_id.is_nil()
         || edit.update.version <= 0
         || edit.requested_locale.trim().is_empty()
-        || edit.update.locale.as_ref().is_some_and(|locale| locale != &edit.requested_locale)
+        || edit
+            .update
+            .locale
+            .as_ref()
+            .is_some_and(|locale| locale != &edit.requested_locale)
     {
         return Err(JournalError::Invalid);
     }
     Ok(())
 }
 
-pub(crate) fn encode_edit(scope: CreationScope, edit: &PendingEdit) -> Result<String, JournalError> {
+pub(crate) fn encode_edit(
+    scope: CreationScope,
+    edit: &PendingEdit,
+) -> Result<String, JournalError> {
     validate_edit(edit)?;
     serde_json::to_string(&EditRecord {
-        version: 1, scope, edit: edit.clone(),
-    }).map_err(|_| JournalError::Invalid)
+        version: 1,
+        scope,
+        edit: edit.clone(),
+    })
+    .map_err(|_| JournalError::Invalid)
 }
 
 pub(crate) fn decode_edit(

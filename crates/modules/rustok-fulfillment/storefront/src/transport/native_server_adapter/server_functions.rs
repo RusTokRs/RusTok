@@ -2,9 +2,9 @@ use leptos::prelude::*;
 #[cfg(feature = "ssr")]
 use uuid::Uuid;
 
-#[cfg(feature = "ssr")]
-use super::super::{build_shipping_selection_updates, ShippingSelectionUpdate};
 use super::super::{SelectShippingOptionRequest, ShippingSelectionTransportError};
+#[cfg(feature = "ssr")]
+use super::super::{ShippingSelectionUpdate, build_shipping_selection_updates};
 
 #[cfg(feature = "ssr")]
 const FULFILLMENT_STOREFRONT_NATIVE_OWNER: &str = "rustok_fulfillment.storefront";
@@ -131,7 +131,9 @@ async fn storefront_fulfillment_select_shipping_option_native(
     #[cfg(not(feature = "ssr"))]
     {
         let _ = request;
-        Err(ServerFnError::new("Shipping selection requires the ssr feature"))
+        Err(ServerFnError::new(
+            "Shipping selection requires the ssr feature",
+        ))
     }
 }
 
@@ -147,7 +149,9 @@ pub async fn change_delivery_country_native(
     #[cfg(not(feature = "ssr"))]
     {
         let _ = (cart_id, country_code);
-        Err(ServerFnError::new("Changing the delivery country requires the ssr feature"))
+        Err(ServerFnError::new(
+            "Changing the delivery country requires the ssr feature",
+        ))
     }
 }
 
@@ -204,7 +208,8 @@ async fn persist_delivery_context(
         return Err(ServerFnError::new("cart_id must not be a nil UUID"));
     }
 
-    let shipping_selections = shipping.into_iter()
+    let shipping_selections = shipping
+        .into_iter()
         .map(|selection| {
             Ok(StorefrontShippingSelectionUpdateInput {
                 shipping_profile_slug: selection.shipping_profile_slug,

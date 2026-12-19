@@ -1478,14 +1478,15 @@ mod variant_publish_requirement_tests {
             (" \t cotton \u{00a0}", true),
             ("0", true),
         ] {
-            let row = db.query_one_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Sqlite,
-                format!("SELECT {predicate} AS present FROM (SELECT $1 AS value_text) input"),
-                [value.into()],
-            ))
-            .await
-            .unwrap()
-            .unwrap();
+            let row = db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Sqlite,
+                    format!("SELECT {predicate} AS present FROM (SELECT $1 AS value_text) input"),
+                    [value.into()],
+                ))
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(row.try_get::<bool>("", "present").unwrap(), expected);
         }
     }

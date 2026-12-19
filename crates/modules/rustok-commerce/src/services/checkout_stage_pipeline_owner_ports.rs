@@ -192,7 +192,10 @@ impl CheckoutStagePipeline {
         operation_id: Uuid,
         snapshot_hash: &str,
     ) -> CheckoutStagePipelineResult<bool> {
-        Ok(self.order_stage.has_bound_plan(tenant_id, operation_id, snapshot_hash).await?)
+        Ok(self
+            .order_stage
+            .has_bound_plan(tenant_id, operation_id, snapshot_hash)
+            .await?)
     }
 
     /// Advances an already claimed and cart-locked checkout operation through

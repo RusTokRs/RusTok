@@ -21,7 +21,6 @@ pub fn hide_storefront_locale_prefix(channel_settings: &serde_json::Value) -> bo
         .unwrap_or(false)
 }
 
-
 #[derive(Debug, Clone)]
 pub struct RequestContext {
     pub tenant_id: Uuid,
@@ -375,7 +374,10 @@ fn extract_locales_from_accept_language(headers: &HeaderMap) -> RuntimeLocalePre
             return RuntimeLocalePreferences::default();
         };
         let separator = usize::from(index != 0);
-        if combined.len().saturating_add(separator).saturating_add(value.len())
+        if combined
+            .len()
+            .saturating_add(separator)
+            .saturating_add(value.len())
             > rustok_ui_i18n::MAX_ACCEPT_LANGUAGE_LEN
         {
             return RuntimeLocalePreferences::default();
@@ -659,8 +661,12 @@ mod tests {
 
         let mut request = Request::builder().body(()).expect("request");
         let large = "a".repeat(rustok_ui_i18n::MAX_ACCEPT_LANGUAGE_LEN);
-        request.headers_mut().append(header::ACCEPT_LANGUAGE, large.parse().unwrap());
-        request.headers_mut().append(header::ACCEPT_LANGUAGE, "ru".parse().unwrap());
+        request
+            .headers_mut()
+            .append(header::ACCEPT_LANGUAGE, large.parse().unwrap());
+        request
+            .headers_mut()
+            .append(header::ACCEPT_LANGUAGE, "ru".parse().unwrap());
         let (parts, _) = request.into_parts();
         let (resolved, preferences) = resolve_request_locale_with_preferences(&parts, Some("en"));
         assert!(preferences.ranked().next().is_none());

@@ -303,17 +303,27 @@ async fn object_read_rejects_provider_size_and_digest_drift() {
     let broker = SeaOrmArtifactDataObjectBroker::new(
         database.clone(),
         storage.clone(),
-        ExactArtifactDataAuthorizer { scope: scope.clone() },
+        ExactArtifactDataAuthorizer {
+            scope: scope.clone(),
+        },
     );
-    broker.put_object(&scope, ArtifactDataObjectUpload {
-        name: "original".into(),
-        content_type: "application/octet-stream".into(),
-        data: Bytes::from_static(b"original"),
-        expected_revision: None,
-        idempotency_key: Uuid::new_v4(),
-    }).await.unwrap();
+    broker
+        .put_object(
+            &scope,
+            ArtifactDataObjectUpload {
+                name: "original".into(),
+                content_type: "application/octet-stream".into(),
+                data: Bytes::from_static(b"original"),
+                expected_revision: None,
+                idempotency_key: Uuid::new_v4(),
+            },
+        )
+        .await
+        .unwrap();
     let stored = find_artifact_data_object(&database, &scope, "original")
-        .await.unwrap().unwrap();
+        .await
+        .unwrap()
+        .unwrap();
     let path = Path::from(stored.storage_key.as_str());
 
     for bytes in [
@@ -327,13 +337,26 @@ async fn object_read_rejects_provider_size_and_digest_drift() {
             Err(ArtifactDataError::ObjectIntegrity)
         ));
         assert_eq!(
-            broker.get_object(&scope, "original").await.unwrap().unwrap(),
+            broker
+                .get_object(&scope, "original")
+                .await
+                .unwrap()
+                .unwrap(),
             stored.object
         );
     }
-    storage.objects.put(&path, Bytes::from_static(b"original").into()).await.unwrap();
+    storage
+        .objects
+        .put(&path, Bytes::from_static(b"original").into())
+        .await
+        .unwrap();
     assert_eq!(
-        broker.read_object(&scope, "original").await.unwrap().unwrap().data,
+        broker
+            .read_object(&scope, "original")
+            .await
+            .unwrap()
+            .unwrap()
+            .data,
         Bytes::from_static(b"original")
     );
 }

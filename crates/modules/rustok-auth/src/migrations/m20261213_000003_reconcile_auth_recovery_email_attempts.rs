@@ -1,7 +1,7 @@
 //! Evidence-bearing terminal reconciliation, never manual replay.
+use super::m20261213_000002_guard_auth_recovery_email_attempts as previous;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
-use super::m20261213_000002_guard_auth_recovery_email_attempts as previous;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -14,21 +14,31 @@ const COLUMNS: &[(&str, &str)] = &[
 ];
 
 fn empty(prefix: &str) -> String {
-    COLUMNS.iter().map(|(name, _)| format!("{prefix}.{name} IS NULL"))
-        .collect::<Vec<_>>().join(" AND ")
+    COLUMNS
+        .iter()
+        .map(|(name, _)| format!("{prefix}.{name} IS NULL"))
+        .collect::<Vec<_>>()
+        .join(" AND ")
 }
 
 fn transition(backend: DatabaseBackend) -> String {
     let nil = |field: &str| {
-        let base = format!("NEW.{field} IS NOT NULL AND NEW.{field} <> '00000000-0000-0000-0000-000000000000'");
+        let base = format!(
+            "NEW.{field} IS NOT NULL AND NEW.{field} <> '00000000-0000-0000-0000-000000000000'"
+        );
         if backend == DatabaseBackend::Sqlite {
             format!("{base} AND NEW.{field} <> X'00000000000000000000000000000000'")
-        } else { base }
+        } else {
+            base
+        }
     };
     let clock_type = if backend == DatabaseBackend::Sqlite {
         "AND typeof(NEW.reconciled_at) = 'integer'"
-    } else { "" };
-    format!(r#"
+    } else {
+        ""
+    };
+    format!(
+        r#"
         ({old_empty}) AND (
             (({ordinary}) AND ({new_empty}))
             OR (
@@ -48,8 +58,13 @@ fn transition(backend: DatabaseBackend) -> String {
                 )
             )
         )
-    "#, old_empty=empty("OLD"), new_empty=empty("NEW"), ordinary=previous::TRANSITION,
-        operator=nil("reconciliation_operator_id"), evidence=nil("reconciliation_evidence_id"))
+    "#,
+        old_empty = empty("OLD"),
+        new_empty = empty("NEW"),
+        ordinary = previous::TRANSITION,
+        operator = nil("reconciliation_operator_id"),
+        evidence = nil("reconciliation_evidence_id")
+    )
 }
 
 #[async_trait::async_trait]
@@ -58,10 +73,15 @@ impl MigrationTrait for Migration {
         let db = manager.get_connection();
         let backend = manager.get_database_backend();
         if !matches!(backend, DatabaseBackend::Postgres | DatabaseBackend::Sqlite) {
-            return Err(DbErr::Custom("unsupported recovery email reconciliation backend".into()));
+            return Err(DbErr::Custom(
+                "unsupported recovery email reconciliation backend".into(),
+            ));
         }
         for (name, kind) in COLUMNS {
-            db.execute_unprepared(&format!("ALTER TABLE auth_recovery_email_intents ADD COLUMN {name} {kind}")).await?;
+            db.execute_unprepared(&format!(
+                "ALTER TABLE auth_recovery_email_intents ADD COLUMN {name} {kind}"
+            ))
+            .await?;
         }
         let predicate = transition(backend);
         let empty_new = empty("NEW");
@@ -92,19 +112,26 @@ END; $$;
 "#)).await?;
             }
             DatabaseBackend::Sqlite => {
-                db.execute_unprepared("DROP TRIGGER auth_recovery_email_attempt_update_guard").await?;
-                db.execute_unprepared(&format!(r#"
+                db.execute_unprepared("DROP TRIGGER auth_recovery_email_attempt_update_guard")
+                    .await?;
+                db.execute_unprepared(&format!(
+                    r#"
 CREATE TRIGGER auth_recovery_email_attempt_update_guard
 BEFORE UPDATE ON auth_recovery_email_intents
 WHEN NOT COALESCE(({predicate}), 0)
 BEGIN SELECT RAISE(ABORT, 'Auth recovery email attempt transition denied'); END
-"#)).await?;
-                db.execute_unprepared(&format!(r#"
+"#
+                ))
+                .await?;
+                db.execute_unprepared(&format!(
+                    r#"
 CREATE TRIGGER auth_recovery_email_reconciliation_insert_guard
 BEFORE INSERT ON auth_recovery_email_intents
 WHEN NOT ({empty_new})
 BEGIN SELECT RAISE(ABORT, 'Auth recovery email reconciliation cannot be inserted'); END
-"#)).await?;
+"#
+                ))
+                .await?;
             }
             _ => unreachable!(),
         }
@@ -114,17 +141,28 @@ BEGIN SELECT RAISE(ABORT, 'Auth recovery email reconciliation cannot be inserted
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         let backend = manager.get_database_backend();
-        if db.query_one_raw(Statement::from_string(
-            backend, "SELECT 1 FROM auth_recovery_email_intents LIMIT 1".to_owned(),
-        )).await?.is_some() {
-            return Err(DbErr::Custom("recovery email reconciliation rollback requires an empty ledger".into()));
+        if db
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT 1 FROM auth_recovery_email_intents LIMIT 1".to_owned(),
+            ))
+            .await?
+            .is_some()
+        {
+            return Err(DbErr::Custom(
+                "recovery email reconciliation rollback requires an empty ledger".into(),
+            ));
         }
         if backend == DatabaseBackend::Sqlite {
-            db.execute_unprepared("DROP TRIGGER auth_recovery_email_reconciliation_insert_guard").await?;
+            db.execute_unprepared("DROP TRIGGER auth_recovery_email_reconciliation_insert_guard")
+                .await?;
         }
         previous::Migration.down(manager).await?;
         for (name, _) in COLUMNS.iter().rev() {
-            db.execute_unprepared(&format!("ALTER TABLE auth_recovery_email_intents DROP COLUMN {name}")).await?;
+            db.execute_unprepared(&format!(
+                "ALTER TABLE auth_recovery_email_intents DROP COLUMN {name}"
+            ))
+            .await?;
         }
         previous::Migration.up(manager).await?;
         Ok(())

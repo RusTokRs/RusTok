@@ -74,7 +74,11 @@ impl MutationGate {
         }
         self.busy.set(true);
         local_busy.set(true);
-        Some(MutationGuard { gate: self, stamp, local_busy })
+        Some(MutationGuard {
+            gate: self,
+            stamp,
+            local_busy,
+        })
     }
 }
 
@@ -98,7 +102,8 @@ impl Drop for MutationGuard {
         if let (Some(generation), Some(tenant)) = (
             self.gate.auth_generation.try_get_untracked(),
             self.gate.tenant.try_get_untracked(),
-        ) && self.stamp.same_scope(generation, tenant.as_deref()) {
+        ) && self.stamp.same_scope(generation, tenant.as_deref())
+        {
             let _ = self.gate.refresh.try_update(|nonce| *nonce += 1);
         }
         // A disposed card/root has no remaining presentation state to release.
@@ -214,7 +219,15 @@ pub fn ChannelAdmin() -> impl IntoView {
         )
     };
     let bootstrap = loaded_resource(
-        move || (token.get(), auth_generation.get(), tenant.get(), refresh_nonce.get(), selection()),
+        move || {
+            (
+                token.get(),
+                auth_generation.get(),
+                tenant.get(),
+                refresh_nonce.get(),
+                selection(),
+            )
+        },
         move |(token_value, generation, tenant_value, refresh, input)| async move {
             let loaded = (generation, tenant_value.clone(), refresh, input);
             if generation.is_none() {
@@ -229,7 +242,12 @@ pub fn ChannelAdmin() -> impl IntoView {
         },
     );
     let catalog_stamp = Memo::new(move |_| {
-        let expected = (auth_generation.get(), tenant.get(), refresh_nonce.get(), selection());
+        let expected = (
+            auth_generation.get(),
+            tenant.get(),
+            refresh_nonce.get(),
+            selection(),
+        );
         let generation = expected.0?;
         let (loaded, Some(Ok(_))) = bootstrap.get()? else {
             return None;
@@ -244,7 +262,12 @@ pub fn ChannelAdmin() -> impl IntoView {
     // Retry only the failed read, not the command whose receipt may have
     // been lost. The nonce immediately prevents another retry of that result.
     let can_retry_catalog = Memo::new(move |_| {
-        let expected = (auth_generation.get(), tenant.get(), refresh_nonce.get(), selection());
+        let expected = (
+            auth_generation.get(),
+            tenant.get(),
+            refresh_nonce.get(),
+            selection(),
+        );
         expected.0.is_some()
             && bootstrap.get().is_some_and(|(loaded, result)| {
                 loaded == expected && matches!(result, Some(Err(_)))
@@ -260,7 +283,12 @@ pub fn ChannelAdmin() -> impl IntoView {
     // Bind the non-empty draft to the catalog language and tenant observed when
     // typing began. A later resource refresh must not relabel an existing draft.
     let create_scope = Memo::new(move |_| {
-        let expected = (auth_generation.get(), tenant.get(), refresh_nonce.get(), selection());
+        let expected = (
+            auth_generation.get(),
+            tenant.get(),
+            refresh_nonce.get(),
+            selection(),
+        );
         let generation = expected.0?;
         let (loaded, data) = bootstrap.get()?;
         let data = data?.ok()?;
@@ -289,7 +317,12 @@ pub fn ChannelAdmin() -> impl IntoView {
     let create_channel_query_writer = query_writer.clone();
 
     Effect::new(move |_| {
-        let expected = (auth_generation.get(), tenant.get(), refresh_nonce.get(), selection());
+        let expected = (
+            auth_generation.get(),
+            tenant.get(),
+            refresh_nonce.get(),
+            selection(),
+        );
         let selected_channel_id = selected_channel_query.get();
         let selected_policy_set_id = selected_policy_set_query.get();
         let selected_policy_rule_id = selected_policy_rule_query.get();
@@ -391,7 +424,6 @@ pub fn ChannelAdmin() -> impl IntoView {
                     }
                     Err(err) => set_error.set(Some(err.to_string())),
                 }
-
             }
         });
     };

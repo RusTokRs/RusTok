@@ -295,7 +295,9 @@ async fn reviewed_node_published_relay_preserves_the_immutable_artifact_cache() 
     assert_eq!(after_updated.receipts[0].artifact_generation, None);
 
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(rustok_channel::in_process_public_module_read_port(db.clone()))
+        .with_shared_value(rustok_channel::in_process_public_module_read_port(
+            db.clone(),
+        ))
         .with_shared_value(event_bus)
         .with_shared_value(PagesCacheReadRuntime::new(read_port));
     let app = native_server_fn_router(host);

@@ -147,8 +147,8 @@ mod tests {
 
         assert!(extensions.contains::<MediaPublicImageProvider>());
         assert!(runtime.shared_get::<MediaPublicImageProvider>().is_some());
-        let host =
-            extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(runtime.db_clone()));
+        let host = extensions
+            .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(runtime.db_clone()));
         let graph = extensions
             .get::<rustok_media::MediaOwnReadyImageProvider>()
             .unwrap();

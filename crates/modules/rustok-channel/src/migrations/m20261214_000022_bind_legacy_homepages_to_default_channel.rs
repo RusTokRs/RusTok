@@ -43,8 +43,12 @@ impl MigrationTrait for Migration {
                     _ => continue,
                 };
                 let mut copy = |section: &str, key: &str| {
-                    if let Some(id) = settings.get(key).and_then(Value::as_str)
-                        .and_then(|raw| Uuid::parse_str(raw.trim()).ok()).filter(|id| !id.is_nil()) {
+                    if let Some(id) = settings
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .and_then(|raw| Uuid::parse_str(raw.trim()).ok())
+                        .filter(|id| !id.is_nil())
+                    {
                         profile.legacy.insert(section.to_owned(), id);
                     }
                 };
@@ -56,10 +60,14 @@ impl MigrationTrait for Migration {
             if profile.legacy.is_empty() {
                 continue;
             }
-            let settings = profile.into_settings(channel.settings.clone())
+            let settings = profile
+                .into_settings(channel.settings.clone())
                 .map_err(|error| DbErr::Custom(error.to_string()))?;
             let rows = channel::Entity::update_many()
-                .col_expr(channel::Column::Settings, sea_orm::sea_query::Expr::value(settings))
+                .col_expr(
+                    channel::Column::Settings,
+                    sea_orm::sea_query::Expr::value(settings),
+                )
                 .filter(channel::Column::Id.eq(channel.id))
                 .filter(channel::Column::TenantId.eq(channel.tenant_id))
                 .filter(channel::Column::IsDefault.eq(true))
@@ -68,7 +76,9 @@ impl MigrationTrait for Migration {
                 .exec(db)
                 .await?;
             if rows.rows_affected != 1 {
-                return Err(DbErr::Custom("default channel changed during homepage settings backfill".into()));
+                return Err(DbErr::Custom(
+                    "default channel changed during homepage settings backfill".into(),
+                ));
             }
         }
         Ok(())

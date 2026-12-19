@@ -418,8 +418,8 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         .with_guest_cart_token(token.clone());
     let mut runtime_without_region = test_app_context(db.clone());
     runtime_without_region.region_read_port = None;
-    let without_region = commerce_transport_router(runtime_without_region, tenant)
-        .with_guest_cart_token(token);
+    let without_region =
+        commerce_transport_router(runtime_without_region, tenant).with_guest_cart_token(token);
     let payment_request = || {
         Request::builder()
             .method("POST")
@@ -507,15 +507,26 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
             ))
             .expect("request")
     };
-    let refused = without_inventory.clone().oneshot(complete_request()).await.unwrap();
+    let refused = without_inventory
+        .clone()
+        .oneshot(complete_request())
+        .await
+        .unwrap();
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
     let still_active = rustok_cart::CartService::new(db.clone())
         .get_cart(tenant_id, Uuid::parse_str(cart_id).unwrap())
-        .await.unwrap();
+        .await
+        .unwrap();
     assert_eq!(still_active.status, "active");
-    use sea_orm::EntityTrait;
     use crate::entities::checkout_operation;
-    assert!(checkout_operation::Entity::find().one(&db).await.unwrap().is_none());
+    use sea_orm::EntityTrait;
+    assert!(
+        checkout_operation::Entity::find()
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     let refused = without_region
         .clone()
@@ -581,18 +592,37 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
     );
     assert!(completed["fulfillment"].is_null());
 
-    let saved_operation = checkout_operation::Entity::find().one(&db).await.unwrap().unwrap();
-    let no_inventory_replay = without_inventory.clone().oneshot(complete_request()).await.unwrap();
+    let saved_operation = checkout_operation::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let no_inventory_replay = without_inventory
+        .clone()
+        .oneshot(complete_request())
+        .await
+        .unwrap();
     let replay_status = no_inventory_replay.status();
-    let replay_body = to_bytes(no_inventory_replay.into_body(), usize::MAX).await.unwrap();
-    assert_eq!(replay_status, StatusCode::OK, "{}", String::from_utf8_lossy(&replay_body));
+    let replay_body = to_bytes(no_inventory_replay.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(
+        replay_status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&replay_body)
+    );
     let replayed: serde_json::Value = serde_json::from_slice(&replay_body).unwrap();
     assert_eq!(replayed["order"]["id"], completed["order"]["id"]);
-    assert_eq!(replayed["payment_collection"]["id"], completed["payment_collection"]["id"]);
+    assert_eq!(
+        replayed["payment_collection"]["id"],
+        completed["payment_collection"]["id"]
+    );
 
     let (parts, _) = complete_request().into_parts();
     let changed = Request::from_parts(
-        parts, Body::from(json!({ "create_fulfillment": true }).to_string()),
+        parts,
+        Body::from(json!({ "create_fulfillment": true }).to_string()),
     );
     let refused = without_inventory.clone().oneshot(changed).await.unwrap();
     assert!(!refused.status().is_success());
@@ -665,8 +695,11 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
         .first()
         .expect("published product must include variant");
     let app = commerce_transport_router(test_app_context(db.clone()), tenant.clone());
-    let authed_app =
-        commerce_transport_router_with_auth(test_app_context(db.clone()), tenant.clone(), Some(auth));
+    let authed_app = commerce_transport_router_with_auth(
+        test_app_context(db.clone()),
+        tenant.clone(),
+        Some(auth),
+    );
 
     let create_cart_response = app
         .clone()
@@ -800,18 +833,24 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
     };
     let mut runtime_without_pricing = test_app_context(db.clone());
     runtime_without_pricing.pricing_read_port = None;
-    let without_pricing = commerce_transport_router(runtime_without_pricing, tenant)
-        .with_guest_cart_token(token);
+    let without_pricing =
+        commerce_transport_router(runtime_without_pricing, tenant).with_guest_cart_token(token);
     let cart_key = Uuid::parse_str(cart_id).expect("valid cart UUID");
     let carts = rustok_cart::CartService::new(db.clone());
-    let before = carts.get_cart(tenant_id, cart_key).await.expect("read cart");
+    let before = carts
+        .get_cart(tenant_id, cart_key)
+        .await
+        .expect("read cart");
     let refused = without_pricing
         .clone()
         .oneshot(complete_checkout_request())
         .await
         .expect("missing Pricing should give an HTTP response");
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let after = carts.get_cart(tenant_id, cart_key).await.expect("read cart");
+    let after = carts
+        .get_cart(tenant_id, cart_key)
+        .await
+        .expect("read cart");
     assert_eq!(
         serde_json::to_value(before).unwrap(),
         serde_json::to_value(after).unwrap(),
@@ -1387,14 +1426,24 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
             ))
             .expect("request")
     };
-    selected.fail_next_reservation.store(true, Ordering::Relaxed);
+    selected
+        .fail_next_reservation
+        .store(true, Ordering::Relaxed);
     let before_retry = app.clone().oneshot(complete_request()).await.unwrap();
     assert!(!before_retry.status().is_success());
 
     use crate::entities::{checkout_inventory_reservation, checkout_order_plan};
-    let plan = checkout_order_plan::Entity::find().one(&db).await.unwrap().unwrap();
+    let plan = checkout_order_plan::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(plan.payload["inventory_owner"], json!("inventory.embedded"));
-    let planned = checkout_inventory_reservation::Entity::find().one(&db).await.unwrap().unwrap();
+    let planned = checkout_inventory_reservation::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(planned.status, "planned");
 
     let complete_checkout_response = app
@@ -1411,18 +1460,32 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
         .expect("complete checkout response should be JSON");
     assert_eq!(completed["order"]["channel_id"], json!(channel_id));
     assert_eq!(completed["order"]["channel_slug"], json!("marketplace-eu"));
-    let stored = checkout_order_plan::Entity::find().one(&db).await.unwrap().unwrap();
+    let stored = checkout_order_plan::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(stored.plan_hash, plan.plan_hash);
-    let reservations = checkout_inventory_reservation::Entity::find().all(&db).await.unwrap();
+    let reservations = checkout_inventory_reservation::Entity::find()
+        .all(&db)
+        .await
+        .unwrap();
     assert_eq!(reservations.len(), 1);
     assert_eq!(reservations[0].reservation_id, planned.reservation_id);
     let calls = selected.calls.lock().unwrap();
     assert_eq!(
-        calls.iter().filter(|(context, _)| context.correlation_id == format!("checkout:{cart_id}:channel")).count(),
+        calls
+            .iter()
+            .filter(|(context, _)| context.correlation_id == format!("checkout:{cart_id}:channel"))
+            .count(),
         1,
         "retry must not run the live checkout plan a second time",
     );
-    assert_eq!(calls.len(), 7, "only the failed reservation admission is repeated");
+    assert_eq!(
+        calls.len(),
+        7,
+        "only the failed reservation admission is repeated"
+    );
     for (context, selector) in calls.iter() {
         assert_eq!(context.tenant_id, tenant_id.to_string());
         assert_eq!(context.channel.as_deref(), Some("marketplace-eu"));

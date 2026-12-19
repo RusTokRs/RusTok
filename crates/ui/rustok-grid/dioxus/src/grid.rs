@@ -201,8 +201,10 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
         .map(|mut column| {
             // Dioxus reports the chosen order to the owner, which supplies the ordered rows.
             column.sortable &= on_sort_change.is_some();
-            if !column.is_checkbox() && column.pinned.is_none()
-                && let Some(visible) = overrides.get(column.id.as_str()) {
+            if !column.is_checkbox()
+                && column.pinned.is_none()
+                && let Some(visible) = overrides.get(column.id.as_str())
+            {
                 column.visible = *visible;
             }
             column
@@ -238,7 +240,6 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
     let sort_now = Rc::new(current_sort.clone());
     let selection_now = Rc::new(current_selection.clone());
     let columns_now = Rc::new(effective_columns.clone());
-
 
     // Applies a pagination intent and returns the state that was actually
     // adopted — never an out-of-range page a user managed to click.
@@ -343,24 +344,28 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
     let widths_for_resize = current_widths.clone();
     // A controlled page is replaced by its owner. The grid has no way to
     // request a mode change, but it can still load a supplied infinite page.
-    let change_mode = (client_side && allow_infinite_scroll).then(|| EventHandler::new(move |mode| {
-        let mut next = current_pagination;
-        next.set_mode(mode);
-        apply_pagination(next);
-    }));
-    let change_size = (client_side || on_page_size_change.is_some()).then(|| EventHandler::new(move |size| {
-        let mut next = current_pagination;
-        next.set_page_size(size);
-        let applied = apply_pagination(next);
-        if let Some(handler) = on_page_size_change {
-            handler.call(applied.page_size);
-        }
-        if applied.page != current_pagination.page
-            && let Some(handler) = on_page_change
-        {
-            handler.call(applied.page);
-        }
-    }));
+    let change_mode = (client_side && allow_infinite_scroll).then(|| {
+        EventHandler::new(move |mode| {
+            let mut next = current_pagination;
+            next.set_mode(mode);
+            apply_pagination(next);
+        })
+    });
+    let change_size = (client_side || on_page_size_change.is_some()).then(|| {
+        EventHandler::new(move |size| {
+            let mut next = current_pagination;
+            next.set_page_size(size);
+            let applied = apply_pagination(next);
+            if let Some(handler) = on_page_size_change {
+                handler.call(applied.page_size);
+            }
+            if applied.page != current_pagination.page
+                && let Some(handler) = on_page_change
+            {
+                handler.call(applied.page);
+            }
+        })
+    });
 
     rsx! {
         div { class: "w-full rounded-xl border border-border/80 bg-card shadow-sm flex flex-col overflow-hidden",

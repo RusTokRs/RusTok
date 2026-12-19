@@ -84,12 +84,25 @@ async fn storefront_catalog_facets_native(
             super::native_server_adapter::product_buyer_scope(PRODUCT_STOREFRONT_FACETS_OPERATION)
                 .await?;
         let requested_locale = scope.locale(locale.as_deref());
-        super::native_server_adapter::require_admitted_catalog_brand(&scope, brand_id, &requested_locale).await?;
+        super::native_server_adapter::require_admitted_catalog_brand(
+            &scope,
+            brand_id,
+            &requested_locale,
+        )
+        .await?;
         let public_channel_slug = scope.request.channel_slug.clone();
         let price_filter = rustok_product::StorefrontPriceFilter::from_wire(
-            currency_code.as_deref(), min_price.as_deref(), max_price.as_deref(),
-        ).map_err(super::native_server_adapter::map_product_port_error)?;
-        super::native_server_adapter::catalog_price_filter_probe(&scope, false, price_filter.is_some()).await?;
+            currency_code.as_deref(),
+            min_price.as_deref(),
+            max_price.as_deref(),
+        )
+        .map_err(super::native_server_adapter::map_product_port_error)?;
+        super::native_server_adapter::catalog_price_filter_probe(
+            &scope,
+            false,
+            price_filter.is_some(),
+        )
+        .await?;
         let mut list_query = StorefrontProductListQuery::try_from_transport_with_attribute_filters(
             search,
             category_id,
@@ -100,8 +113,11 @@ async fn storefront_catalog_facets_native(
         .map_err(|error| map_product_service_error(error, "storefront_catalog_facets_input"))?
         .with_tag_id(tag_id);
         if price_filter.is_some() {
-            list_query = list_query.with_currency_code(currency_code)
-                .map_err(|error| map_product_service_error(error, "storefront_catalog_facets_input"))?
+            list_query = list_query
+                .with_currency_code(currency_code)
+                .map_err(|error| {
+                    map_product_service_error(error, "storefront_catalog_facets_input")
+                })?
                 .with_price_filter(price_filter.clone());
         }
         let facets = super::native_server_adapter::product_read_call(
@@ -125,11 +141,21 @@ async fn storefront_catalog_facets_native(
         .await
         .map_err(super::native_server_adapter::map_product_port_error)?;
 
-        if facets.iter().any(|facet| facet.applied_brand_id != brand_id) {
-            return Err(ServerFnError::new("Product did not confirm the requested brand scope"));
+        if facets
+            .iter()
+            .any(|facet| facet.applied_brand_id != brand_id)
+        {
+            return Err(ServerFnError::new(
+                "Product did not confirm the requested brand scope",
+            ));
         }
-        if facets.iter().any(|facet| facet.applied_price_filter != price_filter) {
-            return Err(ServerFnError::new("Product did not confirm the requested price filter"));
+        if facets
+            .iter()
+            .any(|facet| facet.applied_price_filter != price_filter)
+        {
+            return Err(ServerFnError::new(
+                "Product did not confirm the requested price filter",
+            ));
         }
         Ok(map_owner_catalog_facets(facets))
     }

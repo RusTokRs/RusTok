@@ -38,17 +38,18 @@ pub mod ports {
         PersistentInventoryReservationIdentityPort, in_process_inventory_reservation_identity_port,
     };
     pub use crate::reservation_port_context::{
-        InProcessInventoryReservationPort, InventoryCheckoutRuntime, in_process_inventory_reservation_port,
+        InProcessInventoryReservationPort, InventoryCheckoutRuntime,
+        in_process_inventory_reservation_port,
     };
 }
 #[cfg(feature = "server")]
 mod reservation_adoption;
 #[cfg(feature = "server")]
-mod reservation_identity;
-#[cfg(feature = "server")]
 pub mod reservation_cancellation;
 #[cfg(feature = "server")]
 mod reservation_events;
+#[cfg(feature = "server")]
+mod reservation_identity;
 #[cfg(feature = "server")]
 mod reservation_owner_context;
 #[cfg(feature = "server")]
@@ -76,9 +77,8 @@ mod contract_tests;
 pub use module::{InventoryModule, InventoryRuntimeSelected};
 #[cfg(feature = "server")]
 pub use ports::{
-    DatabaseFallbackProductAdapter, InProcessInventoryReservationPort,
-    InventoryCheckoutRuntime, InventoryProductPort, InventoryProductVariantInfo,
-    PersistentInventoryReservationIdentityPort,
+    DatabaseFallbackProductAdapter, InProcessInventoryReservationPort, InventoryCheckoutRuntime,
+    InventoryProductPort, InventoryProductVariantInfo, PersistentInventoryReservationIdentityPort,
     in_process_inventory_reservation_identity_port, in_process_inventory_reservation_port,
 };
 #[cfg(feature = "server")]

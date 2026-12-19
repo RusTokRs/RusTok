@@ -26,22 +26,34 @@ pub(crate) fn is_test_item(attributes: &[Attribute]) -> bool {
         let parser = Punctuated::<Meta, Token![,]>::parse_terminated;
         parser
             .parse2(list.tokens.clone())
-            .map(|nested| nested.len() == 1 && nested.iter().any(|meta| meta_contains_test(meta, MAX_CFG_DEPTH)))
+            .map(|nested| {
+                nested.len() == 1
+                    && nested
+                        .iter()
+                        .any(|meta| meta_contains_test(meta, MAX_CFG_DEPTH))
+            })
             .unwrap_or(false)
     })
 }
 
 fn meta_contains_test(meta: &Meta, depth: usize) -> bool {
-    if depth == 0 { return false; }
+    if depth == 0 {
+        return false;
+    }
     match meta {
         Meta::Path(path) => path.is_ident("test"),
         Meta::List(list) => {
             let parser = Punctuated::<Meta, Token![,]>::parse_terminated;
             parser.parse2(list.tokens.clone()).is_ok_and(|nested| {
                 if list.path.is_ident("all") {
-                    nested.iter().any(|meta| meta_contains_test(meta, depth - 1))
+                    nested
+                        .iter()
+                        .any(|meta| meta_contains_test(meta, depth - 1))
                 } else if list.path.is_ident("any") {
-                    !nested.is_empty() && nested.iter().all(|meta| meta_contains_test(meta, depth - 1))
+                    !nested.is_empty()
+                        && nested
+                            .iter()
+                            .all(|meta| meta_contains_test(meta, depth - 1))
                 } else {
                     false
                 }
@@ -105,9 +117,10 @@ pub(crate) fn statement_attributes(statement: &syn::Stmt) -> &[syn::Attribute] {
 }
 
 pub(crate) fn conditional_attributes(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
+    attrs
+        .iter()
+        .any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -132,7 +145,11 @@ mod tests {
 
     #[test]
     fn deep_cfg_predicates_do_not_establish_test_only_coverage() {
-        let predicate = format!("{}test{}", "all(".repeat(MAX_CFG_DEPTH), ")".repeat(MAX_CFG_DEPTH));
+        let predicate = format!(
+            "{}test{}",
+            "all(".repeat(MAX_CFG_DEPTH),
+            ")".repeat(MAX_CFG_DEPTH)
+        );
         assert!(!test_only(&predicate));
         assert!(test_only(&format!("all(test, {predicate})")));
         assert!(!test_only(&format!("any(test, {predicate})")));

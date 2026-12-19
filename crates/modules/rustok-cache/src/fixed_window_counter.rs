@@ -86,7 +86,10 @@ pub enum FixedWindowCounterError {
     #[error("redis rate-limit health counter returned invalid evidence")]
     InvalidProbe,
     #[error("{operation} timed out after {timeout_ms} ms")]
-    Timeout { operation: &'static str, timeout_ms: u128 },
+    Timeout {
+        operation: &'static str,
+        timeout_ms: u128,
+    },
     #[error("{operation} failed")]
     Execution { operation: &'static str },
 }
@@ -97,7 +100,10 @@ impl CacheService {
         &self,
         key_prefix: impl Into<String>,
     ) -> Result<RedisFixedWindowCounter, FixedWindowCounterError> {
-        let client = self.redis_client().cloned().ok_or(FixedWindowCounterError::NotConfigured)?;
+        let client = self
+            .redis_client()
+            .cloned()
+            .ok_or(FixedWindowCounterError::NotConfigured)?;
         Ok(RedisFixedWindowCounter::from_client(client, key_prefix))
     }
 }
@@ -113,12 +119,16 @@ impl RedisFixedWindowCounter {
         }
     }
 
-    async fn redis_connection(&self) -> Result<redis::aio::ConnectionManager, FixedWindowCounterError> {
+    async fn redis_connection(
+        &self,
+    ) -> Result<redis::aio::ConnectionManager, FixedWindowCounterError> {
         let manager = redis_with_timeout(
             RATE_LIMIT_REDIS_OPERATION_TIMEOUT,
             "redis rate-limit connection",
-            self.connection.get_or_try_init(|| self.client.get_connection_manager()),
-        ).await?;
+            self.connection
+                .get_or_try_init(|| self.client.get_connection_manager()),
+        )
+        .await?;
         Ok(manager.clone())
     }
 
@@ -126,7 +136,11 @@ impl RedisFixedWindowCounter {
     /// lifetime rounded up to seconds. Millisecond window is bounded to
     /// 1..=365 days; no local fallback or application retry after unknown
     /// command outcome. The existing v1 namespace is preserved.
-    pub async fn charge(&self, identity: &str, window_ms: i64) -> Result<(usize, u64), FixedWindowCounterError> {
+    pub async fn charge(
+        &self,
+        identity: &str,
+        window_ms: i64,
+    ) -> Result<(usize, u64), FixedWindowCounterError> {
         if !(1..=MAX_WINDOW_MS).contains(&window_ms) {
             return Err(FixedWindowCounterError::InvalidWindow);
         }
@@ -135,8 +149,12 @@ impl RedisFixedWindowCounter {
         let (current, ttl): (i64, i64) = redis_with_timeout(
             RATE_LIMIT_REDIS_OPERATION_TIMEOUT,
             "redis rate-limit script",
-            RATE_LIMIT_REDIS_SCRIPT.key(&key).arg(window_ms).invoke_async(&mut connection),
-        ).await?;
+            RATE_LIMIT_REDIS_SCRIPT
+                .key(&key)
+                .arg(window_ms)
+                .invoke_async(&mut connection),
+        )
+        .await?;
         decode_redis_rate_limit_result(current, ttl, window_ms)
     }
 
@@ -152,13 +170,20 @@ impl RedisFixedWindowCounter {
             RATE_LIMIT_REDIS_OPERATION_TIMEOUT,
             "redis rate-limit health counter",
             async {
-                let first: (i64, i64) = RATE_LIMIT_REDIS_SCRIPT.key(&probe_key)
-                    .arg(RATE_LIMIT_REDIS_HEALTH_WINDOW_MS).invoke_async(&mut connection).await?;
-                let second: (i64, i64) = RATE_LIMIT_REDIS_SCRIPT.key(&probe_key)
-                    .arg(RATE_LIMIT_REDIS_HEALTH_WINDOW_MS).invoke_async(&mut connection).await?;
+                let first: (i64, i64) = RATE_LIMIT_REDIS_SCRIPT
+                    .key(&probe_key)
+                    .arg(RATE_LIMIT_REDIS_HEALTH_WINDOW_MS)
+                    .invoke_async(&mut connection)
+                    .await?;
+                let second: (i64, i64) = RATE_LIMIT_REDIS_SCRIPT
+                    .key(&probe_key)
+                    .arg(RATE_LIMIT_REDIS_HEALTH_WINDOW_MS)
+                    .invoke_async(&mut connection)
+                    .await?;
                 Ok::<_, redis::RedisError>((first, second))
             },
-        ).await?;
+        )
+        .await?;
         validate_redis_health_probe(first, second)
     }
 }
@@ -185,7 +210,10 @@ fn decode_redis_rate_limit_result(
     Ok((current, (ttl as u64).div_ceil(1_000)))
 }
 
-fn validate_redis_health_probe(first: (i64, i64), second: (i64, i64)) -> Result<(), FixedWindowCounterError> {
+fn validate_redis_health_probe(
+    first: (i64, i64),
+    second: (i64, i64),
+) -> Result<(), FixedWindowCounterError> {
     let invalid = || FixedWindowCounterError::InvalidProbe;
     let (first_count, _) =
         decode_redis_rate_limit_result(first.0, first.1, RATE_LIMIT_REDIS_HEALTH_WINDOW_MS)
@@ -214,7 +242,10 @@ where
 {
     tokio::time::timeout(timeout, future)
         .await
-        .map_err(|_| FixedWindowCounterError::Timeout { operation, timeout_ms: timeout.as_millis() })?
+        .map_err(|_| FixedWindowCounterError::Timeout {
+            operation,
+            timeout_ms: timeout.as_millis(),
+        })?
         // Redis errors can include server replies and connection details.
         // These diagnostics cross into module GraphQL logs; retain only the
         // fixed operation label, never the backend's uncontrolled text.
@@ -230,7 +261,10 @@ mod tests {
     fn counter_clones_share_one_reconnecting_connection_slot() {
         let client = redis::Client::open("redis://127.0.0.1:6379/").unwrap();
         let counter = RedisFixedWindowCounter::from_client(client, "rate-limit:test");
-        assert!(Arc::ptr_eq(&counter.connection, &counter.clone().connection));
+        assert!(Arc::ptr_eq(
+            &counter.connection,
+            &counter.clone().connection
+        ));
     }
 
     #[tokio::test]
@@ -238,7 +272,10 @@ mod tests {
         let client = redis::Client::open("redis://127.0.0.1:6379/").unwrap();
         let counter = RedisFixedWindowCounter::from_client(client, "rate-limit:test");
         for window in [0, -1, MAX_WINDOW_MS + 1] {
-            assert_eq!(counter.charge("client", window).await, Err(FixedWindowCounterError::InvalidWindow));
+            assert_eq!(
+                counter.charge("client", window).await,
+                Err(FixedWindowCounterError::InvalidWindow)
+            );
         }
         assert!(counter.connection.get().is_none());
     }
@@ -326,7 +363,8 @@ mod tests {
         for (count, ttl) in [(-1, 1000), (0, 1000), (1, -1), (1, -2), (1, 2001)] {
             assert!(matches!(
                 decode_redis_rate_limit_result(count, ttl, 2000),
-                Err(FixedWindowCounterError::InvalidCounter | FixedWindowCounterError::InvalidExpiry)
+                Err(FixedWindowCounterError::InvalidCounter
+                    | FixedWindowCounterError::InvalidExpiry)
             ));
         }
         assert_eq!(decode_redis_rate_limit_result(1, 0, 2000).unwrap(), (1, 0));
@@ -411,7 +449,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             counter.charge("client", 60_000).await,
-                Err(FixedWindowCounterError::Execution { .. })
+            Err(FixedWindowCounterError::Execution { .. })
         ));
         let stored: i64 = redis::cmd("GET")
             .arg(&key)
@@ -446,7 +484,7 @@ mod tests {
             for _ in 0..2 {
                 assert!(matches!(
                     counter.charge("client", 60_000).await,
-                Err(FixedWindowCounterError::Execution { .. })
+                    Err(FixedWindowCounterError::Execution { .. })
                 ));
             }
             let stored: String = redis::cmd("GET")
@@ -477,7 +515,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             counter.charge("client", 60_000).await,
-                Err(FixedWindowCounterError::Execution { .. })
+            Err(FixedWindowCounterError::Execution { .. })
         ));
         let ttl: i64 = redis::cmd("PTTL")
             .arg(&key)
@@ -504,6 +542,9 @@ mod tests {
             ))),
         )
         .await;
-        assert_eq!(result.unwrap_err().to_string(), "redis rate-limit script failed");
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "redis rate-limit script failed"
+        );
     }
 }

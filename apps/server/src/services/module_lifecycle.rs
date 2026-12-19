@@ -377,7 +377,8 @@ impl ModuleLifecycleService {
             .filter_map(|(key, spec)| {
                 let required_modules =
                     crate::services::static_module_settings_admin::required_modules_for_setting(
-                        module_slug, key,
+                        module_slug,
+                        key,
                     );
                 (!required_modules.is_empty()).then_some(rustok_modules::StaticSettingRequirement {
                     key,
@@ -426,7 +427,9 @@ async fn validate_shop_url_settings(
 ) -> Result<serde_json::Value, UpdateModuleSettingsError> {
     #[cfg(feature = "mod-commerce")]
     {
-        use rustok_commerce::storefront_shop_routes::{SHOP_URLS_SETTING, normalize_shop_url_settings};
+        use rustok_commerce::storefront_shop_routes::{
+            SHOP_URLS_SETTING, normalize_shop_url_settings,
+        };
         use rustok_tenant::{TenantLocalePolicyPort, TenantService};
 
         if _module_slug == "commerce"
@@ -445,8 +448,14 @@ async fn validate_shop_url_settings(
             let policy = TenantService::new(_db.clone())
                 .read_locale_policy(context)
                 .await
-                .map_err(|_| UpdateModuleSettingsError::Policy("Site languages are unavailable".to_owned()))?;
-            let locales = policy.locales.into_iter().map(|entry| entry.locale.into_inner()).collect::<Vec<_>>();
+                .map_err(|_| {
+                    UpdateModuleSettingsError::Policy("Site languages are unavailable".to_owned())
+                })?;
+            let locales = policy
+                .locales
+                .into_iter()
+                .map(|entry| entry.locale.into_inner())
+                .collect::<Vec<_>>();
             let mut settings = settings;
             normalize_shop_url_settings(&mut settings, &locales)
                 .map_err(UpdateModuleSettingsError::Validation)?;

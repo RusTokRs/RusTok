@@ -65,9 +65,21 @@ pub(super) fn PolicySetCard(
     ));
     let confirming_delete = RwSignal::new(false);
     let delete_query_writer = StoredValue::new(query_writer.clone());
-    let delete_label = StoredValue::new(t(ui_locale.as_deref(), "channel.policies.deleteSet", "Delete policy set"));
-    let confirm_delete_label = StoredValue::new(t(ui_locale.as_deref(), "channel.card.confirmDelete", "Confirm delete"));
-    let delete_hint = StoredValue::new(t(ui_locale.as_deref(), "channel.policies.deleteSetHint", "This permanently removes all its rules and translations."));
+    let delete_label = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "channel.policies.deleteSet",
+        "Delete policy set",
+    ));
+    let confirm_delete_label = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "channel.card.confirmDelete",
+        "Confirm delete",
+    ));
+    let delete_hint = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "channel.policies.deleteSetHint",
+        "This permanently removes all its rules and translations.",
+    ));
     let delete_cancel_label = StoredValue::new(t(ui_locale.as_deref(), "common.cancel", "Cancel"));
     let delete_set = Callback::new(move |_: ()| {
         if busy.get_untracked() {
@@ -97,13 +109,18 @@ pub(super) fn PolicySetCard(
                         Some(&rustok_ui_i18n::fluent_args!("slug" => slug)),
                         "Policy set `{slug}` removed.",
                     )));
-                    if selected_policy_set_query.get_untracked().as_deref()
+                    if selected_policy_set_query
+                        .get_untracked()
+                        .as_deref()
                         .is_some_and(|selected| selection_matches(&id, selected))
                     {
-                        writer.update(vec![
-                            (AdminQueryKey::PolicySetId.as_str().to_string(), None),
-                            (AdminQueryKey::PolicyRuleId.as_str().to_string(), None),
-                        ], true);
+                        writer.update(
+                            vec![
+                                (AdminQueryKey::PolicySetId.as_str().to_string(), None),
+                                (AdminQueryKey::PolicyRuleId.as_str().to_string(), None),
+                            ],
+                            true,
+                        );
                     }
                 }
                 Err(error) => set_error.set(Some(error.to_string())),
@@ -454,7 +471,8 @@ pub(super) fn PolicySetCard(
             if !mutation.can_publish() {
                 return;
             }
-            let result = transport::rename_resolution_policy_set(token, tenant, &id, &payload).await;
+            let result =
+                transport::rename_resolution_policy_set(token, tenant, &id, &payload).await;
             if !mutation.can_publish() {
                 return;
             }

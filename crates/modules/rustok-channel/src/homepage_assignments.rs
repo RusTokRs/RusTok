@@ -7,14 +7,16 @@ use rustok_channel_ports::{
     CHANNEL_HOMEPAGE_READ_CLAIM, ChannelHomepageAssignment, ChannelHomepageReadPort,
     ChannelHomepageSelection, ChannelHomepageSlot,
 };
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{ChannelError, ChannelResult, ChannelService, ChannelTargetType};
 use crate::entities::{channel, channel_target};
 use crate::services::channel_service::normalize_channel_slug;
+use crate::{ChannelError, ChannelResult, ChannelService, ChannelTargetType};
 
 pub const HOMEPAGE_ASSIGNMENTS_KEY: &str = "pages_homepage_assignments";
 
@@ -47,7 +49,11 @@ impl ChannelHomepages {
     }
 
     pub fn explicit(&self, target: Option<Uuid>, locale: &str, section: &str) -> Option<Uuid> {
-        self.entries(target)?.get(locale)?.get(section).copied().flatten()
+        self.entries(target)?
+            .get(locale)?
+            .get(section)
+            .copied()
+            .flatten()
     }
 
     fn entries(&self, target: Option<Uuid>) -> Option<&LocaleHomepages> {
@@ -70,7 +76,10 @@ impl ChannelHomepages {
         let object = settings.as_object_mut().ok_or_else(|| {
             ChannelError::Validation("channel settings must be a JSON object".into())
         })?;
-        object.insert(HOMEPAGE_ASSIGNMENTS_KEY.to_owned(), serde_json::to_value(self)?);
+        object.insert(
+            HOMEPAGE_ASSIGNMENTS_KEY.to_owned(),
+            serde_json::to_value(self)?,
+        );
         Ok(settings)
     }
 }
@@ -92,7 +101,10 @@ impl ChannelHomepageReadPort for ChannelService {
         context.require_read_semantics()?;
         if context.actor.kind != PortActorKind::Service
             || context.actor.id.trim().is_empty()
-            || !context.claims.iter().any(|claim| claim == CHANNEL_HOMEPAGE_READ_CLAIM)
+            || !context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_HOMEPAGE_READ_CLAIM)
         {
             return Err(PortError::forbidden(
                 "channel.homepage_read_forbidden",
@@ -101,14 +113,24 @@ impl ChannelHomepageReadPort for ChannelService {
         }
         let tenant_id = crate::ports::parse_tenant_id(&context)?;
         let deadline = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default());
-        let invalid = || PortError::validation(
-            "channel.homepage_read_invalid", "Invalid Channel homepage selection or deadline",
-        );
-        let locale = TenantLocale::new(&context.locale).map_err(|_| invalid())?.into_inner();
+        let invalid = || {
+            PortError::validation(
+                "channel.homepage_read_invalid",
+                "Invalid Channel homepage selection or deadline",
+            )
+        };
+        let locale = TenantLocale::new(&context.locale)
+            .map_err(|_| invalid())?
+            .into_inner();
         if deadline > std::time::Duration::from_secs(30)
-            || selected.is_some_and(|value| value.id.is_nil()
-                || !normalize_channel_slug(&value.slug).is_ok_and(|slug| slug == value.slug)
-                || value.web_domain.as_ref().is_some_and(|domain| domain.len() > 253))
+            || selected.is_some_and(|value| {
+                value.id.is_nil()
+                    || !normalize_channel_slug(&value.slug).is_ok_and(|slug| slug == value.slug)
+                    || value
+                        .web_domain
+                        .as_ref()
+                        .is_some_and(|domain| domain.len() > 253)
+            })
         {
             return Err(invalid());
         }
@@ -120,10 +142,17 @@ impl ChannelHomepageReadPort for ChannelService {
             ChannelHomepageSlot::Forum => "forum",
         };
         tokio::time::timeout(
-            deadline, self.read_homepage_snapshot(tenant_id, selected, &locale, section),
-        ).await.map_err(|_| PortError::timeout(
-            "channel.homepage_read_timeout", "Channel homepage read timed out",
-        ))?.map_err(crate::ports::map_channel_error)
+            deadline,
+            self.read_homepage_snapshot(tenant_id, selected, &locale, section),
+        )
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "channel.homepage_read_timeout",
+                "Channel homepage read timed out",
+            )
+        })?
+        .map_err(crate::ports::map_channel_error)
     }
 }
 
@@ -139,9 +168,17 @@ impl ChannelService {
 
         let scoped = channel::Entity::find().filter(channel::Column::TenantId.eq(tenant_id));
         let Some(selected) = selected else {
-            let existing = scoped.select_only().column(channel::Column::Id)
-                .into_tuple::<Uuid>().one(&self.db).await?;
-            return Ok(if existing.is_some() { Unassigned } else { TenantWithoutChannels });
+            let existing = scoped
+                .select_only()
+                .column(channel::Column::Id)
+                .into_tuple::<Uuid>()
+                .one(&self.db)
+                .await?;
+            return Ok(if existing.is_some() {
+                Unassigned
+            } else {
+                TenantWithoutChannels
+            });
         };
 
         let txn = self.begin_resolution_snapshot().await?;
@@ -149,13 +186,16 @@ impl ChannelService {
             .filter(channel::Column::Id.eq(selected.id))
             .filter(channel::Column::Slug.eq(selected.slug.as_str()))
             .filter(channel::Column::IsActive.eq(true))
-            .one(&txn).await?;
+            .one(&txn)
+            .await?;
         let Some(row) = row else {
             txn.commit().await?;
             return Ok(Unassigned);
         };
         let profile = ChannelHomepages::from_channel_settings(&row.settings)?;
-        let target = if let Some(domain) = selected.web_domain.as_deref()
+        let target = if let Some(domain) = selected
+            .web_domain
+            .as_deref()
             .and_then(|value| ChannelTargetType::WebDomain.normalize_value(value))
         {
             channel_target::Entity::find()
@@ -165,17 +205,26 @@ impl ChannelService {
                 .filter(channel_target::Column::Value.eq(domain))
                 .order_by_asc(channel_target::Column::CreatedAt)
                 .order_by_asc(channel_target::Column::Id)
-                .one(&txn).await?.map(|row| row.id)
+                .one(&txn)
+                .await?
+                .map(|row| row.id)
         } else {
             None
         };
         txn.commit().await?;
 
         let allow_locale_fallback = profile.explicit(target, locale, section).is_none()
-            && !profile.shared.get(locale).is_some_and(|entries| entries.contains_key(section));
-        Ok(profile.effective(target, locale, section)
+            && !profile
+                .shared
+                .get(locale)
+                .is_some_and(|entries| entries.contains_key(section));
+        Ok(profile
+            .effective(target, locale, section)
             .filter(|page_id| !page_id.is_nil())
-            .map_or(Unassigned, |page_id| Assigned { page_id, allow_locale_fallback }))
+            .map_or(Unassigned, |page_id| Assigned {
+                page_id,
+                allow_locale_fallback,
+            }))
     }
 }
 
@@ -221,7 +270,9 @@ impl ChannelService {
             || edit.page_id.is_some_and(|page| page.is_nil())
             || edit.expected_revision < 0
         {
-            return Err(ChannelError::Validation("invalid homepage assignment".into()));
+            return Err(ChannelError::Validation(
+                "invalid homepage assignment".into(),
+            ));
         }
         let txn = self.begin_write_tx(tenant_id).await?;
         let row = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
@@ -236,18 +287,27 @@ impl ChannelService {
                 .await?
                 .ok_or(ChannelError::NotFound(target_id))?;
             if ChannelTargetType::parse(&target.target_type) != Some(ChannelTargetType::WebDomain) {
-                return Err(ChannelError::Validation("this target does not publish Pages".into()));
+                return Err(ChannelError::Validation(
+                    "this target does not publish Pages".into(),
+                ));
             }
         }
         let mut profile = ChannelHomepages::from_channel_settings(&row.settings)?;
         if profile.revision != edit.expected_revision {
-            return Err(ChannelError::Conflict("Homepage assignments have changed".into()));
+            return Err(ChannelError::Conflict(
+                "Homepage assignments have changed".into(),
+            ));
         }
         let previous = profile.clone();
         if let Some(target_id) = edit.target_id {
             if let Some(page_id) = edit.page_id {
-                profile.targets.entry(target_id).or_default()
-                    .entry(locale).or_default().insert(edit.section, Some(page_id));
+                profile
+                    .targets
+                    .entry(target_id)
+                    .or_default()
+                    .entry(locale)
+                    .or_default()
+                    .insert(edit.section, Some(page_id));
             } else if let Some(target) = profile.targets.get_mut(&target_id) {
                 if let Some(row) = target.get_mut(&locale) {
                     row.remove(&edit.section);
@@ -256,7 +316,11 @@ impl ChannelService {
                 profile.targets.retain(|_, target| !target.is_empty());
             }
         } else if edit.page_id.is_some() || profile.legacy.contains_key(&edit.section) {
-            profile.shared.entry(locale).or_default().insert(edit.section, edit.page_id);
+            profile
+                .shared
+                .entry(locale)
+                .or_default()
+                .insert(edit.section, edit.page_id);
         } else {
             if let Some(row) = profile.shared.get_mut(&locale) {
                 row.remove(&edit.section);
@@ -269,16 +333,21 @@ impl ChannelService {
                 .flat_map(|map| map.values().map(BTreeMap::len))
                 .sum();
             if count > MAX_ASSIGNMENTS {
-                return Err(ChannelError::Validation("too many homepage assignments".into()));
+                return Err(ChannelError::Validation(
+                    "too many homepage assignments".into(),
+                ));
             }
-            profile.revision = profile.revision.checked_add(1)
+            profile.revision = profile
+                .revision
+                .checked_add(1)
                 .ok_or_else(|| ChannelError::Conflict("homepage revision limit reached".into()))?;
             let settings = profile.clone().into_settings(row.settings.clone())?;
             let mut active: crate::entities::channel::ActiveModel = row.into();
             active.settings = Set(settings);
             active.updated_at = Set(chrono::Utc::now().into());
             active.update(&txn).await?;
-            self.publish_index_refresh(&txn, tenant_id, channel_id, false).await?;
+            self.publish_index_refresh(&txn, tenant_id, channel_id, false)
+                .await?;
         }
         txn.commit().await?;
         Ok(profile)
@@ -296,12 +365,27 @@ mod tests {
         let web = Uuid::from_u128(3);
         let mobile = Uuid::from_u128(4);
         let mut channel = ChannelHomepages::default();
-        channel.shared.entry("ru".into()).or_default().insert("site".into(), Some(shared));
-        channel.targets.entry(web).or_default().entry("ru".into()).or_default()
+        channel
+            .shared
+            .entry("ru".into())
+            .or_default()
+            .insert("site".into(), Some(shared));
+        channel
+            .targets
+            .entry(web)
+            .or_default()
+            .entry("ru".into())
+            .or_default()
             .insert("site".into(), Some(override_page));
         assert_eq!(channel.effective(Some(mobile), "ru", "site"), Some(shared));
-        assert_eq!(channel.effective(Some(web), "ru", "site"), Some(override_page));
+        assert_eq!(
+            channel.effective(Some(web), "ru", "site"),
+            Some(override_page)
+        );
         assert_eq!(channel.effective(Some(web), "en", "site"), None);
-        assert_eq!(ChannelHomepages::default().effective(Some(web), "ru", "site"), None);
+        assert_eq!(
+            ChannelHomepages::default().effective(Some(web), "ru", "site"),
+            None
+        );
     }
 }

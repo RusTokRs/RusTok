@@ -77,8 +77,12 @@ pub(crate) fn run(
             "excluded_generated": excluded_generated, "excluded_vendor": excluded_vendor, "files": files
         })).map_err(|error| error.to_string())?).map_err(report::output_error)?;
     } else {
-        writeln!(stdout, "Large Rust files — {}", report::text_value(description))
-            .map_err(report::output_error)?;
+        writeln!(
+            stdout,
+            "Large Rust files — {}",
+            report::text_value(description)
+        )
+        .map_err(report::output_error)?;
         writeln!(
             stdout,
             "Ranked {total} files, excluded {excluded_generated} generated and {excluded_vendor} vendored files."

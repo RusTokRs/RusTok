@@ -11,12 +11,12 @@ use rustok_cache_ports::{CacheBackend, CacheCompareAndSetOutcome};
 use rustok_core::{Error, InMemoryCacheBackend, Result};
 use uuid::Uuid;
 
-use crate::backend_lifecycle::ValueBackendAdmission;
-use crate::{CacheBackendOptions, CacheDeploymentMode, CacheSettings};
-#[cfg(feature = "redis-cache")]
-use crate::shared_backend::SharedClientRedisCacheBackend;
 #[cfg(feature = "redis-cache")]
 use crate::backend_generation::{CacheBackendGenerationSnapshot, candidate_generation_scopes};
+use crate::backend_lifecycle::ValueBackendAdmission;
+#[cfg(feature = "redis-cache")]
+use crate::shared_backend::SharedClientRedisCacheBackend;
+use crate::{CacheBackendOptions, CacheDeploymentMode, CacheSettings};
 
 const PROBE_TTL: Duration = Duration::from_secs(30);
 const PREPARATION_TIMEOUT: Duration = Duration::from_secs(15);
@@ -92,7 +92,11 @@ impl PreparedCacheTarget {
     }
 
     pub(crate) fn matches(&self, owner: &Arc<ValueBackendAdmission>, revision: u64) -> bool {
-        self.revision == revision && self.owner.upgrade().is_some_and(|prepared| Arc::ptr_eq(&prepared, owner))
+        self.revision == revision
+            && self
+                .owner
+                .upgrade()
+                .is_some_and(|prepared| Arc::ptr_eq(&prepared, owner))
     }
 
     pub(crate) async fn prepare(
@@ -108,13 +112,19 @@ impl PreparedCacheTarget {
         let url = url.map(str::trim).filter(|url| !url.is_empty());
         match (mode, url) {
             (CacheDeploymentMode::Auto, _) => {
-                return Err(Error::Cache("candidate requires an explicit deployment mode".into()));
+                return Err(Error::Cache(
+                    "candidate requires an explicit deployment mode".into(),
+                ));
             }
             (CacheDeploymentMode::Memory, Some(_)) => {
-                return Err(Error::Cache("memory candidate must not specify a Redis target".into()));
+                return Err(Error::Cache(
+                    "memory candidate must not specify a Redis target".into(),
+                ));
             }
             (CacheDeploymentMode::Redis, None) => {
-                return Err(Error::Cache("Redis candidate requires an explicit target".into()));
+                return Err(Error::Cache(
+                    "Redis candidate requires an explicit target".into(),
+                ));
             }
             _ => {}
         }
@@ -125,9 +135,17 @@ impl PreparedCacheTarget {
         }
         let target = ResolvedCacheTarget::new(mode, url.map(str::to_owned));
         let redis_validation = tokio::time::timeout(
-            PREPARATION_TIMEOUT, verify_target(&target, options, prefixes, invalidation_channels),
-        ).await.map_err(|_| Error::Cache("cache candidate verification timed out".into()))??;
-        Ok(Self { target, owner: Arc::downgrade(owner), revision, redis_validation })
+            PREPARATION_TIMEOUT,
+            verify_target(&target, options, prefixes, invalidation_channels),
+        )
+        .await
+        .map_err(|_| Error::Cache("cache candidate verification timed out".into()))??;
+        Ok(Self {
+            target,
+            owner: Arc::downgrade(owner),
+            revision,
+            redis_validation,
+        })
     }
 }
 
@@ -152,13 +170,16 @@ async fn verify_target(
             // No domain recovery or publication on real invalidation channels.
             report.subscribed_application_channels =
                 crate::service::verify_candidate_invalidation_transport(
-                    &client, invalidation_channels,
-                ).await?;
+                    &client,
+                    invalidation_channels,
+                )
+                .await?;
             report.pubsub_roundtrip_verified = true;
             // When no application value backend exists, verify connectivity and
             // operations on the generic probe prefix, not a fabricated inventory.
             if scopes.is_empty() {
-                let backend = candidate_primary(client, "rustok-cache:activation-probe", options).await?;
+                let backend =
+                    candidate_primary(client, "rustok-cache:activation-probe", options).await?;
                 verify_value_operations(&backend, &probe_nonce()).await?;
                 return Ok(Some(report));
             }
@@ -171,17 +192,24 @@ async fn verify_target(
                     report.owner_recovery_required_prefixes += 1;
                     continue;
                 }
-                let observed = crate::generation::read_candidate_generation(&client, &scope.prefix).await?;
+                let observed =
+                    crate::generation::read_candidate_generation(&client, &scope.prefix).await?;
                 report.generation_reads += 1;
                 if observed.is_none() {
                     report.missing_generation_keys += 1;
                 }
                 let generation = observed.unwrap_or(0);
                 if scope.snapshot.trusted && generation < scope.snapshot.generation {
-                    return Err(Error::Cache("candidate generation is below the observed runtime floor".into()));
+                    return Err(Error::Cache(
+                        "candidate generation is below the observed runtime floor".into(),
+                    ));
                 }
                 let candidate_key = scope.probe_key(
-                    CacheBackendGenerationSnapshot { generation, trusted: true }, &nonce,
+                    CacheBackendGenerationSnapshot {
+                        generation,
+                        trusted: true,
+                    },
+                    &nonce,
                 );
                 if candidate_key != active_key {
                     verify_value_operations(&backend, &candidate_key).await?;
@@ -192,13 +220,19 @@ async fn verify_target(
         #[cfg(not(feature = "redis-cache"))]
         {
             let _ = (options, prefixes, invalidation_channels);
-            return Err(Error::Cache("Redis candidate is unsupported by this build".into()));
+            return Err(Error::Cache(
+                "Redis candidate is unsupported by this build".into(),
+            ));
         }
     }
 
     // Exercise the same two local capacity policies as the serving factory.
     verify_value_operations(&InMemoryCacheBackend::new(PROBE_TTL, 8), &probe_nonce()).await?;
-    verify_value_operations(&InMemoryCacheBackend::new_weighted(PROBE_TTL, 4096), &probe_nonce()).await?;
+    verify_value_operations(
+        &InMemoryCacheBackend::new_weighted(PROBE_TTL, 4096),
+        &probe_nonce(),
+    )
+    .await?;
     Ok(None)
 }
 
@@ -211,8 +245,13 @@ async fn candidate_primary(
     // The production primary, deliberately without local fallback or serving
     // generation wrappers. Probe values are bounded by a short TTL.
     SharedClientRedisCacheBackend::new(
-        client, prefix, PROBE_TTL, options.redis_circuit_breaker.clone(),
-    ).await.map_err(|_| Error::Cache("Redis candidate backend construction failed".into()))
+        client,
+        prefix,
+        PROBE_TTL,
+        options.redis_circuit_breaker.clone(),
+    )
+    .await
+    .map_err(|_| Error::Cache("Redis candidate backend construction failed".into()))
 }
 
 fn probe_nonce() -> String {
@@ -225,39 +264,71 @@ async fn verify_value_operations(backend: &dyn CacheBackend, key: &str) -> Resul
 
     // Never propagate raw transport errors: credentials and endpoint details
     // are not part of a candidate verification error.
-    backend.health().await.map_err(|_| Error::Cache("candidate health probe failed".into()))?;
-    if backend.get(key).await.map_err(|_| Error::Cache("candidate read probe failed".into()))?.is_some() {
+    backend
+        .health()
+        .await
+        .map_err(|_| Error::Cache("candidate health probe failed".into()))?;
+    if backend
+        .get(key)
+        .await
+        .map_err(|_| Error::Cache("candidate read probe failed".into()))?
+        .is_some()
+    {
         return Err(Error::Cache("candidate probe key already exists".into()));
     }
-    backend.set_with_ttl(key.to_owned(), before.clone(), PROBE_TTL).await
+    backend
+        .set_with_ttl(key.to_owned(), before.clone(), PROBE_TTL)
+        .await
         .map_err(|_| Error::Cache("candidate write probe failed".into()))?;
     let verification = async {
-        if backend.get(key).await.map_err(|_| Error::Cache("candidate read probe failed".into()))?
+        if backend
+            .get(key)
+            .await
+            .map_err(|_| Error::Cache("candidate read probe failed".into()))?
             != Some(before.clone())
         {
-            return Err(Error::Cache("candidate read probe returned unexpected bytes".into()));
+            return Err(Error::Cache(
+                "candidate read probe returned unexpected bytes".into(),
+            ));
         }
-        if backend.compare_and_set(key, &before, after.clone(), Some(PROBE_TTL)).await
+        if backend
+            .compare_and_set(key, &before, after.clone(), Some(PROBE_TTL))
+            .await
             .map_err(|_| Error::Cache("candidate CAS probe failed".into()))?
             != CacheCompareAndSetOutcome::Applied
         {
             return Err(Error::Cache("candidate CAS probe was not applied".into()));
         }
-        if backend.get(key).await.map_err(|_| Error::Cache("candidate read probe failed".into()))?
+        if backend
+            .get(key)
+            .await
+            .map_err(|_| Error::Cache("candidate read probe failed".into()))?
             != Some(after)
         {
-            return Err(Error::Cache("candidate CAS probe returned unexpected bytes".into()));
+            return Err(Error::Cache(
+                "candidate CAS probe returned unexpected bytes".into(),
+            ));
         }
         Ok(())
-    }.await;
+    }
+    .await;
     // Attempt cleanup even on verification failure; TTL bounds leftovers when
     // cleanup itself fails or the preparation future is cancelled.
-    let cleanup = backend.invalidate(key).await
+    let cleanup = backend
+        .invalidate(key)
+        .await
         .map_err(|_| Error::Cache("candidate invalidation probe failed".into()));
     verification?;
     cleanup?;
-    if backend.get(key).await.map_err(|_| Error::Cache("candidate read probe failed".into()))?.is_some() {
-        return Err(Error::Cache("candidate invalidation probe left a value".into()));
+    if backend
+        .get(key)
+        .await
+        .map_err(|_| Error::Cache("candidate read probe failed".into()))?
+        .is_some()
+    {
+        return Err(Error::Cache(
+            "candidate invalidation probe left a value".into(),
+        ));
     }
     Ok(())
 }

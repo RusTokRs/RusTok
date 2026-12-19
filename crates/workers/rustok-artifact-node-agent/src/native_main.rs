@@ -241,7 +241,8 @@ pub(super) async fn run_local_first_install() -> Result<(), Box<dyn std::error::
 }
 
 #[cfg(any(target_os = "linux", windows))]
-pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+{
     use rustok_artifact_node_agent::{NativeReadinessObserver, NativeSuccessorBootConfig};
     use rustok_modules::ModuleStaticNativePredecessorDrainReceipt;
     use rustok_runtime::NativeUpdateLaunchHandoff;
@@ -267,15 +268,33 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
     if std::env::var("RUSTOK_INSTANCE_ROOT")?.trim().is_empty() {
         return Err("native Recovery boot requires its explicit prepared instance root".into());
     }
-    let config_path = PathBuf::from(std::env::var_os("RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_BOOT_CONFIG")
-        .ok_or("native Recovery boot config is required")?);
-    let config: Config = read_local_handoff(&config_path).await?.ok_or("native Recovery boot config is missing")?;
-    let paths = [&config.handoff_file, &config.signed_evidence_file, &config.stopped_receipt_file, &config.boot_receipt_file];
-    if paths.iter().enumerate().any(|(i, path)| !path.is_absolute() || paths[..i].contains(path))
-        || config.boot_receipt_file.parent().is_none_or(|path| !path.is_dir())
+    let config_path = PathBuf::from(
+        std::env::var_os("RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_BOOT_CONFIG")
+            .ok_or("native Recovery boot config is required")?,
+    );
+    let config: Config = read_local_handoff(&config_path)
+        .await?
+        .ok_or("native Recovery boot config is missing")?;
+    let paths = [
+        &config.handoff_file,
+        &config.signed_evidence_file,
+        &config.stopped_receipt_file,
+        &config.boot_receipt_file,
+    ];
+    if paths
+        .iter()
+        .enumerate()
+        .any(|(i, path)| !path.is_absolute() || paths[..i].contains(path))
+        || config
+            .boot_receipt_file
+            .parent()
+            .is_none_or(|path| !path.is_dir())
         || !matches!(std::fs::symlink_metadata(&config.boot_receipt_file), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
     {
-        return Err("native Recovery boot needs separate absolute input paths and a fresh receipt path".into());
+        return Err(
+            "native Recovery boot needs separate absolute input paths and a fresh receipt path"
+                .into(),
+        );
     }
 
     let workers = match (&config.worker_handoff_file, &config.readiness_file) {
@@ -303,46 +322,67 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
     }
 
     if let Some(ingress) = &config.ingress {
-        let traffic = config.traffic_handoff_file.as_ref().ok_or("Recovery ingress needs local traffic")?;
+        let traffic = config
+            .traffic_handoff_file
+            .as_ref()
+            .ok_or("Recovery ingress needs local traffic")?;
         let (delivery, readiness) = workers.ok_or("Recovery ingress needs workers")?;
         let mut used = paths.to_vec();
         used.extend([traffic, delivery, readiness]);
         if [0, config.loopback_port].contains(&ingress.port) {
             return Err("Recovery ingress needs a distinct nonzero loopback port".into());
         }
-        for path in [&ingress.request_file, &ingress.handoff_file, &ingress.receipt_file] {
-            if !path.is_absolute() || used.contains(&path)
+        for path in [
+            &ingress.request_file,
+            &ingress.handoff_file,
+            &ingress.receipt_file,
+        ] {
+            if !path.is_absolute()
+                || used.contains(&path)
                 || path.parent().is_none_or(|parent| !parent.is_dir())
                 || !matches!(std::fs::symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
             {
-                return Err("Recovery ingress requires separate fresh absolute exchange paths".into());
+                return Err(
+                    "Recovery ingress requires separate fresh absolute exchange paths".into(),
+                );
             }
             used.push(path);
         }
     }
 
-    let stopped: ModuleStaticNativePredecessorDrainReceipt = read_local_handoff(&config.stopped_receipt_file)
-        .await?.ok_or("confirmed Recovery exit receipt is missing")?;
+    let stopped: ModuleStaticNativePredecessorDrainReceipt =
+        read_local_handoff(&config.stopped_receipt_file)
+            .await?
+            .ok_or("confirmed Recovery exit receipt is missing")?;
     let handoff: NativeUpdateLaunchHandoff = read_local_handoff(&config.handoff_file)
-        .await?.ok_or("signed Recovery launch handoff is missing")?;
+        .await?
+        .ok_or("signed Recovery launch handoff is missing")?;
     let settings = NativeRolePreparerConfig::from_environment()?;
     let tls = MutualTlsClientConfig::from_env_prefix(CONTROLLER_TLS_PREFIX)?;
     let layout = resolve_instance_layout_from_environment()?;
     let key = std::env::var("RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_LAUNCH_PUBLIC_KEY")?;
     let boot_config = NativeSuccessorBootConfig {
-        signed_evidence_file: &config.signed_evidence_file, supervisor_public_key: &key,
-        operations_release_id: config.operations_release_id, runtime_environment: &config.environment,
+        signed_evidence_file: &config.signed_evidence_file,
+        supervisor_public_key: &key,
+        operations_release_id: config.operations_release_id,
+        runtime_environment: &config.environment,
         loopback_port: config.loopback_port,
     };
     boot_config.validate_handoff(&stopped, &handoff)?;
-    let remaining = handoff.expires_unix_ms
+    let remaining = handoff
+        .expires_unix_ms
         .checked_sub(chrono::Utc::now().timestamp_millis())
         .and_then(|ms| ms.checked_sub(500))
         .and_then(|ms| u64::try_from(ms).ok())
         .filter(|ms| (1..=300_000).contains(ms))
         .ok_or("Recovery launch handoff has no bounded time left")?;
     let deadline = Instant::now() + Duration::from_millis(remaining);
-    let mut observer = NativeReadinessObserver::connect(settings.controller_endpoint, tls.tls_config(), settings.node_id).await?;
+    let mut observer = NativeReadinessObserver::connect(
+        settings.controller_endpoint,
+        tls.tls_config(),
+        settings.node_id,
+    )
+    .await?;
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
     let dispatch_key = uuid::Uuid::new_v4();
@@ -355,16 +395,20 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
                 .ok_or("no current signed Recovery launch dispatch for this executor")?
         }
     };
-    let boot = observer.start_managed_successor(grant, &layout, boot_config).await?;
+    let boot = observer
+        .start_managed_successor(grant, &layout, boot_config)
+        .await?;
     if let Err(error) = publish_local_record(&config.boot_receipt_file, boot.receipt()).await {
         boot.drain().await?;
         return Err(error.into());
     }
     if let Some((delivery, readiness)) = workers {
-        let ingress = config.ingress.as_ref().map(|ingress| rustok_artifact_node_agent::NativeRecoveryIngress {
-            observer: &mut observer,
-            port: ingress.port,
-            exchange: ingress,
+        let ingress = config.ingress.as_ref().map(|ingress| {
+            rustok_artifact_node_agent::NativeRecoveryIngress {
+                observer: &mut observer,
+                port: ingress.port,
+                exchange: ingress,
+            }
         });
         boot.supervise_recovery_workers(
             async {
@@ -377,7 +421,9 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
             },
             |observation| publish_local_record(readiness, observation),
             async {
-                let Some(path) = &config.traffic_handoff_file else { return Ok(None); };
+                let Some(path) = &config.traffic_handoff_file else {
+                    return Ok(None);
+                };
                 loop {
                     if let Some(handoff) = read_local_handoff(path).await? {
                         return Ok(Some(handoff));
@@ -388,9 +434,11 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
             ingress,
             shutdown,
             deadline,
-        ).await?;
+        )
+        .await?;
     } else {
-        boot.supervise_paused(shutdown, deadline.saturating_duration_since(Instant::now())).await?;
+        boot.supervise_paused(shutdown, deadline.saturating_duration_since(Instant::now()))
+            .await?;
     }
     Ok(())
 }
@@ -449,18 +497,22 @@ async fn exchange_ingress_handoff(
 #[async_trait::async_trait]
 impl rustok_artifact_node_agent::NativeIngressExchange for LocalRecoveryIngressConfig {
     async fn await_publication(
-        &self, request: rustok_modules::ModuleStaticNativeIngressRequest,
+        &self,
+        request: rustok_modules::ModuleStaticNativeIngressRequest,
     ) -> Result<rustok_modules::ModuleStaticNativeIngressHandoff, String> {
         exchange_ingress_handoff(&self.request_file, &self.handoff_file, request).await
     }
 
     async fn record_receipt(
-        &self, receipt: rustok_modules::ModuleStaticNativeIngressObservationReceipt,
+        &self,
+        receipt: rustok_modules::ModuleStaticNativeIngressObservationReceipt,
     ) -> Result<(), String> {
         publish_local_record(&self.receipt_file, receipt).await
     }
 
-    async fn await_serving(&self) -> Result<rustok_modules::ModuleStaticNativeServingHandoff, String> {
+    async fn await_serving(
+        &self,
+    ) -> Result<rustok_modules::ModuleStaticNativeServingHandoff, String> {
         Err("Recovery ingress cannot enter serving".into())
     }
 }
@@ -504,7 +556,10 @@ impl rustok_artifact_node_agent::NativeIngressExchange for LocalIngressConfig {
         &self,
         exit: rustok_artifact_node_agent::NativeRecoveryExit,
     ) -> Result<(), String> {
-        let path = self.recovery_exit_file.as_deref().ok_or("no local Recovery exit path")?;
+        let path = self
+            .recovery_exit_file
+            .as_deref()
+            .ok_or("no local Recovery exit path")?;
         publish_local_record(path, exit).await
     }
 
@@ -586,7 +641,9 @@ impl LocalSuccessorConfig {
                             Err(error) if error.kind() == std::io::ErrorKind::NotFound
                         )
                     {
-                        return Err("Recovery stop requires renewable serving and a fresh exit path".into());
+                        return Err(
+                            "Recovery stop requires renewable serving and a fresh exit path".into(),
+                        );
                     }
                     paths.push(exit);
                 }

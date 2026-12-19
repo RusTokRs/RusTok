@@ -3,8 +3,10 @@ use crate::dto::{
 };
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext};
-use rustok_seo_targets::{ProductCategorySeoCopy, ProductCategorySeoCopyReader, ProductCategorySeoImageReader, SeoTargetImageRecord};
-use sea_orm::DatabaseBackend;
+use rustok_seo_targets::{
+    ProductCategorySeoCopy, ProductCategorySeoCopyReader, ProductCategorySeoImageReader,
+    SeoTargetImageRecord,
+};
 use rustok_seo_targets::{
     SeoBulkSummaryPage, SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
     SeoSitemapCandidateRecord, SeoTargetAlternateRoute, SeoTargetBulkPageRequest,
@@ -14,6 +16,7 @@ use rustok_seo_targets::{
     SeoTargetSitemapRequest, SeoTargetSlug, SeoTemplateFieldMap, builtin_slug,
     populate_image_template_fields, schema,
 };
+use sea_orm::DatabaseBackend;
 use url::Url;
 use uuid::Uuid;
 
@@ -56,12 +59,14 @@ impl ProductCategorySeoCopyReader for ProductCategorySeoReader {
             .category_seo(tenant_id, category_id, locale)
             .await
             .map_err(SeoTargetError::provider)?;
-        Ok(snapshot.copy.map_or_else(ProductCategorySeoCopy::default, |copy| {
-            ProductCategorySeoCopy {
-                meta_title: copy.meta_title,
-                meta_description: copy.meta_description,
-            }
-        }))
+        Ok(snapshot
+            .copy
+            .map_or_else(ProductCategorySeoCopy::default, |copy| {
+                ProductCategorySeoCopy {
+                    meta_title: copy.meta_title,
+                    meta_description: copy.meta_description,
+                }
+            }))
     }
 }
 
@@ -75,7 +80,9 @@ impl ProductCategorySeoImageReader for ProductCategorySeoReader {
         cover_media_id: Option<Uuid>,
         image_media_id: Option<Uuid>,
     ) -> Option<SeoTargetImageRecord> {
-        let provider = runtime.runtime_extensions.get::<MediaPublicImageProvider>()?;
+        let provider = runtime
+            .runtime_extensions
+            .get::<MediaPublicImageProvider>()?;
         let deadline = Instant::now() + COVER_READ_BUDGET;
         for media_id in category_image_candidates(cover_media_id, image_media_id) {
             let context = cover_port_context(
@@ -96,7 +103,10 @@ impl ProductCategorySeoImageReader for ProductCategorySeoReader {
     }
 }
 
-fn category_image_candidates(cover: Option<Uuid>, image: Option<Uuid>) -> impl Iterator<Item = Uuid> {
+fn category_image_candidates(
+    cover: Option<Uuid>,
+    image: Option<Uuid>,
+) -> impl Iterator<Item = Uuid> {
     let cover = cover.filter(|id| !id.is_nil());
     let image = image.filter(|id| !id.is_nil() && Some(*id) != cover);
     cover.into_iter().chain(image)
@@ -110,9 +120,18 @@ mod category_image_tests {
     fn cover_precedes_thumbnail_without_duplicate_or_nil_reads() {
         let cover = Uuid::new_v4();
         let image = Uuid::new_v4();
-        assert_eq!(category_image_candidates(Some(cover), Some(image)).collect::<Vec<_>>(), vec![cover, image]);
-        assert_eq!(category_image_candidates(Some(cover), Some(cover)).collect::<Vec<_>>(), vec![cover]);
-        assert_eq!(category_image_candidates(Some(Uuid::nil()), Some(image)).collect::<Vec<_>>(), vec![image]);
+        assert_eq!(
+            category_image_candidates(Some(cover), Some(image)).collect::<Vec<_>>(),
+            vec![cover, image]
+        );
+        assert_eq!(
+            category_image_candidates(Some(cover), Some(cover)).collect::<Vec<_>>(),
+            vec![cover]
+        );
+        assert_eq!(
+            category_image_candidates(Some(Uuid::nil()), Some(image)).collect::<Vec<_>>(),
+            vec![image]
+        );
         assert!(category_image_candidates(None, None).next().is_none());
     }
 }

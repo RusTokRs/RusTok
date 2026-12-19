@@ -478,7 +478,8 @@ async fn store_shipping_options_transport_uses_cart_context_currency_over_query_
                 metadata: json!({}),
             },
         )
-        .await.unwrap();
+        .await
+        .unwrap();
     let mut runtime = test_app_context(db.clone());
     runtime.region_read_port = None;
     let missing = commerce_transport_router(runtime, tenant.clone());
@@ -491,9 +492,16 @@ async fn store_shipping_options_transport_uses_cart_context_currency_over_query_
             .unwrap()
     };
     let regional_filter = format!("region_id={}", region.id);
-    let refused = missing.clone().oneshot(list(regional_filter.clone())).await.unwrap();
+    let refused = missing
+        .clone()
+        .oneshot(list(regional_filter.clone()))
+        .await
+        .unwrap();
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let unscoped = missing.oneshot(list("currency_code=EUR".into())).await.unwrap();
+    let unscoped = missing
+        .oneshot(list("currency_code=EUR".into()))
+        .await
+        .unwrap();
     assert_eq!(unscoped.status(), StatusCode::OK);
     let regional = app.clone().oneshot(list(regional_filter)).await.unwrap();
     assert_eq!(regional.status(), StatusCode::OK);

@@ -10,13 +10,12 @@ use crate::CommerceError;
 use crate::services::{
     AttributeDefinitionResult, BindCategoryAttributeInput, BindSchemaAttributeInput,
     CatalogCategoryPlacementRecord, CatalogCategoryRecord, CreateCatalogCategoryInput,
-    CreateCategoryAttributeGroupInput, MoveCatalogCategoryInput,
-    CreateProductAttributeInput, CreateProductAttributeOptionInput,
-    CreateProductAttributeSchemaGroupInput, CreateProductAttributeSchemaInput,
-    ProductAttributeGroupRecord, ProductAttributeOptionRecord, ProductAttributeRecord,
-    ProductAttributeSchemaRecord, ProductAttributeValuePatch, ProductAttributeValueRecord,
-    ProductCatalogSchemaService, SetCategorySchemaModeInput, UpdateAttributeDefinitionInput,
-    UpdateCatalogCategoryCopyInput,
+    CreateCategoryAttributeGroupInput, CreateProductAttributeInput,
+    CreateProductAttributeOptionInput, CreateProductAttributeSchemaGroupInput,
+    CreateProductAttributeSchemaInput, MoveCatalogCategoryInput, ProductAttributeGroupRecord,
+    ProductAttributeOptionRecord, ProductAttributeRecord, ProductAttributeSchemaRecord,
+    ProductAttributeValuePatch, ProductAttributeValueRecord, ProductCatalogSchemaService,
+    SetCategorySchemaModeInput, UpdateAttributeDefinitionInput, UpdateCatalogCategoryCopyInput,
     is_terminal_product_failure, with_product_operation_receipt,
 };
 
@@ -99,7 +98,10 @@ pub trait ProductCatalogSchemaWritePort: Send + Sync {
         _context: PortContext,
         _input: crate::services::DeleteCatalogCategoryInput,
     ) -> Result<bool, PortError> {
-        Err(PortError::unavailable("product.category_delete_unavailable", "product category deletion is unavailable"))
+        Err(PortError::unavailable(
+            "product.category_delete_unavailable",
+            "product category deletion is unavailable",
+        ))
     }
 
     async fn update_category_seo(
@@ -107,7 +109,10 @@ pub trait ProductCatalogSchemaWritePort: Send + Sync {
         _context: PortContext,
         _input: crate::services::UpdateCatalogCategorySeoInput,
     ) -> Result<crate::services::CatalogCategorySeoSnapshot, PortError> {
-        Err(PortError::unavailable("product.category_seo_unavailable", "product category SEO is unavailable"))
+        Err(PortError::unavailable(
+            "product.category_seo_unavailable",
+            "product category SEO is unavailable",
+        ))
     }
 
     async fn update_category_copy(
@@ -115,7 +120,10 @@ pub trait ProductCatalogSchemaWritePort: Send + Sync {
         _context: PortContext,
         _input: UpdateCatalogCategoryCopyInput,
     ) -> Result<crate::ports::ProductTaxonomyCategoryCopySnapshot, PortError> {
-        Err(PortError::unavailable("product.category_copy_unavailable", "product category copy is unavailable"))
+        Err(PortError::unavailable(
+            "product.category_copy_unavailable",
+            "product category copy is unavailable",
+        ))
     }
 
     async fn move_category(
@@ -331,9 +339,9 @@ impl ProductCatalogSchemaWritePort for ProductCatalogSchemaService {
                 }
                 idempotency::Admission::ReplayError(error) => return Err(error),
             };
-        let result = with_product_operation_receipt(
-            lease, self.delete_category(tenant_id, actor_id, input),
-        ).await;
+        let result =
+            with_product_operation_receipt(lease, self.delete_category(tenant_id, actor_id, input))
+                .await;
         finish_receipted_schema_write(self, &context, operation, lease, result).await
     }
 
@@ -354,8 +362,10 @@ impl ProductCatalogSchemaWritePort for ProductCatalogSchemaService {
                 idempotency::Admission::ReplayError(error) => return Err(error),
             };
         let result = with_product_operation_receipt(
-            lease, self.update_category_seo(tenant_id, actor_id, input),
-        ).await;
+            lease,
+            self.update_category_seo(tenant_id, actor_id, input),
+        )
+        .await;
         finish_receipted_schema_write(self, &context, operation, lease, result).await
     }
 
@@ -376,8 +386,10 @@ impl ProductCatalogSchemaWritePort for ProductCatalogSchemaService {
                 idempotency::Admission::ReplayError(error) => return Err(error),
             };
         let result = with_product_operation_receipt(
-            lease, self.update_category_copy(tenant_id, actor_id, input),
-        ).await;
+            lease,
+            self.update_category_copy(tenant_id, actor_id, input),
+        )
+        .await;
         finish_receipted_schema_write(self, &context, operation, lease, result).await
     }
 
@@ -397,10 +409,9 @@ impl ProductCatalogSchemaWritePort for ProductCatalogSchemaService {
                 }
                 idempotency::Admission::ReplayError(error) => return Err(error),
             };
-        let result = with_product_operation_receipt(
-            lease,
-            self.move_category(tenant_id, actor_id, input),
-        ).await;
+        let result =
+            with_product_operation_receipt(lease, self.move_category(tenant_id, actor_id, input))
+                .await;
         finish_receipted_schema_write(self, &context, operation, lease, result).await
     }
 

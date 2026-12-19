@@ -52,7 +52,10 @@ fn assigned_label(
 ) -> String {
     match result {
         None => loading_label.to_owned(),
-        Some(result) => result.included.iter().find(|option| option.id == page)
+        Some(result) => result
+            .included
+            .iter()
+            .find(|option| option.id == page)
             .map(option_label)
             .unwrap_or_else(|| format!("{unavailable_label} ({page})")),
     }
@@ -79,31 +82,57 @@ pub(crate) fn HomepagePagePicker(
     let (entry, set_entry) = signal(String::new());
     let request = RwSignal::new(SearchRequest::default());
     let previous = RwSignal::new(Vec::<i32>::new());
-    let include_page_ids = explicit.into_iter()
-        .chain(inherited.filter(|page| Some(*page) != explicit)).collect::<Vec<_>>();
+    let include_page_ids = explicit
+        .into_iter()
+        .chain(inherited.filter(|page| Some(*page) != explicit))
+        .collect::<Vec<_>>();
     let fetch_without_editor = !include_page_ids.is_empty();
     let options = Resource::new(
-        move || (scope_current.get() && (can_edit.get() || fetch_without_editor), request.get(), token.get()),
+        move || {
+            (
+                scope_current.get() && (can_edit.get() || fetch_without_editor),
+                request.get(),
+                token.get(),
+            )
+        },
         move |(allowed, request, token)| {
             let include_page_ids = include_page_ids.clone();
             let tenant = tenant_slug.clone();
             let language = language.clone();
             async move {
-                if !allowed { return None; }
+                if !allowed {
+                    return None;
+                }
                 let result = transport::fetch_homepage_page_options(
-                    token, tenant, channel_id, language, request.terms.clone(), request.offset,
+                    token,
+                    tenant,
+                    channel_id,
+                    language,
+                    request.terms.clone(),
+                    request.offset,
                     include_page_ids,
-                ).await.map_err(|_| ());
+                )
+                .await
+                .map_err(|_| ());
                 Some((request, result))
             }
         },
     );
     let current_result = Signal::derive(move || {
-        if !scope_current.get() { return None; }
+        if !scope_current.get() {
+            return None;
+        }
         let expected = request.get();
-        options.get().flatten().filter(|(read, _)| read == &expected).map(|(_, result)| result)
+        options
+            .get()
+            .flatten()
+            .filter(|(read, _)| read == &expected)
+            .map(|(_, result)| result)
     });
-    let unavailable = text("pages-homepages-page-unavailable", "Page no longer eligible");
+    let unavailable = text(
+        "pages-homepages-page-unavailable",
+        "Page no longer eligible",
+    );
     let unknown = text("pages-homepages-page-unconfirmed", "Title unavailable");
     let current_label = text("pages-homepages-explicit", "Assigned page");
     let inherited_label = text("pages-homepages-inherited", "Inherited page");
@@ -117,7 +146,9 @@ pub(crate) fn HomepagePagePicker(
     let loading = text("pages-homepages-loading", "Loading…");
     let can_act = Signal::derive(move || scope_current.get() && can_edit.get() && !disabled.get());
     let search = move || {
-        if !can_act.get_untracked() { return; }
+        if !can_act.get_untracked() {
+            return;
+        }
         let raw = entry.get_untracked();
         let terms = raw.trim();
         previous.set(Vec::new());

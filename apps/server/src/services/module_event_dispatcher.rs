@@ -203,10 +203,14 @@ pub fn spawn_module_event_dispatcher(
         && event_bus.is_some()
         && !crate::services::event_bus::durable_transactional_writer_available(ctx)
     {
-        return Err(Error::Message("Category Media release requires a durable owner-transaction Events writer".into()));
+        return Err(Error::Message(
+            "Category Media release requires a durable owner-transaction Events writer".into(),
+        ));
     }
 
-    let recovery_selected = extensions.get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some();
+    let recovery_selected = extensions
+        .get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>()
+        .is_some();
     let recovery_configured = ctx.settings().email.durable_auth_recovery_enabled
         && !ctx.settings().runtime.is_registry_only();
     if recovery_configured != recovery_selected {
@@ -219,40 +223,48 @@ pub fn spawn_module_event_dispatcher(
     // Claim ownership before enriching the runtime or registering listeners.
     // The guard releases the claim on errors, unwinds and abandoned startups.
     // A concurrent *in-progress* attempt must never be reported as success.
-    let reservation = if event_bus.is_some() {
-        match claim_module_dispatcher_start(ctx)? {
-            Some(reservation) => Some(reservation),
-            None => {
-                if recovery_selected != ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>() {
+    let reservation =
+        if event_bus.is_some() {
+            match claim_module_dispatcher_start(ctx)? {
+                Some(reservation) => Some(reservation),
+                None => {
+                    if recovery_selected
+                    != ctx
+                        .shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>()
+                {
                     return Err(Error::Message(
                         "Auth recovery email admission cannot change for a live dispatcher".into(),
                     ));
                 }
-                #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
-                {
-                    use rustok_distribution::TaxonomyCategoryMediaRuntime;
-                    let previous = ctx.shared_get::<Arc<ModuleRuntimeExtensions>>()
-                        .and_then(|extensions| extensions.get::<TaxonomyCategoryMediaRuntime>().cloned());
-                    let requested = extensions.get::<TaxonomyCategoryMediaRuntime>();
-                    let same = match (previous.as_ref(), requested) {
-                        (None, None) => true,
-                        (Some(previous), Some(requested)) => previous.same_binding(requested),
-                        _ => false,
-                    };
-                    if !same {
-                        return Err(Error::Message("Category Media retention binding cannot change for a live dispatcher".into()));
+                    #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
+                    {
+                        use rustok_distribution::TaxonomyCategoryMediaRuntime;
+                        let previous = ctx.shared_get::<Arc<ModuleRuntimeExtensions>>().and_then(
+                            |extensions| extensions.get::<TaxonomyCategoryMediaRuntime>().cloned(),
+                        );
+                        let requested = extensions.get::<TaxonomyCategoryMediaRuntime>();
+                        let same = match (previous.as_ref(), requested) {
+                            (None, None) => true,
+                            (Some(previous), Some(requested)) => previous.same_binding(requested),
+                            _ => false,
+                        };
+                        if !same {
+                            return Err(Error::Message(
+                            "Category Media retention binding cannot change for a live dispatcher"
+                                .into(),
+                        ));
+                        }
                     }
+                    tracing::debug!("Module event dispatcher is already registered");
+                    // A previous pass may have found some optional recovery
+                    // dependencies unavailable. Retry their independent startup
+                    // claims even when the required dispatcher is already live.
+                    return start_optional_module_recovery_workers(ctx);
                 }
-                tracing::debug!("Module event dispatcher is already registered");
-                // A previous pass may have found some optional recovery
-                // dependencies unavailable. Retry their independent startup
-                // claims even when the required dispatcher is already live.
-                return start_optional_module_recovery_workers(ctx);
             }
-        }
-    } else {
-        None
-    };
+        } else {
+            None
+        };
 
     // Record the elected recovery obligation before publishing the listener.
     // A missing handle or failed startup must not turn it into an optional task.
@@ -262,7 +274,8 @@ pub fn spawn_module_event_dispatcher(
         }
         if !registry.contains("auth") || ctx.settings().runtime.is_registry_only() {
             return Err(Error::Message(
-                "Auth recovery email binding requires the Auth module on a non-registry host".into(),
+                "Auth recovery email binding requires the Auth module on a non-registry host"
+                    .into(),
             ));
         }
         validate_recovery_email_admission_prerequisites(ctx)?;
@@ -318,14 +331,20 @@ fn validate_recovery_email_admission_prerequisites(ctx: &ServerRuntimeContext) -
             "Auth recovery email runtime selection requires PostgreSQL".into(),
         ));
     }
-    if !ctx.settings().runtime.background_workers.auth_retention_enabled {
+    if !ctx
+        .settings()
+        .runtime
+        .background_workers
+        .auth_retention_enabled
+    {
         return Err(Error::Message(
             "Auth recovery email admission requires Auth retention to be enabled".into(),
         ));
     }
     if !crate::services::event_bus::durable_transactional_writer_available(ctx) {
         return Err(Error::Message(
-            "Auth recovery email admission requires a durable owner-transaction Events writer".into(),
+            "Auth recovery email admission requires a durable owner-transaction Events writer"
+                .into(),
         ));
     }
     Ok(())
@@ -482,7 +501,8 @@ fn spawn_auth_recovery_email_worker_if_bound(ctx: &ServerRuntimeContext) -> Resu
     use crate::services::email::{RecoveryEmailWorkerHandle, spawn_recovery_email_worker};
     use rustok_auth::recovery_email::RecoveryEmailListenerBinding;
     struct RecoveryEmailWorkerReservation;
-    let binding = ctx.shared_get::<Arc<ModuleRuntimeExtensions>>()
+    let binding = ctx
+        .shared_get::<Arc<ModuleRuntimeExtensions>>()
         .and_then(|extensions| extensions.get::<RecoveryEmailListenerBinding>().cloned());
     let Some(binding) = binding else {
         if ctx.runtime_worker_required::<RecoveryEmailWorkerHandle>() {
@@ -570,7 +590,9 @@ pub(super) fn install_configured_recovery_email_binding(
     extensions: &mut ModuleRuntimeExtensions,
     auth_config: &AuthConfig,
 ) -> Result<()> {
-    if !ctx.settings().email.durable_auth_recovery_enabled || ctx.settings().runtime.is_registry_only() {
+    if !ctx.settings().email.durable_auth_recovery_enabled
+        || ctx.settings().runtime.is_registry_only()
+    {
         return Ok(());
     }
     if !registry.contains("auth") {
@@ -580,7 +602,8 @@ pub(super) fn install_configured_recovery_email_binding(
     }
     validate_recovery_email_admission_prerequisites(ctx)?;
     extensions.insert(crate::services::email::recovery_email_listener_binding(
-        ctx, auth_config.clone(),
+        ctx,
+        auth_config.clone(),
     ));
     Ok(())
 }
@@ -592,29 +615,55 @@ fn install_category_media_retention_binding(
     extensions: &mut ModuleRuntimeExtensions,
 ) -> Result<()> {
     use rustok_distribution::TaxonomyCategoryMediaRuntime;
-    use rustok_media::{MediaAssetPorts, MediaAssetReadPort, MediaAssetWritePort, MediaPublicImageProvider};
+    use rustok_media::{
+        MediaAssetPorts, MediaAssetReadPort, MediaAssetWritePort, MediaPublicImageProvider,
+    };
 
     let Some(binding) = ctx.shared_get::<TaxonomyCategoryMediaRuntime>() else {
         return Ok(());
     };
-    if ctx.settings().runtime.is_registry_only() || !registry.contains("taxonomy") || !registry.contains("media") {
+    if ctx.settings().runtime.is_registry_only()
+        || !registry.contains("taxonomy")
+        || !registry.contains("media")
+    {
         return Err(Error::Message("Category Media retention requires selected Taxonomy and Media owners on a non-registry host".into()));
     }
-    let mismatch = || Error::Message("Category Media retention binding does not match selected Media authority".into());
-    let public = extensions.get::<MediaPublicImageProvider>().cloned().ok_or_else(mismatch)?;
-    let assets = extensions.get::<MediaAssetPorts>().cloned()
-        .or_else(|| ctx.shared_get::<MediaAssetPorts>()).ok_or_else(mismatch)?;
+    let mismatch = || {
+        Error::Message(
+            "Category Media retention binding does not match selected Media authority".into(),
+        )
+    };
+    let public = extensions
+        .get::<MediaPublicImageProvider>()
+        .cloned()
+        .ok_or_else(mismatch)?;
+    let assets = extensions
+        .get::<MediaAssetPorts>()
+        .cloned()
+        .or_else(|| ctx.shared_get::<MediaAssetPorts>())
+        .ok_or_else(mismatch)?;
     // A partial or competing provider must not be silently overwritten by
     // the selected pair. Check both extension and deployment publications.
-    if ctx.shared_get::<MediaAssetPorts>().is_some_and(|other| !binding.matches_selected(&public, &other))
-        || extensions.get::<Arc<dyn MediaAssetReadPort>>().is_some_and(|port| !Arc::ptr_eq(port, &assets.read()))
-        || extensions.get::<Arc<dyn MediaAssetWritePort>>().is_some_and(|port| !Arc::ptr_eq(port, &assets.write()))
-        || ctx.shared_get::<Arc<dyn MediaAssetReadPort>>().is_some_and(|port| !Arc::ptr_eq(&port, &assets.read()))
-        || ctx.shared_get::<Arc<dyn MediaAssetWritePort>>().is_some_and(|port| !Arc::ptr_eq(&port, &assets.write()))
+    if ctx
+        .shared_get::<MediaAssetPorts>()
+        .is_some_and(|other| !binding.matches_selected(&public, &other))
+        || extensions
+            .get::<Arc<dyn MediaAssetReadPort>>()
+            .is_some_and(|port| !Arc::ptr_eq(port, &assets.read()))
+        || extensions
+            .get::<Arc<dyn MediaAssetWritePort>>()
+            .is_some_and(|port| !Arc::ptr_eq(port, &assets.write()))
+        || ctx
+            .shared_get::<Arc<dyn MediaAssetReadPort>>()
+            .is_some_and(|port| !Arc::ptr_eq(&port, &assets.read()))
+        || ctx
+            .shared_get::<Arc<dyn MediaAssetWritePort>>()
+            .is_some_and(|port| !Arc::ptr_eq(&port, &assets.write()))
     {
         return Err(mismatch());
     }
-    binding.register_selected(extensions, &public, &assets)
+    binding
+        .register_selected(extensions, &public, &assets)
         .map_err(|error| Error::Message(error.to_string()))
 }
 
@@ -631,7 +680,12 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                 .to_string(),
         )
     })?;
-    install_configured_recovery_email_binding(&runtime_ctx, registry, &mut extensions, &auth_config)?;
+    install_configured_recovery_email_binding(
+        &runtime_ctx,
+        registry,
+        &mut extensions,
+        &auth_config,
+    )?;
     let db = runtime_ctx.db_clone();
 
     #[cfg(feature = "mod-cart")]
@@ -667,15 +721,18 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                 #[cfg(not(feature = "mod-inventory"))]
                 let product_inventory = None;
 
-                let product_taxonomy =
-                    Some(rustok_distribution::in_process_product_taxonomy_port(db.clone()));
+                let product_taxonomy = Some(rustok_distribution::in_process_product_taxonomy_port(
+                    db.clone(),
+                ));
                 let field_definitions =
                     crate::services::field_definition_registry_bootstrap::build_field_def_registry(
                         &event_bus,
                     );
-                let flex_schema: Option<Arc<dyn flex::FlexAttachedSchemaReadPort>> = Some(
-                    Arc::new(flex::FlexAttachedFieldReadService::new(db.clone(), field_definitions)),
-                );
+                let flex_schema: Option<Arc<dyn flex::FlexAttachedSchemaReadPort>> =
+                    Some(Arc::new(flex::FlexAttachedFieldReadService::new(
+                        db.clone(),
+                        field_definitions,
+                    )));
 
                 rustok_product::ProductCatalogReadRuntime::in_process_with_flex_schema(
                     db.clone(),
@@ -757,13 +814,15 @@ pub fn build_shared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "mod-ai")]
     {
-        if !extensions.contains::<rustok_api::module_policy::SharedActiveModuleCompositionReader>() {
-            extensions.insert(rustok_modules::DatabaseActiveModuleCompositionReader::shared(
-                db.clone(),
-            ));
+        if !extensions.contains::<rustok_api::module_policy::SharedActiveModuleCompositionReader>()
+        {
+            extensions
+                .insert(rustok_modules::DatabaseActiveModuleCompositionReader::shared(db.clone()));
         }
         if !extensions.contains::<rustok_api::tenant_rbac::SharedPersistedUserAuthorityReader>() {
-            extensions.insert(rustok_rbac::DatabasePersistedUserAuthorityReader::shared(db.clone()));
+            extensions.insert(rustok_rbac::DatabasePersistedUserAuthorityReader::shared(
+                db.clone(),
+            ));
         }
     }
 
@@ -1343,22 +1402,44 @@ mod tests {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let config = crate::auth::test_auth_config("recovery-composition-test".to_string());
         let registry = ModuleRegistry::new();
-        for mode in [RuntimeHostMode::Full, RuntimeHostMode::Api, RuntimeHostMode::Worker,
-                     RuntimeHostMode::AdminSsr, RuntimeHostMode::StorefrontSsr, RuntimeHostMode::RegistryOnly] {
+        for mode in [
+            RuntimeHostMode::Full,
+            RuntimeHostMode::Api,
+            RuntimeHostMode::Worker,
+            RuntimeHostMode::AdminSsr,
+            RuntimeHostMode::StorefrontSsr,
+            RuntimeHostMode::RegistryOnly,
+        ] {
             let mut settings = RustokSettings::default();
             settings.runtime.host_mode = mode;
             let ctx = ServerRuntimeContext::new(db.clone(), settings.clone());
             let mut extensions = ModuleRuntimeExtensions::default();
-            super::install_configured_recovery_email_binding(&ctx, &registry, &mut extensions, &config).unwrap();
+            super::install_configured_recovery_email_binding(
+                &ctx,
+                &registry,
+                &mut extensions,
+                &config,
+            )
+            .unwrap();
             assert!(extensions.get::<RecoveryEmailListenerBinding>().is_none());
 
             settings.email.durable_auth_recovery_enabled = true;
             let ctx = ServerRuntimeContext::new(db.clone(), settings);
-            let result = super::install_configured_recovery_email_binding(&ctx, &registry, &mut extensions, &config);
+            let result = super::install_configured_recovery_email_binding(
+                &ctx,
+                &registry,
+                &mut extensions,
+                &config,
+            );
             if mode == RuntimeHostMode::RegistryOnly {
                 result.unwrap();
             } else {
-                assert!(result.unwrap_err().to_string().contains("requires the Auth module"));
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("requires the Auth module")
+                );
             }
             assert!(extensions.get::<RecoveryEmailListenerBinding>().is_none());
         }
@@ -1375,8 +1456,11 @@ mod tests {
         let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
         let registry = ModuleRegistry::new().register(rustok_auth::AuthModule);
         let error = super::spawn_module_event_dispatcher(
-            &ctx, &registry, std::sync::Arc::new(ModuleRuntimeExtensions::default()),
-        ).expect_err("configured durable recovery cannot silently select legacy");
+            &ctx,
+            &registry,
+            std::sync::Arc::new(ModuleRuntimeExtensions::default()),
+        )
+        .expect_err("configured durable recovery cannot silently select legacy");
         assert!(error.to_string().contains("binding is missing"));
         assert!(!ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>());
         assert!(!ctx.shared_contains::<std::sync::Arc<ModuleRuntimeExtensions>>());
@@ -1387,7 +1471,10 @@ mod tests {
         use crate::common::settings::RuntimeHostMode;
         use crate::services::server_runtime_context::ServerRuntimeContext;
         use rustok_core::ModuleRuntimeExtensions;
-        for (mode, enabled) in [(RuntimeHostMode::Api, false), (RuntimeHostMode::RegistryOnly, true)] {
+        for (mode, enabled) in [
+            (RuntimeHostMode::Api, false),
+            (RuntimeHostMode::RegistryOnly, true),
+        ] {
             let mut settings = RustokSettings::default();
             settings.email.durable_auth_recovery_enabled = enabled;
             settings.runtime.host_mode = mode;
@@ -1395,13 +1482,23 @@ mod tests {
             let registry = ModuleRegistry::new().register(rustok_auth::AuthModule);
             let mut extensions = ModuleRuntimeExtensions::default();
             extensions.insert(crate::services::email::recovery_email_listener_binding(
-                &ctx, crate::auth::test_auth_config("unauthorized-recovery-binding-test".into()),
+                &ctx,
+                crate::auth::test_auth_config("unauthorized-recovery-binding-test".into()),
             ));
             let error = super::spawn_module_event_dispatcher(
-                &ctx, &registry, std::sync::Arc::new(extensions),
-            ).expect_err("a binding cannot override the deployment setting");
-            assert!(error.to_string().contains("not authorized by deployment settings"));
-            assert!(!ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>());
+                &ctx,
+                &registry,
+                std::sync::Arc::new(extensions),
+            )
+            .expect_err("a binding cannot override the deployment setting");
+            assert!(
+                error
+                    .to_string()
+                    .contains("not authorized by deployment settings")
+            );
+            assert!(
+                !ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>()
+            );
             assert!(!ctx.shared_contains::<std::sync::Arc<ModuleRuntimeExtensions>>());
         }
     }
@@ -1420,7 +1517,9 @@ mod tests {
     async fn category_media_binding_registers_exactly_one_listener_and_refuses_mismatched_pair() {
         use rustok_core::{ModuleEventListenerContext, ModuleRuntimeExtensions};
         use rustok_distribution::TaxonomyCategoryMediaRuntime;
-        use rustok_media::{MediaAssetPorts, MediaPublicImageProvider, MediaPublicImageService, MediaService};
+        use rustok_media::{
+            MediaAssetPorts, MediaPublicImageProvider, MediaPublicImageService, MediaService,
+        };
         use rustok_storage::{LocalStorageConfig, StorageRuntime};
         use std::sync::Arc;
 
@@ -1430,23 +1529,45 @@ mod tests {
             base_dir: directory.path().display().to_string(),
             base_url: String::new(),
             fsync: false,
-        }).unwrap();
-        let public = MediaPublicImageProvider::new(Arc::new(MediaPublicImageService::new(db.clone(), storage.clone())));
+        })
+        .unwrap();
+        let public = MediaPublicImageProvider::new(Arc::new(MediaPublicImageService::new(
+            db.clone(),
+            storage.clone(),
+        )));
         let assets = MediaAssetPorts::new(Arc::new(MediaService::new(db.clone(), storage.clone())));
         let other = MediaAssetPorts::new(Arc::new(MediaService::new(db.clone(), storage)));
         let binding = TaxonomyCategoryMediaRuntime::new(public.clone(), assets.clone());
-        let registry = ModuleRegistry::new().register(rustok_taxonomy::TaxonomyModule).register(rustok_media::MediaModule);
+        let registry = ModuleRegistry::new()
+            .register(rustok_taxonomy::TaxonomyModule)
+            .register(rustok_media::MediaModule);
         let mut extensions = ModuleRuntimeExtensions::default();
         let listener_count = |extensions: &ModuleRuntimeExtensions| {
-            registry.build_event_listeners(&ModuleEventListenerContext { db: db.clone(), extensions })
-                .iter().filter(|handler| handler.name() == "taxonomy_category_media_release").count()
+            registry
+                .build_event_listeners(&ModuleEventListenerContext {
+                    db: db.clone(),
+                    extensions,
+                })
+                .iter()
+                .filter(|handler| handler.name() == "taxonomy_category_media_release")
+                .count()
         };
         assert_eq!(listener_count(&extensions), 0);
-        assert!(binding.register_selected(&mut extensions, &public, &other).is_err());
+        assert!(
+            binding
+                .register_selected(&mut extensions, &public, &other)
+                .is_err()
+        );
         assert_eq!(listener_count(&extensions), 0);
-        binding.register_selected(&mut extensions, &public, &assets).unwrap();
+        binding
+            .register_selected(&mut extensions, &public, &assets)
+            .unwrap();
         assert_eq!(listener_count(&extensions), 1);
-        assert!(binding.register_selected(&mut extensions, &public, &assets).is_err());
+        assert!(
+            binding
+                .register_selected(&mut extensions, &public, &assets)
+                .is_err()
+        );
         assert_eq!(listener_count(&extensions), 1);
         let published = extensions.get::<TaxonomyCategoryMediaRuntime>().unwrap();
         assert!(published.same_binding(&binding));

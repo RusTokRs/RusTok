@@ -22,9 +22,12 @@ use rustok_media::{
     migrations::Migrator as MediaMigrator,
 };
 use rustok_media_ports::{
-    TAXONOMY_MEDIA_REFERENCE_READ, TAXONOMY_MEDIA_REFERENCE_RELEASE, TAXONOMY_MEDIA_REFERENCE_RETAIN,
-    grpc::{MediaGrpcBearerAuthenticator, MediaGrpcBearerInterceptor, MediaGrpcService,
-        proto::media_service_server::MediaServiceServer},
+    TAXONOMY_MEDIA_REFERENCE_READ, TAXONOMY_MEDIA_REFERENCE_RELEASE,
+    TAXONOMY_MEDIA_REFERENCE_RETAIN,
+    grpc::{
+        MediaGrpcBearerAuthenticator, MediaGrpcBearerInterceptor, MediaGrpcService,
+        proto::media_service_server::MediaServiceServer,
+    },
 };
 use rustok_outbox_storage::{idempotency, migration::prepare_owner_operation_receipt_schema};
 use rustok_storage::{LocalStorageConfig, StorageRuntime};
@@ -238,7 +241,8 @@ async fn run() -> Result<()> {
         authenticator
     };
     let service = MediaServiceServer::with_interceptor(
-        service, MediaGrpcBearerInterceptor::new(authenticator),
+        service,
+        MediaGrpcBearerInterceptor::new(authenticator),
     );
 
     let mut server = Server::builder();

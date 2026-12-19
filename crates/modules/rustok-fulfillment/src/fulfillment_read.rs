@@ -10,8 +10,8 @@ use rustok_fulfillment_ports::{
 use uuid::Uuid;
 
 use crate::{
-    FulfillmentError, FulfillmentProviderOperationRecovery, FulfillmentResult,
-    FulfillmentService, ListFulfillmentsInput, ProviderOperationSnapshot,
+    FulfillmentError, FulfillmentProviderOperationRecovery, FulfillmentResult, FulfillmentService,
+    ListFulfillmentsInput, ProviderOperationSnapshot,
 };
 
 const FULFILLMENT_OWNER: &str = "rustok_fulfillment";

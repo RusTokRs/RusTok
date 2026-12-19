@@ -8,10 +8,10 @@ use rustok_customer_ports::CustomerReadPort;
 use rustok_fulfillment_ports::ShippingOptionReadPort;
 use rustok_order::{CheckoutOrderCompensationPort, OrderReadPort, ReadOrderProjectionRequest};
 use rustok_payment::{
-    CheckoutPaymentCompensationPort, ListRefundsByOrderRequest, PaymentCartReadPort, PaymentCartReadRuntime,
-    PaymentCollectionCreateOrReuseRequest, PaymentCollectionPort, PaymentCollectionResponse,
-    PaymentCollectionRuntime, PaymentOrderReadPort, PaymentOrderReadRuntime,
-    ReusablePaymentCollectionByCartRequest,
+    CheckoutPaymentCompensationPort, ListRefundsByOrderRequest, PaymentCartReadPort,
+    PaymentCartReadRuntime, PaymentCollectionCreateOrReuseRequest, PaymentCollectionPort,
+    PaymentCollectionResponse, PaymentCollectionRuntime, PaymentOrderReadPort,
+    PaymentOrderReadRuntime, ReusablePaymentCollectionByCartRequest,
 };
 use rustok_pricing::PricingReadPort;
 use rustok_region::RegionReadPort;
@@ -114,7 +114,10 @@ impl StorefrontCheckoutRuntime {
         self.with_customer_read_port(host.shared_get::<Arc<dyn CustomerReadPort>>())
     }
 
-    pub(crate) fn with_customer_read_port(mut self, port: Option<Arc<dyn CustomerReadPort>>) -> Self {
+    pub(crate) fn with_customer_read_port(
+        mut self,
+        port: Option<Arc<dyn CustomerReadPort>>,
+    ) -> Self {
         self.customer_read_port = port;
         self
     }
@@ -174,7 +177,9 @@ impl StorefrontCheckoutRuntime {
     }
 
     pub fn with_host_checkout_inventory(self, host: &rustok_api::HostRuntimeContext) -> Self {
-        self.with_checkout_inventory(host.shared_get::<rustok_inventory::InventoryCheckoutRuntime>())
+        self.with_checkout_inventory(
+            host.shared_get::<rustok_inventory::InventoryCheckoutRuntime>(),
+        )
     }
 
     pub(crate) fn with_checkout_inventory(
@@ -185,13 +190,17 @@ impl StorefrontCheckoutRuntime {
         self
     }
 
-    pub(crate) fn selected_checkout_inventory(&self) -> Option<&rustok_inventory::InventoryCheckoutRuntime> {
+    pub(crate) fn selected_checkout_inventory(
+        &self,
+    ) -> Option<&rustok_inventory::InventoryCheckoutRuntime> {
         self.checkout_inventory.as_ref()
     }
 
     /// Checkout recovery uses the host-selected Order command, not a local write adapter.
     pub fn with_host_order_compensation_port(self, host: &rustok_api::HostRuntimeContext) -> Self {
-        self.with_order_compensation_port(host.shared_get::<Arc<dyn CheckoutOrderCompensationPort>>())
+        self.with_order_compensation_port(
+            host.shared_get::<Arc<dyn CheckoutOrderCompensationPort>>(),
+        )
     }
 
     pub(crate) fn with_order_compensation_port(
@@ -202,11 +211,16 @@ impl StorefrontCheckoutRuntime {
         self
     }
 
-    pub(crate) fn selected_order_compensation_port(&self) -> Option<Arc<dyn CheckoutOrderCompensationPort>> {
+    pub(crate) fn selected_order_compensation_port(
+        &self,
+    ) -> Option<Arc<dyn CheckoutOrderCompensationPort>> {
         self.order_compensation_port.clone()
     }
 
-    pub fn with_host_payment_compensation_port(self, host: &rustok_api::HostRuntimeContext) -> Self {
+    pub fn with_host_payment_compensation_port(
+        self,
+        host: &rustok_api::HostRuntimeContext,
+    ) -> Self {
         self.with_payment_compensation_port(
             host.shared_get::<Arc<dyn CheckoutPaymentCompensationPort>>(),
         )
@@ -377,7 +391,8 @@ pub async fn read_storefront_payment_collection(
     )
     .await?;
     let storefront_customer_id =
-        resolve_storefront_customer_id(runtime, tenant.id, request_context, auth.0.as_ref()).await?;
+        resolve_storefront_customer_id(runtime, tenant.id, request_context, auth.0.as_ref())
+            .await?;
     ensure_storefront_cart_access(&cart, storefront_customer_id)?;
 
     read_reusable_payment_collection(payment, &cart, request_context, auth.0.as_ref()).await
@@ -412,7 +427,10 @@ pub async fn read_storefront_order_refunds(
         None => actor_context,
     };
     let customer = crate::storefront_customer::read_authenticated_customer(
-        runtime.customer_read_port(), context.clone(), tenant.id, &auth,
+        runtime.customer_read_port(),
+        context.clone(),
+        tenant.id,
+        &auth,
     )
     .await
     .map_err(port_runtime_error)?;
@@ -510,7 +528,8 @@ pub async fn create_storefront_payment_collection(
     .await?;
     let auth_context = auth.0.clone();
     let storefront_customer_id =
-        resolve_storefront_customer_id(runtime, tenant.id, request_context, auth.0.as_ref()).await?;
+        resolve_storefront_customer_id(runtime, tenant.id, request_context, auth.0.as_ref())
+            .await?;
     ensure_storefront_cart_access(&cart, storefront_customer_id)?;
     let mut pricing_context = storefront_cart_storefront_port_context(
         tenant.id,
@@ -537,14 +556,10 @@ pub async fn create_storefront_payment_collection(
         shipping_selections: None,
     };
     let pricing = runtime.pricing_read_port()?;
-    let cart_update = crate::prepare_storefront_cart_context(
-        pricing,
-        pricing_context.clone(),
-        &cart,
-        input,
-    )
-    .await
-    .map_err(port_runtime_error)?;
+    let cart_update =
+        crate::prepare_storefront_cart_context(pricing, pricing_context.clone(), &cart, input)
+            .await
+            .map_err(port_runtime_error)?;
     let cart = cart_storefront_port
         .update_storefront_context(pricing_context, cart_update)
         .await
@@ -675,22 +690,22 @@ pub async fn select_storefront_shipping_option(
                     ))
                 })?;
             let storefront = crate::StoreContextService::new(runtime.db_clone(), region)
-            .resolve_context(
-                tenant.id,
-                crate::dto::ResolveStoreContextInput {
-                    region_id: None,
-                    country_code: Some(country.clone()),
-                    locale: cart
-                        .locale_code
-                        .clone()
-                        .or_else(|| Some(request.locale.clone())),
-                    currency_code: Some(cart.currency_code.clone()),
-                },
-            )
-            .await
-            .map_err(|_| {
-                StorefrontCheckoutRuntimeError::new("Delivery country could not be applied")
-            })?;
+                .resolve_context(
+                    tenant.id,
+                    crate::dto::ResolveStoreContextInput {
+                        region_id: None,
+                        country_code: Some(country.clone()),
+                        locale: cart
+                            .locale_code
+                            .clone()
+                            .or_else(|| Some(request.locale.clone())),
+                        currency_code: Some(cart.currency_code.clone()),
+                    },
+                )
+                .await
+                .map_err(|_| {
+                    StorefrontCheckoutRuntimeError::new("Delivery country could not be applied")
+                })?;
             (
                 storefront.region.map(|region| region.id),
                 Some(country),
@@ -756,10 +771,9 @@ pub async fn select_storefront_shipping_option(
     }
     let pricing = runtime.pricing_read_port()?;
     let expected_country = input.country_code.clone();
-    let command =
-        crate::prepare_storefront_cart_context(pricing, context.clone(), &cart, input)
-            .await
-            .map_err(port_runtime_error)?;
+    let command = crate::prepare_storefront_cart_context(pricing, context.clone(), &cart, input)
+        .await
+        .map_err(port_runtime_error)?;
     let updated = cart_storefront_port
         .update_storefront_context(context, command)
         .await
@@ -782,10 +796,16 @@ async fn resolve_storefront_customer_id(
     let Some(auth) = auth else {
         return Ok(None);
     };
-    let context = crate::storefront_customer::authenticated_customer_context(tenant_id, request, auth);
+    let context =
+        crate::storefront_customer::authenticated_customer_context(tenant_id, request, auth);
     match crate::storefront_customer::read_authenticated_customer(
-        runtime.customer_read_port(), context, tenant_id, auth,
-    ).await {
+        runtime.customer_read_port(),
+        context,
+        tenant_id,
+        auth,
+    )
+    .await
+    {
         Ok(customer) => Ok(Some(customer.id)),
         Err(error) if crate::storefront_customer::customer_identity_missing(&error) => Ok(None),
         Err(error) => Err(port_runtime_error(error)),

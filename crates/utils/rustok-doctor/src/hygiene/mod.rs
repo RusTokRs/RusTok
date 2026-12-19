@@ -10,9 +10,9 @@ mod join_result_preview;
 #[cfg(test)]
 mod media_page_preview;
 pub(crate) mod pagination_preview;
+mod parity_preview;
 mod sql;
 mod validation_preview;
-mod parity_preview;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -169,9 +169,16 @@ mod flow_diagnostics {
     };
 
     pub(super) fn check_then_unwrap(var: &str) -> (&'static str, Severity, String, String) {
-        ("Check-Then-Unwrap Anti-Pattern", Severity::High,
-            format!("Check-then-unwrap pattern on '{var}'. Checking with .is_some() or .is_ok() followed by .unwrap() or .expect() bypasses type safety and risks panics."),
-            format!("Use idiomatic pattern matching 'if let Some(val) = {var}' or 'if let Ok(val) = {var}'."))
+        (
+            "Check-Then-Unwrap Anti-Pattern",
+            Severity::High,
+            format!(
+                "Check-then-unwrap pattern on '{var}'. Checking with .is_some() or .is_ok() followed by .unwrap() or .expect() bypasses type safety and risks panics."
+            ),
+            format!(
+                "Use idiomatic pattern matching 'if let Some(val) = {var}' or 'if let Ok(val) = {var}'."
+            ),
+        )
     }
 }
 
@@ -195,7 +202,10 @@ impl<'a> Scan<'a> {
     // including the newline after the last selected line.
     fn window_range(&self, index: usize, count: usize) -> std::ops::Range<usize> {
         let end = index.saturating_add(count).min(self.lines.len());
-        let start = self.lines.get(index).map_or(self.syntax.len(), |line| line.start);
+        let start = self
+            .lines
+            .get(index)
+            .map_or(self.syntax.len(), |line| line.start);
         let finish = if index < end {
             let last = &self.lines[end - 1];
             last.start + last.original.len()
@@ -417,29 +427,42 @@ fn unbounded_network_allocation(window: &[&str]) -> Option<String> {
     let captures = parse_len.captures(line)?;
     let var_name = captures[1].to_owned();
 
-    let allocation = re!(r"\b(?:vec!\s*\[[^;\]]*;\s*([A-Za-z_]\w*)\s*\]|Vec\s*::\s*with_capacity\s*\(\s*([A-Za-z_]\w*)\s*\))");
-    let ensure = re!(r"^\s*ensure_frame_size\s*\(\s*([A-Za-z_]\w*)\s*,\s*(?:[A-Za-z_]\w*|\d+)\s*\)\s*\?\s*;");
+    let allocation = re!(
+        r"\b(?:vec!\s*\[[^;\]]*;\s*([A-Za-z_]\w*)\s*\]|Vec\s*::\s*with_capacity\s*\(\s*([A-Za-z_]\w*)\s*\))"
+    );
+    let ensure = re!(
+        r"^\s*ensure_frame_size\s*\(\s*([A-Za-z_]\w*)\s*,\s*(?:[A-Za-z_]\w*|\d+)\s*\)\s*\?\s*;"
+    );
     let upper = re!(r"^\s*if\s+([A-Za-z_]\w*)\s*>\s*(?:MAX_[A-Za-z_0-9]+|\d+)\s*\{\s*$");
-    let inline_upper = re!(r"^\s*if\s+([A-Za-z_]\w*)\s*>\s*(?:MAX_[A-Za-z_0-9]+|\d+)\s*\{\s*return\s+Err\s*\([^;]*\)\s*;\s*\}\s*$");
+    let inline_upper = re!(
+        r"^\s*if\s+([A-Za-z_]\w*)\s*>\s*(?:MAX_[A-Za-z_0-9]+|\d+)\s*\{\s*return\s+Err\s*\([^;]*\)\s*;\s*\}\s*$"
+    );
     let reject = re!(r"^\s*return\s+Err\s*\([^;]*\)\s*;\s*$");
     for (index, following) in window.iter().enumerate().skip(1).take(8) {
         if ensure.captures(following).is_some_and(|c| c[1] == var_name)
-            || inline_upper.captures(following).is_some_and(|c| c[1] == var_name)
+            || inline_upper
+                .captures(following)
+                .is_some_and(|c| c[1] == var_name)
             || (upper.captures(following).is_some_and(|c| c[1] == var_name)
-                && window.get(index + 1).is_some_and(|line| reject.is_match(line))
+                && window
+                    .get(index + 1)
+                    .is_some_and(|line| reject.is_match(line))
                 && window.get(index + 2).is_some_and(|line| line.trim() == "}"))
         {
             return None;
         }
-        if allocation.captures_iter(following).any(|c|
-            c.get(1).or_else(|| c.get(2)).is_some_and(|name| name.as_str() == var_name))
-        {
+        if allocation.captures_iter(following).any(|c| {
+            c.get(1)
+                .or_else(|| c.get(2))
+                .is_some_and(|name| name.as_str() == var_name)
+        }) {
             return Some(var_name);
         }
         // Do not associate the parsed length with a later function or binding.
         if following.trim_start().starts_with('}')
             || re!(r"^\s*let\s+(?:mut\s+)?([A-Za-z_]\w*)\b")
-                .captures(following).is_some_and(|c| c[1] == var_name)
+                .captures(following)
+                .is_some_and(|c| c[1] == var_name)
         {
             break;
         }
@@ -619,12 +642,21 @@ pub(crate) fn scan_crate_source_with_status(
     scan_with_approved_dataflow(path, content, dev_only_crates, APPROVED_DATAFLOW_RULES)
 }
 
-fn scan_with_approved_dataflow(path: &Path, content: &str,
-    dev_only_crates: &BTreeSet<String>, approved: &[&str]) -> (Vec<Finding>, Option<String>)
-{
+fn scan_with_approved_dataflow(
+    path: &Path,
+    content: &str,
+    dev_only_crates: &BTreeSet<String>,
+    approved: &[&str],
+) -> (Vec<Finding>, Option<String>) {
     if approved.is_empty() {
-        return scan_crate_source_observed(path, content, dev_only_crates, false,
-            |_, _, _, _| {}, |_, _, _, _| {});
+        return scan_crate_source_observed(
+            path,
+            content,
+            dev_only_crates,
+            false,
+            |_, _, _, _| {},
+            |_, _, _, _| {},
+        );
     }
     parity_preview::scan_with_approval(path, content, dev_only_crates, approved)
 }
@@ -637,7 +669,12 @@ fn scan_crate_source_observed(
     dev_only_crates: &BTreeSet<String>,
     map_ast_evidence: bool,
     mut observe_line: impl FnMut(usize, bool, bool, bool),
-    mut observe_occurrence: impl FnMut(usize, &'static str, Option<usize>, Option<(std::ops::Range<usize>, std::ops::Range<usize>)>),
+    mut observe_occurrence: impl FnMut(
+        usize,
+        &'static str,
+        Option<usize>,
+        Option<(std::ops::Range<usize>, std::ops::Range<usize>)>,
+    ),
 ) -> (Vec<Finding>, Option<String>) {
     let file = source::report_path(path);
     let name = path
@@ -728,22 +765,25 @@ fn scan_crate_source_observed(
     // Match the invocation in the syntax view, then parse the original literal
     // from the code view at the same byte offsets. Literal contents cannot
     // introduce fake invocations or closing delimiters.
-    let includes: BTreeMap<_, _> = re!(r"\binclude\s*!\s*(?:\(\s*,?\s*\)|\[\s*,?\s*\]|\{\s*,?\s*\})")
-        .find_iter(syntax)
-        .filter_map(|matched| {
-            let invocation = code.get(matched.range())?;
-            let (_, arguments) = invocation.split_once('!')?;
-            let arguments = arguments.trim();
-            let argument = arguments.get(1..arguments.len().checked_sub(1)?)?.trim();
-            let argument = argument.strip_suffix(',').unwrap_or(argument).trim_end();
-            let literal = syn::parse_str::<syn::LitStr>(argument).ok()?;
-            if !literal.suffix().is_empty() {
-                return None;
-            }
-            let included = literal.value();
-            included.ends_with(".rs").then_some((matched.start(), (invocation, included)))
-        })
-        .collect();
+    let includes: BTreeMap<_, _> =
+        re!(r"\binclude\s*!\s*(?:\(\s*,?\s*\)|\[\s*,?\s*\]|\{\s*,?\s*\})")
+            .find_iter(syntax)
+            .filter_map(|matched| {
+                let invocation = code.get(matched.range())?;
+                let (_, arguments) = invocation.split_once('!')?;
+                let arguments = arguments.trim();
+                let argument = arguments.get(1..arguments.len().checked_sub(1)?)?.trim();
+                let argument = argument.strip_suffix(',').unwrap_or(argument).trim_end();
+                let literal = syn::parse_str::<syn::LitStr>(argument).ok()?;
+                if !literal.suffix().is_empty() {
+                    return None;
+                }
+                let included = literal.value();
+                included
+                    .ends_with(".rs")
+                    .then_some((matched.start(), (invocation, included)))
+            })
+            .collect();
     let trigger_candidates = if scan.migration {
         sql::column_update_triggers(code, syntax)
     } else {
@@ -867,10 +907,12 @@ fn scan_crate_source_observed(
             pending_test = true;
         }
         let test_context = scan.test_file || !test_scopes.is_empty() || pending_test;
-        observe_line(line_number,
+        observe_line(
+            line_number,
             sql_scope_eligible(has_unprepared_sql, test_context, scan.migration),
             !test_context && !scan.build_file,
-            !scan.test_file && !scan.build_file && !scan.vendored);
+            !scan.test_file && !scan.build_file && !scan.vendored,
+        );
         if pending_test {
             if opens > 0 {
                 test_scopes.push(depth);
@@ -1014,7 +1056,9 @@ fn scan_crate_source_observed(
             let blocking_fs = re!(
                 r"\bstd::fs::(?:read|read_to_string|write|remove_file|remove_dir|remove_dir_all|create_dir|create_dir_all|copy|rename|File::open|File::create)\s*\("
             );
-            if (parsed.is_none() || scan.vendored || scan.build_file) && blocking_fs.is_match(code_part) {
+            if (parsed.is_none() || scan.vendored || scan.build_file)
+                && blocking_fs.is_match(code_part)
+            {
                 scan.add(
                     line_number,
                     BLOCKING_IO_IN_ASYNC,
@@ -1036,14 +1080,29 @@ fn scan_crate_source_observed(
                     "Use tokio::process::Command or execute inside tokio::task::spawn_blocking.",
                 );
             }
-            if let Some(captures) = re!(r"\blet\s+(?:mut\s+)?([a-zA-Z_]\w*)\s*=\s*([^;\n]+?\.(?:lock|read|write)\s*\(\s*\))").captures(code_part) {
-                let acquisition = scan.lines[index..(index + 6).min(scan.lines.len())].iter().map(|line| line.syntax.trim()).collect::<Vec<_>>().join(" ");
-                if !code_part.contains("tokio::sync") && !acquisition.split(';').next().unwrap_or("").contains(".await") {
+            if let Some(captures) = re!(
+                r"\blet\s+(?:mut\s+)?([a-zA-Z_]\w*)\s*=\s*([^;\n]+?\.(?:lock|read|write)\s*\(\s*\))"
+            )
+            .captures(code_part)
+            {
+                let acquisition = scan.lines[index..(index + 6).min(scan.lines.len())]
+                    .iter()
+                    .map(|line| line.syntax.trim())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !code_part.contains("tokio::sync")
+                    && !acquisition
+                        .split(';')
+                        .next()
+                        .unwrap_or("")
+                        .contains(".await")
+                {
                     guards.insert(captures[1].to_owned(), (line_number, depth));
                 }
             }
             if let Some(captures) =
-                re!(r"^(?:(?:std|core)::mem::)?drop\s*\(\s*([A-Za-z_]\w*)\s*\)\s*;").captures(code_part)
+                re!(r"^(?:(?:std|core)::mem::)?drop\s*\(\s*([A-Za-z_]\w*)\s*\)\s*;")
+                    .captures(code_part)
                 && guards
                     .get(&captures[1])
                     .is_some_and(|guard| guard.1 == depth)
@@ -1088,7 +1147,8 @@ fn scan_crate_source_observed(
         );
 
         has_shadow_shim |= !test_context
-            && re!(r"\b(?:mod\s+\w+_shim\b|macro_rules\s*!\s*(?:format|println)\b)").is_match(code_part);
+            && re!(r"\b(?:mod\s+\w+_shim\b|macro_rules\s*!\s*(?:format|println)\b)")
+                .is_match(code_part);
 
         depth = depth.saturating_add(opens).saturating_sub(closes);
         guards.retain(|_, guard| guard.1 <= depth);
@@ -1116,9 +1176,12 @@ fn scan_crate_source_observed(
             scan.test_file,
             !scan.test_file && !scan.build_file,
         );
-        let map = map_ast_evidence.then(|| crate::dataflow::SourceMap::new(content, &parsed)).flatten();
+        let map = map_ast_evidence
+            .then(|| crate::dataflow::SourceMap::new(content, &parsed))
+            .flatten();
         for (line, rule, spans) in ast_occurrences {
-            let anchor = spans.and_then(|(span, _, _)| map.as_ref()?.range(span).map(|range| range.start));
+            let anchor =
+                spans.and_then(|(span, _, _)| map.as_ref()?.range(span).map(|range| range.start));
             let evidence = spans.and_then(|(_, source, sink)| {
                 let map = map.as_ref()?;
                 Some((map.range(source)?, map.range(sink)?))
@@ -1178,7 +1241,12 @@ fn check_rules(
     scan: &mut Scan<'_>,
     context: RuleContext<'_>,
     sql_bindings: &mut BTreeMap<usize, BTreeMap<String, sql::FormatOrigin>>,
-    observe_occurrence: &mut impl FnMut(usize, &'static str, Option<usize>, Option<(std::ops::Range<usize>, std::ops::Range<usize>)>),
+    observe_occurrence: &mut impl FnMut(
+        usize,
+        &'static str,
+        Option<usize>,
+        Option<(std::ops::Range<usize>, std::ops::Range<usize>)>,
+    ),
 ) {
     let RuleContext {
         index,
@@ -1402,13 +1470,16 @@ fn check_rules(
                 // A unique match maps to original bytes; multiple matches
                 // are ambiguous, not evidence of a particular unwrap.
                 let mut sinks = scan.lines[index..index.saturating_add(6).min(scan.lines.len())]
-                    .iter().flat_map(|line| {
+                    .iter()
+                    .flat_map(|line| {
                         let methods = [(&unwrap_pattern, "unwrap"), (&expect_prefix, "expect")];
                         methods.into_iter().flat_map(move |(pattern, method)| {
-                            line.syntax.match_indices(pattern.as_str()).map(move |(offset, _)| {
-                                let start = line.start + offset + var.len() + 1;
-                                start..start + method.len()
-                            })
+                            line.syntax
+                                .match_indices(pattern.as_str())
+                                .map(move |(offset, _)| {
+                                    let start = line.start + offset + var.len() + 1;
+                                    start..start + method.len()
+                                })
                         })
                     });
                 let sink = sinks.next().filter(|_| sinks.next().is_none());
@@ -1508,12 +1579,25 @@ fn check_rules(
             }
         }
 
-        if let Some(capture) = re!(r"\b(u64|usize|i64|u32)\s*::\s*try_from\s*\([^)]*\.len\(\)\s*\)\s*\.(?:expect|unwrap)\b").captures(text) {
+        if let Some(capture) = re!(
+            r"\b(u64|usize|i64|u32)\s*::\s*try_from\s*\([^)]*\.len\(\)\s*\)\s*\.(?:expect|unwrap)\b"
+        )
+        .captures(text)
+        {
             let target = &capture[1];
             let (severity, fix) = match target {
-                "u64" => (Severity::Medium, "If the length is usize and the target width is at most 64 bits, a widening cast to u64 is lossless. Otherwise handle the conversion error."),
-                "usize" => (Severity::Medium, "If the length is already usize, remove the redundant conversion. Otherwise retain the target type and handle conversion failure."),
-                _ => (Severity::High, "Preserve the target integer type. Check the admitted length and propagate or handle the conversion error; do not replace a narrowing conversion with an unchecked cast."),
+                "u64" => (
+                    Severity::Medium,
+                    "If the length is usize and the target width is at most 64 bits, a widening cast to u64 is lossless. Otherwise handle the conversion error.",
+                ),
+                "usize" => (
+                    Severity::Medium,
+                    "If the length is already usize, remove the redundant conversion. Otherwise retain the target type and handle conversion failure.",
+                ),
+                _ => (
+                    Severity::High,
+                    "Preserve the target integer type. Check the admitted length and propagate or handle the conversion error; do not replace a narrowing conversion with an unchecked cast.",
+                ),
             };
             scan.add(
                 number,
@@ -1741,16 +1825,30 @@ fn check_rules(
             "Batch retrieve entities before the loop into a HashMap keyed by entity ID.");
     }
     if sql_scope_eligible(has_unprepared_sql, test_context, scan.migration)
-        && (syntax.contains("execute_unprepared") || text.contains('=')
-            || syntax.contains("push_str") || syntax.contains("clear"))
+        && (syntax.contains("execute_unprepared")
+            || text.contains('=')
+            || syntax.contains("push_str")
+            || syntax.contains("clear"))
     {
         let code_window = scan.code_window(index, 16);
         let syntax_window = scan.syntax_window(index, 16);
-        if let Some((anchor, endpoints)) = sql::check(code_window, syntax_window, depth, lines[index].start, sql_bindings) {
+        if let Some((anchor, endpoints)) = sql::check(
+            code_window,
+            syntax_window,
+            depth,
+            lines[index].start,
+            sql_bindings,
+        ) {
             observe_occurrence(number, RAW_SQL_INTERP.id(), Some(anchor), endpoints);
             let contract = flow_diagnostics::RAW_SQL;
-            scan.add(number, contract.rule, contract.name, contract.severity,
-                contract.message, contract.fix);
+            scan.add(
+                number,
+                contract.rule,
+                contract.name,
+                contract.severity,
+                contract.message,
+                contract.fix,
+            );
         }
     }
     if !test_context {
@@ -1786,11 +1884,15 @@ fn check_rules(
         // Prefer the specific tenant rule for one direct fallback assigned to
         // tenant_id. Do not suppress other independent fallbacks on this line.
         let single_tenant_fallback = tenant_binding
-            && re!(r"\.\s*unwrap_or(?:_else|_default)?\s*\(").find_iter(text).count() == 1;
+            && re!(r"\.\s*unwrap_or(?:_else|_default)?\s*\(")
+                .find_iter(text)
+                .count()
+                == 1;
         if !single_tenant_fallback
             && (identity_nil.is_match(text)
                 || (!is_ui
-                    && (identity_default.is_match(text) || identity_binding_default.is_match(text))))
+                    && (identity_default.is_match(text)
+                        || identity_binding_default.is_match(text))))
         {
             scan.add(
                 number,
@@ -1919,23 +2021,79 @@ fn check_rules(
 #[test]
 fn migrated_contracts_pin_public_ids_and_severity() {
     use flow_diagnostics::*;
-    let contracts = [RAW_SQL, INVERTED_RESULT_GUARD, IGNORED_VALIDATION_RESULT,
-        VALIDATION_BEFORE_SUCCESS, ADMISSION_TARGET_MISMATCH, UNWRAP_TARGET_MISMATCH,
-        MUTATION_BEFORE_VALIDATION, VALIDATION_RESULT_REPLACED, STALE_VALIDATION];
-    let expected = [
-        ("P-RAW-SQL-INTERP", Severity::Critical, "Unprepared SQL Interpolation"),
-        ("P-RUST-INVERTED-RESULT-GUARD", Severity::High, "Result Guard Returns Opposite Outcome"),
-        ("P-RUST-IGNORED-VALIDATION-RESULT", Severity::High, "Validation-Like Call Result Discarded"),
-        ("P-RUST-VALIDATION-BEFORE-SUCCESS", Severity::High, "Named Validation Result Before Unconditional Success"),
-        ("P-RUST-GUARD-TARGET-MISMATCH", Severity::High, "Admission Check and Mutation Use Different Names"),
-        ("P-RUST-GUARD-TARGET-MISMATCH", Severity::Medium, "Guard and Unwrap Use Different Names"),
-        ("P-RUST-MUTATION-BEFORE-VALIDATION", Severity::High, "Mutation Precedes Rejecting Validation"),
-        ("P-RUST-VALIDATION-RESULT-REPLACED", Severity::High, "Validation Result Replaced With Boolean"),
-        ("P-RUST-STALE-VALIDATION", Severity::High, "Checked Value Replaced Before Mutation"),
+    let contracts = [
+        RAW_SQL,
+        INVERTED_RESULT_GUARD,
+        IGNORED_VALIDATION_RESULT,
+        VALIDATION_BEFORE_SUCCESS,
+        ADMISSION_TARGET_MISMATCH,
+        UNWRAP_TARGET_MISMATCH,
+        MUTATION_BEFORE_VALIDATION,
+        VALIDATION_RESULT_REPLACED,
+        STALE_VALIDATION,
     ];
-    assert_eq!(contracts.map(|c| (c.rule.id(), c.severity, c.name)), expected);
+    let expected = [
+        (
+            "P-RAW-SQL-INTERP",
+            Severity::Critical,
+            "Unprepared SQL Interpolation",
+        ),
+        (
+            "P-RUST-INVERTED-RESULT-GUARD",
+            Severity::High,
+            "Result Guard Returns Opposite Outcome",
+        ),
+        (
+            "P-RUST-IGNORED-VALIDATION-RESULT",
+            Severity::High,
+            "Validation-Like Call Result Discarded",
+        ),
+        (
+            "P-RUST-VALIDATION-BEFORE-SUCCESS",
+            Severity::High,
+            "Named Validation Result Before Unconditional Success",
+        ),
+        (
+            "P-RUST-GUARD-TARGET-MISMATCH",
+            Severity::High,
+            "Admission Check and Mutation Use Different Names",
+        ),
+        (
+            "P-RUST-GUARD-TARGET-MISMATCH",
+            Severity::Medium,
+            "Guard and Unwrap Use Different Names",
+        ),
+        (
+            "P-RUST-MUTATION-BEFORE-VALIDATION",
+            Severity::High,
+            "Mutation Precedes Rejecting Validation",
+        ),
+        (
+            "P-RUST-VALIDATION-RESULT-REPLACED",
+            Severity::High,
+            "Validation Result Replaced With Boolean",
+        ),
+        (
+            "P-RUST-STALE-VALIDATION",
+            Severity::High,
+            "Checked Value Replaced Before Mutation",
+        ),
+    ];
+    assert_eq!(
+        contracts.map(|c| (c.rule.id(), c.severity, c.name)),
+        expected
+    );
     let (name, severity, message, fix) = check_then_unwrap("value");
-    assert_eq!((name, severity), ("Check-Then-Unwrap Anti-Pattern", Severity::High));
-    assert_eq!(message, "Check-then-unwrap pattern on 'value'. Checking with .is_some() or .is_ok() followed by .unwrap() or .expect() bypasses type safety and risks panics.");
-    assert_eq!(fix, "Use idiomatic pattern matching 'if let Some(val) = value' or 'if let Ok(val) = value'.");
+    assert_eq!(
+        (name, severity),
+        ("Check-Then-Unwrap Anti-Pattern", Severity::High)
+    );
+    assert_eq!(
+        message,
+        "Check-then-unwrap pattern on 'value'. Checking with .is_some() or .is_ok() followed by .unwrap() or .expect() bypasses type safety and risks panics."
+    );
+    assert_eq!(
+        fix,
+        "Use idiomatic pattern matching 'if let Some(val) = value' or 'if let Ok(val) = value'."
+    );
 }

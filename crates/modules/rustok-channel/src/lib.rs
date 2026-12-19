@@ -29,7 +29,7 @@ mod contract_tests;
 pub use dto::{
     AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleInput,
     BindChannelModuleRequest, BindChannelOauthAppInput, BindChannelOauthAppRequest,
-    BindingExpectation, ModuleBindingState, ChannelAdminCatalog, ChannelAdminOption, ChannelAdminPage,
+    BindingExpectation, ChannelAdminCatalog, ChannelAdminOption, ChannelAdminPage,
     ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelDetailResponse,
     ChannelModuleBindingResponse, ChannelNameDisplaySource, ChannelNameEdit,
     ChannelOauthAppResponse, ChannelResolutionPolicySetDetailResponse,
@@ -37,10 +37,10 @@ pub use dto::{
     ChannelRuleFieldEdit, ChannelTargetResponse, CreateChannelInput, CreateChannelRequest,
     CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
     CreateChannelTargetInput, CreateChannelTargetRequest, CreateResolutionPolicySetRequest,
-    CreateResolutionRuleRequest, TargetEditState, TargetWriteExpectation,
-    RenameResolutionPolicySetRequest, ReorderChannelResolutionRulesInput,
-    ReorderResolutionRulesRequest, SetChannelActiveRequest, UpdateChannelInput,
-    UpdateChannelRequest, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput, UpdateChannelTargetRequest,
+    CreateResolutionRuleRequest, ModuleBindingState, RenameResolutionPolicySetRequest,
+    ReorderChannelResolutionRulesInput, ReorderResolutionRulesRequest, SetChannelActiveRequest,
+    TargetEditState, TargetWriteExpectation, UpdateChannelInput, UpdateChannelRequest,
+    UpdateChannelResolutionRuleInput, UpdateChannelTargetInput, UpdateChannelTargetRequest,
     UpdateResolutionRuleRequest, create_channel_input, create_resolution_policy_set_input,
     create_resolution_rule_input, update_resolution_rule_input,
 };
@@ -73,8 +73,7 @@ pub use rustok_channel_ports::{
 pub use services::channel_service::stored_admission::in_process_stored_channel_admission_port;
 pub use services::{
     ChannelService, SalesChannelIndexEventWriter, in_process_public_module_read_port,
-    in_process_public_module_transaction_read_port,
-    in_process_storefront_module_admission_port,
+    in_process_public_module_transaction_read_port, in_process_storefront_module_admission_port,
 };
 pub use status::ChannelStatus;
 pub use target_type::ChannelTargetType;

@@ -8,7 +8,9 @@ pub struct Migration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
@@ -31,7 +33,8 @@ impl MigrationTrait for Migration {
                 recorded_at {time} NOT NULL,
                 {checks}
             )"
-        )).await?;
+        ))
+        .await?;
         match backend {
             SupportedBackend::Postgres => {
                 db.execute_unprepared(
@@ -57,14 +60,17 @@ impl MigrationTrait for Migration {
                        BEGIN SELECT RAISE(ABORT,'Restore version history is permanent'); END;
                      CREATE TRIGGER module_restore_version_history_no_delete BEFORE DELETE
                        ON module_artifact_data_restore_version_history
-                       BEGIN SELECT RAISE(ABORT,'Restore version history is permanent'); END"
-                ).await?;
+                       BEGIN SELECT RAISE(ABORT,'Restore version history is permanent'); END",
+                )
+                .await?;
             }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Restore version history cannot be discarded safely".into()))
+        Err(DbErr::Migration(
+            "Restore version history cannot be discarded safely".into(),
+        ))
     }
 }

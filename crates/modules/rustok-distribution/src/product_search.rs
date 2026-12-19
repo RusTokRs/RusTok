@@ -1,7 +1,11 @@
 //! Explicit embedded composition for private, named Product Search maintenance.
 //! Nothing here selects a fallback provider or exposes a serving route.
 
-use std::{collections::{BTreeMap, BTreeSet}, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext};
@@ -16,25 +20,28 @@ use rustok_core::events::{
 use rustok_core::{Error, Result};
 use rustok_product::{CatalogService, ProductSearchVariantCommerceFacts};
 use rustok_product_ports::{ProductVariantAxisSelection, VariantAxisValueInput};
-use rustok_search::{
-    SearchResult,
-    pg_engine::{MAX_NAMED_PRODUCT_SEARCH_VARIANTS, NamedProductSearchAdmission, NamedProductSearchError, NamedProductSearchInput, PgSearchEngine},
-};
 use rustok_search::product_channel_projection::{
-    MAX_PRODUCT_CHANNEL_REFRESH_BATCH, NamedProductSearchEventListener, ProductChannelDocumentFuture, ProductChannelPageFuture,
-    ProductChannelProjectionScope, ProductChannelRefreshResult,
-    fence_product_channel_event_fanout, page_managed_product_channel_scopes,
-    page_managed_product_search_channel,
+    MAX_PRODUCT_CHANNEL_REFRESH_BATCH, NamedProductSearchEventListener,
+    ProductChannelDocumentFuture, ProductChannelPageFuture, ProductChannelProjectionScope,
+    ProductChannelRefreshResult, fence_product_channel_event_fanout,
+    page_managed_product_channel_scopes, page_managed_product_search_channel,
     rebuild_product_channel_scope, reconcile_managed_product_channel_scope,
     refresh_managed_product_channel_copy, reindex_product_channel_batch,
+};
+use rustok_search::{
+    SearchResult,
+    pg_engine::{
+        MAX_NAMED_PRODUCT_SEARCH_VARIANTS, NamedProductSearchAdmission, NamedProductSearchError,
+        NamedProductSearchInput, PgSearchEngine,
+    },
 };
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
 
 mod pilot;
 pub use pilot::{ProductSearchPilotQuery, search_pilot_product_catalog};
-mod storefront;
 mod deployment;
+mod storefront;
 pub use deployment::{ProductCatalogPilotEnrollment, configure_product_catalog_pilot};
 pub use storefront::{
     StorefrontProductSearchItem, StorefrontProductSearchPage, StorefrontProductSearchUnavailable,
@@ -133,7 +140,10 @@ impl NamedProductPriceBounds {
         rustok_core::money::currency_exponent(&self.currency_code).map_err(|_| invalid())?;
         if self.minimum_minor.is_some_and(|value| value < 0)
             || self.maximum_minor.is_some_and(|value| value < 0)
-            || self.minimum_minor.zip(self.maximum_minor).is_some_and(|(min, max)| min > max)
+            || self
+                .minimum_minor
+                .zip(self.maximum_minor)
+                .is_some_and(|(min, max)| min > max)
         {
             return Err(invalid());
         }
@@ -175,12 +185,19 @@ impl NamedProductCommerceFilter {
         match &mut self.price {
             Some(NamedProductPriceFilter::Base(bounds)) => bounds.validate(),
             #[cfg(feature = "mod-pricing")]
-            Some(NamedProductPriceFilter::Effective { bounds, price_list_id, region_id, quantity }) => {
+            Some(NamedProductPriceFilter::Effective {
+                bounds,
+                price_list_id,
+                region_id,
+                quantity,
+            }) => {
                 if *quantity < 1
                     || price_list_id.is_some_and(|id| id.is_nil())
                     || region_id.is_some_and(|id| id.is_nil())
                 {
-                    return Err(Error::Validation("Invalid named Product quote context".into()));
+                    return Err(Error::Validation(
+                        "Invalid named Product quote context".into(),
+                    ));
                 }
                 bounds.validate()
             }
@@ -188,7 +205,11 @@ impl NamedProductCommerceFilter {
         }
     }
 
-    fn matches(&self, sku: &ProductSearchVariantCommerceFacts, _quotes: Option<&QuoteAmounts>) -> Result<bool> {
+    fn matches(
+        &self,
+        sku: &ProductSearchVariantCommerceFacts,
+        _quotes: Option<&QuoteAmounts>,
+    ) -> Result<bool> {
         // Availability to order (including backorder) does not prove stock.
         if self.in_stock_only && !(sku.channel_stock_proven && sku.has_channel_stock) {
             return Ok(false);
@@ -196,17 +217,27 @@ impl NamedProductCommerceFilter {
         match &self.price {
             None => Ok(true),
             Some(NamedProductPriceFilter::Base(bounds)) => {
-                let Some(price) = sku.channel_base_prices.iter()
+                let Some(price) = sku
+                    .channel_base_prices
+                    .iter()
                     .find(|line| line.currency_code == bounds.currency_code)
-                else { return Ok(false); };
-                let amount = rustok_core::money::to_minor_units_exact(price.amount, &price.currency_code)
-                    .map_err(|_| Error::Internal("Invalid Product base money in ranked admission".into()))?;
+                else {
+                    return Ok(false);
+                };
+                let amount =
+                    rustok_core::money::to_minor_units_exact(price.amount, &price.currency_code)
+                        .map_err(|_| {
+                            Error::Internal("Invalid Product base money in ranked admission".into())
+                        })?;
                 Ok(bounds.includes(amount))
             }
             #[cfg(feature = "mod-pricing")]
             Some(NamedProductPriceFilter::Effective { bounds, .. }) => {
-                let amount = _quotes.and_then(|batch| batch.get(&sku.variant_id))
-                    .ok_or_else(|| Error::Internal("Pricing quote omitted an admitted SKU".into()))?;
+                let amount = _quotes
+                    .and_then(|batch| batch.get(&sku.variant_id))
+                    .ok_or_else(|| {
+                        Error::Internal("Pricing quote omitted an admitted SKU".into())
+                    })?;
                 Ok(amount.is_some_and(|amount| bounds.includes(amount)))
             }
         }
@@ -227,10 +258,17 @@ pub async fn search_named_product_catalog(
 ) -> std::result::Result<SearchResult, NamedProductSearchError> {
     let scope = scope_from(&context, channel_id)?;
     commerce.validate()?;
-    let selection = ProductVariantAxisSelection::try_from(input.axis_pairs.iter()
-        .map(|&(attribute_id, option_id)| VariantAxisValueInput { attribute_id, option_id })
-        .collect::<Vec<_>>())
-        .map_err(|err| Error::Validation(err.to_string()))?;
+    let selection = ProductVariantAxisSelection::try_from(
+        input
+            .axis_pairs
+            .iter()
+            .map(|&(attribute_id, option_id)| VariantAxisValueInput {
+                attribute_id,
+                option_id,
+            })
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|err| Error::Validation(err.to_string()))?;
     let facets = input.facet_axes.clone();
     let slug = scope.channel_slug.clone();
     let page = candidate_pages(
@@ -240,7 +278,9 @@ pub async fn search_named_product_catalog(
         scope.clone(),
         CandidateRead::Ranked,
     );
-    let deadline = context.deadline_ms.filter(|ms| *ms > 0)
+    let deadline = context
+        .deadline_ms
+        .filter(|ms| *ms > 0)
         .ok_or_else(|| Error::Validation("Named Product Search requires a read deadline".into()))?;
     let read = engine.search_admitted_named_products(&scope, input, page, move |tx, read_scope| {
         let (catalog, channel, context, slug, selection, facets, commerce) = (
@@ -397,11 +437,19 @@ fn candidate_pages(
                     rustok_search_ports::embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS,
                 ),
                 CandidateRead::PilotEnrollment => (
-                    Some(scope.channel_slug.as_str()), MAX_PRODUCT_CHANNEL_REFRESH_BATCH,
+                    Some(scope.channel_slug.as_str()),
+                    MAX_PRODUCT_CHANNEL_REFRESH_BATCH,
                 ),
             };
             catalog
-                .page_named_search_candidates_in(tx, scope.tenant_id, &scope.locale, channel_slug, after, page_size)
+                .page_named_search_candidates_in(
+                    tx,
+                    scope.tenant_id,
+                    &scope.locale,
+                    channel_slug,
+                    after,
+                    page_size,
+                )
                 .await
         })
     }
@@ -430,7 +478,10 @@ fn scoped_named_product_search_event_listener(
     scope: ProductChannelProjectionScope,
 ) -> NamedProductSearchEventListener {
     NamedProductSearchEventListener(Arc::new(NamedProductSearchListener {
-        db, catalog, channel, pilot_scope: Some(scope),
+        db,
+        catalog,
+        channel,
+        pilot_scope: Some(scope),
     }))
 }
 
@@ -465,7 +516,11 @@ impl EventHandler for NamedProductSearchListener {
         let product_id = event_product_id(&envelope.event)
             .filter(|id| !id.is_nil())
             .ok_or_else(|| Error::Validation("Invalid named Product Search event".into()))?;
-        if self.pilot_scope.as_ref().is_some_and(|scope| scope.tenant_id != envelope.tenant_id) {
+        if self
+            .pilot_scope
+            .as_ref()
+            .is_some_and(|scope| scope.tenant_id != envelope.tenant_id)
+        {
             return Ok(());
         }
         fence_product_channel_event_fanout(&self.db, envelope.tenant_id).await?;
@@ -481,7 +536,10 @@ impl EventHandler for NamedProductSearchListener {
                 return Ok(());
             };
             after = Some((last.channel_id, last.locale.clone()));
-            for scope in scopes.into_iter().filter(|scope| self.includes_scope(scope)) {
+            for scope in scopes
+                .into_iter()
+                .filter(|scope| self.includes_scope(scope))
+            {
                 refresh_managed_product_channel_copy(
                     &self.db,
                     &scope,
@@ -527,7 +585,10 @@ impl EventHandler for NamedProductSearchListener {
                 return Ok(());
             };
             after = Some(last.locale.clone());
-            for scope in scopes.into_iter().filter(|scope| self.includes_scope(scope)) {
+            for scope in scopes
+                .into_iter()
+                .filter(|scope| self.includes_scope(scope))
+            {
                 let catalog = self.catalog.clone();
                 let channel = self.channel.clone();
                 let tenant_id = scope.tenant_id;
@@ -556,7 +617,14 @@ impl EventHandler for NamedProductSearchListener {
                         let (catalog, locale) = (catalog.clone(), locale.clone());
                         Box::pin(async move {
                             catalog
-                                .page_named_search_candidates_in(tx, tenant_id, &locale, None, after, MAX_PRODUCT_CHANNEL_REFRESH_BATCH)
+                                .page_named_search_candidates_in(
+                                    tx,
+                                    tenant_id,
+                                    &locale,
+                                    None,
+                                    after,
+                                    MAX_PRODUCT_CHANNEL_REFRESH_BATCH,
+                                )
                                 .await
                         })
                     },

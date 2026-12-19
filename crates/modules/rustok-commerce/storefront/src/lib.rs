@@ -11,11 +11,11 @@ mod model;
 mod transport;
 mod ui;
 
-pub use ui::{CommerceView, ShopHome, shop_home_title};
-#[cfg(feature = "ssr")]
-pub use transport::read_admitted_shop_routes;
 #[cfg(feature = "ssr")]
 pub use rustok_commerce::storefront_shop_routes::{DEFAULT_SHOP_SEGMENT, ShopLocaleRoute};
+#[cfg(feature = "ssr")]
+pub use transport::read_admitted_shop_routes;
+pub use ui::{CommerceView, ShopHome, shop_home_title};
 
 #[cfg(test)]
 mod contract_tests;

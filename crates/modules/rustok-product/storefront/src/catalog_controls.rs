@@ -47,13 +47,19 @@ impl CatalogListInput {
 }
 
 /// Use the same publication order as the Shop preview fetch on the full catalog route.
-pub(crate) fn newest_published_catalog_href(catalog_path: &str, category_id: Option<String>) -> String {
+pub(crate) fn newest_published_catalog_href(
+    catalog_path: &str,
+    category_id: Option<String>,
+) -> String {
     let order = CatalogListInput::newest_published();
-    apply_ui_query_pairs(catalog_path, &[
-        ("sort_by", order.sort_by),
-        ("sort_direction", order.sort_direction),
-        ("category_id", category_id),
-    ])
+    apply_ui_query_pairs(
+        catalog_path,
+        &[
+            ("sort_by", order.sort_by),
+            ("sort_direction", order.sort_direction),
+            ("category_id", category_id),
+        ],
+    )
 }
 
 pub(super) fn normalize_currency_code(currency_code: Option<String>) -> Option<String> {
@@ -233,15 +239,21 @@ pub(crate) struct InvalidCatalogTag;
 
 /// Public tag selectors use a nonnil hyphenated UUID, not a title,
 /// arbitrary UUID encoding, or fallback to an unfiltered catalog.
-pub(crate) fn parse_catalog_tag_id(raw: Option<&str>) -> Result<Option<uuid::Uuid>, InvalidCatalogTag> {
+pub(crate) fn parse_catalog_tag_id(
+    raw: Option<&str>,
+) -> Result<Option<uuid::Uuid>, InvalidCatalogTag> {
     raw.map(|value| {
-        uuid::Uuid::parse_str(value).ok().filter(|id| {
-            !id.is_nil() && id.to_string().eq_ignore_ascii_case(value)
-        }).ok_or(InvalidCatalogTag)
-    }).transpose()
+        uuid::Uuid::parse_str(value)
+            .ok()
+            .filter(|id| !id.is_nil() && id.to_string().eq_ignore_ascii_case(value))
+            .ok_or(InvalidCatalogTag)
+    })
+    .transpose()
 }
 
-pub(crate) fn parse_catalog_brand_id(raw: Option<&str>) -> Result<Option<uuid::Uuid>, InvalidCatalogTag> {
+pub(crate) fn parse_catalog_brand_id(
+    raw: Option<&str>,
+) -> Result<Option<uuid::Uuid>, InvalidCatalogTag> {
     parse_catalog_tag_id(raw)
 }
 
@@ -277,10 +289,17 @@ mod tests {
     fn exact_tag_query_rejects_nil_or_non_hyphenated_selectors() {
         assert_eq!(parse_catalog_tag_id(None), Ok(None));
         let id = "aaaaaaaa-1111-4444-abcd-111111111111";
-        assert_eq!(parse_catalog_tag_id(Some(&id.to_ascii_uppercase())),
-            Ok(Some(uuid::Uuid::parse_str(id).unwrap())));
-        for invalid in ["", "red shoes", "00000000-0000-0000-0000-000000000000",
-            "aaaaaaaa11114444abcd111111111111", " aaaaaaaa-1111-4444-abcd-111111111111"] {
+        assert_eq!(
+            parse_catalog_tag_id(Some(&id.to_ascii_uppercase())),
+            Ok(Some(uuid::Uuid::parse_str(id).unwrap()))
+        );
+        for invalid in [
+            "",
+            "red shoes",
+            "00000000-0000-0000-0000-000000000000",
+            "aaaaaaaa11114444abcd111111111111",
+            " aaaaaaaa-1111-4444-abcd-111111111111",
+        ] {
             assert_eq!(parse_catalog_tag_id(Some(invalid)), Err(InvalidCatalogTag));
         }
     }
@@ -289,7 +308,10 @@ mod tests {
     fn shop_new_arrivals_link_uses_the_preview_order_on_explicit_and_short_paths() {
         let suffix = "?sort_by=published_at&sort_direction=desc";
         for path in ["/ru/modules/products", "/modules/products"] {
-            assert_eq!(newest_published_catalog_href(path, None), format!("{path}{suffix}"));
+            assert_eq!(
+                newest_published_catalog_href(path, None),
+                format!("{path}{suffix}")
+            );
             let category = "aaaaaaaa-1111-4444-abcd-111111111111";
             assert_eq!(
                 newest_published_catalog_href(path, Some(category.into())),
@@ -298,7 +320,10 @@ mod tests {
         }
         let order = CatalogListInput::newest_published();
         assert_eq!(normalize_sort_by(order.sort_by.clone()), order.sort_by);
-        assert_eq!(normalize_sort_direction(order.sort_direction.clone()), order.sort_direction);
+        assert_eq!(
+            normalize_sort_direction(order.sort_direction.clone()),
+            order.sort_direction
+        );
     }
 
     #[test]
@@ -344,15 +369,25 @@ mod tests {
     }
 }
 
-pub(crate) fn valid_catalog_price_range(min: Option<&str>, max: Option<&str>, currency: Option<&str>) -> bool {
+pub(crate) fn valid_catalog_price_range(
+    min: Option<&str>,
+    max: Option<&str>,
+    currency: Option<&str>,
+) -> bool {
     fn amount(value: &str) -> Option<u64> {
         let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
-        if whole.is_empty() || whole.len() > 10 || !whole.bytes().all(|c| c.is_ascii_digit())
-            || fraction.len() > 6 || !fraction.bytes().all(|c| c.is_ascii_digit())
-            || (value.contains('.') && fraction.is_empty()) {
+        if whole.is_empty()
+            || whole.len() > 10
+            || !whole.bytes().all(|c| c.is_ascii_digit())
+            || fraction.len() > 6
+            || !fraction.bytes().all(|c| c.is_ascii_digit())
+            || (value.contains('.') && fraction.is_empty())
+        {
             return None;
         }
-        let fractional = if fraction.is_empty() { 0 } else {
+        let fractional = if fraction.is_empty() {
+            0
+        } else {
             fraction.parse::<u64>().ok()? * 10_u64.pow((6 - fraction.len()) as u32)
         };
         Some(whole.parse::<u64>().ok()? * 1_000_000 + fractional)

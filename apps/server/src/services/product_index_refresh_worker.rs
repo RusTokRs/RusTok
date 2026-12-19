@@ -9,17 +9,16 @@ use rustok_events::{
     PRODUCT_INDEX_LOCALE_REFRESH_REQUESTED_EVENT_TYPE,
     PRODUCT_INDEX_VARIANT_REFRESH_REQUESTED_EVENT_TYPE, ProductIndexRefreshEvent,
 };
+use rustok_events_module::{
+    ConsumerLoopExit, ConsumerRetryPolicy, ContractConsumer, ContractDelivery,
+    ContractEventDelivery, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll, finish_iggy_consumer,
+};
 use rustok_index::{
     DomainError, EntityKey, IndexSourceRefreshEventDelivery, IndexSourceRefreshEventError,
     LocaleKey, PostgresMutationStore, SchemaRef, SharedIndexMutationEventRegistry,
     SharedIndexSchemaRegistry, SharedIndexSourceRegistry, persist_index_source_refresh,
 };
 use rustok_telemetry::runtime_consumer_metrics;
-use rustok_events_module::{
-    ConsumerLoopExit, ConsumerRetryPolicy, ContractConsumer, ContractDelivery, ContractEventDelivery,
-    DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll,
-    finish_iggy_consumer,
-};
 use tokio::task::JoinHandle;
 
 use crate::error::{Error, Result};
@@ -62,10 +61,7 @@ impl ProductIndexRefreshWorkerConfig {
         let idle_poll = consumer_idle_poll(IDLE_POLL_ENV, idle_poll_ms)
             .map_err(|error| Error::Message(error.to_string()))?;
 
-        Ok(Self {
-            retry,
-            idle_poll,
-        })
+        Ok(Self { retry, idle_poll })
     }
 }
 
@@ -222,31 +218,34 @@ pub async fn start_product_index_refresh_worker_if_enabled(
     }
     let config = ProductIndexRefreshWorkerConfig::from_context(ctx)?;
 
-    let group = event_runtime.open_contract_consumer(
-        PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
-        PRODUCT_INDEX_REFRESH_TOPIC,
-        &stop.subscribe(),
-    )
-    .await
-    .map_err(|error| {
-        if matches!(&error, rustok_events_module::ConsumerOpenError::Close(_)) {
-            crate::services::app_lifecycle::record_runtime_shutdown_failure(
-                ctx,
-                "Product Index refresh consumer",
+    let group = event_runtime
+        .open_contract_consumer(
+            PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
+            PRODUCT_INDEX_REFRESH_TOPIC,
+            &stop.subscribe(),
+        )
+        .await
+        .map_err(|error| {
+            if matches!(&error, rustok_events_module::ConsumerOpenError::Close(_)) {
+                crate::services::app_lifecycle::record_runtime_shutdown_failure(
+                    ctx,
+                    "Product Index refresh consumer",
+                );
+            }
+            runtime_consumer_metrics::record_failure(
+                METRICS_CONSUMER,
+                STAGE_STARTUP,
+                "product_index.refresh.consumer_open_failed",
             );
-        }
-        runtime_consumer_metrics::record_failure(
-            METRICS_CONSUMER,
-            STAGE_STARTUP,
-            "product_index.refresh.consumer_open_failed",
-        );
-        Error::Message(format!(
-            "Product Index refresh consumer startup failed: {error}"
-        ))
-    })?
-    .ok_or_else(|| {
-        Error::Message("Product Index refresh consumer startup interrupted by server shutdown".into())
-    })?;
+            Error::Message(format!(
+                "Product Index refresh consumer startup failed: {error}"
+            ))
+        })?
+        .ok_or_else(|| {
+            Error::Message(
+                "Product Index refresh consumer startup interrupted by server shutdown".into(),
+            )
+        })?;
     let group = Arc::new(group);
     let runtime = ProductIndexRefreshRuntime {
         group,
@@ -670,10 +669,9 @@ mod tests {
         )
         .unwrap();
 
-        let delivery =
-            product_index_refresh_delivery_from_envelope(&envelope, (), fixture_route)
-                .unwrap()
-                .unwrap();
+        let delivery = product_index_refresh_delivery_from_envelope(&envelope, (), fixture_route)
+            .unwrap()
+            .unwrap();
 
         let delivery: IndexSourceRefreshEventDelivery<()> = delivery;
         assert_eq!(delivery.event_id(), event_id);
@@ -756,7 +754,10 @@ mod tests {
             std::future::ready(Err::<(), ()>(()))
         })
         .await;
-        assert!(matches!(result, Err(ConsumerLoopExit::Failed(ACK_FAILURE_CODE))));
+        assert!(matches!(
+            result,
+            Err(ConsumerLoopExit::Failed(ACK_FAILURE_CODE))
+        ));
         assert_eq!(calls, 2);
     }
 

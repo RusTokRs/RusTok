@@ -35,9 +35,9 @@ pub use candidate::{NativeCandidatePreflight, NativeCandidateStatus};
 pub use managed::{
     ManagedFirstInstall, ManagedFirstInstallTermination, ManagedNativeDrain, ManagedNativeExit,
     ManagedSuccessorBoot, NativeDrainRecordContext, NativeDrainReporter, NativeIngressExchange,
-    NativePlannedDrain, NativeRecoveryDrainClient, NativeRecoveryDrainPlan, NativeRecoveryExit, NativeRecoveryIngress, NativeSuccessorBootConfig,
-    NativeSuccessorIngress, NativeSuccessorLaunch,
-    PlannedDrainOutcome,
+    NativePlannedDrain, NativeRecoveryDrainClient, NativeRecoveryDrainPlan, NativeRecoveryExit,
+    NativeRecoveryIngress, NativeSuccessorBootConfig, NativeSuccessorIngress,
+    NativeSuccessorLaunch, PlannedDrainOutcome,
 };
 
 const MAX_REPLY_BYTES: usize = 4096;

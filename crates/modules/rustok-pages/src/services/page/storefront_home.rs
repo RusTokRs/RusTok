@@ -66,9 +66,8 @@ pub struct PublishedHomePage {
 impl PageService {
     /// Select the host's Channel assignment reader. No private Channel database fallback.
     pub fn with_homepage_channel_host(mut self, host: Option<&HostRuntimeContext>) -> Self {
-        self.homepage_channel = host.and_then(|host| {
-            host.shared_get::<std::sync::Arc<dyn ChannelHomepageReadPort>>()
-        });
+        self.homepage_channel =
+            host.and_then(|host| host.shared_get::<std::sync::Arc<dyn ChannelHomepageReadPort>>());
         self
     }
 
@@ -95,7 +94,14 @@ impl PageService {
     ) -> PagesResult<Option<PublishedHomePage>> {
         let locale = normalize_locale(locale)?;
         let Some((page_id, allow_locale_fallback)) = self
-            .storefront_assigned_page_id(tenant_id, &locale, channel, ChannelHomepageSlot::Site, "pages", STOREFRONT_HOME_PAGE_ID)
+            .storefront_assigned_page_id(
+                tenant_id,
+                &locale,
+                channel,
+                ChannelHomepageSlot::Site,
+                "pages",
+                STOREFRONT_HOME_PAGE_ID,
+            )
             .await?
         else {
             return Ok(None);
@@ -113,7 +119,8 @@ impl PageService {
                 channel.map(|selected| selected.slug.as_str()),
             )
             .await?;
-        let Some(landing) = landing.filter(|entry| allow_locale_fallback || entry.locale == locale) else {
+        let Some(landing) = landing.filter(|entry| allow_locale_fallback || entry.locale == locale)
+        else {
             txn.commit().await?;
             return Ok(None);
         };
@@ -150,14 +157,8 @@ impl PageService {
         default_locale: &str,
         channel: Option<&ChannelHomepageSelection>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
-        self.storefront_category_layout_with_cache(
-            tenant_id,
-            locale,
-            default_locale,
-            channel,
-            None,
-        )
-        .await
+        self.storefront_category_layout_with_cache(tenant_id, locale, default_locale, channel, None)
+            .await
     }
 
     pub(crate) async fn storefront_category_layout_with_cache(
@@ -170,13 +171,26 @@ impl PageService {
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         let locale = normalize_locale(locale)?;
         let Some((page_id, allow_locale_fallback)) = self
-            .storefront_assigned_page_id(tenant_id, &locale, channel, ChannelHomepageSlot::Category, "pages", STOREFRONT_CATEGORY_LAYOUT_PAGE_ID)
+            .storefront_assigned_page_id(
+                tenant_id,
+                &locale,
+                channel,
+                ChannelHomepageSlot::Category,
+                "pages",
+                STOREFRONT_CATEGORY_LAYOUT_PAGE_ID,
+            )
             .await?
         else {
             return Ok(None);
         };
         self.storefront_assigned_landing(
-            tenant_id, page_id, &locale, default_locale, channel.map(|selected| selected.slug.as_str()), allow_locale_fallback, cache,
+            tenant_id,
+            page_id,
+            &locale,
+            default_locale,
+            channel.map(|selected| selected.slug.as_str()),
+            allow_locale_fallback,
+            cache,
         )
         .await
     }
@@ -191,7 +205,12 @@ impl PageService {
         channel: Option<&ChannelHomepageSelection>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         self.storefront_section_home_with_cache(
-            tenant_id, section, locale, default_locale, channel, None,
+            tenant_id,
+            section,
+            locale,
+            default_locale,
+            channel,
+            None,
         )
         .await
     }
@@ -207,13 +226,26 @@ impl PageService {
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         let locale = normalize_locale(locale)?;
         let Some((page_id, allow_locale_fallback)) = self
-            .storefront_assigned_page_id(tenant_id, &locale, channel, section.homepage_slot(), section.module_slug(), STOREFRONT_HOME_PAGE_ID)
+            .storefront_assigned_page_id(
+                tenant_id,
+                &locale,
+                channel,
+                section.homepage_slot(),
+                section.module_slug(),
+                STOREFRONT_HOME_PAGE_ID,
+            )
             .await?
         else {
             return Ok(None);
         };
         self.storefront_assigned_landing(
-            tenant_id, page_id, &locale, default_locale, channel.map(|selected| selected.slug.as_str()), allow_locale_fallback, cache,
+            tenant_id,
+            page_id,
+            &locale,
+            default_locale,
+            channel.map(|selected| selected.slug.as_str()),
+            allow_locale_fallback,
+            cache,
         )
         .await
     }
@@ -233,7 +265,11 @@ impl PageService {
         PageBuilderArtifactService::new(self.db.clone())
             .with_cache(cache)
             .load_public_bound_artifact_with_fallback(
-                tenant_id, page_id, &locale, Some(&default_locale), channel_slug,
+                tenant_id,
+                page_id,
+                &locale,
+                Some(&default_locale),
+                channel_slug,
             )
             .await
             .map(|landing| landing.filter(|entry| allow_locale_fallback || entry.locale == locale))
@@ -258,8 +294,15 @@ impl PageService {
         )
         .with_claim(CHANNEL_HOMEPAGE_READ_CLAIM)
         .with_deadline(std::time::Duration::from_secs(2));
-        match owner.read_homepage(context, channel, slot).await.map_err(|_| unavailable())? {
-            ChannelHomepageAssignment::Assigned { page_id, allow_locale_fallback } => {
+        match owner
+            .read_homepage(context, channel, slot)
+            .await
+            .map_err(|_| unavailable())?
+        {
+            ChannelHomepageAssignment::Assigned {
+                page_id,
+                allow_locale_fallback,
+            } => {
                 return Ok(Some((page_id, allow_locale_fallback)));
             }
             ChannelHomepageAssignment::TenantWithoutChannels if channel.is_none() => {}
@@ -275,13 +318,17 @@ impl PageService {
         if module.enabled == Some(false) {
             return Ok(None);
         }
-        configured_storefront_page_id(&module.settings, legacy_setting).map(|id| id.map(|id| (id, true)))
+        configured_storefront_page_id(&module.settings, legacy_setting)
+            .map(|id| id.map(|id| (id, true)))
     }
 }
 
 fn configured_storefront_page_id(settings: &Value, setting: &str) -> PagesResult<Option<Uuid>> {
-    let invalid = ||
-        PagesError::validation(format!("Pages setting {setting} must be a non-nil page UUID"));
+    let invalid = || {
+        PagesError::validation(format!(
+            "Pages setting {setting} must be a non-nil page UUID"
+        ))
+    };
     let Some(value) = settings.get(setting) else {
         return Ok(None);
     };
@@ -317,10 +364,18 @@ mod tests {
         ) -> Result<ChannelHomepageAssignment, rustok_api::PortError> {
             assert_eq!(context.tenant_id, self.0.to_string());
             assert_eq!(context.locale, "fr");
-            assert!(context.claims.iter().any(|claim| claim == CHANNEL_HOMEPAGE_READ_CLAIM));
+            assert!(
+                context
+                    .claims
+                    .iter()
+                    .any(|claim| claim == CHANNEL_HOMEPAGE_READ_CLAIM)
+            );
             assert_eq!(slot, ChannelHomepageSlot::Site);
             Ok(if selection.is_some_and(|channel| channel.slug == "web") {
-                ChannelHomepageAssignment::Assigned { page_id: self.1, allow_locale_fallback: false }
+                ChannelHomepageAssignment::Assigned {
+                    page_id: self.1,
+                    allow_locale_fallback: false,
+                }
             } else {
                 ChannelHomepageAssignment::TenantWithoutChannels
             })
@@ -338,16 +393,40 @@ mod tests {
         let pages = PageService::new(db, rustok_test_utils::mock_transactional_event_bus())
             .with_homepage_channel_host(Some(&host));
         let mut selection = ChannelHomepageSelection {
-            id: Uuid::new_v4(), slug: "web".into(), web_domain: None,
+            id: Uuid::new_v4(),
+            slug: "web".into(),
+            web_domain: None,
         };
-        assert_eq!(pages.storefront_assigned_page_id(
-            tenant, "fr", Some(&selection), ChannelHomepageSlot::Site, "pages", STOREFRONT_HOME_PAGE_ID,
-        ).await.unwrap(), Some((page, false)));
+        assert_eq!(
+            pages
+                .storefront_assigned_page_id(
+                    tenant,
+                    "fr",
+                    Some(&selection),
+                    ChannelHomepageSlot::Site,
+                    "pages",
+                    STOREFRONT_HOME_PAGE_ID,
+                )
+                .await
+                .unwrap(),
+            Some((page, false))
+        );
         selection.slug = "stale".into();
         // A misbehaving provider cannot force the legacy settings lookup on scoped requests.
-        assert_eq!(pages.storefront_assigned_page_id(
-            tenant, "fr", Some(&selection), ChannelHomepageSlot::Site, "pages", STOREFRONT_HOME_PAGE_ID,
-        ).await.unwrap(), None);
+        assert_eq!(
+            pages
+                .storefront_assigned_page_id(
+                    tenant,
+                    "fr",
+                    Some(&selection),
+                    ChannelHomepageSlot::Site,
+                    "pages",
+                    STOREFRONT_HOME_PAGE_ID,
+                )
+                .await
+                .unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -373,7 +452,8 @@ mod tests {
         );
         let empty_layout = serde_json::json!({ "storefront_category_layout_page_id": "" });
         assert_eq!(
-            configured_storefront_page_id(&empty_layout, STOREFRONT_CATEGORY_LAYOUT_PAGE_ID).unwrap(),
+            configured_storefront_page_id(&empty_layout, STOREFRONT_CATEGORY_LAYOUT_PAGE_ID)
+                .unwrap(),
             None,
         );
         for invalid in [

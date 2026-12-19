@@ -67,25 +67,34 @@ fn LocalizedShopUrlsEditor(
         move || generation.get(),
         |generation| async move {
             let generation = generation?;
-            let languages = rustok_tenant_admin::site_languages().await.ok()
-                .map(|policy| policy.languages.into_iter()
-                    .filter(|language| language.is_enabled)
-                    .map(|language| (language.locale, language.native_name))
-                    .collect::<Vec<_>>());
+            let languages = rustok_tenant_admin::site_languages()
+                .await
+                .ok()
+                .map(|policy| {
+                    policy
+                        .languages
+                        .into_iter()
+                        .filter(|language| language.is_enabled)
+                        .map(|language| (language.locale, language.native_name))
+                        .collect::<Vec<_>>()
+                });
             Some((generation, languages))
         },
     );
-    let fallback = move || view! {
-        <ComplexSettingEditor
-            field_type="object".to_string()
-            placeholder=r#"{"en":"shopper","ru":"magazin"}"#
-            array_item_type=None
-            schema_shape=None
-            value
-            disabled
-            on_input
-        />
-    }.into_any();
+    let fallback = move || {
+        view! {
+            <ComplexSettingEditor
+                field_type="object".to_string()
+                placeholder=r#"{"en":"shopper","ru":"magazin"}"#
+                array_item_type=None
+                schema_shape=None
+                value
+                disabled
+                on_input
+            />
+        }
+        .into_any()
+    };
     view! {
         <Suspense fallback=|| ()>
             {move || {

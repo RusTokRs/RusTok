@@ -268,7 +268,12 @@ impl PageBuilderArtifactService {
         let txn = self.db.begin().await?;
         let resolved = self
             .load_public_bound_artifact_in_tx(
-                &txn, tenant_id, page_id, locale, fallback_locale, channel_slug,
+                &txn,
+                tenant_id,
+                page_id,
+                locale,
+                fallback_locale,
+                channel_slug,
             )
             .await?;
         txn.commit().await?;
@@ -287,11 +292,19 @@ impl PageBuilderArtifactService {
         channel_slug: Option<&str>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         let binding = resolve_public_binding_in_tx(
-            txn, tenant_id, page_id, locale, fallback_locale, channel_slug,
+            txn,
+            tenant_id,
+            page_id,
+            locale,
+            fallback_locale,
+            channel_slug,
         )
         .await?;
         match binding {
-            Some(binding) => self.load_public_artifact_in_tx(txn, &binding).await.map(Some),
+            Some(binding) => self
+                .load_public_artifact_in_tx(txn, &binding)
+                .await
+                .map(Some),
             None => Ok(None),
         }
     }

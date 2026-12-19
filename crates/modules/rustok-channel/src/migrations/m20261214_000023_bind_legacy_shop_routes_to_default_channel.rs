@@ -4,7 +4,9 @@ use serde_json::Value;
 
 use crate::entities::channel;
 use crate::homepage_assignments::ChannelHomepages;
-use crate::homepage_web_routing::{LEGACY_SHOP_URLS_SETTING, MAX_ROUTE_LOCALES, normalize_shop_segment};
+use crate::homepage_web_routing::{
+    LEGACY_SHOP_URLS_SETTING, MAX_ROUTE_LOCALES, normalize_shop_segment,
+};
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -19,7 +21,8 @@ impl MigrationTrait for Migration {
         let defaults = channel::Entity::find()
             .filter(channel::Column::IsDefault.eq(true))
             .filter(channel::Column::IsActive.eq(true))
-            .all(db).await?;
+            .all(db)
+            .await?;
         for row in defaults {
             let mut profile = ChannelHomepages::from_channel_settings(&row.settings)
                 .map_err(|error| DbErr::Custom(error.to_string()))?;
@@ -34,29 +37,43 @@ impl MigrationTrait for Migration {
                 continue;
             };
             let settings: Value = legacy.try_get("", "settings")?;
-            let Some(routes) = settings.get(LEGACY_SHOP_URLS_SETTING).and_then(Value::as_object) else {
+            let Some(routes) = settings
+                .get(LEGACY_SHOP_URLS_SETTING)
+                .and_then(Value::as_object)
+            else {
                 continue;
             };
-            profile.web.shop_segments = routes.iter().filter_map(|(locale, value)| {
-                let locale = rustok_api::TenantLocale::new(locale).ok()?.into_inner();
-                let segment = normalize_shop_segment(value.as_str()?, &[])?;
-                Some((locale, segment))
-            }).take(MAX_ROUTE_LOCALES).collect();
+            profile.web.shop_segments = routes
+                .iter()
+                .filter_map(|(locale, value)| {
+                    let locale = rustok_api::TenantLocale::new(locale).ok()?.into_inner();
+                    let segment = normalize_shop_segment(value.as_str()?, &[])?;
+                    Some((locale, segment))
+                })
+                .take(MAX_ROUTE_LOCALES)
+                .collect();
             if profile.web.shop_segments.is_empty() {
                 continue;
             }
-            let settings = profile.into_settings(row.settings.clone())
+            let settings = profile
+                .into_settings(row.settings.clone())
                 .map_err(|error| DbErr::Custom(error.to_string()))?;
             let result = channel::Entity::update_many()
-                .col_expr(channel::Column::Settings, sea_orm::sea_query::Expr::value(settings))
+                .col_expr(
+                    channel::Column::Settings,
+                    sea_orm::sea_query::Expr::value(settings),
+                )
                 .filter(channel::Column::Id.eq(row.id))
                 .filter(channel::Column::TenantId.eq(row.tenant_id))
                 .filter(channel::Column::IsDefault.eq(true))
                 .filter(channel::Column::IsActive.eq(true))
                 .filter(channel::Column::Settings.eq(row.settings))
-                .exec(db).await?;
+                .exec(db)
+                .await?;
             if result.rows_affected != 1 {
-                return Err(DbErr::Custom("default channel changed during Shop route backfill".into()));
+                return Err(DbErr::Custom(
+                    "default channel changed during Shop route backfill".into(),
+                ));
             }
         }
         Ok(())

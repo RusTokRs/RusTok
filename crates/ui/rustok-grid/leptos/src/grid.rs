@@ -199,7 +199,8 @@ where
         pagination
     });
     let viewport_class = move || {
-        if client_side && show_pagination
+        if client_side
+            && show_pagination
             && effective_pagination.with(|state| state.mode == PaginationMode::Infinite)
         {
             "w-full max-h-[36rem] overflow-auto relative isolate [overflow-anchor:none]"
@@ -289,9 +290,11 @@ where
             let ids = local_result_ids.get();
             let filters = local_filters.get();
             let stale = selected_scope.with_value(|scope| {
-                scope.as_ref().is_some_and(|(selected_ids, selected_filters)| {
-                    *selected_ids != ids || *selected_filters != filters
-                })
+                scope
+                    .as_ref()
+                    .is_some_and(|(selected_ids, selected_filters)| {
+                        *selected_ids != ids || *selected_filters != filters
+                    })
             });
             if stale {
                 selected_scope.set_value(None);
@@ -347,9 +350,10 @@ where
         }
         let selection = local_selection.get_untracked();
         let results = untrack(sorted_items);
-        let mut rows = results.into_iter().filter(|row| {
-            selection.is_empty() || selection.is_selected(&key_fn(row).to_string())
-        }).peekable();
+        let mut rows = results
+            .into_iter()
+            .filter(|row| selection.is_empty() || selection.is_selected(&key_fn(row).to_string()))
+            .peekable();
         export_failed.set(rows.peek().is_none() || export_csv(&columns, rows).is_err());
     };
 
@@ -388,7 +392,9 @@ where
     });
 
     let handle_clear_filters = Callback::new(move |_| {
-        filter_reset.0.update(|revision| *revision = revision.wrapping_add(1));
+        filter_reset
+            .0
+            .update(|revision| *revision = revision.wrapping_add(1));
         let mut changed = false;
         local_filters.update(|filters| {
             changed = filters.clear();
@@ -508,7 +514,10 @@ where
         if let Some((viewport, _, row, top)) = visible {
             if mode == PaginationMode::Infinite {
                 request_animation_frame(move || {
-                    if row.is_connected() && local_pagination.with_untracked(|page| page.mode == PaginationMode::Infinite) {
+                    if row.is_connected()
+                        && local_pagination
+                            .with_untracked(|page| page.mode == PaginationMode::Infinite)
+                    {
                         let shift = row.get_bounding_client_rect().top() - top;
                         viewport.set_scroll_top((f64::from(viewport.scroll_top()) + shift).round() as _);
                     }
@@ -763,8 +772,12 @@ fn first_visible_row(viewport: &web_sys::Element) -> Option<(usize, web_sys::Ele
         .query_selector(":scope > table > thead")
         .ok()
         .flatten()
-        .map_or(top, |head| top.max(head.get_bounding_client_rect().bottom()));
-    let rows = viewport.query_selector_all(":scope > table > tbody > [data-grid-row]").ok()?;
+        .map_or(top, |head| {
+            top.max(head.get_bounding_client_rect().bottom())
+        });
+    let rows = viewport
+        .query_selector_all(":scope > table > tbody > [data-grid-row]")
+        .ok()?;
     for index in 0..rows.length() {
         let row = rows.item(index)?.dyn_into::<web_sys::Element>().ok()?;
         if row.get_bounding_client_rect().bottom() > top {

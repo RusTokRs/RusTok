@@ -378,7 +378,9 @@ pub(super) fn read_bound_model(
     model: checkout_order_plan::Model,
     snapshot_hash: Option<&str>,
 ) -> CheckoutOrderPlanResult<CheckoutOrderPlanRecord> {
-    if Some(model.snapshot_hash.as_str()) != snapshot_hash || hash_payload(model.payload.clone())? != model.plan_hash {
+    if Some(model.snapshot_hash.as_str()) != snapshot_hash
+        || hash_payload(model.payload.clone())? != model.plan_hash
+    {
         return Err(CheckoutOrderPlanError::Conflict(
             "stored checkout order plan does not match its snapshot or payload hash".into(),
         ));

@@ -168,7 +168,9 @@ pub(crate) fn verify_or_attach<S: JournalState>(
             return Err(WriteJournalError::Changed);
         }
         match document_marker::<S>()? {
-            Some(marker) if marker != _expected.document_intent => return Err(WriteJournalError::Changed),
+            Some(marker) if marker != _expected.document_intent => {
+                return Err(WriteJournalError::Changed);
+            }
             None => attach_marker(_expected)?,
             _ => {}
         }
@@ -225,9 +227,12 @@ pub(crate) fn store<S: JournalState>(
             return Err(WriteJournalError::Changed);
         }
         for product_id in newly_confirmed {
-            if previously_confirmed.contains(&product_id) { continue; }
+            if previously_confirmed.contains(&product_id) {
+                continue;
+            }
             if let Some((tenant_id, actor_id)) = next.scope.peer_identity(&product_id) {
-                let _ = super::peer_write::publish_confirmed_write(&tenant_id, &actor_id, &product_id);
+                let _ =
+                    super::peer_write::publish_confirmed_write(&tenant_id, &actor_id, &product_id);
             }
         }
         Ok(())

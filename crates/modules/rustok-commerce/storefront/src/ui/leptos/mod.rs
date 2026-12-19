@@ -5,10 +5,14 @@ use rustok_fulfillment_storefront::core::{
     SelectShippingOptionRequest as FulfillmentSelectShippingOptionRequest,
     confirmed_shipping_option, delivery_groups_addressable,
 };
-use rustok_fulfillment_storefront::{FulfillmentDeliveryCountry, FulfillmentShippingSelectionPanel};
+use rustok_fulfillment_storefront::{
+    FulfillmentDeliveryCountry, FulfillmentShippingSelectionPanel,
+};
 use rustok_order_storefront::checkout_details::CheckoutDetailsDraft;
 use rustok_order_storefront::transport::CompleteCheckoutRequest;
-use rustok_order_storefront::{OrderCheckoutCompleteButton, OrderCheckoutDetailsFields, OrderCheckoutReceipt};
+use rustok_order_storefront::{
+    OrderCheckoutCompleteButton, OrderCheckoutDetailsFields, OrderCheckoutReceipt,
+};
 use rustok_payment_storefront::transport::PaymentCollectionCreateRequest;
 use rustok_payment_storefront::{
     PaymentCheckoutReceiptStatus, PaymentCheckoutStatusCard, PaymentCollectionActionButton,
@@ -52,7 +56,8 @@ pub fn shop_home_title(locale: &str) -> String {
 pub fn CommerceView() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let selected_locale = route_context.locale.clone();
-    let payment_enabled = use_context::<UiEnabledModules>().is_some_and(|modules| modules.0.contains("payment"));
+    let payment_enabled =
+        use_context::<UiEnabledModules>().is_some_and(|modules| modules.0.contains("payment"));
     let selected_locale_for_checkout = selected_locale.clone();
     let route_state = core::build_storefront_route_state(read_route_query_value(
         &route_context,
@@ -96,7 +101,10 @@ pub fn CommerceView() -> impl IntoView {
     let on_create_payment_collection = {
         let action_error_label = action_error_label.clone();
         Callback::new(move |request: PaymentCollectionCreateRequest| {
-            if !payment_enabled || action_busy.get_untracked() || checkout_attempt.get_untracked().is_some() {
+            if !payment_enabled
+                || action_busy.get_untracked()
+                || checkout_attempt.get_untracked().is_some()
+            {
                 return;
             }
             let action_error_label = action_error_label.clone();
@@ -164,30 +172,33 @@ pub fn CommerceView() -> impl IntoView {
             "commerce-checkout-unconfirmed",
             "The order result is unconfirmed. Check your orders or retry this same checkout.",
         );
-        Callback::new(move |(cart_id, country, tenant): (String, String, Option<String>)| {
-            if action_busy.get_untracked() || completion.get_untracked().is_some() {
-                return;
-            }
-            if checkout_attempt.get_untracked().is_some() {
-                set_action_error.set(Some(pending_order.clone()));
-                return;
-            }
-            let unconfirmed = unconfirmed.clone();
-            set_action_busy.set(true);
-            set_action_error.set(None);
-            spawn_local(async move {
-                let result = rustok_fulfillment_storefront::transport::change_delivery_country(
-                    cart_id, country, tenant,
-                ).await;
-                if result.is_err() {
-                    set_action_error.set(Some(unconfirmed));
+        Callback::new(
+            move |(cart_id, country, tenant): (String, String, Option<String>)| {
+                if action_busy.get_untracked() || completion.get_untracked().is_some() {
+                    return;
                 }
-                // Read the persisted country, totals and applicable rates; do not paint a
-                // successful client selection or retry a command based on its local input.
-                set_refresh_nonce.update(|value| *value += 1);
-                set_action_busy.set(false);
-            });
-        })
+                if checkout_attempt.get_untracked().is_some() {
+                    set_action_error.set(Some(pending_order.clone()));
+                    return;
+                }
+                let unconfirmed = unconfirmed.clone();
+                set_action_busy.set(true);
+                set_action_error.set(None);
+                spawn_local(async move {
+                    let result = rustok_fulfillment_storefront::transport::change_delivery_country(
+                        cart_id, country, tenant,
+                    )
+                    .await;
+                    if result.is_err() {
+                        set_action_error.set(Some(unconfirmed));
+                    }
+                    // Read the persisted country, totals and applicable rates; do not paint a
+                    // successful client selection or retry a command based on its local input.
+                    set_refresh_nonce.update(|value| *value += 1);
+                    set_action_busy.set(false);
+                });
+            },
+        )
     };
 
     let on_complete_checkout = {
@@ -377,8 +388,8 @@ fn CheckoutWorkspace(
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let cart_base_href = route_context.module_route_base("cart");
-    let payment_enabled = use_context::<UiEnabledModules>()
-        .is_some_and(|modules| modules.0.contains("payment"));
+    let payment_enabled =
+        use_context::<UiEnabledModules>().is_some_and(|modules| modules.0.contains("payment"));
 
     match selected_cart_id {
         None => view! {

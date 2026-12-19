@@ -305,8 +305,13 @@ pub async fn confirm_native_serving_continuity(
     lease_key: Uuid,
 ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
     verify_native_host_serving(
-        db, &traffic.boot, traffic.loopback_port, lease_key, Some(traffic),
-    ).await
+        db,
+        &traffic.boot,
+        traffic.loopback_port,
+        lease_key,
+        Some(traffic),
+    )
+    .await
 }
 
 async fn verify_native_host_serving(
@@ -334,15 +339,21 @@ async fn verify_native_host_serving(
         }
         if !state.activation_continuity {
             let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
-            let updated = tx.execute_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
+            let updated = tx
+                .execute_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
                     "UPDATE module_static_native_serving_leases SET activation_continuity = TRUE
                      WHERE rollout_id = {} AND lease_key = {} AND generation = 1",
                     backend.placeholder(1), backend.placeholder(2),
                 ),
-                vec![backend.uuid_value(boot.rollout_id), backend.uuid_value(lease_key)],
-            )).await.map_err(store_error)?;
+                    vec![
+                        backend.uuid_value(boot.rollout_id),
+                        backend.uuid_value(lease_key),
+                    ],
+                ))
+                .await
+                .map_err(store_error)?;
             if updated.rows_affected() != 1 {
                 return Err(serving_denied());
             }
@@ -482,7 +493,9 @@ pub(super) async fn load_serving_lease(
                     .map_err(store_error)?,
             },
             executor_id: uuid_from_row(&row, "executor_id", backend).map_err(store_error)?,
-            activation_continuity: row.try_get("", "activation_continuity").map_err(store_error)?,
+            activation_continuity: row
+                .try_get("", "activation_continuity")
+                .map_err(store_error)?,
             launch_plan_digest: row.try_get("", "launch_plan_digest").map_err(store_error)?,
             request_digest: row.try_get("", "request_digest").map_err(store_error)?,
             authorized_until: backend
@@ -537,7 +550,8 @@ pub(super) fn fresh_observation(observed: DateTime<Utc>, now: DateTime<Utc>) -> 
 }
 
 pub(super) fn ingress_observation_deadline(observed: DateTime<Utc>) -> DateTime<Utc> {
-    observed.checked_add_signed(chrono::Duration::seconds(MAX_OBSERVATION_SECONDS))
+    observed
+        .checked_add_signed(chrono::Duration::seconds(MAX_OBSERVATION_SECONDS))
         .unwrap_or(DateTime::<Utc>::MAX_UTC)
 }
 

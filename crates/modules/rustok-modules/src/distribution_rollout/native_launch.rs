@@ -155,14 +155,19 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
     }
 
     pub(super) async fn claim_authenticated_native_recovery_launch(
-        &self, command: ModuleStaticNativeLaunchClaimCommand,
-    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError> {
+        &self,
+        command: ModuleStaticNativeLaunchClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError>
+    {
         self.claim_launch(command, true).await
     }
 
     async fn claim_launch(
-        &self, command: ModuleStaticNativeLaunchClaimCommand, recovery: bool,
-    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError> {
+        &self,
+        command: ModuleStaticNativeLaunchClaimCommand,
+        recovery: bool,
+    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError>
+    {
         if command.rollout_id.is_nil()
             || command.dispatch_key.is_nil()
             || command.actor_id.is_nil()
@@ -189,9 +194,15 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             }
             Err(error) => return Err(error),
         };
-        if recovery && !super::native_drain::is_recovery_stop_executor(
-            &tx, command.rollout_id, plan.drain_receipt.idempotency_key, command.actor_id,
-        ).await? {
+        if recovery
+            && !super::native_drain::is_recovery_stop_executor(
+                &tx,
+                command.rollout_id,
+                plan.drain_receipt.idempotency_key,
+                command.actor_id,
+            )
+            .await?
+        {
             return Ok(None);
         }
         let Some(decision) =
@@ -327,7 +338,9 @@ pub async fn record_native_launch_boot(
 pub async fn record_native_recovery_launch_boot(
     db: &DatabaseConnection,
     command: ModuleStaticNativeLaunchBootCommand,
-    verify: impl FnOnce(&ModuleStaticNativeLaunchPlan) -> Result<(), ModuleStaticDistributionRolloutError>,
+    verify: impl FnOnce(
+        &ModuleStaticNativeLaunchPlan,
+    ) -> Result<(), ModuleStaticDistributionRolloutError>,
 ) -> Result<ModuleStaticNativeLaunchBootReceipt, ModuleStaticDistributionRolloutError> {
     record_launch_boot(db, command, verify, true).await
 }
@@ -335,7 +348,9 @@ pub async fn record_native_recovery_launch_boot(
 async fn record_launch_boot(
     db: &DatabaseConnection,
     command: ModuleStaticNativeLaunchBootCommand,
-    verify: impl FnOnce(&ModuleStaticNativeLaunchPlan) -> Result<(), ModuleStaticDistributionRolloutError>,
+    verify: impl FnOnce(
+        &ModuleStaticNativeLaunchPlan,
+    ) -> Result<(), ModuleStaticDistributionRolloutError>,
     recovery: bool,
 ) -> Result<ModuleStaticNativeLaunchBootReceipt, ModuleStaticDistributionRolloutError> {
     if command.rollout_id.is_nil()

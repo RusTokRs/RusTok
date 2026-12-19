@@ -24,8 +24,8 @@ pub mod module;
 pub mod pg_engine;
 pub mod ports;
 pub mod presets;
-mod product_channel_reconciliation;
 pub mod product_channel_projection;
+mod product_channel_reconciliation;
 mod projection_driver;
 pub mod projection_source;
 pub mod projector;
@@ -36,8 +36,8 @@ pub mod search_settings;
 pub mod storefront_category_scope;
 pub mod storefront_channel_authority;
 pub mod storefront_product_catalog;
-pub mod storefront_rate_limit;
 mod storefront_product_channel_visibility;
+pub mod storefront_rate_limit;
 pub mod suggestions;
 
 #[cfg(test)]

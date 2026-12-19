@@ -163,7 +163,9 @@ async fn native_storefront_returns_reviewed_artifact_for_visible_channel_and_ref
     )));
     let cache_port: Arc<dyn PagesCacheReadPort> = cache.clone();
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(rustok_channel::in_process_public_module_read_port(db.clone()))
+        .with_shared_value(rustok_channel::in_process_public_module_read_port(
+            db.clone(),
+        ))
         .with_shared_value(event_bus)
         .with_shared_value(PagesCacheReadRuntime::new(cache_port));
     let app = native_server_fn_router(host);

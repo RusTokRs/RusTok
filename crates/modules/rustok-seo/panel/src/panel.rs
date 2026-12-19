@@ -892,7 +892,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod auth_scope_tests {
     use super::{AuthContext, ClientAuthScope, SeoPanelScope};

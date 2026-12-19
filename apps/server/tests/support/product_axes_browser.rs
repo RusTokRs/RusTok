@@ -13,9 +13,9 @@ use tokio::{net::TcpListener, process::Command};
 use uuid::Uuid;
 
 use super::{
-    BLUE, COLOR, LARGE, RED, SMALL, ManifestManager, PlatformCompositionService, RustokSettings, SIZE, ServerAuthRuntime,
-    ServerRuntimeContext, TenantResolutionMode, TenantRuntimeProfile, TestResult,
-    bootstrap_application_router, build_application_router, build_registry,
+    BLUE, COLOR, LARGE, ManifestManager, PlatformCompositionService, RED, RustokSettings, SIZE,
+    SMALL, ServerAuthRuntime, ServerRuntimeContext, TenantResolutionMode, TenantRuntimeProfile,
+    TestResult, bootstrap_application_router, build_application_router, build_registry,
     initialize_server_context, shutdown_runtime_workers,
 };
 
@@ -35,7 +35,8 @@ pub(super) async fn verify(
     let lost_reply = std::env::var("RUSTOK_PRODUCT_AXES_LOST_REPLY_BROWSER").as_deref() == Ok("1");
     let create_sparse = std::env::var("RUSTOK_PRODUCT_AXES_CREATE_BROWSER").as_deref() == Ok("1");
     let limited = std::env::var("RUSTOK_PRODUCT_AXES_LIMITED_BROWSER").as_deref() == Ok("1");
-    let shared_reload = std::env::var("RUSTOK_PRODUCT_AXES_SHARED_OPTION_RELOAD").as_deref() == Ok("1");
+    let shared_reload =
+        std::env::var("RUSTOK_PRODUCT_AXES_SHARED_OPTION_RELOAD").as_deref() == Ok("1");
     if shared_reload && (!create_sparse || limited) {
         return Err("Shared option reload requires the authorized sparse creation fixture".into());
     }
@@ -45,7 +46,9 @@ pub(super) async fn verify(
     if create_sparse && !apply_products.is_empty() {
         return Err("Sparse creation is a separate fixture mode".into());
     }
-    let category = collision.primary_category_id.ok_or("missing browser fixture category")?;
+    let category = collision
+        .primary_category_id
+        .ok_or("missing browser fixture category")?;
     if ((stale || lost_reply) && apply_products.is_empty()) || (stale && lost_reply) {
         return Err("Choose one recovery scenario with writable disposable fixtures".into());
     }
@@ -77,7 +80,11 @@ pub(super) async fn verify(
     )
     .await?;
     assert!(operator.created);
-    let role = if limited { UserRole::Manager } else { UserRole::Admin };
+    let role = if limited {
+        UserRole::Manager
+    } else {
+        UserRole::Admin
+    };
     RbacRoleAssignmentDbWriter::assign_role_on(&txn, tenant, operator.id, role).await?;
     txn.execute_unprepared(&format!(
         "INSERT INTO tenant_locales (id, tenant_id, locale, name, native_name, is_default, is_enabled)
@@ -110,7 +117,8 @@ pub(super) async fn verify(
                  (gen_random_uuid(), '{LARGE}', 'ru', 'Большой'),
                  (gen_random_uuid(), '{EXTRA_SIZE}', 'en', 'Extra Large'),
                  (gen_random_uuid(), '{EXTRA_SIZE}', 'ru', 'Очень большой');"
-        )).await?;
+        ))
+        .await?;
     }
     txn.commit().await?;
 

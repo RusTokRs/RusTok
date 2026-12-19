@@ -29,7 +29,8 @@ impl ProductTranslationChangeLifecycle {
             "deleted" => Ok(Self::Deleted),
             _ => Err(rustok_core::error::Error::Internal(
                 "Product translation change journal returned an invalid lifecycle".to_owned(),
-            ).into()),
+            )
+            .into()),
         }
     }
 }
@@ -219,7 +220,8 @@ fn previous_change_matches(
     if previous_revision.trim().is_empty() {
         return Err(rustok_core::error::Error::Internal(
             "Product translation change journal returned an empty previous revision".into(),
-        ).into());
+        )
+        .into());
     }
     let previous_lifecycle = ProductTranslationChangeLifecycle::parse(previous_lifecycle)?;
     Ok(previous_revision == revision && previous_lifecycle == lifecycle)

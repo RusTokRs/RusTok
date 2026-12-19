@@ -21,7 +21,10 @@ fn admitted_locale(policy: &rustok_api::SiteLocaleAdmission, raw: &str) -> Optio
 }
 
 fn cookie_value(request: &Request, policy: &rustok_api::SiteLocaleAdmission) -> Option<String> {
-    let mut values = request.headers().get_all(header::COOKIE).iter()
+    let mut values = request
+        .headers()
+        .get_all(header::COOKIE)
+        .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|entry| entry.trim().split_once('='))
@@ -49,14 +52,21 @@ pub(crate) fn presentation_location<'a>(canonical: &'a str, locale: &str) -> &'a
     if !bare_navigation() {
         return canonical;
     }
-    let Some(path) = canonical.strip_prefix('/').and_then(|path| path.strip_prefix(locale)) else {
+    let Some(path) = canonical
+        .strip_prefix('/')
+        .and_then(|path| path.strip_prefix(locale))
+    else {
         return canonical;
     };
     let Some(rest) = path.strip_prefix('/') else {
         return canonical;
     };
     let route = rest.split(['?', '#']).next().unwrap_or_default();
-    if bare_document_target(route).is_some() { path } else { canonical }
+    if bare_document_target(route).is_some() {
+        path
+    } else {
+        canonical
+    }
 }
 
 fn bare_document_target(rest: &str) -> Option<String> {
@@ -72,10 +82,14 @@ fn bare_document_target(rest: &str) -> Option<String> {
         ["forum", "t", id, slug] => !id.is_empty() && !slug.is_empty(),
         _ => false,
     };
-    if !supported || segments.iter().any(|segment| {
-        matches!(*segment, "." | "..")
-            || segment.bytes().any(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')))
-    }) {
+    if !supported
+        || segments.iter().any(|segment| {
+            matches!(*segment, "." | "..")
+                || segment
+                    .bytes()
+                    .any(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')))
+        })
+    {
         return None;
     }
     Some(format!("/{rest}"))
@@ -97,12 +111,17 @@ pub(crate) fn with_safe_query(
     query: impl IntoIterator<Item = (String, String)>,
 ) -> String {
     // Callers supply an owner/host-constructed path, never a caller return URL.
-    let filtered = query.into_iter()
-        .filter(|(key, _)| !matches!(
-            key.as_str(), PICKER_QUERY | "locale" | "lang" | "token" | "access_token" | "refresh_token"
-        ))
+    let filtered = query
+        .into_iter()
+        .filter(|(key, _)| {
+            !matches!(
+                key.as_str(),
+                PICKER_QUERY | "locale" | "lang" | "token" | "access_token" | "refresh_token"
+            )
+        })
         .collect::<Vec<_>>();
-    let pairs = filtered.iter()
+    let pairs = filtered
+        .iter()
         .map(|(key, value)| (key.as_str(), Some(value.clone())))
         .collect::<Vec<_>>();
     rustok_ui_core::apply_ui_query_pairs(bare_path, &pairs)
@@ -121,10 +140,16 @@ pub(crate) async fn apply(
     mut request: Request,
     next: Next,
 ) -> Response {
-    let Some(policy) = request.extensions().get::<rustok_api::SiteLocaleAdmission>().cloned() else {
+    let Some(policy) = request
+        .extensions()
+        .get::<rustok_api::SiteLocaleAdmission>()
+        .cloned()
+    else {
         return next.run(request).await;
     };
-    let tenant = request.extensions().get::<rustok_api::TenantContextExtension>()
+    let tenant = request
+        .extensions()
+        .get::<rustok_api::TenantContextExtension>()
         .map(|extension| extension.0.clone());
     let Some(tenant) = tenant.filter(|tenant| tenant.is_active && !tenant.id.is_nil()) else {
         return next.run(request).await;
@@ -136,15 +161,16 @@ pub(crate) async fn apply(
         .flatten()
         .filter(|record| record.enabled != Some(false))
         .is_some_and(|record| rustok_api::request::hide_storefront_locale_prefix(&record.settings));
-    let mode = if let Some(channel) = request.extensions()
-        .get::<rustok_api::ChannelContextExtension>().map(|extension| extension.0.clone())
+    let mode = if let Some(channel) = request
+        .extensions()
+        .get::<rustok_api::ChannelContextExtension>()
+        .map(|extension| extension.0.clone())
     {
         use rustok_api::{PortActor, PortContext};
-        use rustok_channel_ports::{
-            CHANNEL_LOCALE_PREFIX_READ_CLAIM, ChannelLocalePrefixReadPort,
-        };
+        use rustok_channel_ports::{CHANNEL_LOCALE_PREFIX_READ_CLAIM, ChannelLocalePrefixReadPort};
 
-        if let Some(port) = runtime.shared_get::<std::sync::Arc<dyn ChannelLocalePrefixReadPort>>() {
+        if let Some(port) = runtime.shared_get::<std::sync::Arc<dyn ChannelLocalePrefixReadPort>>()
+        {
             let context = PortContext::new(
                 tenant.id.to_string(),
                 PortActor::service("rustok-storefront.locale-urls"),
@@ -166,8 +192,9 @@ pub(crate) async fn apply(
     if !mode {
         return next.run(request).await;
     }
-    let query = rustok_ui_core::decode_single_value_ui_query(request.uri().query().unwrap_or_default())
-        .unwrap_or_default();
+    let query =
+        rustok_ui_core::decode_single_value_ui_query(request.uri().query().unwrap_or_default())
+            .unwrap_or_default();
     let picker = query.get(PICKER_QUERY).is_some_and(|value| value == "1");
     let preference = cookie_value(&request, &policy);
     let navigation = super::is_document_navigation(request.method(), request.headers());
@@ -177,19 +204,27 @@ pub(crate) async fn apply(
     let explicit = (!matches!(first, "modules" | "messages" | "forum" | "shop" | "assets"))
         .then(|| admitted_locale(&policy, first))
         .flatten();
-    let configured_section_index = rest.strip_prefix("modules/")
+    let configured_section_index = rest
+        .strip_prefix("modules/")
         .is_some_and(|module| crate::section_routes::is_index(module, &query));
-    if let (true, Some(locale), Some(bare_path)) =
-        (redirect_shopper && !configured_section_index, explicit.as_deref(), bare_document_target(rest))
-    {
+    if let (true, Some(locale), Some(bare_path)) = (
+        redirect_shopper && !configured_section_index,
+        explicit.as_deref(),
+        bare_document_target(rest),
+    ) {
         return shopper_redirect(&bare_path, locale, query);
     }
     let bare = explicit.is_none();
-    let locale = explicit.or_else(|| preference.clone()).unwrap_or_else(|| policy.default_locale().to_owned());
-    let initialize_preference = bare && preference.is_none()
-        && navigation
-        && admitted_locale(&policy, &locale).is_some();
-    request.extensions_mut().insert(LocaleUrls { locale: locale.clone(), bare, redirect_shopper });
+    let locale = explicit
+        .or_else(|| preference.clone())
+        .unwrap_or_else(|| policy.default_locale().to_owned());
+    let initialize_preference =
+        bare && preference.is_none() && navigation && admitted_locale(&policy, &locale).is_some();
+    request.extensions_mut().insert(LocaleUrls {
+        locale: locale.clone(),
+        bare,
+        redirect_shopper,
+    });
     if bare {
         request.headers_mut().remove(header::IF_NONE_MATCH);
         request.headers_mut().remove(header::IF_MODIFIED_SINCE);

@@ -8,7 +8,9 @@ use syn::{BinOp, Block, Expr, Local, Pat, Stmt, spanned::Spanned};
 
 use super::traversal::{ScopeKey, match_arm_pattern, transparent};
 
-use crate::syntax::{conditional_attributes, expression_attributes, is_test_item, statement_attributes};
+use crate::syntax::{
+    conditional_attributes, expression_attributes, is_test_item, statement_attributes,
+};
 
 const MAX_NODES: usize = 8_192;
 const MAX_EDGES: usize = 32_768;
@@ -146,8 +148,20 @@ impl<'ast> Graph<'ast> {
         }
         Ok(Self {
             nodes: vec![
-                Node { kind: NodeKind::Entry, origin: None, successors: Vec::new(), predecessors: Vec::new(), scopes: Vec::new() },
-                Node { kind: NodeKind::Exit, origin: None, successors: Vec::new(), predecessors: Vec::new(), scopes: Vec::new() },
+                Node {
+                    kind: NodeKind::Entry,
+                    origin: None,
+                    successors: Vec::new(),
+                    predecessors: Vec::new(),
+                    scopes: Vec::new(),
+                },
+                Node {
+                    kind: NodeKind::Exit,
+                    origin: None,
+                    successors: Vec::new(),
+                    predecessors: Vec::new(),
+                    scopes: Vec::new(),
+                },
             ],
             entry: NodeId(0),
             exit: NodeId(1),
@@ -161,7 +175,13 @@ impl<'ast> Graph<'ast> {
             return Err(GraphError::Nodes);
         }
         let id = NodeId(self.nodes.len());
-        self.nodes.push(Node { kind, origin, successors: Vec::new(), predecessors: Vec::new(), scopes: Vec::new() });
+        self.nodes.push(Node {
+            kind,
+            origin,
+            successors: Vec::new(),
+            predecessors: Vec::new(),
+            scopes: Vec::new(),
+        });
         Ok(id)
     }
 
@@ -172,8 +192,12 @@ impl<'ast> Graph<'ast> {
         if self.edge_count >= self.limits.edges {
             return Err(GraphError::Edges);
         }
-        self.nodes[from.0].successors.push(Edge { target: to, kind });
-        self.nodes[to.0].predecessors.push(Edge { target: from, kind });
+        self.nodes[from.0]
+            .successors
+            .push(Edge { target: to, kind });
+        self.nodes[to.0]
+            .predecessors
+            .push(Edge { target: from, kind });
         self.edge_count += 1;
         Ok(())
     }
@@ -183,12 +207,16 @@ impl<'ast> Graph<'ast> {
     }
 
     fn successors(&self, id: NodeId) -> Result<&[Edge], GraphError> {
-        self.node(id).map(|node| node.successors.as_slice()).ok_or(GraphError::InvalidNode)
+        self.node(id)
+            .map(|node| node.successors.as_slice())
+            .ok_or(GraphError::InvalidNode)
     }
 
     /// In the reverse adjacency list Edge::target is the predecessor.
     fn predecessors(&self, id: NodeId) -> Result<&[Edge], GraphError> {
-        self.node(id).map(|node| node.predecessors.as_slice()).ok_or(GraphError::InvalidNode)
+        self.node(id)
+            .map(|node| node.predecessors.as_slice())
+            .ok_or(GraphError::InvalidNode)
     }
 
     /// Walk the modeled may-paths, including unknown exits. Nodes are marked
@@ -204,7 +232,10 @@ impl<'ast> Graph<'ast> {
     }
 
     fn reachable_excluding(
-        &self, start: NodeId, omitted: Option<NodeId>, omitted_edge: Option<(NodeId, Edge)>,
+        &self,
+        start: NodeId,
+        omitted: Option<NodeId>,
+        omitted_edge: Option<(NodeId, Edge)>,
         work: &mut QueryBudget,
     ) -> Result<Vec<bool>, GraphError> {
         if self.node(start).is_none() || omitted.is_some_and(|id| self.node(id).is_none()) {
@@ -224,7 +255,9 @@ impl<'ast> Graph<'ast> {
             for edge in self.successors(id)? {
                 work.charge(1)?;
                 if omitted_edge == Some((id, *edge))
-                    || omitted == Some(edge.target) || reached[edge.target.0] {
+                    || omitted == Some(edge.target)
+                    || reached[edge.target.0]
+                {
                     continue;
                 }
                 reached[edge.target.0] = true;
@@ -235,7 +268,12 @@ impl<'ast> Graph<'ast> {
     }
 
     /// Is there a modeled path, not necessarily a feasible runtime path?
-    fn may_reach(&self, from: NodeId, to: NodeId, work: &mut QueryBudget) -> Result<bool, GraphError> {
+    fn may_reach(
+        &self,
+        from: NodeId,
+        to: NodeId,
+        work: &mut QueryBudget,
+    ) -> Result<bool, GraphError> {
         if self.node(to).is_none() {
             return Err(GraphError::InvalidNode);
         }
@@ -246,11 +284,16 @@ impl<'ast> Graph<'ast> {
     /// without revisiting the check. Equal definition IDs then do not
     /// identify the same dynamic instance. Only modeled paths are queried.
     fn definition_may_repeat(
-        &self, check: NodeId, definition: NodeId, usage: NodeId,
+        &self,
+        check: NodeId,
+        definition: NodeId,
+        usage: NodeId,
         work: &mut QueryBudget,
     ) -> Result<bool, GraphError> {
-        if self.node(usage).is_none() || self.node(check).is_none()
-            || self.node(definition).is_none() {
+        if self.node(usage).is_none()
+            || self.node(check).is_none()
+            || self.node(definition).is_none()
+        {
             return Err(GraphError::InvalidNode);
         }
         if definition == check || !self.may_reach(check, definition, work)? {
@@ -300,10 +343,13 @@ impl<'ast> Graph<'ast> {
             if node != from && node != to && barriers[node.0] {
                 let selected_effect = match &self.nodes[node.0].kind {
                     NodeKind::Call(call) => {
-                        ignore_calls || excluded_calls.iter()
-                            .any(|excluded| std::ptr::eq(*call, *excluded))
+                        ignore_calls
+                            || excluded_calls
+                                .iter()
+                                .any(|excluded| std::ptr::eq(*call, *excluded))
                     }
-                    NodeKind::Await(awaited) => excluded_calls.iter()
+                    NodeKind::Await(awaited) => excluded_calls
+                        .iter()
                         .any(|excluded| selected_call_matches(awaited, excluded)),
                     _ => false,
                 };
@@ -327,10 +373,14 @@ impl<'ast> Graph<'ast> {
     /// ordinary traversal. A zero-token macro is instead handled as an
     /// effect barrier by `barrier_on_route`.
     fn hidden_consumer_on_route(
-        &self, from: NodeId, to: NodeId, reached: &[bool], work: &mut QueryBudget,
+        &self,
+        from: NodeId,
+        to: NodeId,
+        reached: &[bool],
+        work: &mut QueryBudget,
     ) -> Result<bool, GraphError> {
-        if reached.len() != self.nodes.len() || self.node(from).is_none()
-            || self.node(to).is_none() {
+        if reached.len() != self.nodes.len() || self.node(from).is_none() || self.node(to).is_none()
+        {
             return Err(GraphError::InvalidNode);
         }
         work.charge(self.nodes.len())?;
@@ -339,7 +389,9 @@ impl<'ast> Graph<'ast> {
         seen[to.0] = true;
         while let Some(id) = pending.pop() {
             work.charge(1)?;
-            if !reached[id.0] || id == from { continue; }
+            if !reached[id.0] || id == from {
+                continue;
+            }
             if id != to {
                 let hidden = match &self.nodes[id.0].kind {
                     NodeKind::Opaque => true,
@@ -365,14 +417,24 @@ impl<'ast> Graph<'ast> {
     /// A shared successor can dominate a use without its incoming edge
     /// dominating that use (notably short-circuit boolean joins).
     fn edge_dominates(
-        &self, from: NodeId, edge: Edge, usage: NodeId, work: &mut QueryBudget,
+        &self,
+        from: NodeId,
+        edge: Edge,
+        usage: NodeId,
+        work: &mut QueryBudget,
     ) -> Result<bool, GraphError> {
         let node = self.node(from).ok_or(GraphError::InvalidNode)?;
-        if self.node(usage).is_none() { return Err(GraphError::InvalidNode); }
+        if self.node(usage).is_none() {
+            return Err(GraphError::InvalidNode);
+        }
         work.charge(node.successors.len())?;
-        if !node.successors.contains(&edge) { return Err(GraphError::InvalidNode); }
+        if !node.successors.contains(&edge) {
+            return Err(GraphError::InvalidNode);
+        }
         let reached = self.reachable(self.entry, None, work)?;
-        if !reached[usage.0] || !reached[from.0] { return Ok(false); }
+        if !reached[usage.0] || !reached[from.0] {
+            return Ok(false);
+        }
         Ok(!self.reachable_excluding(self.entry, None, Some((from, edge)), work)?[usage.0])
     }
 
@@ -381,7 +443,12 @@ impl<'ast> Graph<'ast> {
     /// not establish a guard outcome or preserved value across opaque effects.
     /// No dense all-pairs dominator matrix: one bounded exclusion walk is
     /// enough for a focused candidate/use query.
-    fn dominates(&self, candidate: NodeId, usage: NodeId, work: &mut QueryBudget) -> Result<bool, GraphError> {
+    fn dominates(
+        &self,
+        candidate: NodeId,
+        usage: NodeId,
+        work: &mut QueryBudget,
+    ) -> Result<bool, GraphError> {
         if self.node(candidate).is_none() || self.node(usage).is_none() {
             return Err(GraphError::InvalidNode);
         }
@@ -406,7 +473,9 @@ struct QueryBudget {
 
 impl Default for QueryBudget {
     fn default() -> Self {
-        Self { remaining: MAX_QUERY_WORK }
+        Self {
+            remaining: MAX_QUERY_WORK,
+        }
     }
 }
 
@@ -447,7 +516,9 @@ struct Lower<'ast> {
 impl<'ast> Lower<'ast> {
     #[cfg(test)]
     fn block(block: &'ast Block, limits: Limits) -> Result<Graph<'ast>, GraphError> {
-        Self::build(limits, |lower, entry| lower.statements(block, entry, limits.depth))
+        Self::build(limits, |lower, entry| {
+            lower.statements(block, entry, limits.depth)
+        })
     }
 
     #[cfg(test)]
@@ -455,7 +526,12 @@ impl<'ast> Lower<'ast> {
         limits: Limits,
         lower_body: impl FnOnce(&mut Self, NodeId) -> Result<NodeId, GraphError>,
     ) -> Result<Graph<'ast>, GraphError> {
-        let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new(), scopes: Vec::new(), remaining: limits.work };
+        let mut lower = Self {
+            graph: Graph::new(limits)?,
+            targets: Vec::new(),
+            scopes: Vec::new(),
+            remaining: limits.work,
+        };
         let entry = lower.graph.entry;
         let tail = lower_body(&mut lower, entry)?;
         let exit = lower.graph.exit;
@@ -465,7 +541,9 @@ impl<'ast> Lower<'ast> {
 
     #[cfg(test)]
     fn expression(expression: &'ast Expr, limits: Limits) -> Result<Graph<'ast>, GraphError> {
-        Self::build(limits, |lower, entry| lower.expr(expression, entry, limits.depth))
+        Self::build(limits, |lower, entry| {
+            lower.expr(expression, entry, limits.depth)
+        })
     }
 
     /// Charge actual lowering work even when a root fails. Node/edge creation
@@ -475,12 +553,22 @@ impl<'ast> Lower<'ast> {
         work: &mut QueryBudget,
     ) -> Result<Graph<'ast>, GraphError> {
         use super::traversal::Body;
-        let limits = Limits { work: work.remaining.min(MAX_LOWERING_WORK), ..Limits::default() };
+        let limits = Limits {
+            work: work.remaining.min(MAX_LOWERING_WORK),
+            ..Limits::default()
+        };
         work.charge(1)?;
-        let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new(), scopes: Vec::new(), remaining: limits.work };
+        let mut lower = Self {
+            graph: Graph::new(limits)?,
+            targets: Vec::new(),
+            scopes: Vec::new(),
+            remaining: limits.work,
+        };
         let entry = lower.graph.entry;
         let tail = match body {
-            Body::Function(_, block) | Body::Block(block) => lower.statements(block, entry, limits.depth),
+            Body::Function(_, block) | Body::Block(block) => {
+                lower.statements(block, entry, limits.depth)
+            }
             Body::Closure(closure) => lower.expr(&closure.body, entry, limits.depth),
             Body::Expression(expression) => lower.expr(expression, entry, limits.depth),
         };
@@ -494,7 +582,10 @@ impl<'ast> Lower<'ast> {
     }
 
     fn charge(&mut self) -> Result<(), GraphError> {
-        self.remaining = self.remaining.checked_sub(1).ok_or(GraphError::LoweringWork)?;
+        self.remaining = self
+            .remaining
+            .checked_sub(1)
+            .ok_or(GraphError::LoweringWork)?;
         Ok(())
     }
 
@@ -512,7 +603,9 @@ impl<'ast> Lower<'ast> {
     fn add(&mut self, kind: NodeKind<'ast>, origin: Span) -> Result<NodeId, GraphError> {
         // Charge scope metadata before allocation; the bounded lowering
         // caller accounts for consumed work even on failure.
-        self.remaining = self.remaining.checked_sub(self.scopes.len())
+        self.remaining = self
+            .remaining
+            .checked_sub(self.scopes.len())
             .ok_or(GraphError::LoweringWork)?;
         let id = self.graph.add(kind, Some(origin))?;
         self.graph.nodes[id.0].scopes.clone_from(&self.scopes);
@@ -520,7 +613,8 @@ impl<'ast> Lower<'ast> {
     }
 
     fn with_scope<R>(
-        &mut self, key: ScopeKey,
+        &mut self,
+        key: ScopeKey,
         lower: impl FnOnce(&mut Self) -> Result<R, GraphError>,
     ) -> Result<R, GraphError> {
         if self.scopes.len() >= self.graph.limits.depth {
@@ -545,14 +639,20 @@ impl<'ast> Lower<'ast> {
         self.opaque_kind(from, NodeKind::OpaqueMacro(mac), origin)
     }
 
-    fn opaque_kind(&mut self, from: NodeId, kind: NodeKind<'ast>, origin: Span) -> Result<NodeId, GraphError> {
+    fn opaque_kind(
+        &mut self,
+        from: NodeId,
+        kind: NodeKind<'ast>,
+        origin: Span,
+    ) -> Result<NodeId, GraphError> {
         let node = self.append(from, kind, origin)?;
         let exit = self.graph.exit;
         self.graph.connect(node, exit, EdgeKind::UnknownExit)?;
         // Opaque syntax may contain a hidden transfer to an enclosing
         // loop or block. Do not prove an infinite loop from missing detail.
         for target in &self.targets {
-            self.graph.connect(node, target.exit, EdgeKind::UnknownExit)?;
+            self.graph
+                .connect(node, target.exit, EdgeKind::UnknownExit)?;
             if let Some(header) = target.header {
                 self.graph.connect(node, header, EdgeKind::UnknownExit)?;
             }
@@ -564,7 +664,8 @@ impl<'ast> Lower<'ast> {
         let node = self.append(from, NodeKind::Call(expr), expr.span())?;
         // The callee may diverge or unwind but cannot perform a lexical
         // break/continue in its caller. Operand transfers were lowered above.
-        self.graph.connect(node, self.graph.exit, EdgeKind::UnknownExit)?;
+        self.graph
+            .connect(node, self.graph.exit, EdgeKind::UnknownExit)?;
         Ok(node)
     }
 
@@ -572,11 +673,22 @@ impl<'ast> Lower<'ast> {
         self.add(NodeKind::Join, origin)
     }
 
-    fn terminate(&mut self, from: NodeId, kind: EdgeKind, origin: Span) -> Result<NodeId, GraphError> {
+    fn terminate(
+        &mut self,
+        from: NodeId,
+        kind: EdgeKind,
+        origin: Span,
+    ) -> Result<NodeId, GraphError> {
         self.jump(from, self.graph.exit, kind, origin)
     }
 
-    fn jump(&mut self, from: NodeId, target: NodeId, kind: EdgeKind, origin: Span) -> Result<NodeId, GraphError> {
+    fn jump(
+        &mut self,
+        from: NodeId,
+        target: NodeId,
+        kind: EdgeKind,
+        origin: Span,
+    ) -> Result<NodeId, GraphError> {
         self.graph.connect(from, target, kind)?;
         // No edge to the detached continuation. It can only become reachable
         // through another genuine predecessor in later lowering.
@@ -602,12 +714,21 @@ impl<'ast> Lower<'ast> {
             // A matching block label shadows a loop label too. It must
             // not be skipped when resolving an invalid continue.
             self.targets.iter().rev().find(|target| {
-                target.label.is_some_and(|candidate| candidate.ident == label.ident)
+                target
+                    .label
+                    .is_some_and(|candidate| candidate.ident == label.ident)
             })
         } else {
-            self.targets.iter().rev().find(|target| target.header.is_some())
+            self.targets
+                .iter()
+                .rev()
+                .find(|target| target.header.is_some())
         }?;
-        if continuing { target.header } else { Some(target.exit) }
+        if continuing {
+            target.header
+        } else {
+            Some(target.exit)
+        }
     }
 
     fn control_transfer(
@@ -617,10 +738,18 @@ impl<'ast> Lower<'ast> {
         continuing: bool,
         origin: Span,
     ) -> Result<NodeId, GraphError> {
-        let kind = if continuing { NodeKind::Continue } else { NodeKind::Break };
+        let kind = if continuing {
+            NodeKind::Continue
+        } else {
+            NodeKind::Break
+        };
         let node = self.append(from, kind, origin)?;
         if let Some(target) = self.resolve_target(label, continuing) {
-            let edge = if continuing { EdgeKind::Continue } else { EdgeKind::Break };
+            let edge = if continuing {
+                EdgeKind::Continue
+            } else {
+                EdgeKind::Break
+            };
             self.jump(node, target, edge, origin)
         } else {
             self.terminate(node, EdgeKind::UnknownExit, origin)
@@ -643,7 +772,12 @@ impl<'ast> Lower<'ast> {
         Ok(join)
     }
 
-    fn statements(&mut self, block: &'ast Block, mut tail: NodeId, depth: usize) -> Result<NodeId, GraphError> {
+    fn statements(
+        &mut self,
+        block: &'ast Block,
+        mut tail: NodeId,
+        depth: usize,
+    ) -> Result<NodeId, GraphError> {
         self.charge()?;
         let depth = depth.checked_sub(1).ok_or(GraphError::Nesting)?;
         self.with_scope(ScopeKey::Block(std::ptr::from_ref(block)), |this| {
@@ -654,7 +788,12 @@ impl<'ast> Lower<'ast> {
         })
     }
 
-    fn statement(&mut self, stmt: &'ast Stmt, from: NodeId, depth: usize) -> Result<NodeId, GraphError> {
+    fn statement(
+        &mut self,
+        stmt: &'ast Stmt,
+        from: NodeId,
+        depth: usize,
+    ) -> Result<NodeId, GraphError> {
         self.charge()?;
         let depth = depth.checked_sub(1).ok_or(GraphError::Nesting)?;
         match stmt {
@@ -664,7 +803,9 @@ impl<'ast> Lower<'ast> {
                     return Ok(from);
                 }
                 if conditional_attributes(&local.attrs) {
-                    self.optional(from, local.span(), |this, start| this.local(local, start, depth))
+                    self.optional(from, local.span(), |this, start| {
+                        this.local(local, start, depth)
+                    })
                 } else {
                     self.local(local, from, depth)
                 }
@@ -674,7 +815,9 @@ impl<'ast> Lower<'ast> {
                     return Ok(from);
                 }
                 if conditional_attributes(statement_attributes(stmt)) {
-                    self.optional(from, stmt.span(), |this, start| this.opaque(start, stmt.span()))
+                    self.optional(from, stmt.span(), |this, start| {
+                        this.opaque(start, stmt.span())
+                    })
                 } else {
                     self.opaque(from, stmt.span())
                 }
@@ -694,7 +837,12 @@ impl<'ast> Lower<'ast> {
         }
     }
 
-    fn local(&mut self, local: &'ast Local, mut tail: NodeId, depth: usize) -> Result<NodeId, GraphError> {
+    fn local(
+        &mut self,
+        local: &'ast Local,
+        mut tail: NodeId,
+        depth: usize,
+    ) -> Result<NodeId, GraphError> {
         if let Some(init) = &local.init {
             tail = self.expr(&init.expr, tail, depth)?;
             if let Some((_, alternative)) = &init.diverge {
@@ -706,7 +854,8 @@ impl<'ast> Lower<'ast> {
                 // syntax-only model cannot establish how, never let it
                 // reach the successful binding.
                 let exit = self.graph.exit;
-                self.graph.connect(failed_tail, exit, EdgeKind::UnknownExit)?;
+                self.graph
+                    .connect(failed_tail, exit, EdgeKind::UnknownExit)?;
                 tail = success;
             }
         }
@@ -721,7 +870,9 @@ impl<'ast> Lower<'ast> {
             return Ok(from);
         }
         if conditional_attributes(attrs) {
-            self.optional(from, expr.span(), |this, start| this.expr_body(expr, start, depth))
+            self.optional(from, expr.span(), |this, start| {
+                this.expr_body(expr, start, depth)
+            })
         } else {
             self.expr_body(expr, from, depth)
         }
@@ -778,7 +929,8 @@ impl<'ast> Lower<'ast> {
                 let tail = self.expr(&value.expr, from, depth)?;
                 let matched = self.join(value.pat.span())?;
                 self.pattern(&value.pat, tail, matched, no)?;
-                let bound = self.append(matched, NodeKind::PatternBind(&value.pat), value.pat.span())?;
+                let bound =
+                    self.append(matched, NodeKind::PatternBind(&value.pat), value.pat.span())?;
                 self.graph.connect(bound, yes, EdgeKind::Normal)
             }
             _ => {
@@ -861,13 +1013,23 @@ impl<'ast> Lower<'ast> {
         Ok(target.exit)
     }
 
-    fn expr_body(&mut self, expr: &'ast Expr, from: NodeId, depth: usize) -> Result<NodeId, GraphError> {
+    fn expr_body(
+        &mut self,
+        expr: &'ast Expr,
+        from: NodeId,
+        depth: usize,
+    ) -> Result<NodeId, GraphError> {
         match expr {
             Expr::Block(value) => {
                 if let Some(label) = &value.label {
                     let exit = self.join(expr.span())?;
-                    let target = Target { label: Some(&label.name), exit, header: None };
-                    let tail = self.with_target(target, |this| this.statements(&value.block, from, depth))?;
+                    let target = Target {
+                        label: Some(&label.name),
+                        exit,
+                        header: None,
+                    };
+                    let tail = self
+                        .with_target(target, |this| this.statements(&value.block, from, depth))?;
                     self.graph.connect(tail, exit, EdgeKind::Normal)?;
                     Ok(exit)
                 } else {
@@ -877,13 +1039,21 @@ impl<'ast> Lower<'ast> {
             Expr::Loop(value) => {
                 let header = self.append(from, NodeKind::LoopHeader, expr.span())?;
                 let exit = self.join(expr.span())?;
-                let target = Target { label: value.label.as_ref().map(|label| &label.name), exit, header: Some(header) };
+                let target = Target {
+                    label: value.label.as_ref().map(|label| &label.name),
+                    exit,
+                    header: Some(header),
+                };
                 self.loop_body(&value.body, header, target, depth)
             }
             Expr::While(value) => {
                 let header = self.append(from, NodeKind::LoopHeader, expr.span())?;
                 let exit = self.join(expr.span())?;
-                let target = Target { label: value.label.as_ref().map(|label| &label.name), exit, header: Some(header) };
+                let target = Target {
+                    label: value.label.as_ref().map(|label| &label.name),
+                    exit,
+                    header: Some(header),
+                };
                 let tail = self.with_target(target, |this| {
                     this.with_scope(ScopeKey::While(std::ptr::from_ref(value)), |this| {
                         let body = this.join(value.body.span())?;
@@ -900,14 +1070,21 @@ impl<'ast> Lower<'ast> {
                 let header = self.append(tail, NodeKind::LoopHeader, expr.span())?;
                 let exit = self.join(expr.span())?;
                 let next = self.append(header, NodeKind::IteratorNext, expr.span())?;
-                self.graph.connect(next, exit, EdgeKind::IteratorExhausted)?;
+                self.graph
+                    .connect(next, exit, EdgeKind::IteratorExhausted)?;
                 // IteratorNext represents unknown iterator effects too.
-                self.graph.connect(next, self.graph.exit, EdgeKind::UnknownExit)?;
-                let target = Target { label: value.label.as_ref().map(|label| &label.name), exit, header: Some(header) };
+                self.graph
+                    .connect(next, self.graph.exit, EdgeKind::UnknownExit)?;
+                let target = Target {
+                    label: value.label.as_ref().map(|label| &label.name),
+                    exit,
+                    header: Some(header),
+                };
                 self.with_scope(ScopeKey::For(std::ptr::from_ref(value)), |this| {
                     let item = this.join(value.pat.span())?;
                     this.graph.connect(next, item, EdgeKind::IteratorItem)?;
-                    let body = this.append(item, NodeKind::PatternBind(&value.pat), value.pat.span())?;
+                    let body =
+                        this.append(item, NodeKind::PatternBind(&value.pat), value.pat.span())?;
                     this.loop_body(&value.body, body, target, depth)
                 })
             }
@@ -919,15 +1096,20 @@ impl<'ast> Lower<'ast> {
                 };
                 self.control_transfer(tail, value.label.as_ref(), false, expr.span())
             }
-            Expr::Continue(value) => self.control_transfer(from, value.label.as_ref(), true, expr.span()),
+            Expr::Continue(value) => {
+                self.control_transfer(from, value.label.as_ref(), true, expr.span())
+            }
             Expr::Paren(value) => self.expr(&value.expr, from, depth),
             Expr::Group(value) => self.expr(&value.expr, from, depth),
-            Expr::Lit(_) | Expr::Path(_) => self.append(from, NodeKind::Evaluate(expr), expr.span()),
+            Expr::Lit(_) | Expr::Path(_) => {
+                self.append(from, NodeKind::Evaluate(expr), expr.span())
+            }
             // The unit tuple has no hidden operands or user-defined
             // operator effects. In particular Ok(()) must not introduce a
             // spurious opaque consumer of a preceding local result.
-            Expr::Tuple(value) if value.elems.is_empty() =>
-                self.append(from, NodeKind::Evaluate(expr), expr.span()),
+            Expr::Tuple(value) if value.elems.is_empty() => {
+                self.append(from, NodeKind::Evaluate(expr), expr.span())
+            }
             Expr::Call(value) => {
                 let mut tail = self.expr(&value.func, from, depth)?;
                 for argument in &value.args {
@@ -954,13 +1136,15 @@ impl<'ast> Lower<'ast> {
                 let tail = self.expr(&value.expr, from, depth)?;
                 self.opaque(tail, expr.span())
             }
-            Expr::Assign(value) if matches!(transparent(&value.left, MAX_DEPTH),
+            Expr::Assign(value)
+                if matches!(transparent(&value.left, MAX_DEPTH),
                 Some(Expr::Path(path)) if path.qself.is_none() && path.path.get_ident().is_some() && path.attrs.is_empty()) =>
             {
                 let tail = self.expr(&value.right, from, depth)?;
                 self.append(tail, NodeKind::Assign(value), expr.span())
             }
-            Expr::Assign(value) if matches!(transparent(&value.left, MAX_DEPTH),
+            Expr::Assign(value)
+                if matches!(transparent(&value.left, MAX_DEPTH),
                 Some(Expr::Field(field)) if field.attrs.is_empty()
                     && matches!(&field.member, syn::Member::Named(_))
                     && matches!(transparent(&field.base, MAX_DEPTH),
@@ -974,18 +1158,22 @@ impl<'ast> Lower<'ast> {
                 let tail = self.expr(&field.base, tail, depth)?;
                 self.append(tail, NodeKind::FieldAssign(value), expr.span())
             }
-            Expr::Reference(value) if matches!(transparent(&value.expr, MAX_DEPTH),
+            Expr::Reference(value)
+                if matches!(transparent(&value.expr, MAX_DEPTH),
                 Some(Expr::Path(path)) if path.qself.is_none() && path.path.get_ident().is_some() && path.attrs.is_empty()) =>
-                self.append(from, NodeKind::Borrow(value), expr.span()),
+            {
+                self.append(from, NodeKind::Borrow(value), expr.span())
+            }
             Expr::Closure(_) | Expr::Async(_) => self.append(from, NodeKind::Deferred, expr.span()),
             Expr::If(value) => {
                 let no = self.add(NodeKind::IfFalse(value), value.span())?;
                 let join = self.join(value.span())?;
-                let then_tail = self.with_scope(ScopeKey::If(std::ptr::from_ref(value)), |this| {
-                    let yes = this.join(value.then_branch.span())?;
-                    this.condition(&value.cond, from, yes, no, depth)?;
-                    this.statements(&value.then_branch, yes, depth)
-                })?;
+                let then_tail =
+                    self.with_scope(ScopeKey::If(std::ptr::from_ref(value)), |this| {
+                        let yes = this.join(value.then_branch.span())?;
+                        this.condition(&value.cond, from, yes, no, depth)?;
+                        this.statements(&value.then_branch, yes, depth)
+                    })?;
                 self.graph.connect(then_tail, join, EdgeKind::Normal)?;
                 let else_tail = if let Some((_, alternative)) = &value.else_branch {
                     self.expr(alternative, no, depth)?
@@ -1021,8 +1209,9 @@ impl<'ast> Lower<'ast> {
                 }
                 self.opaque(tail, expr.span())
             }
-            Expr::Binary(value) if matches!(&value.op, BinOp::AddAssign(_)) =>
-                self.opaque_kind(from, NodeKind::Compound(expr), expr.span()),
+            Expr::Binary(value) if matches!(&value.op, BinOp::AddAssign(_)) => {
+                self.opaque_kind(from, NodeKind::Compound(expr), expr.span())
+            }
             Expr::Match(value) => self.match_arms(value, from, depth),
             Expr::Return(value) => {
                 let tail = if let Some(operand) = &value.expr {
@@ -1064,32 +1253,72 @@ mod tests {
         let mut next = graph.entry;
         for expected in [2, 3, 4, 5, 6, 1] {
             let node = graph.node(next).unwrap();
-            assert_eq!(node.successors, [Edge { target: NodeId(expected), kind: EdgeKind::Normal }]);
+            assert_eq!(
+                node.successors,
+                [Edge {
+                    target: NodeId(expected),
+                    kind: EdgeKind::Normal
+                }]
+            );
             next = node.successors[0].target;
         }
         assert!(matches!(&graph.nodes[0].kind, NodeKind::Entry));
         assert!(matches!(&graph.nodes[1].kind, NodeKind::Exit));
         assert!(graph.nodes[1].successors.is_empty());
-        let NodeKind::Bind(local) = &graph.nodes[3].kind else { panic!("binding node"); };
-        let Stmt::Local(original) = &block.stmts[0] else { panic!("local fixture"); };
+        let NodeKind::Bind(local) = &graph.nodes[3].kind else {
+            panic!("binding node");
+        };
+        let Stmt::Local(original) = &block.stmts[0] else {
+            panic!("local fixture");
+        };
         assert!(std::ptr::eq(*local, original));
-        let NodeKind::Evaluate(expr) = &graph.nodes[4].kind else { panic!("evaluation node"); };
+        let NodeKind::Evaluate(expr) = &graph.nodes[4].kind else {
+            panic!("evaluation node");
+        };
         assert_eq!(expr.span().start().line, 3);
         assert_eq!(graph.nodes[6].origin.unwrap().start().line, 4);
     }
 
     #[test]
     fn cfg_has_enabled_and_bypass_edges_and_excludes_test_only_code() {
-        let block = block("{\n #[cfg(test)] let hidden = 1;\n #[cfg(feature = \"extra\")] let a = 2;\n 3\n}");
+        let block = block(
+            "{\n #[cfg(test)] let hidden = 1;\n #[cfg(feature = \"extra\")] let a = 2;\n 3\n}",
+        );
         let graph = Lower::block(&block, Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
-        assert!(graph.nodes.iter().all(|node| node.origin.is_none_or(|span| span.start().line != 2)));
+        assert!(
+            graph
+                .nodes
+                .iter()
+                .all(|node| node.origin.is_none_or(|span| span.start().line != 2))
+        );
         assert!(matches!(&graph.nodes[2].kind, NodeKind::Cfg));
-        assert_eq!(graph.nodes[2].successors, [
-            Edge { target: NodeId(3), kind: EdgeKind::CfgEnabled },
-            Edge { target: NodeId(4), kind: EdgeKind::CfgDisabled },
-        ]);
-        assert_eq!(graph.nodes[6].successors, [Edge { target: NodeId(4), kind: EdgeKind::Normal }]);
-        assert_eq!(graph.nodes[4].successors, [Edge { target: NodeId(7), kind: EdgeKind::Normal }]);
+        assert_eq!(
+            graph.nodes[2].successors,
+            [
+                Edge {
+                    target: NodeId(3),
+                    kind: EdgeKind::CfgEnabled
+                },
+                Edge {
+                    target: NodeId(4),
+                    kind: EdgeKind::CfgDisabled
+                },
+            ]
+        );
+        assert_eq!(
+            graph.nodes[6].successors,
+            [Edge {
+                target: NodeId(4),
+                kind: EdgeKind::Normal
+            }]
+        );
+        assert_eq!(
+            graph.nodes[4].successors,
+            [Edge {
+                target: NodeId(7),
+                kind: EdgeKind::Normal
+            }]
+        );
     }
 
     #[test]
@@ -1098,24 +1327,40 @@ mod tests {
         let graph = Lower::block(&block, Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
         assert!(matches!(&graph.nodes[2].kind, NodeKind::Deferred));
         assert!(matches!(&graph.nodes[4].kind, NodeKind::OpaqueMacro(_)));
-        assert_eq!(graph.nodes[4].successors, [
-            Edge { target: graph.exit, kind: EdgeKind::UnknownExit },
-            Edge { target: NodeId(5), kind: EdgeKind::Normal },
-        ]);
+        assert_eq!(
+            graph.nodes[4].successors,
+            [
+                Edge {
+                    target: graph.exit,
+                    kind: EdgeKind::UnknownExit
+                },
+                Edge {
+                    target: NodeId(5),
+                    kind: EdgeKind::Normal
+                },
+            ]
+        );
         assert_eq!(graph.nodes.len(), 6);
     }
 
     fn reachable_from(graph: &Graph<'_>, start: NodeId) -> Vec<bool> {
-        graph.reachable(start, None, &mut QueryBudget::default()).expect("bounded fixture walk")
+        graph
+            .reachable(start, None, &mut QueryBudget::default())
+            .expect("bounded fixture walk")
     }
 
     fn evaluation(graph: &Graph<'_>, name: &str) -> NodeId {
-        graph.nodes.iter().enumerate().find_map(|(index, node)| {
-            match &node.kind {
-                NodeKind::Evaluate(Expr::Path(path)) if path.path.is_ident(name) => Some(NodeId(index)),
+        graph
+            .nodes
+            .iter()
+            .enumerate()
+            .find_map(|(index, node)| match &node.kind {
+                NodeKind::Evaluate(Expr::Path(path)) if path.path.is_ident(name) => {
+                    Some(NodeId(index))
+                }
                 _ => None,
-            }
-        }).expect("named evaluation fixture")
+            })
+            .expect("named evaluation fixture")
     }
 
     #[test]
@@ -1131,7 +1376,13 @@ mod tests {
         assert!(reachable_from(&graph, graph.entry)[evaluation(&graph, "after").0]);
         for node in &graph.nodes {
             if matches!(&node.kind, NodeKind::Return(_)) {
-                assert_eq!(node.successors, [Edge { target: graph.exit, kind: EdgeKind::Return }]);
+                assert_eq!(
+                    node.successors,
+                    [Edge {
+                        target: graph.exit,
+                        kind: EdgeKind::Return
+                    }]
+                );
             }
         }
     }
@@ -1139,14 +1390,19 @@ mod tests {
     #[test]
     fn short_circuit_routes_only_the_required_operand() {
         for (operator, rhs_edge) in [("&&", EdgeKind::True), ("||", EdgeKind::False)] {
-            let source = block(&format!("{{ if lhs {operator} rhs {{ yes; }} else {{ no; }} }}"));
+            let source = block(&format!(
+                "{{ if lhs {operator} rhs {{ yes; }} else {{ no; }} }}"
+            ));
             let graph = Lower::block(&source, Limits::default()).expect("graph");
             let lhs = evaluation(&graph, "lhs");
             let rhs = evaluation(&graph, "rhs");
             let test = graph.nodes[lhs.0].successors[0].target;
             assert!(matches!(&graph.nodes[test.0].kind, NodeKind::Condition(_)));
             for edge in &graph.nodes[test.0].successors {
-                assert_eq!(reachable_from(&graph, edge.target)[rhs.0], edge.kind == rhs_edge);
+                assert_eq!(
+                    reachable_from(&graph, edge.target)[rhs.0],
+                    edge.kind == rhs_edge
+                );
             }
         }
     }
@@ -1157,43 +1413,95 @@ mod tests {
         let graph = Lower::block(&source, Limits::default()).expect("graph");
         let guard = evaluation(&graph, "guard");
         let test = graph.nodes[guard.0].successors[0].target;
-        let rejection = graph.nodes[test.0].successors.iter().find(|edge| edge.kind == EdgeKind::False).unwrap();
+        let rejection = graph.nodes[test.0]
+            .successors
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::False)
+            .unwrap();
         let reached = reachable_from(&graph, rejection.target);
         assert!(!reached[evaluation(&graph, "chosen").0]);
         assert!(reached[evaluation(&graph, "fallback").0]);
         assert!(reached[evaluation(&graph, "after").0]);
-        let success = graph.nodes[test.0].successors.iter().find(|edge| edge.kind == EdgeKind::True).unwrap();
+        let success = graph.nodes[test.0]
+            .successors
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::True)
+            .unwrap();
         assert!(!reachable_from(&graph, success.target)[evaluation(&graph, "fallback").0]);
     }
 
     #[test]
     fn let_else_and_question_mark_preserve_success_and_failure_paths() {
-        let source = block("{ let Some(value) = input else { return failure; }; let result = value?; after; }");
+        let source = block(
+            "{ let Some(value) = input else { return failure; }; let result = value?; after; }",
+        );
         let graph = Lower::block(&source, Limits::default()).expect("graph");
-        let pattern = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Pattern)).unwrap();
-        let failure = pattern.successors.iter().find(|edge| edge.kind == EdgeKind::NoMatch).unwrap();
+        let pattern = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::Pattern))
+            .unwrap();
+        let failure = pattern
+            .successors
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::NoMatch)
+            .unwrap();
         let reached = reachable_from(&graph, failure.target);
         assert!(reached[evaluation(&graph, "failure").0]);
         assert!(!reached[evaluation(&graph, "after").0]);
-        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try(_))).unwrap();
-        let residual = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TryResidual).unwrap();
+        let tried = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::Try(_)))
+            .unwrap();
+        let residual = tried
+            .successors
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::TryResidual)
+            .unwrap();
         assert_eq!(residual.target, graph.exit);
-        let success = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TrySuccess).unwrap();
+        let success = tried
+            .successors
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::TrySuccess)
+            .unwrap();
         assert!(reachable_from(&graph, success.target)[evaluation(&graph, "after").0]);
     }
 
     #[test]
     fn cfg_return_retains_bypass_and_let_chain_binds_only_on_match() {
-        let source = block("{ #[cfg(feature = \"extra\")] return; if let Some(x) = input && guard { yes; } else { no; } after; }");
+        let source = block(
+            "{ #[cfg(feature = \"extra\")] return; if let Some(x) = input && guard { yes; } else { no; } after; }",
+        );
         let graph = Lower::block(&source, Limits::default()).expect("graph");
-        let cfg = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Cfg)).unwrap();
+        let cfg = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::Cfg))
+            .unwrap();
         for edge in &cfg.successors {
-            assert_eq!(reachable_from(&graph, edge.target)[evaluation(&graph, "after").0], edge.kind == EdgeKind::CfgDisabled);
+            assert_eq!(
+                reachable_from(&graph, edge.target)[evaluation(&graph, "after").0],
+                edge.kind == EdgeKind::CfgDisabled
+            );
         }
-        let pattern = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Pattern)).unwrap();
-        let rejected = pattern.successors.iter().find(|edge| edge.kind == EdgeKind::NoMatch).unwrap();
+        let pattern = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::Pattern))
+            .unwrap();
+        let rejected = pattern
+            .successors
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::NoMatch)
+            .unwrap();
         assert!(!reachable_from(&graph, rejected.target)[evaluation(&graph, "guard").0]);
-        assert!(graph.nodes.iter().any(|node| matches!(&node.kind, NodeKind::PatternBind(_))));
+        assert!(
+            graph
+                .nodes
+                .iter()
+                .any(|node| matches!(&node.kind, NodeKind::PatternBind(_)))
+        );
     }
 
     #[test]
@@ -1209,20 +1517,45 @@ mod tests {
         assert!(reached[evaluation(&graph, "body").0]);
         assert!(!reached[evaluation(&graph, "after").0]);
         assert!(!reached[graph.exit.0]);
-        assert!(graph.nodes.iter().any(|node| node.successors.iter().any(|edge| edge.kind == EdgeKind::Backedge)));
+        assert!(graph.nodes.iter().any(|node| {
+            node.successors
+                .iter()
+                .any(|edge| edge.kind == EdgeKind::Backedge)
+        }));
     }
 
     #[test]
     fn nested_labeled_transfers_reach_the_correct_target() {
-        let source = block("{ 'outer: loop { loop { if flag { continue 'outer; } break 'outer; } skipped; } after; }");
+        let source = block(
+            "{ 'outer: loop { loop { if flag { continue 'outer; } break 'outer; } skipped; } after; }",
+        );
         let graph = Lower::block(&source, Limits::default()).expect("graph");
-        let headers: Vec<_> = graph.nodes.iter().enumerate()
-            .filter_map(|(index, node)| matches!(&node.kind, NodeKind::LoopHeader).then_some(NodeId(index)))
+        let headers: Vec<_> = graph
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, node)| {
+                matches!(&node.kind, NodeKind::LoopHeader).then_some(NodeId(index))
+            })
             .collect();
         assert_eq!(headers.len(), 2);
-        let continued = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Continue)).unwrap();
-        assert_eq!(continued.successors, [Edge { target: headers[0], kind: EdgeKind::Continue }]);
-        let broken = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Break)).unwrap();
+        let continued = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::Continue))
+            .unwrap();
+        assert_eq!(
+            continued.successors,
+            [Edge {
+                target: headers[0],
+                kind: EdgeKind::Continue
+            }]
+        );
+        let broken = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::Break))
+            .unwrap();
         assert_eq!(broken.successors.len(), 1);
         assert_eq!(broken.successors[0].kind, EdgeKind::Break);
         let reached = reachable_from(&graph, broken.successors[0].target);
@@ -1235,12 +1568,24 @@ mod tests {
     fn for_continue_does_not_reevaluate_iterable_and_exhaustion_bypasses_body() {
         let source = block("{ for item in items { body; continue; skipped; } after; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
-        let iterator = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::IteratorNext)).unwrap();
-        let exhausted = iterator.successors.iter().find(|edge| edge.kind == EdgeKind::IteratorExhausted).unwrap();
+        let iterator = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::IteratorNext))
+            .unwrap();
+        let exhausted = iterator
+            .successors
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::IteratorExhausted)
+            .unwrap();
         let reached = reachable_from(&graph, exhausted.target);
         assert!(reached[evaluation(&graph, "after").0]);
         assert!(!reached[evaluation(&graph, "body").0]);
-        let continued = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Continue)).unwrap();
+        let continued = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::Continue))
+            .unwrap();
         let reached = reachable_from(&graph, continued.successors[0].target);
         assert!(reached[evaluation(&graph, "body").0]);
         assert!(!reached[evaluation(&graph, "items").0]);
@@ -1249,13 +1594,23 @@ mod tests {
 
     #[test]
     fn labeled_block_break_and_while_let_continue_are_separate_targets() {
-        let source = block("{ 'done: { while let Some(item) = input { if flag { break 'done; } continue; } fallback; } after; }");
+        let source = block(
+            "{ 'done: { while let Some(item) = input { if flag { break 'done; } continue; } fallback; } after; }",
+        );
         let graph = Lower::block(&source, Limits::default()).expect("graph");
-        let broken = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Break)).unwrap();
+        let broken = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::Break))
+            .unwrap();
         let reached = reachable_from(&graph, broken.successors[0].target);
         assert!(reached[evaluation(&graph, "after").0]);
         assert!(!reached[evaluation(&graph, "fallback").0]);
-        let continued = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Continue)).unwrap();
+        let continued = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::Continue))
+            .unwrap();
         let reached = reachable_from(&graph, continued.successors[0].target);
         assert!(reached[evaluation(&graph, "input").0]);
         assert!(reached[evaluation(&graph, "fallback").0]);
@@ -1282,19 +1637,27 @@ mod tests {
             let from = NodeId(index);
             for edge in graph.successors(from).unwrap() {
                 assert!(graph.predecessors(edge.target).unwrap().contains(&Edge {
-                    target: from, kind: edge.kind,
+                    target: from,
+                    kind: edge.kind,
                 }));
             }
             reverse_count += node.predecessors.len();
         }
         assert_eq!(reverse_count, graph.edge_count);
-        assert_eq!(graph.predecessors(NodeId(usize::MAX)), Err(GraphError::InvalidNode));
-        assert_eq!(graph.successors(NodeId(usize::MAX)), Err(GraphError::InvalidNode));
+        assert_eq!(
+            graph.predecessors(NodeId(usize::MAX)),
+            Err(GraphError::InvalidNode)
+        );
+        assert_eq!(
+            graph.successors(NodeId(usize::MAX)),
+            Err(GraphError::InvalidNode)
+        );
     }
 
     #[test]
     fn domination_requires_all_entry_paths_and_a_reachable_use() {
-        let source = block("{ if flag { return reject; } guard; if other { branch; } sink; return; dead; }");
+        let source =
+            block("{ if flag { return reject; } guard; if other { branch; } sink; return; dead; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
         let mut budget = QueryBudget::default();
         let guard = evaluation(&graph, "guard");
@@ -1312,7 +1675,9 @@ mod tests {
 
     #[test]
     fn cfg_bypass_and_opaque_loop_edges_are_not_discarded() {
-        let source = block("{ #[cfg(feature = \"extra\")] guard; loop { unknown!(); checked; break; } sink; }");
+        let source = block(
+            "{ #[cfg(feature = \"extra\")] guard; loop { unknown!(); checked; break; } sink; }",
+        );
         let graph = Lower::block(&source, Limits::default()).expect("graph");
         let mut budget = QueryBudget::default();
         let guard = evaluation(&graph, "guard");
@@ -1329,39 +1694,73 @@ mod tests {
         let definition = graph.add(NodeKind::Join, None).unwrap();
         let check = graph.add(NodeKind::Join, None).unwrap();
         let usage = graph.add(NodeKind::Join, None).unwrap();
-        graph.connect(graph.entry, definition, EdgeKind::Normal).unwrap();
+        graph
+            .connect(graph.entry, definition, EdgeKind::Normal)
+            .unwrap();
         graph.connect(definition, check, EdgeKind::Normal).unwrap();
-        graph.connect(check, definition, EdgeKind::Backedge).unwrap();
+        graph
+            .connect(check, definition, EdgeKind::Backedge)
+            .unwrap();
         graph.connect(definition, usage, EdgeKind::Normal).unwrap();
         let mut work = QueryBudget::default();
-        assert_eq!(graph.definition_may_repeat(check, definition, usage, &mut work), Ok(true));
+        assert_eq!(
+            graph.definition_may_repeat(check, definition, usage, &mut work),
+            Ok(true)
+        );
 
         // Rechecking before the use prevents this particular stale path.
         let checked_use = graph.add(NodeKind::Join, None).unwrap();
         graph.connect(check, checked_use, EdgeKind::Normal).unwrap();
-        assert_eq!(graph.definition_may_repeat(check, definition, checked_use, &mut work), Ok(false));
+        assert_eq!(
+            graph.definition_may_repeat(check, definition, checked_use, &mut work),
+            Ok(false)
+        );
     }
 
     #[test]
     fn query_budget_accounts_for_initialization_and_cycles_without_partial_answers() {
         let source = block("{ loop { if flag { break; } body; } after; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
-        let mut budget = QueryBudget { remaining: graph.nodes.len() - 1 };
-        assert!(matches!(graph.reachable(graph.entry, None, &mut budget), Err(GraphError::QueryWork)));
+        let mut budget = QueryBudget {
+            remaining: graph.nodes.len() - 1,
+        };
+        assert!(matches!(
+            graph.reachable(graph.entry, None, &mut budget),
+            Err(GraphError::QueryWork)
+        ));
         assert_eq!(budget.remaining, 0);
-        let mut budget = QueryBudget { remaining: graph.nodes.len() };
-        assert_eq!(graph.may_reach(graph.entry, graph.exit, &mut budget), Err(GraphError::QueryWork));
+        let mut budget = QueryBudget {
+            remaining: graph.nodes.len(),
+        };
+        assert_eq!(
+            graph.may_reach(graph.entry, graph.exit, &mut budget),
+            Err(GraphError::QueryWork)
+        );
         assert_eq!(budget.remaining, 0);
         let mut budget = QueryBudget::default();
         let reached = graph.reachable(graph.entry, None, &mut budget).unwrap();
         let visited = reached.iter().filter(|&&value| value).count();
-        let edges: usize = graph.nodes.iter().zip(&reached)
-            .filter(|(_, reached)| **reached).map(|(node, _)| node.successors.len()).sum();
-        assert_eq!(MAX_QUERY_WORK - budget.remaining, graph.nodes.len() + visited + edges);
+        let edges: usize = graph
+            .nodes
+            .iter()
+            .zip(&reached)
+            .filter(|(_, reached)| **reached)
+            .map(|(node, _)| node.successors.len())
+            .sum();
+        assert_eq!(
+            MAX_QUERY_WORK - budget.remaining,
+            graph.nodes.len() + visited + edges
+        );
         assert!(reached[graph.exit.0]);
         let mut budget = QueryBudget { remaining: 0 };
-        assert_eq!(graph.dominates(graph.entry, graph.exit, &mut budget), Err(GraphError::QueryWork));
-        assert_eq!(graph.may_reach(graph.entry, NodeId(usize::MAX), &mut budget), Err(GraphError::InvalidNode));
+        assert_eq!(
+            graph.dominates(graph.entry, graph.exit, &mut budget),
+            Err(GraphError::QueryWork)
+        );
+        assert_eq!(
+            graph.may_reach(graph.entry, NodeId(usize::MAX), &mut budget),
+            Err(GraphError::InvalidNode)
+        );
     }
 
     #[test]
@@ -1373,13 +1772,34 @@ mod tests {
         assert!(reached[evaluation(&graph, "rejected").0]);
         assert!(!reached[evaluation(&graph, "last").0]);
         assert!(!reached[evaluation(&graph, "after").0]);
-        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try(_))).unwrap();
-        assert!(tried.successors.contains(&Edge { target: graph.exit, kind: EdgeKind::TryResidual }));
+        let tried = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::Try(_)))
+            .unwrap();
+        assert!(tried.successors.contains(&Edge {
+            target: graph.exit,
+            kind: EdgeKind::TryResidual
+        }));
         let source = block("{ receiver.method(input?, last); after; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
         let mut budget = QueryBudget::default();
-        assert_eq!(graph.dominates(evaluation(&graph, "receiver"), evaluation(&graph, "input"), &mut budget), Ok(true));
-        assert_eq!(graph.dominates(evaluation(&graph, "input"), evaluation(&graph, "last"), &mut budget), Ok(true));
+        assert_eq!(
+            graph.dominates(
+                evaluation(&graph, "receiver"),
+                evaluation(&graph, "input"),
+                &mut budget
+            ),
+            Ok(true)
+        );
+        assert_eq!(
+            graph.dominates(
+                evaluation(&graph, "input"),
+                evaluation(&graph, "last"),
+                &mut budget
+            ),
+            Ok(true)
+        );
     }
 
     #[test]
@@ -1396,27 +1816,65 @@ mod tests {
     fn direct_assignment_is_reached_only_after_rhs_completes() {
         let source = block("{ target = input?; after; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
-        let assignment = graph.nodes.iter().position(|node| matches!(&node.kind, NodeKind::Assign(_))).unwrap();
-        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try(_))).unwrap();
-        let residual = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TryResidual).unwrap();
+        let assignment = graph
+            .nodes
+            .iter()
+            .position(|node| matches!(&node.kind, NodeKind::Assign(_)))
+            .unwrap();
+        let tried = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::Try(_)))
+            .unwrap();
+        let residual = tried
+            .successors
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::TryResidual)
+            .unwrap();
         assert!(!reachable_from(&graph, residual.target)[assignment]);
-        let success = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TrySuccess).unwrap();
+        let success = tried
+            .successors
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::TrySuccess)
+            .unwrap();
         assert!(reachable_from(&graph, success.target)[assignment]);
         let source = block("{ target = { return rejected; }; after; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
         let reached = reachable_from(&graph, graph.entry);
         assert!(!reached[evaluation(&graph, "after").0]);
-        assert!(graph.nodes.iter().zip(reached).all(|(node, reachable)| !matches!(&node.kind, NodeKind::Assign(_)) || !reachable));
+        assert!(
+            graph
+                .nodes
+                .iter()
+                .zip(reached)
+                .all(|(node, reachable)| !matches!(&node.kind, NodeKind::Assign(_)) || !reachable)
+        );
     }
 
     #[test]
     fn direct_field_assignment_is_reached_only_after_rhs_completes() {
         let source = block("{ state.saved = input?; after; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
-        let field = graph.nodes.iter().position(|node| matches!(&node.kind, NodeKind::FieldAssign(_))).unwrap();
-        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try(_))).unwrap();
-        let residual = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TryResidual).unwrap();
-        let success = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TrySuccess).unwrap();
+        let field = graph
+            .nodes
+            .iter()
+            .position(|node| matches!(&node.kind, NodeKind::FieldAssign(_)))
+            .unwrap();
+        let tried = graph
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.kind, NodeKind::Try(_)))
+            .unwrap();
+        let residual = tried
+            .successors
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::TryResidual)
+            .unwrap();
+        let success = tried
+            .successors
+            .iter()
+            .find(|edge| edge.kind == EdgeKind::TrySuccess)
+            .unwrap();
         assert!(!reachable_from(&graph, residual.target)[field]);
         assert!(reachable_from(&graph, success.target)[field]);
     }
@@ -1424,21 +1882,83 @@ mod tests {
     #[test]
     fn skipped_statements_and_match_arms_consume_lowering_budget() {
         let source = block("{ #[cfg(test)] hidden; #[cfg(test)] hidden; #[cfg(test)] hidden; }");
-        assert!(matches!(Lower::block(&source, Limits { work: 3, ..Limits::default() }), Err(GraphError::LoweringWork)));
-        let source = block("{ match input { #[cfg(test)] _ => hidden, #[cfg(test)] _ => hidden, _ => visible } }");
-        assert!(matches!(Lower::block(&source, Limits { work: 6, ..Limits::default() }), Err(GraphError::LoweringWork)));
+        assert!(matches!(
+            Lower::block(
+                &source,
+                Limits {
+                    work: 3,
+                    ..Limits::default()
+                }
+            ),
+            Err(GraphError::LoweringWork)
+        ));
+        let source = block(
+            "{ match input { #[cfg(test)] _ => hidden, #[cfg(test)] _ => hidden, _ => visible } }",
+        );
+        assert!(matches!(
+            Lower::block(
+                &source,
+                Limits {
+                    work: 6,
+                    ..Limits::default()
+                }
+            ),
+            Err(GraphError::LoweringWork)
+        ));
     }
 
     #[test]
     fn graph_limits_and_endpoint_validation_fail_explicitly() {
         let block = block("{ let a = 1; a }");
-        assert!(matches!(Lower::block(&block, Limits { nodes: 1, ..Limits::default() }), Err(GraphError::Nodes)));
-        assert!(matches!(Lower::block(&block, Limits { nodes: 4, ..Limits::default() }), Err(GraphError::Nodes)));
-        assert!(matches!(Lower::block(&block, Limits { edges: 1, ..Limits::default() }), Err(GraphError::Edges)));
-        assert!(matches!(Lower::block(&block, Limits { depth: 1, ..Limits::default() }), Err(GraphError::Nesting)));
+        assert!(matches!(
+            Lower::block(
+                &block,
+                Limits {
+                    nodes: 1,
+                    ..Limits::default()
+                }
+            ),
+            Err(GraphError::Nodes)
+        ));
+        assert!(matches!(
+            Lower::block(
+                &block,
+                Limits {
+                    nodes: 4,
+                    ..Limits::default()
+                }
+            ),
+            Err(GraphError::Nodes)
+        ));
+        assert!(matches!(
+            Lower::block(
+                &block,
+                Limits {
+                    edges: 1,
+                    ..Limits::default()
+                }
+            ),
+            Err(GraphError::Edges)
+        ));
+        assert!(matches!(
+            Lower::block(
+                &block,
+                Limits {
+                    depth: 1,
+                    ..Limits::default()
+                }
+            ),
+            Err(GraphError::Nesting)
+        ));
         let mut graph = Graph::new(Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
-        assert_eq!(graph.connect(graph.entry, NodeId(9), EdgeKind::Normal), Err(GraphError::InvalidNode));
-        assert_eq!(graph.connect(graph.exit, graph.entry, EdgeKind::Normal), Err(GraphError::InvalidNode));
+        assert_eq!(
+            graph.connect(graph.entry, NodeId(9), EdgeKind::Normal),
+            Err(GraphError::InvalidNode)
+        );
+        assert_eq!(
+            graph.connect(graph.exit, graph.entry, EdgeKind::Normal),
+            Err(GraphError::InvalidNode)
+        );
         assert_eq!(graph.edge_count, 0);
         let expr: Expr = syn::parse_str("1").unwrap();
         let graph = Lower::expression(&expr, Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));

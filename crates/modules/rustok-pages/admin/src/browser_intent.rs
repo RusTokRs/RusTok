@@ -467,13 +467,15 @@ pub async fn dispatch_pages_browser_intent_with_store(
     // A restored draft may predate this built-in registry contribution.
     if crate::contribution_browser_intent::pages_intent_uses_shop_catalog(&envelope) {
         crate::contributions::install_pages_shop_catalog_blocks(
-            &mut controller, Some(&snapshot.default_locale),
+            &mut controller,
+            Some(&snapshot.default_locale),
         )?;
     }
 
     if crate::contribution_browser_intent::pages_intent_uses_blog_editorial(&envelope) {
         crate::contributions::install_pages_blog_editorial_blocks(
-            &mut controller, Some(&snapshot.default_locale),
+            &mut controller,
+            Some(&snapshot.default_locale),
         )?;
     }
 

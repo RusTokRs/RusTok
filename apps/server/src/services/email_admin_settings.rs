@@ -7,9 +7,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::services::server_runtime_context::ServerRuntimeContext;
-use crate::services::settings_service::{
-    SettingsService, SettingsSnapshot, category,
-};
+use crate::services::settings_service::{SettingsService, SettingsSnapshot, category};
 
 struct ServerEmailAdminSettings(ServerRuntimeContext);
 
@@ -27,7 +25,6 @@ impl EmailAdminSettings for ServerEmailAdminSettings {
             })?;
         Ok(project_email_admin_snapshot(snapshot))
     }
-
 }
 
 fn project_email_admin_snapshot(snapshot: SettingsSnapshot) -> EmailAdminSettingsSnapshot {

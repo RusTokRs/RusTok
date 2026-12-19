@@ -185,7 +185,9 @@ fn validated_segment<'a>(
 // directory names. Reject them on every backend to preserve key portability.
 fn is_reserved_device_name(value: &str) -> bool {
     matches!(value, "con" | "prn" | "aux" | "nul")
-        || value.strip_prefix("com").or_else(|| value.strip_prefix("lpt"))
+        || value
+            .strip_prefix("com")
+            .or_else(|| value.strip_prefix("lpt"))
             .is_some_and(|suffix| suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_digit())
 }
 

@@ -173,12 +173,19 @@ async fn post_category_name_projects_across_detail_and_list_paths() {
         .expect("editorial latest is filtered by the canonical category");
     assert_eq!(latest.latest.len(), 1);
     assert_eq!(latest.latest[0].id, post_id);
-    assert_eq!(latest.latest[0].category_name.as_deref(), Some("Nachrichten"));
+    assert_eq!(
+        latest.latest[0].category_name.as_deref(),
+        Some("Nachrichten")
+    );
 
     // Filtering does not change the independent featured selection, and the
     // featured post is never repeated even when it matches the category.
     let selection = PublicFeaturedSelection::ArticleSlug("kategorie-im-post");
-    for raw in [category_id.to_string(), Uuid::new_v4().to_string(), "invalid".into()] {
+    for raw in [
+        category_id.to_string(),
+        Uuid::new_v4().to_string(),
+        "invalid".into(),
+    ] {
         let feed = post_service
             .public_editorial_feed(
                 tenant_id,

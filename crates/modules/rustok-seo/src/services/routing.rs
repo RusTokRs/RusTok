@@ -749,7 +749,10 @@ fn absolutize_social_images(document: &mut SeoDocument, origin: &str) {
         .open_graph
         .iter_mut()
         .flat_map(|graph| &mut graph.images);
-    let twitter_images = document.twitter.iter_mut().flat_map(|card| &mut card.images);
+    let twitter_images = document
+        .twitter
+        .iter_mut()
+        .flat_map(|card| &mut card.images);
     for image in open_graph_images.chain(twitter_images) {
         if image.url.starts_with('/') && !image.url.starts_with("//") && !image.url.contains('\\') {
             image.url = sitemap_public_url(origin, &image.url);

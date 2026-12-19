@@ -44,7 +44,8 @@ pub mod validation;
 mod workflow_signal;
 
 pub use auth_recovery_email::{
-    AUTH_RECOVERY_EMAIL_EVENT_SCHEMA, AUTH_RECOVERY_EMAIL_REQUESTED_EVENT_TYPE, AuthRecoveryEmailEvent,
+    AUTH_RECOVERY_EMAIL_EVENT_SCHEMA, AUTH_RECOVERY_EMAIL_REQUESTED_EVENT_TYPE,
+    AuthRecoveryEmailEvent,
 };
 pub use blog_comments_schedule_audit::{
     BLOG_COMMENTS_SCHEDULE_AUDIT_EVENT_SCHEMAS, BLOG_COMMENTS_SCHEDULE_AUDIT_EVENT_TYPE,
@@ -146,8 +147,14 @@ pub use EventEnvelope as RootEventEnvelope;
 
 pub fn event_schema(event_type: &str) -> Option<&'static EventSchema> {
     schema::event_schema(event_type)
-        .or_else(|| (event_type == TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_TYPE).then_some(&TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_SCHEMA))
-        .or_else(|| (event_type == AUTH_RECOVERY_EMAIL_REQUESTED_EVENT_TYPE).then_some(&AUTH_RECOVERY_EMAIL_EVENT_SCHEMA))
+        .or_else(|| {
+            (event_type == TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_TYPE)
+                .then_some(&TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_SCHEMA)
+        })
+        .or_else(|| {
+            (event_type == AUTH_RECOVERY_EMAIL_REQUESTED_EVENT_TYPE)
+                .then_some(&AUTH_RECOVERY_EMAIL_EVENT_SCHEMA)
+        })
         .or_else(|| blog_comments_schedule_audit_event_schema(event_type))
         .or_else(|| checkout_operation_event_schema(event_type))
         .or_else(|| forum_mention_event_schema(event_type))
@@ -199,7 +206,9 @@ pub fn event_schemas() -> impl Iterator<Item = &'static EventSchema> {
         .chain(TRANSLATION_WORKFLOW_EVENT_SCHEMAS.iter())
         .chain(std::iter::once(&WORKFLOW_SIGNAL_EVENT_SCHEMA))
         .chain(std::iter::once(&AUTH_RECOVERY_EMAIL_EVENT_SCHEMA))
-        .chain(std::iter::once(&TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_SCHEMA))
+        .chain(std::iter::once(
+            &TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_SCHEMA,
+        ))
 }
 
 #[cfg(test)]

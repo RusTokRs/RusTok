@@ -1,5 +1,6 @@
 pub mod leptos;
 
 pub use leptos::{
-    FulfillmentDeliveryCountry, FulfillmentShippingHandoffNotice, FulfillmentShippingSelectionPanel, FulfillmentView,
+    FulfillmentDeliveryCountry, FulfillmentShippingHandoffNotice,
+    FulfillmentShippingSelectionPanel, FulfillmentView,
 };

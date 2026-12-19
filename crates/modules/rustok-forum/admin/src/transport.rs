@@ -2,6 +2,7 @@ mod category_tree_graphql_adapter;
 mod graphql_adapter;
 mod native_server_support;
 mod reply_create_native_server_adapter;
+mod topic_candidates;
 mod topic_fork_graphql_adapter;
 mod topic_merge_graphql_adapter;
 mod topic_merge_native_server_adapter;
@@ -9,7 +10,6 @@ mod topic_move_graphql_adapter;
 mod topic_reply_range_graphql_adapter;
 mod topic_slug_rename_graphql_adapter;
 mod topic_split_graphql_adapter;
-mod topic_candidates;
 
 use rustok_auth_ui::core::session_id_from_access_token;
 use rustok_ui_transport::{UiTransportPath, execute_selected_transport};
@@ -288,7 +288,11 @@ pub async fn create_reply(
         "forum_reply_create_admin",
         selected_admin_transport_path(),
         move || {
-            reply_create_native_server_adapter::create_reply_native(native_topic_id, native_draft, expected_session_id)
+            reply_create_native_server_adapter::create_reply_native(
+                native_topic_id,
+                native_draft,
+                expected_session_id,
+            )
         },
         move || graphql_adapter::create_reply(token, tenant_slug, topic_id, draft),
     )
@@ -307,7 +311,10 @@ pub async fn fetch_topic_merge_candidates(
         "forum_topic_merge_admin",
         selected_admin_transport_path(),
         move || {
-            topic_merge_native_server_adapter::fetch_topic_merge_candidates_native(native_locale, expected_session_id)
+            topic_merge_native_server_adapter::fetch_topic_merge_candidates_native(
+                native_locale,
+                expected_session_id,
+            )
         },
         move || topic_merge_graphql_adapter::fetch_candidates(token, tenant_slug, locale),
     )
@@ -325,7 +332,12 @@ pub async fn merge_topic(
     execute_selected_transport(
         "forum_topic_merge_admin",
         selected_admin_transport_path(),
-        move || topic_merge_native_server_adapter::merge_topic_native(native_command, expected_session_id),
+        move || {
+            topic_merge_native_server_adapter::merge_topic_native(
+                native_command,
+                expected_session_id,
+            )
+        },
         move || topic_merge_graphql_adapter::merge_topic(token, tenant_slug, command),
     )
     .await

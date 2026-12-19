@@ -8,7 +8,6 @@ mod contract_tests;
 mod artifact;
 mod artifact_capability_router;
 mod artifact_cas;
-mod collection_absence;
 mod artifact_node_reconciliation;
 mod artifact_schema;
 mod artifact_settings;
@@ -21,6 +20,7 @@ mod build_surface;
 mod capability_events;
 mod capability_http;
 mod claim_heartbeat;
+mod collection_absence;
 mod composition;
 mod conflict_fences;
 mod contracts;
@@ -31,11 +31,11 @@ pub mod data_copier;
 pub mod data_object_migration;
 pub mod data_post_purge_recovery;
 mod data_snapshot;
+pub mod data_snapshot_intents;
+pub mod data_snapshot_readiness;
 mod data_snapshot_scan;
 mod data_snapshot_version_executor;
 mod data_snapshot_version_history;
-pub mod data_snapshot_intents;
-pub mod data_snapshot_readiness;
 pub mod data_upgrade;
 mod definition;
 mod delivery_descriptor;
@@ -337,20 +337,19 @@ pub use binding_idempotency::{
 };
 pub use build::{
     MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_PROTOCOL_VERSION,
-    MODULE_BUILD_RUNTIME_ABI,
-    MODULE_BUILD_SANDBOX_SCENARIO_PATH, MODULE_BUILD_WIT_VERSION, MODULE_BUILD_WIT_WORLD,
-    ModuleBuildAuthoring, ModuleBuildClaimedRequest, ModuleBuildCompletedResult,
-    ModuleBuildComponentInterface, ModuleBuildDependencyPolicy, ModuleBuildDiagnostic,
-    ModuleBuildDiagnosticStage, ModuleBuildEvidence, ModuleBuildExecutionClaim,
-    ModuleBuildFailureCode, ModuleBuildLimits, ModuleBuildMetrics, ModuleBuildNetworkPolicy,
-    ModuleBuildNextAction, ModuleBuildObligation, ModuleBuildObligationState, ModuleBuildOutcome,
-    ModuleBuildProtocolError,
+    MODULE_BUILD_RUNTIME_ABI, MODULE_BUILD_SANDBOX_SCENARIO_PATH, MODULE_BUILD_WIT_VERSION,
+    MODULE_BUILD_WIT_WORLD, ModuleBuildAuthoring, ModuleBuildClaimedRequest,
+    ModuleBuildCompletedResult, ModuleBuildComponentInterface, ModuleBuildDependencyPolicy,
+    ModuleBuildDiagnostic, ModuleBuildDiagnosticStage, ModuleBuildEvidence,
+    ModuleBuildExecutionClaim, ModuleBuildFailureCode, ModuleBuildLimits, ModuleBuildMetrics,
+    ModuleBuildNetworkPolicy, ModuleBuildNextAction, ModuleBuildObligation,
+    ModuleBuildObligationState, ModuleBuildOutcome, ModuleBuildProtocolError,
     ModuleBuildPublicationReceipt, ModuleBuildRequest, ModuleBuildResult, ModuleBuildResultReader,
     ModuleBuildResultRecord, ModuleBuildScenario, ModuleBuildSettlementError,
-    ModuleBuildSignatureAuthority, ModuleBuildSource,
-    ModuleBuildSubmission, ModuleBuildToolchain, ModuleBuildValidationOutcome,
-    ModuleBuildValidationProfile, ModuleBuildValidationResult, ModuleBuildWitContract,
-    ModuleBuildWorker, ModuleBuildWorkerReadiness, SeaOrmModuleBuildService,
+    ModuleBuildSignatureAuthority, ModuleBuildSource, ModuleBuildSubmission, ModuleBuildToolchain,
+    ModuleBuildValidationOutcome, ModuleBuildValidationProfile, ModuleBuildValidationResult,
+    ModuleBuildWitContract, ModuleBuildWorker, ModuleBuildWorkerReadiness,
+    SeaOrmModuleBuildService,
 };
 pub use build_surface::{
     PlatformAdminBuildSurfaceContract, PlatformBuildSurfaceContract,
@@ -364,15 +363,15 @@ pub use capability_http::{
     ArtifactHttpCapabilityBroker, SeaOrmArtifactHttpCapabilityBrokerResolver,
 };
 pub use composition::{
-    ACTIVE_MODULE_COMPOSITION_ID, DatabaseActiveModuleCompositionReader, ModuleCompositionBuildAdmission,
-    ModuleCompositionBuildEnqueueError, ModuleCompositionBuildEnqueueResult,
-    ModuleCompositionBuildEnqueuer, ModuleCompositionBuildLease, ModuleCompositionBuildReceipt,
-    ModuleCompositionError, ModuleCompositionIdentity, ModuleCompositionOperation,
-    ModuleCompositionSnapshot, ModuleCompositionUpdate, STATIC_MODULE_REGISTRY_MAX_LIMIT,
-    SeaOrmModuleCompositionService, SharedStaticInstalledModuleReader,
-    SharedStaticModuleRegistryReader, StaticInstalledModuleReader,
-    StaticInstalledModuleReaderError, StaticModuleRegistryQuery, StaticModuleRegistryReader,
-    StaticModuleRegistryReaderError,
+    ACTIVE_MODULE_COMPOSITION_ID, DatabaseActiveModuleCompositionReader,
+    ModuleCompositionBuildAdmission, ModuleCompositionBuildEnqueueError,
+    ModuleCompositionBuildEnqueueResult, ModuleCompositionBuildEnqueuer,
+    ModuleCompositionBuildLease, ModuleCompositionBuildReceipt, ModuleCompositionError,
+    ModuleCompositionIdentity, ModuleCompositionOperation, ModuleCompositionSnapshot,
+    ModuleCompositionUpdate, STATIC_MODULE_REGISTRY_MAX_LIMIT, SeaOrmModuleCompositionService,
+    SharedStaticInstalledModuleReader, SharedStaticModuleRegistryReader,
+    StaticInstalledModuleReader, StaticInstalledModuleReaderError, StaticModuleRegistryQuery,
+    StaticModuleRegistryReader, StaticModuleRegistryReaderError,
 };
 pub use contracts::{
     ControlPlaneRevision, ModuleCommandContext, ModuleControlPlaneError,
@@ -407,17 +406,15 @@ pub use data::{
     SeaOrmArtifactDataSchemaValidator, SnapshotArtifactDataObjectRetentionPolicy,
     validate_artifact_data_key, validate_artifact_data_prefix,
 };
-pub use data_snapshot_version_executor::{AwsRestoreVersionCredential, AwsRestoreVersionExecution, AwsRestoreVersionExecutor, AwsRestoreVersionInstallation};
-pub use data_snapshot_version_history::{ArtifactDataRestoreVersionHistoryImport, ArtifactDataRestoreVersionJournalExport};
 pub use data_snapshot::{
     ArtifactDataRestoreCancelRequest, ArtifactDataRestoreCancellation,
-    ArtifactDataRestoreCleanupAbsence, ArtifactDataRestoreCleanupAuthorization, ArtifactDataRestoreCleanupAuthorizer,
-    ArtifactDataRestoreCleanupEvidence, ArtifactDataRestoreCleanupPreflight,
-    ArtifactDataRestoreDeleteIdentity, ArtifactDataRestoreDeleteReconciliation,
-    ArtifactDataRestoreDeleteReconciliationReceipt, ArtifactDataRestoreDrain, ArtifactDataRestoreRequest,
+    ArtifactDataRestoreCleanupAbsence, ArtifactDataRestoreCleanupAuthorization,
+    ArtifactDataRestoreCleanupAuthorizer, ArtifactDataRestoreCleanupEvidence,
+    ArtifactDataRestoreCleanupPreflight, ArtifactDataRestoreDeleteIdentity,
+    ArtifactDataRestoreDeleteReconciliation, ArtifactDataRestoreDeleteReconciliationReceipt,
+    ArtifactDataRestoreDrain, ArtifactDataRestoreRequest, ArtifactDataRestoreResult,
     ArtifactDataRestoreVersionAttempt, ArtifactDataRestoreVersionIdentity,
-    ArtifactDataRestoreVersionSettlement, ArtifactDataRestoreVersionReceipt,
-    ArtifactDataRestoreResult, ArtifactDataSnapshot,
+    ArtifactDataRestoreVersionReceipt, ArtifactDataRestoreVersionSettlement, ArtifactDataSnapshot,
     ArtifactDataSnapshotAuthorizer, ArtifactDataSnapshotCollectionAuthorizer,
     ArtifactDataSnapshotCollectionCandidate, ArtifactDataSnapshotCollectionPolicy,
     ArtifactDataSnapshotCollectionRequest, ArtifactDataSnapshotCollectionResult,
@@ -426,6 +423,13 @@ pub use data_snapshot::{
     ArtifactDataSnapshotRetentionUpdateRequest, SeaOrmArtifactDataSnapshotCollectionService,
     SeaOrmArtifactDataSnapshotRetentionService, SeaOrmArtifactDataSnapshotService,
     SnapshotArtifactDataSnapshotCollectionPolicy,
+};
+pub use data_snapshot_version_executor::{
+    AwsRestoreVersionCredential, AwsRestoreVersionExecution, AwsRestoreVersionExecutor,
+    AwsRestoreVersionInstallation,
+};
+pub use data_snapshot_version_history::{
+    ArtifactDataRestoreVersionHistoryImport, ArtifactDataRestoreVersionJournalExport,
 };
 pub use definition::{
     ModuleDefinition, ModuleDefinitionCatalog, ModuleDefinitionError, ModuleDefinitionKind,
@@ -491,33 +495,36 @@ pub use distribution_rollout::{
     ModuleStaticDistributionRolloutRequest, ModuleStaticDistributionRolloutStatus,
     ModuleStaticDistributionRolloutWorkIdentity, ModuleStaticDistributionTopologyResolveError,
     ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionTopologySnapshot,
-    ModuleStaticDistributionTransitionKind, ModuleStaticNativeDrainAuthorizationCommand,
-    ModuleStaticNativeDrainClaimCommand, ModuleStaticNativeDrainPlan, ModuleStaticNativeDrainWorkItem,
-    ModuleStaticNativeLaunchAuthorizationCommand, ModuleStaticNativeLaunchClaimCommand,
-    ModuleStaticNativeLaunchBootCommand, ModuleStaticNativeLaunchBootReceipt,
-    ModuleStaticNativeLaunchPlan, ModuleStaticNativeLaunchWorkItem,
-    ModuleStaticNativePredecessorDrainCommand,
-    ModuleStaticNativePredecessorDrainReceipt, ModuleStaticNativeRecoveryDrainWorkItem, ModuleStaticNativeRecoveryExit,
-    ModuleStaticNativeWorkerAuthorizationCommand, ModuleStaticNativeWorkerConsumeCommand,
-    ModuleStaticNativeWorkerPlan, consume_native_recovery_worker_admission, consume_native_worker_admission, record_native_launch_boot, record_native_recovery_launch_boot,
-    ModuleStaticNativeReadinessObservation, ModuleStaticNativeReadinessStatus,
-    ModuleStaticNativeTrafficAuthorizationCommand, ModuleStaticNativeTrafficPlan,
-    ModuleStaticNativeTrafficCommand, ModuleStaticNativeTrafficHandoff, ModuleStaticNativeTrafficWindow,
-    consume_native_recovery_traffic, consume_native_traffic, revalidate_native_recovery_traffic,
-    revalidate_native_traffic,
+    ModuleStaticDistributionTransitionKind, ModuleStaticNativeActivationCommand,
+    ModuleStaticNativeActivationPlan, ModuleStaticNativeActivationReceipt,
+    ModuleStaticNativeDrainAuthorizationCommand, ModuleStaticNativeDrainClaimCommand,
+    ModuleStaticNativeDrainPlan, ModuleStaticNativeDrainWorkItem,
     ModuleStaticNativeIngressAuthorizationCommand, ModuleStaticNativeIngressClaimCommand,
-    ModuleStaticNativeIngressPlan, ModuleStaticNativeIngressWorkItem,
-    ModuleStaticNativeIngressHandoff, ModuleStaticNativeIngressRequest,
-    ModuleStaticNativeIngressObservation, ModuleStaticNativeIngressObservationCommand,
-    ModuleStaticNativeIngressObservationReceipt, ModuleStaticNativeRecoveryCutoverPlan, inspect_native_recovery_cutover,
-    ModuleStaticNativeServingAuthorizationCommand, ModuleStaticNativeServingRenewCommand,
-    ModuleStaticNativeActivationCommand, ModuleStaticNativeActivationPlan,
-    ModuleStaticNativeActivationReceipt, ModuleStaticNativeServingLease, ModuleStaticNativeServingPlan,
-    ModuleStaticNativeServingHandoff, ModuleStaticNativeServingReadCommand, confirm_native_serving_continuity, verify_native_serving_lease,
-    ModuleStaticNativeUpdateStage,
-    ObservedStaticDistributionRollout,
+    ModuleStaticNativeIngressHandoff, ModuleStaticNativeIngressObservation,
+    ModuleStaticNativeIngressObservationCommand, ModuleStaticNativeIngressObservationReceipt,
+    ModuleStaticNativeIngressPlan, ModuleStaticNativeIngressRequest,
+    ModuleStaticNativeIngressWorkItem, ModuleStaticNativeLaunchAuthorizationCommand,
+    ModuleStaticNativeLaunchBootCommand, ModuleStaticNativeLaunchBootReceipt,
+    ModuleStaticNativeLaunchClaimCommand, ModuleStaticNativeLaunchPlan,
+    ModuleStaticNativeLaunchWorkItem, ModuleStaticNativePredecessorDrainCommand,
+    ModuleStaticNativePredecessorDrainReceipt, ModuleStaticNativeReadinessObservation,
+    ModuleStaticNativeReadinessStatus, ModuleStaticNativeRecoveryCutoverPlan,
+    ModuleStaticNativeRecoveryDrainWorkItem, ModuleStaticNativeRecoveryExit,
+    ModuleStaticNativeServingAuthorizationCommand, ModuleStaticNativeServingHandoff,
+    ModuleStaticNativeServingLease, ModuleStaticNativeServingPlan,
+    ModuleStaticNativeServingReadCommand, ModuleStaticNativeServingRenewCommand,
+    ModuleStaticNativeTrafficAuthorizationCommand, ModuleStaticNativeTrafficCommand,
+    ModuleStaticNativeTrafficHandoff, ModuleStaticNativeTrafficPlan,
+    ModuleStaticNativeTrafficWindow, ModuleStaticNativeUpdateStage,
+    ModuleStaticNativeWorkerAuthorizationCommand, ModuleStaticNativeWorkerConsumeCommand,
+    ModuleStaticNativeWorkerPlan, ObservedStaticDistributionRollout,
     SeaOrmModuleStaticDistributionAgentService, SeaOrmModuleStaticDistributionRolloutService,
-    module_static_distribution_topology_digest,
+    confirm_native_serving_continuity, consume_native_recovery_traffic,
+    consume_native_recovery_worker_admission, consume_native_traffic,
+    consume_native_worker_admission, inspect_native_recovery_cutover,
+    module_static_distribution_topology_digest, record_native_launch_boot,
+    record_native_recovery_launch_boot, revalidate_native_recovery_traffic,
+    revalidate_native_traffic, verify_native_serving_lease,
 };
 pub use event_delivery::{
     ARTIFACT_EVENT_DELIVERY_WORKER, ArtifactEventDeliveryCompletion, ArtifactEventDeliveryConfig,
@@ -612,8 +619,7 @@ pub use lifecycle_writer::{
     ModuleLifecycleDbWriter, ModuleLifecycleDbWriterError, ModuleLifecycleRecoveryCommand,
     ModuleLifecycleSettingsCommand, ModuleLifecycleSettingsResult, ModuleLifecycleToggleCommand,
     SharedStaticModuleLifecycleReader, StaticModuleLifecycleReader,
-    StaticModuleLifecycleReaderError, TenantModuleOverrideSnapshot,
-    StaticSettingRequirement,
+    StaticModuleLifecycleReaderError, StaticSettingRequirement, TenantModuleOverrideSnapshot,
 };
 pub use marketplace::{
     MODULE_MARKETPLACE_DEFAULT_LIMIT, MODULE_MARKETPLACE_MAX_LIMIT,
@@ -792,11 +798,12 @@ pub use static_settings_source_locale::{
 };
 pub use storage_cutover::{
     ArtifactStorageCutoverPhase, ArtifactStorageCutoverService, ArtifactStorageCutoverStatus,
-    AwsStsBootstrapCredentials, AwsStsCli, AwsStsGenerationCredential, AwsStsGenerationPlan,
-    AwsStsRestoreVersionIssuer, AwsStoragePrincipalChange, AwsStoragePrincipalChangeAction,
-    AwsStoragePrincipalChangeAuthorizer, AwsStoragePrincipalEvidence, AwsStoragePrincipalEvidenceKind,
-    AwsStoragePrincipalEvidenceVerifier, AwsStoragePrincipalHistory, AwsStoragePrincipalHistoryAuthorizer,
-    AwsStoragePrincipalHistoryEntry, AwsStoragePrincipalHistoryPurpose,
+    AwsStoragePrincipalChange, AwsStoragePrincipalChangeAction,
+    AwsStoragePrincipalChangeAuthorizer, AwsStoragePrincipalEvidence,
+    AwsStoragePrincipalEvidenceKind, AwsStoragePrincipalEvidenceVerifier,
+    AwsStoragePrincipalHistory, AwsStoragePrincipalHistoryAuthorizer,
+    AwsStoragePrincipalHistoryEntry, AwsStoragePrincipalHistoryPurpose, AwsStsBootstrapCredentials,
+    AwsStsCli, AwsStsGenerationCredential, AwsStsGenerationPlan, AwsStsRestoreVersionIssuer,
     LegacyCasEffectIdentity, LegacyCasEffectKind, LegacyCasReconciliation,
     LegacyCasReconciliationDisposition, LegacyCasReconciliationReceipt,
     LegacyCredentialFenceAttestation, LegacyCredentialFencePlan, LegacyCredentialFencePlanReceipt,

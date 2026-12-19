@@ -493,10 +493,11 @@ async fn compare_source(
             indexed.extend(page);
         }
         let order = match (source.front(), indexed.front()) {
-            (Some(expected), Some(actual)) => expected
-                .key()
-                .cmp(&index_key(actual))
-                .then_with(|| expected_document_key(entity_type, expected).cmp(&actual.document_key)),
+            (Some(expected), Some(actual)) => {
+                expected.key().cmp(&index_key(actual)).then_with(|| {
+                    expected_document_key(entity_type, expected).cmp(&actual.document_key)
+                })
+            }
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
             (None, None) => break,

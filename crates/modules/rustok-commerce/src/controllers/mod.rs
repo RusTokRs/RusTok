@@ -29,7 +29,8 @@ pub struct CommerceHttpRuntime {
     pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
     region_read_port: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
-    order_compensation_port: Option<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
+    order_compensation_port:
+        Option<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
     payment_compensation_port:
         Option<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
     channel_public_module_read_port:
@@ -246,7 +247,9 @@ impl CommerceHttpRuntime {
         self.payment_compensation_port.clone()
     }
 
-    fn checkout_inventory(&self) -> rustok_web::HttpResult<&rustok_inventory::InventoryCheckoutRuntime> {
+    fn checkout_inventory(
+        &self,
+    ) -> rustok_web::HttpResult<&rustok_inventory::InventoryCheckoutRuntime> {
         self.checkout_inventory.as_ref().ok_or_else(|| {
             rustok_web::HttpError::service_unavailable(
                 "commerce_inventory_unavailable",

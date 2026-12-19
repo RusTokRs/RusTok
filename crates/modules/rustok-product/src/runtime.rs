@@ -47,7 +47,10 @@ impl ProductStorefrontCatalogListRuntime {
     ) -> Result<crate::StorefrontProductList, PortError> {
         let tag_id = request.query.tag_id;
         let price_filter = request.query.price_filter.clone();
-        let page = self.port.list_filtered_published_products(context, request).await?;
+        let page = self
+            .port
+            .list_filtered_published_products(context, request)
+            .await?;
         if page.applied_tag_id != tag_id {
             return Err(PortError::invariant_violation(
                 "product.storefront_catalog_tag_scope_mismatch",

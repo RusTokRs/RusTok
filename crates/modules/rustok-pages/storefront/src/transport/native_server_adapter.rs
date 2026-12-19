@@ -17,8 +17,14 @@ pub async fn read_published_storefront_home(
     locale: &str,
 ) -> Option<crate::model::PublishedStorefrontHome> {
     let scope = trusted_storefront_pages_scope(locale, &[MODULE_SLUG]).await?;
-    match scope.service
-        .storefront_home(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_ref())
+    match scope
+        .service
+        .storefront_home(
+            scope.tenant.id,
+            &scope.locale,
+            &scope.default_locale,
+            scope.channel.as_ref(),
+        )
         .await
     {
         Ok(home) => home.map(|home| crate::model::PublishedStorefrontHome {
@@ -27,7 +33,9 @@ pub async fn read_published_storefront_home(
             landing: published_landing(home.landing),
         }),
         Err(_) => {
-            tracing::warn!("Published Pages home is unavailable; serving the standard storefront home");
+            tracing::warn!(
+                "Published Pages home is unavailable; serving the standard storefront home"
+            );
             None
         }
     }
@@ -37,14 +45,23 @@ pub async fn read_published_storefront_home(
 /// It is request-only: no browser endpoint, tenant selector, or fallback credentials.
 #[cfg(feature = "ssr")]
 pub async fn read_published_storefront_category_layout(locale: &str) -> Option<PublishedLanding> {
-    let scope = trusted_storefront_pages_scope(locale, &[MODULE_SLUG, "commerce", "product"]).await?;
-    match scope.service
-        .storefront_category_layout(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_ref())
+    let scope =
+        trusted_storefront_pages_scope(locale, &[MODULE_SLUG, "commerce", "product"]).await?;
+    match scope
+        .service
+        .storefront_category_layout(
+            scope.tenant.id,
+            &scope.locale,
+            &scope.default_locale,
+            scope.channel.as_ref(),
+        )
         .await
     {
         Ok(artifact) => artifact.map(published_landing),
         Err(_) => {
-            tracing::warn!("Published Pages category layout is unavailable; serving the standard Product category");
+            tracing::warn!(
+                "Published Pages category layout is unavailable; serving the standard Product category"
+            );
             None
         }
     }
@@ -65,12 +82,23 @@ pub async fn read_published_storefront_section_home(
     let Some(scope) = admitted_storefront_pages_scope(locale, modules).await? else {
         return Ok(None);
     };
-    match scope.service.storefront_section_home(
-        scope.tenant.id, section, &scope.locale, &scope.default_locale, scope.channel.as_ref(),
-    ).await {
+    match scope
+        .service
+        .storefront_section_home(
+            scope.tenant.id,
+            section,
+            &scope.locale,
+            &scope.default_locale,
+            scope.channel.as_ref(),
+        )
+        .await
+    {
         Ok(artifact) => Ok(artifact.map(published_landing)),
         Err(_) => {
-            tracing::warn!(section = section.module_slug(), "Published section home unavailable");
+            tracing::warn!(
+                section = section.module_slug(),
+                "Published section home unavailable"
+            );
             Err(())
         }
     }
@@ -97,40 +125,83 @@ pub async fn read_admitted_section_routes(
     use rustok_pages::storefront_section_routes::read_section_routes;
 
     let host = use_context::<HostRuntimeContext>().ok_or(())?;
-    let tenant = leptos_axum::extract::<TenantContext>().await.map_err(|_| ())?;
-    let request = leptos_axum::extract::<RequestContext>().await.map_err(|_| ())?;
+    let tenant = leptos_axum::extract::<TenantContext>()
+        .await
+        .map_err(|_| ())?;
+    let request = leptos_axum::extract::<RequestContext>()
+        .await
+        .map_err(|_| ())?;
     if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
         return Ok(None);
     }
-    let selected = leptos_axum::extract::<OptionalChannel>().await.map_err(|_| ())?.0;
-    match (request.channel_id, request.channel_slug.as_deref(), selected.as_ref()) {
+    let selected = leptos_axum::extract::<OptionalChannel>()
+        .await
+        .map_err(|_| ())?
+        .0;
+    match (
+        request.channel_id,
+        request.channel_slug.as_deref(),
+        selected.as_ref(),
+    ) {
         (None, None, None) => {}
-        (Some(id), Some(slug), Some(channel)) if !id.is_nil() && !slug.is_empty()
-            && channel.id == id && channel.slug == slug && channel.tenant_id == tenant.id
-            && channel.is_active => {}
+        (Some(id), Some(slug), Some(channel))
+            if !id.is_nil()
+                && !slug.is_empty()
+                && channel.id == id
+                && channel.slug == slug
+                && channel.tenant_id == tenant.id
+                && channel.is_active => {}
         _ => return Ok(None),
     }
-    let policy = host.shared_get::<SharedModuleEffectivePolicyReader>().ok_or(())?
-        .0.resolve(tenant.id).await.map_err(|_| ())?;
-    let enabled = |slug| policy.decisions.iter().any(|decision| decision.module_slug == slug && decision.enabled);
+    let policy = host
+        .shared_get::<SharedModuleEffectivePolicyReader>()
+        .ok_or(())?
+        .0
+        .resolve(tenant.id)
+        .await
+        .map_err(|_| ())?;
+    let enabled = |slug| {
+        policy
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == slug && decision.enabled)
+    };
     let (mut pages_enabled, mut blog_enabled, mut forum_enabled) =
         (enabled("pages"), enabled("blog"), enabled("forum"));
     if selected.is_some() {
         let channels = rustok_pages::PagesChannelAvailability::from_host(&host);
         for (slug, enabled) in [
-            ("pages", &mut pages_enabled), ("blog", &mut blog_enabled), ("forum", &mut forum_enabled),
+            ("pages", &mut pages_enabled),
+            ("blog", &mut blog_enabled),
+            ("forum", &mut forum_enabled),
         ] {
             if *enabled {
-                *enabled = channels.for_request(tenant.id, Some(&request), slug)
-                    .await.map_err(|_| ())?;
+                *enabled = channels
+                    .for_request(tenant.id, Some(&request), slug)
+                    .await
+                    .map_err(|_| ())?;
             }
         }
     }
     let routes = read_section_routes(
-        Some(&host), tenant.id, locales, if pages_enabled { selected.as_ref() } else { None },
-        blog_enabled, forum_enabled,
-    ).await.map_err(|_| ())?;
-    Ok(Some(AdmittedStorefrontSectionRoutes { routes, blog_enabled, forum_enabled }))
+        Some(&host),
+        tenant.id,
+        locales,
+        if pages_enabled {
+            selected.as_ref()
+        } else {
+            None
+        },
+        blog_enabled,
+        forum_enabled,
+    )
+    .await
+    .map_err(|_| ())?;
+    Ok(Some(AdmittedStorefrontSectionRoutes {
+        routes,
+        blog_enabled,
+        forum_enabled,
+    }))
 }
 
 #[cfg(feature = "ssr")]
@@ -147,7 +218,10 @@ async fn trusted_storefront_pages_scope(
     locale: &str,
     required_modules: &[&str],
 ) -> Option<TrustedStorefrontPagesScope> {
-    admitted_storefront_pages_scope(locale, required_modules).await.ok().flatten()
+    admitted_storefront_pages_scope(locale, required_modules)
+        .await
+        .ok()
+        .flatten()
 }
 
 #[cfg(feature = "ssr")]
@@ -162,15 +236,28 @@ async fn admitted_storefront_pages_scope(
     use rustok_core::events::TransactionalEventBus;
 
     let host = use_context::<HostRuntimeContext>().ok_or(())?;
-    let tenant = leptos_axum::extract::<TenantContext>().await.map_err(|_| ())?;
-    let request = leptos_axum::extract::<RequestContext>().await.map_err(|_| ())?;
+    let tenant = leptos_axum::extract::<TenantContext>()
+        .await
+        .map_err(|_| ())?;
+    let request = leptos_axum::extract::<RequestContext>()
+        .await
+        .map_err(|_| ())?;
     if !tenant.is_active || tenant.id.is_nil() || request.tenant_id != tenant.id {
         return Err(());
     }
-    let policy = host.shared_get::<SharedModuleEffectivePolicyReader>().ok_or(())?.0.resolve(tenant.id).await.map_err(|_| ())?;
-    if !required_modules.iter().all(|slug|
-        policy.decisions.iter().any(|decision| decision.module_slug == *slug && decision.enabled)
-    ) {
+    let policy = host
+        .shared_get::<SharedModuleEffectivePolicyReader>()
+        .ok_or(())?
+        .0
+        .resolve(tenant.id)
+        .await
+        .map_err(|_| ())?;
+    if !required_modules.iter().all(|slug| {
+        policy
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == *slug && decision.enabled)
+    }) {
         return Ok(None);
     }
     let channel = match (request.channel_id, request.channel_slug.as_deref()) {
@@ -178,7 +265,11 @@ async fn admitted_storefront_pages_scope(
             let slug = normalize_channel_slug(Some(slug)).ok_or(())?;
             let channels = rustok_pages::PagesChannelAvailability::from_host(&host);
             for module in required_modules {
-                if !channels.for_request(tenant.id, Some(&request), module).await.map_err(|_| ())? {
+                if !channels
+                    .for_request(tenant.id, Some(&request), module)
+                    .await
+                    .map_err(|_| ())?
+                {
                     return Ok(None);
                 }
             }
@@ -188,13 +279,17 @@ async fn admitted_storefront_pages_scope(
         // Never widen a rejected or incomplete trusted channel selector.
         _ => return Err(()),
     };
-    let web_target = leptos_axum::extract::<rustok_api::OptionalChannel>().await.ok()
+    let web_target = leptos_axum::extract::<rustok_api::OptionalChannel>()
+        .await
+        .ok()
         .and_then(|channel| channel.0)
-        .filter(|selected| selected.tenant_id == tenant.id
-            && selected.is_active
-            && Some(selected.id) == request.channel_id
-            && Some(selected.slug.as_str()) == channel.as_deref()
-            && selected.target_type.as_deref() == Some("web_domain"))
+        .filter(|selected| {
+            selected.tenant_id == tenant.id
+                && selected.is_active
+                && Some(selected.id) == request.channel_id
+                && Some(selected.slug.as_str()) == channel.as_deref()
+                && selected.target_type.as_deref() == Some("web_domain")
+        })
         .and_then(|selected| selected.target_value);
     let locale = rustok_api::normalize_locale_tag(locale).ok_or(())?;
     let default_locale = normalize_tenant_fallback_locale(&tenant.default_locale);
@@ -205,8 +300,12 @@ async fn admitted_storefront_pages_scope(
         tenant,
         locale,
         default_locale,
-        channel: request.channel_id.zip(channel).map(|(id, slug)| rustok_pages::ChannelHomepageSelection {
-            id, slug, web_domain: web_target,
+        channel: request.channel_id.zip(channel).map(|(id, slug)| {
+            rustok_pages::ChannelHomepageSelection {
+                id,
+                slug,
+                web_domain: web_target,
+            }
         }),
     }))
 }
@@ -287,7 +386,9 @@ async fn storefront_pages_native(
                 MODULE_SLUG,
             )
             .await
-            .map_err(|_| ServerFnError::new("Pages channel availability is temporarily unavailable"))?
+            .map_err(|_| {
+                ServerFnError::new("Pages channel availability is temporarily unavailable")
+            })?
         {
             return Err(ServerFnError::new(format!(
                 "Module '{MODULE_SLUG}' is not enabled for channel '{}'",
@@ -307,8 +408,12 @@ async fn storefront_pages_native(
             .or_else(|| request_context.as_ref().map(|ctx| ctx.locale.clone()))
             .unwrap_or_else(|| fallback_locale.clone());
         let public_channel_slug = match request_context.as_ref() {
-            Some(ctx) if ctx.channel_id.is_some() => normalize_channel_slug(ctx.channel_slug.as_deref()),
-            _ => channel_context.as_ref().and_then(|channel| normalize_channel_slug(Some(&channel.slug))),
+            Some(ctx) if ctx.channel_id.is_some() => {
+                normalize_channel_slug(ctx.channel_slug.as_deref())
+            }
+            _ => channel_context
+                .as_ref()
+                .and_then(|channel| normalize_channel_slug(Some(&channel.slug))),
         };
 
         let service = PageService::new(runtime_ctx.db_clone(), event_bus);

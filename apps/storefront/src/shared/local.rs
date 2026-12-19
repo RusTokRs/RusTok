@@ -75,7 +75,8 @@ pub fn locale_strings(locale: &str) -> LocaleStrings {
 #[cfg(test)]
 mod tests {
     use super::{
-        MESSAGES, invalid_query_strings, locale_strings, module_policy_loading, module_policy_strings,
+        MESSAGES, invalid_query_strings, locale_strings, module_policy_loading,
+        module_policy_strings,
     };
 
     #[test]

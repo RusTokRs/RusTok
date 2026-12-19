@@ -78,7 +78,8 @@ fn validate_catalog_price_snapshot_scope(
         {
             return Err(CoreError::Internal(
                 "Pricing returned an invalid catalog base price snapshot".into(),
-            ).into());
+            )
+            .into());
         }
     }
     Ok(())
@@ -94,7 +95,10 @@ fn assemble_search_variant_commerce(
 ) -> CommerceResult<Vec<crate::ProductSearchVariantCommerceFacts>> {
     use crate::{ProductSearchBasePriceFacts, ProductSearchVariantCommerceFacts};
 
-    let variant_ids = variants.iter().map(|variant| variant.variant_id).collect::<Vec<_>>();
+    let variant_ids = variants
+        .iter()
+        .map(|variant| variant.variant_id)
+        .collect::<Vec<_>>();
     if variant_ids.iter().any(Uuid::is_nil)
         || variant_ids.iter().copied().collect::<HashSet<_>>().len() != variant_ids.len()
     {
@@ -106,17 +110,28 @@ fn assemble_search_variant_commerce(
     let mut by_variant: HashMap<Uuid, Vec<ProductSearchBasePriceFacts>> = HashMap::new();
     for price in prices {
         let currency = &price.currency_code;
-        if currency.len() != 3 || !currency.bytes().all(|byte| byte.is_ascii_uppercase())
+        if currency.len() != 3
+            || !currency.bytes().all(|byte| byte.is_ascii_uppercase())
             || price.amount < rust_decimal::Decimal::ZERO
-            || price.compare_at_amount.is_some_and(|amount| amount < price.amount)
-            || [Some(price.amount), price.compare_at_amount].into_iter().flatten()
+            || price
+                .compare_at_amount
+                .is_some_and(|amount| amount < price.amount)
+            || [Some(price.amount), price.compare_at_amount]
+                .into_iter()
+                .flatten()
                 .any(|amount| rustok_core::money::to_minor_units_exact(amount, currency).is_err())
         {
-            return Err(CoreError::Internal("Invalid Pricing base money in Search snapshot".into()).into());
+            return Err(CoreError::Internal(
+                "Invalid Pricing base money in Search snapshot".into(),
+            )
+            .into());
         }
         let entries = by_variant.entry(price.variant_id).or_default();
         if entries.len() >= crate::dto::MAX_VARIANT_PRICE_ROWS {
-            return Err(CoreError::Internal("Search SKU base price projection exceeds its bound".into()).into());
+            return Err(CoreError::Internal(
+                "Search SKU base price projection exceeds its bound".into(),
+            )
+            .into());
         }
         entries.push(ProductSearchBasePriceFacts {
             currency_code: price.currency_code,
@@ -124,21 +139,24 @@ fn assemble_search_variant_commerce(
             compare_at_amount: price.compare_at_amount,
         });
     }
-    Ok(variants.iter().map(|variant| {
-        let variant_id = variant.variant_id;
-        let quantity = quantities.remove(&variant_id);
-        let has_channel_stock = quantity.is_some_and(|quantity| quantity > 0);
-        let mut channel_base_prices = by_variant.remove(&variant_id).unwrap_or_default();
-        channel_base_prices.sort_by(|left, right| left.currency_code.cmp(&right.currency_code));
-        ProductSearchVariantCommerceFacts {
-            variant_id,
-            channel_base_prices,
-            channel_stock_proven: quantity.is_some(),
-            has_channel_stock,
-            allows_backorder: variant.allows_backorder,
-            available_to_order: has_channel_stock || variant.allows_backorder,
-        }
-    }).collect())
+    Ok(variants
+        .iter()
+        .map(|variant| {
+            let variant_id = variant.variant_id;
+            let quantity = quantities.remove(&variant_id);
+            let has_channel_stock = quantity.is_some_and(|quantity| quantity > 0);
+            let mut channel_base_prices = by_variant.remove(&variant_id).unwrap_or_default();
+            channel_base_prices.sort_by(|left, right| left.currency_code.cmp(&right.currency_code));
+            ProductSearchVariantCommerceFacts {
+                variant_id,
+                channel_base_prices,
+                channel_stock_proven: quantity.is_some(),
+                has_channel_stock,
+                allows_backorder: variant.allows_backorder,
+                available_to_order: has_channel_stock || variant.allows_backorder,
+            }
+        })
+        .collect())
 }
 
 #[derive(FromQueryResult)]
@@ -305,7 +323,8 @@ pub async fn load_variant_axis_values<C: ConnectionTrait>(
         // dictionary joins. OFFSET 0 keeps this correlated lookup from being
         // flattened into the wide join that timed out on the storefront.
         // Match the canonical Index relation's congruence checks below.
-        format!(r#"
+        format!(
+            r#"
         WITH chosen AS MATERIALIZED (
             SELECT pv.id AS variant_id, pv.tenant_id, pv.product_id, pvav.attribute_id,
                    axis.id AS axis_id, selected.option_id
@@ -344,7 +363,8 @@ pub async fn load_variant_axis_values<C: ConnectionTrait>(
         LEFT JOIN product_attribute_option_translations fallback_paot
           ON fallback_paot.option_id = pao.id AND fallback_paot.locale = $3
         ORDER BY c.variant_id ASC, c.attribute_id ASC, c.option_id ASC{assignment_limit}
-        "#)
+        "#
+        )
     } else {
         format!(
             r#"
@@ -557,21 +577,33 @@ impl super::CatalogService {
         if !products.is_empty()
             && (self.category_parents_port.is_some()
                 || (self.taxonomy_port.is_none()
-                    && products.iter().any(|product| product.primary_category_id.is_some()
-                        || direct_categories.contains_key(&product.id))))
+                    && products.iter().any(|product| {
+                        product.primary_category_id.is_some()
+                            || direct_categories.contains_key(&product.id)
+                    })))
         {
             return Err(CoreError::External(
-                "Search category hierarchy and root attributes require transaction-bound Taxonomy".into(),
-            ).into());
+                "Search category hierarchy and root attributes require transaction-bound Taxonomy"
+                    .into(),
+            )
+            .into());
         }
-        let attribute_scope: Vec<_> = products.iter()
+        let attribute_scope: Vec<_> = products
+            .iter()
             .map(|product| (product.id, product.primary_category_id))
             .collect();
         let product_category_edges_us = timer.lap_us();
-        let mut root_attributes = super::storefront_attributes::load_search_root_attributes_batch_in(
-            txn, taxonomy.as_ref(), tenant_id, &attribute_scope, &locale, &fallback_locale, profile,
-        )
-        .await?;
+        let mut root_attributes =
+            super::storefront_attributes::load_search_root_attributes_batch_in(
+                txn,
+                taxonomy.as_ref(),
+                tenant_id,
+                &attribute_scope,
+                &locale,
+                &fallback_locale,
+                profile,
+            )
+            .await?;
         let product_attributes_us = timer.lap_us();
         let mut product_category_ancestors_us = 0;
         let mut output = BTreeMap::new();
@@ -601,7 +633,10 @@ impl super::CatalogService {
                 std::collections::hash_map::Entry::Vacant(proof) => {
                     let mut read_timer = SearchProjectionTimer::new(profile);
                     let resolved = load_search_category_ids_in(
-                        txn, taxonomy.as_ref(), tenant_id, &direct_category_ids,
+                        txn,
+                        taxonomy.as_ref(),
+                        tenant_id,
+                        &direct_category_ids,
                     )
                     .await?;
                     product_category_ancestors_us += read_timer.lap_us();
@@ -628,7 +663,9 @@ impl super::CatalogService {
             );
         }
         if !prices.is_empty() || !direct_categories.is_empty() || !root_attributes.is_empty() {
-            return Err(CoreError::Internal("Unassigned related facts in Search batch".into()).into());
+            return Err(
+                CoreError::Internal("Unassigned related facts in Search batch".into()).into(),
+            );
         }
         if profile {
             tracing::debug!(target: SEARCH_PROJECTION_PROFILE_TARGET,
@@ -693,15 +730,21 @@ impl super::CatalogService {
         let pricing = self.pricing_port.as_ref().ok_or_else(|| {
             CoreError::External("Search base Pricing provider is unavailable".into())
         })?;
-        let ids: Vec<_> = axes.iter().flat_map(|(&product_id, facts)| {
-            facts.variants.iter().map(move |variant| (variant.variant_id, product_id))
-        }).collect();
+        let ids: Vec<_> = axes
+            .iter()
+            .flat_map(|(&product_id, facts)| {
+                facts
+                    .variants
+                    .iter()
+                    .map(move |variant| (variant.variant_id, product_id))
+            })
+            .collect();
         let mut products = HashMap::<Uuid, Vec<CatalogBasePriceSnapshot>>::new();
         for pairs in ids.chunks(MAX_STOREFRONT_BASE_PRICE_SKUS) {
             let batch = pairs.iter().copied().collect::<HashMap<_, _>>();
-            let rows = pricing.load_storefront_base_prices_batch_in_tx(
-                txn, tenant_id, &batch, channel,
-            ).await?;
+            let rows = pricing
+                .load_storefront_base_prices_batch_in_tx(txn, tenant_id, &batch, channel)
+                .await?;
             for row in rows {
                 let product_id = batch.get(&row.variant_id).copied().ok_or_else(|| {
                     CoreError::Internal("Pricing returned a SKU outside the Search batch".into())
@@ -1750,7 +1793,11 @@ impl CatalogService {
                 .or_else(|| extract_shipping_profile_slug(&product.metadata)),
             primary_category_id: product.primary_category_id,
             brands: brand_responses,
-            tags: product_tags.tags.iter().map(|tag| tag.name.clone()).collect(),
+            tags: product_tags
+                .tags
+                .iter()
+                .map(|tag| tag.name.clone())
+                .collect(),
             // Only the bounded published projection supplies storefront link identities.
             storefront_catalog_tags: if variant_limit.is_some() {
                 product_tags.tags
@@ -1964,23 +2011,36 @@ mod tests {
             compare_at_amount: None,
         };
         assert!(validate_catalog_price_snapshot_scope(&[first], &[]).is_ok());
-        assert!(validate_catalog_price_snapshot_scope(&[first], std::slice::from_ref(&price)).is_ok());
+        assert!(
+            validate_catalog_price_snapshot_scope(&[first], std::slice::from_ref(&price)).is_ok()
+        );
         assert!(matches!(
             validate_catalog_price_snapshot_scope(&[second], std::slice::from_ref(&price)),
             Err(CommerceError::Core(CoreError::Internal(_)))
         ));
-        assert!(validate_catalog_price_snapshot_scope(&[first], &[price.clone(), price.clone()]).is_err());
+        assert!(
+            validate_catalog_price_snapshot_scope(&[first], &[price.clone(), price.clone()])
+                .is_err()
+        );
         let mut duplicate_currency = price.clone();
         duplicate_currency.id = Uuid::from_u128(4);
         duplicate_currency.currency_code = "usd".into();
-        assert!(validate_catalog_price_snapshot_scope(&[first], &[price.clone(), duplicate_currency]).is_err());
+        assert!(
+            validate_catalog_price_snapshot_scope(&[first], &[price.clone(), duplicate_currency])
+                .is_err()
+        );
         let mut other_sku = price.clone();
         other_sku.id = Uuid::from_u128(5);
         other_sku.variant_id = second;
-        assert!(validate_catalog_price_snapshot_scope(&[first, second], &[price, other_sku]).is_ok());
+        assert!(
+            validate_catalog_price_snapshot_scope(&[first, second], &[price, other_sku]).is_ok()
+        );
     }
 
-    fn search_variant(variant_id: Uuid, allows_backorder: bool) -> crate::ProductSearchVariantAxisFacts {
+    fn search_variant(
+        variant_id: Uuid,
+        allows_backorder: bool,
+    ) -> crate::ProductSearchVariantAxisFacts {
         crate::ProductSearchVariantAxisFacts {
             variant_id,
             source_version: 1,
@@ -2012,12 +2072,20 @@ mod tests {
         ];
         let result = assemble_search_variant_commerce(
             &variants,
-            vec![price(6, first, "USD", 123), price(7, first, "EUR", 456), price(8, second, "USD", 789)],
+            vec![
+                price(6, first, "USD", 123),
+                price(7, first, "EUR", 456),
+                price(8, second, "USD", 789),
+            ],
             HashMap::from([(first, -2), (second, 0), (fourth, 3)]),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(result[0].variant_id, first);
         assert_eq!(result[0].channel_base_prices[0].currency_code, "EUR");
-        assert_eq!(result[0].channel_base_prices[1].amount, rust_decimal::Decimal::new(123, 2));
+        assert_eq!(
+            result[0].channel_base_prices[1].amount,
+            rust_decimal::Decimal::new(123, 2)
+        );
         assert!(result[0].channel_stock_proven);
         assert!(!result[0].has_channel_stock);
         assert!(!result[0].allows_backorder);
@@ -2051,11 +2119,26 @@ mod tests {
         };
         let one = [search_variant(variant, false)];
         let foreign_variant = [search_variant(foreign, false)];
-        let duplicate = [search_variant(variant, false), search_variant(variant, true)];
-        assert!(assemble_search_variant_commerce(&one, vec![], HashMap::from([(foreign, 1)])).is_err());
-        assert!(assemble_search_variant_commerce(&foreign_variant, vec![price.clone()], HashMap::new()).is_err());
+        let duplicate = [
+            search_variant(variant, false),
+            search_variant(variant, true),
+        ];
+        assert!(
+            assemble_search_variant_commerce(&one, vec![], HashMap::from([(foreign, 1)])).is_err()
+        );
+        assert!(
+            assemble_search_variant_commerce(&foreign_variant, vec![price.clone()], HashMap::new())
+                .is_err()
+        );
         assert!(assemble_search_variant_commerce(&duplicate, vec![], HashMap::new()).is_err());
-        assert!(assemble_search_variant_commerce(&one, vec![price.clone(), price.clone()], HashMap::new()).is_err());
+        assert!(
+            assemble_search_variant_commerce(
+                &one,
+                vec![price.clone(), price.clone()],
+                HashMap::new()
+            )
+            .is_err()
+        );
         let mut invalid = price.clone();
         invalid.currency_code = "usd".into();
         assert!(assemble_search_variant_commerce(&one, vec![invalid], HashMap::new()).is_err());
@@ -2270,11 +2353,21 @@ mod tests {
             ),
             (
                 "INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code) VALUES (?, ?, ?, ?)",
-                vec![medium_option.into(), tenant_id.into(), size_attribute.into(), "m".into()],
+                vec![
+                    medium_option.into(),
+                    tenant_id.into(),
+                    size_attribute.into(),
+                    "m".into(),
+                ],
             ),
             (
                 "INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code) VALUES (?, ?, ?, ?)",
-                vec![red_option.into(), tenant_id.into(), color_attribute.into(), "red".into()],
+                vec![
+                    red_option.into(),
+                    tenant_id.into(),
+                    color_attribute.into(),
+                    "red".into(),
+                ],
             ),
             (
                 "INSERT INTO product_variant_axis_values (tenant_id, axis_id, option_id) VALUES (?, ?, ?)",
@@ -2526,19 +2619,28 @@ mod tests {
         let (tenant_id, _product_id, variant_id) = seed_variant_projection_fixture(&db).await;
         let backend = sea_orm::DatabaseBackend::Sqlite;
         // A permitted but unassigned choice cannot appear in the canonical projection.
-        db.execute_raw(Statement::from_string(backend,
+        db.execute_raw(Statement::from_string(
+            backend,
             "INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code)
              SELECT '00000000-0000-0000-0000-000000000099', tenant_id, attribute_id, 'green'
              FROM product_attribute_options WHERE code = 'red';
              INSERT INTO product_variant_axis_values (tenant_id, axis_id, option_id)
              SELECT axis.tenant_id, axis.id, '00000000-0000-0000-0000-000000000099'
              FROM product_variant_axes axis JOIN product_attributes a ON a.id = axis.attribute_id
-             WHERE a.code = 'color';".to_owned(),
-        )).await.unwrap();
+             WHERE a.code = 'color';"
+                .to_owned(),
+        ))
+        .await
+        .unwrap();
         let values = load_variant_axis_values(&db, tenant_id, &[variant_id], "en", "en", true)
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(values[&variant_id].len(), 2);
-        assert!(!values[&variant_id].iter().any(|value| value.label.as_deref() == Some("green")));
+        assert!(
+            !values[&variant_id]
+                .iter()
+                .any(|value| value.label.as_deref() == Some("green"))
+        );
 
         // Even in the portable fixture without production constraints, two
         // simultaneous choices of a select axis must not become alternatives.
@@ -2549,16 +2651,22 @@ mod tests {
              WHERE a.code = 'color';".to_owned(),
         )).await.unwrap();
         let values = load_variant_axis_values(&db, tenant_id, &[variant_id], "en", "en", true)
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(values[&variant_id].len(), 1);
         assert_eq!(values[&variant_id][0].code.as_deref(), Some("size"));
 
         // A surviving value whose option is archived is not a valid axis pair.
-        db.execute_raw(Statement::from_string(backend,
-            "UPDATE product_attribute_options SET archived_at = 'archived' WHERE code = 'm'".to_owned(),
-        )).await.unwrap();
+        db.execute_raw(Statement::from_string(
+            backend,
+            "UPDATE product_attribute_options SET archived_at = 'archived' WHERE code = 'm'"
+                .to_owned(),
+        ))
+        .await
+        .unwrap();
         let values = load_variant_axis_values(&db, tenant_id, &[variant_id], "en", "en", true)
-            .await.unwrap();
+            .await
+            .unwrap();
         assert!(values.get(&variant_id).is_none_or(Vec::is_empty));
     }
 

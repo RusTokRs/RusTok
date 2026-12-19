@@ -259,9 +259,14 @@ fn test_storage_runtime_in_memory_and_options() {
 
     // Ephemeral storage is not an implicit public serving origin.
     let path = ObjectKey::chronological(
-        "media", ObjectZone::Objects, ObjectScope::Tenant(Uuid::new_v4()),
-        Utc::now(), Uuid::new_v4(), "png",
-    ).unwrap();
+        "media",
+        ObjectZone::Objects,
+        ObjectScope::Tenant(Uuid::new_v4()),
+        Utc::now(),
+        Uuid::new_v4(),
+        "png",
+    )
+    .unwrap();
     assert!(runtime.public_url(path.as_path()).is_none());
 }
 
@@ -276,25 +281,35 @@ fn test_storage_config_bind_local_base_dir() {
     assert_eq!(config.local.base_dir, "/var/data/rustok-storage");
 }
 
-
 #[test]
 fn public_delivery_rejects_unsafe_base_before_creating_local_directory() {
     let directory = tempfile::tempdir().unwrap();
     let target = directory.path().join("must-not-be-created");
     for base in [
-        "//other.example", "javascript:alert(1)", "relative/path",
-        "https://user:secret@cdn.example", "https://cdn.example?token=secret",
-        "/media#fragment", "/media/../private", "/media/%2e%2e/private",
-        "/\\other.example", "https:///other.example",
-        "https://cdn.example//assets", "https://cdn.example//",
-        "https://cdn.example/assets//", "/cdn//", "/cdn//assets",
+        "//other.example",
+        "javascript:alert(1)",
+        "relative/path",
+        "https://user:secret@cdn.example",
+        "https://cdn.example?token=secret",
+        "/media#fragment",
+        "/media/../private",
+        "/media/%2e%2e/private",
+        "/\\other.example",
+        "https:///other.example",
+        "https://cdn.example//assets",
+        "https://cdn.example//",
+        "https://cdn.example/assets//",
+        "/cdn//",
+        "/cdn//assets",
     ] {
         let config = crate::LocalStorageConfig {
             base_dir: target.display().to_string(),
             base_url: base.to_string(),
             fsync: false,
         };
-        let error = StorageRuntime::local(&config).err().expect("invalid base must fail");
+        let error = StorageRuntime::local(&config)
+            .err()
+            .expect("invalid base must fail");
         assert!(!error.to_string().contains("secret"));
         assert!(!format!("{config:?}").contains("secret"));
         assert!(!target.exists());
@@ -305,18 +320,31 @@ fn public_delivery_rejects_unsafe_base_before_creating_local_directory() {
 async fn public_delivery_base_and_key_contract() {
     let directory = tempfile::tempdir().unwrap();
     let object = ObjectKey::chronological(
-        "media", ObjectZone::Objects, ObjectScope::Tenant(Uuid::new_v4()),
-        Utc::now(), Uuid::new_v4(), "png",
-    ).unwrap();
+        "media",
+        ObjectZone::Objects,
+        ObjectScope::Tenant(Uuid::new_v4()),
+        Utc::now(),
+        Uuid::new_v4(),
+        "png",
+    )
+    .unwrap();
     let staging = ObjectKey::chronological(
-        "media", ObjectZone::Staging, ObjectScope::Tenant(Uuid::new_v4()),
-        Utc::now(), Uuid::new_v4(), "upload",
-    ).unwrap();
+        "media",
+        ObjectZone::Staging,
+        ObjectScope::Tenant(Uuid::new_v4()),
+        Utc::now(),
+        Uuid::new_v4(),
+        "upload",
+    )
+    .unwrap();
     for (base, normalized) in [
         ("", None),
         ("/", Some("")),
         ("/cdn/", Some("/cdn")),
-        ("https://cdn.example/assets/", Some("https://cdn.example/assets")),
+        (
+            "https://cdn.example/assets/",
+            Some("https://cdn.example/assets"),
+        ),
         ("https://cdn.example/", Some("https://cdn.example")),
     ] {
         let expected = normalized.map(|base| format!("{base}/{object}"));
@@ -324,13 +352,23 @@ async fn public_delivery_base_and_key_contract() {
             base_dir: directory.path().display().to_string(),
             base_url: base.to_string(),
             fsync: false,
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert_eq!(runtime.public_url(object.as_path()), expected);
         assert!(runtime.public_url(staging.as_path()).is_none());
         assert!(runtime.public_url(&Path::from("")).is_none());
         assert!(runtime.public_url(&Path::from("media/test.png")).is_none());
-        assert!(runtime.public_url(&Path::from("media/objects/platform/a?b.png")).is_none());
-        assert!(runtime.public_url(&Path::from("media/objects/platform/a#b.png")).is_none());
+        assert!(
+            runtime
+                .public_url(&Path::from("media/objects/platform/a?b.png"))
+                .is_none()
+        );
+        assert!(
+            runtime
+                .public_url(&Path::from("media/objects/platform/a#b.png"))
+                .is_none()
+        );
     }
 }
 
@@ -338,23 +376,45 @@ async fn public_delivery_base_and_key_contract() {
 #[tokio::test]
 async fn explicit_s3_credentials_and_endpoint_fail_closed() {
     for s3 in [
-        S3StorageConfig { bucket: "assets".into(), access_key_id: Some("secret-id".into()), ..Default::default() },
-        S3StorageConfig { bucket: "assets".into(), session_token: Some("secret-token".into()), ..Default::default() },
-        S3StorageConfig { bucket: "assets".into(), endpoint_url: Some("https://user:secret@cdn.example".into()), ..Default::default() },
-        S3StorageConfig { bucket: "assets".into(), endpoint_url: Some("http://localhost:9000".into()), ..Default::default() },
-        S3StorageConfig { bucket: "assets".into(), endpoint_url: Some(" ".into()), ..Default::default() },
+        S3StorageConfig {
+            bucket: "assets".into(),
+            access_key_id: Some("secret-id".into()),
+            ..Default::default()
+        },
+        S3StorageConfig {
+            bucket: "assets".into(),
+            session_token: Some("secret-token".into()),
+            ..Default::default()
+        },
+        S3StorageConfig {
+            bucket: "assets".into(),
+            endpoint_url: Some("https://user:secret@cdn.example".into()),
+            ..Default::default()
+        },
+        S3StorageConfig {
+            bucket: "assets".into(),
+            endpoint_url: Some("http://localhost:9000".into()),
+            ..Default::default()
+        },
+        S3StorageConfig {
+            bucket: "assets".into(),
+            endpoint_url: Some(" ".into()),
+            ..Default::default()
+        },
     ] {
         let error = StorageRuntime::from_config(&StorageConfig {
             driver: StorageDriver::S3,
             s3,
             ..Default::default()
-        }).await.err().expect("invalid S3 configuration must fail before builder initialization");
+        })
+        .await
+        .err()
+        .expect("invalid S3 configuration must fail before builder initialization");
         assert!(!error.to_string().contains("secret-id"));
         assert!(!error.to_string().contains("secret-token"));
         assert!(!error.to_string().contains("user:secret"));
     }
 }
-
 
 #[tokio::test]
 async fn default_local_storage_writes_without_implicit_public_delivery() {
@@ -366,15 +426,33 @@ async fn default_local_storage_writes_without_implicit_public_delivery() {
     };
     let runtime = StorageRuntime::local_async(&config).await.unwrap();
     let key = ObjectKey::chronological(
-        "documents", ObjectZone::Objects, ObjectScope::Tenant(Uuid::new_v4()),
-        Utc::now(), Uuid::new_v4(), "pdf",
-    ).unwrap();
+        "documents",
+        ObjectZone::Objects,
+        ObjectScope::Tenant(Uuid::new_v4()),
+        Utc::now(),
+        Uuid::new_v4(),
+        "pdf",
+    )
+    .unwrap();
     let payload = bytes::Bytes::from_static(b"private document");
-    runtime.objects.put(key.as_path(), payload.clone().into()).await.unwrap();
-    assert_eq!(runtime.objects.get(key.as_path()).await.unwrap().bytes().await.unwrap(), payload);
+    runtime
+        .objects
+        .put(key.as_path(), payload.clone().into())
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime
+            .objects
+            .get(key.as_path())
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap(),
+        payload
+    );
     assert!(runtime.public_url(key.as_path()).is_none());
 }
-
 
 #[test]
 fn portable_keys_reject_device_aliases_and_non_four_digit_years() {
@@ -385,20 +463,37 @@ fn portable_keys_reject_device_aliases_and_non_four_digit_years() {
     for reserved in ["con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"] {
         assert!(matches!(
             DigestObjectKey::sha256(reserved, ObjectScope::Platform, &digest),
-            Err(KeyError::InvalidSegment { name: "namespace", .. })
+            Err(KeyError::InvalidSegment {
+                name: "namespace",
+                ..
+            })
         ));
         assert!(matches!(
-            ObjectKey::chronological("media", ObjectZone::Objects,
-                ObjectScope::TenantModule { tenant_id, module: reserved.to_string() },
-                now, id, "bin"),
+            ObjectKey::chronological(
+                "media",
+                ObjectZone::Objects,
+                ObjectScope::TenantModule {
+                    tenant_id,
+                    module: reserved.to_string()
+                },
+                now,
+                id,
+                "bin"
+            ),
             Err(KeyError::InvalidSegment { name: "module", .. })
         ));
     }
     for year in [-1, 0, 10000] {
         let date = Utc.with_ymd_and_hms(year, 1, 1, 0, 0, 0).unwrap();
         assert!(matches!(
-            ObjectKey::chronological("media", ObjectZone::Objects,
-                ObjectScope::Tenant(tenant_id), date, id, "bin"),
+            ObjectKey::chronological(
+                "media",
+                ObjectZone::Objects,
+                ObjectScope::Tenant(tenant_id),
+                date,
+                id,
+                "bin"
+            ),
             Err(KeyError::InvalidSegment { name: "year", .. })
         ));
     }
@@ -410,19 +505,44 @@ async fn signed_url_admission_rejects_empty_keys_and_invalid_lifetimes() {
     use std::time::Duration;
     let runtime = StorageRuntime::in_memory();
     let path = Path::from("documents/objects/platform/example.pdf");
-    for ttl in [Duration::ZERO, Duration::from_millis(999), Duration::from_secs(604_801)] {
+    for ttl in [
+        Duration::ZERO,
+        Duration::from_millis(999),
+        Duration::from_secs(604_801),
+    ] {
         assert!(runtime.signed_download_url(&path, ttl).await.is_err());
         assert!(runtime.signed_upload_url(&path, ttl).await.is_err());
     }
     let empty = Path::from("");
-    assert!(runtime.signed_download_url(&empty, Duration::from_secs(60)).await.is_err());
-    assert!(runtime.signed_upload_url(&empty, Duration::from_secs(60)).await.is_err());
+    assert!(
+        runtime
+            .signed_download_url(&empty, Duration::from_secs(60))
+            .await
+            .is_err()
+    );
+    assert!(
+        runtime
+            .signed_upload_url(&empty, Duration::from_secs(60))
+            .await
+            .is_err()
+    );
     for ttl in [Duration::from_secs(1), Duration::from_secs(604_800)] {
-        assert!(runtime.signed_download_url(&path, ttl).await.unwrap().is_none());
-        assert!(runtime.signed_upload_url(&path, ttl).await.unwrap().is_none());
+        assert!(
+            runtime
+                .signed_download_url(&path, ttl)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            runtime
+                .signed_upload_url(&path, ttl)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }
-
 
 #[cfg(unix)]
 #[tokio::test]
@@ -449,11 +569,20 @@ async fn local_root_bootstrap_rejects_symlinks_and_writable_roots() {
 
     std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o777)).unwrap();
     assert!(StorageRuntime::local(&config(target.display().to_string())).is_err());
-    assert!(StorageRuntime::local_async(&config(target.display().to_string())).await.is_err());
+    assert!(
+        StorageRuntime::local_async(&config(target.display().to_string()))
+            .await
+            .is_err()
+    );
 
     let fresh = directory.path().join("fresh").join("storage");
-    StorageRuntime::local_async(&config(fresh.display().to_string())).await.unwrap();
-    assert_eq!(std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o077, 0);
+    StorageRuntime::local_async(&config(fresh.display().to_string()))
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o077,
+        0
+    );
     assert!(StorageRuntime::local(&config("/".to_string())).is_err());
 }
 

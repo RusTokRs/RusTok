@@ -19,8 +19,7 @@ use crate::{
     PurgeMemoryEntryInput, TombstoneMemoryEntryInput, TranslationError, TranslationMemoryService,
     entities::{exchange_job, machine_memory_binding, memory_entry},
     exchange::{
-        expire_interchange_artifact, is_artifact_integrity_error,
-        next_expired_interchange_artifact,
+        expire_interchange_artifact, is_artifact_integrity_error, next_expired_interchange_artifact,
     },
 };
 
@@ -358,7 +357,8 @@ impl ModuleWorkHandler for TranslationInterchangeArtifactExpiryWorkAdapter {
                 message: "translation artifact storage cleanup is unconfirmed".to_string(),
             }),
             Err(error) if is_artifact_integrity_error(&error) => Ok(ModuleWorkOutcome::Retryable {
-                message: "translation artifact object identity requires operator repair".to_string(),
+                message: "translation artifact object identity requires operator repair"
+                    .to_string(),
             }),
             Err(error) => Err(ModuleWorkError::Handler(error.to_string())),
         }
@@ -636,7 +636,8 @@ mod tests {
         let (database, tenant_id) = fixture().await;
         let (storage, _storage_directory) = artifact_storage().await;
         let (artifact_id, object_path) =
-            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation").await;
+            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation")
+                .await;
         let scheduler = ModuleWorkScheduler::new();
         TranslationInterchangeArtifactExpiryWorkAdapter::new(database.clone(), storage.clone())
             .register_with(&scheduler)
@@ -700,9 +701,11 @@ mod tests {
         let (database, tenant_id) = fixture().await;
         let (storage, _storage_directory) = artifact_storage().await;
         let (invalid_id, invalid_path) =
-            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation").await;
+            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation")
+                .await;
         let (healthy_id, healthy_path) =
-            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation").await;
+            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation")
+                .await;
 
         let mut invalid: exchange_job::ActiveModel = exchange_job::Entity::find_by_id(invalid_id)
             .one(&database)
@@ -715,10 +718,8 @@ mod tests {
         invalid.object_key = Set(healthy_path.to_string());
         invalid.update(&database).await.unwrap();
 
-        let adapter = TranslationInterchangeArtifactExpiryWorkAdapter::new(
-            database.clone(),
-            storage.clone(),
-        );
+        let adapter =
+            TranslationInterchangeArtifactExpiryWorkAdapter::new(database.clone(), storage.clone());
         let first = adapter
             .claim(TRANSLATION_INTERCHANGE_ARTIFACT_EXPIRY_WORKER)
             .await
@@ -745,7 +746,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(second.id, healthy_id);
-        assert_eq!(adapter.execute(second).await.unwrap(), ModuleWorkOutcome::Completed);
+        assert_eq!(
+            adapter.execute(second).await.unwrap(),
+            ModuleWorkOutcome::Completed
+        );
         assert!(matches!(
             storage.objects.head(&healthy_path).await,
             Err(rustok_storage::object_store::Error::NotFound { .. })
@@ -764,7 +768,8 @@ mod tests {
         let (database, tenant_id) = fixture().await;
         let (storage, _storage_directory) = artifact_storage().await;
         let (artifact_id, object_path) =
-            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation").await;
+            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation")
+                .await;
         let first =
             TranslationInterchangeArtifactExpiryWorkAdapter::new(database.clone(), storage.clone());
         let second =
@@ -802,7 +807,8 @@ mod tests {
         let (database, tenant_id) = fixture().await;
         let (storage, _storage_directory) = artifact_storage().await;
         let (artifact_id, object_path) =
-            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation").await;
+            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation")
+                .await;
         let scheduler_without_storage = ModuleWorkScheduler::new();
         TranslationInterchangeArtifactExpiryWorkRegistration
             .register(

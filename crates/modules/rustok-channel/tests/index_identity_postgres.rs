@@ -136,7 +136,12 @@ async fn verify_canonical_slug_migration(db: &DatabaseConnection) -> TestResult 
         [lower.into()],
     ))
     .await?;
-    assert!(read(Slugs(vec!["ä".to_owned()])).await?.channel_ids.is_empty());
+    assert!(
+        read(Slugs(vec!["ä".to_owned()]))
+            .await?
+            .channel_ids
+            .is_empty()
+    );
     assert_eq!(read(GenerationOnly).await?.generation, 5);
 
     // The old Unicode lower() comparison missed this identity change.
@@ -146,7 +151,12 @@ async fn verify_canonical_slug_migration(db: &DatabaseConnection) -> TestResult 
         [upper.into()],
     ))
     .await?;
-    assert!(read(Slugs(vec!["Ä".to_owned()])).await?.channel_ids.is_empty());
+    assert!(
+        read(Slugs(vec!["Ä".to_owned()]))
+            .await?
+            .channel_ids
+            .is_empty()
+    );
     let renamed = read(Slugs(vec!["ä".to_owned()])).await?;
     assert_eq!(renamed.channel_ids, [upper]);
     assert_eq!(renamed.generation, 6);

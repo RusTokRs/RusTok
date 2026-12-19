@@ -403,7 +403,11 @@ pub struct VariantDraft {
 /// Update-only intent. Creation continues to use VariantDraft.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct VariantUpdateDraft {
-    #[serde(rename = "imageId", default, skip_serializing_if = "rustok_api::Patch::is_keep")]
+    #[serde(
+        rename = "imageId",
+        default,
+        skip_serializing_if = "rustok_api::Patch::is_keep"
+    )]
     pub image_id: rustok_api::Patch<String>,
     #[serde(default, skip_serializing_if = "rustok_api::Patch::is_keep")]
     pub sku: rustok_api::Patch<String>,

@@ -72,7 +72,10 @@ pub fn ColumnResizeHandle(
     let id_for_move = column_id.clone();
     let id_for_keys = column_id;
     let finish_drag = move |event: PointerEvent| {
-        if drag.peek().is_some_and(|origin| origin.pointer_id == event.pointer_id()) {
+        if drag
+            .peek()
+            .is_some_and(|origin| origin.pointer_id == event.pointer_id())
+        {
             drag.set(None);
         }
     };

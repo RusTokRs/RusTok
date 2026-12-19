@@ -135,7 +135,8 @@ pub trait ProductPricingPort: Send + Sync {
     ) -> Result<Vec<CatalogBasePriceSnapshot>, CommerceError> {
         Err(rustok_core::error::Error::External(
             "Transaction-bound storefront SKU Pricing is unavailable".into(),
-        ).into())
+        )
+        .into())
     }
 
     /// Batched form of the exact SKU base-price read. Every SKU is paired
@@ -150,9 +151,13 @@ pub trait ProductPricingPort: Send + Sync {
     ) -> Result<Vec<CatalogBasePriceSnapshot>, CommerceError> {
         if tenant_id.is_nil()
             || variant_to_product.len() > MAX_STOREFRONT_BASE_PRICE_SKUS
-            || variant_to_product.iter().any(|(sku, product)| sku.is_nil() || product.is_nil())
+            || variant_to_product
+                .iter()
+                .any(|(sku, product)| sku.is_nil() || product.is_nil())
         {
-            return Err(CommerceError::Validation("Invalid storefront SKU base price scope".into()));
+            return Err(CommerceError::Validation(
+                "Invalid storefront SKU base price scope".into(),
+            ));
         }
         let mut products = std::collections::BTreeMap::<Uuid, Vec<Uuid>>::new();
         for (&sku, &product) in variant_to_product {
@@ -162,11 +167,20 @@ pub trait ProductPricingPort: Send + Sync {
         for (product, skus) in products {
             let rows = self
                 .load_storefront_variant_base_prices_in_tx(
-                    txn, tenant_id, product, &skus, public_channel_slug,
+                    txn,
+                    tenant_id,
+                    product,
+                    &skus,
+                    public_channel_slug,
                 )
                 .await?;
-            if rows.iter().any(|row| variant_to_product.get(&row.variant_id) != Some(&product)) {
-                return Err(CommerceError::Conflict("Storefront Pricing returned an unrelated SKU".into()));
+            if rows
+                .iter()
+                .any(|row| variant_to_product.get(&row.variant_id) != Some(&product))
+            {
+                return Err(CommerceError::Conflict(
+                    "Storefront Pricing returned an unrelated SKU".into(),
+                ));
             }
             prices.extend(rows);
         }

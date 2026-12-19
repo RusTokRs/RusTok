@@ -16,14 +16,23 @@ impl MigrationTrait for Migration {
                 txn.execute_unprepared(POSTGRES_FENCE).await?;
             }
             DbBackend::Sqlite => {}
-            other => return Err(DbErr::Custom(format!("Unsupported Channel database: {other:?}"))),
+            other => {
+                return Err(DbErr::Custom(format!(
+                    "Unsupported Channel database: {other:?}"
+                )));
+            }
         }
         // Also reserve the SQLite writer before preflight. Auth's existing
         // cascade previously had no index beginning with oauth_app_id.
         txn.execute_unprepared(
             "CREATE INDEX idx_channel_oauth_apps_app_id ON channel_oauth_apps (oauth_app_id)",
-        ).await?;
-        if txn.query_one_raw(Statement::from_string(backend, PREFLIGHT)).await?.is_some() {
+        )
+        .await?;
+        if txn
+            .query_one_raw(Statement::from_string(backend, PREFLIGHT))
+            .await?
+            .is_some()
+        {
             return Err(DbErr::Custom(
                 "Cross-tenant Channel OAuth binding must be repaired before migration".into(),
             ));
@@ -31,7 +40,8 @@ impl MigrationTrait for Migration {
         txn.execute_unprepared(match backend {
             DbBackend::Postgres => POSTGRES_UP,
             _ => SQLITE_UP,
-        }).await?;
+        })
+        .await?;
         txn.commit().await
     }
 
@@ -46,9 +56,14 @@ impl MigrationTrait for Migration {
             DbBackend::Sqlite => {
                 txn.execute_unprepared(SQLITE_DOWN).await?;
             }
-            other => return Err(DbErr::Custom(format!("Unsupported Channel database: {other:?}"))),
+            other => {
+                return Err(DbErr::Custom(format!(
+                    "Unsupported Channel database: {other:?}"
+                )));
+            }
         }
-        txn.execute_unprepared("DROP INDEX idx_channel_oauth_apps_app_id").await?;
+        txn.execute_unprepared("DROP INDEX idx_channel_oauth_apps_app_id")
+            .await?;
         txn.commit().await
     }
 }

@@ -25,7 +25,11 @@ pub mod sanitize {
             .collect();
         digits.resize(length, ' ');
         digits[index] = raw.chars().rfind(|ch| ch.is_ascii_digit()).unwrap_or(' ');
-        digits.into_iter().collect::<String>().trim_end().to_string()
+        digits
+            .into_iter()
+            .collect::<String>()
+            .trim_end()
+            .to_string()
     }
 
     /// Whether a numeric code has exactly the requested nonzero length.

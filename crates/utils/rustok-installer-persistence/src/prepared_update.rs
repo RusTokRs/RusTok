@@ -223,7 +223,9 @@ impl CoreUpdatePreparation {
             || plan.launch.candidate.bundle_root_digest != p.binding.bundle_root_digest
             || plan.boot.artifact_digest != p.binding.roles[0].artifact_digest
         {
-            return Err(error("current native worker plan differs from signed update preparation"));
+            return Err(error(
+                "current native worker plan differs from signed update preparation",
+            ));
         }
         Ok(crate::CoreUpdateWorkerPlanView {
             boot: plan.boot,
@@ -363,7 +365,9 @@ pub(super) fn verify_update_instance(
     placement: &InstancePlacement,
 ) -> Result<rustok_runtime::InstanceLayout, InstallExecutionError> {
     if !instance_root.is_absolute() {
-        return Err(error("native update instance needs its exact absolute path"));
+        return Err(error(
+            "native update instance needs its exact absolute path",
+        ));
     }
     let invocation = std::env::current_dir()
         .map_err(|_| error("cannot resolve the update invocation directory"))?;

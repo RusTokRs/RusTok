@@ -123,8 +123,6 @@ impl SearchProjector {
     pub async fn reindex_category(&self, tenant_id: Uuid, category_id: Uuid) -> Result<()> {
         self.core.reindex_category(tenant_id, category_id).await
     }
-
-
 }
 
 fn record_scope_preserving_rebuild(tenant_id: Uuid, result: &Result<()>, started_at: Instant) {

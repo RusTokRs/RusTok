@@ -491,9 +491,9 @@ pub(crate) fn event_forwarder_snapshot(ctx: &ServerRuntimeContext) -> RuntimeWor
     RuntimeWorkerSnapshot {
         name: "event_forwarder",
         required: ctx.shared_contains::<crate::services::event_bus::SharedEventBus>(),
-        finished: ctx.shared_map::<crate::services::event_bus::EventForwarderHandle, _>(
-            |worker| !worker.is_running(),
-        ),
+        finished: ctx.shared_map::<crate::services::event_bus::EventForwarderHandle, _>(|worker| {
+            !worker.is_running()
+        }),
     }
 }
 
@@ -870,18 +870,24 @@ pub(crate) async fn start_events_acceptance_delivery(
     ctx: &ServerRuntimeContext,
     handler: impl rustok_core::events::EventHandler,
 ) -> Result<()> {
-    let runtime = ctx.shared_get::<std::sync::Arc<EventRuntime>>()
+    let runtime = ctx
+        .shared_get::<std::sync::Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime not initialized".into()))?;
     let mut dispatcher = rustok_core::events::EventDispatcher::new(runtime.listener_bus.clone());
     dispatcher.register(handler);
     let running = dispatcher.start_with_contract_delivery()?;
     ctx.shared_insert(
-        crate::services::module_event_dispatcher::ModuleEventDispatcherHandle::for_acceptance(running),
+        crate::services::module_event_dispatcher::ModuleEventDispatcherHandle::for_acceptance(
+            running,
+        ),
     );
     start_event_delivery_workers(ctx, &StopHandle::ensure(ctx)).await
 }
 
-pub(super) async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHandle) -> Result<()> {
+pub(super) async fn start_event_delivery_workers(
+    ctx: &ServerRuntimeContext,
+    stop: &StopHandle,
+) -> Result<()> {
     let runtime = ctx
         .shared_get::<std::sync::Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime not initialized".to_string()))?;
@@ -923,19 +929,18 @@ pub(super) async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, sto
         None
     };
 
-    let publisher_started = if let Some(worker) =
-        prepare_iggy_journal_publisher(ctx, &runtime, stop).await?
-    {
-        // Opening module cursors below can await external I/O. Do not keep a
-        // running publisher in that cancellable future's local variables.
-        if let Err(worker) = register_started_event_worker(ctx, stop, worker) {
-            drain_iggy_journal_publisher(ctx, worker).await;
-            return Ok(());
-        }
-        true
-    } else {
-        false
-    };
+    let publisher_started =
+        if let Some(worker) = prepare_iggy_journal_publisher(ctx, &runtime, stop).await? {
+            // Opening module cursors below can await external I/O. Do not keep a
+            // running publisher in that cancellable future's local variables.
+            if let Err(worker) = register_started_event_worker(ctx, stop, worker) {
+                drain_iggy_journal_publisher(ctx, worker).await;
+                return Ok(());
+            }
+            true
+        } else {
+            false
+        };
     let mut consumer = if let Some(config) = consumer_config {
         match config.start(stop.subscribe()).await {
             Ok(worker) => Some(worker),
@@ -1052,7 +1057,11 @@ async fn drain_fallible_event_worker(
         Ok(Ok(Ok(()))) => task.disarm(),
         Ok(result) => {
             task.disarm();
-            tracing::warn!(worker = stage, ?result, "Event worker failed during shutdown");
+            tracing::warn!(
+                worker = stage,
+                ?result,
+                "Event worker failed during shutdown"
+            );
             record_runtime_shutdown_failure(ctx, stage);
         }
         Err(_) => {
@@ -1568,7 +1577,10 @@ async fn drain_runtime_workers(
         crate::services::event_transport_factory::EventRuntimeInitializationLock::ensure(
             runtime_ctx,
         );
-    if !event_initialization.settle_for_shutdown(startup_deadline).await {
+    if !event_initialization
+        .settle_for_shutdown(startup_deadline)
+        .await
+    {
         failures.record("event runtime startup barrier");
         tracing::warn!(
             "Event runtime preparation did not settle cleanly within the shutdown startup barrier"
@@ -1690,7 +1702,8 @@ async fn drain_runtime_workers(
             crate::services::module_event_dispatcher::take_dispatcher_started_worker_for_shutdown::<
                 crate::services::email::RecoveryEmailWorkerHandle,
             >(runtime_ctx)
-            && !await_module_worker_shutdown("Auth recovery email recovery", worker.into_task()).await
+            && !await_module_worker_shutdown("Auth recovery email recovery", worker.into_task())
+                .await
         {
             failures.record("Auth recovery email recovery");
         }
@@ -1981,12 +1994,8 @@ async fn drain_runtime_workers(
     let cache_redis_status_drain = async {
         let tasks =
             crate::services::cache_redis_status_monitor::take_tasks_for_shutdown(runtime_ctx).await;
-        if !await_cancelled_runtime_workers(
-            "Cache Redis status monitor",
-            tasks,
-            timeout_duration,
-        )
-        .await
+        if !await_cancelled_runtime_workers("Cache Redis status monitor", tasks, timeout_duration)
+            .await
         {
             failures.record("Cache Redis status monitor");
         }
@@ -2131,8 +2140,12 @@ async fn drain_runtime_workers(
             crate::services::social_graph_index_worker::SocialGraphIndexWorkerHandle,
         >(runtime_ctx)
         {
-            drain_fallible_event_worker(runtime_ctx, "Social Graph Index consumer", worker.into_task())
-                .await;
+            drain_fallible_event_worker(
+                runtime_ctx,
+                "Social Graph Index consumer",
+                worker.into_task(),
+            )
+            .await;
         }
     };
     #[cfg(not(feature = "mod-social_graph"))]
@@ -2228,8 +2241,12 @@ async fn drain_runtime_workers(
             crate::services::forum_search_inbox_worker::ForumSearchContractConsumerWorkerHandle,
         >(runtime_ctx)
         {
-            drain_fallible_event_worker(runtime_ctx, "Forum Search contract consumer", worker.into_task())
-                .await;
+            drain_fallible_event_worker(
+                runtime_ctx,
+                "Forum Search contract consumer",
+                worker.into_task(),
+            )
+            .await;
         }
     };
     #[cfg(not(feature = "mod-forum"))]
@@ -2292,8 +2309,8 @@ async fn drain_runtime_workers(
     // handlers may enqueue final events while they finish, so only after
     // their join may the forwarder observe an empty queue and exit.
     event_forwarder_drain.await;
-    if let Some(event_runtime) =
-        runtime_ctx.shared_get::<std::sync::Arc<crate::services::event_transport_factory::EventRuntime>>()
+    if let Some(event_runtime) = runtime_ctx
+        .shared_get::<std::sync::Arc<crate::services::event_transport_factory::EventRuntime>>()
         && event_runtime.iggy_consumer_runtime.is_some()
     {
         match tokio::time::timeout(timeout_duration, event_runtime.shutdown_iggy()).await {
@@ -2313,7 +2330,8 @@ async fn drain_runtime_workers(
     // invalidation and coordination capabilities retain their separate owners.
     if let Some(cache) = runtime_ctx.shared_get::<rustok_cache::CacheService>() {
         cache.retire_value_backends();
-        match tokio::time::timeout(timeout_duration, cache.wait_for_retired_value_backends()).await {
+        match tokio::time::timeout(timeout_duration, cache.wait_for_retired_value_backends()).await
+        {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
                 failures.record("Cache value backend drain");
@@ -3017,15 +3035,19 @@ mod tests {
             tokio::spawn(async { Err(rustok_core::Error::External("close failed".into())) }),
         )
         .await;
-        assert!(super::RuntimeShutdownFailures::ensure(&ctx).result().is_err());
+        assert!(
+            super::RuntimeShutdownFailures::ensure(&ctx)
+                .result()
+                .is_err()
+        );
 
-        super::drain_fallible_event_worker(
-            &ctx,
-            "event cursor",
-            tokio::spawn(async { Ok(()) }),
-        )
-        .await;
-        assert!(super::RuntimeShutdownFailures::ensure(&ctx).result().is_err());
+        super::drain_fallible_event_worker(&ctx, "event cursor", tokio::spawn(async { Ok(()) }))
+            .await;
+        assert!(
+            super::RuntimeShutdownFailures::ensure(&ctx)
+                .result()
+                .is_err()
+        );
     }
 
     #[test]
@@ -3343,15 +3365,17 @@ mod tests {
 
     #[test]
     fn elected_auth_recovery_email_worker_remains_required_without_binding_or_handle() {
-        use crate::services::email::RecoveryEmailWorkerHandle;
         use crate::common::settings::RuntimeHostMode;
+        use crate::services::email::RecoveryEmailWorkerHandle;
         let mut settings = RustokSettings::default();
         settings.runtime.host_mode = RuntimeHostMode::Full;
         let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
-        let snapshot = || super::additional_runtime_worker_snapshots(&ctx)
-            .into_iter()
-            .find(|worker| worker.name == "auth_recovery_email_recovery")
-            .unwrap();
+        let snapshot = || {
+            super::additional_runtime_worker_snapshots(&ctx)
+                .into_iter()
+                .find(|worker| worker.name == "auth_recovery_email_recovery")
+                .unwrap()
+        };
         assert!(!snapshot().required);
         ctx.require_runtime_worker::<RecoveryEmailWorkerHandle>();
         assert!(snapshot().required);
@@ -3839,7 +3863,11 @@ mod tests {
             let error = super::start_event_delivery_workers(&ctx, &stop)
                 .await
                 .expect_err("mismatched relay configuration must fail before startup");
-            assert!(error.to_string().contains("Outbox relay configuration does not match"));
+            assert!(
+                error
+                    .to_string()
+                    .contains("Outbox relay configuration does not match")
+            );
             assert!(!ctx.shared_contains::<OutboxRelayWorkerHandle>());
             assert!(!ctx.shared_contains::<super::IggyModuleDeliveryWorkerHandle>());
             assert!(!ctx.shared_contains::<super::IggyJournalPublisherHandle>());

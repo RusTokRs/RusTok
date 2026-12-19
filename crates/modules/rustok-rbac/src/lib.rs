@@ -95,8 +95,8 @@ pub use invalidation_generation::{
     reserve_permission_invalidation_generation,
 };
 pub use ports::{
-    DatabasePersistedUserAuthorityReader, RbacPermissionCheckMode, RbacPermissionCheckRequest, RbacPermissionCheckResponse,
-    RbacPermissionDecisionPort, RbacPermissionDecisionProvider,
+    DatabasePersistedUserAuthorityReader, RbacPermissionCheckMode, RbacPermissionCheckRequest,
+    RbacPermissionCheckResponse, RbacPermissionDecisionPort, RbacPermissionDecisionProvider,
 };
 pub use presentation::{
     RbacLocalizedPresentation, RbacPresentationResourceKind, RbacPresentationStore,

@@ -6,13 +6,13 @@ use ulid::Ulid;
 use uuid::Uuid;
 
 use crate::{
-    AuthRecoveryEmailEvent, BlogCommentsDelegationScheduleAuditEvent, CheckoutOperationEvent, DomainEvent, EventEnvelope,
-    EventValidationError, FormSubmissionEvent, ForumMentionEvent, ForumSearchProjectionEvent,
-    InventoryReservationEvent, InventorySourceEvent, LocalizedIndexRefreshEvent,
-    MarketplaceListingEvent, MarketplaceSellerEvent, ProductIndexRefreshEvent,
-    RbacArtifactPermissionEvent, RbacRoleMutationEvent, ReactionsEvent,
-    SalesChannelIndexRefreshEvent, SocialGraphRelationEvent, TranslationWorkflowEvent,
-    TaxonomyCategoryMediaDetachedEvent, ValidateEvent, WorkflowSignalEvent,
+    AuthRecoveryEmailEvent, BlogCommentsDelegationScheduleAuditEvent, CheckoutOperationEvent,
+    DomainEvent, EventEnvelope, EventValidationError, FormSubmissionEvent, ForumMentionEvent,
+    ForumSearchProjectionEvent, InventoryReservationEvent, InventorySourceEvent,
+    LocalizedIndexRefreshEvent, MarketplaceListingEvent, MarketplaceSellerEvent,
+    ProductIndexRefreshEvent, RbacArtifactPermissionEvent, RbacRoleMutationEvent, ReactionsEvent,
+    SalesChannelIndexRefreshEvent, SocialGraphRelationEvent, TaxonomyCategoryMediaDetachedEvent,
+    TranslationWorkflowEvent, ValidateEvent, WorkflowSignalEvent,
 };
 
 pub(crate) mod sealed {
@@ -394,7 +394,8 @@ impl ContractEventEnvelope {
             return Err(EventValidationError::InvalidValue(
                 "intent_id",
                 "recovery email requires exact intent identity and no actor or causation".into(),
-            ).into());
+            )
+            .into());
         }
         if let ContractEventPayload::TaxonomyCategoryMediaDetached(event) = &self.event
             && (self.id != event.assignment_id || self.correlation_id != event.assignment_id)
@@ -402,7 +403,8 @@ impl ContractEventEnvelope {
             return Err(EventValidationError::InvalidValue(
                 "assignment_id",
                 "Category Media detachment requires exact assignment identity".into(),
-            ).into());
+            )
+            .into());
         }
         let schema = crate::event_schema(&self.event_type).ok_or_else(|| {
             EventContractEnvelopeError::UnregisteredEventType(self.event_type.clone())

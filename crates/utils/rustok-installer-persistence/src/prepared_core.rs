@@ -213,7 +213,11 @@ impl CoreUpdateLaunch {
         self.verify_launch_signature(key, CORE_RECOVERY_LAUNCH_CONTRACT)
     }
 
-    fn verify_launch_signature(&self, key: &str, expected_contract: &str) -> Result<String, InstallExecutionError> {
+    fn verify_launch_signature(
+        &self,
+        key: &str,
+        expected_contract: &str,
+    ) -> Result<String, InstallExecutionError> {
         let payload = &self.payload;
         let (signer_digest, evidence_digest) =
             verify_core_supervisor_evidence(payload, key, &self.signature, "update launch")?;
@@ -254,18 +258,24 @@ impl CoreUpdateLaunch {
     }
 
     pub fn verify_for_recovery_launch(
-        &self, trust: CoreUpdateLaunchTrust<'_>, plan: &ModuleStaticNativeLaunchPlan,
+        &self,
+        trust: CoreUpdateLaunchTrust<'_>,
+        plan: &ModuleStaticNativeLaunchPlan,
         context: ModuleCommandContext,
     ) -> Result<ModuleStaticNativeLaunchAuthorizationCommand, InstallExecutionError> {
         self.verify_for_launch_contract(trust, plan, context, CORE_RECOVERY_LAUNCH_CONTRACT)
     }
 
     fn verify_for_launch_contract(
-        &self, trust: CoreUpdateLaunchTrust<'_>, plan: &ModuleStaticNativeLaunchPlan,
-        context: ModuleCommandContext, expected_contract: &str,
+        &self,
+        trust: CoreUpdateLaunchTrust<'_>,
+        plan: &ModuleStaticNativeLaunchPlan,
+        context: ModuleCommandContext,
+        expected_contract: &str,
     ) -> Result<ModuleStaticNativeLaunchAuthorizationCommand, InstallExecutionError> {
         let payload = &self.payload;
-        let evidence_digest = self.verify_launch_signature(trust.supervisor_public_key, expected_contract)?;
+        let evidence_digest =
+            self.verify_launch_signature(trust.supervisor_public_key, expected_contract)?;
         if context.tenant_id.is_some() || context.validate().is_err() {
             return Err(error(
                 "Core update launch requires its exact operator context",

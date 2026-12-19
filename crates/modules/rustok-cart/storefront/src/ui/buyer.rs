@@ -308,7 +308,10 @@ impl BuyerCartController {
             || !self.context_ready()
             || self.last_add.try_get()?.as_ref() != Some(receipt)
             || self.generation() != receipt.generation
-            || !self.operation.try_get().is_some_and(|operation| operation.is_latest_settled(receipt.operation_id))
+            || !self
+                .operation
+                .try_get()
+                .is_some_and(|operation| operation.is_latest_settled(receipt.operation_id))
             || receipt.product_id != product_id
             || receipt.variant_id != variant_id
             || self.reference.try_get()?.as_deref() != Some(receipt.cart_id.as_str())
@@ -318,7 +321,9 @@ impl BuyerCartController {
         let session = self.session.try_get()?;
         if session.phase != BuyerCartPhase::Added
             || session.cart_id.as_deref() != Some(receipt.cart_id.as_str())
-            || session.confirmed_item_count().is_none_or(|count| count == 0)
+            || session
+                .confirmed_item_count()
+                .is_none_or(|count| count == 0)
         {
             return None;
         }
@@ -331,7 +336,8 @@ impl BuyerCartController {
 
     /// Open the mounted owner's drawer without reading, refreshing, or mutating Cart.
     pub fn open_confirmed_drawer(&self) -> bool {
-        self.confirmed_item_count_untracked().is_some_and(|count| count > 0)
+        self.confirmed_item_count_untracked()
+            .is_some_and(|count| count > 0)
             && self.open_drawer.and_then(|open| open.try_run(())) == Some(true)
     }
 
@@ -765,9 +771,11 @@ impl BuyerCartController {
             return None;
         }
         let receipt = receipt?;
-        if !self.operation.try_get_untracked().is_some_and(|operation| {
-            operation.is_latest_settled(receipt.operation_id)
-        }) {
+        if !self
+            .operation
+            .try_get_untracked()
+            .is_some_and(|operation| operation.is_latest_settled(receipt.operation_id))
+        {
             return None;
         }
         if self.last_add.try_set(Some(receipt.clone())).is_some() {
@@ -990,7 +998,9 @@ impl BuyerCartController {
             return Err(BuyerCartError::Unconfirmed);
         }
         self.state.set(added);
-        saved.map(|_| expected_id).map_err(|_| BuyerCartError::Unconfirmed)
+        saved
+            .map(|_| expected_id)
+            .map_err(|_| BuyerCartError::Unconfirmed)
     }
 }
 
@@ -1314,7 +1324,10 @@ mod tests {
                 Callback::new(Some),
             );
             assert!(controller.auth_refused.get_untracked());
-            assert_eq!(controller.session.get_untracked().phase, BuyerCartPhase::AuthRefused);
+            assert_eq!(
+                controller.session.get_untracked().phase,
+                BuyerCartPhase::AuthRefused
+            );
             assert!(!controller.context_ready());
             assert!(!controller.can_write());
         });
@@ -1362,13 +1375,29 @@ mod tests {
         owner.with(|| {
             provide_context(rustok_auth_ui::ui::leptos::AuthContext::new());
             let controller = use_buyer_cart(
-                Some("old-cart".into()), Some("en".into()), "shop".into(),
-                CartCapability::new(true), Callback::new(|_| true), Callback::new(Some),
+                Some("old-cart".into()),
+                Some("en".into()),
+                "shop".into(),
+                CartCapability::new(true),
+                Callback::new(|_| true),
+                Callback::new(Some),
             );
-            controller.bound_scope.set(Some(controller.scope.get_untracked()));
-            controller.inspection_scope.set(Some(controller.scope.get_untracked()));
-            let operation = controller.operation.try_update(CartOperationState::begin).flatten().unwrap();
-            let guard = CartOperationGuard { state: controller.operation, id: operation, finished: false };
+            controller
+                .bound_scope
+                .set(Some(controller.scope.get_untracked()));
+            controller
+                .inspection_scope
+                .set(Some(controller.scope.get_untracked()));
+            let operation = controller
+                .operation
+                .try_update(CartOperationState::begin)
+                .flatten()
+                .unwrap();
+            let guard = CartOperationGuard {
+                state: controller.operation,
+                id: operation,
+                finished: false,
+            };
             let generation = controller.generation();
             controller.invalidate_external_auth();
             assert_ne!(controller.generation(), generation);

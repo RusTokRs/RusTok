@@ -1,6 +1,6 @@
+use super::root::ForumAdminScope;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
-use super::root::ForumAdminScope;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 
@@ -105,15 +105,19 @@ pub fn ForumTopicReplyRangeAdmin() -> impl IntoView {
             )
         },
         move |(token, tenant, locale, _generation)| async move {
-            auth_scope.read(async move {
-                transport::fetch_reply_range_move_candidates(token, tenant, locale).await
-            }).await
+            auth_scope
+                .read(async move {
+                    transport::fetch_reply_range_move_candidates(token, tenant, locale).await
+                })
+                .await
         },
     );
 
     let submit = move |event: SubmitEvent| {
         event.prevent_default();
-        if !auth_scope.current() || busy.get_untracked() { return; }
+        if !auth_scope.current() || busy.get_untracked() {
+            return;
+        }
         set_error.set(None);
         let current_identity = identity.get_untracked();
         let command = match build_forum_reply_range_move_command(

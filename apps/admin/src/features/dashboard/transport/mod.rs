@@ -70,7 +70,13 @@ mod tests {
 
     #[test]
     fn explicit_host_transport_takes_precedence_over_build_profile() {
-        assert_eq!(selected_transport_path(Some(UiTransportPath::Graphql)), UiTransportPath::Graphql);
-        assert_eq!(selected_transport_path(Some(UiTransportPath::NativeServer)), UiTransportPath::NativeServer);
+        assert_eq!(
+            selected_transport_path(Some(UiTransportPath::Graphql)),
+            UiTransportPath::Graphql
+        );
+        assert_eq!(
+            selected_transport_path(Some(UiTransportPath::NativeServer)),
+            UiTransportPath::NativeServer
+        );
     }
 }

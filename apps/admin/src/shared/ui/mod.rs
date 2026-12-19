@@ -169,7 +169,8 @@ pub fn ThemeModeToggle() -> impl IntoView {
                     {move || i18n.translate(label)}
                 </button>
             </form>
-        }.into_any();
+        }
+        .into_any();
     }
     let (theme, set_theme) = signal(initial_theme_mode());
 

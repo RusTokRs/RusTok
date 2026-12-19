@@ -95,7 +95,14 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
     assert!(!slugs.contains(&"draft".to_string()));
 
     let editorial = post_service
-        .public_editorial_feed(tenant_id, "fr", Some("en"), Some("web"), crate::PublicFeaturedSelection::Automatic, crate::PublicLatestSelection::All)
+        .public_editorial_feed(
+            tenant_id,
+            "fr",
+            Some("en"),
+            Some("web"),
+            crate::PublicFeaturedSelection::Automatic,
+            crate::PublicLatestSelection::All,
+        )
         .await
         .unwrap();
     let mut editorial_slugs = editorial
@@ -106,7 +113,10 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
         .collect::<Vec<_>>();
     editorial_slugs.sort();
     assert_eq!(editorial_slugs, ["global", "web-visible"]);
-    let rss = post_service.list_public_feed_posts(tenant_id, "fr", Some("en"), Some("web")).await.unwrap();
+    let rss = post_service
+        .list_public_feed_posts(tenant_id, "fr", Some("en"), Some("web"))
+        .await
+        .unwrap();
     let mut rss_slugs = rss.into_iter().map(|item| item.slug).collect::<Vec<_>>();
     rss_slugs.sort();
     assert_eq!(rss_slugs, ["global", "web-visible"]);
@@ -114,10 +124,20 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
     for slug in ["mobile-only", "draft", "does-not-exist", "/blog/global"] {
         let selection = crate::PublicFeaturedSelection::ArticleSlug(slug);
         let feed = post_service
-            .public_editorial_feed(tenant_id, "fr", Some("en"), Some("web"), selection, crate::PublicLatestSelection::All)
+            .public_editorial_feed(
+                tenant_id,
+                "fr",
+                Some("en"),
+                Some("web"),
+                selection,
+                crate::PublicLatestSelection::All,
+            )
             .await
             .unwrap();
-        assert!(feed.featured.is_none(), "must not substitute an article for {slug}");
+        assert!(
+            feed.featured.is_none(),
+            "must not substitute an article for {slug}"
+        );
         assert_eq!(feed.latest.len(), 2);
     }
 
@@ -343,7 +363,11 @@ async fn editorial_latest_is_chronological_and_excludes_only_the_displayed_featu
             )
             .await
             .unwrap();
-        let row = blog_post::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        let row = blog_post::Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let mut row: blog_post::ActiveModel = row.into();
         row.published_at = sea_orm::Set(Some(
             chrono::DateTime::parse_from_rfc3339(&format!("2025-01-{day:02}T12:00:00Z")).unwrap(),
@@ -353,38 +377,75 @@ async fn editorial_latest_is_chronological_and_excludes_only_the_displayed_featu
     }
     let read = |featured_selection| {
         service.public_editorial_feed(
-            tenant_id, "en", Some("en"), Some("web"), featured_selection, crate::PublicLatestSelection::All,
+            tenant_id,
+            "en",
+            Some("en"),
+            Some("web"),
+            featured_selection,
+            crate::PublicLatestSelection::All,
         )
     };
     let ids = |latest: &[PostSummary]| latest.iter().map(|post| post.id).collect::<Vec<_>>();
     let no_pin = read(crate::PublicFeaturedSelection::Pinned).await.unwrap();
     assert!(no_pin.featured.is_none());
-    assert_eq!(ids(&no_pin.latest), posts[20..26].iter().rev().copied().collect::<Vec<_>>());
+    assert_eq!(
+        ids(&no_pin.latest),
+        posts[20..26].iter().rev().copied().collect::<Vec<_>>()
+    );
 
-    service.pin_post(tenant_id, posts[0], admin.clone()).await.unwrap();
+    service
+        .pin_post(tenant_id, posts[0], admin.clone())
+        .await
+        .unwrap();
     let old_pinned = read(crate::PublicFeaturedSelection::Pinned).await.unwrap();
     assert_eq!(old_pinned.featured.unwrap().id, posts[0]);
-    assert_eq!(ids(&old_pinned.latest), posts[21..26].iter().rev().copied().collect::<Vec<_>>());
+    assert_eq!(
+        ids(&old_pinned.latest),
+        posts[21..26].iter().rev().copied().collect::<Vec<_>>()
+    );
 
-    let rss = service.list_public_feed_posts(tenant_id, "en", Some("en"), Some("web")).await.unwrap();
-    assert_eq!(ids(&rss), posts[1..].iter().rev().copied().collect::<Vec<_>>());
+    let rss = service
+        .list_public_feed_posts(tenant_id, "en", Some("en"), Some("web"))
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(&rss),
+        posts[1..].iter().rev().copied().collect::<Vec<_>>()
+    );
 
     let recent_only = read(crate::PublicFeaturedSelection::Omit).await.unwrap();
     assert!(recent_only.featured.is_none());
     assert_eq!(ids(&recent_only.latest), ids(&no_pin.latest));
 
-    let manual = read(crate::PublicFeaturedSelection::from_settings(Some(true), Some("article-25")))
+    let manual = read(crate::PublicFeaturedSelection::from_settings(
+        Some(true),
+        Some("article-25"),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(manual.featured.unwrap().id, posts[24]);
+    assert_eq!(
+        ids(&manual.latest),
+        [posts[25], posts[23], posts[22], posts[21], posts[20]]
+    );
+
+    service
+        .unpin_post(tenant_id, posts[0], admin.clone())
         .await
         .unwrap();
-    assert_eq!(manual.featured.unwrap().id, posts[24]);
-    assert_eq!(ids(&manual.latest), [posts[25], posts[23], posts[22], posts[21], posts[20]]);
-
-    service.unpin_post(tenant_id, posts[0], admin.clone()).await.unwrap();
     service.pin_post(tenant_id, posts[25], admin).await.unwrap();
-    let newest_pinned = read(crate::PublicFeaturedSelection::Automatic).await.unwrap();
+    let newest_pinned = read(crate::PublicFeaturedSelection::Automatic)
+        .await
+        .unwrap();
     assert_eq!(newest_pinned.featured.unwrap().id, posts[25]);
-    assert_eq!(ids(&newest_pinned.latest), posts[20..25].iter().rev().copied().collect::<Vec<_>>());
-    let rss_after_pin = service.list_public_feed_posts(tenant_id, "en", Some("en"), Some("web")).await.unwrap();
+    assert_eq!(
+        ids(&newest_pinned.latest),
+        posts[20..25].iter().rev().copied().collect::<Vec<_>>()
+    );
+    let rss_after_pin = service
+        .list_public_feed_posts(tenant_id, "en", Some("en"), Some("web"))
+        .await
+        .unwrap();
     assert_eq!(ids(&rss_after_pin), ids(&rss));
 }
 

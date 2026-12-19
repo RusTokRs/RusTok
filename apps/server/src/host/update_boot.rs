@@ -12,9 +12,10 @@ use rustok_installer_persistence::{CoreInstallTarget, CoreUpdateLaunch, CoreUpda
 use rustok_modules::{
     ModuleCommandContext, ModuleStaticDistributionRolloutError,
     ModuleStaticNativeLaunchBootCommand, ModuleStaticNativeLaunchBootReceipt,
-    ModuleStaticNativeServingLease, ModuleStaticNativeTrafficCommand, ModuleStaticNativeTrafficWindow,
-    ModuleStaticNativeWorkerConsumeCommand, confirm_native_serving_continuity,
-    consume_native_recovery_traffic, consume_native_recovery_worker_admission, consume_native_traffic,
+    ModuleStaticNativeServingLease, ModuleStaticNativeTrafficCommand,
+    ModuleStaticNativeTrafficWindow, ModuleStaticNativeWorkerConsumeCommand,
+    confirm_native_serving_continuity, consume_native_recovery_traffic,
+    consume_native_recovery_worker_admission, consume_native_traffic,
     consume_native_worker_admission, record_native_launch_boot, record_native_recovery_launch_boot,
     revalidate_native_recovery_traffic, revalidate_native_traffic, verify_native_serving_lease,
 };
@@ -277,7 +278,11 @@ pub async fn run_managed_recovery() -> Result<()> {
     let active = async {
         let traffic = async {
             match incoming_traffic.await {
-                Ok(decision) => verified.serve_recovery_local_traffic(decision, &frame, &permit).await,
+                Ok(decision) => {
+                    verified
+                        .serve_recovery_local_traffic(decision, &frame, &permit)
+                        .await
+                }
                 Err(_) => Ok(()),
             }
         };
@@ -319,7 +324,11 @@ impl VerifiedBoot {
         workers: &ManagedUpdateWorkerAdmission,
         permit: &tokio::sync::watch::Sender<CoreAdmission>,
         recovery: bool,
-    ) -> Result<(ModuleStaticNativeTrafficCommand, ModuleStaticNativeTrafficWindow, Instant)> {
+    ) -> Result<(
+        ModuleStaticNativeTrafficCommand,
+        ModuleStaticNativeTrafficWindow,
+        Instant,
+    )> {
         let invalid = || {
             Error::BadRequest("successor traffic decision is not current for this listener".into())
         };
@@ -350,7 +359,8 @@ impl VerifiedBoot {
                 consume_native_recovery_traffic(&self.db, &command).await
             } else {
                 consume_native_traffic(&self.db, &command).await
-            }.map_err(|_| invalid())
+            }
+            .map_err(|_| invalid())
         })
         .await
         .map_err(|_| invalid())??;
@@ -370,7 +380,11 @@ impl VerifiedBoot {
         }
         {
             let mut pipe = std::io::stdout().lock();
-            let reply = if recovery { decision.encode_recovery()? } else { decision.encode()? };
+            let reply = if recovery {
+                decision.encode_recovery()?
+            } else {
+                decision.encode()?
+            };
             pipe.write_all(&reply)?;
             pipe.flush()?;
         }
@@ -384,7 +398,9 @@ impl VerifiedBoot {
         mut incoming_serving: tokio::sync::oneshot::Receiver<ManagedUpdateServingAdmission>,
         permit: &tokio::sync::watch::Sender<CoreAdmission>,
     ) -> Result<()> {
-        let (command, window, deadline) = self.open_local_traffic(decision, workers, permit, false).await?;
+        let (command, window, deadline) = self
+            .open_local_traffic(decision, workers, permit, false)
+            .await?;
         loop {
             tokio::select! {
                 biased;
@@ -400,7 +416,10 @@ impl VerifiedBoot {
                 }
                 _ = sleep(Duration::from_millis(250)) => {}
             }
-            if !self.local_traffic_is_current(&command, window, deadline, false).await {
+            if !self
+                .local_traffic_is_current(&command, window, deadline, false)
+                .await
+            {
                 break;
             }
         }
@@ -414,14 +433,19 @@ impl VerifiedBoot {
         workers: &ManagedUpdateWorkerAdmission,
         permit: &tokio::sync::watch::Sender<CoreAdmission>,
     ) -> Result<()> {
-        let (command, window, deadline) = self.open_local_traffic(decision, workers, permit, true).await?;
+        let (command, window, deadline) = self
+            .open_local_traffic(decision, workers, permit, true)
+            .await?;
         loop {
             tokio::select! {
                 biased;
                 _ = sleep_until(deadline) => break,
                 _ = sleep(Duration::from_millis(250)) => {}
             }
-            if !self.local_traffic_is_current(&command, window, deadline, true).await {
+            if !self
+                .local_traffic_is_current(&command, window, deadline, true)
+                .await
+            {
                 break;
             }
         }
@@ -763,23 +787,38 @@ async fn verify_and_record_boot(recovery: bool) -> Result<VerifiedBoot> {
         launch.verify_recovery_signature(&key)
     } else {
         launch.verify_trusted_signature(&key)
-    }.map_err(install_error)?;
+    }
+    .map_err(install_error)?;
     let command = ModuleStaticNativeLaunchBootCommand {
-        rollout_id, node_id: node_id.to_string(), dispatch_key,
-        signed_evidence_digest: expected.clone(), process_id: std::process::id(),
+        rollout_id,
+        node_id: node_id.to_string(),
+        dispatch_key,
+        signed_evidence_digest: expected.clone(),
+        process_id: std::process::id(),
     };
-    let verify = |plan: &rustok_modules::ModuleStaticNativeLaunchPlan| verify_owner_launch(
-        &launch,
-        CoreUpdateLaunchTrust {
-            supervisor_public_key: &key, placement: layout.placement(), target: &target, operations_release_id,
-        },
-        plan, dispatch_key, &expected, recovery,
-    );
+    let verify = |plan: &rustok_modules::ModuleStaticNativeLaunchPlan| {
+        verify_owner_launch(
+            &launch,
+            CoreUpdateLaunchTrust {
+                supervisor_public_key: &key,
+                placement: layout.placement(),
+                target: &target,
+                operations_release_id,
+            },
+            plan,
+            dispatch_key,
+            &expected,
+            recovery,
+        )
+    };
     let receipt = if recovery {
         record_native_recovery_launch_boot(&db, command, verify).await
     } else {
         record_native_launch_boot(&db, command, verify).await
-    }.map_err(|_| Error::BadRequest("managed successor has no current matching owner dispatch".into()))?;
+    }
+    .map_err(|_| {
+        Error::BadRequest("managed successor has no current matching owner dispatch".into())
+    })?;
     Ok(VerifiedBoot {
         receipt,
         db,
@@ -818,8 +857,11 @@ fn verify_owner_launch(
     recovery: bool,
 ) -> std::result::Result<(), ModuleStaticDistributionRolloutError> {
     let context = ModuleCommandContext {
-        actor_id: launch.payload.actor_id, tenant_id: None, trace_id: "managed-successor-boot".into(),
-        correlation_id: dispatch_key, idempotency_key: dispatch_key,
+        actor_id: launch.payload.actor_id,
+        tenant_id: None,
+        trace_id: "managed-successor-boot".into(),
+        correlation_id: dispatch_key,
+        idempotency_key: dispatch_key,
     };
     let checked = if recovery {
         launch.verify_for_recovery_launch(trust, plan, context)
@@ -847,7 +889,8 @@ fn authenticate_local_launch(
         launch.verify_recovery_signature(key)
     } else {
         launch.verify_trusted_signature(key)
-    }.map_err(install_error)?;
+    }
+    .map_err(install_error)?;
     if actual_evidence != expected_evidence
         || launch.payload.rollout_id != rollout
         || launch.payload.node_id != node

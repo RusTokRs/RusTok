@@ -563,7 +563,10 @@ impl CheckoutFulfillmentStageExecutor {
         state: CheckoutPaymentCapturedState,
     ) -> CheckoutFulfillmentStageResult<CheckoutFulfillmentCreatedState> {
         validate_captured_state(tenant_id, &state)?;
-        let operation = self.operation_journal.get(tenant_id, state.operation_id).await?;
+        let operation = self
+            .operation_journal
+            .get(tenant_id, state.operation_id)
+            .await?;
         validate_operation(&operation, &state)?;
         if operation.status != CheckoutOperationStatus::Completed.as_str()
             || operation.stage != CheckoutOperationStage::Completed.as_str()

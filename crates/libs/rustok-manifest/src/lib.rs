@@ -182,7 +182,11 @@ mod tests {
         assert_eq!(parsed["product"], ">=0.1.0");
         assert_eq!(parsed["media"], "*");
         assert!(parse_package_corequisites("[co_requisites]\nproduct = 7").is_err());
-        assert!(parse_package_corequisites("[module]\nslug = \"blog\"").unwrap().is_empty());
+        assert!(
+            parse_package_corequisites("[module]\nslug = \"blog\"")
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

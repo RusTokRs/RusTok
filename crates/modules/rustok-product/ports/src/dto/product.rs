@@ -412,13 +412,24 @@ mod tests {
 
     #[test]
     fn product_and_translation_text_rejects_embedded_nul() {
-        for field in ["title", "handle", "description", "meta_title", "meta_description"] {
+        for field in [
+            "title",
+            "handle",
+            "description",
+            "meta_title",
+            "meta_description",
+        ] {
             let mut input = json!({"locale": "en", "title": "Product"});
             input[field] = json!("a\0b");
             let translation: ProductTranslationInput = serde_json::from_value(input).unwrap();
             assert!(translation.validate().is_err(), "{field}");
         }
-        for field in ["seller_id", "vendor", "product_type", "shipping_profile_slug"] {
+        for field in [
+            "seller_id",
+            "vendor",
+            "product_type",
+            "shipping_profile_slug",
+        ] {
             let mut input = json!({
                 "translations": [{"locale": "en", "title": "Product"}],
                 "variants": [],

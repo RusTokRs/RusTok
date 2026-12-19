@@ -1,7 +1,7 @@
 //! Independently verified terminal settlement of uncertain logical DELETE operations.
+use crate::backend::SupportedBackend;
 use sea_orm::ConnectionTrait;
 use sea_orm_migration::prelude::*;
-use crate::backend::SupportedBackend;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -33,7 +33,6 @@ const DUP: &str = "EXISTS (SELECT 1 FROM module_artifact_data_restore_delete_eff
       AND e.namespace_instance_id=NEW.namespace_instance_id AND e.restore_id=NEW.restore_id
       AND e.storage_key=NEW.storage_key)";
 
-
 const DISTINCT_EVIDENCE: &str = "NOT EXISTS (
     SELECT 1 FROM module_artifact_data_restore_cleanup_authorizations a
     WHERE a.tenant_id=NEW.tenant_id AND (a.evidence_id=NEW.reconciliation_evidence_id
@@ -41,14 +40,16 @@ const DISTINCT_EVIDENCE: &str = "NOT EXISTS (
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         let backend = SupportedBackend::new(manager.get_database_backend())?;
-        let (id,time) = match backend {
-            SupportedBackend::Postgres => ("UUID","TIMESTAMPTZ"),
-            SupportedBackend::Sqlite => ("TEXT","TEXT"),
+        let (id, time) = match backend {
+            SupportedBackend::Postgres => ("UUID", "TIMESTAMPTZ"),
+            SupportedBackend::Sqlite => ("TEXT", "TEXT"),
         };
         if backend == SupportedBackend::Postgres {
             db.execute_unprepared("LOCK TABLE module_artifact_data_restore_delete_effects,
@@ -148,6 +149,8 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Restore DELETE reconciliation evidence cannot be discarded safely".into()))
+        Err(DbErr::Migration(
+            "Restore DELETE reconciliation evidence cannot be discarded safely".into(),
+        ))
     }
 }

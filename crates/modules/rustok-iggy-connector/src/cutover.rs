@@ -42,8 +42,10 @@ impl ConsumerGroupBoundary {
 
     /// Compare physical identity independently of advancing group offsets.
     pub fn same_incarnation(&self, other: &Self) -> bool {
-        self.stream == other.stream && self.topic == other.topic
-            && self.group == other.group && self.group_id == other.group_id
+        self.stream == other.stream
+            && self.topic == other.topic
+            && self.group == other.group
+            && self.group_id == other.group_id
             && self.incarnation == other.incarnation
             && self.partition_incarnations == other.partition_incarnations
             && self.offsets.keys().eq(other.offsets.keys())
@@ -127,16 +129,23 @@ mod sdk {
             self.verify_pristine_topic(stream, topic).await?;
             let inventory = self.list_admitted_groups(stream, topic).await?;
             for (group, &id) in &inventory {
-                let boundary = self.verify_paused_drain_boundary(stream, topic, group).await?;
-                if boundary.group_id != id || boundary.offsets.is_empty()
+                let boundary = self
+                    .verify_paused_drain_boundary(stream, topic, group)
+                    .await?;
+                if boundary.group_id != id
+                    || boundary.offsets.is_empty()
                     || boundary.offsets.values().any(Option::is_some)
                 {
-                    return Err(ConnectorError::Topology("Iggy installation group is not pristine".into()));
+                    return Err(ConnectorError::Topology(
+                        "Iggy installation group is not pristine".into(),
+                    ));
                 }
             }
             self.verify_pristine_topic(stream, topic).await?;
             if self.list_admitted_groups(stream, topic).await? != inventory {
-                return Err(ConnectorError::Topology("Iggy installation group inventory changed".into()));
+                return Err(ConnectorError::Topology(
+                    "Iggy installation group inventory changed".into(),
+                ));
             }
             Ok(inventory)
         }
@@ -148,15 +157,28 @@ mod sdk {
         ) -> Result<(), ConnectorError> {
             let client = self.client.read().await;
             let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
-            let expected = self.admitted_topics.read().await
-                .get(&(stream.to_owned(), topic.to_owned())).cloned()
-                .ok_or_else(|| ConnectorError::Topology("Iggy installation topic not admitted".into()))?;
+            let expected = self
+                .admitted_topics
+                .read()
+                .await
+                .get(&(stream.to_owned(), topic.to_owned()))
+                .cloned()
+                .ok_or_else(|| {
+                    ConnectorError::Topology("Iggy installation topic not admitted".into())
+                })?;
             let partitions = *self.partitions.read().await;
-            let (observed, details) = Self::observe_topic_details(client, stream, topic, partitions).await?;
-            if observed != expected || details.partitions.is_empty()
-                || details.partitions.iter().any(|p| p.messages_count != 0 || p.current_offset != 0)
+            let (observed, details) =
+                Self::observe_topic_details(client, stream, topic, partitions).await?;
+            if observed != expected
+                || details.partitions.is_empty()
+                || details
+                    .partitions
+                    .iter()
+                    .any(|p| p.messages_count != 0 || p.current_offset != 0)
             {
-                return Err(ConnectorError::Topology("Iggy installation requires an unchanged empty topic".into()));
+                return Err(ConnectorError::Topology(
+                    "Iggy installation requires an unchanged empty topic".into(),
+                ));
             }
             Ok(())
         }
@@ -172,37 +194,58 @@ mod sdk {
             group: &str,
             before: &BTreeMap<String, u32>,
         ) -> Result<u32, ConnectorError> {
-            if group.trim().is_empty() || before.contains_key(group)
+            if group.trim().is_empty()
+                || before.contains_key(group)
                 || self.inspect_pristine_group_inventory(stream, topic).await? != *before
             {
-                return Err(ConnectorError::Topology("Iggy installation group creation precondition changed".into()));
+                return Err(ConnectorError::Topology(
+                    "Iggy installation group creation precondition changed".into(),
+                ));
             }
             let id = {
                 let client = self.client.read().await;
                 let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
-                let expected = self.admitted_topics.read().await
-                    .get(&(stream.to_owned(), topic.to_owned())).cloned()
-                    .ok_or_else(|| ConnectorError::Topology("Iggy installation topic not admitted".into()))?;
+                let expected = self
+                    .admitted_topics
+                    .read()
+                    .await
+                    .get(&(stream.to_owned(), topic.to_owned()))
+                    .cloned()
+                    .ok_or_else(|| {
+                        ConnectorError::Topology("Iggy installation topic not admitted".into())
+                    })?;
                 let partitions = *self.partitions.read().await;
                 if Self::observe_topic(client, stream, topic, partitions).await? != expected {
-                    return Err(ConnectorError::Topology("Iggy installation topic changed".into()));
+                    return Err(ConnectorError::Topology(
+                        "Iggy installation topic changed".into(),
+                    ));
                 }
-                let created = client.create_consumer_group(
-                    &identifier(stream)?,
-                    &Identifier::numeric(expected.id).map_err(|error| ConnectorError::Config(error.to_string()))?,
-                    group,
-                ).await.map_err(|error| ConnectorError::Subscribe(error.to_string()))?;
-                if created.name != group || created.partitions_count != partitions
-                    || created.members_count != 0 || !created.members.is_empty()
+                let created = client
+                    .create_consumer_group(
+                        &identifier(stream)?,
+                        &Identifier::numeric(expected.id)
+                            .map_err(|error| ConnectorError::Config(error.to_string()))?,
+                        group,
+                    )
+                    .await
+                    .map_err(|error| ConnectorError::Subscribe(error.to_string()))?;
+                if created.name != group
+                    || created.partitions_count != partitions
+                    || created.members_count != 0
+                    || !created.members.is_empty()
                 {
-                    return Err(ConnectorError::Topology("Iggy installation group creation returned unexpected identity".into()));
+                    return Err(ConnectorError::Topology(
+                        "Iggy installation group creation returned unexpected identity".into(),
+                    ));
                 }
                 created.id
             };
             let mut expected = before.clone();
             expected.insert(group.to_owned(), id);
             if self.inspect_pristine_group_inventory(stream, topic).await? != expected {
-                return Err(ConnectorError::Topology("Iggy installation group creation readback mismatch".into()));
+                return Err(ConnectorError::Topology(
+                    "Iggy installation group creation readback mismatch".into(),
+                ));
             }
             Ok(id)
         }
@@ -244,9 +287,9 @@ mod sdk {
         ) -> Result<ConsumerGroupBoundary, ConnectorError> {
             let client = self.client.read().await;
             let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
-            let boundary = self.observe_boundary(
-                client, stream, topic, group, Observation::PausedDrain,
-            ).await?;
+            let boundary = self
+                .observe_boundary(client, stream, topic, group, Observation::PausedDrain)
+                .await?;
             let stream_id = identifier(stream)?;
             let topic_id = Identifier::numeric(boundary.incarnation.id)
                 .map_err(|error| ConnectorError::Config(error.to_string()))?;
@@ -259,12 +302,15 @@ mod sdk {
                 let partition = broker_partition_id(number).ok_or_else(|| {
                     ConnectorError::Receive("invalid Iggy drain partition".into())
                 })?;
-                let offset = stored_offset(client, &consumer, &stream_id, &topic_id, partition).await?;
+                let offset =
+                    stored_offset(client, &consumer, &stream_id, &topic_id, partition).await?;
                 require_exact_drain_offset(number, tail, offset)?;
             }
-            if self.observe_boundary(
-                client, stream, topic, group, Observation::PausedDrain,
-            ).await? != boundary {
+            if self
+                .observe_boundary(client, stream, topic, group, Observation::PausedDrain)
+                .await?
+                != boundary
+            {
                 return Err(ConnectorError::Topology(
                     "Iggy paused drain boundary changed during observation".into(),
                 ));
@@ -275,12 +321,17 @@ mod sdk {
                 let partition = broker_partition_id(number).ok_or_else(|| {
                     ConnectorError::Receive("invalid Iggy drain partition".into())
                 })?;
-                require_exact_drain_offset(number, tail,
-                    stored_offset(client, &consumer, &stream_id, &topic_id, partition).await?)?;
+                require_exact_drain_offset(
+                    number,
+                    tail,
+                    stored_offset(client, &consumer, &stream_id, &topic_id, partition).await?,
+                )?;
             }
-            if self.observe_boundary(
-                client, stream, topic, group, Observation::PausedDrain,
-            ).await? != boundary {
+            if self
+                .observe_boundary(client, stream, topic, group, Observation::PausedDrain)
+                .await?
+                != boundary
+            {
                 return Err(ConnectorError::Topology(
                     "Iggy paused drain boundary changed during final observation".into(),
                 ));
@@ -589,8 +640,11 @@ mod sdk {
             assert!(require_exact_drain_offset(1, tail, committed).is_ok());
         }
         for (tail, committed) in [
-            (Some(0), None), (None, Some(0)), (Some(9), Some(8)),
-            (Some(9), Some(10)), (Some(9), None),
+            (Some(0), None),
+            (None, Some(0)),
+            (Some(9), Some(8)),
+            (Some(9), Some(10)),
+            (Some(9), None),
         ] {
             assert!(require_exact_drain_offset(1, tail, committed).is_err());
         }

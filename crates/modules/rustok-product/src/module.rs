@@ -11,8 +11,8 @@
 use async_trait::async_trait;
 use rustok_api::Permission;
 use rustok_core::{
-    HealthStatus, MigrationDependencyDescriptor,
-    MigrationSafetyMetadata, MigrationSource, ModuleKind, ModuleRuntimeExtensions, RusToKModule,
+    HealthStatus, MigrationDependencyDescriptor, MigrationSafetyMetadata, MigrationSource,
+    ModuleKind, ModuleRuntimeExtensions, RusToKModule,
 };
 use rustok_seo_targets::register_seo_target_provider;
 use sea_orm_migration::MigrationTrait;
@@ -134,13 +134,19 @@ mod tests {
     #[test]
     fn registers_product_category_seo_reader() {
         let mut extensions = ModuleRuntimeExtensions::default();
-        ProductModule.register_runtime_extensions(&mut extensions).unwrap();
-        assert!(extensions
-            .get::<std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoCopyReader>>()
-            .is_some());
-        assert!(extensions
-            .get::<std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoImageReader>>()
-            .is_some());
+        ProductModule
+            .register_runtime_extensions(&mut extensions)
+            .unwrap();
+        assert!(
+            extensions
+                .get::<std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoCopyReader>>()
+                .is_some()
+        );
+        assert!(
+            extensions
+                .get::<std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoImageReader>>()
+                .is_some()
+        );
     }
 
     #[tokio::test]

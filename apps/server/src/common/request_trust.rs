@@ -480,7 +480,6 @@ pub(crate) async fn enforce_response_cookie_security(
     response
 }
 
-
 pub fn extract_effective_proto(
     headers: &HeaderMap,
     peer_ip: Option<IpAddr>,

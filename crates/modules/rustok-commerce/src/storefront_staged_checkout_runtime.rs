@@ -241,7 +241,8 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
     if checkout_input.region_id.is_none() {
         checkout_input.region_id = cart.region_id;
     }
-    let customer_id = resolve_customer_id(runtime, tenant_id, request_context, auth.as_ref()).await?;
+    let customer_id =
+        resolve_customer_id(runtime, tenant_id, request_context, auth.as_ref()).await?;
     if cart.customer_id.is_some() && cart.customer_id != customer_id {
         if auth.is_none() {
             return Err(StorefrontStagedCheckoutRuntimeError::AuthenticationRequired);
@@ -352,10 +353,16 @@ async fn resolve_customer_id(
     let Some(auth) = auth else {
         return Ok(None);
     };
-    let context = crate::storefront_customer::authenticated_customer_context(tenant_id, request, auth);
+    let context =
+        crate::storefront_customer::authenticated_customer_context(tenant_id, request, auth);
     match crate::storefront_customer::read_authenticated_customer(
-        runtime.customer_read_port(), context.clone(), tenant_id, auth,
-    ).await {
+        runtime.customer_read_port(),
+        context.clone(),
+        tenant_id,
+        auth,
+    )
+    .await
+    {
         Ok(customer) => Ok(Some(customer.id)),
         Err(error) if crate::storefront_customer::customer_identity_missing(&error) => Ok(None),
         Err(error) => Err(map_owner_port_error(

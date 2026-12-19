@@ -14,8 +14,8 @@ use rustok_api::search_publication::SearchPublicationCopy;
 use rustok_core::{Error, Result, table_search::postgres_web_query};
 use rustok_search_ports::embedded::{
     MAX_PRODUCT_AXIS_FACET_BUCKETS, MAX_PRODUCT_AXIS_FACET_OPTIONS, MAX_PRODUCT_AXIS_FACETS,
-    MAX_PRODUCT_AXIS_READ_PRODUCTS, MAX_PRODUCT_AXIS_READ_VARIANTS,
-    ProductAxisReadAdmission, ProductAxisReadScope, ProductAxisWitness,
+    MAX_PRODUCT_AXIS_READ_PRODUCTS, MAX_PRODUCT_AXIS_READ_VARIANTS, ProductAxisReadAdmission,
+    ProductAxisReadScope, ProductAxisWitness,
 };
 
 use crate::TrustedStorefrontChannel;
@@ -180,31 +180,51 @@ impl PgSearchEngine {
         admit: F,
     ) -> Result<SearchResult>
     where
-        F: for<'tx> FnOnce(&'tx DatabaseTransaction, &'tx ProductAxisReadScope) -> AxisAdmissionFuture<'tx> + Send,
+        F: for<'tx> FnOnce(
+                &'tx DatabaseTransaction,
+                &'tx ProductAxisReadScope,
+            ) -> AxisAdmissionFuture<'tx>
+            + Send,
     {
         if query.query.trim().is_empty() {
-            return Err(Error::Validation("Product axis search requires search text".into()));
+            return Err(Error::Validation(
+                "Product axis search requires search text".into(),
+            ));
         }
         if !query.published_only
             || query.channel_id.is_some()
             || !query.locale.as_deref().is_some_and(|locale| {
                 rustok_api::normalize_locale_tag(locale).as_deref() == Some(locale)
             })
-            || !audience_scope.gated_source_modules().iter().any(|source| source == "commerce")
-            || audience_scope.exact_copies.iter().any(|(source, _, _)| source == "commerce")
+            || !audience_scope
+                .gated_source_modules()
+                .iter()
+                .any(|source| source == "commerce")
+            || audience_scope
+                .exact_copies
+                .iter()
+                .any(|(source, _, _)| source == "commerce")
         {
             return Err(Error::Validation(
                 "Product axis search requires admitted neutral public Product scope and an exact locale".into(),
             ));
         }
-        if audience_scope.authorized_documents().iter().filter(|(source, _)| source == "commerce").count()
+        if audience_scope
+            .authorized_documents()
+            .iter()
+            .filter(|(source, _)| source == "commerce")
+            .count()
             > MAX_PRODUCT_AXIS_READ_PRODUCTS
         {
-            return Err(Error::Validation("Product axis audience exceeds its read budget".into()));
+            return Err(Error::Validation(
+                "Product axis audience exceeds its read budget".into(),
+            ));
         }
         let selection = ProductAxisFilter::new(pairs)?;
         if facet_axes.len() > MAX_PRODUCT_AXIS_FACETS || facet_axes.iter().any(uuid::Uuid::is_nil) {
-            return Err(Error::Validation("Invalid Product axis facet request".into()));
+            return Err(Error::Validation(
+                "Invalid Product axis facet request".into(),
+            ));
         }
         let neutral = TrustedStorefrontChannel::default();
         let axes = ProductAxisRequest {
@@ -265,20 +285,33 @@ impl PgSearchEngine {
             .await
             .map_err(Error::Database)?;
         let product_axes = match product_axes {
-            Some(ProductAxisRequest { mut selection, facets, admit }) => {
-                let audience = audience_scope.ok_or_else(|| Error::Internal(
-                    "Product axis search lost its authorized audience".into(),
-                ))?;
+            Some(ProductAxisRequest {
+                mut selection,
+                facets,
+                admit,
+            }) => {
+                let audience = audience_scope.ok_or_else(|| {
+                    Error::Internal("Product axis search lost its authorized audience".into())
+                })?;
                 let scope = ProductAxisReadScope {
                     tenant_id,
                     locale: locale.clone(),
-                    products: audience.authorized_documents().iter()
+                    products: audience
+                        .authorized_documents()
+                        .iter()
                         .filter(|(source, _)| source == "commerce")
-                        .map(|(_, id)| *id).collect(),
+                        .map(|(_, id)| *id)
+                        .collect(),
                 };
                 let admission = admit(&tx, &scope).await?;
-                if admission.products.keys().any(|id| scope.products.binary_search(id).is_err()) {
-                    return Err(Error::Internal("Product axis admission returned a foreign Product".into()));
+                if admission
+                    .products
+                    .keys()
+                    .any(|id| scope.products.binary_search(id).is_err())
+                {
+                    return Err(Error::Internal(
+                        "Product axis admission returned a foreign Product".into(),
+                    ));
                 }
                 ensure_product_axis_documents_current(&tx, &scope, &admission.products).await?;
                 selection.set_admission(facets, admission)?;
@@ -304,7 +337,10 @@ impl PgSearchEngine {
         // Keep hits and facets in one ranked corpus rather than replacing
         // those exact-text choices with typo candidates.
         if result.total == 0
-            && !result.facets.iter().any(|group| group.name.starts_with("axis:"))
+            && !result
+                .facets
+                .iter()
+                .any(|group| group.name.starts_with("axis:"))
             && should_run_typo_fallback(&trimmed_query)
         {
             result = run_typo_tolerant_search(&tx, &request).await?;
@@ -863,7 +899,11 @@ async fn query_product_axis_facets(
             .into(),
         );
         let same_sku = sku_matches_axes_sql(&format!("${param}::jsonb -> 'axes'"));
-        let sku_gate = if request.named.is_some() { NAMED_SKU_SQL } else { "TRUE" };
+        let sku_gate = if request.named.is_some() {
+            NAMED_SKU_SQL
+        } else {
+            "TRUE"
+        };
         let sql = format!(
             r#"{cte}
              SELECT CONCAT('axis:', ${param}::jsonb ->> 'axis_id') AS facet_name,
@@ -956,7 +996,8 @@ async fn execute_ranked_search(
             let mut next = 4 + root.values.len();
             let ids: Vec<_> = axes.admission.products.keys().copied().collect();
             let params = bind_uuid_list(&ids, &mut root.values, &mut next);
-            root.clause.push_str(&format!(" AND ranked.id IN ({params})"));
+            root.clause
+                .push_str(&format!(" AND ranked.id IN ({params})"));
         }
     }
     let mut filters = root.clone();
@@ -1151,8 +1192,12 @@ async fn query_product_attribute_facets(
 ) -> Result<Vec<SearchFacetGroup>> {
     let mut attribute_facet_values = base_values;
     let mut next_param = 4 + filters.values.len();
-    let attribute_facet_scope =
-        channel_scope_clause("attribute_value", query, &mut attribute_facet_values, &mut next_param);
+    let attribute_facet_scope = channel_scope_clause(
+        "attribute_value",
+        query,
+        &mut attribute_facet_values,
+        &mut next_param,
+    );
     let attribute_facets_statement = Statement::from_sql_and_values(
         DbBackend::Postgres,
         build_product_attribute_facets_sql(cte, &filters.clause, &attribute_facet_scope),
@@ -1654,7 +1699,10 @@ mod tests {
         assert!(filters.clause.contains("($4::jsonb -> 'categories')"));
         assert!(filters.clause.contains("sku.value -> 'axis_values'"));
         assert!(!filters.clause.contains(&pair.1.to_string()));
-        assert_eq!(axes.axes[&pair.0], std::collections::BTreeSet::from([pair.1]));
+        assert_eq!(
+            axes.axes[&pair.0],
+            std::collections::BTreeSet::from([pair.1])
+        );
         assert!(super::ProductAxisFilter::new(&[(Uuid::nil(), pair.1)]).is_err());
         assert!(super::ProductAxisFilter::new(&[pair; 161]).is_err());
         let nine_axes: Vec<_> = (1..=9).map(|id| (Uuid::from_u128(id), pair.1)).collect();
@@ -1671,20 +1719,41 @@ mod tests {
         let axis = Uuid::from_u128(1);
         let wanted = BTreeSet::from([axis]);
         let mut filter = super::ProductAxisFilter::new(&[]).unwrap();
-        assert!(filter.set_admission(wanted.clone(), ProductAxisReadAdmission::default()).is_err());
-        assert!(filter.set_admission(wanted.clone(), ProductAxisReadAdmission {
-            products: BTreeMap::new(),
-            categories: Vec::new(),
-            facets: BTreeMap::from([(axis, ProductAxisFacetAdmission {
-                categories: Vec::new(),
-                options: vec![Uuid::nil()],
-            })]),
-        }).is_err());
-        assert!(filter.set_admission(wanted, ProductAxisReadAdmission {
-            products: BTreeMap::new(),
-            categories: Vec::new(),
-            facets: BTreeMap::from([(axis, ProductAxisFacetAdmission::default())]),
-        }).is_ok()); // Explicitly admitted with no eligible categories or options.
+        assert!(
+            filter
+                .set_admission(wanted.clone(), ProductAxisReadAdmission::default())
+                .is_err()
+        );
+        assert!(
+            filter
+                .set_admission(
+                    wanted.clone(),
+                    ProductAxisReadAdmission {
+                        products: BTreeMap::new(),
+                        categories: Vec::new(),
+                        facets: BTreeMap::from([(
+                            axis,
+                            ProductAxisFacetAdmission {
+                                categories: Vec::new(),
+                                options: vec![Uuid::nil()],
+                            }
+                        )]),
+                    }
+                )
+                .is_err()
+        );
+        assert!(
+            filter
+                .set_admission(
+                    wanted,
+                    ProductAxisReadAdmission {
+                        products: BTreeMap::new(),
+                        categories: Vec::new(),
+                        facets: BTreeMap::from([(axis, ProductAxisFacetAdmission::default())]),
+                    }
+                )
+                .is_ok()
+        ); // Explicitly admitted with no eligible categories or options.
     }
 
     #[test]

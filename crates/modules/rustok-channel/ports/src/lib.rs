@@ -17,6 +17,7 @@ use uuid::Uuid;
 mod active_identity;
 mod active_selection;
 mod admin_options;
+mod homepage_read;
 #[cfg(feature = "embedded-read")]
 mod index_identity_transaction;
 mod locale_prefix;
@@ -25,7 +26,6 @@ mod public_options;
 #[cfg(feature = "embedded-read")]
 mod reference_read;
 mod section_routes;
-mod homepage_read;
 mod shop_routes;
 mod stored_admission;
 mod write_reference;
@@ -53,6 +53,10 @@ pub use public_options::{
     ActiveChannelOption, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort,
 };
 
+pub use homepage_read::{
+    CHANNEL_HOMEPAGE_READ_CLAIM, ChannelHomepageAssignment, ChannelHomepageReadPort,
+    ChannelHomepageSelection, ChannelHomepageSlot,
+};
 #[cfg(feature = "embedded-read")]
 pub use index_identity_transaction::ChannelIndexIdentityTransactionReadPort;
 #[cfg(feature = "embedded-read")]
@@ -62,10 +66,6 @@ pub use reference_read::{
 pub use section_routes::{
     CHANNEL_SECTION_ROUTES_READ_CLAIM, ChannelSectionAliases, ChannelSectionRoutesReadPort,
     DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT,
-};
-pub use homepage_read::{
-    CHANNEL_HOMEPAGE_READ_CLAIM, ChannelHomepageAssignment, ChannelHomepageReadPort,
-    ChannelHomepageSelection, ChannelHomepageSlot,
 };
 pub use shop_routes::{
     CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelShopLocaleRoute, ChannelShopRoutes,
@@ -259,10 +259,18 @@ mod tests {
             vec!["x".repeat(MAX_CHANNEL_INDEX_SLUG_BYTES)],
             vec!["канал".to_owned()],
         ] {
-            assert!(ChannelIndexIdentitySelector::Slugs(slugs).validate().is_ok());
+            assert!(
+                ChannelIndexIdentitySelector::Slugs(slugs)
+                    .validate()
+                    .is_ok()
+            );
         }
         assert!(ChannelIndexIdentitySelector::All.validate().is_ok());
-        assert!(ChannelIndexIdentitySelector::GenerationOnly.validate().is_ok());
+        assert!(
+            ChannelIndexIdentitySelector::GenerationOnly
+                .validate()
+                .is_ok()
+        );
     }
 
     #[test]
@@ -275,16 +283,44 @@ mod tests {
             generation: 1,
             channel_ids: vec![first, second],
         };
-        assert!(snapshot.validate_for(tenant, &ChannelIndexIdentitySelector::All).is_ok());
-        assert!(snapshot.validate_for(tenant, &ChannelIndexIdentitySelector::GenerationOnly).is_err());
-        assert!(snapshot.validate_for(Uuid::new_v4(), &ChannelIndexIdentitySelector::All).is_err());
+        assert!(
+            snapshot
+                .validate_for(tenant, &ChannelIndexIdentitySelector::All)
+                .is_ok()
+        );
+        assert!(
+            snapshot
+                .validate_for(tenant, &ChannelIndexIdentitySelector::GenerationOnly)
+                .is_err()
+        );
+        assert!(
+            snapshot
+                .validate_for(Uuid::new_v4(), &ChannelIndexIdentitySelector::All)
+                .is_err()
+        );
         for invalid in [
-            ChannelIndexIdentitySnapshot { generation: 0, ..snapshot.clone() },
-            ChannelIndexIdentitySnapshot { channel_ids: vec![second, first], ..snapshot.clone() },
-            ChannelIndexIdentitySnapshot { channel_ids: vec![first, first], ..snapshot.clone() },
-            ChannelIndexIdentitySnapshot { channel_ids: vec![Uuid::nil()], ..snapshot.clone() },
+            ChannelIndexIdentitySnapshot {
+                generation: 0,
+                ..snapshot.clone()
+            },
+            ChannelIndexIdentitySnapshot {
+                channel_ids: vec![second, first],
+                ..snapshot.clone()
+            },
+            ChannelIndexIdentitySnapshot {
+                channel_ids: vec![first, first],
+                ..snapshot.clone()
+            },
+            ChannelIndexIdentitySnapshot {
+                channel_ids: vec![Uuid::nil()],
+                ..snapshot.clone()
+            },
         ] {
-            assert!(invalid.validate_for(tenant, &ChannelIndexIdentitySelector::All).is_err());
+            assert!(
+                invalid
+                    .validate_for(tenant, &ChannelIndexIdentitySelector::All)
+                    .is_err()
+            );
         }
     }
 }

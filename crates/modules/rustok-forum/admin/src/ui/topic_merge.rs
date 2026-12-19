@@ -1,6 +1,6 @@
+use super::root::ForumAdminScope;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
-use super::root::ForumAdminScope;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 
@@ -110,9 +110,11 @@ pub fn ForumTopicMergeAdmin() -> impl IntoView {
             )
         },
         move |(token, tenant, locale, _generation)| async move {
-            auth_scope.read(async move {
-                transport::fetch_topic_merge_candidates(token, tenant, locale).await
-            }).await
+            auth_scope
+                .read(async move {
+                    transport::fetch_topic_merge_candidates(token, tenant, locale).await
+                })
+                .await
         },
     );
 
@@ -133,7 +135,9 @@ pub fn ForumTopicMergeAdmin() -> impl IntoView {
         let error_target_label = error_target_label.clone();
         move |event: SubmitEvent| {
             event.prevent_default();
-            if !auth_scope.current() || busy.get_untracked() { return; }
+            if !auth_scope.current() || busy.get_untracked() {
+                return;
+            }
             set_error.set(None);
             let Some(Ok(items)) = submit_candidates.get_untracked() else {
                 set_error.set(Some(error_candidates_label.clone()));

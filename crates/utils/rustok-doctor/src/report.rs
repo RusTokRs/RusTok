@@ -52,7 +52,11 @@ pub(crate) fn ast_status(failures: &[AstParseFailure]) -> Vec<String> {
         failures.len()
     )];
     lines.extend(failures.iter().map(|failure| {
-        let phase = if failure.baseline { "baseline" } else { "current" };
+        let phase = if failure.baseline {
+            "baseline"
+        } else {
+            "current"
+        };
         format!("- {phase} {:?}: {:?}", failure.file, failure.message)
     }));
     lines
@@ -74,7 +78,10 @@ fn groups(findings: &[Finding]) -> BTreeMap<GroupKey<'_>, Vec<&Finding>> {
 fn module(path: &str) -> &str {
     let mut parts = path.split('/');
     while let Some(part) = parts.next() {
-        if matches!(part, "modules" | "libs" | "workers" | "apps" | "ui" | "tools" | "utils") {
+        if matches!(
+            part,
+            "modules" | "libs" | "workers" | "apps" | "ui" | "tools" | "utils"
+        ) {
             return parts.next().unwrap_or("root");
         }
     }
@@ -132,18 +139,30 @@ pub(crate) fn print(
     score: bool,
     stdout: &mut impl Write,
 ) -> io::Result<()> {
-    writeln!(stdout, "======================================================================")?;
+    writeln!(
+        stdout,
+        "======================================================================"
+    )?;
     writeln!(stdout, " RusToK Domain Hygiene & Anti-Slop Scanner")?;
-    writeln!(stdout, " Canonical Reference: docs/standards/logic-hygiene-patterns.md")?;
+    writeln!(
+        stdout,
+        " Canonical Reference: docs/standards/logic-hygiene-patterns.md"
+    )?;
     writeln!(stdout, " Target: {}", text_value(target))?;
-    writeln!(stdout, "======================================================================")?;
+    writeln!(
+        stdout,
+        "======================================================================"
+    )?;
     writeln!(
         stdout,
         "Scanned {count} Rust file(s). Found {} finding(s).\n",
         findings.len()
     )?;
     if findings.is_empty() {
-        writeln!(stdout, "No findings for the selected rules and source files.")?;
+        writeln!(
+            stdout,
+            "No findings for the selected rules and source files."
+        )?;
         return Ok(());
     }
     if summary_only || score || count > 30 {
@@ -157,7 +176,12 @@ pub(crate) fn print(
             writeln!(
                 stdout,
                 "{:<34} | {:>4} | {:>4} | {:>4} | {:>15} | {}",
-                text_value(name), values[0], values[1], values[2], values[3], values[4]
+                text_value(name),
+                values[0],
+                values[1],
+                values[2],
+                values[3],
+                values[4]
             )?;
         }
     }
@@ -190,7 +214,11 @@ pub(crate) fn print(
             writeln!(stdout)?;
         }
         if items.len() > 10 {
-            writeln!(stdout, "  ... and {} more occurrences omitted.\n", items.len() - 10)?;
+            writeln!(
+                stdout,
+                "  ... and {} more occurrences omitted.\n",
+                items.len() - 10
+            )?;
         }
     }
     Ok(())
@@ -237,7 +265,8 @@ pub(crate) fn csv(findings: &[Finding]) -> Result<String, String> {
 // Keep table separators and inline-code delimiters structural, even when
 // paths, compiler diagnostics or source snippets contain those characters.
 fn markdown_cell(value: &str) -> String {
-    value.replace('\\', "\\\\")
+    value
+        .replace('\\', "\\\\")
         .replace('|', "\\|")
         .replace('`', "'")
         .replace('\r', "\\r")
@@ -284,7 +313,11 @@ pub(crate) fn markdown(
         lines.extend([build_status(success).to_owned(), String::new()]);
     }
     if !ast_failures.is_empty() {
-        lines.extend(ast_status(ast_failures).iter().map(|line| markdown_prose(line)));
+        lines.extend(
+            ast_status(ast_failures)
+                .iter()
+                .map(|line| markdown_prose(line)),
+        );
         lines.push(String::new());
     }
     lines.extend([
@@ -304,7 +337,12 @@ pub(crate) fn markdown(
     for (name, values) in scorecard(findings) {
         lines.push(format!(
             "| `{}` | {} | {} | {} | {} | {} |",
-            markdown_cell(name), values[0], values[1], values[2], values[3], values[4]
+            markdown_cell(name),
+            values[0],
+            values[1],
+            values[2],
+            values[3],
+            values[4]
         ));
     }
     lines.extend([
@@ -405,7 +443,9 @@ pub(crate) fn patch(
                 let metadata = fs::symlink_metadata(&current)
                     .map_err(|error| format!("{}: {error}", current.display()))?;
                 if metadata.file_type().is_symlink() {
-                    return Err(format!("--patch source is a symbolic link or below one: {file}"));
+                    return Err(format!(
+                        "--patch source is a symbolic link or below one: {file}"
+                    ));
                 }
             }
         }

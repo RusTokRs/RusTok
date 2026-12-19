@@ -1,8 +1,8 @@
 mod artifact_integrity_audit;
 mod artifact_repair;
 mod builder_rollout;
-mod mutation;
 mod homepage_assignments;
+mod mutation;
 mod query;
 mod runtime_data;
 

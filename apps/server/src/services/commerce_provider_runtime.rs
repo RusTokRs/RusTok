@@ -48,7 +48,9 @@ pub fn attach_commerce_provider_registries(
             .or_else(|| server.shared_get::<Arc<dyn CustomerReadPort>>());
         #[cfg(feature = "mod-customer")]
         let port = port.or_else(|| {
-            Some(rustok_customer::in_process_customer_read_port(server.db_clone()))
+            Some(rustok_customer::in_process_customer_read_port(
+                server.db_clone(),
+            ))
         });
         if let Some(port) = port {
             server.shared_insert(port.clone());
@@ -59,32 +61,33 @@ pub fn attach_commerce_provider_registries(
     };
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
-    let host = {
-        use rustok_payment::{
-            CheckoutPaymentCompensationPort, InProcessCheckoutPaymentCompensationPort,
-            providers::PaymentProviderRegistry,
-        };
-        use std::sync::Arc;
+    let host =
+        {
+            use rustok_payment::{
+                CheckoutPaymentCompensationPort, InProcessCheckoutPaymentCompensationPort,
+                providers::PaymentProviderRegistry,
+            };
+            use std::sync::Arc;
 
-        let port = host
-            .shared_get::<Arc<dyn CheckoutPaymentCompensationPort>>()
-            .or_else(|| server.shared_get::<Arc<dyn CheckoutPaymentCompensationPort>>())
-            .or_else(|| {
-                host.shared_get::<PaymentProviderRegistry>().map(|registry| {
+            let port =
+                host.shared_get::<Arc<dyn CheckoutPaymentCompensationPort>>()
+                    .or_else(|| server.shared_get::<Arc<dyn CheckoutPaymentCompensationPort>>())
+                    .or_else(|| {
+                        host.shared_get::<PaymentProviderRegistry>().map(|registry| {
                     Arc::new(InProcessCheckoutPaymentCompensationPort::with_provider_registry(
                         server.db_clone(),
                         registry,
                     )) as Arc<dyn CheckoutPaymentCompensationPort>
                 })
-            });
-        match port {
-            Some(port) => {
-                server.shared_insert(port.clone());
-                host.with_shared_value(port)
+                    });
+            match port {
+                Some(port) => {
+                    server.shared_insert(port.clone());
+                    host.with_shared_value(port)
+                }
+                None => host,
             }
-            None => host,
-        }
-    };
+        };
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let payment_bindings = host
@@ -341,7 +344,9 @@ pub fn attach_commerce_provider_registries(
             .map(CommerceFulfillmentLifecycleReadRuntime::from_module_reader)
             .or_else(|| host.shared_get::<CommerceFulfillmentLifecycleReadRuntime>())
             .or_else(|| server.shared_get::<CommerceFulfillmentLifecycleReadRuntime>())
-            .unwrap_or_else(|| CommerceFulfillmentLifecycleReadRuntime::in_process(server.db_clone()));
+            .unwrap_or_else(|| {
+                CommerceFulfillmentLifecycleReadRuntime::in_process(server.db_clone())
+            });
         server.shared_insert(runtime.clone());
         host.with_shared_value(runtime)
     };
@@ -531,7 +536,9 @@ pub fn attach_commerce_provider_registries(
         host.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>()
             .or_else(|| server.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>())
             .map(|factory| (factory.0)(server.db_clone()))
-            .unwrap_or_else(|| rustok_distribution::in_process_product_taxonomy_port(server.db_clone())),
+            .unwrap_or_else(|| {
+                rustok_distribution::in_process_product_taxonomy_port(server.db_clone())
+            }),
     );
 
     #[cfg(feature = "mod-product")]
@@ -581,7 +588,9 @@ pub fn attach_commerce_provider_registries(
         let events = host
             .shared_get::<rustok_core::events::TransactionalEventBus>()
             .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())
-            .ok_or_else(|| composition_unavailable("TransactionalEventBus", "InventoryCheckoutRuntime"))?;
+            .ok_or_else(|| {
+                composition_unavailable("TransactionalEventBus", "InventoryCheckoutRuntime")
+            })?;
         let inventory = server.shared_get_or_insert_with(|| {
             rustok_inventory::InventoryCheckoutRuntime::in_process(server.db_clone(), events)
         });
@@ -1023,8 +1032,16 @@ mod product_catalog_read_port_tests {
         let attached = attach_commerce_provider_registries(host, &server).unwrap();
 
         assert_eq!(CALLS.load(Ordering::Relaxed), 1);
-        assert!(attached.shared_get::<rustok_product::ProductCatalogReadRuntime>().is_some());
-        assert!(attached.shared_get::<rustok_product::ProductCatalogCommandRuntime>().is_some());
+        assert!(
+            attached
+                .shared_get::<rustok_product::ProductCatalogReadRuntime>()
+                .is_some()
+        );
+        assert!(
+            attached
+                .shared_get::<rustok_product::ProductCatalogCommandRuntime>()
+                .is_some()
+        );
     }
 
     #[tokio::test]

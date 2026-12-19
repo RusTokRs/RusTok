@@ -360,11 +360,27 @@ mod tests {
         };
         assert_eq!(
             retained_search_form_pairs(&route.query),
-            [("custom".to_string(), "".to_string()), ("source_modules".to_string(), "blog".to_string())]
+            [
+                ("custom".to_string(), "".to_string()),
+                ("source_modules".to_string(), "blog".to_string())
+            ]
         );
-        let href = search_suggestion_href(&route, SearchSuggestionNavigation::SearchQuery("a & b".into())).unwrap();
-        assert_eq!(href, "/fr-CA/modules/search?category_ids=one&custom=&q=a+%26+b&sort_desc=true&source_modules=blog");
-        assert!(search_suggestion_href(&route, SearchSuggestionNavigation::SearchQuery("x".repeat(16 * 1024))).is_none());
+        let href = search_suggestion_href(
+            &route,
+            SearchSuggestionNavigation::SearchQuery("a & b".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            href,
+            "/fr-CA/modules/search?category_ids=one&custom=&q=a+%26+b&sort_desc=true&source_modules=blog"
+        );
+        assert!(
+            search_suggestion_href(
+                &route,
+                SearchSuggestionNavigation::SearchQuery("x".repeat(16 * 1024))
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -714,10 +730,19 @@ pub fn retained_search_form_pairs(
     query: &std::collections::BTreeMap<String, String>,
 ) -> Vec<(String, String)> {
     const FORM_FIELDS: &[&str] = &[
-        "q", "preset", "channel_id", "category_ids", "attribute_code",
-        "attribute_values", "attribute_min", "attribute_max", "sort_attribute_code", "sort_desc",
+        "q",
+        "preset",
+        "channel_id",
+        "category_ids",
+        "attribute_code",
+        "attribute_values",
+        "attribute_min",
+        "attribute_max",
+        "sort_attribute_code",
+        "sort_desc",
     ];
-    query.iter()
+    query
+        .iter()
         .filter(|(key, _)| !FORM_FIELDS.contains(&key.as_str()))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect()
@@ -733,14 +758,25 @@ pub fn search_suggestion_href(
             let mut pairs = route.query.clone();
             pairs.remove("preset");
             match normalized_search_query(&query) {
-                Some(query) => { pairs.insert("q".to_string(), query); }
-                None => { pairs.remove("q"); }
+                Some(query) => {
+                    pairs.insert("q".to_string(), query);
+                }
+                None => {
+                    pairs.remove("q");
+                }
             }
-            let borrowed = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>();
+            let borrowed = pairs
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect::<Vec<_>>();
             let encoded = rustok_ui_core::encode_ui_query_pairs(&borrowed);
             rustok_ui_core::decode_single_value_ui_query(&encoded).ok()?;
             let base = route.module_route_base("search");
-            Some(if encoded.is_empty() { base } else { format!("{base}?{encoded}") })
+            Some(if encoded.is_empty() {
+                base
+            } else {
+                format!("{base}?{encoded}")
+            })
         }
     }
 }
@@ -1176,35 +1212,60 @@ impl ProductCatalogRoute {
         facet_axes: &str,
         axis_values: &str,
     ) -> Self {
-        let page = if page.len() <= 4 && !page.starts_with('0') && page.bytes().all(|b| b.is_ascii_digit()) {
-            page.parse::<i32>().unwrap_or(1).min(PRODUCT_CATALOG_MAX_PAGE)
-        } else { 1 };
+        let page = if page.len() <= 4
+            && !page.starts_with('0')
+            && page.bytes().all(|b| b.is_ascii_digit())
+        {
+            page.parse::<i32>()
+                .unwrap_or(1)
+                .min(PRODUCT_CATALOG_MAX_PAGE)
+        } else {
+            1
+        };
         Self {
-            query: query.trim().to_owned(), page, in_stock_only: in_stock == "true",
+            query: query.trim().to_owned(),
+            page,
+            in_stock_only: in_stock == "true",
             facet_axes: parse_csv(facet_axes),
-            axis_values: parse_csv(axis_values).into_iter().map(|term| {
-                let (attribute_id, option_id) = term.split_once(':').unwrap_or((&term, ""));
-                (attribute_id.to_owned(), option_id.to_owned())
-            }).collect(),
+            axis_values: parse_csv(axis_values)
+                .into_iter()
+                .map(|term| {
+                    let (attribute_id, option_id) = term.split_once(':').unwrap_or((&term, ""));
+                    (attribute_id.to_owned(), option_id.to_owned())
+                })
+                .collect(),
         }
     }
 
     pub fn request(&self) -> Option<crate::model::ProductCatalogSearchInput> {
-        if self.query.is_empty() { return None; }
+        if self.query.is_empty() {
+            return None;
+        }
         Some(crate::model::ProductCatalogSearchInput {
-            query: self.query.clone(), limit: Some(PRODUCT_CATALOG_PAGE_SIZE),
+            query: self.query.clone(),
+            limit: Some(PRODUCT_CATALOG_PAGE_SIZE),
             offset: Some((self.page - 1) * PRODUCT_CATALOG_PAGE_SIZE),
-            axis_values: self.axis_values.iter().map(|(attribute_id, option_id)|
-                crate::model::ProductCatalogAxisInput {
-                    attribute_id: attribute_id.clone(), option_id: option_id.clone(),
-                }
-            ).collect(),
-            facet_axes: self.facet_axes.clone(), in_stock_only: self.in_stock_only,
+            axis_values: self
+                .axis_values
+                .iter()
+                .map(
+                    |(attribute_id, option_id)| crate::model::ProductCatalogAxisInput {
+                        attribute_id: attribute_id.clone(),
+                        option_id: option_id.clone(),
+                    },
+                )
+                .collect(),
+            facet_axes: self.facet_axes.clone(),
+            in_stock_only: self.in_stock_only,
         })
     }
 
     pub fn axis_terms(&self) -> String {
-        self.axis_values.iter().map(|(axis, option)| format!("{axis}:{option}")).collect::<Vec<_>>().join(",")
+        self.axis_values
+            .iter()
+            .map(|(axis, option)| format!("{axis}:{option}"))
+            .collect::<Vec<_>>()
+            .join(",")
     }
 
     pub fn href(&self, base: &str) -> String {
@@ -1212,10 +1273,18 @@ impl ProductCatalogRoute {
         let facets = self.facet_axes.join(",");
         let axes = self.axis_terms();
         let mut query = vec![("scope", "catalog"), ("q", &self.query)];
-        if self.in_stock_only { query.push(("in_stock", "true")); }
-        if !facets.is_empty() { query.push(("sku_facets", &facets)); }
-        if !axes.is_empty() { query.push(("sku_axes", &axes)); }
-        if self.page > 1 { query.push(("page", &page)); }
+        if self.in_stock_only {
+            query.push(("in_stock", "true"));
+        }
+        if !facets.is_empty() {
+            query.push(("sku_facets", &facets));
+        }
+        if !axes.is_empty() {
+            query.push(("sku_axes", &axes));
+        }
+        if self.page > 1 {
+            query.push(("page", &page));
+        }
         format!("{base}?{}", rustok_ui_core::encode_ui_query_pairs(&query))
     }
 
@@ -1232,12 +1301,25 @@ impl ProductCatalogRoute {
     }
 
     pub fn previous_href(&self, base: &str) -> Option<String> {
-        (self.page > 1).then(|| Self { page: self.page - 1, ..self.clone() }.href(base))
+        (self.page > 1).then(|| {
+            Self {
+                page: self.page - 1,
+                ..self.clone()
+            }
+            .href(base)
+        })
     }
 
     pub fn next_href(&self, base: &str, total: u64) -> Option<String> {
-        (self.page < PRODUCT_CATALOG_MAX_PAGE && ((self.page * PRODUCT_CATALOG_PAGE_SIZE) as u64) < total)
-            .then(|| Self { page: self.page + 1, ..self.clone() }.href(base))
+        (self.page < PRODUCT_CATALOG_MAX_PAGE
+            && ((self.page * PRODUCT_CATALOG_PAGE_SIZE) as u64) < total)
+            .then(|| {
+                Self {
+                    page: self.page + 1,
+                    ..self.clone()
+                }
+                .href(base)
+            })
     }
 }
 
@@ -1247,9 +1329,13 @@ mod product_catalog_tests {
 
     #[test]
     fn catalog_links_retain_only_catalog_filters_and_reset_page_on_axis_changes() {
-        let route = ProductCatalogRoute::parse(" chair & lamp ", "2", "true", "color,size", "color:red");
+        let route =
+            ProductCatalogRoute::parse(" chair & lamp ", "2", "true", "color,size", "color:red");
         let input = route.request().unwrap();
-        assert_eq!((input.query.as_str(), input.limit, input.offset), ("chair & lamp", Some(12), Some(12)));
+        assert_eq!(
+            (input.query.as_str(), input.limit, input.offset),
+            ("chair & lamp", Some(12), Some(12))
+        );
         assert!(input.in_stock_only);
         let base = "/en/modules/search";
         assert!(route.next_href(base, 24).is_none());
@@ -1260,6 +1346,10 @@ mod product_catalog_tests {
         assert!(href.contains("sku_facets=color%2Csize"));
         assert!(!href.contains("sku_axes"));
         assert!(!href.contains("page="));
-        assert!(ProductCatalogRoute::parse(" ", "0", "", "", "").request().is_none());
+        assert!(
+            ProductCatalogRoute::parse(" ", "0", "", "", "")
+                .request()
+                .is_none()
+        );
     }
 }

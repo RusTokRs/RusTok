@@ -6,7 +6,9 @@ mod create;
 mod document;
 mod helpers;
 mod homepage_options;
-pub(crate) use homepage_options::{HomepagePageOptions, HomepagePageOptionsFilter, list_homepage_page_options};
+pub(crate) use homepage_options::{
+    HomepagePageOptions, HomepagePageOptionsFilter, list_homepage_page_options,
+};
 mod inline_edit;
 mod inline_edit_feature;
 mod inline_edit_runtime;
@@ -117,12 +119,17 @@ pub(super) const PAGE_KIND: &str = "page";
 pub struct PageService {
     pub(super) db: DatabaseConnection,
     pub(super) event_bus: TransactionalEventBus,
-    pub(super) homepage_channel: Option<std::sync::Arc<dyn rustok_channel_ports::ChannelHomepageReadPort>>,
+    pub(super) homepage_channel:
+        Option<std::sync::Arc<dyn rustok_channel_ports::ChannelHomepageReadPort>>,
 }
 
 impl PageService {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        Self { db, event_bus, homepage_channel: None }
+        Self {
+            db,
+            event_bus,
+            homepage_channel: None,
+        }
     }
 
     pub(crate) fn database(&self) -> &DatabaseConnection {

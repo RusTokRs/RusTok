@@ -391,12 +391,21 @@ impl CheckoutInventoryReservationJournal {
                 checkout_inventory_reservation::Column::UpdatedAt,
                 Expr::current_timestamp(),
             )
-            .col_expr(checkout_inventory_reservation::Column::LastErrorCode, Expr::value(Option::<String>::None))
-            .col_expr(checkout_inventory_reservation::Column::LastErrorMessage, Expr::value(Option::<String>::None))
+            .col_expr(
+                checkout_inventory_reservation::Column::LastErrorCode,
+                Expr::value(Option::<String>::None),
+            )
+            .col_expr(
+                checkout_inventory_reservation::Column::LastErrorMessage,
+                Expr::value(Option::<String>::None),
+            )
             .filter(checkout_inventory_reservation::Column::TenantId.eq(tenant_id))
             .filter(checkout_inventory_reservation::Column::CheckoutOperationId.eq(operation_id))
             .filter(checkout_inventory_reservation::Column::ReservationId.eq(reservation_id))
-            .filter(checkout_inventory_reservation::Column::Status.eq(CheckoutInventoryReservationStatus::Planned.as_str()))
+            .filter(
+                checkout_inventory_reservation::Column::Status
+                    .eq(CheckoutInventoryReservationStatus::Planned.as_str()),
+            )
             .filter(checkout_inventory_reservation::Column::RetiredUnallocatedAt.is_null())
             .filter(checkout_inventory_reservation::Column::LocationId.is_null())
             .filter(checkout_inventory_reservation::Column::OrderLineItemId.is_null())

@@ -486,7 +486,10 @@ impl rustok_api::module_policy::ModuleEffectivePolicyReader for FixtureModulePol
     async fn resolve(
         &self,
         tenant_id: Uuid,
-    ) -> Result<rustok_api::ModuleEffectivePolicyView, rustok_api::module_policy::ModuleEffectivePolicyReaderError> {
+    ) -> Result<
+        rustok_api::ModuleEffectivePolicyView,
+        rustok_api::module_policy::ModuleEffectivePolicyReaderError,
+    > {
         use rustok_api::{
             ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
             ModuleEffectivePolicyView, module_policy::ModuleEffectivePolicyReaderError,
@@ -548,12 +551,20 @@ fn build_schema_with_region(
             db.clone(),
             event_bus.clone(),
         ))
-        .with_shared_value(rustok_api::module_policy::SharedModuleEffectivePolicyReader(
-            Arc::new(FixtureModulePolicy(db.clone())),
+        .with_shared_value(
+            rustok_api::module_policy::SharedModuleEffectivePolicyReader(Arc::new(
+                FixtureModulePolicy(db.clone()),
+            )),
+        )
+        .with_shared_value(rustok_channel::in_process_public_module_read_port(
+            db.clone(),
         ))
-        .with_shared_value(rustok_channel::in_process_public_module_read_port(db.clone()))
-        .with_shared_value(rustok_channel::in_process_stored_channel_admission_port(db.clone()))
-        .with_shared_value(rustok_channel::ports::in_process_active_selection_port(db.clone()));
+        .with_shared_value(rustok_channel::in_process_stored_channel_admission_port(
+            db.clone(),
+        ))
+        .with_shared_value(rustok_channel::ports::in_process_active_selection_port(
+            db.clone(),
+        ));
     let host = match region {
         Some(port) => host.with_shared_value(port),
         None => host,

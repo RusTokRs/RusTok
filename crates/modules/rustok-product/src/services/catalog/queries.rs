@@ -31,13 +31,13 @@ fn validate_storefront_price_snapshot(
     let products: HashSet<_> = variant_to_product.values().copied().collect();
     if prices.iter().any(|(product_id, price)| {
         !products.contains(product_id)
-            || currency_code.is_some_and(|currency| {
-                !price.currency_code.eq_ignore_ascii_case(currency.trim())
-            })
+            || currency_code
+                .is_some_and(|currency| !price.currency_code.eq_ignore_ascii_case(currency.trim()))
     }) {
         return Err(rustok_core::error::Error::Internal(
             "Pricing returned a catalog card price outside the requested scope".into(),
-        ).into());
+        )
+        .into());
     }
     Ok(())
 }
@@ -62,7 +62,10 @@ mod price_snapshot_tests {
         assert!(validate_storefront_price_snapshot(&mapping, Some("usd"), &prices).is_ok());
         assert!(validate_storefront_price_snapshot(&mapping, Some("EUR"), &prices).is_err());
         assert!(validate_storefront_price_snapshot(&mapping, None, &prices).is_ok());
-        assert!(validate_storefront_price_snapshot(&mapping, None, &HashMap::from([(foreign, price)])).is_err());
+        assert!(
+            validate_storefront_price_snapshot(&mapping, None, &HashMap::from([(foreign, price)]))
+                .is_err()
+        );
     }
 }
 
@@ -232,9 +235,16 @@ impl CatalogService {
         context: Option<&rustok_api::PortContext>,
     ) -> CommerceResult<StorefrontProductList> {
         self.list_published_products_with_axis_selection(
-            tenant_id, locale, fallback_locale, public_channel_slug, list_query, brand_id,
-            &rustok_product_ports::ProductVariantAxisSelection::default(), context,
-        ).await
+            tenant_id,
+            locale,
+            fallback_locale,
+            public_channel_slug,
+            list_query,
+            brand_id,
+            &rustok_product_ports::ProductVariantAxisSelection::default(),
+            context,
+        )
+        .await
     }
 
     /// Owner-local reference operation. Transport admission stays on the existing
@@ -272,7 +282,8 @@ impl CatalogService {
         if !axis_selection.is_empty() {
             if list_query.price_filter.is_some() || list_query.probe_price_filter {
                 return Err(CommerceError::Validation(
-                    "Scoped variant axis selection does not yet support catalog price filtering".into(),
+                    "Scoped variant axis selection does not yet support catalog price filtering"
+                        .into(),
                 ));
             }
             if self.category_parents_port.is_some() || self.taxonomy_port.is_none() {
@@ -282,7 +293,8 @@ impl CatalogService {
             }
         }
         if let Some(filter) = &list_query.price_filter {
-            filter.validate_against(list_query.currency_code.as_deref())
+            filter
+                .validate_against(list_query.currency_code.as_deref())
                 .map_err(|_| CommerceError::Validation("Invalid storefront price filter".into()))?;
         }
 
@@ -303,7 +315,9 @@ impl CatalogService {
                 query = query.filter(helpers::storefront_brand_condition(tenant_id, brand_id));
             }
             if let Some(tag_id) = list_query.tag_id {
-                query = query.filter(super::tags::storefront_product_tag_condition(tenant_id, tag_id));
+                query = query.filter(super::tags::storefront_product_tag_condition(
+                    tenant_id, tag_id,
+                ));
             }
             if let Some(category_id) = list_query.category_id {
                 // A storefront category filter selects the category and its live
@@ -339,7 +353,10 @@ impl CatalogService {
             // population before any attribute filters, so the UI never offers
             // an operation that only fits the current result page.
             let price_filter_available = if list_query.probe_price_filter {
-                Some(self.can_filter_storefront_prices(&tx, tenant_id, query.clone(), sql_deadline).await?)
+                Some(
+                    self.can_filter_storefront_prices(&tx, tenant_id, query.clone(), sql_deadline)
+                        .await?,
+                )
             } else {
                 None
             };
@@ -359,16 +376,25 @@ impl CatalogService {
             }
             if !axis_selection.is_empty() {
                 configure_catalog_read_sql(&tx, sql_deadline).await?;
-                if let Some(condition) = self.load_catalog_axis_conditions(
-                    &tx, tenant_id, axis_selection,
-                ).await? {
+                if let Some(condition) = self
+                    .load_catalog_axis_conditions(&tx, tenant_id, axis_selection)
+                    .await?
+                {
                     query = query.filter(condition);
                 }
             }
             let price_snapshot = match &list_query.price_filter {
-                Some(filter) => Some(self.match_storefront_price_filter(
-                    &tx, tenant_id, query.clone(), public_channel_slug, filter, sql_deadline,
-                ).await?),
+                Some(filter) => Some(
+                    self.match_storefront_price_filter(
+                        &tx,
+                        tenant_id,
+                        query.clone(),
+                        public_channel_slug,
+                        filter,
+                        sql_deadline,
+                    )
+                    .await?,
+                ),
                 None => None,
             };
             let total = if let Some(prices) = &price_snapshot {
@@ -445,12 +471,21 @@ impl CatalogService {
                 .await?;
             let price_from_by_product = if let Some(mut prices) = price_snapshot {
                 // Card prices are the same observation used to select the page.
-                product_ids.iter().filter_map(|id| prices.remove(id).map(|price| (*id, price))).collect()
+                product_ids
+                    .iter()
+                    .filter_map(|id| prices.remove(id).map(|price| (*id, price)))
+                    .collect()
             } else {
                 self.load_storefront_product_list_prices(
-                    &tx, tenant_id, &product_ids, list_query.currency_code.as_deref(),
-                    public_channel_slug, sql_deadline, None,
-                ).await?
+                    &tx,
+                    tenant_id,
+                    &product_ids,
+                    list_query.currency_code.as_deref(),
+                    public_channel_slug,
+                    sql_deadline,
+                    None,
+                )
+                .await?
             };
             Ok::<_, CommerceError>((
                 products,
@@ -891,7 +926,8 @@ impl CatalogService {
         if !self.embedded_price_filter_selected() {
             return Ok(false);
         }
-        let Some(ids) = Self::bounded_price_candidate_ids(txn, candidates, sql_deadline).await? else {
+        let Some(ids) = Self::bounded_price_candidate_ids(txn, candidates, sql_deadline).await?
+        else {
             return Ok(false);
         };
         if ids.is_empty() {
@@ -927,25 +963,41 @@ impl CatalogService {
         if !self.embedded_price_filter_selected() {
             return Err(rustok_core::error::Error::External(
                 "The selected Pricing profile cannot filter this catalog snapshot".into(),
-            ).into());
+            )
+            .into());
         }
-        let ids = Self::bounded_price_candidate_ids(txn, candidates, sql_deadline).await?
-            .ok_or_else(|| CommerceError::Validation("Narrow the catalog before filtering by price".into()))?;
+        let ids = Self::bounded_price_candidate_ids(txn, candidates, sql_deadline)
+            .await?
+            .ok_or_else(|| {
+                CommerceError::Validation("Narrow the catalog before filtering by price".into())
+            })?;
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
 
-        let mut prices = self.load_storefront_product_list_prices(
-            txn, tenant_id, &ids, Some(filter.currency_code()), public_channel_slug, sql_deadline,
-            Some(MAX_EMBEDDED_PRICE_VARIANTS),
-        ).await?;
+        let mut prices = self
+            .load_storefront_product_list_prices(
+                txn,
+                tenant_id,
+                &ids,
+                Some(filter.currency_code()),
+                public_channel_slug,
+                sql_deadline,
+                Some(MAX_EMBEDDED_PRICE_VARIANTS),
+            )
+            .await?;
 
-        if prices.values().any(|price| !price.currency_code.eq_ignore_ascii_case(filter.currency_code())
-            || price.amount < rust_decimal::Decimal::ZERO)
-        {
+        if prices.values().any(|price| {
+            !price
+                .currency_code
+                .eq_ignore_ascii_case(filter.currency_code())
+                || price.amount < rust_decimal::Decimal::ZERO
+        }) {
             return Err(rustok_core::error::Error::Internal(
-                "Pricing returned a card price outside the selected currency or amount domain".into(),
-            ).into());
+                "Pricing returned a card price outside the selected currency or amount domain"
+                    .into(),
+            )
+            .into());
         }
         prices.retain(|_, price| filter.contains(price.amount));
         Ok(prices)
@@ -970,7 +1022,9 @@ impl CatalogService {
         configure_catalog_read_sql(conn, sql_deadline).await?;
         let mut query = entities::product_variant::Entity::find()
             .filter(entities::product_variant::Column::TenantId.eq(tenant_id))
-            .filter(entities::product_variant::Column::ProductId.is_in(product_ids.iter().copied()));
+            .filter(
+                entities::product_variant::Column::ProductId.is_in(product_ids.iter().copied()),
+            );
         if let Some(limit) = max_variants {
             query = query.limit(limit + 1);
         }
@@ -992,14 +1046,15 @@ impl CatalogService {
             .map(|variant| (variant.id, variant.product_id))
             .collect();
         configure_catalog_read_sql(conn, sql_deadline).await?;
-        let prices = port.load_storefront_list_prices(
-            conn.as_pricing_connection(),
-            &variant_to_product,
-            &variant_ids,
-            currency_code,
-            public_channel_slug,
-        )
-        .await?;
+        let prices = port
+            .load_storefront_list_prices(
+                conn.as_pricing_connection(),
+                &variant_to_product,
+                &variant_ids,
+                currency_code,
+                public_channel_slug,
+            )
+            .await?;
         validate_storefront_price_snapshot(&variant_to_product, currency_code, &prices)?;
         Ok(prices)
     }

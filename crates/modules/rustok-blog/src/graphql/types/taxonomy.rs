@@ -31,7 +31,11 @@ pub struct GqlBlogCategoryDirectoryEntry {
 
 impl From<crate::BlogCategoryDirectoryEntry> for GqlBlogCategoryDirectoryEntry {
     fn from(entry: crate::BlogCategoryDirectoryEntry) -> Self {
-        Self { id: entry.id, name: entry.name, effective_locale: entry.effective_locale }
+        Self {
+            id: entry.id,
+            name: entry.name,
+            effective_locale: entry.effective_locale,
+        }
     }
 }
 

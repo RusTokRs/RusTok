@@ -2,7 +2,8 @@ use leptos::prelude::*;
 
 use crate::{
     column_order::{ColumnOrder, column_handle},
-    filter_inputs::GridFilterCell, resize_handle::ColumnResizeHandle,
+    filter_inputs::GridFilterCell,
+    resize_handle::ColumnResizeHandle,
     sticky::{StickyColumns, column_position},
 };
 use rustok_grid::{

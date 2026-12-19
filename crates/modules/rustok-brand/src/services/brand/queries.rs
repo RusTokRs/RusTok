@@ -1,11 +1,15 @@
 use sea_orm::{
-    ColumnTrait, Condition, EntityTrait, Order, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, EntityTrait, Order, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect,
     sea_query::{CaseStatement, Expr, ExprTrait, Func, LikeExpr, Query},
 };
 use uuid::Uuid;
 
 use crate::{
-    dto::{BrandCategoryDto, BrandDto, BrandFilter, BrandListResponse, StorefrontBrandDirectory, StorefrontBrandOption},
+    dto::{
+        BrandCategoryDto, BrandDto, BrandFilter, BrandListResponse, StorefrontBrandDirectory,
+        StorefrontBrandOption,
+    },
     entities::{
         brand::{Column as BrandColumn, Entity as Brand},
         brand_category::{Column as BrandCategoryColumn, Entity as BrandCategory},
@@ -42,21 +46,31 @@ impl BrandService {
         search: Option<&str>,
     ) -> BrandResult<StorefrontBrandDirectory> {
         let search = search.map(str::trim).filter(|value| !value.is_empty());
-        if tenant_id.is_nil() || search.is_some_and(|s| s.len() > STOREFRONT_BRAND_SEARCH_BYTES || s.contains('\0')) {
-            return Err(BrandError::InvalidInput("Invalid storefront brand directory scope or search".into()));
+        if tenant_id.is_nil()
+            || search.is_some_and(|s| s.len() > STOREFRONT_BRAND_SEARCH_BYTES || s.contains('\0'))
+        {
+            return Err(BrandError::InvalidInput(
+                "Invalid storefront brand directory scope or search".into(),
+            ));
         }
 
         // Search the very name that will be displayed. Prefer the requested locale,
         // then English, then a deterministic owner translation; fall back to the slug.
         let translation_locale = Expr::col((Translation, TranslationColumn::Locale));
         let priority = CaseStatement::new()
-            .case(Func::lower(translation_locale.clone()).eq(locale.to_ascii_lowercase()), 0)
+            .case(
+                Func::lower(translation_locale.clone()).eq(locale.to_ascii_lowercase()),
+                0,
+            )
             .case(Func::lower(translation_locale).like("en%"), 1)
             .finally(2);
         let localized_name = Query::select()
             .column((Translation, TranslationColumn::Name))
             .from(Translation)
-            .and_where(Expr::col((Translation, TranslationColumn::BrandId)).equals((Brand, BrandColumn::Id)))
+            .and_where(
+                Expr::col((Translation, TranslationColumn::BrandId))
+                    .equals((Brand, BrandColumn::Id)),
+            )
             .and_where(TranslationColumn::Name.ne(""))
             .order_by_expr(priority.into(), Order::Asc)
             .order_by(TranslationColumn::Locale, Order::Asc)
@@ -92,10 +106,17 @@ impl BrandService {
             .await?;
         let limit = STOREFRONT_BRAND_DIRECTORY_LIMIT as usize;
         let has_more = rows.len() > limit;
-        let entries = rows.into_iter().take(limit).filter_map(|(id, name)| {
-            let name = name.trim();
-            (!name.is_empty()).then(|| StorefrontBrandOption { id, name: name.into() })
-        }).collect();
+        let entries = rows
+            .into_iter()
+            .take(limit)
+            .filter_map(|(id, name)| {
+                let name = name.trim();
+                (!name.is_empty()).then(|| StorefrontBrandOption {
+                    id,
+                    name: name.into(),
+                })
+            })
+            .collect();
         Ok(StorefrontBrandDirectory { entries, has_more })
     }
 

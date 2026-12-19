@@ -234,11 +234,15 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             &request.external_id,
         );
         let original_context = context.clone();
-        self.inner.retire_unallocated_inventory_by_identity(context, request)
+        self.inner
+            .retire_unallocated_inventory_by_identity(context, request)
             .await
             .map_err(|error| {
                 map_inventory_reservation_identity_local_port_error(
-                    &original_context, OPERATION, &facts, error,
+                    &original_context,
+                    OPERATION,
+                    &facts,
+                    error,
                 )
             })
     }

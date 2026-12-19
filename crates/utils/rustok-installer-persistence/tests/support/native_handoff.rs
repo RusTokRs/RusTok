@@ -370,7 +370,8 @@ impl Fixture {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         for route in ["/health", "/health/ready"] {
             let mut conn = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
-            let request = format!("GET {route} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+            let request =
+                format!("GET {route} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
             conn.write_all(request.as_bytes()).await?;
             let mut response = String::new();
             timeout(
@@ -378,7 +379,10 @@ impl Fixture {
                 conn.take(4096).read_to_string(&mut response),
             )
             .await??;
-            assert!(response.starts_with("HTTP/1.1 200 "), "{route} did not return HTTP 200");
+            assert!(
+                response.starts_with("HTTP/1.1 200 "),
+                "{route} did not return HTTP 200"
+            );
         }
         Ok(())
     }
@@ -396,12 +400,14 @@ impl Fixture {
             serde_json::json!({"query": "{ moduleRegistry(limit: 100) { moduleSlug } }"}),
         )
         .await?;
-        let rows = catalog["data"]["moduleRegistry"].as_array().ok_or_else(|| {
-            let message = catalog["errors"][0]["message"]
-                .as_str()
-                .unwrap_or("missing moduleRegistry result");
-            format!("installer administrator could not read the live module catalog: {message}")
-        })?;
+        let rows = catalog["data"]["moduleRegistry"]
+            .as_array()
+            .ok_or_else(|| {
+                let message = catalog["errors"][0]["message"]
+                    .as_str()
+                    .unwrap_or("missing moduleRegistry result");
+                format!("installer administrator could not read the live module catalog: {message}")
+            })?;
         let mut expected = std::collections::BTreeSet::from([
             "auth",
             "cache",
@@ -420,12 +426,30 @@ impl Fixture {
         match profile {
             "core" => {}
             "digital_case" => expected.extend([
-                "accounting", "flex", "digital_key", "media", "digiseller_connector",
+                "accounting",
+                "flex",
+                "digital_key",
+                "media",
+                "digiseller_connector",
             ]),
             "content" => expected.extend([
-                "blog", "comments", "content", "flex", "forms", "forum", "media", "moderation",
-                "navigation", "notifications", "page_builder", "pages", "profiles", "reactions",
-                "seo", "social_graph", "taxonomy",
+                "blog",
+                "comments",
+                "content",
+                "flex",
+                "forms",
+                "forum",
+                "media",
+                "moderation",
+                "navigation",
+                "notifications",
+                "page_builder",
+                "pages",
+                "profiles",
+                "reactions",
+                "seo",
+                "social_graph",
+                "taxonomy",
             ]),
             _ => return Err("unsupported stock install fixture profile".into()),
         }

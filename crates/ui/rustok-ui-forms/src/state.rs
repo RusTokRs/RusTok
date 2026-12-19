@@ -389,7 +389,10 @@ mod tests {
     fn replacement_validation_result_does_not_keep_previous_form_error() {
         let mut state = FormState::with_form_error("Old network error");
         state.set_field_errors(vec![FieldError::new("title", "Required")]);
-        assert_eq!(state.submission_status(), FormSubmissionStatus::Failure("Required".into()));
+        assert_eq!(
+            state.submission_status(),
+            FormSubmissionStatus::Failure("Required".into())
+        );
         assert_eq!(state.error_count(), 1);
     }
 

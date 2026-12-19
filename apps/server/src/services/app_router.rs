@@ -797,12 +797,13 @@ pub fn compose_application_router(
     };
     #[cfg(any(feature = "embed-admin", feature = "embed-storefront"))]
     let server_fn_registry = runtime.registry.clone();
-    let server_fn_runtime_ctx = match crate::graphql::search_rate_limit::search_rate_limiter_from_context(
-        &middleware_runtime_ctx,
-    ) {
-        Some(limiter) => server_fn_runtime_ctx.with_shared_value(limiter),
-        None => server_fn_runtime_ctx,
-    };
+    let server_fn_runtime_ctx =
+        match crate::graphql::search_rate_limit::search_rate_limiter_from_context(
+            &middleware_runtime_ctx,
+        ) {
+            Some(limiter) => server_fn_runtime_ctx.with_shared_value(limiter),
+            None => server_fn_runtime_ctx,
+        };
     let storefront_runtime_ctx = server_fn_runtime_ctx.clone();
 
     let router =

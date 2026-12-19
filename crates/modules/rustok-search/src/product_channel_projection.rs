@@ -398,7 +398,10 @@ async fn page_managed_scopes(
         .collect()
 }
 
-pub(crate) fn validate_scope(db: &DatabaseConnection, scope: &ProductChannelProjectionScope) -> Result<()> {
+pub(crate) fn validate_scope(
+    db: &DatabaseConnection,
+    scope: &ProductChannelProjectionScope,
+) -> Result<()> {
     if db.get_database_backend() != DbBackend::Postgres {
         return Err(Error::External(
             "Product channel Search requires PostgreSQL".into(),

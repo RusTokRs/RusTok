@@ -37,7 +37,13 @@ impl SourceViews<'_> {
             .zip(self.syntax.split('\n'))
             .zip(self.comments.split('\n'))
             .map(|(((original, code), syntax), comment)| {
-                let line = SourceLine { original, start, code, syntax, comment };
+                let line = SourceLine {
+                    original,
+                    start,
+                    code,
+                    syntax,
+                    comment,
+                };
                 start += original.len() + 1;
                 line
             })
@@ -246,7 +252,12 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
     let syntax = String::from_utf8(syntax).expect("mask preserves UTF-8");
     // INVARIANT: Masking preserves valid UTF-8 comment byte boundaries.
     let comments = String::from_utf8(comments).expect("comments preserve UTF-8");
-    SourceViews { original: source, code, syntax, comments }
+    SourceViews {
+        original: source,
+        code,
+        syntax,
+        comments,
+    }
 }
 
 #[cfg(test)]
@@ -305,7 +316,11 @@ mod tests {
             }
             assert!(line.comment.trim().is_empty());
             assert!(line.syntax.trim_start().starts_with("let _ = ("));
-            assert!(line.syntax.bytes().all(|byte| b" let_=(),;".contains(&byte)));
+            assert!(
+                line.syntax
+                    .bytes()
+                    .all(|byte| b" let_=(),;".contains(&byte))
+            );
             assert_eq!(line.code, line.original);
         }
         assert!(lines[6].comment.contains("real comment"));

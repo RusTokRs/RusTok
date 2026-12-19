@@ -359,7 +359,10 @@ async fn tag_list_is_bounded_by_database_pagination_and_preserves_zero_use_modul
         .await
         .expect("public tag directory should load");
     assert_eq!(
-        directory.iter().map(|tag| tag.slug.as_str()).collect::<Vec<_>>(),
+        directory
+            .iter()
+            .map(|tag| tag.slug.as_str())
+            .collect::<Vec<_>>(),
         ["popular", "single"],
     );
     assert!(directory.iter().all(|tag| tag.effective_locale == "en"));
@@ -418,10 +421,9 @@ async fn post_tag_sync_reuses_existing_global_taxonomy_term() {
         .await
         .expect("post should be created");
 
-    let tag_service = TagService::new(db.clone(), event_bus)
-        .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
-            db.clone(),
-        ));
+    let tag_service = TagService::new(db.clone(), event_bus).with_taxonomy_port(
+        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
+    );
     let (visible_tags, _) = tag_service
         .list_tags(
             tenant_id,
@@ -472,16 +474,18 @@ async fn post_tag_sync_reuses_existing_global_taxonomy_term() {
         .editorial_tag_options(tenant_id, admin(), "en", "en")
         .await
         .expect("the picker should prefer the actually reachable tag");
-    assert!(options.iter().any(|tag| tag.id == scoped_id && tag.slug == "rust"));
+    assert!(
+        options
+            .iter()
+            .any(|tag| tag.id == scoped_id && tag.slug == "rust")
+    );
     assert!(options.iter().all(|tag| tag.id != global_rust_term_id));
 
-    let unprivileged = SecurityContext::from_permissions(
-        UserRole::Admin,
-        Some(Uuid::new_v4()),
-        [],
-    );
+    let unprivileged = SecurityContext::from_permissions(UserRole::Admin, Some(Uuid::new_v4()), []);
     assert!(matches!(
-        tag_service.editorial_tag_options(tenant_id, unprivileged, "en", "en").await,
+        tag_service
+            .editorial_tag_options(tenant_id, unprivileged, "en", "en")
+            .await,
         Err(BlogError::Forbidden(_)),
     ));
 }

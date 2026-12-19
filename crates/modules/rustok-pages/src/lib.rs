@@ -176,9 +176,9 @@ pub use services::{
     PageInlineEditKeyring, PageInlineEditSecret, PageRouteDescriptor, PageRouteDisposition,
     PageRouteHistoryImportItem, PageRouteHistoryImportResult, PageRouteHistoryImportService,
     PageRouteResolution, PageRouteService, PageService, PageStarterRecord, PageStarterService,
-    PageTemplateRecord, PageTemplateService, PublishedHomePage, StorefrontSection, PublishedLandingArtifact,
+    PageTemplateRecord, PageTemplateService, PublishedHomePage, PublishedLandingArtifact,
     SaveIfCurrentScenarioBaselineRequest, SavePageStarterInput, SaveSiteSymbolInput,
-    SiteSymbolRecord, SiteSymbolService, inline_edit_context_mismatch,
+    SiteSymbolRecord, SiteSymbolService, StorefrontSection, inline_edit_context_mismatch,
     page_inline_edit_keyring_from_environment,
 };
 #[cfg(feature = "server")]

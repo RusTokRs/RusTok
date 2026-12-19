@@ -16,7 +16,10 @@ pub const MAX_ATTRIBUTE_FILTER_ENTRIES: usize =
 /// owner/transport adapters; deserialization cannot bypass its structural admission.
 /// Tenant ownership, schema, visibility and active option admission belong to the owner.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "Vec<crate::VariantAxisValueInput>", into = "Vec<crate::VariantAxisValueInput>")]
+#[serde(
+    try_from = "Vec<crate::VariantAxisValueInput>",
+    into = "Vec<crate::VariantAxisValueInput>"
+)]
 pub struct ProductVariantAxisSelection(Vec<crate::VariantAxisValueInput>);
 
 impl TryFrom<Vec<crate::VariantAxisValueInput>> for ProductVariantAxisSelection {
@@ -24,7 +27,9 @@ impl TryFrom<Vec<crate::VariantAxisValueInput>> for ProductVariantAxisSelection 
 
     fn try_from(mut pairs: Vec<crate::VariantAxisValueInput>) -> Result<Self, Self::Error> {
         if pairs.len() > MAX_ATTRIBUTE_FILTER_ENTRIES
-            || pairs.iter().any(|pair| pair.attribute_id.is_nil() || pair.option_id.is_nil())
+            || pairs
+                .iter()
+                .any(|pair| pair.attribute_id.is_nil() || pair.option_id.is_nil())
         {
             return Err(Self::invalid());
         }
@@ -71,13 +76,17 @@ impl ProductVariantAxisSelection {
             let (attribute, option) = value.split_once(':').ok_or_else(Self::invalid)?;
             let attribute_id = Self::parse_uuid(attribute)?;
             let option_id = Self::parse_uuid(option)?;
-            pairs.push(crate::VariantAxisValueInput { attribute_id, option_id });
+            pairs.push(crate::VariantAxisValueInput {
+                attribute_id,
+                option_id,
+            });
         }
         Self::try_from(pairs)
     }
 
     pub fn url_values(&self) -> Vec<String> {
-        self.0.iter()
+        self.0
+            .iter()
             .map(|pair| format!("{}:{}", pair.attribute_id, pair.option_id))
             .collect()
     }
@@ -85,10 +94,13 @@ impl ProductVariantAxisSelection {
     /// Self-exclusion for an axis facet only. Root product predicates are not part of
     /// this type and therefore cannot be accidentally removed here.
     pub fn without_axis(&self, attribute_id: uuid::Uuid) -> Self {
-        Self(self.0.iter()
-            .filter(|pair| pair.attribute_id != attribute_id)
-            .cloned()
-            .collect())
+        Self(
+            self.0
+                .iter()
+                .filter(|pair| pair.attribute_id != attribute_id)
+                .cloned()
+                .collect(),
+        )
     }
 
     /// Independent reference predicate for equivalence fixtures. The caller must supply
@@ -96,13 +108,19 @@ impl ProductVariantAxisSelection {
     /// but unused choices, detached EAV, hidden variants and unavailable providers are
     /// not valid inputs. This helper does not grant admission or evaluate price/stock.
     pub fn matches_eligible_tuple(&self, tuple: &[crate::VariantAxisValueInput]) -> bool {
-        self.0.chunk_by(|left, right| left.attribute_id == right.attribute_id)
+        self.0
+            .chunk_by(|left, right| left.attribute_id == right.attribute_id)
             .all(|choices| {
-                let mut assigned = tuple.iter()
+                let mut assigned = tuple
+                    .iter()
                     .filter(|pair| pair.attribute_id == choices[0].attribute_id);
-                let Some(value) = assigned.next() else { return false };
+                let Some(value) = assigned.next() else {
+                    return false;
+                };
                 assigned.next().is_none()
-                    && choices.iter().any(|choice| choice.option_id == value.option_id)
+                    && choices
+                        .iter()
+                        .any(|choice| choice.option_id == value.option_id)
             })
     }
 
@@ -138,8 +156,12 @@ mod variant_axis_selection_tests {
     #[test]
     fn normalized_pairs_round_trip_through_json_and_repeated_url_values() {
         let selection = ProductVariantAxisSelection::try_from(vec![
-            pair(2, 21), pair(1, 12), pair(1, 11), pair(1, 12),
-        ]).unwrap();
+            pair(2, 21),
+            pair(1, 12),
+            pair(1, 11),
+            pair(1, 12),
+        ])
+        .unwrap();
         assert_eq!(selection.pairs(), &[pair(1, 11), pair(1, 12), pair(2, 21)]);
         let values = selection.url_values();
         assert_eq!(
@@ -148,23 +170,34 @@ mod variant_axis_selection_tests {
             selection,
         );
         let json = serde_json::to_string(&selection).unwrap();
-        assert_eq!(serde_json::from_str::<ProductVariantAxisSelection>(&json).unwrap(), selection);
+        assert_eq!(
+            serde_json::from_str::<ProductVariantAxisSelection>(&json).unwrap(),
+            selection
+        );
         assert!(ProductVariantAxisSelection::from_url_values(["red:small"]).is_err());
-        assert!(ProductVariantAxisSelection::from_url_values([
-            "00000000-0000-0000-0000-000000000001:00000000-0000-0000-0000-0000000000AA",
-        ]).is_err());
+        assert!(
+            ProductVariantAxisSelection::from_url_values([
+                "00000000-0000-0000-0000-000000000001:00000000-0000-0000-0000-0000000000AA",
+            ])
+            .is_err()
+        );
         let nil = serde_json::to_string(&vec![pair(0, 1)]).unwrap();
         assert!(serde_json::from_str::<ProductVariantAxisSelection>(&nil).is_err());
     }
 
     #[test]
     fn raw_entries_axes_and_distinct_options_are_bounded_without_truncation() {
-        assert!(ProductVariantAxisSelection::try_from(vec![
-            pair(1, 2); MAX_ATTRIBUTE_FILTER_ENTRIES
-        ]).is_ok());
-        assert!(ProductVariantAxisSelection::try_from(vec![
-            pair(1, 2); MAX_ATTRIBUTE_FILTER_ENTRIES + 1
-        ]).is_err());
+        assert!(
+            ProductVariantAxisSelection::try_from(vec![pair(1, 2); MAX_ATTRIBUTE_FILTER_ENTRIES])
+                .is_ok()
+        );
+        assert!(
+            ProductVariantAxisSelection::try_from(vec![
+                pair(1, 2);
+                MAX_ATTRIBUTE_FILTER_ENTRIES + 1
+            ])
+            .is_err()
+        );
         let axes: Vec<_> = (1..=crate::MAX_ATTRIBUTE_FILTERS as u128 + 1)
             .map(|attribute| pair(attribute, 100))
             .collect();
@@ -174,9 +207,13 @@ mod variant_axis_selection_tests {
             .collect();
         assert!(ProductVariantAxisSelection::try_from(options).is_err());
         let value = format!("{}:{}", Uuid::from_u128(1), Uuid::from_u128(2));
-        assert!(ProductVariantAxisSelection::from_url_values(
-            std::iter::repeat_n(value.as_str(), MAX_ATTRIBUTE_FILTER_ENTRIES + 1)
-        ).is_err());
+        assert!(
+            ProductVariantAxisSelection::from_url_values(std::iter::repeat_n(
+                value.as_str(),
+                MAX_ATTRIBUTE_FILTER_ENTRIES + 1
+            ))
+            .is_err()
+        );
     }
 
     #[test]
@@ -184,7 +221,10 @@ mod variant_axis_selection_tests {
         let pairs: Vec<_> = (0..crate::MAX_ATTRIBUTE_FILTERS)
             .flat_map(|axis| {
                 (1..=MAX_STOREFRONT_FACET_VALUES).map(move |option| {
-                    pair((axis + 1) as u128, (axis * MAX_STOREFRONT_FACET_VALUES + option) as u128)
+                    pair(
+                        (axis + 1) as u128,
+                        (axis * MAX_STOREFRONT_FACET_VALUES + option) as u128,
+                    )
                 })
             })
             .collect();
@@ -192,7 +232,8 @@ mod variant_axis_selection_tests {
         let values = selection.url_values();
         assert_eq!(values.len(), MAX_ATTRIBUTE_FILTER_ENTRIES);
         assert_eq!(
-            ProductVariantAxisSelection::from_url_values(values.iter().map(String::as_str)).unwrap(),
+            ProductVariantAxisSelection::from_url_values(values.iter().map(String::as_str))
+                .unwrap(),
             selection,
         );
     }
@@ -200,22 +241,46 @@ mod variant_axis_selection_tests {
     #[test]
     fn matching_and_facet_self_exclusion_keep_one_eligible_variant() {
         // Color: red=11, blue=12, unused green=13. Size: M=21, L=22.
-        let tuples = [vec![pair(1, 11), pair(2, 21)], vec![pair(1, 12), pair(2, 22)]];
+        let tuples = [
+            vec![pair(1, 11), pair(2, 21)],
+            vec![pair(1, 12), pair(2, 22)],
+        ];
         let selection = |pairs| ProductVariantAxisSelection::try_from(pairs).unwrap();
         let red_l = selection(vec![pair(1, 11), pair(2, 22)]);
-        assert!(!tuples.iter().any(|tuple| red_l.matches_eligible_tuple(tuple)));
+        assert!(
+            !tuples
+                .iter()
+                .any(|tuple| red_l.matches_eligible_tuple(tuple))
+        );
         let red_m = selection(vec![pair(1, 11), pair(2, 21)]);
         assert!(red_m.matches_eligible_tuple(&tuples[0]));
         assert!(!red_m.matches_eligible_tuple(&tuples[1]));
         let both_colors = selection(vec![pair(1, 11), pair(1, 12)]);
-        assert_eq!(tuples.iter().filter(|tuple| both_colors.matches_eligible_tuple(tuple)).count(), 2);
+        assert_eq!(
+            tuples
+                .iter()
+                .filter(|tuple| both_colors.matches_eligible_tuple(tuple))
+                .count(),
+            2
+        );
         let green = selection(vec![pair(1, 13)]);
-        assert!(!tuples.iter().any(|tuple| green.matches_eligible_tuple(tuple)));
+        assert!(
+            !tuples
+                .iter()
+                .any(|tuple| green.matches_eligible_tuple(tuple))
+        );
 
         let red_only = red_l.without_axis(Uuid::from_u128(2));
-        let matching_sizes = tuples.iter().filter(|tuple| red_only.matches_eligible_tuple(tuple))
-            .flat_map(|tuple| tuple.iter().filter(|pair| pair.attribute_id == Uuid::from_u128(2)))
-            .map(|pair| pair.option_id).collect::<Vec<_>>();
+        let matching_sizes = tuples
+            .iter()
+            .filter(|tuple| red_only.matches_eligible_tuple(tuple))
+            .flat_map(|tuple| {
+                tuple
+                    .iter()
+                    .filter(|pair| pair.attribute_id == Uuid::from_u128(2))
+            })
+            .map(|pair| pair.option_id)
+            .collect::<Vec<_>>();
         assert_eq!(matching_sizes, vec![Uuid::from_u128(21)]);
         assert!(!red_only.matches_eligible_tuple(&[pair(1, 11), pair(1, 12)]));
         assert!(!red_only.matches_eligible_tuple(&[]));
@@ -275,7 +340,10 @@ impl StorefrontPriceFilter {
             return Ok(None);
         }
         let filter = Self {
-            currency_code: currency_code.unwrap_or_default().trim().to_ascii_uppercase(),
+            currency_code: currency_code
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_uppercase(),
             minimum: minimum.map(Self::parse_bound).transpose()?,
             maximum: maximum.map(Self::parse_bound).transpose()?,
         };
@@ -295,8 +363,14 @@ impl StorefrontPriceFilter {
             || !self.currency_code.bytes().all(|ch| ch.is_ascii_uppercase())
             || currency_code != Some(self.currency_code())
             || (self.minimum.is_none() && self.maximum.is_none())
-            || self.minimum.zip(self.maximum).is_some_and(|(min, max)| min > max)
-            || self.minimum.into_iter().chain(self.maximum)
+            || self
+                .minimum
+                .zip(self.maximum)
+                .is_some_and(|(min, max)| min > max)
+            || self
+                .minimum
+                .into_iter()
+                .chain(self.maximum)
                 .any(|amount| amount < Decimal::ZERO || amount > limit || amount.scale() > 6)
         {
             return Err(Self::invalid());
@@ -311,12 +385,16 @@ impl StorefrontPriceFilter {
     }
 
     fn parse_bound(value: &str) -> Result<rust_decimal::Decimal, PortError> {
-        let (whole, fractional) = value.split_once('.').map_or((value, None), |(whole, fraction)| {
-            (whole, Some(fraction))
-        });
-        if whole.is_empty() || whole.len() > 10 || !whole.bytes().all(|ch| ch.is_ascii_digit())
+        let (whole, fractional) = value
+            .split_once('.')
+            .map_or((value, None), |(whole, fraction)| (whole, Some(fraction)));
+        if whole.is_empty()
+            || whole.len() > 10
+            || !whole.bytes().all(|ch| ch.is_ascii_digit())
             || fractional.is_some_and(|fraction| {
-                fraction.is_empty() || fraction.len() > 6 || !fraction.bytes().all(|ch| ch.is_ascii_digit())
+                fraction.is_empty()
+                    || fraction.len() > 6
+                    || !fraction.bytes().all(|ch| ch.is_ascii_digit())
             })
         {
             return Err(Self::invalid());
@@ -342,7 +420,8 @@ mod price_filter_tests {
     #[test]
     fn inclusive_decimal_filter_rejects_noncanonical_or_conflicting_bounds() {
         let filter = StorefrontPriceFilter::from_wire(Some("eur"), Some("0"), Some("10.000001"))
-            .unwrap().unwrap();
+            .unwrap()
+            .unwrap();
         assert_eq!(filter.currency_code(), "EUR");
         assert!(filter.contains(Decimal::ZERO));
         assert!(filter.contains(Decimal::new(10_000_001, 6)));

@@ -165,11 +165,10 @@ fn matching_channel_price_precedes_neutral_and_other_channel_prices() {
     );
     let neutral = candidate(3, None, None, None, None, None, 10);
 
-    let selected =
-        select_storefront_list_price_candidates(
-            vec![&matching, &other, &neutral],
-            Some((Uuid::from_u128(2), "web")),
-        );
+    let selected = select_storefront_list_price_candidates(
+        vec![&matching, &other, &neutral],
+        Some((Uuid::from_u128(2), "web")),
+    );
 
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].id, matching.id);
@@ -215,11 +214,18 @@ fn channel_precedence_does_not_hide_another_currency() {
         currency_code: "EUR".to_owned(),
         ..candidate(2, None, None, None, None, None, 8)
     };
-    assert!(select_storefront_list_price(vec![&scoped, &eur], None, Some((Uuid::from_u128(2), "web"))).is_none());
+    assert!(
+        select_storefront_list_price(vec![&scoped, &eur], None, Some((Uuid::from_u128(2), "web")))
+            .is_none()
+    );
     assert_eq!(
-        select_storefront_list_price(vec![&scoped, &eur], Some("EUR"), Some((Uuid::from_u128(2), "web")))
-            .expect("EUR base price")
-            .id,
+        select_storefront_list_price(
+            vec![&scoped, &eur],
+            Some("EUR"),
+            Some((Uuid::from_u128(2), "web"))
+        )
+        .expect("EUR base price")
+        .id,
         eur.id,
     );
 }
@@ -240,7 +246,15 @@ fn sku_base_projection_retains_all_currencies_and_channel_precedence() {
             variant_id: Uuid::from_u128(101),
             ..candidate(5, None, None, None, None, None, 9)
         },
-        candidate(6, Some(channel), Some("web"), Some(Uuid::from_u128(99)), None, None, 1),
+        candidate(
+            6,
+            Some(channel),
+            Some("web"),
+            Some(Uuid::from_u128(99)),
+            None,
+            None,
+            1,
+        ),
         candidate(7, Some(channel), Some("web"), None, Some(2), None, 1),
         price::Model {
             price_list_id: Some(Uuid::from_u128(99)),
@@ -248,11 +262,15 @@ fn sku_base_projection_retains_all_currencies_and_channel_precedence() {
         },
     ];
     let result = select_storefront_variant_base_price_rows(&rows, Some((channel, "web"))).unwrap();
-    assert_eq!(result.iter().map(|row| row.id).collect::<Vec<_>>(),
-        vec![Uuid::from_u128(4), Uuid::from_u128(1), Uuid::from_u128(5)]);
+    assert_eq!(
+        result.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![Uuid::from_u128(4), Uuid::from_u128(1), Uuid::from_u128(5)]
+    );
     let neutral = select_storefront_variant_base_price_rows(&rows, None).unwrap();
-    assert_eq!(neutral.iter().map(|row| row.id).collect::<Vec<_>>(),
-        vec![Uuid::from_u128(4), Uuid::from_u128(2), Uuid::from_u128(5)]);
+    assert_eq!(
+        neutral.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![Uuid::from_u128(4), Uuid::from_u128(2), Uuid::from_u128(5)]
+    );
 }
 
 #[test]
@@ -316,11 +334,10 @@ fn missing_channel_price_uses_only_a_channel_neutral_fallback() {
     );
     let neutral = candidate(2, None, None, None, None, None, 10);
 
-    let selected =
-        select_storefront_list_price_candidates(
-            vec![&other_channel, &neutral],
-            Some((Uuid::from_u128(2), "web")),
-        );
+    let selected = select_storefront_list_price_candidates(
+        vec![&other_channel, &neutral],
+        Some((Uuid::from_u128(2), "web")),
+    );
 
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].id, neutral.id);
@@ -415,21 +432,39 @@ fn price_event_successor_uses_the_persisted_exact_amount() {
 
 #[test]
 fn reused_slug_does_not_admit_another_channels_price() {
-    let retired = candidate(1, Some(Uuid::from_u128(3)), Some("web"), None, None, None, 1);
-    let contradictory = candidate(2, Some(Uuid::from_u128(2)), Some("mobile"), None, None, None, 2);
+    let retired = candidate(
+        1,
+        Some(Uuid::from_u128(3)),
+        Some("web"),
+        None,
+        None,
+        None,
+        1,
+    );
+    let contradictory = candidate(
+        2,
+        Some(Uuid::from_u128(2)),
+        Some("mobile"),
+        None,
+        None,
+        None,
+        2,
+    );
     let neutral = candidate(3, None, None, None, None, None, 10);
     let id_only = candidate(4, Some(Uuid::from_u128(2)), None, None, None, None, 12);
     let scope = Some((Uuid::from_u128(2), "web"));
-    let selected = select_storefront_list_price_candidates(
-        vec![&retired, &contradictory, &neutral],
-        scope,
+    let selected =
+        select_storefront_list_price_candidates(vec![&retired, &contradictory, &neutral], scope);
+    assert_eq!(
+        selected.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![neutral.id]
     );
-    assert_eq!(selected.iter().map(|row| row.id).collect::<Vec<_>>(), vec![neutral.id]);
-    let selected = select_storefront_list_price_candidates(
-        vec![&retired, &neutral, &id_only],
-        scope,
+    let selected =
+        select_storefront_list_price_candidates(vec![&retired, &neutral, &id_only], scope);
+    assert_eq!(
+        selected.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![id_only.id]
     );
-    assert_eq!(selected.iter().map(|row| row.id).collect::<Vec<_>>(), vec![id_only.id]);
 }
 
 #[tokio::test]

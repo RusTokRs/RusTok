@@ -207,24 +207,33 @@ impl SeaOrmModulePolicyRevisionConsumer {
         tenant_id: Uuid,
         registry: &ModuleRegistry,
         module_slug: &str,
-        resolve_inputs: impl FnOnce(crate::ModuleCompositionSnapshot) -> Result<
+        resolve_inputs: impl FnOnce(
+            crate::ModuleCompositionSnapshot,
+        ) -> Result<
             (Vec<String>, Vec<crate::ModuleEffectivePolicyCoRequisite>),
             ModuleLifecycleDbWriterError,
         >,
     ) -> Result<bool, ModuleLifecycleDbWriterError> {
         let (selected, policy, _) = self
-            .lock_active_static_policy_in_transaction(transaction, tenant_id, registry, |snapshot| {
-                let selected = snapshot
-                    .manifest
-                    .get("modules")
-                    .and_then(serde_json::Value::as_object)
-                    .ok_or_else(|| ModuleLifecycleDbWriterError::Configuration(
-                        "serving composition has an invalid module selection".into(),
-                    ))?
-                    .contains_key(module_slug);
-                let (defaults, corequisites) = resolve_inputs(snapshot)?;
-                Ok((selected, defaults, corequisites))
-            })
+            .lock_active_static_policy_in_transaction(
+                transaction,
+                tenant_id,
+                registry,
+                |snapshot| {
+                    let selected = snapshot
+                        .manifest
+                        .get("modules")
+                        .and_then(serde_json::Value::as_object)
+                        .ok_or_else(|| {
+                            ModuleLifecycleDbWriterError::Configuration(
+                                "serving composition has an invalid module selection".into(),
+                            )
+                        })?
+                        .contains_key(module_slug);
+                    let (defaults, corequisites) = resolve_inputs(snapshot)?;
+                    Ok((selected, defaults, corequisites))
+                },
+            )
             .await?;
         Ok(selected && policy.decision(module_slug).enabled)
     }

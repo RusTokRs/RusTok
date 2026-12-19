@@ -7,16 +7,16 @@
 //! keeps the native-only exception explicit instead of inventing a local
 //! headless fallback contract.
 
-pub(crate) mod native_server_adapter;
 pub(crate) mod moderation_journal;
+pub(crate) mod native_server_adapter;
 
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 
 use crate::core::{
-    CommentThreadDetailRequest, CommentThreadsRequest, ModerationOutcome,
-    ModerationSession, RetainedModeration,
+    CommentThreadDetailRequest, CommentThreadsRequest, ModerationOutcome, ModerationSession,
+    RetainedModeration,
 };
 use rustok_comments::{CommentThreadDetail, CommentThreadSummary};
 
@@ -101,8 +101,11 @@ pub(crate) async fn set_comment_status(
     }
 }
 
-pub(crate) async fn fetch_moderation_session() -> Result<ModerationSession, CommentsAdminTransportError> {
-    native_server_adapter::fetch_moderation_session().await.map_err(Into::into)
+pub(crate) async fn fetch_moderation_session()
+-> Result<ModerationSession, CommentsAdminTransportError> {
+    native_server_adapter::fetch_moderation_session()
+        .await
+        .map_err(Into::into)
 }
 
 #[cfg(test)]

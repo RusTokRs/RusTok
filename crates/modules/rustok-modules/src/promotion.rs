@@ -738,7 +738,9 @@ fn replay_receipt(
         .map_err(store_error)?;
     let revision: Option<i64> = row.try_get("", "result_revision").map_err(store_error)?;
     let status: Option<String> = row.try_get("", "result_status").map_err(store_error)?;
-    let completed = backend.bool_from_row(row, "completed").map_err(store_error)?;
+    let completed = backend
+        .bool_from_row(row, "completed")
+        .map_err(store_error)?;
     let promotion_id = promotion_id.ok_or(ModuleStaticPromotionError::IdempotencyConflict)?;
     let revision = revision
         .and_then(|value| u64::try_from(value).ok())

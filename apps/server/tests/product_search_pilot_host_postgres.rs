@@ -231,30 +231,45 @@ async fn verify_capacity_quote_transports(
     let registry = build_registry();
     let mut manifest = ManifestManager::load()?;
     manifest.modules.retain(|slug, _| registry.contains(slug));
-    manifest.settings.default_enabled.retain(|slug| registry.contains(slug));
+    manifest
+        .settings
+        .default_enabled
+        .retain(|slug| registry.contains(slug));
     manifest.build.server.embed_admin = false;
     manifest.build.server.embed_storefront = true;
     ManifestManager::validate(&manifest)?;
     ManifestManager::validate_with_registry(&manifest, &registry)?;
     let snapshot = PlatformCompositionService::manifest_snapshot_json(&manifest)?;
-    ModuleControlPlane::new(db.clone()).composition()
-        .ensure_active_snapshot(&snapshot, "product-quote-capacity-host").await?;
+    ModuleControlPlane::new(db.clone())
+        .composition()
+        .ensure_active_snapshot(&snapshot, "product-quote-capacity-host")
+        .await?;
 
-    let events = TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(db.clone())));
+    let events =
+        TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(db.clone())));
     let service = ChannelService::new(db.clone()).with_index_events(events);
-    let channel = service.create_channel(CreateChannelInput {
-        tenant_id: tenant,
-        slug: CHANNEL.into(),
-        name: "Capacity fixture channel".into(),
-        settings: None,
-    }).await?;
-    service.set_default_channel_for_tenant(tenant, channel.id).await?;
-    service.add_target(channel.id, CreateChannelTargetInput {
-        target_type: "web_domain".into(),
-        value: HOST.into(),
-        is_primary: true,
-        settings: None,
-    }).await?;
+    let channel = service
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: CHANNEL.into(),
+            name: "Capacity fixture channel".into(),
+            settings: None,
+        })
+        .await?;
+    service
+        .set_default_channel_for_tenant(tenant, channel.id)
+        .await?;
+    service
+        .add_target(
+            channel.id,
+            CreateChannelTargetInput {
+                target_type: "web_domain".into(),
+                value: HOST.into(),
+                is_primary: true,
+                settings: None,
+            },
+        )
+        .await?;
 
     let mut settings = RustokSettings::default();
     settings.tenant.profile = TenantRuntimeProfile::Development;

@@ -879,11 +879,20 @@ mod tests {
         let rules = ProductAttributeValidationRules::default();
         assert_rules_fail(&rules, AttributeValueType::Text, &text("a\0b"));
         assert_rules_pass(&rules, AttributeValueType::Text, &text("a b"));
-        for raw in ["-99999999999999.999999", "99999999999999.999999", "1.123456000"] {
+        for raw in [
+            "-99999999999999.999999",
+            "99999999999999.999999",
+            "1.123456000",
+        ] {
             let value = ProductAttributeValuePatchValue::Decimal(raw.parse().unwrap());
             assert_rules_pass(&rules, AttributeValueType::Decimal, &value);
         }
-        for raw in ["-100000000000000", "100000000000000", "0.0000001", "-0.0000001"] {
+        for raw in [
+            "-100000000000000",
+            "100000000000000",
+            "0.0000001",
+            "-0.0000001",
+        ] {
             let value = ProductAttributeValuePatchValue::Decimal(raw.parse().unwrap());
             assert_rules_fail(&rules, AttributeValueType::Decimal, &value);
         }

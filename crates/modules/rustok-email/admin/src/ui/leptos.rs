@@ -80,10 +80,24 @@ fn EmailSettingsPanel(initial: SettingsSnapshot, locale: Option<String>) -> impl
         ("email.general.enabled", "Email delivery", enabled),
         ("email.provider", "Provider", settings.provider),
         ("email.general.from", "From address", settings.from),
-        ("email.general.resetBaseUrl", "Password reset base URL", settings.reset_base_url.unwrap_or_else(|| t(locale.as_deref(), "email.notAvailable", "Unavailable"))),
+        (
+            "email.general.resetBaseUrl",
+            "Password reset base URL",
+            settings
+                .reset_base_url
+                .unwrap_or_else(|| t(locale.as_deref(), "email.notAvailable", "Unavailable")),
+        ),
         ("email.smtp.host", "SMTP Host", settings.smtp.host),
-        ("email.smtp.port", "SMTP Port", settings.smtp.port.to_string()),
-        ("email.smtp.username", "SMTP Username", settings.smtp.username),
+        (
+            "email.smtp.port",
+            "SMTP Port",
+            settings.smtp.port.to_string(),
+        ),
+        (
+            "email.smtp.username",
+            "SMTP Username",
+            settings.smtp.username,
+        ),
     ];
     view! {
         <section class="max-w-xl space-y-4 rounded-xl border border-border bg-card p-6">

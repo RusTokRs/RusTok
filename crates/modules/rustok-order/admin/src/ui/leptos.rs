@@ -52,8 +52,7 @@ pub fn OrderAdmin() -> impl IntoView {
 fn scope_is_current(auth: StoredValue<AuthContext>, scope: ClientAuthScope) -> bool {
     scope.is_ready()
         && auth.try_get_value().is_some_and(|auth| {
-            auth.client_scope_untracked() == scope
-                && untrack(|| auth.is_authenticated())
+            auth.client_scope_untracked() == scope && untrack(|| auth.is_authenticated())
         })
 }
 
@@ -66,7 +65,11 @@ async fn scoped_bootstrap(
     if !scope_is_current(auth, scope) {
         return Err(transport::ApiError::Unauthorized);
     }
-    let actor = auth.get_value().user().try_get_untracked().flatten()
+    let actor = auth
+        .get_value()
+        .user()
+        .try_get_untracked()
+        .flatten()
         .ok_or(transport::ApiError::Unauthorized)?;
     let result = transport::fetch_bootstrap(token, tenant.clone()).await?;
     if !scope_is_current(auth, scope)
@@ -86,7 +89,10 @@ fn ScopedOrderAdmin(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView 
     let ui_locale = route_context.locale.clone();
     let route_query = use_route_query_value(AdminQueryKey::OrderId.as_str());
     let selected_order_query = Memo::new(move |_| {
-        route_query.get().map(|id| id.trim().to_owned()).filter(|id| !id.is_empty())
+        route_query
+            .get()
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty())
     });
     let query_writer = use_route_query_writer();
 
@@ -105,12 +111,14 @@ fn ScopedOrderAdmin(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView 
     let route_generation = RwSignal::new(0_u64);
     let last_query = RwSignal::new(None::<String>);
     let last_attempt = RwSignal::new(None::<String>);
-    let is_current = move || {
-        busy.try_get_untracked().is_some() && scope_is_current(auth, scope)
-    };
+    let is_current = move || busy.try_get_untracked().is_some() && scope_is_current(auth, scope);
     let selection_is_current = move |generation: u64, id: &str| {
         route_generation.try_get_untracked() == Some(generation)
-            && selected_order_query.try_get_untracked().flatten().as_deref() == Some(id)
+            && selected_order_query
+                .try_get_untracked()
+                .flatten()
+                .as_deref()
+                == Some(id)
     };
 
     let columns = order_grid_columns(ui_locale.as_deref());
@@ -136,9 +144,8 @@ fn ScopedOrderAdmin(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView 
                 return Err(transport::ApiError::Unauthorized);
             }
             let (token_value, tenant_value) = credentials.get_value();
-            let bootstrap = scoped_bootstrap(
-                auth, scope, token_value.clone(), tenant_value.clone(),
-            ).await?;
+            let bootstrap =
+                scoped_bootstrap(auth, scope, token_value.clone(), tenant_value.clone()).await?;
             if !is_current() {
                 return Err(transport::ApiError::Unauthorized);
             }
@@ -289,7 +296,8 @@ fn ScopedOrderAdmin(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView 
                 tenant_value,
                 current_tenant.id,
                 order_id.clone(),
-            ).await;
+            )
+            .await;
             if !is_current() {
                 return;
             }

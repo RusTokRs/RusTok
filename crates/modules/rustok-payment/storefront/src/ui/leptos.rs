@@ -65,16 +65,16 @@ pub fn PaymentCheckoutReceiptStatus(status: String) -> impl IntoView {
 
 /// Show the Payment owner's collection status, without promising a payment method or capture.
 #[component]
-pub fn PaymentCheckoutStatusCard(
-    status: String,
-    #[prop(optional)] explain: bool,
-) -> impl IntoView {
+pub fn PaymentCheckoutStatusCard(status: String, #[prop(optional)] explain: bool) -> impl IntoView {
     let route = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route.locale.as_deref();
     let label = t(locale, "payment-receipt-status", "Payment status");
     let (key, fallback) = match status.as_str() {
         "pending" => ("payment-receipt-pending", "Awaiting payment"),
-        "authorized" => ("payment-receipt-authorized", "Payment authorized, not captured"),
+        "authorized" => (
+            "payment-receipt-authorized",
+            "Payment authorized, not captured",
+        ),
         "captured" => ("payment-receipt-captured", "Payment marked as captured"),
         "cancelled" => ("payment-receipt-cancelled", "Payment cancelled"),
         _ => ("payment-receipt-unknown", "Payment status not confirmed"),

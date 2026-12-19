@@ -14,7 +14,8 @@ impl MigrationTrait for Migration {
                 txn.execute_unprepared(
                     "ALTER TABLE channels ADD CONSTRAINT ck_channels_default_active
                      CHECK (NOT is_default OR is_active);",
-                ).await?;
+                )
+                .await?;
             }
             DbBackend::Sqlite => {
                 // Do not silently delete a claim or change routing during migration.
@@ -37,16 +38,26 @@ impl MigrationTrait for Migration {
                 }
                 txn.execute_unprepared(SQLITE_UP).await?;
             }
-            other => return Err(DbErr::Custom(format!("Unsupported Channel database: {other:?}"))),
+            other => {
+                return Err(DbErr::Custom(format!(
+                    "Unsupported Channel database: {other:?}"
+                )));
+            }
         }
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let sql = match manager.get_database_backend() {
-            DbBackend::Postgres => "ALTER TABLE channels DROP CONSTRAINT ck_channels_default_active;",
+            DbBackend::Postgres => {
+                "ALTER TABLE channels DROP CONSTRAINT ck_channels_default_active;"
+            }
             DbBackend::Sqlite => SQLITE_DOWN,
-            other => return Err(DbErr::Custom(format!("Unsupported Channel database: {other:?}"))),
+            other => {
+                return Err(DbErr::Custom(format!(
+                    "Unsupported Channel database: {other:?}"
+                )));
+            }
         };
         let txn = manager.get_connection().begin().await?;
         txn.execute_unprepared(sql).await?;

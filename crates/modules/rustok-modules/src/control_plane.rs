@@ -30,8 +30,8 @@ use crate::{
     ModuleEffectivePolicyMaintenanceInput, ModuleLifecycleDbWriter,
     ModuleStaticDistributionAuthorizer, ModuleStaticDistributionReleaseAuthorizer,
     ModuleStaticDistributionReleaseVerifier, ModuleStaticDistributionRolloutAuthorizer,
-    ModuleStaticDistributionWorkerAuthorizer,
-    ModuleStaticPromotionAuthorizer, OciReleaseAdmissionService, ReleaseAdmissionIntentJournal,
+    ModuleStaticDistributionWorkerAuthorizer, ModuleStaticPromotionAuthorizer,
+    OciReleaseAdmissionService, ReleaseAdmissionIntentJournal,
     SeaOrmArtifactBindingExecutionAuditReader, SeaOrmArtifactBindingIdempotencyStore,
     SeaOrmArtifactDataCapabilityBrokerResolver, SeaOrmArtifactDataExportService,
     SeaOrmArtifactDataObjectCapabilityBrokerResolver, SeaOrmArtifactDataObjectGcService,
@@ -49,10 +49,9 @@ use crate::{
     SeaOrmModuleBuildService, SeaOrmModuleCompositionService, SeaOrmModuleGovernanceService,
     SeaOrmModulePolicyRevisionConsumer, SeaOrmModulePromotionService,
     SeaOrmModuleStaticDistributionAgentService, SeaOrmModuleStaticDistributionBootstrapService,
-    SeaOrmModuleStaticDistributionReleaseService,
-    SeaOrmModuleStaticDistributionRolloutService, SeaOrmModuleStaticDistributionService,
-    SeaOrmModuleStaticDistributionWorkerService, SeaOrmModuleTransitionService,
-    StorageArtifactBlobStore, TrustVerifier,
+    SeaOrmModuleStaticDistributionReleaseService, SeaOrmModuleStaticDistributionRolloutService,
+    SeaOrmModuleStaticDistributionService, SeaOrmModuleStaticDistributionWorkerService,
+    SeaOrmModuleTransitionService, StorageArtifactBlobStore, TrustVerifier,
 };
 use rustok_storage::StorageRuntime;
 
@@ -965,7 +964,10 @@ impl ModuleControlPlane {
         limit: usize,
     ) -> Result<Vec<crate::ModuleOperationRecoveryPlan>, crate::ModuleOperationRecoveryError> {
         crate::recovery::failed_module_operation_recovery_plans(
-            &self.db, tenant_id, module_slug, limit,
+            &self.db,
+            tenant_id,
+            module_slug,
+            limit,
         )
         .await
     }

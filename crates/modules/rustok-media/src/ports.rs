@@ -23,8 +23,8 @@ pub use rustok_media_ports::{
     MEDIA_OWNER_STREAMING_UPLOAD_PATH, MediaAssetPorts, MediaAssetReadPort,
     MediaAssetReferenceListPage, MediaAssetReferenceListRequest, MediaAssetReferenceLookupRequest,
     MediaAssetReferenceLookupResult, MediaAssetWritePort, MediaOwnReadyImageProvider,
-    MediaOwnReadyImageReadPort, MediaPublicImageReadPort,
-    MediaReconciliationRequest, MediaUploadRequest, MediaUploadTarget, MediaUploadTransport,
+    MediaOwnReadyImageReadPort, MediaPublicImageReadPort, MediaReconciliationRequest,
+    MediaUploadRequest, MediaUploadTarget, MediaUploadTransport,
 };
 
 const MAX_MEDIA_LIST_LIMIT: u64 = 100;
@@ -144,7 +144,8 @@ fn own_ready_image_scope(
             "Own image selection requires a verified user",
         )
     })?;
-    let budget = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default().min(2_000));
+    let budget =
+        std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default().min(2_000));
     Ok((tenant_id, actor_id, budget))
 }
 
@@ -231,7 +232,11 @@ impl MediaAssetReadPort for MediaService {
     ) -> Result<MediaAssetReferenceListPage, PortError> {
         require_media_read_policy(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
-        require_media_reference_access(&context, &request.owner_module, MediaReferenceAccess::Read)?;
+        require_media_reference_access(
+            &context,
+            &request.owner_module,
+            MediaReferenceAccess::Read,
+        )?;
         validate_asset_reference_list_request(&request)?;
         self.list_asset_references_page(tenant_id, request)
             .await
@@ -245,7 +250,11 @@ impl MediaAssetReadPort for MediaService {
     ) -> Result<MediaAssetReferenceLookupResult, PortError> {
         require_media_read_policy(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
-        require_media_reference_access(&context, &request.owner_module, MediaReferenceAccess::Read)?;
+        require_media_reference_access(
+            &context,
+            &request.owner_module,
+            MediaReferenceAccess::Read,
+        )?;
         validate_asset_reference_lookup_request(&request)?;
         self.lookup_asset_references_exact(tenant_id, request)
             .await
@@ -330,19 +339,30 @@ impl MediaAssetWritePort for MediaService {
             WriteAdmission::Replay(value) => {
                 let target: MediaUploadTarget = decode_replay(value)?;
                 if target.transport == MediaUploadTransport::PresignedObjectStore {
-                    let session_id = target.session_id.ok_or_else(|| PortError::invariant_violation(
-                        "media.upload_receipt_invalid", "presigned receipt has no session ID",
-                    ))?;
-                    let session = self.require_upload_session_actor(tenant_id, session_id, actor_id)
-                        .await.map_err(media_error_to_port_error)?;
-                    let expires_at = target.expires_at.ok_or_else(|| PortError::invariant_violation(
-                        "media.upload_receipt_invalid", "presigned receipt has no expiry",
-                    ))?;
+                    let session_id = target.session_id.ok_or_else(|| {
+                        PortError::invariant_violation(
+                            "media.upload_receipt_invalid",
+                            "presigned receipt has no session ID",
+                        )
+                    })?;
+                    let session = self
+                        .require_upload_session_actor(tenant_id, session_id, actor_id)
+                        .await
+                        .map_err(media_error_to_port_error)?;
+                    let expires_at = target.expires_at.ok_or_else(|| {
+                        PortError::invariant_violation(
+                            "media.upload_receipt_invalid",
+                            "presigned receipt has no expiry",
+                        )
+                    })?;
                     let now = chrono::Utc::now();
                     if expires_at <= now || session.expires_at.with_timezone(&chrono::Utc) <= now {
-                        return Err(media_error_to_port_error(MediaError::UploadSessionExpired(session_id)));
+                        return Err(media_error_to_port_error(MediaError::UploadSessionExpired(
+                            session_id,
+                        )));
                     }
-                    self.validate_pending_upload_session(&session).map_err(media_error_to_port_error)?;
+                    self.validate_pending_upload_session(&session)
+                        .map_err(media_error_to_port_error)?;
                 }
                 return Ok(target);
             }
@@ -401,7 +421,8 @@ impl MediaAssetWritePort for MediaService {
         // Authorize before consulting receipts, including historical successful
         // receipts produced before the ownership check was introduced.
         self.require_upload_session_actor(tenant_id, session_id, actor_id)
-            .await.map_err(media_error_to_port_error)?;
+            .await
+            .map_err(media_error_to_port_error)?;
         let lease = match admit_write(
             self,
             &context,
@@ -465,7 +486,11 @@ impl MediaAssetWritePort for MediaService {
         }
         require_media_write_policy(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
-        require_media_reference_access(&context, &input.owner_module, MediaReferenceAccess::Retain)?;
+        require_media_reference_access(
+            &context,
+            &input.owner_module,
+            MediaReferenceAccess::Retain,
+        )?;
         validate_asset_reference_input(&input)?;
         let lease = match admit_write(
             self,
@@ -506,7 +531,11 @@ impl MediaAssetWritePort for MediaService {
         }
         require_media_write_policy(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
-        require_media_reference_access(&context, &input.owner_module, MediaReferenceAccess::Release)?;
+        require_media_reference_access(
+            &context,
+            &input.owner_module,
+            MediaReferenceAccess::Release,
+        )?;
         validate_asset_reference_input(&input)?;
         let lease = match admit_write(
             self,
@@ -682,7 +711,10 @@ async fn finish_lifecycle<T: Serialize>(
                 // The owner checkpoint may already be committed. Release only
                 // after rolling back the failed receipt transaction, and never
                 // record a terminal operation failure for a successful mutation.
-                transaction.rollback().await.map_err(receipt_database_error)?;
+                transaction
+                    .rollback()
+                    .await
+                    .map_err(receipt_database_error)?;
                 if error.retryable {
                     idempotency::release_retryable(service.database(), lease, &error).await?;
                 }
@@ -831,9 +863,12 @@ fn upload_actor_id(context: &PortContext) -> Result<Option<Uuid>, PortError> {
             .ok()
             .filter(|id| !id.is_nil())
             .map(Some)
-            .ok_or_else(|| PortError::validation(
-                "media.invalid_upload_actor", "upload user actor must be a non-nil UUID",
-            )),
+            .ok_or_else(|| {
+                PortError::validation(
+                    "media.invalid_upload_actor",
+                    "upload user actor must be a non-nil UUID",
+                )
+            }),
         PortActorKind::Service | PortActorKind::System => Ok(None),
     }
 }
@@ -1015,7 +1050,10 @@ pub(crate) fn media_error_to_port_error(error: MediaError) -> PortError {
                 if matches!(source, crate::image::ImageProcessingError::Timeout) {
                     PortError::timeout("media.image_timeout", "Media image processing timed out")
                 } else {
-                    PortError::unavailable("media.image_unavailable", "Media image processing is temporarily unavailable")
+                    PortError::unavailable(
+                        "media.image_unavailable",
+                        "Media image processing is temporarily unavailable",
+                    )
                 }
             } else {
                 PortError::validation("media.image_processing", source.to_string())
@@ -1031,11 +1069,17 @@ pub(crate) fn media_error_to_port_error(error: MediaError) -> PortError {
         }
         MediaError::StorageKey(source) => {
             tracing::error!(error = %source, "Media storage identity is invalid");
-            PortError::unavailable("media.storage_key", "Media storage is temporarily unavailable")
+            PortError::unavailable(
+                "media.storage_key",
+                "Media storage is temporarily unavailable",
+            )
         }
         MediaError::Db(source) => {
             tracing::warn!(error = %source, "Media database operation failed");
-            PortError::unavailable("media.database", "Media database is temporarily unavailable")
+            PortError::unavailable(
+                "media.database",
+                "Media database is temporarily unavailable",
+            )
         }
         MediaError::MissingStorageRuntime => {
             PortError::unavailable("media.storage_runtime", "media storage runtime is missing")
@@ -1255,7 +1299,8 @@ mod tests {
     fn image_processing_operational_errors_are_retryable_and_hide_diagnostics() {
         use crate::image::ImageProcessingError;
 
-        let timeout = media_error_to_port_error(MediaError::ImageProcessing(ImageProcessingError::Timeout));
+        let timeout =
+            media_error_to_port_error(MediaError::ImageProcessing(ImageProcessingError::Timeout));
         assert_eq!(timeout.kind, PortErrorKind::Timeout);
         assert_eq!(timeout.code, "media.image_timeout");
         assert!(timeout.retryable);
@@ -1299,7 +1344,10 @@ mod tests {
         assert_eq!(database.code, "media.database");
         assert!(database.retryable);
         // The shared PortError constructor owns technical message sanitization.
-        assert_eq!(storage.message, "the requested capability is temporarily unavailable");
+        assert_eq!(
+            storage.message,
+            "the requested capability is temporarily unavailable"
+        );
         assert_eq!(database.message, storage.message);
     }
 }

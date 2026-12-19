@@ -6,8 +6,8 @@ use rustok_media::{
     MediaAssetReadPort, MediaAssetReferenceAdmissionState, MediaAssetReferenceInput,
     MediaAssetWritePort, MediaPublicImageReadPort, MediaPublicImageService,
     MediaReconciliationRequest, MediaService, MediaUploadRequest, MediaUploadTransport,
-    UploadInput, UpsertTranslationInput, TAXONOMY_MEDIA_REFERENCE_READ,
-    TAXONOMY_MEDIA_REFERENCE_RETAIN, TAXONOMY_MEDIA_REFERENCE_RELEASE, migrations,
+    TAXONOMY_MEDIA_REFERENCE_READ, TAXONOMY_MEDIA_REFERENCE_RELEASE,
+    TAXONOMY_MEDIA_REFERENCE_RETAIN, UploadInput, UpsertTranslationInput, migrations,
 };
 use rustok_media_ports::grpc::{
     GrpcMediaProvider, GrpcMediaPublicImageConnectionConfig, MediaGrpcOperation, MediaGrpcService,
@@ -556,34 +556,113 @@ async fn embedded_taxonomy_reference_grants_are_operation_specific_and_checked_b
     let (service, _, database, _directory) = test_service().await;
     let tenant = Uuid::new_v4();
     seed_tenant(&database, tenant).await;
-    let asset = service.upload(png_upload(tenant, "taxonomy.png")).await.unwrap();
+    let asset = service
+        .upload(png_upload(tenant, "taxonomy.png"))
+        .await
+        .unwrap();
     let read: &dyn MediaAssetReadPort = service.as_ref();
     let write: &dyn MediaAssetWritePort = service.as_ref();
     let input = MediaAssetReferenceInput {
-        owner_module: " TAXONOMY ".to_owned(), reference_id: Uuid::new_v4(),
+        owner_module: " TAXONOMY ".to_owned(),
+        reference_id: Uuid::new_v4(),
     };
     let context = write_context(tenant, "taxonomy-retain");
-    assert_eq!(write.retain_asset_reference(context.clone(), asset.id, input.clone()).await.unwrap_err().kind, PortErrorKind::Forbidden);
-    let retained = write.retain_asset_reference(
-        context.clone().with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN), asset.id, input.clone(),
-    ).await.unwrap();
+    assert_eq!(
+        write
+            .retain_asset_reference(context.clone(), asset.id, input.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    let retained = write
+        .retain_asset_reference(
+            context.clone().with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN),
+            asset.id,
+            input.clone(),
+        )
+        .await
+        .unwrap();
     assert_eq!(retained.owner_module, "taxonomy");
-    assert_eq!(write.retain_asset_reference(context, asset.id, input.clone()).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert_eq!(
+        write
+            .retain_asset_reference(context, asset.id, input.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
     let lookup = rustok_media::MediaAssetReferenceLookupRequest {
-        owner_module: input.owner_module.clone(), reference_ids: vec![input.reference_id],
+        owner_module: input.owner_module.clone(),
+        reference_ids: vec![input.reference_id],
     };
-    assert_eq!(read.lookup_asset_references(read_context(tenant), lookup.clone()).await.unwrap_err().kind, PortErrorKind::Forbidden);
-    assert_eq!(read.lookup_asset_references(read_context(tenant).with_claim(TAXONOMY_MEDIA_REFERENCE_READ), lookup.clone()).await.unwrap().references, vec![retained]);
+    assert_eq!(
+        read.lookup_asset_references(read_context(tenant), lookup.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    assert_eq!(
+        read.lookup_asset_references(
+            read_context(tenant).with_claim(TAXONOMY_MEDIA_REFERENCE_READ),
+            lookup.clone()
+        )
+        .await
+        .unwrap()
+        .references,
+        vec![retained]
+    );
     let release = write_context(tenant, "taxonomy-release");
-    assert_eq!(write.release_asset_reference(release.clone().with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN), asset.id, input.clone()).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert_eq!(
+        write
+            .release_asset_reference(
+                release.clone().with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN),
+                asset.id,
+                input.clone()
+            )
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
     let mut user = release.clone().with_claim(TAXONOMY_MEDIA_REFERENCE_RELEASE);
     user.actor = PortActor::user(Uuid::new_v4().to_string());
-    assert_eq!(write.release_asset_reference(user, asset.id, input.clone()).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert_eq!(
+        write
+            .release_asset_reference(user, asset.id, input.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
     let granted = release.clone().with_claim(TAXONOMY_MEDIA_REFERENCE_RELEASE);
-    write.release_asset_reference(granted.clone(), asset.id, input.clone()).await.unwrap();
-    write.release_asset_reference(granted, asset.id, input.clone()).await.unwrap();
-    assert_eq!(write.release_asset_reference(release, asset.id, input).await.unwrap_err().kind, PortErrorKind::Forbidden);
-    assert!(read.lookup_asset_references(read_context(tenant).with_claim(TAXONOMY_MEDIA_REFERENCE_READ), lookup).await.unwrap().references.is_empty());
+    write
+        .release_asset_reference(granted.clone(), asset.id, input.clone())
+        .await
+        .unwrap();
+    write
+        .release_asset_reference(granted, asset.id, input.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        write
+            .release_asset_reference(release, asset.id, input)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    assert!(
+        read.lookup_asset_references(
+            read_context(tenant).with_claim(TAXONOMY_MEDIA_REFERENCE_READ),
+            lookup
+        )
+        .await
+        .unwrap()
+        .references
+        .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -662,11 +741,19 @@ async fn embedded_and_loopback_grpc_providers_pass_the_same_port_suite() {
         .upload(png_upload(tenant_id, "remote.png"))
         .await
         .expect("remote asset should upload through the Media-owned binary path");
-    let forged = write_context(tenant_id, "taxonomy-spoof")
-        .with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN);
-    let denied = remote.retain_asset_reference(forged, remote_asset.id, MediaAssetReferenceInput {
-        owner_module: "Taxonomy".into(), reference_id: Uuid::new_v4(),
-    }).await.unwrap_err();
+    let forged =
+        write_context(tenant_id, "taxonomy-spoof").with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN);
+    let denied = remote
+        .retain_asset_reference(
+            forged,
+            remote_asset.id,
+            MediaAssetReferenceInput {
+                owner_module: "Taxonomy".into(),
+                reference_id: Uuid::new_v4(),
+            },
+        )
+        .await
+        .unwrap_err();
     assert_eq!(denied.kind, PortErrorKind::Forbidden);
     exercise_provider(&remote, &remote, &remote, tenant_id, remote_asset.id).await;
 
@@ -712,37 +799,80 @@ async fn taxonomy_release_fences_delayed_retain_even_when_the_hold_was_absent() 
     let (service, _, database, _directory) = test_service().await;
     let tenant = Uuid::new_v4();
     seed_tenant(&database, tenant).await;
-    let asset = service.upload(png_upload(tenant, "retired.png")).await.unwrap();
-    let other = service.upload(png_upload(tenant, "other.png")).await.unwrap();
+    let asset = service
+        .upload(png_upload(tenant, "retired.png"))
+        .await
+        .unwrap();
+    let other = service
+        .upload(png_upload(tenant, "other.png"))
+        .await
+        .unwrap();
     let write: &dyn MediaAssetWritePort = service.as_ref();
     let read: &dyn MediaAssetReadPort = service.as_ref();
     for initially_retained in [false, true] {
         let input = MediaAssetReferenceInput {
-            owner_module: "taxonomy".into(), reference_id: Uuid::new_v4(),
+            owner_module: "taxonomy".into(),
+            reference_id: Uuid::new_v4(),
         };
-        let first = write_context(tenant, "first-retain").with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN);
+        let first =
+            write_context(tenant, "first-retain").with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN);
         if initially_retained {
-            write.retain_asset_reference(first.clone(), asset.id, input.clone()).await.unwrap();
+            write
+                .retain_asset_reference(first.clone(), asset.id, input.clone())
+                .await
+                .unwrap();
         }
         let release = write_context(tenant, "retire").with_claim(TAXONOMY_MEDIA_REFERENCE_RELEASE);
-        write.release_asset_reference(release.clone(), asset.id, input.clone()).await.unwrap();
-        write.release_asset_reference(release, asset.id, input.clone()).await.unwrap();
-        let fresh = write_context(tenant, "delayed-retain").with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN);
-        assert_eq!(write.retain_asset_reference(fresh.clone(), asset.id, input.clone()).await.unwrap_err().kind,
-            PortErrorKind::Conflict);
-        assert_eq!(write.retain_asset_reference(
-            write_context(tenant, "rebind").with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN),
-            other.id, input.clone(),
-        ).await.unwrap_err().kind, PortErrorKind::Conflict);
+        write
+            .release_asset_reference(release.clone(), asset.id, input.clone())
+            .await
+            .unwrap();
+        write
+            .release_asset_reference(release, asset.id, input.clone())
+            .await
+            .unwrap();
+        let fresh =
+            write_context(tenant, "delayed-retain").with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN);
+        assert_eq!(
+            write
+                .retain_asset_reference(fresh.clone(), asset.id, input.clone())
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Conflict
+        );
+        assert_eq!(
+            write
+                .retain_asset_reference(
+                    write_context(tenant, "rebind").with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN),
+                    other.id,
+                    input.clone(),
+                )
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Conflict
+        );
         if initially_retained {
             // Receipt replay may return historical success, but cannot recreate a hold.
-            write.retain_asset_reference(first, asset.id, input.clone()).await.unwrap();
+            write
+                .retain_asset_reference(first, asset.id, input.clone())
+                .await
+                .unwrap();
         }
         let lookup = rustok_media::MediaAssetReferenceLookupRequest {
-            owner_module: "taxonomy".into(), reference_ids: vec![input.reference_id],
+            owner_module: "taxonomy".into(),
+            reference_ids: vec![input.reference_id],
         };
-        assert!(read.lookup_asset_references(
-            read_context(tenant).with_claim(TAXONOMY_MEDIA_REFERENCE_READ), lookup,
-        ).await.unwrap().references.is_empty());
+        assert!(
+            read.lookup_asset_references(
+                read_context(tenant).with_claim(TAXONOMY_MEDIA_REFERENCE_READ),
+                lookup,
+            )
+            .await
+            .unwrap()
+            .references
+            .is_empty()
+        );
     }
 }

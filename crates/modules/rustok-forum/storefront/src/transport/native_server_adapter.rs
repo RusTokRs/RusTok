@@ -98,9 +98,15 @@ pub async fn fetch_storefront_forum_server(
     locale: Option<String>,
     selection: crate::model::ForumTopicSelection,
 ) -> Result<StorefrontForumData, ApiError> {
-    storefront_forum_native(selected_category_id, selected_topic_id, locale, selection, None)
-        .await
-        .map_err(|error| ApiError::ServerFn(error.to_string()))
+    storefront_forum_native(
+        selected_category_id,
+        selected_topic_id,
+        locale,
+        selection,
+        None,
+    )
+    .await
+    .map_err(|error| ApiError::ServerFn(error.to_string()))
 }
 
 pub async fn mark_storefront_topic_read_server(
@@ -148,7 +154,10 @@ async fn storefront_forum_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
-        if audience.as_ref().is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant)) {
+        if audience
+            .as_ref()
+            .is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant))
+        {
             return Err(ServerFnError::new("Forum session unavailable"));
         }
         let request = leptos_axum::extract::<RequestContext>()
@@ -521,7 +530,13 @@ async fn storefront_forum_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (selected_category_id, selected_topic_id, locale, selection, audience);
+        let _ = (
+            selected_category_id,
+            selected_topic_id,
+            locale,
+            selection,
+            audience,
+        );
         Err(ServerFnError::new(
             "forum/storefront-data requires the `ssr` feature",
         ))
@@ -536,9 +551,23 @@ pub(crate) async fn fetch_storefront_forum_scoped_server(
     selection: crate::model::ForumTopicSelection,
 ) -> Result<StorefrontForumData, ApiError> {
     let result = if audience.is_authenticated() {
-        storefront_forum_authenticated_native(selected_category_id, selected_topic_id, locale, selection, audience).await
+        storefront_forum_authenticated_native(
+            selected_category_id,
+            selected_topic_id,
+            locale,
+            selection,
+            audience,
+        )
+        .await
     } else {
-        storefront_forum_native(selected_category_id, selected_topic_id, locale, selection, Some(audience)).await
+        storefront_forum_native(
+            selected_category_id,
+            selected_topic_id,
+            locale,
+            selection,
+            Some(audience),
+        )
+        .await
     };
     result.map_err(|error| ApiError::ServerFn(error.to_string()))
 }
@@ -560,15 +589,27 @@ async fn storefront_forum_authenticated_native(
         if !audience.is_authenticated() {
             return Err(ServerFnError::new("Forum session unavailable"));
         }
-        storefront_forum_native(selected_category_id, selected_topic_id, locale, selection, Some(audience)).await
+        storefront_forum_native(
+            selected_category_id,
+            selected_topic_id,
+            locale,
+            selection,
+            Some(audience),
+        )
+        .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (selected_category_id, selected_topic_id, locale, selection, audience);
+        let _ = (
+            selected_category_id,
+            selected_topic_id,
+            locale,
+            selection,
+            audience,
+        );
         Err(ServerFnError::new("Forum session unavailable"))
     }
 }
-
 
 #[server(
     prefix = "/api/fn",
@@ -1982,7 +2023,8 @@ async fn storefront_quote_content_native(
 ) -> Result<Option<StorefrontForumQuoteContent>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        resolve_quote_content_native(target_kind, target_id, revision_id, locale, false, audience).await
+        resolve_quote_content_native(target_kind, target_id, revision_id, locale, false, audience)
+            .await
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -2001,9 +2043,17 @@ pub(crate) async fn fetch_storefront_quote_content_scoped_server(
     locale: String,
 ) -> Result<Option<StorefrontForumQuoteContent>, ApiError> {
     let result = if audience.is_authenticated() {
-        storefront_quote_content_authenticated_native(target_kind, target_id, revision_id, locale, audience).await
+        storefront_quote_content_authenticated_native(
+            target_kind,
+            target_id,
+            revision_id,
+            locale,
+            audience,
+        )
+        .await
     } else {
-        storefront_quote_content_native(target_kind, target_id, revision_id, locale, Some(audience)).await
+        storefront_quote_content_native(target_kind, target_id, revision_id, locale, Some(audience))
+            .await
     };
     result.map_err(|error| ApiError::ServerFn(error.to_string()))
 }
@@ -2025,7 +2075,8 @@ async fn storefront_quote_content_authenticated_native(
         if !audience.is_authenticated() {
             return Err(ServerFnError::new("Forum session unavailable"));
         }
-        storefront_quote_content_native(target_kind, target_id, revision_id, locale, Some(audience)).await
+        storefront_quote_content_native(target_kind, target_id, revision_id, locale, Some(audience))
+            .await
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -2033,7 +2084,6 @@ async fn storefront_quote_content_authenticated_native(
         Err(ServerFnError::new("Forum session unavailable"))
     }
 }
-
 
 #[server(
     prefix = "/api/fn",
@@ -2099,7 +2149,10 @@ async fn resolve_quote_content_native(
         .await
         .map_err(ServerFnError::new)?
         .0;
-    if audience.as_ref().is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant)) {
+    if audience
+        .as_ref()
+        .is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant))
+    {
         return Err(ServerFnError::new("Forum session unavailable"));
     }
     let request = leptos_axum::extract::<RequestContext>()

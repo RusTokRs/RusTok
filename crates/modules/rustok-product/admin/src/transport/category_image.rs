@@ -17,11 +17,21 @@ pub(crate) async fn request(
         let _ = (token, tenant_slug);
         match change {
             None => product_admin_category_image(tenant_id, actor_id, locale, category_id).await,
-            Some((revision, media)) => product_admin_set_category_image(
-                tenant_id, actor_id, locale, category_id, revision,
-                media.map_or(CategoryImageSelection::Clear, |media_id| CategoryImageSelection::Assign { media_id }),
-            ).await,
-        }.map_err(|_| ())
+            Some((revision, media)) => {
+                product_admin_set_category_image(
+                    tenant_id,
+                    actor_id,
+                    locale,
+                    category_id,
+                    revision,
+                    media.map_or(CategoryImageSelection::Clear, |media_id| {
+                        CategoryImageSelection::Assign { media_id }
+                    }),
+                )
+                .await
+            }
+        }
+        .map_err(|_| ())
     }
     #[cfg(not(any(feature = "ssr", feature = "hydrate")))]
     {
@@ -50,9 +60,15 @@ pub(crate) async fn request(
                 serde_json::json!({"locale": locale, "categoryId": category_id, "revision": revision, "image": image}),
             ),
         };
-        let response: Response = super::graphql_adapter::request(query, Some(vars), token, tenant_slug)
-            .await.map_err(|_| ())?;
+        let response: Response =
+            super::graphql_adapter::request(query, Some(vars), token, tenant_slug)
+                .await
+                .map_err(|_| ())?;
         let image = response.product_category_image;
-        Ok(AdminCategoryImage { category_id: image.category_id, image_media_id: image.image_media_id, revision: image.revision })
+        Ok(AdminCategoryImage {
+            category_id: image.category_id,
+            image_media_id: image.image_media_id,
+            revision: image.revision,
+        })
     }
 }

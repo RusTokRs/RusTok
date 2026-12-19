@@ -51,17 +51,25 @@ fn channel_cache_generations_are_bounded_and_fail_safe() {
         "state.default = next;",
         "state.tenants.clear();",
     ] {
-        assert!(versions.contains(required), "shared tenant fence must retain {required}");
+        assert!(
+            versions.contains(required),
+            "shared tenant fence must retain {required}"
+        );
     }
 
     assert!(!channel.contains("wrapping_add"));
     assert!(!versions.contains("wrapping_add"));
     assert!(!channel.contains("tenant_versions: Arc<RwLock<HashMap<Uuid, u64>>>"));
-    let full = channel.split_once("async fn invalidate_all(&self)")
-        .expect("channel must expose full invalidation").1;
+    let full = channel
+        .split_once("async fn invalidate_all(&self)")
+        .expect("channel must expose full invalidation")
+        .1;
     let fence = full.find("self.versions.invalidate_all();").unwrap();
     let clear = full.find("self.cache.invalidate_all().await;").unwrap();
-    assert!(fence < clear, "rotate the namespace before physical eviction");
+    assert!(
+        fence < clear,
+        "rotate the namespace before physical eviction"
+    );
 }
 
 #[test]

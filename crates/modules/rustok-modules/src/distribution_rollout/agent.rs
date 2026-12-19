@@ -13,11 +13,11 @@ use super::{
     ModuleStaticDistributionRecoveryRequest, ModuleStaticDistributionRolloutAuthorizer,
     ModuleStaticDistributionRolloutError, ModuleStaticDistributionRolloutRequest,
     ModuleStaticNativeDrainClaimCommand, ModuleStaticNativeDrainWorkItem,
-    ModuleStaticNativeRecoveryDrainWorkItem, ModuleStaticNativeRecoveryExit,
+    ModuleStaticNativeIngressClaimCommand, ModuleStaticNativeIngressObservationCommand,
+    ModuleStaticNativeIngressObservationReceipt, ModuleStaticNativeIngressWorkItem,
     ModuleStaticNativeLaunchClaimCommand, ModuleStaticNativeLaunchWorkItem,
-    ModuleStaticNativeIngressClaimCommand, ModuleStaticNativeIngressWorkItem,
     ModuleStaticNativePredecessorDrainCommand, ModuleStaticNativePredecessorDrainReceipt,
-    ModuleStaticNativeIngressObservationCommand, ModuleStaticNativeIngressObservationReceipt,
+    ModuleStaticNativeRecoveryDrainWorkItem, ModuleStaticNativeRecoveryExit,
     ModuleStaticNativeServingLease, ModuleStaticNativeServingReadCommand,
     ModuleStaticNativeServingRenewCommand, SeaOrmModuleStaticDistributionRolloutService,
 };
@@ -41,8 +41,10 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
 
     /// Recovery dispatches are never returned by the Update launch endpoint.
     async fn claim_native_recovery_launch(
-        &self, _command: ModuleStaticNativeLaunchClaimCommand,
-    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError> {
+        &self,
+        _command: ModuleStaticNativeLaunchClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError>
+    {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native Recovery launch dispatch is not configured".into(),
         ))
@@ -53,7 +55,8 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
     async fn claim_native_ingress(
         &self,
         _command: ModuleStaticNativeIngressClaimCommand,
-    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
+    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError>
+    {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native ingress dispatch is not configured".into(),
         ))
@@ -63,7 +66,8 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
     async fn record_native_ingress(
         &self,
         _command: ModuleStaticNativeIngressObservationCommand,
-    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
+    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError>
+    {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native ingress observation is not configured".into(),
         ))
@@ -72,7 +76,8 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
     async fn claim_native_recovery_ingress(
         &self,
         _command: ModuleStaticNativeIngressClaimCommand,
-    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
+    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError>
+    {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native Recovery ingress dispatch is not configured".into(),
         ))
@@ -82,7 +87,8 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
     async fn record_native_recovery_ingress(
         &self,
         _command: ModuleStaticNativeIngressObservationCommand,
-    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
+    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError>
+    {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native Recovery ingress observation is not configured".into(),
         ))
@@ -121,7 +127,8 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
     async fn claim_native_recovery_drain(
         &self,
         _command: ModuleStaticNativeDrainClaimCommand,
-    ) -> Result<Option<ModuleStaticNativeRecoveryDrainWorkItem>, ModuleStaticDistributionRolloutError> {
+    ) -> Result<Option<ModuleStaticNativeRecoveryDrainWorkItem>, ModuleStaticDistributionRolloutError>
+    {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native recovery stop dispatch is not configured".into(),
         ))
@@ -133,7 +140,8 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
         _exit: ModuleStaticNativeRecoveryExit,
         _node_id: String,
         _actor_id: uuid::Uuid,
-    ) -> Result<ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError> {
+    ) -> Result<ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError>
+    {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native Recovery exit recording is not configured".into(),
         ))
@@ -261,37 +269,51 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
     }
 
     async fn claim_native_recovery_launch(
-        &self, command: ModuleStaticNativeLaunchClaimCommand,
-    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError> {
-        self.inner.claim_authenticated_native_recovery_launch(command).await
+        &self,
+        command: ModuleStaticNativeLaunchClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError>
+    {
+        self.inner
+            .claim_authenticated_native_recovery_launch(command)
+            .await
     }
 
     async fn claim_native_ingress(
         &self,
         command: ModuleStaticNativeIngressClaimCommand,
-    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
+    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError>
+    {
         self.inner.claim_authenticated_native_ingress(command).await
     }
 
     async fn record_native_ingress(
         &self,
         command: ModuleStaticNativeIngressObservationCommand,
-    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
-        self.inner.record_authenticated_native_ingress(command).await
+    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError>
+    {
+        self.inner
+            .record_authenticated_native_ingress(command)
+            .await
     }
 
     async fn claim_native_recovery_ingress(
         &self,
         command: ModuleStaticNativeIngressClaimCommand,
-    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
-        self.inner.claim_authenticated_native_recovery_ingress(command).await
+    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError>
+    {
+        self.inner
+            .claim_authenticated_native_recovery_ingress(command)
+            .await
     }
 
     async fn record_native_recovery_ingress(
         &self,
         command: ModuleStaticNativeIngressObservationCommand,
-    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
-        self.inner.record_authenticated_native_recovery_ingress(command).await
+    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError>
+    {
+        self.inner
+            .record_authenticated_native_recovery_ingress(command)
+            .await
     }
 
     async fn read_native_serving(
@@ -318,8 +340,11 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
     async fn claim_native_recovery_drain(
         &self,
         command: ModuleStaticNativeDrainClaimCommand,
-    ) -> Result<Option<ModuleStaticNativeRecoveryDrainWorkItem>, ModuleStaticDistributionRolloutError> {
-        self.inner.claim_authenticated_native_recovery_drain(command).await
+    ) -> Result<Option<ModuleStaticNativeRecoveryDrainWorkItem>, ModuleStaticDistributionRolloutError>
+    {
+        self.inner
+            .claim_authenticated_native_recovery_drain(command)
+            .await
     }
 
     async fn record_attested_native_recovery_drain(
@@ -327,8 +352,11 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
         exit: ModuleStaticNativeRecoveryExit,
         node_id: String,
         actor_id: uuid::Uuid,
-    ) -> Result<ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError> {
-        self.inner.record_authenticated_native_recovery_drain(exit, node_id, actor_id).await
+    ) -> Result<ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError>
+    {
+        self.inner
+            .record_authenticated_native_recovery_drain(exit, node_id, actor_id)
+            .await
     }
 
     async fn record_attested_native_predecessor_drain(

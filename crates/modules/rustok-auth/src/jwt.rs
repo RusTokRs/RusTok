@@ -1340,8 +1340,11 @@ mod tests {
         let tenant = Uuid::new_v4();
         let cap = chrono::DateTime::<Utc>::from_timestamp(Utc::now().timestamp() + 60, 123_000_000)
             .unwrap();
-        let reset = issue_password_reset_token(&config, tenant, "user@example.com", 900, Some(cap)).unwrap();
-        let verification = issue_email_verification_token(&config, tenant, "user@example.com", 86400, Some(cap)).unwrap();
+        let reset = issue_password_reset_token(&config, tenant, "user@example.com", 900, Some(cap))
+            .unwrap();
+        let verification =
+            issue_email_verification_token(&config, tenant, "user@example.com", 86400, Some(cap))
+                .unwrap();
         let reset_claims = decode_password_reset_token(&config, &reset).unwrap();
         let verification_claims = decode_email_verification_token(&config, &verification).unwrap();
         assert_eq!(reset_claims.exp, cap.timestamp() as usize);
@@ -1349,11 +1352,31 @@ mod tests {
         assert!(decode_email_verification_token(&config, &reset).is_err());
         assert!(decode_password_reset_token(&config, &verification).is_err());
         for deadline in [Utc::now(), Utc::now() - Duration::seconds(1)] {
-            assert!(issue_password_reset_token(&config, tenant, "user@example.com", 900, Some(deadline)).is_err());
-            assert!(issue_email_verification_token(&config, tenant, "user@example.com", 86400, Some(deadline)).is_err());
+            assert!(
+                issue_password_reset_token(
+                    &config,
+                    tenant,
+                    "user@example.com",
+                    900,
+                    Some(deadline)
+                )
+                .is_err()
+            );
+            assert!(
+                issue_email_verification_token(
+                    &config,
+                    tenant,
+                    "user@example.com",
+                    86400,
+                    Some(deadline)
+                )
+                .is_err()
+            );
         }
         let later = Utc::now() + Duration::hours(48);
-        let short = issue_password_reset_token(&config, tenant, "user@example.com", 900, Some(later)).unwrap();
+        let short =
+            issue_password_reset_token(&config, tenant, "user@example.com", 900, Some(later))
+                .unwrap();
         let claims = decode_password_reset_token(&config, &short).unwrap();
         assert_eq!(claims.exp - claims.iat, 900);
     }
@@ -1368,7 +1391,9 @@ mod tests {
         assert_eq!(first.timestamp_subsec_nanos(), 0);
         assert!(first <= cap);
         assert!(recovery_token_expiration(first, 900, Some(cap)).is_err());
-        assert!(recovery_token_expiration(now, 900, Some(now + Duration::milliseconds(10))).is_err());
+        assert!(
+            recovery_token_expiration(now, 900, Some(now + Duration::milliseconds(10))).is_err()
+        );
     }
 
     #[test]

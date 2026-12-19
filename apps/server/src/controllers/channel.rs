@@ -8,11 +8,11 @@ use axum::{
 use rustok_api::{Permission, has_effective_permission};
 use rustok_channel::{
     AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleRequest,
-    BindChannelOauthAppRequest, BindingExpectation, ModuleBindingState, TargetEditState,
-    ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelResponse,
-    ChannelService, ChannelTargetResponse, CreateChannelRequest, CreateChannelTargetRequest,
+    BindChannelOauthAppRequest, BindingExpectation, ChannelBootstrapRequest,
+    ChannelBootstrapResponse, ChannelResponse, ChannelService, ChannelTargetResponse,
+    CreateChannelRequest, CreateChannelTargetRequest, ModuleBindingState,
     ReorderChannelResolutionRulesInput, ReorderResolutionRulesRequest, SetChannelActiveRequest,
-    UpdateChannelRequest, UpdateChannelTargetRequest, create_channel_input,
+    TargetEditState, UpdateChannelRequest, UpdateChannelTargetRequest, create_channel_input,
     create_resolution_policy_set_input, create_resolution_rule_input, update_resolution_rule_input,
 };
 use rustok_core::ModuleRegistry;
@@ -807,8 +807,10 @@ async fn delete_resolution_policy_set(
     let service = ChannelService::new(ctx.db_clone())
         .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
-    let policy = service.delete_resolution_policy_set(tenant.id, policy_set_id)
-        .await.map_err(map_channel_error)?;
+    let policy = service
+        .delete_resolution_policy_set(tenant.id, policy_set_id)
+        .await
+        .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
     Ok(json_response(policy))
 }

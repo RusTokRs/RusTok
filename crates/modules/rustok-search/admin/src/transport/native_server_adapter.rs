@@ -340,7 +340,9 @@ async fn search_admin_bootstrap_native() -> Result<SearchAdminBootstrap, ServerF
                 .map_err(ServerFnError::new)?;
         let extensions = app_ctx.diagnostics_extensions()?;
         let diagnostics = rustok_search::SearchDiagnosticsService::snapshot(
-            &app_ctx.db, tenant.id, extensions.as_ref(),
+            &app_ctx.db,
+            tenant.id,
+            extensions.as_ref(),
         )
         .await
         .map_err(map_core_error)?;

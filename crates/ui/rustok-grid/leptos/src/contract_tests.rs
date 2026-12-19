@@ -130,7 +130,8 @@ fn server_grid_hides_page_size_without_a_handler() {
                 cell_renderer=Callback::new(|(id, _): (u64, String)| id.to_string().into_any())
                 pagination=pagination
                 on_page_change=Callback::new(|_: usize| {}) />
-        }.to_html();
+        }
+        .to_html();
 
         assert!(html.contains("Next"));
         assert!(!html.contains("Rows per page"));
@@ -160,7 +161,8 @@ fn ambient_locale_names_only_movable_column_handles() {
             <DataGrid columns=columns
                 data=Signal::derive(|| vec![1_u64]) key_fn=|id: &u64| *id
                 cell_renderer=Callback::new(|(_, column): (u64, String)| column.into_any()) />
-        }.to_html();
+        }
+        .to_html();
         assert_eq!(html.matches("data-column-handle=").count(), 2);
         assert!(html.contains("Переместите столбец"));
         assert!(html.contains("aria-valuenow=\"2\""));

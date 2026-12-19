@@ -20,8 +20,7 @@ pub fn GridToolbar(
     columns: Signal<Vec<GridColumnDef>>,
     on_toggle_column_visibility: Callback<String>,
     bulk_actions: Option<Callback<usize, AnyView>>,
-    #[prop(optional)]
-    result_actions: Option<AnyView>,
+    #[prop(optional)] result_actions: Option<AnyView>,
 ) -> impl IntoView {
     let messages = StoredValue::new(use_context::<rustok_grid::GridMessages>().unwrap_or_default());
     let (show_columns_dropdown, set_show_columns_dropdown) = signal(false);

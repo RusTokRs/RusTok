@@ -653,7 +653,8 @@ mod tests {
         );
         for mode in [CacheDeploymentMode::Auto, CacheDeploymentMode::Redis] {
             assert_eq!(
-                mode.resolve_url_from(Some(" redis://explicit:6379/0 "), env).as_deref(),
+                mode.resolve_url_from(Some(" redis://explicit:6379/0 "), env)
+                    .as_deref(),
                 Some("redis://explicit:6379/0")
             );
             assert_eq!(

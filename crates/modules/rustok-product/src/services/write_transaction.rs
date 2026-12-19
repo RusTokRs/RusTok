@@ -675,8 +675,9 @@ fn product_variant_attribute_value_translation_change_target(
     event: &DomainEvent,
 ) -> Option<(Uuid, Option<Uuid>)> {
     match event {
-        DomainEvent::ProductCreated { product_id }
-        | DomainEvent::ProductDeleted { product_id } => Some((*product_id, None)),
+        DomainEvent::ProductCreated { product_id } | DomainEvent::ProductDeleted { product_id } => {
+            Some((*product_id, None))
+        }
         DomainEvent::VariantCreated {
             variant_id,
             product_id,
@@ -812,7 +813,10 @@ mod tests {
             DomainEvent::ProductArchived { product_id },
             DomainEvent::ProductDeleted { product_id },
         ] {
-            assert_eq!(product_variant_translation_change_target(&event), Some((product_id, None)));
+            assert_eq!(
+                product_variant_translation_change_target(&event),
+                Some((product_id, None))
+            );
         }
     }
 
@@ -833,9 +837,18 @@ mod tests {
             );
         }
         for event in [
-            DomainEvent::VariantCreated { variant_id, product_id },
-            DomainEvent::VariantUpdated { variant_id, product_id },
-            DomainEvent::VariantDeleted { variant_id, product_id },
+            DomainEvent::VariantCreated {
+                variant_id,
+                product_id,
+            },
+            DomainEvent::VariantUpdated {
+                variant_id,
+                product_id,
+            },
+            DomainEvent::VariantDeleted {
+                variant_id,
+                product_id,
+            },
         ] {
             assert_eq!(
                 product_variant_attribute_value_translation_change_target(&event),

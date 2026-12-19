@@ -259,11 +259,18 @@ mod tests {
         };
         let recovery = traffic.encode_recovery().unwrap();
         let update = traffic.encode().unwrap();
-        assert_eq!(ManagedUpdateTrafficAdmission::read_recovery(recovery.as_slice()).unwrap(), Some(traffic));
+        assert_eq!(
+            ManagedUpdateTrafficAdmission::read_recovery(recovery.as_slice()).unwrap(),
+            Some(traffic)
+        );
         assert!(ManagedUpdateTrafficAdmission::read(recovery.as_slice()).is_err());
         assert!(ManagedUpdateTrafficAdmission::read_recovery(update.as_slice()).is_err());
         assert!(ManagedUpdateWorkerAdmission::read_recovery(recovery.as_slice()).is_err());
-        assert!(ManagedUpdateTrafficAdmission::read_recovery(std::io::empty()).unwrap().is_none());
+        assert!(
+            ManagedUpdateTrafficAdmission::read_recovery(std::io::empty())
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -276,12 +283,18 @@ mod tests {
         };
         let recovery = worker.encode_recovery().unwrap();
         let update = worker.encode().unwrap();
-        assert_eq!(ManagedUpdateWorkerAdmission::read_recovery(recovery.as_slice()).unwrap(), Some(worker));
+        assert_eq!(
+            ManagedUpdateWorkerAdmission::read_recovery(recovery.as_slice()).unwrap(),
+            Some(worker)
+        );
         assert!(ManagedUpdateWorkerAdmission::read(recovery.as_slice()).is_err());
         assert!(ManagedUpdateWorkerAdmission::read_recovery(update.as_slice()).is_err());
-        assert!(ManagedUpdateWorkerAdmission::read_recovery(std::io::empty()).unwrap().is_none());
+        assert!(
+            ManagedUpdateWorkerAdmission::read_recovery(std::io::empty())
+                .unwrap()
+                .is_none()
+        );
     }
-
 
     #[test]
     fn successor_frames_are_bounded_and_do_not_accept_first_install_bytes() {

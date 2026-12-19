@@ -60,16 +60,22 @@ pub fn BlogEditorialContent(
             });
         view! { <div data-rustok-blog-editorial-source=slot lang=locale.clone()>{form}</div> }
     });
-    let rss_view = rss.map(|slot| view! {
-        <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
-            <EditorialRss locale=locale.clone() />
-        </div>
+    let rss_view = rss.map(|slot| {
+        view! {
+            <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
+                <EditorialRss locale=locale.clone() />
+            </div>
+        }
     });
     let tags_view = tags.map(|slot| view! {
         <EditorialTags marker=slot locale=locale.clone() index_href=index_href.clone() limit=tag_limit />
     });
     // Old pages still place the form in Latest, Categories, or Featured, in that order.
-    let embedded_search = if search.is_none() { latest.or(categories).or(featured) } else { None };
+    let embedded_search = if search.is_none() {
+        latest.or(categories).or(featured)
+    } else {
+        None
+    };
     let directory_locale = locale.clone();
     let directory_index = index_href.clone();
     let directory = categories.map(|slot| view! {
@@ -312,10 +318,21 @@ fn EditorialSearch(
         "Search articles and tags...",
     );
     let search_label = t(Some(&locale), "blog.editorial.search", "Search");
-    let (archive_href, kind) = category.as_deref()
-        .map(|id| (core::editorial::category_href(&index_href, id), EditorialArchiveKind::Category))
+    let (archive_href, kind) = category
+        .as_deref()
+        .map(|id| {
+            (
+                core::editorial::category_href(&index_href, id),
+                EditorialArchiveKind::Category,
+            )
+        })
         .or(filtered_archive)
-        .unwrap_or_else(|| (core::editorial::archive_href(&index_href), EditorialArchiveKind::All));
+        .unwrap_or_else(|| {
+            (
+                core::editorial::archive_href(&index_href),
+                EditorialArchiveKind::All,
+            )
+        });
     let value = RwSignal::new(String::new());
     view! {
         <div class="my-4 flex flex-wrap items-center justify-between gap-3">
@@ -348,8 +365,16 @@ enum EditorialArchiveKind {
 fn EditorialArchiveLink(locale: String, href: String, kind: EditorialArchiveKind) -> impl IntoView {
     let label = match kind {
         EditorialArchiveKind::All => t(Some(&locale), "blog.layout.back", "Back to all articles"),
-        EditorialArchiveKind::Category => t(Some(&locale), "blog.editorial.categoryArchive", "All articles in this category"),
-        EditorialArchiveKind::Collection => t(Some(&locale), "blog.editorial.collectionArchive", "All articles in this selection"),
+        EditorialArchiveKind::Category => t(
+            Some(&locale),
+            "blog.editorial.categoryArchive",
+            "All articles in this category",
+        ),
+        EditorialArchiveKind::Collection => t(
+            Some(&locale),
+            "blog.editorial.collectionArchive",
+            "All articles in this selection",
+        ),
     };
     view! { <a class="text-sm font-medium text-primary hover:underline" href=href>{label}</a> }
 }
@@ -373,17 +398,23 @@ fn EditorialCard(
         .as_deref()
         .filter(|slug| !slug.trim().is_empty())
         .map(|slug| core::module_href(&article_base, &core::percent_encode(slug)));
-    let category_href = post.category_id.as_deref()
+    let category_href = post
+        .category_id
+        .as_deref()
         .filter(|id| !id.is_empty())
         .map(|id| core::editorial::category_href(&index_href, id));
-    let author = post.author_profile
+    let author = post
+        .author_profile
         .filter(|_| byline.show_author)
         .map(|profile| profile.display_name)
         .filter(|name| !name.trim().is_empty());
-    let publication_date = post.published_at.filter(|_| byline.show_date).and_then(|date_time| {
-        core::editorial::format_publication_date(&date_time, &locale)
-            .map(|label| (date_time, label))
-    });
+    let publication_date = post
+        .published_at
+        .filter(|_| byline.show_date)
+        .and_then(|date_time| {
+            core::editorial::format_publication_date(&date_time, &locale)
+                .map(|label| (date_time, label))
+        });
     let cover = post.featured_image_url.map(|url| {
         let image = view! {
             <img src=url alt="" loading="lazy" class=if list {
@@ -455,20 +486,36 @@ mod tests {
     #[test]
     fn standalone_archive_replaces_only_the_general_link_beside_search() {
         let render = |category: Option<String>, hide| {
-            Owner::new().with(|| view! {
-                <EditorialSearch locale="en".to_owned() index_href="/ru/stati".to_owned()
-                    filtered_archive=None category=category hide_unfiltered_archive=hide />
-            }.to_html())
+            Owner::new().with(|| {
+                view! {
+                    <EditorialSearch locale="en".to_owned() index_href="/ru/stati".to_owned()
+                        filtered_archive=None category=category hide_unfiltered_archive=hide />
+                }
+                .to_html()
+            })
         };
         let ordinary = render(None, false);
-        assert!(ordinary.contains(r#"href="/ru/stati?view=archive""#), "{ordinary}");
+        assert!(
+            ordinary.contains(r#"href="/ru/stati?view=archive""#),
+            "{ordinary}"
+        );
         let standalone = render(None, true);
-        assert!(!standalone.contains(r#"href="/ru/stati?view=archive""#), "{standalone}");
+        assert!(
+            !standalone.contains(r#"href="/ru/stati?view=archive""#),
+            "{standalone}"
+        );
         assert!(standalone.contains(r#"action="/ru/stati""#), "{standalone}");
         let scoped = render(Some("category".into()), true);
-        assert!(scoped.contains(r#"href="/ru/stati?view=archive&amp;category=category""#), "{scoped}");
-        assert!(scoped.split('>').any(|tag| tag.contains(r#"name="category""#)
-            && tag.contains(r#"value="category""#)), "{scoped}");
+        assert!(
+            scoped.contains(r#"href="/ru/stati?view=archive&amp;category=category""#),
+            "{scoped}"
+        );
+        assert!(
+            scoped.split('>').any(
+                |tag| tag.contains(r#"name="category""#) && tag.contains(r#"value="category""#)
+            ),
+            "{scoped}"
+        );
     }
 
     fn render_card(

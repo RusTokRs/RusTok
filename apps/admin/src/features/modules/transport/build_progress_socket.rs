@@ -60,7 +60,10 @@ fn action(state: State, text: &str) -> Action {
             if state == State::Subscribed
                 && id == SUBSCRIPTION_ID
                 && payload.errors.as_ref().is_none_or(Vec::is_empty)
-                && payload.data.as_ref().and_then(|data| data.build_progress.as_ref())
+                && payload
+                    .data
+                    .as_ref()
+                    .and_then(|data| data.build_progress.as_ref())
                     .is_some_and(|event| !event.build_id.trim().is_empty()) =>
         {
             Action::Refresh
@@ -75,7 +78,7 @@ fn action(state: State, text: &str) -> Action {
 
 #[cfg(target_arch = "wasm32")]
 mod browser {
-    use super::{Action, State, SUBSCRIPTION_ID, action};
+    use super::{Action, SUBSCRIPTION_ID, State, action};
     use std::{cell::Cell, rc::Rc};
     use wasm_bindgen::{JsCast, closure::Closure};
     use web_sys::{CloseEvent, ErrorEvent, Event, MessageEvent, WebSocket};
@@ -126,18 +129,21 @@ mod browser {
             let ws = WebSocket::new_with_str(
                 &crate::shared::api::get_graphql_ws_url(),
                 "graphql-transport-ws",
-            ).ok()?;
+            )
+            .ok()?;
             let state = Rc::new(Cell::new(State::Connecting));
             let is_current = Rc::new(is_current);
             let init = serde_json::json!({
                 "type": "connection_init",
                 "payload": { "token": token, "tenantSlug": tenant, "locale": locale }
-            }).to_string();
+            })
+            .to_string();
             let subscribe = serde_json::json!({
                 "id": SUBSCRIPTION_ID,
                 "type": "subscribe",
                 "payload": { "query": super::super::BUILD_PROGRESS_SUBSCRIPTION }
-            }).to_string();
+            })
+            .to_string();
 
             let open_ws = ws.clone();
             let open_state = state.clone();
@@ -194,11 +200,13 @@ mod browser {
             let on_close = Closure::<dyn FnMut(CloseEvent)>::new(move |event: CloseEvent| {
                 if close_state.get() != State::Stop {
                     // Explicit protocol/auth denials must not create a reconnect storm.
-                    close_state.set(if matches!(event.code(), 4400 | 4401 | 4403 | 4406 | 4409 | 4429) {
-                        State::Stop
-                    } else {
-                        State::Retry
-                    });
+                    close_state.set(
+                        if matches!(event.code(), 4400 | 4401 | 4403 | 4406 | 4409 | 4429) {
+                            State::Stop
+                        } else {
+                            State::Retry
+                        },
+                    );
                 }
             });
             ws.set_onopen(Some(on_open.as_ref().unchecked_ref()));
@@ -206,8 +214,13 @@ mod browser {
             ws.set_onerror(Some(on_error.as_ref().unchecked_ref()));
             ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
             Some(Self {
-                ws, state, handshake_ticks: 0,
-                _open: on_open, _message: on_message, _error: on_error, _close: on_close,
+                ws,
+                state,
+                handshake_ticks: 0,
+                _open: on_open,
+                _message: on_message,
+                _error: on_error,
+                _close: on_close,
             })
         }
 
@@ -217,7 +230,9 @@ mod browser {
             match self.state.get() {
                 State::Stop => SocketMaintenance::Stop,
                 State::Retry => SocketMaintenance::Retry,
-                State::Subscribed if self.ws.ready_state() != WebSocket::OPEN => SocketMaintenance::Retry,
+                State::Subscribed if self.ws.ready_state() != WebSocket::OPEN => {
+                    SocketMaintenance::Retry
+                }
                 State::Subscribed => SocketMaintenance::Keep,
                 State::Connecting | State::AwaitingAck => {
                     self.handshake_ticks = self.handshake_ticks.saturating_add(1);
@@ -267,10 +282,19 @@ mod tests {
     fn build_socket_requires_ack_and_its_own_operation() {
         assert_eq!(action(State::Connecting, NEXT), Action::Stop);
         assert_eq!(action(State::AwaitingAck, NEXT), Action::Stop);
-        assert_eq!(action(State::AwaitingAck, r#"{"type":"connection_ack"}"#), Action::Subscribe);
-        assert_eq!(action(State::Subscribed, r#"{"type":"connection_ack"}"#), Action::Stop);
+        assert_eq!(
+            action(State::AwaitingAck, r#"{"type":"connection_ack"}"#),
+            Action::Subscribe
+        );
+        assert_eq!(
+            action(State::Subscribed, r#"{"type":"connection_ack"}"#),
+            Action::Stop
+        );
         assert_eq!(action(State::Subscribed, NEXT), Action::Refresh);
-        assert_eq!(action(State::Subscribed, &NEXT.replace(SUBSCRIPTION_ID, "other")), Action::Stop);
+        assert_eq!(
+            action(State::Subscribed, &NEXT.replace(SUBSCRIPTION_ID, "other")),
+            Action::Stop
+        );
     }
 
     #[test]
@@ -286,6 +310,12 @@ mod tests {
         }
         assert_eq!(action(State::Stop, NEXT), Action::Ignore);
         assert_eq!(action(State::Retry, NEXT), Action::Ignore);
-        assert_eq!(action(State::Subscribed, r#"{"type":"ping","payload":{"probe":1}}"#), Action::Pong(Some(serde_json::json!({"probe":1}))));
+        assert_eq!(
+            action(
+                State::Subscribed,
+                r#"{"type":"ping","payload":{"probe":1}}"#
+            ),
+            Action::Pong(Some(serde_json::json!({"probe":1})))
+        );
     }
 }

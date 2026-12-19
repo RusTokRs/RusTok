@@ -10,7 +10,11 @@ impl MigrationTrait for Migration {
         let timestamp_type = match manager.get_database_backend() {
             DatabaseBackend::Postgres => "TIMESTAMPTZ",
             DatabaseBackend::Sqlite => "TEXT",
-            backend => return Err(DbErr::Custom(format!("unsupported source admission backend {backend:?}"))),
+            backend => {
+                return Err(DbErr::Custom(format!(
+                    "unsupported source admission backend {backend:?}"
+                )));
+            }
         };
         manager.get_connection().execute_unprepared(&format!(
             "CREATE TABLE social_graph_index_source_admission_changes (
@@ -35,13 +39,22 @@ impl MigrationTrait for Migration {
             ).await?,
             other => return Err(DbErr::Custom(format!("unsupported source admission backend {other:?}"))),
         };
-        if transaction.query_one_raw(Statement::from_string(
-            backend, "SELECT 1 FROM social_graph_index_source_admission_changes LIMIT 1".to_owned(),
-        )).await?.is_some() {
+        if transaction
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT 1 FROM social_graph_index_source_admission_changes LIMIT 1".to_owned(),
+            ))
+            .await?
+            .is_some()
+        {
             transaction.rollback().await?;
-            return Err(DbErr::Custom("cannot drop retained physical route admission generations".into()));
+            return Err(DbErr::Custom(
+                "cannot drop retained physical route admission generations".into(),
+            ));
         }
-        transaction.execute_unprepared("DROP TABLE social_graph_index_source_admission_changes").await?;
+        transaction
+            .execute_unprepared("DROP TABLE social_graph_index_source_admission_changes")
+            .await?;
         transaction.commit().await
     }
 }

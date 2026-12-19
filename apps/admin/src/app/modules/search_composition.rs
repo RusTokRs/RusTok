@@ -20,10 +20,12 @@ pub fn SearchAdminComposition() -> impl IntoView {
     let catalog_options = Resource::new(
         {
             let locale = locale.clone();
-            move || (
-                (product_enabled.get(), token.get(), tenant_slug.get()),
-                locale.clone(),
-            )
+            move || {
+                (
+                    (product_enabled.get(), token.get(), tenant_slug.get()),
+                    locale.clone(),
+                )
+            }
         },
         move |((product_enabled, token, tenant_slug), locale): (
             (bool, Option<String>, Option<String>),
@@ -37,7 +39,11 @@ pub fn SearchAdminComposition() -> impl IntoView {
         },
     );
 
-    let warning = crate::i18n::t(Some(&locale), "app.search.catalogUnavailable", "Catalog filter suggestions are unavailable. Manual filters still work.");
+    let warning = crate::i18n::t(
+        Some(&locale),
+        "app.search.catalogUnavailable",
+        "Catalog filter suggestions are unavailable. Manual filters still work.",
+    );
     view! {
         <Suspense fallback=|| view! { <div aria-busy="true" class="h-12 animate-pulse rounded-lg bg-muted"></div> }>
             {move || {

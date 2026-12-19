@@ -24,11 +24,11 @@ pub use ui::BlogDraftPreview;
 pub use ui::BlogView;
 
 #[cfg(feature = "ssr")]
+pub use core::editorial::EditorialByline;
+#[cfg(feature = "ssr")]
 pub use transport::feed::render_rss_feed;
 #[cfg(feature = "ssr")]
 pub use ui::leptos::BlogEditorialContent;
-#[cfg(feature = "ssr")]
-pub use core::editorial::EditorialByline;
 
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 pub use model::BlogIndexHref;

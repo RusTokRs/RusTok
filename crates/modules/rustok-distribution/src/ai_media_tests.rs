@@ -131,7 +131,8 @@ async fn binding_checks_owner_policy_and_persists_a_localized_asset() {
     assert!(super::register(&mut extensions).is_err());
     let factory = extensions.get::<SharedGeneratedImageSinkFactory>().unwrap();
     let incomplete = fixtures::owner_readers(
-        extensions.apply_to_host_runtime(HostRuntimeContext::new(db.clone()))
+        extensions
+            .apply_to_host_runtime(HostRuntimeContext::new(db.clone()))
             .with_shared_value(storage.clone()),
         &db,
     );

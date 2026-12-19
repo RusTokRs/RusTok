@@ -481,7 +481,6 @@ impl SearchProjector {
         conn.execute_raw(stmt).await.map_err(Error::Database)?;
         Ok(())
     }
-
 }
 
 fn record_projector_operation(
@@ -535,9 +534,8 @@ fn classify_error(error: &Error) -> &'static str {
 mod tests {
     use super::*;
     use crate::{
-        projection_driver::SearchProjectionDriver, ProductChannelProjectionReconciler,
-        SearchDiagnosticsService, SearchProjectionDocument, SearchProjectionPage,
-        SearchProjectionSource,
+        ProductChannelProjectionReconciler, SearchDiagnosticsService, SearchProjectionDocument,
+        SearchProjectionPage, SearchProjectionSource, projection_driver::SearchProjectionDriver,
     };
     use sea_orm::{ConnectOptions, Database};
 
@@ -552,14 +550,23 @@ mod tests {
         );
         absent.rebuild_tenant(tenant_id).await.unwrap();
         absent.upsert_node(tenant_id, entity_id).await.unwrap();
-        absent.upsert_node_locale(tenant_id, entity_id, "en").await.unwrap();
+        absent
+            .upsert_node_locale(tenant_id, entity_id, "en")
+            .await
+            .unwrap();
         absent.delete_node(tenant_id, entity_id).await.unwrap();
-        absent.delete_node_locale(tenant_id, entity_id, "en").await.unwrap();
+        absent
+            .delete_node_locale(tenant_id, entity_id, "en")
+            .await
+            .unwrap();
         absent.reindex_category(tenant_id, entity_id).await.unwrap();
 
         let content = SearchProjector::with_native_scopes(
             db.clone(),
-            SearchNativeProjectionScopes { content: true, product: false },
+            SearchNativeProjectionScopes {
+                content: true,
+                product: false,
+            },
         );
         assert!(matches!(
             content.rebuild_tenant(tenant_id).await,
@@ -570,7 +577,10 @@ mod tests {
         // re-enables a Search-owned Commerce SQL writer.
         let product_only = SearchProjector::with_native_scopes(
             db.clone(),
-            SearchNativeProjectionScopes { content: false, product: true },
+            SearchNativeProjectionScopes {
+                content: false,
+                product: true,
+            },
         );
         product_only.rebuild_tenant(tenant_id).await.unwrap();
     }
@@ -586,9 +596,13 @@ mod tests {
             after: Option<&rustok_search_ports::embedded::SearchConsistencyKey>,
             limit: usize,
         ) -> Result<Vec<rustok_search_ports::embedded::SearchConsistencyEntry>> {
-            Ok(self.0.iter()
+            Ok(self
+                .0
+                .iter()
                 .filter(|entry| after.is_none_or(|after| &entry.key() > after))
-                .take(limit).cloned().collect())
+                .take(limit)
+                .cloned()
+                .collect())
         }
     }
 
@@ -672,13 +686,23 @@ mod tests {
         };
         let mut extensions = ModuleRuntimeExtensions::default();
         extensions.insert(SearchNativeProjectionScopes::default());
-        let absent = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions).await.unwrap();
+        let absent = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
+            .await
+            .unwrap();
         assert_eq!(absent.orphaned_documents, 0);
 
         extensions.insert(SearchNativeProjectionScopes::ALL);
-        assert!(SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions).await.is_err());
-        extensions.insert(ContentSearchConsistencyPort(std::sync::Arc::new(FixtureOwner(Vec::new()))));
-        extensions.insert(ProductSearchConsistencyPort(std::sync::Arc::new(FixtureOwner(Vec::new()))));
+        assert!(
+            SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
+                .await
+                .is_err()
+        );
+        extensions.insert(ContentSearchConsistencyPort(std::sync::Arc::new(
+            FixtureOwner(Vec::new()),
+        )));
+        extensions.insert(ProductSearchConsistencyPort(std::sync::Arc::new(
+            FixtureOwner(Vec::new()),
+        )));
 
         let before = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
             .await
@@ -703,17 +727,19 @@ mod tests {
             title: "Public product".into(),
             updated_at: chrono::Utc::now(),
         };
-        extensions.insert(ProductSearchConsistencyPort(std::sync::Arc::new(FixtureOwner(
-            vec![product_entry],
-        ))));
+        extensions.insert(ProductSearchConsistencyPort(std::sync::Arc::new(
+            FixtureOwner(vec![product_entry]),
+        )));
         let legacy = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
             .await
             .unwrap();
-        assert_eq!((legacy.missing_documents, legacy.orphaned_documents), (1, 2));
-        let issues =
-            SearchDiagnosticsService::consistency_issues(&db, tenant_id, 10, &extensions)
-                .await
-                .unwrap();
+        assert_eq!(
+            (legacy.missing_documents, legacy.orphaned_documents),
+            (1, 2)
+        );
+        let issues = SearchDiagnosticsService::consistency_issues(&db, tenant_id, 10, &extensions)
+            .await
+            .unwrap();
         let current_product_key = format!("commerce:product:{id}:en");
         assert!(issues.iter().any(|issue| {
             issue.issue_kind == "missing" && issue.document_key == current_product_key
@@ -773,7 +799,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            (current.product_documents, current.missing_documents, current.orphaned_documents),
+            (
+                current.product_documents,
+                current.missing_documents,
+                current.orphaned_documents
+            ),
             (1, 0, 1), // Only the unrelated, pre-existing Content orphan remains.
         );
 
@@ -783,11 +813,14 @@ mod tests {
             .delete_node_locale(tenant_id, id, "en")
             .await
             .unwrap();
-        driver.delete_entity(tenant_id, "product", id).await.unwrap();
+        driver
+            .delete_entity(tenant_id, "product", id)
+            .await
+            .unwrap();
 
-        extensions.insert(ProductSearchConsistencyPort(std::sync::Arc::new(FixtureOwner(
-            Vec::new(),
-        ))));
+        extensions.insert(ProductSearchConsistencyPort(std::sync::Arc::new(
+            FixtureOwner(Vec::new()),
+        )));
         let after = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
             .await
             .unwrap();
@@ -807,23 +840,32 @@ mod tests {
                 .is_empty()
         );
         // Include drafts and advance over more than one owner page.
-        let draft_rows = (1..=101).map(|id| {
-            rustok_search_ports::embedded::SearchConsistencyEntry {
+        let draft_rows = (1..=101)
+            .map(|id| rustok_search_ports::embedded::SearchConsistencyEntry {
                 document_id: Uuid::from_u128(id),
                 locale: "en".into(),
                 source_module: "content".into(),
                 status: "draft".into(),
                 title: "Unpublished draft".into(),
                 updated_at: chrono::Utc::now(),
-            }
-        }).collect();
-        extensions.insert(ContentSearchConsistencyPort(std::sync::Arc::new(FixtureOwner(draft_rows))));
-        let with_drafts = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions).await.unwrap();
+            })
+            .collect();
+        extensions.insert(ContentSearchConsistencyPort(std::sync::Arc::new(
+            FixtureOwner(draft_rows),
+        )));
+        let with_drafts = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
+            .await
+            .unwrap();
         assert_eq!(with_drafts.missing_documents, 101);
         let issues = SearchDiagnosticsService::consistency_issues(&db, tenant_id, 10, &extensions)
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(issues.len(), 10);
-        assert!(issues.iter().all(|row| row.issue_kind == "missing" && row.status == "draft"));
+        assert!(
+            issues
+                .iter()
+                .all(|row| row.issue_kind == "missing" && row.status == "draft")
+        );
 
         let report = ProductChannelProjectionReconciler::new(db, product_source)
             .sweep_due(10)

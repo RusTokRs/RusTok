@@ -62,7 +62,9 @@ fn map_storefront_context_error(error: StoreContextError, tenant_id: Uuid) -> Ht
             "Store context could not be resolved safely".to_string(),
             "tenant_boundary",
         ),
-        StoreContextError::RegionBoundary { retryable: true, .. } => (
+        StoreContextError::RegionBoundary {
+            retryable: true, ..
+        } => (
             StatusCode::SERVICE_UNAVAILABLE,
             "commerce_store_context_unavailable",
             "Store context is temporarily unavailable".to_string(),
@@ -151,10 +153,7 @@ fn map_storefront_customer_port_error(
     public
 }
 
-fn map_storefront_channel_error(
-    error: PortError,
-    request_context: &RequestContext,
-) -> HttpError {
+fn map_storefront_channel_error(error: PortError, request_context: &RequestContext) -> HttpError {
     let (status, code, message, error_kind) = match error.kind {
         PortErrorKind::NotFound => (
             StatusCode::NOT_FOUND,

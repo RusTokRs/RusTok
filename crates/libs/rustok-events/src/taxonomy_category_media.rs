@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::contract::{ContractEventPayload, EventContract, sealed};
-use crate::{EventSchema, EventValidationError, FieldSchema, ValidateEvent, validation::validators};
+use crate::{
+    EventSchema, EventValidationError, FieldSchema, ValidateEvent, validation::validators,
+};
 
 pub const TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_TYPE: &str = "taxonomy.category_media.detached";
 
@@ -13,8 +15,16 @@ pub const TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_SCHEMA: EventSchema = EventSche
     version: 1,
     description: "A Taxonomy Category Media assignment was durably detached.",
     fields: &[
-        FieldSchema { name: "assignment_id", data_type: "uuid", optional: false },
-        FieldSchema { name: "media_id", data_type: "uuid", optional: false },
+        FieldSchema {
+            name: "assignment_id",
+            data_type: "uuid",
+            optional: false,
+        },
+        FieldSchema {
+            name: "media_id",
+            data_type: "uuid",
+            optional: false,
+        },
     ],
 };
 
@@ -61,26 +71,62 @@ mod tests {
             media_id: Uuid::new_v4(),
         };
         let envelope = ContractEventEnvelope::new_with_envelope_id(
-            fact.assignment_id, tenant, None, fact.clone(),
-        ).unwrap();
+            fact.assignment_id,
+            tenant,
+            None,
+            fact.clone(),
+        )
+        .unwrap();
         assert_eq!(envelope.id(), fact.assignment_id);
         assert_eq!(envelope.tenant_id(), tenant);
-        assert_eq!(envelope.event_type(), TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_TYPE);
+        assert_eq!(
+            envelope.event_type(),
+            TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_TYPE
+        );
         assert!(envelope.payload().unwrap().requires_module_delivery());
         let wire = serde_json::to_value(&envelope).unwrap();
         let decoded: ContractEventEnvelope = serde_json::from_value(wire).unwrap();
-        assert_eq!(decoded.payload().unwrap(), &ContractEventPayload::TaxonomyCategoryMediaDetached(fact.clone()));
+        assert_eq!(
+            decoded.payload().unwrap(),
+            &ContractEventPayload::TaxonomyCategoryMediaDetached(fact.clone())
+        );
         assert!(ContractEventEnvelope::new_with_envelope_id(
             Uuid::new_v4(), tenant, None, fact.clone(),
         ).is_err());
-        assert!(ContractEventEnvelope::new_with_envelope_id(
-            fact.assignment_id, Uuid::nil(), None, fact.clone(),
-        ).is_err());
-        assert!(TaxonomyCategoryMediaDetachedEvent { media_id: Uuid::nil(), ..fact.clone() }.validate().is_err());
-        assert!(TaxonomyCategoryMediaDetachedEvent { assignment_id: Uuid::nil(), ..fact.clone() }.validate().is_err());
+        assert!(
+            ContractEventEnvelope::new_with_envelope_id(
+                fact.assignment_id,
+                Uuid::nil(),
+                None,
+                fact.clone(),
+            )
+            .is_err()
+        );
+        assert!(
+            TaxonomyCategoryMediaDetachedEvent {
+                media_id: Uuid::nil(),
+                ..fact.clone()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            TaxonomyCategoryMediaDetachedEvent {
+                assignment_id: Uuid::nil(),
+                ..fact.clone()
+            }
+            .validate()
+            .is_err()
+        );
         assert!(serde_json::from_value::<TaxonomyCategoryMediaDetachedEvent>(serde_json::json!({
             "assignment_id": fact.assignment_id, "media_id": fact.media_id, "owner_module": "product"
         })).is_err());
-        assert_eq!(crate::event_schema(TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_TYPE).unwrap().fields.len(), 2);
+        assert_eq!(
+            crate::event_schema(TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_TYPE)
+                .unwrap()
+                .fields
+                .len(),
+            2
+        );
     }
 }

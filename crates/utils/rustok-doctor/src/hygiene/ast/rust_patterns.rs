@@ -1,19 +1,21 @@
 use super::{AstFinding, Severity, is_test_item};
 
 mod logic;
-#[cfg(test)]
-pub(in crate::hygiene) use logic::{result_spawn, singly_joined_handle};
-#[cfg(test)]
-pub(in crate::hygiene) use logic::{ordered_state_effect_rule, select_ordered_state_effect};
+use crate::catalog::rule::*;
+pub(super) use crate::syntax::{
+    conditional_attributes, expression_attributes, statement_attributes,
+};
 #[cfg(test)]
 pub(in crate::hygiene) use logic::is_state_effect_source;
 #[cfg(test)]
 pub(in crate::hygiene) use logic::{
     cached_predecessor_pair, cached_predecessor_return, select_cached_predecessor_effect,
 };
+#[cfg(test)]
+pub(in crate::hygiene) use logic::{ordered_state_effect_rule, select_ordered_state_effect};
+#[cfg(test)]
+pub(in crate::hygiene) use logic::{result_spawn, singly_joined_handle};
 pub(in crate::hygiene) use logic::{stale_validation_pair, validation_result_replacement};
-use crate::catalog::rule::*;
-pub(super) use crate::syntax::{conditional_attributes, expression_attributes, statement_attributes};
 use std::collections::BTreeSet;
 
 use syn::punctuated::Punctuated;
@@ -25,12 +27,16 @@ use syn::{
     Signature, Token, Type, TypeParamBound, TypePath, UnOp, WherePredicate,
 };
 
-pub(in crate::hygiene) type EvidenceSpans = (proc_macro2::Span, proc_macro2::Span, proc_macro2::Span);
+pub(in crate::hygiene) type EvidenceSpans =
+    (proc_macro2::Span, proc_macro2::Span, proc_macro2::Span);
 
 pub(super) fn scan_observed(
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
-) -> (Vec<AstFinding>, Vec<(usize, &'static str, Option<EvidenceSpans>)>) {
+) -> (
+    Vec<AstFinding>,
+    Vec<(usize, &'static str, Option<EvidenceSpans>)>,
+) {
     let mut visitor = RustPatternVisitor {
         source_lines: lines,
         ..RustPatternVisitor::default()
@@ -57,7 +63,6 @@ struct TransactionEvidence {
     publications: Vec<usize>,
 }
 
-
 pub(super) fn conditional_expression(mut expr: &Expr) -> bool {
     loop {
         if conditional_attributes(expression_attributes(expr)) {
@@ -82,7 +87,10 @@ pub(super) fn conditional_expression(mut expr: &Expr) -> bool {
 pub(super) fn conditional_statement(statement: &syn::Stmt) -> bool {
     conditional_attributes(statement_attributes(statement))
         || match statement {
-            syn::Stmt::Local(local) => local.init.as_ref().is_some_and(|init| conditional_expression(&init.expr)),
+            syn::Stmt::Local(local) => local
+                .init
+                .as_ref()
+                .is_some_and(|init| conditional_expression(&init.expr)),
             syn::Stmt::Expr(expr, _) => conditional_expression(expr),
             _ => false,
         }
@@ -97,8 +105,17 @@ impl RustPatternVisitor<'_> {
         contract: crate::hygiene::flow_diagnostics::Contract,
     ) {
         let line = spans.0.start().line;
-        if line == 0 { return; }
-        self.add(line, contract.rule, contract.name, contract.severity, contract.message, contract.fix);
+        if line == 0 {
+            return;
+        }
+        self.add(
+            line,
+            contract.rule,
+            contract.name,
+            contract.severity,
+            contract.message,
+            contract.fix,
+        );
         if let Some(observation) = self.observations.last_mut() {
             observation.2 = Some(spans);
         }
@@ -113,9 +130,13 @@ impl RustPatternVisitor<'_> {
         message: impl Into<String>,
         suggested_fix: impl Into<String>,
     ) {
-        if line == 0 { return; }
+        if line == 0 {
+            return;
+        }
         self.observations.push((line, pattern_id.id(), None));
-        if !self.reported.insert((line, pattern_id.id())) { return; }
+        if !self.reported.insert((line, pattern_id.id())) {
+            return;
+        }
         self.findings.push(AstFinding {
             line,
             pattern_id,
@@ -209,7 +230,8 @@ impl RustPatternVisitor<'_> {
         }
         let name = signature.ident.to_string();
         let line = signature.ident.span().start().line;
-        if predicate_method_name(&name) && boolean_return(&signature.output)
+        if predicate_method_name(&name)
+            && boolean_return(&signature.output)
             && constant_boolean_tail(block)
         {
             self.add(
@@ -317,15 +339,17 @@ impl RustPatternVisitor<'_> {
         let Expr::Path(receiver) = strip_parens(&dispatch.expr) else {
             return;
         };
-        if receiver.qself.is_some() || !signature.inputs.iter().any(|argument| {
-            let FnArg::Typed(argument) = argument else {
-                return false;
-            };
-            let Some(binding) = plain_binding(&argument.pat) else {
-                return false;
-            };
-            receiver.path.is_ident(binding) && borrowed_str(&argument.ty)
-        }) {
+        if receiver.qself.is_some()
+            || !signature.inputs.iter().any(|argument| {
+                let FnArg::Typed(argument) = argument else {
+                    return false;
+                };
+                let Some(binding) = plain_binding(&argument.pat) else {
+                    return false;
+                };
+                receiver.path.is_ident(binding) && borrowed_str(&argument.ty)
+            })
+        {
             return;
         }
         let mut alternatives = BTreeSet::new();
@@ -424,7 +448,9 @@ impl RustPatternVisitor<'_> {
     }
 
     fn check_string_format_append(&mut self, call: &ExprMethodCall) {
-        if call.method != "push_str" || call.args.len() != 1 || call.turbofish.is_some()
+        if call.method != "push_str"
+            || call.args.len() != 1
+            || call.turbofish.is_some()
             || !call.args.first().is_some_and(is_borrowed_format_macro)
         {
             return;
@@ -467,9 +493,9 @@ impl RustPatternVisitor<'_> {
             if !attribute.path().is_ident("repr") {
                 continue;
             }
-            let Ok(metas) = attribute.parse_args_with(
-                Punctuated::<Meta, Token![,]>::parse_terminated,
-            ) else {
+            let Ok(metas) =
+                attribute.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            else {
                 continue;
             };
             for meta in metas {
@@ -510,7 +536,9 @@ impl RustPatternVisitor<'_> {
 
     fn has_nearby_safety_comment(&self, line: usize, end_line: usize) -> bool {
         let index = line.saturating_sub(1);
-        if self.source_lines.get(index)
+        if self
+            .source_lines
+            .get(index)
             .is_some_and(|source_line| source_line.comment.contains("SAFETY:"))
         {
             return true;
@@ -527,7 +555,10 @@ impl RustPatternVisitor<'_> {
 
         // Do not borrow a rationale from the next block or statement.
         let start = line.min(self.source_lines.len());
-        let end = line.saturating_add(3).min(end_line).min(self.source_lines.len());
+        let end = line
+            .saturating_add(3)
+            .min(end_line)
+            .min(self.source_lines.len());
         for source_line in &self.source_lines[start..end.max(start)] {
             if source_line.comment.contains("SAFETY:") {
                 return true;
@@ -582,8 +613,10 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     );
                 }
             }
-            if item.attrs.is_empty() && item.sig.asyncness.is_some()
-                && item.sig.inputs.is_empty() && item.sig.generics.params.is_empty()
+            if item.attrs.is_empty()
+                && item.sig.asyncness.is_some()
+                && item.sig.inputs.is_empty()
+                && item.sig.generics.params.is_empty()
                 && item.sig.generics.where_clause.is_none()
                 && !matches!(&item.sig.output, ReturnType::Type(_, ty) if matches!(ty.as_ref(), Type::ImplTrait(_)))
                 && constant_tail(&item.block).is_some()
@@ -653,7 +686,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if item.attrs.is_empty() {
             self.check_logic_forwarding(&item.sig, &item.block);
         }
-        if item.attrs.is_empty() && matches!(&item.vis, syn::Visibility::Inherited)
+        if item.attrs.is_empty()
+            && matches!(&item.vis, syn::Visibility::Inherited)
             && item.sig.abi.is_none()
         {
             self.check_input_independent_contract(&item.sig, &item.block);
@@ -816,9 +850,12 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 continue;
             }
             if self.async_context
-                && let (Some((first_binding, first_url, _)), Some((second_binding, second_url, line))) =
-                    (literal_get_binding(&pair[0]), literal_get_binding(&pair[1]))
-                && first_binding != second_binding && first_url != second_url
+                && let (
+                    Some((first_binding, first_url, _)),
+                    Some((second_binding, second_url, line)),
+                ) = (literal_get_binding(&pair[0]), literal_get_binding(&pair[1]))
+                && first_binding != second_binding
+                && first_url != second_url
             {
                 self.add(
                     line,
@@ -839,7 +876,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     "Keep one safe initialization. The optimizer may already eliminate the redundant store; do not introduce uninitialized storage merely to avoid zeroing.",
                 );
             }
-            if let (Some(first), Some(second)) = (sort_statement(&pair[0]), sort_statement(&pair[1]))
+            if let (Some(first), Some(second)) =
+                (sort_statement(&pair[0]), sort_statement(&pair[1]))
                 && first.method == second.method
                 && local_path_name(&first.receiver).is_some()
                 && local_path_name(&first.receiver) == local_path_name(&second.receiver)
@@ -879,7 +917,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         // of reporting from a prefix. This is a deliberate coverage trade-off.
         const MAX_READ_USE_STATEMENTS: usize = 64;
         for (index, statement) in block.stmts.iter().enumerate() {
-            let syn::Stmt::Local(local) = statement else { continue };
+            let syn::Stmt::Local(local) = statement else {
+                continue;
+            };
             if conditional_statement(statement) || is_test_item(&local.attrs) {
                 continue;
             }
@@ -887,12 +927,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             if remaining.len() > MAX_READ_USE_STATEMENTS {
                 continue;
             }
-            let Some(binding) = plain_binding(&local.pat) else { continue };
+            let Some(binding) = plain_binding(&local.pat) else {
+                continue;
+            };
             let Some(init) = &local.init else { continue };
             if init.diverge.is_some() {
                 continue;
             }
-            let Some(owner) = reference_counted_new(&init.expr) else { continue };
+            let Some(owner) = reference_counted_new(&init.expr) else {
+                continue;
+            };
             let mut uses = ReadUses::new(binding);
             for next in remaining {
                 if conditional_statement(next) {
@@ -918,8 +962,11 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.check_logic_statement(statement);
         let discarded = match statement {
             syn::Stmt::Expr(expression, Some(_)) => Some(expression),
-            syn::Stmt::Local(local) if local.attrs.is_empty() && matches!(&local.pat, syn::Pat::Wild(_)) =>
-                local.init.as_ref().map(|init| init.expr.as_ref()),
+            syn::Stmt::Local(local)
+                if local.attrs.is_empty() && matches!(&local.pat, syn::Pat::Wild(_)) =>
+            {
+                local.init.as_ref().map(|init| init.expr.as_ref())
+            }
             _ => None,
         };
         if let Some(expression) = discarded
@@ -1034,11 +1081,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         let async_context = self.async_context;
         self.loop_depth = 0;
         self.async_context = item.asyncness.is_some();
-        let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
-            active: true,
-            transaction: false,
-            publications: Vec::new(),
-        });
+        let outer_transaction = std::mem::replace(
+            &mut self.transaction,
+            TransactionEvidence {
+                active: true,
+                transaction: false,
+                publications: Vec::new(),
+            },
+        );
         visit::visit_expr_closure(self, item);
         self.finish_transaction_scope(outer_transaction);
         self.loop_depth = loop_depth;
@@ -1053,11 +1103,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         let async_context = self.async_context;
         self.loop_depth = 0;
         self.async_context = true;
-        let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
-            active: true,
-            transaction: false,
-            publications: Vec::new(),
-        });
+        let outer_transaction = std::mem::replace(
+            &mut self.transaction,
+            TransactionEvidence {
+                active: true,
+                transaction: false,
+                publications: Vec::new(),
+            },
+        );
         visit::visit_expr_async(self, item);
         self.finish_transaction_scope(outer_transaction);
         self.loop_depth = loop_depth;
@@ -1149,17 +1202,24 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 let Type::Path(path) = &predicate.bounded_ty else {
                     continue;
                 };
-                if path.qself.is_some() || path.path.leading_colon.is_some()
+                if path.qself.is_some()
+                    || path.path.leading_colon.is_some()
                     || path.path.segments.len() != 1
                     || !matches!(&path.path.segments[0].arguments, PathArguments::None)
                 {
                     continue;
                 }
                 let name = path.path.segments[0].ident.to_string();
-                if item.params.iter().any(|parameter| matches!(parameter,
-                    GenericParam::Type(parameter) if parameter.ident == name.as_str()))
-                {
-                    collect_duplicate_bounds(&name, &predicate.bounds, &mut bounds, &mut duplicates);
+                if item.params.iter().any(|parameter| {
+                    matches!(parameter,
+                    GenericParam::Type(parameter) if parameter.ident == name.as_str())
+                }) {
+                    collect_duplicate_bounds(
+                        &name,
+                        &predicate.bounds,
+                        &mut bounds,
+                        &mut duplicates,
+                    );
                 }
             }
         }
@@ -1214,7 +1274,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Review the collection size and query count. Consider a reusable membership index only when it preserves equality semantics, freshness and memory bounds.",
             );
         }
-        if method == "filter" && item.args.len() == 1 && item.turbofish.is_none()
+        if method == "filter"
+            && item.args.len() == 1
+            && item.turbofish.is_none()
             && direct_iter(&item.receiver)
             && item.args.first().is_some_and(slice_filter_predicate)
         {
@@ -1227,8 +1289,11 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Consider a membership index for sufficiently large inputs when ordering, duplicates, equality and index lifetime remain correct. Do not assume hashing is faster for small slices.",
             );
         }
-        if matches!(method.as_str(), "find" | "find_map" | "position" | "any" | "all")
-            && item.args.len() == 1 && item.turbofish.is_none()
+        if matches!(
+            method.as_str(),
+            "find" | "find_map" | "position" | "any" | "all"
+        ) && item.args.len() == 1
+            && item.turbofish.is_none()
             && cloned_into_iter(&item.receiver)
         {
             self.add(
@@ -1241,7 +1306,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             );
         }
         if matches!(method.as_str(), "sort_by_key" | "sort_unstable_by_key")
-            && item.args.len() == 1 && item.turbofish.is_none()
+            && item.args.len() == 1
+            && item.turbofish.is_none()
             && item.args.first().is_some_and(string_sort_key)
         {
             self.add(
@@ -1254,12 +1320,15 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             );
         }
         if matches!(method.as_str(), "read_to_end" | "read_to_string")
-            && item.args.len() == 1 && item.turbofish.is_none()
+            && item.args.len() == 1
+            && item.turbofish.is_none()
             && (direct_sync_reader(&item.receiver) || direct_async_reader(&item.receiver))
         {
             self.report_full_stream_buffer(item.span().start().line);
         }
-        if method == "bytes" && item.args.is_empty() && item.turbofish.is_none()
+        if method == "bytes"
+            && item.args.is_empty()
+            && item.turbofish.is_none()
             && direct_file_open(&item.receiver)
         {
             self.add(
@@ -1286,7 +1355,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             );
         }
         self.check_boolean_arguments(&item.args);
-        if item.attrs.is_empty() && item.args.len() == 1 && item.turbofish.is_none()
+        if item.attrs.is_empty()
+            && item.args.len() == 1
+            && item.turbofish.is_none()
             && let Some((primitive, policy)) = overflowing_literal_policy(item)
         {
             self.add(
@@ -1298,15 +1369,27 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Verify that wraparound or clamping is intentional. Use checked arithmetic and a typed error when overflow violates the numeric or domain contract.",
             );
         }
-        if item.args.is_empty() && item.turbofish.is_none()
-            && matches!(method.as_str(), "assume_init" | "assume_init_read" | "assume_init_ref" | "assume_init_mut" | "assume_init_drop")
+        if item.args.is_empty()
+            && item.turbofish.is_none()
+            && matches!(
+                method.as_str(),
+                "assume_init"
+                    | "assume_init_read"
+                    | "assume_init_ref"
+                    | "assume_init_mut"
+                    | "assume_init_drop"
+            )
             && fresh_uninitialized(&item.receiver)
         {
             self.report_immediate_assume_init(item.span().start().line);
         }
-        if method == "filter" && item.args.len() == 1 && item.turbofish.is_none()
+        if method == "filter"
+            && item.args.len() == 1
+            && item.turbofish.is_none()
             && let Expr::MethodCall(clone) = strip_parens(&item.receiver)
-            && clone.method == "cloned" && clone.args.is_empty() && clone.turbofish.is_none()
+            && clone.method == "cloned"
+            && clone.args.is_empty()
+            && clone.turbofish.is_none()
             && direct_iter(&clone.receiver)
         {
             self.add(
@@ -1318,15 +1401,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Consider filtering borrowed elements before cloning survivors. Check the predicate's reference type, Clone side effects and drop timing.",
             );
         }
-        if matches!(method.as_str(), "chain" | "zip") && item.args.len() == 1
+        if matches!(method.as_str(), "chain" | "zip")
+            && item.args.len() == 1
             && item.turbofish.is_none()
             && let Some(Expr::MethodCall(collected)) = item.args.first().map(strip_parens)
             && is_explicit_vec_collect(collected)
         {
             self.report_intermediate_collect(collected.span().start().line);
         }
-        if self.async_context && matches!(method.as_str(), "status" | "output" | "spawn")
-            && item.args.is_empty() && item.turbofish.is_none()
+        if self.async_context
+            && matches!(method.as_str(), "status" | "output" | "spawn")
+            && item.args.is_empty()
+            && item.turbofish.is_none()
             && direct_std_command(&item.receiver)
         {
             self.add(item.span().start().line, BLOCKING_IO_IN_ASYNC, "Blocking Process Execution in Async Code",
@@ -1334,12 +1420,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "A synchronous std::process::Command operation appears directly in an async body. Process execution or creation can block an executor worker.",
                 "Use tokio::process::Command or execute inside tokio::task::spawn_blocking.");
         }
-        if method == "abort" && item.args.is_empty() && item.turbofish.is_none()
+        if method == "abort"
+            && item.args.is_empty()
+            && item.turbofish.is_none()
             && is_blocking_spawn(&item.receiver)
         {
             self.report_blocking_task_cancellation(item.span().start().line);
         }
-        if method == "ok" && item.args.is_empty() && item.turbofish.is_none()
+        if method == "ok"
+            && item.args.is_empty()
+            && item.turbofish.is_none()
             && qualified_fallible_io(&item.receiver)
         {
             self.add(
@@ -1351,7 +1441,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Preserve the Result or handle the expected error kind explicitly, propagating other failures. Keep intentional best-effort reads only under an explicit owner contract.",
             );
         }
-        if method == "unwrap_or" && item.args.len() == 1 && item.turbofish.is_none()
+        if method == "unwrap_or"
+            && item.args.len() == 1
+            && item.turbofish.is_none()
             && item.args.first().is_some_and(eager_allocating_fallback)
         {
             self.add(
@@ -1363,9 +1455,17 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Consider unwrap_or_else with the appropriate Option or Result closure when allocation is required only on fallback. Preserve evaluation order, side effects and destructor timing.",
             );
         }
-        if method == "unwrap_or_else" && item.args.len() == 1
+        if method == "unwrap_or_else"
+            && item.args.len() == 1
             && item.args.first().is_some_and(direct_poison_extractor)
-            && single_argument_call(&item.receiver, &["std::sync::Mutex::lock", "std::sync::RwLock::read", "std::sync::RwLock::write"])
+            && single_argument_call(
+                &item.receiver,
+                &[
+                    "std::sync::Mutex::lock",
+                    "std::sync::RwLock::read",
+                    "std::sync::RwLock::write",
+                ],
+            )
         {
             self.add(
                 item.span().start().line,
@@ -1378,7 +1478,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         if item.args.is_empty() && item.turbofish.is_none() {
             if method == "into_owned"
-                && single_argument_call(&item.receiver, &["Cow::Owned", "std::borrow::Cow::Owned", "alloc::borrow::Cow::Owned"])
+                && single_argument_call(
+                    &item.receiver,
+                    &[
+                        "Cow::Owned",
+                        "std::borrow::Cow::Owned",
+                        "alloc::borrow::Cow::Owned",
+                    ],
+                )
             {
                 self.add(
                     item.span().start().line,
@@ -1390,12 +1497,21 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 );
             }
             if method == "into_inner"
-                && single_argument_call(&item.receiver, &["RefCell::new", "std::cell::RefCell::new", "core::cell::RefCell::new"])
+                && single_argument_call(
+                    &item.receiver,
+                    &[
+                        "RefCell::new",
+                        "std::cell::RefCell::new",
+                        "core::cell::RefCell::new",
+                    ],
+                )
             {
                 self.report_redundant_refcell(item.span().start().line);
             }
         }
-        if method == "map_err" && item.args.len() == 1 && item.turbofish.is_none()
+        if method == "map_err"
+            && item.args.len() == 1
+            && item.turbofish.is_none()
             && item.args.first().is_some_and(constant_error_mapping)
         {
             self.add(
@@ -1407,7 +1523,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Preserve the source or record the required cause at the owning boundary. A deliberate redaction or domain translation may be appropriate; do not leak sensitive details.",
             );
         }
-        if method == "map_err" && item.args.len() == 1
+        if method == "map_err"
+            && item.args.len() == 1
             && item.args.first().is_some_and(stringifying_error)
         {
             self.add(
@@ -1419,7 +1536,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Preserve the typed error or attach context with an error type that retains the source. Convert to text at a deliberate presentation or protocol boundary.",
             );
         }
-        if self.async_context && scalar_inspection(item)
+        if self.async_context
+            && scalar_inspection(item)
             && let Expr::Await(awaited) = strip_parens(&item.receiver)
             && let Expr::Call(lock) = strip_parens(&awaited.base)
             && matches!(lock.func.as_ref(), Expr::Path(function) if function.qself.is_none()
@@ -1449,10 +1567,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             self.report_reference_counting(item.receiver.span().start().line, owner);
         }
         if let Expr::MethodCall(inner) = strip_parens(&item.receiver) {
-            if item.args.is_empty() && item.turbofish.is_none() && is_read_only_borrow_method(&method) {
+            if item.args.is_empty()
+                && item.turbofish.is_none()
+                && is_read_only_borrow_method(&method)
+            {
                 self.check_borrowed_conversion(inner);
             }
-            if item.args.is_empty() && item.turbofish.is_none()
+            if item.args.is_empty()
+                && item.turbofish.is_none()
                 && matches!(method.as_str(), "into_iter" | "len" | "is_empty")
                 && is_explicit_vec_collect(inner)
             {
@@ -1471,8 +1593,11 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             );
         }
 
-        if self.loop_depth > 0 && method == "remove" && item.args.len() == 1
-            && item.turbofish.is_none() && item.args.first().is_some_and(is_zero)
+        if self.loop_depth > 0
+            && method == "remove"
+            && item.args.len() == 1
+            && item.turbofish.is_none()
+            && item.args.first().is_some_and(is_zero)
         {
             self.add(
                 item.span().start().line,
@@ -1542,7 +1667,10 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         if let Expr::Call(call) = strip_parens(&item.base)
             && call.attrs.is_empty()
-            && single_argument_call(&item.base, &["Box::pin", "std::boxed::Box::pin", "alloc::boxed::Box::pin"])
+            && single_argument_call(
+                &item.base,
+                &["Box::pin", "std::boxed::Box::pin", "alloc::boxed::Box::pin"],
+            )
             && matches!(call.args.first().map(strip_parens), Some(Expr::Async(block)) if block.attrs.is_empty())
         {
             self.add(
@@ -1579,7 +1707,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if let Expr::Path(function) = item.func.as_ref() {
             let path = &function.path;
             if function.qself.is_none() {
-                if self.async_context && item.args.len() == 1
+                if self.async_context
+                    && item.args.len() == 1
                     && path_matches(path, &["std::thread::sleep"])
                 {
                     self.add(item.span().start().line, SYNC_SLEEP_AWAIT, "Sync Sleep in Async Code",
@@ -1587,12 +1716,25 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                         "Blocking sleep appears in an async function. Verify which thread executes it.",
                         "Use tokio::time::sleep(duration).await on executor workers.");
                 }
-                if self.async_context && path_matches(path, &[
-                    "std::fs::read", "std::fs::read_to_string", "std::fs::write",
-                    "std::fs::remove_file", "std::fs::remove_dir", "std::fs::remove_dir_all",
-                    "std::fs::create_dir", "std::fs::create_dir_all", "std::fs::copy",
-                    "std::fs::rename", "std::fs::File::open", "std::fs::File::create",
-                ]) {
+                if self.async_context
+                    && path_matches(
+                        path,
+                        &[
+                            "std::fs::read",
+                            "std::fs::read_to_string",
+                            "std::fs::write",
+                            "std::fs::remove_file",
+                            "std::fs::remove_dir",
+                            "std::fs::remove_dir_all",
+                            "std::fs::create_dir",
+                            "std::fs::create_dir_all",
+                            "std::fs::copy",
+                            "std::fs::rename",
+                            "std::fs::File::open",
+                            "std::fs::File::create",
+                        ],
+                    )
+                {
                     self.add(item.span().start().line, BLOCKING_IO_IN_ASYNC, "Blocking I/O in Async Code",
                         Severity::High,
                         "Synchronous std::fs I/O appears directly in an async body. Verify whether this blocks an executor worker.",
@@ -1600,10 +1742,17 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 }
                 if self.loop_depth > 0 {
                     if item.args.len() == 1
-                        && path_matches(path, &[
-                            "std::fs::read", "std::fs::read_to_string", "std::fs::File::open",
-                            "tokio::fs::read", "tokio::fs::read_to_string", "tokio::fs::File::open",
-                        ])
+                        && path_matches(
+                            path,
+                            &[
+                                "std::fs::read",
+                                "std::fs::read_to_string",
+                                "std::fs::File::open",
+                                "tokio::fs::read",
+                                "tokio::fs::read_to_string",
+                                "tokio::fs::File::open",
+                            ],
+                        )
                         && item.args.first().is_some_and(string_literal)
                     {
                         self.add(
@@ -1616,8 +1765,15 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                         );
                     }
                     if item.args.len() == 1
-                        && path_matches(path, &["std::fs::File::sync_all", "std::fs::File::sync_data",
-                            "tokio::fs::File::sync_all", "tokio::fs::File::sync_data"])
+                        && path_matches(
+                            path,
+                            &[
+                                "std::fs::File::sync_all",
+                                "std::fs::File::sync_data",
+                                "tokio::fs::File::sync_all",
+                                "tokio::fs::File::sync_data",
+                            ],
+                        )
                     {
                         self.add(
                             item.span().start().line,
@@ -1654,7 +1810,13 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                         );
                     }
                     if item.args.is_empty()
-                        && path_matches(path, &["reqwest::Client::builder", "reqwest::blocking::Client::builder"])
+                        && path_matches(
+                            path,
+                            &[
+                                "reqwest::Client::builder",
+                                "reqwest::blocking::Client::builder",
+                            ],
+                        )
                     {
                         self.add(
                             item.span().start().line,
@@ -1666,7 +1828,10 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                         );
                     }
                     if item.args.len() == 1
-                        && path_matches(path, &["std::io::Write::flush", "tokio::io::AsyncWriteExt::flush"])
+                        && path_matches(
+                            path,
+                            &["std::io::Write::flush", "tokio::io::AsyncWriteExt::flush"],
+                        )
                     {
                         self.add(
                             item.span().start().line,
@@ -1678,7 +1843,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                         );
                     }
                     if (item.args.len() == 1 && path_matches(path, &["tokio::time::interval"]))
-                        || (item.args.len() == 2 && path_matches(path, &["tokio::time::interval_at"]))
+                        || (item.args.len() == 2
+                            && path_matches(path, &["tokio::time::interval_at"]))
                     {
                         self.add(
                             item.span().start().line,
@@ -1692,10 +1858,20 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 }
                 if item.args.len() == 2
                     && let Some(reader) = item.args.first()
-                    && ((path_matches(path, &["std::io::Read::read_to_end", "std::io::Read::read_to_string"])
-                        && direct_sync_reader(reader))
-                        || (path_matches(path, &["tokio::io::AsyncReadExt::read_to_end", "tokio::io::AsyncReadExt::read_to_string"])
-                            && direct_async_reader(reader)))
+                    && ((path_matches(
+                        path,
+                        &[
+                            "std::io::Read::read_to_end",
+                            "std::io::Read::read_to_string",
+                        ],
+                    ) && direct_sync_reader(reader))
+                        || (path_matches(
+                            path,
+                            &[
+                                "tokio::io::AsyncReadExt::read_to_end",
+                                "tokio::io::AsyncReadExt::read_to_string",
+                            ],
+                        ) && direct_async_reader(reader)))
                 {
                     self.report_full_stream_buffer(item.span().start().line);
                 }
@@ -1715,7 +1891,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             }
             if function.qself.is_none() && item.attrs.is_empty() {
                 if item.args.len() == 1
-                    && let Some((input_unit, output_unit)) = item.args.first()
+                    && let Some((input_unit, output_unit)) = item
+                        .args
+                        .first()
                         .and_then(|argument| mismatched_duration_units(path, argument))
                 {
                     self.add(
@@ -1728,7 +1906,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     );
                 }
                 if item.args.len() == 2
-                    && path_matches(path, &["std::alloc::Layout::from_size_align", "core::alloc::Layout::from_size_align", "alloc::alloc::Layout::from_size_align"])
+                    && path_matches(
+                        path,
+                        &[
+                            "std::alloc::Layout::from_size_align",
+                            "core::alloc::Layout::from_size_align",
+                            "alloc::alloc::Layout::from_size_align",
+                        ],
+                    )
                     && item.args.first().is_some_and(unchecked_size_product)
                 {
                     self.add(
@@ -1741,8 +1926,12 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     );
                 }
             }
-            if function.qself.is_none() && item.args.len() == 1
-                && item.args.first().is_some_and(|arg| json_round_trip(path, arg))
+            if function.qself.is_none()
+                && item.args.len() == 1
+                && item
+                    .args
+                    .first()
+                    .is_some_and(|arg| json_round_trip(path, arg))
             {
                 self.add(
                     item.span().start().line,
@@ -1753,23 +1942,28 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     "Review whether an explicit typed conversion can preserve the same validation and semantics. Keep JSON round trips when serialization behavior, schema adaptation or protocol validation is intentional.",
                 );
             }
-            if function.qself.is_none() && item.args.len() == 2
+            if function.qself.is_none()
+                && item.args.len() == 2
                 && path_matches(path, &["tokio::time::timeout", "tokio::time::timeout_at"])
                 && item.args.iter().nth(1).is_some_and(is_blocking_spawn)
             {
                 self.report_blocking_task_cancellation(item.span().start().line);
             }
-            if function.qself.is_none() && item.args.is_empty()
-                && path_matches(path, &[
-                    "tokio::sync::mpsc::unbounded_channel",
-                    "futures::channel::mpsc::unbounded",
-                    "futures_channel::mpsc::unbounded",
-                    "std::sync::mpsc::channel",
-                    "crossbeam_channel::unbounded",
-                    "crossbeam::channel::unbounded",
-                    "flume::unbounded",
-                    "async_channel::unbounded",
-                ])
+            if function.qself.is_none()
+                && item.args.is_empty()
+                && path_matches(
+                    path,
+                    &[
+                        "tokio::sync::mpsc::unbounded_channel",
+                        "futures::channel::mpsc::unbounded",
+                        "futures_channel::mpsc::unbounded",
+                        "std::sync::mpsc::channel",
+                        "crossbeam_channel::unbounded",
+                        "crossbeam::channel::unbounded",
+                        "flume::unbounded",
+                        "async_channel::unbounded",
+                    ],
+                )
             {
                 self.add(
                     item.span().start().line,
@@ -1802,13 +1996,15 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     );
                 }
             }
-            if function.qself.is_none() && item.args.len() == 1
+            if function.qself.is_none()
+                && item.args.len() == 1
                 && let Some(argument) = item.args.first()
             {
                 if path_matches(path, &["std::mem::forget", "core::mem::forget"])
                     && let Expr::Call(constructor) = strip_parens(argument)
                     && let Expr::Path(owner) = constructor.func.as_ref()
-                    && owner.qself.is_none() && constructor.args.len() == 1
+                    && owner.qself.is_none()
+                    && constructor.args.len() == 1
                     && matches!(known_path(&owner.path, true), Some("Box" | "Rc" | "Arc"))
                 {
                     self.add(
@@ -1820,9 +2016,21 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                         "Use normal ownership and destruction unless a deliberate process-lifetime leak is part of the contract. For FFI transfer, make ownership and the matching release operation explicit.",
                     );
                 }
-                if path_matches(path, &["ManuallyDrop::into_inner", "std::mem::ManuallyDrop::into_inner", "core::mem::ManuallyDrop::into_inner"])
-                    && single_argument_call(argument, &["ManuallyDrop::new", "std::mem::ManuallyDrop::new", "core::mem::ManuallyDrop::new"])
-                {
+                if path_matches(
+                    path,
+                    &[
+                        "ManuallyDrop::into_inner",
+                        "std::mem::ManuallyDrop::into_inner",
+                        "core::mem::ManuallyDrop::into_inner",
+                    ],
+                ) && single_argument_call(
+                    argument,
+                    &[
+                        "ManuallyDrop::new",
+                        "std::mem::ManuallyDrop::new",
+                        "core::mem::ManuallyDrop::new",
+                    ],
+                ) {
                     self.add(
                         item.span().start().line,
                         RUST_REDUNDANT_MANUALLYDROP,
@@ -1845,21 +2053,48 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                         "Consider retaining the original owner, provided types, allocator and ownership constraints are unchanged. Do not remove raw ownership boundaries that serve an explicit FFI or representation contract.",
                     );
                 }
-                if path_matches(path, &[
-                    "MaybeUninit::assume_init", "std::mem::MaybeUninit::assume_init", "core::mem::MaybeUninit::assume_init",
-                    "MaybeUninit::assume_init_read", "std::mem::MaybeUninit::assume_init_read", "core::mem::MaybeUninit::assume_init_read",
-                ]) && fresh_uninitialized(argument)
+                if path_matches(
+                    path,
+                    &[
+                        "MaybeUninit::assume_init",
+                        "std::mem::MaybeUninit::assume_init",
+                        "core::mem::MaybeUninit::assume_init",
+                        "MaybeUninit::assume_init_read",
+                        "std::mem::MaybeUninit::assume_init_read",
+                        "core::mem::MaybeUninit::assume_init_read",
+                    ],
+                ) && fresh_uninitialized(argument)
                 {
                     self.report_immediate_assume_init(item.span().start().line);
                 }
-                if path_matches(path, &["RefCell::into_inner", "std::cell::RefCell::into_inner", "core::cell::RefCell::into_inner"])
-                    && single_argument_call(argument, &["RefCell::new", "std::cell::RefCell::new", "core::cell::RefCell::new"])
-                {
+                if path_matches(
+                    path,
+                    &[
+                        "RefCell::into_inner",
+                        "std::cell::RefCell::into_inner",
+                        "core::cell::RefCell::into_inner",
+                    ],
+                ) && single_argument_call(
+                    argument,
+                    &[
+                        "RefCell::new",
+                        "std::cell::RefCell::new",
+                        "core::cell::RefCell::new",
+                    ],
+                ) {
                     self.report_redundant_refcell(item.span().start().line);
                 }
-                if path_matches(path, &["Pin::into_inner", "std::pin::Pin::into_inner", "core::pin::Pin::into_inner"])
-                    && single_argument_call(argument, &["Pin::new", "std::pin::Pin::new", "core::pin::Pin::new"])
-                {
+                if path_matches(
+                    path,
+                    &[
+                        "Pin::into_inner",
+                        "std::pin::Pin::into_inner",
+                        "core::pin::Pin::into_inner",
+                    ],
+                ) && single_argument_call(
+                    argument,
+                    &["Pin::new", "std::pin::Pin::new", "core::pin::Pin::new"],
+                ) {
                     self.add(
                         item.span().start().line,
                         RUST_REDUNDANT_PIN,
@@ -2006,7 +2241,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             return;
         }
         self.check_logic_cast(item);
-        if item.attrs.is_empty() && float_cast_target(&item.ty)
+        if item.attrs.is_empty()
+            && float_cast_target(&item.ty)
             && !conditional_expression(&item.expr)
             && let Expr::Binary(division) = strip_parens(&item.expr)
             && division.attrs.is_empty()
@@ -2031,7 +2267,15 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         self.check_logic_binary(item);
         if item.attrs.is_empty()
-            && matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_))
+            && matches!(
+                &item.op,
+                BinOp::Eq(_)
+                    | BinOp::Ne(_)
+                    | BinOp::Lt(_)
+                    | BinOp::Le(_)
+                    | BinOp::Gt(_)
+                    | BinOp::Ge(_)
+            )
             && (explicit_nan(&item.left) || explicit_nan(&item.right))
         {
             self.add(
@@ -2044,9 +2288,11 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             );
         }
         if matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Gt(_))
-            && iterator_count(&item.left) && is_zero(&item.right)
+            && iterator_count(&item.left)
+            && is_zero(&item.right)
             || matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Lt(_))
-                && is_zero(&item.left) && iterator_count(&item.right)
+                && is_zero(&item.left)
+                && iterator_count(&item.right)
         {
             self.add(
                 item.span().start().line,
@@ -2203,14 +2449,27 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_macro(&mut self, item: &'ast syn::Macro) {
         if self.loop_depth > 0
-            && path_matches(&item.path, &[
-                "tracing::trace", "tracing::debug", "tracing::info", "tracing::warn", "tracing::error",
-                "log::trace", "log::debug", "log::info", "log::warn", "log::error",
-            ])
+            && path_matches(
+                &item.path,
+                &[
+                    "tracing::trace",
+                    "tracing::debug",
+                    "tracing::info",
+                    "tracing::warn",
+                    "tracing::error",
+                    "log::trace",
+                    "log::debug",
+                    "log::info",
+                    "log::warn",
+                    "log::error",
+                ],
+            )
             && let Ok(args) = item.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)
             && matches!(args.first(), Some(Expr::Lit(value)) if matches!(&value.lit, Lit::Str(_)))
-            && args.iter().skip(1).any(|arg| matches!(strip_parens(arg), Expr::Macro(value)
-                if path_matches(&value.mac.path, &["format", "std::format", "alloc::format"])))
+            && args.iter().skip(1).any(|arg| {
+                matches!(strip_parens(arg), Expr::Macro(value)
+                if path_matches(&value.mac.path, &["format", "std::format", "alloc::format"]))
+            })
         {
             self.add(
                 item.span().start().line,
@@ -2238,7 +2497,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "An unsafe block is empty or contains only an ordinary literal expression. No unsafe operation is visible in this narrow syntax.",
                 "Remove the unnecessary unsafe wrapper while preserving the block's expression and scope. Do not apply this rule to unresolved calls or macro expansions.",
             );
-        } else if !self.has_nearby_safety_comment(line, item.block.brace_token.span.close().start().line) {
+        } else if !self
+            .has_nearby_safety_comment(line, item.block.brace_token.span.close().start().line)
+        {
             self.add(
                 line,
                 RUST_UNSAFE_BLOCK_INVARIANT,
@@ -2256,15 +2517,20 @@ fn raw_owner_call(call: &ExprCall, operation: &str) -> Option<&'static str> {
     let Expr::Path(function) = call.func.as_ref() else {
         return None;
     };
-    if function.qself.is_some() || call.args.len() != 1
+    if function.qself.is_some()
+        || call.args.len() != 1
         || function.path.segments.last()?.ident != operation
     {
         return None;
     }
-    let owner = function.path.segments.iter()
+    let owner = function
+        .path
+        .segments
+        .iter()
         .take(function.path.segments.len().checked_sub(1)?)
         .map(|segment| segment.ident.to_string())
-        .collect::<Vec<_>>().join("::");
+        .collect::<Vec<_>>()
+        .join("::");
     match owner.as_str() {
         "Box" | "std::boxed::Box" | "alloc::boxed::Box" => Some("Box"),
         "Rc" | "std::rc::Rc" | "alloc::rc::Rc" => Some("Rc"),
@@ -2280,11 +2546,18 @@ fn fresh_uninitialized(expression: &Expr) -> bool {
 }
 
 fn repeated_zero_fill(pair: &[syn::Stmt]) -> Option<usize> {
-    let [syn::Stmt::Local(local), syn::Stmt::Expr(Expr::MethodCall(fill), Some(_))] = pair else {
+    let [
+        syn::Stmt::Local(local),
+        syn::Stmt::Expr(Expr::MethodCall(fill), Some(_)),
+    ] = pair
+    else {
         return None;
     };
-    if !local.attrs.is_empty() || !fill.attrs.is_empty()
-        || fill.method != "fill" || fill.args.len() != 1 || fill.turbofish.is_some()
+    if !local.attrs.is_empty()
+        || !fill.attrs.is_empty()
+        || fill.method != "fill"
+        || fill.args.len() != 1
+        || fill.turbofish.is_some()
         || !fill.args.first().is_some_and(is_zero)
     {
         return None;
@@ -2292,7 +2565,9 @@ fn repeated_zero_fill(pair: &[syn::Stmt]) -> Option<usize> {
     let syn::Pat::Ident(binding) = &local.pat else {
         return None;
     };
-    if binding.mutability.is_none() || binding.by_ref.is_some() || binding.subpat.is_some()
+    if binding.mutability.is_none()
+        || binding.by_ref.is_some()
+        || binding.subpat.is_some()
         || local_path_name(&fill.receiver) != Some(&binding.ident)
     {
         return None;
@@ -2300,7 +2575,8 @@ fn repeated_zero_fill(pair: &[syn::Stmt]) -> Option<usize> {
     let Expr::Repeat(repeat) = strip_parens(&local.init.as_ref()?.expr) else {
         return None;
     };
-    if !repeat.attrs.is_empty() || literal_length(&repeat.len)? == 0
+    if !repeat.attrs.is_empty()
+        || literal_length(&repeat.len)? == 0
         || !matches!(strip_parens(&repeat.expr), Expr::Lit(literal)
             if matches!(&literal.lit, Lit::Int(number) if number.suffix() == "u8"
                 && number.base10_parse::<u8>().ok() == Some(0)))
@@ -2329,11 +2605,19 @@ fn collect_duplicate_bounds(
                 if bound.lifetimes.is_none()
                     && bound.maybe.is_none()
                     && bound.modifiers.require_empty().is_ok()
-                    && bound.path.segments.iter().all(|segment| matches!(&segment.arguments, PathArguments::None)) =>
+                    && bound
+                        .path
+                        .segments
+                        .iter()
+                        .all(|segment| matches!(&segment.arguments, PathArguments::None)) =>
             {
-                let path = bound.path.segments.iter()
+                let path = bound
+                    .path
+                    .segments
+                    .iter()
                     .map(|segment| segment.ident.to_string())
-                    .collect::<Vec<_>>().join("::");
+                    .collect::<Vec<_>>()
+                    .join("::");
                 if bound.path.leading_colon.is_some() {
                     format!("::{path}")
                 } else {
@@ -2368,9 +2652,24 @@ fn identity_primitive_from<'a>(path: &Path, expression: &'a Expr) -> Option<&'a 
         Lit::Byte(_) => "u8",
         _ => return None,
     };
-    if !matches!(primitive, "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
-        | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "f32" | "f64" | "bool" | "char")
-    {
+    if !matches!(
+        primitive,
+        "u8" | "u16"
+            | "u32"
+            | "u64"
+            | "u128"
+            | "usize"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "i128"
+            | "isize"
+            | "f32"
+            | "f64"
+            | "bool"
+            | "char"
+    ) {
         return None;
     }
     let bare = format!("{primitive}::from");
@@ -2421,12 +2720,20 @@ impl<'ast> Visit<'ast> for DropRisks {
             && function.qself.is_none()
         {
             let path = &function.path;
-            if is_executor_block_on(path) || blocking_filesystem_path(path)
-                || path_matches(path, &[
-                    "std::thread::sleep", "std::thread::park", "std::thread::park_timeout",
-                    "std::thread::JoinHandle::join",
-                    "std::sync::Mutex::lock", "std::sync::RwLock::read", "std::sync::RwLock::write",
-                ])
+            if is_executor_block_on(path)
+                || blocking_filesystem_path(path)
+                || path_matches(
+                    path,
+                    &[
+                        "std::thread::sleep",
+                        "std::thread::park",
+                        "std::thread::park_timeout",
+                        "std::thread::JoinHandle::join",
+                        "std::sync::Mutex::lock",
+                        "std::sync::RwLock::read",
+                        "std::sync::RwLock::write",
+                    ],
+                )
             {
                 self.blocking.push(call.span().start().line);
             }
@@ -2442,15 +2749,31 @@ impl<'ast> Visit<'ast> for DropRisks {
     fn visit_macro(&mut self, item: &'ast syn::Macro) {
         if let Some(last) = item.path.segments.last()
             && (item.path.segments.len() == 1
-                || path_matches(&item.path, &[
-                    "std::panic", "core::panic", "std::assert", "core::assert",
-                    "std::assert_eq", "core::assert_eq", "std::assert_ne", "core::assert_ne",
-                    "std::debug_assert", "core::debug_assert",
-                    "std::debug_assert_eq", "core::debug_assert_eq",
-                    "std::debug_assert_ne", "core::debug_assert_ne",
-                    "std::todo", "core::todo", "std::unimplemented", "core::unimplemented",
-                    "std::unreachable", "core::unreachable",
-                ]))
+                || path_matches(
+                    &item.path,
+                    &[
+                        "std::panic",
+                        "core::panic",
+                        "std::assert",
+                        "core::assert",
+                        "std::assert_eq",
+                        "core::assert_eq",
+                        "std::assert_ne",
+                        "core::assert_ne",
+                        "std::debug_assert",
+                        "core::debug_assert",
+                        "std::debug_assert_eq",
+                        "core::debug_assert_eq",
+                        "std::debug_assert_ne",
+                        "core::debug_assert_ne",
+                        "std::todo",
+                        "core::todo",
+                        "std::unimplemented",
+                        "core::unimplemented",
+                        "std::unreachable",
+                        "core::unreachable",
+                    ],
+                ))
             && super::panic_macro(&last.ident.to_string()).is_some()
         {
             self.panicking.push(item.span().start().line);
@@ -2471,14 +2794,29 @@ impl<'ast> Visit<'ast> for DropRisks {
 }
 
 fn blocking_filesystem_path(path: &Path) -> bool {
-    path_matches(path, &[
-        "std::fs::read", "std::fs::read_to_string", "std::fs::write",
-        "std::fs::File::open", "std::fs::File::create", "std::fs::File::sync_all",
-        "std::fs::File::sync_data", "std::fs::metadata", "std::fs::symlink_metadata",
-        "std::fs::read_dir", "std::fs::remove_file", "std::fs::remove_dir",
-        "std::fs::remove_dir_all", "std::fs::create_dir", "std::fs::create_dir_all",
-        "std::fs::copy", "std::fs::rename", "std::fs::canonicalize",
-    ])
+    path_matches(
+        path,
+        &[
+            "std::fs::read",
+            "std::fs::read_to_string",
+            "std::fs::write",
+            "std::fs::File::open",
+            "std::fs::File::create",
+            "std::fs::File::sync_all",
+            "std::fs::File::sync_data",
+            "std::fs::metadata",
+            "std::fs::symlink_metadata",
+            "std::fs::read_dir",
+            "std::fs::remove_file",
+            "std::fs::remove_dir",
+            "std::fs::remove_dir_all",
+            "std::fs::create_dir",
+            "std::fs::create_dir_all",
+            "std::fs::copy",
+            "std::fs::rename",
+            "std::fs::canonicalize",
+        ],
+    )
 }
 
 fn qualified_fallible_io(expression: &Expr) -> bool {
@@ -2493,10 +2831,22 @@ fn direct_std_command(mut expression: &Expr) -> bool {
             return false;
         }
         match strip_parens(expression) {
-            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
-                && matches!(call.method.to_string().as_str(),
-                    "arg" | "args" | "env" | "envs" | "env_remove" | "env_clear"
-                    | "current_dir" | "stdin" | "stdout" | "stderr") =>
+            Expr::MethodCall(call)
+                if call.attrs.is_empty()
+                    && call.turbofish.is_none()
+                    && matches!(
+                        call.method.to_string().as_str(),
+                        "arg"
+                            | "args"
+                            | "env"
+                            | "envs"
+                            | "env_remove"
+                            | "env_clear"
+                            | "current_dir"
+                            | "stdin"
+                            | "stdout"
+                            | "stderr"
+                    ) =>
             {
                 expression = &call.receiver;
             }
@@ -2556,14 +2906,32 @@ fn result_variant(pattern: &syn::Pat) -> Option<&'static str> {
     let syn::Pat::TupleStruct(pattern) = pattern else {
         return None;
     };
-    if pattern.qself.is_some() || !pattern.attrs.is_empty() || pattern.elems.len() != 1
+    if pattern.qself.is_some()
+        || !pattern.attrs.is_empty()
+        || pattern.elems.len() != 1
         || !matches!(pattern.elems.first(), Some(syn::Pat::Wild(wild)) if wild.attrs.is_empty())
     {
         return None;
     }
-    if path_matches(&pattern.path, &["Ok", "Result::Ok", "std::result::Result::Ok", "core::result::Result::Ok"]) {
+    if path_matches(
+        &pattern.path,
+        &[
+            "Ok",
+            "Result::Ok",
+            "std::result::Result::Ok",
+            "core::result::Result::Ok",
+        ],
+    ) {
         Some("Ok")
-    } else if path_matches(&pattern.path, &["Err", "Result::Err", "std::result::Result::Err", "core::result::Result::Err"]) {
+    } else if path_matches(
+        &pattern.path,
+        &[
+            "Err",
+            "Result::Err",
+            "std::result::Result::Err",
+            "core::result::Result::Err",
+        ],
+    ) {
         Some("Err")
     } else {
         None
@@ -2584,8 +2952,12 @@ fn retry_without_visible_bound(loop_: &ExprLoop) -> Option<usize> {
             return None;
         }
         match (result_variant(&arm.pat)?, strip_parens(&arm.body)) {
-            ("Ok", Expr::Break(exit)) if exit.label.is_none() && exit.attrs.is_empty() => success = true,
-            ("Err", Expr::Continue(next)) if next.label.is_none() && next.attrs.is_empty() => failure = true,
+            ("Ok", Expr::Break(exit)) if exit.label.is_none() && exit.attrs.is_empty() => {
+                success = true
+            }
+            ("Err", Expr::Continue(next)) if next.label.is_none() && next.attrs.is_empty() => {
+                failure = true
+            }
             _ => return None,
         }
     }
@@ -2606,14 +2978,20 @@ fn sort_statement(statement: &syn::Stmt) -> Option<&ExprMethodCall> {
     let syn::Stmt::Expr(Expr::MethodCall(call), Some(_)) = statement else {
         return None;
     };
-    (call.attrs.is_empty() && call.args.is_empty() && call.turbofish.is_none()
+    (call.attrs.is_empty()
+        && call.args.is_empty()
+        && call.turbofish.is_none()
         && matches!(call.method.to_string().as_str(), "sort" | "sort_unstable"))
-        .then_some(call)
+    .then_some(call)
 }
 
 fn sort_for_extremum(block: &syn::Block) -> Option<usize> {
-    let [.., syn::Stmt::Local(local), sort, syn::Stmt::Expr(Expr::MethodCall(endpoint), None)] =
-        block.stmts.as_slice()
+    let [
+        ..,
+        syn::Stmt::Local(local),
+        sort,
+        syn::Stmt::Expr(Expr::MethodCall(endpoint), None),
+    ] = block.stmts.as_slice()
     else {
         return None;
     };
@@ -2634,7 +3012,8 @@ fn sort_for_extremum(block: &syn::Block) -> Option<usize> {
     }
     let sort = sort_statement(sort)?;
     if local_path_name(&sort.receiver) != Some(&binding.ident)
-        || !endpoint.args.is_empty() || endpoint.turbofish.is_some()
+        || !endpoint.args.is_empty()
+        || endpoint.turbofish.is_some()
         || !matches!(endpoint.method.to_string().as_str(), "next" | "next_back")
     {
         return None;
@@ -2642,9 +3021,11 @@ fn sort_for_extremum(block: &syn::Block) -> Option<usize> {
     let Expr::MethodCall(iter) = strip_parens(&endpoint.receiver) else {
         return None;
     };
-    (iter.method == "into_iter" && iter.args.is_empty() && iter.turbofish.is_none()
+    (iter.method == "into_iter"
+        && iter.args.is_empty()
+        && iter.turbofish.is_none()
         && local_path_name(&iter.receiver) == Some(&binding.ident))
-        .then(|| sort.span().start().line)
+    .then(|| sort.span().start().line)
 }
 
 fn direct_iter(expression: &Expr) -> bool {
@@ -2689,10 +3070,16 @@ fn format_rebuilds_prefix(left: &Expr, right: &Expr) -> bool {
     let Expr::Macro(format) = strip_parens(right) else {
         return false;
     };
-    if !path_matches(&format.mac.path, &["format", "std::format", "alloc::format"]) {
+    if !path_matches(
+        &format.mac.path,
+        &["format", "std::format", "alloc::format"],
+    ) {
         return false;
     }
-    let Ok(args) = format.mac.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) else {
+    let Ok(args) = format
+        .mac
+        .parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)
+    else {
         return false;
     };
     args.len() == 3
@@ -2734,7 +3121,10 @@ fn unsigned_max(primitive: &str) -> Option<u128> {
     }
 }
 
-fn explicit_unsigned_pair<'a>(left: &'a Expr, right: &'a Expr) -> Option<(u128, u128, &'a str, u128)> {
+fn explicit_unsigned_pair<'a>(
+    left: &'a Expr,
+    right: &'a Expr,
+) -> Option<(u128, u128, &'a str, u128)> {
     let (left, left_type) = unsigned_literal(left)?;
     let (right, right_type) = unsigned_literal(right)?;
     let primitive = match (left_type, right_type) {
@@ -2781,10 +3171,10 @@ fn literal_integer_fraction(left: &Expr, right: &Expr) -> bool {
 
 fn explicit_nan(expression: &Expr) -> bool {
     matches!(strip_parens(expression), Expr::Path(path) if path.qself.is_none()
-        && path_matches(&path.path, &[
-            "f32::NAN", "f64::NAN", "std::f32::NAN", "std::f64::NAN", "core::f32::NAN", "core::f64::NAN",
-            "std::primitive::f32::NAN", "std::primitive::f64::NAN", "core::primitive::f32::NAN", "core::primitive::f64::NAN",
-        ]))
+    && path_matches(&path.path, &[
+        "f32::NAN", "f64::NAN", "std::f32::NAN", "std::f64::NAN", "core::f32::NAN", "core::f64::NAN",
+        "std::primitive::f32::NAN", "std::primitive::f64::NAN", "core::primitive::f32::NAN", "core::primitive::f64::NAN",
+    ]))
 }
 
 fn reversed_literal_range(expression: &Expr) -> bool {
@@ -2823,8 +3213,12 @@ fn duration_unit(path: &Path, constructor: bool) -> Option<&'static str> {
 fn mismatched_duration_units(path: &Path, argument: &Expr) -> Option<(&'static str, &'static str)> {
     let output = duration_unit(path, true)?;
     let argument = match strip_parens(argument) {
-        Expr::Cast(cast) if matches!(cast.ty.as_ref(), Type::Path(ty)
-            if ty.qself.is_none() && ty.path.is_ident("u64")) => strip_parens(&cast.expr),
+        Expr::Cast(cast)
+            if matches!(cast.ty.as_ref(), Type::Path(ty)
+            if ty.qself.is_none() && ty.path.is_ident("u64")) =>
+        {
+            strip_parens(&cast.expr)
+        }
         expression => expression,
     };
     let Expr::Call(call) = argument else {
@@ -2867,7 +3261,9 @@ fn direct_file_open(expression: &Expr) -> bool {
 
 fn unwrapped_reader(expression: &Expr) -> &Expr {
     match strip_parens(expression) {
-        Expr::Reference(reference) if reference.mutability.is_some() => strip_parens(&reference.expr),
+        Expr::Reference(reference) if reference.mutability.is_some() => {
+            strip_parens(&reference.expr)
+        }
         expression => expression,
     }
 }
@@ -2876,7 +3272,10 @@ fn direct_sync_reader(expression: &Expr) -> bool {
     let Expr::Try(tried) = unwrapped_reader(expression) else {
         return false;
     };
-    single_argument_call(&tried.expr, &["std::fs::File::open", "std::net::TcpStream::connect"])
+    single_argument_call(
+        &tried.expr,
+        &["std::fs::File::open", "std::net::TcpStream::connect"],
+    )
 }
 
 fn direct_async_reader(expression: &Expr) -> bool {
@@ -2943,7 +3342,9 @@ fn constant_tail(block: &syn::Block) -> Option<String> {
             Lit::Char(value) => Some(format!("char:{:?}", value.value())),
             _ => None,
         },
-        Expr::Tuple(tuple) if tuple.attrs.is_empty() && tuple.elems.is_empty() => Some("()".to_owned()),
+        Expr::Tuple(tuple) if tuple.attrs.is_empty() && tuple.elems.is_empty() => {
+            Some("()".to_owned())
+        }
         _ => None,
     }
 }
@@ -2955,7 +3356,9 @@ fn identical_constant_branches(expression: &ExprIf) -> bool {
     let Expr::Block(otherwise) = otherwise.as_ref() else {
         return false;
     };
-    if !expression.attrs.is_empty() || !otherwise.attrs.is_empty() || otherwise.label.is_some()
+    if !expression.attrs.is_empty()
+        || !otherwise.attrs.is_empty()
+        || otherwise.label.is_some()
         || matches!(strip_parens(&expression.cond), Expr::Let(_))
     {
         return false;
@@ -2972,7 +3375,12 @@ fn unit_result_type(output: &ReturnType) -> bool {
     let Type::Path(ty) = ty.as_ref() else {
         return false;
     };
-    if ty.qself.is_some() || !path_matches(&ty.path, &["Result", "std::result::Result", "core::result::Result"]) {
+    if ty.qself.is_some()
+        || !path_matches(
+            &ty.path,
+            &["Result", "std::result::Result", "core::result::Result"],
+        )
+    {
         return false;
     }
     let Some(last) = ty.path.segments.last() else {
@@ -2995,7 +3403,8 @@ fn explicitly_ignored_inputs(signature: &Signature) -> bool {
         has_input = true;
         if !argument.attrs.is_empty()
             || !(matches!(&*argument.pat, syn::Pat::Wild(_))
-                || plain_binding(&argument.pat).is_some_and(|binding| binding.to_string().starts_with('_')))
+                || plain_binding(&argument.pat)
+                    .is_some_and(|binding| binding.to_string().starts_with('_')))
         {
             return false;
         }
@@ -3007,7 +3416,8 @@ fn unit_success_tail(block: &syn::Block) -> bool {
     let [syn::Stmt::Expr(Expr::Call(call), None)] = block.stmts.as_slice() else {
         return false;
     };
-    call.attrs.is_empty() && call.args.len() == 1
+    call.attrs.is_empty()
+        && call.args.len() == 1
         && matches!(call.args.first(), Some(Expr::Tuple(tuple)) if tuple.attrs.is_empty() && tuple.elems.is_empty())
         && matches!(call.func.as_ref(), Expr::Path(path) if path.qself.is_none()
             && path_matches(&path.path, &["Ok", "Result::Ok", "std::result::Result::Ok", "core::result::Result::Ok"]))
@@ -3020,21 +3430,55 @@ fn ignored_argument_success(signature: &Signature, block: &syn::Block) -> bool {
 }
 
 pub(in crate::hygiene) fn predicate_method_name(name: &str) -> bool {
-    matches!(name, "validate" | "is_valid" | "authorize" | "is_authorized" | "can_access" | "has_permission")
-        || ["validate_", "is_valid_", "authorize_", "is_authorized_", "has_permission_", "can_access_"]
-            .iter().any(|prefix| name.starts_with(prefix))
+    matches!(
+        name,
+        "validate" | "is_valid" | "authorize" | "is_authorized" | "can_access" | "has_permission"
+    ) || [
+        "validate_",
+        "is_valid_",
+        "authorize_",
+        "is_authorized_",
+        "has_permission_",
+        "can_access_",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
 }
 
 fn lookup_method_name(name: &str) -> bool {
-    matches!(name, "find" | "lookup" | "search" | "load" | "fetch" | "list")
-        || ["find_", "lookup_", "search_", "load_", "fetch_", "list_"]
-            .iter().any(|prefix| name.starts_with(prefix))
+    matches!(
+        name,
+        "find" | "lookup" | "search" | "load" | "fetch" | "list"
+    ) || ["find_", "lookup_", "search_", "load_", "fetch_", "list_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
 }
 
 fn operation_method_name(name: &str) -> bool {
-    matches!(name, "save" | "write" | "insert" | "update" | "delete" | "remove" | "persist" | "validate" | "authorize")
-        || ["save_", "write_", "insert_", "update_", "delete_", "remove_", "persist_", "validate_", "authorize_"]
-            .iter().any(|prefix| name.starts_with(prefix))
+    matches!(
+        name,
+        "save"
+            | "write"
+            | "insert"
+            | "update"
+            | "delete"
+            | "remove"
+            | "persist"
+            | "validate"
+            | "authorize"
+    ) || [
+        "save_",
+        "write_",
+        "insert_",
+        "update_",
+        "delete_",
+        "remove_",
+        "persist_",
+        "validate_",
+        "authorize_",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
 }
 
 fn boolean_return(output: &ReturnType) -> bool {
@@ -3064,20 +3508,28 @@ fn empty_lookup_tail(output: &ReturnType, block: &syn::Block) -> bool {
     }
     known_type(ty) == Some("Vec")
         && match expression {
-            Expr::Call(call) if call.attrs.is_empty() && call.args.is_empty() =>
+            Expr::Call(call) if call.attrs.is_empty() && call.args.is_empty() => {
                 matches!(call.func.as_ref(), Expr::Path(path) if path.qself.is_none()
-                    && path_matches(&path.path, &["Vec::new", "std::vec::Vec::new", "alloc::vec::Vec::new"])),
-            Expr::Macro(mac) => mac.attrs.is_empty() && mac.mac.tokens.is_empty()
-                && path_matches(&mac.mac.path, &["vec", "std::vec", "alloc::vec"]),
+                    && path_matches(&path.path, &["Vec::new", "std::vec::Vec::new", "alloc::vec::Vec::new"]))
+            }
+            Expr::Macro(mac) => {
+                mac.attrs.is_empty()
+                    && mac.mac.tokens.is_empty()
+                    && path_matches(&mac.mac.path, &["vec", "std::vec", "alloc::vec"])
+            }
             _ => false,
         }
 }
 
 fn direct_forwarding_function(signature: &Signature, block: &syn::Block) -> bool {
-    if signature.asyncness.is_some() || signature.constness.is_some()
-        || !matches!(signature.safety, syn::Safety::Default) || signature.abi.is_some()
-        || signature.variadic.is_some() || signature.inputs.is_empty()
-        || !signature.generics.params.is_empty() || signature.generics.where_clause.is_some()
+    if signature.asyncness.is_some()
+        || signature.constness.is_some()
+        || !matches!(signature.safety, syn::Safety::Default)
+        || signature.abi.is_some()
+        || signature.variadic.is_some()
+        || signature.inputs.is_empty()
+        || !signature.generics.params.is_empty()
+        || signature.generics.where_clause.is_some()
     {
         return false;
     }
@@ -3087,37 +3539,57 @@ fn direct_forwarding_function(signature: &Signature, block: &syn::Block) -> bool
     let Expr::Path(callee) = call.func.as_ref() else {
         return false;
     };
-    if !call.attrs.is_empty() || callee.qself.is_some() || callee.path.segments.len() < 2
+    if !call.attrs.is_empty()
+        || callee.qself.is_some()
+        || callee.path.segments.len() < 2
         || call.args.len() != signature.inputs.len()
-        || callee.path.segments.iter().any(|segment| !matches!(&segment.arguments, PathArguments::None))
+        || callee
+            .path
+            .segments
+            .iter()
+            .any(|segment| !matches!(&segment.arguments, PathArguments::None))
     {
         return false;
     }
-    signature.inputs.iter().zip(&call.args).all(|(input, value)| {
-        matches!(input, FnArg::Typed(argument) if argument.attrs.is_empty()
+    signature
+        .inputs
+        .iter()
+        .zip(&call.args)
+        .all(|(input, value)| {
+            matches!(input, FnArg::Typed(argument) if argument.attrs.is_empty()
             && plain_binding(&argument.pat).is_some()
             && plain_binding(&argument.pat) == local_path_name(value))
-    })
+        })
 }
 
 fn constant_error_mapping(expression: &Expr) -> bool {
     let Expr::Closure(closure) = strip_parens(expression) else {
         return false;
     };
-    if !closure.attrs.is_empty() || closure.asyncness.is_some() || closure.inputs.len() != 1
+    if !closure.attrs.is_empty()
+        || closure.asyncness.is_some()
+        || closure.inputs.len() != 1
         || !matches!(closure.inputs.first(), Some(syn::Pat::Wild(_)))
     {
         return false;
     }
     match strip_parens(&closure.body) {
         Expr::Lit(literal) => literal.attrs.is_empty() && matches!(&literal.lit, Lit::Str(_)),
-        Expr::Path(path) => path.attrs.is_empty() && path.qself.is_none() && path.path.segments.len() >= 2
-            && path.path.segments.iter().all(|segment| matches!(&segment.arguments, PathArguments::None))
-            && path.path.segments.last().is_some_and(|segment| {
-                let name = segment.ident.to_string();
-                name.chars().next().is_some_and(char::is_uppercase)
-                    && name.chars().any(char::is_lowercase)
-            }),
+        Expr::Path(path) => {
+            path.attrs.is_empty()
+                && path.qself.is_none()
+                && path.path.segments.len() >= 2
+                && path
+                    .path
+                    .segments
+                    .iter()
+                    .all(|segment| matches!(&segment.arguments, PathArguments::None))
+                && path.path.segments.last().is_some_and(|segment| {
+                    let name = segment.ident.to_string();
+                    name.chars().next().is_some_and(char::is_uppercase)
+                        && name.chars().any(char::is_lowercase)
+                })
+        }
         _ => false,
     }
 }
@@ -3140,12 +3612,15 @@ fn tail_inspection(block: &syn::Block) -> Option<&ExprMethodCall> {
 
 fn publication_receiver(expr: &Expr) -> bool {
     let name = match strip_parens(expr) {
-        Expr::Field(field) if field.attrs.is_empty()
-            && local_path_name(&field.base).is_some_and(|name| name == "self") =>
+        Expr::Field(field)
+            if field.attrs.is_empty()
+                && local_path_name(&field.base).is_some_and(|name| name == "self") =>
+        {
             match &field.member {
                 Member::Named(name) => Some(name),
                 Member::Unnamed(_) => None,
-            },
+            }
+        }
         _ => local_path_name(expr),
     };
     name.is_some_and(|name| name == "event_bus" || name == "event_publisher")
@@ -3154,8 +3629,14 @@ fn publication_receiver(expr: &Expr) -> bool {
 fn transaction_type(ty: &Type) -> bool {
     match ty {
         Type::Reference(reference) => transaction_type(&reference.elem),
-        Type::Path(path) if path.qself.is_none() => path_matches(&path.path,
-            &["DatabaseTransaction", "sea_orm::DatabaseTransaction", "sea_orm::database::DatabaseTransaction"]),
+        Type::Path(path) if path.qself.is_none() => path_matches(
+            &path.path,
+            &[
+                "DatabaseTransaction",
+                "sea_orm::DatabaseTransaction",
+                "sea_orm::database::DatabaseTransaction",
+            ],
+        ),
         _ => false,
     }
 }
@@ -3188,7 +3669,9 @@ fn stringifying_error(expr: &Expr) -> bool {
     let Expr::MethodCall(call) = strip_parens(&closure.body) else {
         return false;
     };
-    call.method == "to_string" && call.args.is_empty() && call.turbofish.is_none()
+    call.method == "to_string"
+        && call.args.is_empty()
+        && call.turbofish.is_none()
         && matches!(strip_parens(&call.receiver), Expr::Path(path)
             if path.qself.is_none() && path.path.is_ident(binding))
 }
@@ -3196,8 +3679,9 @@ fn stringifying_error(expr: &Expr) -> bool {
 pub(super) fn path_matches(path: &Path, candidates: &[&str]) -> bool {
     candidates.iter().any(|candidate| {
         let mut expected = candidate.split("::");
-        path.segments.iter().all(|segment|
-            expected.next().is_some_and(|name| segment.ident == name))
+        path.segments
+            .iter()
+            .all(|segment| expected.next().is_some_and(|name| segment.ident == name))
             && expected.next().is_none()
     })
 }
@@ -3229,14 +3713,27 @@ fn fresh_buffer(expr: &Expr) -> Option<&'static str> {
     let Expr::Path(function) = call.func.as_ref() else {
         return None;
     };
-    if function.qself.is_some() || call.args.len() != 1
-        || literal_length(call.args.first()?)? == 0
+    if function.qself.is_some() || call.args.len() != 1 || literal_length(call.args.first()?)? == 0
     {
         return None;
     }
-    if path_matches(&function.path, &["Vec::with_capacity", "std::vec::Vec::with_capacity", "alloc::vec::Vec::with_capacity"]) {
+    if path_matches(
+        &function.path,
+        &[
+            "Vec::with_capacity",
+            "std::vec::Vec::with_capacity",
+            "alloc::vec::Vec::with_capacity",
+        ],
+    ) {
         Some("Vec")
-    } else if path_matches(&function.path, &["String::with_capacity", "std::string::String::with_capacity", "alloc::string::String::with_capacity"]) {
+    } else if path_matches(
+        &function.path,
+        &[
+            "String::with_capacity",
+            "std::string::String::with_capacity",
+            "alloc::string::String::with_capacity",
+        ],
+    ) {
         Some("String")
     } else {
         None
@@ -3244,7 +3741,11 @@ fn fresh_buffer(expr: &Expr) -> Option<&'static str> {
 }
 
 fn known_vec_growth(pair: &[syn::Stmt]) -> Option<(usize, u64)> {
-    let [syn::Stmt::Local(local), syn::Stmt::Expr(Expr::ForLoop(loop_), _)] = pair else {
+    let [
+        syn::Stmt::Local(local),
+        syn::Stmt::Expr(Expr::ForLoop(loop_), _),
+    ] = pair
+    else {
         return None;
     };
     if !local.attrs.is_empty() || !loop_.attrs.is_empty() {
@@ -3263,7 +3764,8 @@ fn known_vec_growth(pair: &[syn::Stmt]) -> Option<(usize, u64)> {
     let Expr::Path(function) = call.func.as_ref() else {
         return None;
     };
-    if function.qself.is_some() || !call.args.is_empty()
+    if function.qself.is_some()
+        || !call.args.is_empty()
         || known_path(&function.path, true) != Some("Vec")
     {
         return None;
@@ -3287,7 +3789,9 @@ fn known_vec_growth(pair: &[syn::Stmt]) -> Option<(usize, u64)> {
     let [syn::Stmt::Expr(Expr::MethodCall(push), _)] = loop_.body.stmts.as_slice() else {
         return None;
     };
-    if !push.attrs.is_empty() || push.method != "push" || push.args.len() != 1
+    if !push.attrs.is_empty()
+        || push.method != "push"
+        || push.args.len() != 1
         || !matches!(strip_parens(&push.receiver), Expr::Path(path) if path.qself.is_none() && path.path.is_ident(&binding.ident))
         || !matches!(push.args.first().map(strip_parens), Some(Expr::Path(path)) if path.qself.is_none() && path.path.is_ident(loop_binding))
     {
@@ -3324,9 +3828,13 @@ fn known_path(path: &Path, constructor: bool) -> Option<&'static str> {
     } else {
         count
     };
-    let name = path.segments.iter().take(take)
+    let name = path
+        .segments
+        .iter()
+        .take(take)
         .map(|segment| segment.ident.to_string())
-        .collect::<Vec<_>>().join("::");
+        .collect::<Vec<_>>()
+        .join("::");
     match name.as_str() {
         "Rc" | "std::rc::Rc" | "alloc::rc::Rc" => Some("Rc"),
         "Arc" | "std::sync::Arc" | "alloc::sync::Arc" => Some("Arc"),
@@ -3339,8 +3847,12 @@ fn known_path(path: &Path, constructor: bool) -> Option<&'static str> {
 }
 
 fn reference_counted_new(expr: &Expr) -> Option<&'static str> {
-    let Expr::Call(call) = strip_parens(expr) else { return None };
-    let Expr::Path(path) = call.func.as_ref() else { return None };
+    let Expr::Call(call) = strip_parens(expr) else {
+        return None;
+    };
+    let Expr::Path(path) = call.func.as_ref() else {
+        return None;
+    };
     if path.qself.is_some() || call.args.len() != 1 {
         return None;
     }
@@ -3348,9 +3860,14 @@ fn reference_counted_new(expr: &Expr) -> Option<&'static str> {
 }
 
 fn plain_binding(pattern: &syn::Pat) -> Option<&syn::Ident> {
-    let syn::Pat::Ident(binding) = pattern else { return None };
-    (binding.attrs.is_empty() && binding.by_ref.is_none() && binding.mutability.is_none() && binding.subpat.is_none())
-        .then_some(&binding.ident)
+    let syn::Pat::Ident(binding) = pattern else {
+        return None;
+    };
+    (binding.attrs.is_empty()
+        && binding.by_ref.is_none()
+        && binding.mutability.is_none()
+        && binding.subpat.is_none())
+    .then_some(&binding.ident)
 }
 
 // Unknown uses, macros, nested items and shadowing invalidate the candidate.
@@ -3362,7 +3879,11 @@ struct ReadUses<'a> {
 
 impl<'a> ReadUses<'a> {
     fn new(binding: &'a syn::Ident) -> Self {
-        Self { binding, read: false, other: false }
+        Self {
+            binding,
+            read: false,
+            other: false,
+        }
     }
 }
 
@@ -3462,7 +3983,9 @@ fn literal_length(expr: &Expr) -> Option<u64> {
 
 fn fixed_array_size(ty: &Type) -> Option<u64> {
     let Type::Array(array) = ty else { return None };
-    let Type::Path(element) = array.elem.as_ref() else { return None };
+    let Type::Path(element) = array.elem.as_ref() else {
+        return None;
+    };
     if element.qself.is_some() || element.path.segments.len() != 1 {
         return None;
     }
@@ -3485,16 +4008,21 @@ fn immediate_same_key_insert(expression: &ExprIf) -> Option<String> {
     let Expr::MethodCall(check) = strip_parens(&negated.expr) else {
         return None;
     };
-    if check.method != "contains_key" || !check.attrs.is_empty()
-        || check.args.len() != 1 || check.turbofish.is_some()
+    if check.method != "contains_key"
+        || !check.attrs.is_empty()
+        || check.args.len() != 1
+        || check.turbofish.is_some()
     {
         return None;
     }
-    let [syn::Stmt::Expr(Expr::MethodCall(insert), _)] = expression.then_branch.stmts.as_slice() else {
+    let [syn::Stmt::Expr(Expr::MethodCall(insert), _)] = expression.then_branch.stmts.as_slice()
+    else {
         return None;
     };
-    if insert.method != "insert" || !insert.attrs.is_empty()
-        || insert.args.len() != 2 || insert.turbofish.is_some()
+    if insert.method != "insert"
+        || !insert.attrs.is_empty()
+        || insert.args.len() != 2
+        || insert.turbofish.is_some()
     {
         return None;
     }
@@ -3503,13 +4031,21 @@ fn immediate_same_key_insert(expression: &ExprIf) -> Option<String> {
         return None;
     }
     let checked = match strip_parens(check.args.first()?) {
-        Expr::Reference(reference) if reference.mutability.is_none() => strip_parens(&reference.expr),
+        Expr::Reference(reference) if reference.mutability.is_none() => {
+            strip_parens(&reference.expr)
+        }
         expression => expression,
     };
     let inserted = match strip_parens(insert.args.first()?) {
-        Expr::MethodCall(clone) if clone.method == "clone" && clone.args.is_empty()
-            && clone.turbofish.is_none() && clone.attrs.is_empty()
-            && local_path_name(&clone.receiver).is_some() => strip_parens(&clone.receiver),
+        Expr::MethodCall(clone)
+            if clone.method == "clone"
+                && clone.args.is_empty()
+                && clone.turbofish.is_none()
+                && clone.attrs.is_empty()
+                && local_path_name(&clone.receiver).is_some() =>
+        {
+            strip_parens(&clone.receiver)
+        }
         expression => expression,
     };
     let same_key = match (local_path_name(checked), local_path_name(inserted)) {
@@ -3555,7 +4091,9 @@ fn simple_literal_key(expression: &Expr) -> Option<String> {
 }
 
 fn slice_membership(call: &ExprMethodCall) -> bool {
-    call.method == "contains" && call.args.len() == 1 && call.turbofish.is_none()
+    call.method == "contains"
+        && call.args.len() == 1
+        && call.turbofish.is_none()
         && call.attrs.is_empty()
         && matches!(strip_parens(&call.receiver), Expr::MethodCall(view)
             if view.method == "as_slice" && view.args.is_empty() && view.turbofish.is_none()
@@ -3625,8 +4163,11 @@ fn linear_dedup_loop(loop_: &ExprForLoop) -> Option<usize> {
         return None;
     };
     let receiver = local_path_name(&check.receiver)?;
-    if receiver == binding || check.method != "contains" || check.args.len() != 1
-        || check.turbofish.is_some() || !check.attrs.is_empty()
+    if receiver == binding
+        || check.method != "contains"
+        || check.args.len() != 1
+        || check.turbofish.is_some()
+        || !check.attrs.is_empty()
         || !matches!(check.args.first().map(strip_parens), Some(Expr::Reference(reference))
             if reference.mutability.is_none() && local_path_name(&reference.expr) == Some(binding))
     {
@@ -3635,8 +4176,11 @@ fn linear_dedup_loop(loop_: &ExprForLoop) -> Option<usize> {
     let [syn::Stmt::Expr(Expr::MethodCall(push), _)] = branch.then_branch.stmts.as_slice() else {
         return None;
     };
-    if push.method != "push" || push.args.len() != 1 || push.turbofish.is_some()
-        || !push.attrs.is_empty() || local_path_name(&push.receiver) != Some(receiver)
+    if push.method != "push"
+        || push.args.len() != 1
+        || push.turbofish.is_some()
+        || !push.attrs.is_empty()
+        || local_path_name(&push.receiver) != Some(receiver)
         || push.args.first().and_then(local_path_name) != Some(binding)
     {
         return None;
@@ -3698,10 +4242,11 @@ fn is_explicit_vec_collect(call: &ExprMethodCall) -> bool {
     let Some(arguments) = &call.turbofish else {
         return false;
     };
-    arguments.args.len() == 1 && matches!(
-        arguments.args.first(),
-        Some(GenericArgument::Type(ty)) if known_type(ty) == Some("Vec")
-    )
+    arguments.args.len() == 1
+        && matches!(
+            arguments.args.first(),
+            Some(GenericArgument::Type(ty)) if known_type(ty) == Some("Vec")
+        )
 }
 
 fn is_read_only_borrow_method(method: &str) -> bool {
@@ -3848,7 +4393,14 @@ impl<'ast> Visit<'ast> for TypeParameterUseVisitor<'_> {
 }
 
 fn is_box_leak(path: &Path) -> bool {
-    path_matches(path, &["Box::leak", "std::boxed::Box::leak", "alloc::boxed::Box::leak"])
+    path_matches(
+        path,
+        &[
+            "Box::leak",
+            "std::boxed::Box::leak",
+            "alloc::boxed::Box::leak",
+        ],
+    )
 }
 
 fn is_zero(expression: &Expr) -> bool {

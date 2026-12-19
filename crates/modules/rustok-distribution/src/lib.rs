@@ -5,21 +5,21 @@
 //! HTTP routing remains in `apps/server`; command providers remain in their
 //! module-local CLI adapters.
 
-#[cfg(all(feature = "mod-ai", feature = "mod-order"))]
-mod ai_order;
+#[cfg(all(feature = "mod-ai", feature = "mod-blog"))]
+mod ai_blog;
 #[cfg(all(
     feature = "mod-ai",
     any(feature = "mod-blog", feature = "mod-media", feature = "mod-product")
 ))]
 mod ai_integration;
-#[cfg(all(feature = "mod-ai", feature = "mod-blog"))]
-mod ai_blog;
-#[cfg(all(feature = "mod-ai", feature = "mod-product"))]
-mod ai_product;
 #[cfg(all(feature = "mod-ai", feature = "mod-media"))]
 mod ai_media;
+#[cfg(all(feature = "mod-ai", feature = "mod-order"))]
+mod ai_order;
 #[cfg(all(test, feature = "mod-ai", feature = "mod-order"))]
 mod ai_order_tests;
+#[cfg(all(feature = "mod-ai", feature = "mod-product"))]
+mod ai_product;
 mod channel_index;
 #[cfg(feature = "mod-commerce")]
 pub mod collection_index;
@@ -46,7 +46,9 @@ pub mod pricing_index;
 #[cfg(feature = "mod-blog")]
 mod static_write_admission;
 #[cfg(feature = "mod-blog")]
-pub use static_write_admission::{attach_standalone_blog_admission, blog_scheduled_publish_admission};
+pub use static_write_admission::{
+    attach_standalone_blog_admission, blog_scheduled_publish_admission,
+};
 #[cfg(feature = "mod-product")]
 pub mod product_index;
 #[cfg(feature = "mod-product")]
@@ -58,7 +60,9 @@ mod product_taxonomy_port;
 #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
 mod taxonomy_category_media_retention;
 #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
-pub use taxonomy_category_media_retention::{TaxonomyCategoryMediaRetentionAdapter, TaxonomyCategoryMediaRuntime};
+pub use taxonomy_category_media_retention::{
+    TaxonomyCategoryMediaRetentionAdapter, TaxonomyCategoryMediaRuntime,
+};
 
 use rustok_auth::AuthModule;
 use rustok_cache::CacheModule;
@@ -82,12 +86,12 @@ pub use generation::{
     GeneratedStaticDistributionManifest, GeneratedStaticDistributionSource,
     StaticDistributionGenerationError, generate_static_distribution,
 };
+#[cfg(all(feature = "mod-product", feature = "mod-media"))]
+pub use product_taxonomy_port::in_process_retained_product_taxonomy_port;
 #[cfg(feature = "mod-product")]
 pub use product_taxonomy_port::{
     in_process_product_taxonomy_port, product_category_image_media_validator,
 };
-#[cfg(all(feature = "mod-product", feature = "mod-media"))]
-pub use product_taxonomy_port::in_process_retained_product_taxonomy_port;
 
 fn register_runtime_bridges(_extensions: &mut ModuleRuntimeExtensions) -> rustok_core::Result<()> {
     #[cfg(feature = "ai-translation")]

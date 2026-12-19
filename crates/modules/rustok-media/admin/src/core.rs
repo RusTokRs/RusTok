@@ -172,8 +172,7 @@ pub fn media_dimensions_label(
 
 /// Applies the admin pagination label template to a concrete page number.
 pub(crate) fn media_has_next_page(page: i32, per_page: i32, total: u64) -> bool {
-    page > 0 && page < i32::MAX && per_page > 0
-        && (page as u64) * (per_page as u64) < total
+    page > 0 && page < i32::MAX && per_page > 0 && (page as u64) * (per_page as u64) < total
 }
 
 /// An out-of-range request needs one fresh read of the first page.
@@ -576,7 +575,10 @@ mod image_picker_tests {
         assert!(media_image_preview(item.clone(), uuid::Uuid::from_u128(3), tenant).is_none());
         assert_eq!(
             media_image_preview(item.clone(), asset, tenant),
-            Some(MediaImagePreview { url: item.public_url.clone(), filename: "pic.png".into() })
+            Some(MediaImagePreview {
+                url: item.public_url.clone(),
+                filename: "pic.png".into()
+            })
         );
         item.public_url = "//unexpected.example/image".into();
         assert!(!pickable_image(&item));

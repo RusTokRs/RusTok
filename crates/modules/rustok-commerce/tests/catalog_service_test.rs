@@ -2701,28 +2701,44 @@ async fn storefront_cover_follows_the_persisted_product_gallery_order() {
     cover.position = Some(0);
     cover.alt_text = Some("Cover photo".into());
     cover.locale = Some("en".into());
-    let cover = service.add_product_image(tenant, actor, product.id, cover)
+    let cover = service
+        .add_product_image(tenant, actor, product.id, cover)
         .await
         .unwrap();
-    service.publish_product(tenant, actor, product.id).await.unwrap();
+    service
+        .publish_product(tenant, actor, product.id)
+        .await
+        .unwrap();
 
     for [first, second] in [[&cover, &original], [&original, &cover]] {
-        let detail = service.get_published_product_by_id_with_locale_fallback(
-            tenant, product.id, "en", None, None,
-        ).await.unwrap().unwrap();
+        let detail = service
+            .get_published_product_by_id_with_locale_fallback(tenant, product.id, "en", None, None)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            detail.images.iter().map(|image| (image.id, image.position)).collect::<Vec<_>>(),
+            detail
+                .images
+                .iter()
+                .map(|image| (image.id, image.position))
+                .collect::<Vec<_>>(),
             vec![(first.id, 0), (second.id, 1)],
         );
-        let list = service.list_published_products_with_query(
-            tenant, "en", None, None, Default::default(),
-        ).await.unwrap();
-        let card = list.items.iter().find(|item| item.id == product.id).unwrap();
+        let list = service
+            .list_published_products_with_query(tenant, "en", None, None, Default::default())
+            .await
+            .unwrap();
+        let card = list
+            .items
+            .iter()
+            .find(|item| item.id == product.id)
+            .unwrap();
         let thumbnail = card.primary_image.as_ref().unwrap();
         assert_eq!(thumbnail.media_id, first.media_id);
         assert_eq!(thumbnail.alt_text, first.alt_text);
         if first.id == cover.id {
-            service.reorder_product_images(tenant, actor, product.id, vec![original.id, cover.id])
+            service
+                .reorder_product_images(tenant, actor, product.id, vec![original.id, cover.id])
                 .await
                 .unwrap();
         }
@@ -2739,47 +2755,92 @@ async fn variant_photo_uses_only_its_product_gallery_and_is_cleared_on_removal()
     ));
     let tenant = Uuid::new_v4();
     let actor = Uuid::new_v4();
-    let product = service.create_product(tenant, actor, create_test_product_input()).await.unwrap();
+    let product = service
+        .create_product(tenant, actor, create_test_product_input())
+        .await
+        .unwrap();
     let mut other_input = create_test_product_input();
     other_input.variants[0].sku = Some("OTHER-GALLERY".into());
     other_input.translations[0].handle = Some("other-gallery".into());
-    let other = service.create_product(tenant, actor, other_input).await.unwrap();
-    let matching = service.add_product_image(
-        tenant, actor, product.id, media_image_input(Uuid::new_v4()),
-    ).await.unwrap();
-    let foreign = service.add_product_image(
-        tenant, actor, other.id, media_image_input(Uuid::new_v4()),
-    ).await.unwrap();
+    let other = service
+        .create_product(tenant, actor, other_input)
+        .await
+        .unwrap();
+    let matching = service
+        .add_product_image(tenant, actor, product.id, media_image_input(Uuid::new_v4()))
+        .await
+        .unwrap();
+    let foreign = service
+        .add_product_image(tenant, actor, other.id, media_image_input(Uuid::new_v4()))
+        .await
+        .unwrap();
 
     let variant = &product.variants[0];
     for invalid in [foreign.id, matching.media_id, Uuid::nil()] {
-        assert!(service.update_variant(tenant, actor, variant.id, UpdateVariantInput {
-            image_id: Patch::Set(invalid),
-            expected_revision: Some(variant.revision.clone()),
-            ..Default::default()
-        }).await.is_err());
+        assert!(
+            service
+                .update_variant(
+                    tenant,
+                    actor,
+                    variant.id,
+                    UpdateVariantInput {
+                        image_id: Patch::Set(invalid),
+                        expected_revision: Some(variant.revision.clone()),
+                        ..Default::default()
+                    }
+                )
+                .await
+                .is_err()
+        );
     }
 
-    let updated = service.update_variant(tenant, actor, variant.id, UpdateVariantInput {
-        image_id: Patch::Set(matching.id),
-        expected_revision: Some(variant.revision.clone()),
-        ..Default::default()
-    }).await.unwrap();
+    let updated = service
+        .update_variant(
+            tenant,
+            actor,
+            variant.id,
+            UpdateVariantInput {
+                image_id: Patch::Set(matching.id),
+                expected_revision: Some(variant.revision.clone()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(updated.image_id, Some(matching.id));
 
-    let cleared = service.update_variant(tenant, actor, variant.id, UpdateVariantInput {
-        image_id: Patch::Clear,
-        expected_revision: Some(updated.revision),
-        ..Default::default()
-    }).await.unwrap();
+    let cleared = service
+        .update_variant(
+            tenant,
+            actor,
+            variant.id,
+            UpdateVariantInput {
+                image_id: Patch::Clear,
+                expected_revision: Some(updated.revision),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(cleared.image_id, None);
 
-    service.update_variant(tenant, actor, variant.id, UpdateVariantInput {
-        image_id: Patch::Set(matching.id),
-        expected_revision: Some(cleared.revision),
-        ..Default::default()
-    }).await.unwrap();
-    service.delete_product_image(tenant, actor, product.id, matching.id).await.unwrap();
+    service
+        .update_variant(
+            tenant,
+            actor,
+            variant.id,
+            UpdateVariantInput {
+                image_id: Patch::Set(matching.id),
+                expected_revision: Some(cleared.revision),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .delete_product_image(tenant, actor, product.id, matching.id)
+        .await
+        .unwrap();
     let detail = service.get_product(tenant, product.id).await.unwrap();
     assert_eq!(detail.variants[0].image_id, None);
     assert!(detail.images.is_empty());
@@ -2813,14 +2874,20 @@ async fn invalid_image_insertion_slot_never_retains_media() {
     .await
     .unwrap_err();
     assert!(!error.retryable);
-    assert!(ProductCatalogCommandPort::add_product_image(
-        &service, context, product.id, input,
-    )
-    .await
-    .is_err());
+    assert!(
+        ProductCatalogCommandPort::add_product_image(&service, context, product.id, input,)
+            .await
+            .is_err()
+    );
     assert!(media.calls.lock().unwrap().is_empty());
     assert_eq!(media.hold_count(), 0);
-    assert_eq!(entities::product_image::Entity::find().count(&db).await.unwrap(), 0);
+    assert_eq!(
+        entities::product_image::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        0
+    );
 
     let mut input = media_image_input(Uuid::new_v4());
     input.position = Some(0);
@@ -2832,10 +2899,12 @@ async fn invalid_image_insertion_slot_never_retains_media() {
 
     let mut input = media_image_input(Uuid::new_v4());
     input.position = Some(2);
-    assert!(service
-        .add_product_image(tenant, actor, product.id, input)
-        .await
-        .is_err());
+    assert!(
+        service
+            .add_product_image(tenant, actor, product.id, input)
+            .await
+            .is_err()
+    );
     assert_eq!(media.hold_count(), 1);
     assert_eq!(media.calls.lock().unwrap().len(), 1);
 
@@ -2847,8 +2916,20 @@ async fn invalid_image_insertion_slot_never_retains_media() {
         .unwrap();
     assert_eq!(second.position, 1);
     assert_eq!(media.hold_count(), 2);
-    assert_eq!(entities::product_image::Entity::find().count(&db).await.unwrap(), 2);
-    assert_eq!(entities::product_media_release::Entity::find().count(&db).await.unwrap(), 0);
+    assert_eq!(
+        entities::product_image::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        entities::product_media_release::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]

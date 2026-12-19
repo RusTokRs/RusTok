@@ -90,9 +90,20 @@ async fn registered_host_route_decision_respects_admission_aliases_and_terminal_
     ));
     let tenant = tenant_context(tenant_id);
     let channel_context = channel_context(&channel);
-    let unavailable = call_route(&without_provider, &tenant, &channel_context, "company", "en").await?;
+    let unavailable = call_route(
+        &without_provider,
+        &tenant,
+        &channel_context,
+        "company",
+        "en",
+    )
+    .await?;
     assert_ne!(unavailable.status, StatusCode::OK);
-    assert!(unavailable.body.contains("Pages channel availability is temporarily unavailable"));
+    assert!(
+        unavailable
+            .body
+            .contains("Pages channel availability is temporarily unavailable")
+    );
 
     // A storefront route renders only the published landing: a published page without one has
     // nothing to render, so neither its canonical route nor its aliases resolve.

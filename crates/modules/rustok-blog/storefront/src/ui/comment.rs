@@ -78,8 +78,16 @@ fn BlogCommentThread(
         let auth = auth.clone();
         // Bind the command to the rendered scope, not whichever account
         // happens to be current when a retained callback is dispatched.
-        let actor = auth.user().try_get_untracked().flatten().map(|user| user.id);
-        let tenant = auth.session().try_get_untracked().flatten().map(|session| session.tenant);
+        let actor = auth
+            .user()
+            .try_get_untracked()
+            .flatten()
+            .map(|user| user.id);
+        let tenant = auth
+            .session()
+            .try_get_untracked()
+            .flatten()
+            .map(|session| session.tenant);
         let submit_error = submit_error.clone();
         let journal_full = journal_full.clone();
         async move {
@@ -94,13 +102,15 @@ fn BlogCommentThread(
             let Some(mut identity) = submission_identity.try_get_untracked() else {
                 return Err(submit_error);
             };
-            let command_id = identity.command_id_for(
-                (&tenant, &actor),
-                &post_id,
-                &content_locale,
-                parent_comment_id.as_deref(),
-                &content,
-            ).map_err(|_| journal_full)?;
+            let command_id = identity
+                .command_id_for(
+                    (&tenant, &actor),
+                    &post_id,
+                    &content_locale,
+                    parent_comment_id.as_deref(),
+                    &content,
+                )
+                .map_err(|_| journal_full)?;
             if submission_identity.try_set(identity).is_some() {
                 return Err(submit_error);
             }
@@ -116,7 +126,10 @@ fn BlogCommentThread(
                 // Failure or a retired scope does not establish rollback.
                 return Err(submit_error);
             }
-            if submission_identity.try_update(|identity| identity.acknowledge(&command_id)).is_none() {
+            if submission_identity
+                .try_update(|identity| identity.acknowledge(&command_id))
+                .is_none()
+            {
                 return Err(submit_error);
             }
             if parent.try_get_untracked() == Some(parent_comment_id) {

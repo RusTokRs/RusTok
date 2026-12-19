@@ -20,9 +20,11 @@ async fn change_normalizer(manager: &SchemaManager<'_>, canonical: bool) -> Resu
         // The Index identity snapshot and generation triggers are PostgreSQL-only.
         DbBackend::Sqlite => return Ok(()),
         DbBackend::Postgres => {}
-        backend => return Err(DbErr::Custom(format!(
-            "Channel Index identity normalization does not support {backend:?}"
-        ))),
+        backend => {
+            return Err(DbErr::Custom(format!(
+                "Channel Index identity normalization does not support {backend:?}"
+            )));
+        }
     }
 
     let txn = manager.get_connection().begin().await?;

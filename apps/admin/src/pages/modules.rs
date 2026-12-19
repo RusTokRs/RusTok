@@ -1,6 +1,6 @@
 use leptos::prelude::*;
-use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_api::module_composition::ModuleDeploymentView;
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use serde::{Deserialize, Serialize};
 
 use crate::entities::module::{
@@ -8,8 +8,8 @@ use crate::entities::module::{
     TenantModule,
 };
 use crate::features::modules::components::ModulesList;
-use crate::features::modules::transport::validated_tenant_modules;
 use crate::features::modules::transport;
+use crate::features::modules::transport::validated_tenant_modules;
 use crate::shared::api::ApiError;
 use crate::shared::ui::PageHeader;
 use crate::use_admin_locale;
@@ -58,8 +58,8 @@ pub fn Modules() -> impl IntoView {
                 {
                     return Err(ApiError::Unauthorized);
                 }
-                let modules = transport::fetch_modules(token_value.clone(), tenant_value.clone())
-                    .await?;
+                let modules =
+                    transport::fetch_modules(token_value.clone(), tenant_value.clone()).await?;
                 let marketplace_modules = transport::fetch_marketplace_modules(
                     token_value.clone(),
                     tenant_value.clone(),
@@ -204,7 +204,9 @@ fn ModuleDeploymentPanel(deployment: Option<ModuleDeploymentView>) -> impl IntoV
     let i18n = use_admin_locale();
     let unknown = i18n.translate("modules.deployment.unknown").to_string();
     let embedded = i18n.translate("modules.deployment.embedded").to_string();
-    let not_embedded = i18n.translate("modules.deployment.not-embedded").to_string();
+    let not_embedded = i18n
+        .translate("modules.deployment.not-embedded")
+        .to_string();
     let mounted_label = |value: Option<bool>| match value {
         Some(true) => embedded.clone(),
         Some(false) => not_embedded.clone(),
@@ -217,7 +219,10 @@ fn ModuleDeploymentPanel(deployment: Option<ModuleDeploymentView>) -> impl IntoV
             origin.unwrap_or_else(|| unknown.clone())
         );
         if standalone {
-            format!("{label} · {}", i18n.translate("modules.deployment.standalone"))
+            format!(
+                "{label} · {}",
+                i18n.translate("modules.deployment.standalone")
+            )
         } else {
             label
         }

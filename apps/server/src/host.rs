@@ -215,7 +215,9 @@ async fn core_traffic_gate(
         && matches!(request.uri().path(), "/health/ready" | "/health/live");
     let allowed = match status {
         CoreAdmission::Traffic => true,
-        CoreAdmission::SuccessorTraffic(deadline) => diagnostic || tokio::time::Instant::now() < deadline,
+        CoreAdmission::SuccessorTraffic(deadline) => {
+            diagnostic || tokio::time::Instant::now() < deadline
+        }
         CoreAdmission::Workers => diagnostic,
         CoreAdmission::Waiting | CoreAdmission::Closed => false,
     };

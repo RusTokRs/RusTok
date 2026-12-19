@@ -145,8 +145,14 @@ FROM product_variant_index_rows row
 /// One SQL statement gives revision, membership and actual tuples from one snapshot.
 pub(crate) fn product_variant_row_select() -> String {
     PRODUCT_VARIANT_ROW_SELECT
-        .replace("__axis_assignments_from__", PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM)
-        .replace("__axis_read_limit__", &(rustok_product_ports::MAX_VARIANT_AXES + 1).to_string())
+        .replace(
+            "__axis_assignments_from__",
+            PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM,
+        )
+        .replace(
+            "__axis_read_limit__",
+            &(rustok_product_ports::MAX_VARIANT_AXES + 1).to_string(),
+        )
 }
 
 /// PostgreSQL CTE fragment used by the replacement Product source to materialize every active,

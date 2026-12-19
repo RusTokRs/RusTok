@@ -1014,19 +1014,32 @@ mod tests {
         let no_goods = plan(&ret, &RestockDecision::None).unwrap();
         let port = SelectedStock {
             calls: Default::default(),
-            refusal: PortError::unavailable("inventory.test_unavailable", "stock owner unavailable"),
+            refusal: PortError::unavailable(
+                "inventory.test_unavailable",
+                "stock owner unavailable",
+            ),
         };
         let context = read_context(ret.tenant_id)
             .with_idempotency_key("return-completion:test:restock")
             .with_deadline(Duration::from_secs(60));
         let mut foreign = context.clone();
         foreign.tenant_id = Uuid::new_v4().to_string();
-        assert!(apply_restock_plan(&port, foreign, &ret, &prepared).await.is_err());
+        assert!(
+            apply_restock_plan(&port, foreign, &ret, &prepared)
+                .await
+                .is_err()
+        );
         let mut missing_key = context.clone();
         missing_key.idempotency_key = None;
-        assert!(apply_restock_plan(&port, missing_key, &ret, &prepared).await.is_err());
+        assert!(
+            apply_restock_plan(&port, missing_key, &ret, &prepared)
+                .await
+                .is_err()
+        );
         assert_eq!(
-            apply_restock_plan(&port, context.clone(), &ret, &no_goods).await.unwrap(),
+            apply_restock_plan(&port, context.clone(), &ret, &no_goods)
+                .await
+                .unwrap(),
             ReturnRestockOutcome::default()
         );
         assert!(port.calls.lock().unwrap().is_empty());

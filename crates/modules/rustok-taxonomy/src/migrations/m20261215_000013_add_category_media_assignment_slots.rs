@@ -9,9 +9,7 @@ pub struct Migration;
 // after confirming an exact live Media hold. No historical row is backfilled.
 fn add_slot_columns(backend: DbBackend) -> Result<String, DbErr> {
     let non_nil = |column: &str| match backend {
-        DbBackend::Postgres => format!(
-            "{column} <> '00000000-0000-0000-0000-000000000000'::uuid"
-        ),
+        DbBackend::Postgres => format!("{column} <> '00000000-0000-0000-0000-000000000000'::uuid"),
         DbBackend::Sqlite => format!(
             "lower(CAST({column} AS TEXT)) <> '00000000-0000-0000-0000-000000000000' \
              AND hex({column}) <> '00000000000000000000000000000000'"
@@ -61,18 +59,21 @@ impl MigrationTrait for Migration {
                 backend,
                 "SELECT 1 AS present FROM taxonomy_category_presentations
                  WHERE image_assignment_id IS NOT NULL OR cover_assignment_id IS NOT NULL
-                 LIMIT 1".to_owned(),
+                 LIMIT 1"
+                    .to_owned(),
             ))
             .await?;
         if populated.is_some() {
             return Err(DbErr::Custom(
-                "Cannot remove Category Media assignment slots while assignment identities exist".into(),
+                "Cannot remove Category Media assignment slots while assignment identities exist"
+                    .into(),
             ));
         }
         txn.execute_unprepared(
             "ALTER TABLE taxonomy_category_presentations DROP COLUMN cover_assignment_id;
              ALTER TABLE taxonomy_category_presentations DROP COLUMN image_assignment_id;",
-        ).await?;
+        )
+        .await?;
         txn.commit().await
     }
 }

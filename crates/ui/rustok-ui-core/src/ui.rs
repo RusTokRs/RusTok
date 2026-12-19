@@ -197,7 +197,9 @@ impl UiRouteContext {
         if self.hide_storefront_locale_prefix {
             return "/".to_owned();
         }
-        self.locale.as_deref().map_or_else(|| "/".to_owned(), |locale| format!("/{locale}"))
+        self.locale
+            .as_deref()
+            .map_or_else(|| "/".to_owned(), |locale| format!("/{locale}"))
     }
 
     pub fn module_route_base(&self, route_segment: &str) -> String {

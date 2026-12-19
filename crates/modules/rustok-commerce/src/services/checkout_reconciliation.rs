@@ -99,7 +99,10 @@ impl CheckoutReconciliationAction {
     }
 
     fn is_local_decision(self) -> bool {
-        matches!(self, Self::RetryCompensation | Self::AttestExternal | Self::WriteOff | Self::ApproveWriteOff)
+        matches!(
+            self,
+            Self::RetryCompensation | Self::AttestExternal | Self::WriteOff | Self::ApproveWriteOff
+        )
     }
 
     pub const fn requires_second_approver(self) -> bool {
@@ -110,9 +113,10 @@ impl CheckoutReconciliationAction {
     /// both the HTTP layer and any future worker that drives the registry.
     pub fn required_permissions(self) -> &'static [Permission] {
         match self {
-            Self::RetryCompensation | Self::AttestExternal | Self::ApproveWriteOff | Self::WriteOff => {
-                &[Permission::ORDERS_MANAGE]
-            }
+            Self::RetryCompensation
+            | Self::AttestExternal
+            | Self::ApproveWriteOff
+            | Self::WriteOff => &[Permission::ORDERS_MANAGE],
             // Money never moves without the payment owner's write permission.
             Self::RefundFull | Self::RefundPartial | Self::VoidAuthorization => {
                 &[Permission::ORDERS_MANAGE, Permission::PAYMENTS_UPDATE]
@@ -259,9 +263,11 @@ pub(crate) async fn read_reconciliation_actions_for_operator(
         .map(|row| {
             let actionable = (row.action == CheckoutReconciliationAction::ApproveWriteOff.as_str())
                 .then(|| {
-                    executor.zip(maybe_current.as_ref()).is_some_and(|(executor, operation)| {
-                        approval_for_current_park(&row, operation, executor).is_ok()
-                    })
+                    executor
+                        .zip(maybe_current.as_ref())
+                        .is_some_and(|(executor, operation)| {
+                            approval_for_current_park(&row, operation, executor).is_ok()
+                        })
                 });
             (row, actionable)
         })
@@ -321,10 +327,12 @@ impl CheckoutReconciliationService {
         mut request: CheckoutReconciliationActionRequest,
     ) -> CheckoutReconciliationResult<ActionOutcome> {
         validate_request(&mut request)?;
-        if matches!(request.action, CheckoutReconciliationAction::ApproveWriteOff | CheckoutReconciliationAction::WriteOff)
-            && (context.actor.kind != PortActorKind::User
-                || Uuid::parse_str(&context.actor.id).ok() != Some(request.operator_id)
-                || Uuid::parse_str(&context.tenant_id).ok() != Some(request.tenant_id))
+        if matches!(
+            request.action,
+            CheckoutReconciliationAction::ApproveWriteOff | CheckoutReconciliationAction::WriteOff
+        ) && (context.actor.kind != PortActorKind::User
+            || Uuid::parse_str(&context.actor.id).ok() != Some(request.operator_id)
+            || Uuid::parse_str(&context.tenant_id).ok() != Some(request.tenant_id))
         {
             return Err(CheckoutReconciliationError::Validation(
                 "write-off decisions require the authenticated tenant operator".into(),
@@ -374,13 +382,24 @@ impl CheckoutReconciliationService {
                 // Never rerun the command or assume success without the receipt.
                 let decision_race = request.action.is_local_decision()
                     && match &error {
-                        CheckoutReconciliationError::Operation(CheckoutOperationError::Conflict(_)) => true,
-                        CheckoutReconciliationError::Operation(CheckoutOperationError::Database(source)) => {
-                            matches!(source.sql_err(), Some(sea_orm::SqlErr::UniqueConstraintViolation(_)))
+                        CheckoutReconciliationError::Operation(
+                            CheckoutOperationError::Conflict(_),
+                        ) => true,
+                        CheckoutReconciliationError::Operation(
+                            CheckoutOperationError::Database(source),
+                        ) => {
+                            matches!(
+                                source.sql_err(),
+                                Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
+                            )
                         }
                         _ => false,
                     };
-                if (decision_race || matches!(&error, CheckoutReconciliationError::CloseAfterMoneyMoved { .. }))
+                if (decision_race
+                    || matches!(
+                        &error,
+                        CheckoutReconciliationError::CloseAfterMoneyMoved { .. }
+                    ))
                     && let Some(outcome) = self.replay_action(&request, &request_hash).await?
                 {
                     return Ok(outcome);
@@ -399,23 +418,35 @@ impl CheckoutReconciliationService {
         request_hash: &str,
     ) -> CheckoutReconciliationResult<checkout_reconciliation_action::Model> {
         if request.action == CheckoutReconciliationAction::ApproveWriteOff {
-            let intended = request.write_off_operator_id.ok_or_else(invalid_approval_operator)?;
-            return self.operation_journal.record_write_off_approval(
-                operation,
-                CheckoutReconciliationDecision {
-                    action: request.action.as_str().into(),
-                    operator_id: intended,
-                    idempotency_key: request.idempotency_key.clone(),
-                    request_hash: approval_fingerprint(operation, intended, request.operator_id, &request.reason, request.evidence_ref.as_deref())?,
-                    reason: request.reason.clone(),
-                    evidence_ref: request.evidence_ref.clone(),
-                    approver_id: Some(request.operator_id),
-                    amount: None,
-                    currency_code: None,
-                    refund_id: None,
-                    refund_status: None,
-                },
-            ).await.map_err(Into::into);
+            let intended = request
+                .write_off_operator_id
+                .ok_or_else(invalid_approval_operator)?;
+            return self
+                .operation_journal
+                .record_write_off_approval(
+                    operation,
+                    CheckoutReconciliationDecision {
+                        action: request.action.as_str().into(),
+                        operator_id: intended,
+                        idempotency_key: request.idempotency_key.clone(),
+                        request_hash: approval_fingerprint(
+                            operation,
+                            intended,
+                            request.operator_id,
+                            &request.reason,
+                            request.evidence_ref.as_deref(),
+                        )?,
+                        reason: request.reason.clone(),
+                        evidence_ref: request.evidence_ref.clone(),
+                        approver_id: Some(request.operator_id),
+                        amount: None,
+                        currency_code: None,
+                        refund_id: None,
+                        refund_status: None,
+                    },
+                )
+                .await
+                .map_err(Into::into);
         }
         let approver_id = if request.action == CheckoutReconciliationAction::WriteOff {
             Some(self.verify_write_off_approval(request, operation).await?)
@@ -455,21 +486,12 @@ impl CheckoutReconciliationService {
         let close = match effect.settlement {
             Settlement::Resolve { outcome, reason } => {
                 self.operation_journal
-                    .resolve_reconciliation_required(
-                        operation,
-                        outcome,
-                        reason,
-                        decision,
-                    )
+                    .resolve_reconciliation_required(operation, outcome, reason, decision)
                     .await
             }
             Settlement::Retry => {
                 self.operation_journal
-                    .request_compensation_retry(
-                        operation,
-                        request.reason.clone(),
-                        decision,
-                    )
+                    .request_compensation_retry(operation, request.reason.clone(), decision)
                     .await
             }
         };
@@ -514,11 +536,9 @@ impl CheckoutReconciliationService {
                     reason: format!("written off with independent approval: {}", request.reason),
                 }))
             }
-            CheckoutReconciliationAction::ApproveWriteOff => {
-                Err(CheckoutReconciliationError::Conflict(
-                    "an approval cannot close checkout".into(),
-                ))
-            }
+            CheckoutReconciliationAction::ApproveWriteOff => Err(
+                CheckoutReconciliationError::Conflict("an approval cannot close checkout".into()),
+            ),
             CheckoutReconciliationAction::RefundFull => self.refund(request, operation, None).await,
             CheckoutReconciliationAction::RefundPartial => {
                 self.refund(request, operation, request.amount).await
@@ -544,12 +564,16 @@ impl CheckoutReconciliationService {
         request: &CheckoutReconciliationActionRequest,
         operation: &checkout_operation::Model,
     ) -> CheckoutReconciliationResult<Uuid> {
-        let approval_id = request.write_off_approval_id
+        let approval_id = request
+            .write_off_approval_id
             .ok_or(CheckoutReconciliationError::WriteOffApprovalRequired)?;
         let approval = checkout_reconciliation_action::Entity::find_by_id(approval_id)
             .filter(checkout_reconciliation_action::Column::TenantId.eq(request.tenant_id))
             .filter(checkout_reconciliation_action::Column::CheckoutOperationId.eq(operation.id))
-            .filter(checkout_reconciliation_action::Column::Action.eq(CheckoutReconciliationAction::ApproveWriteOff.as_str()))
+            .filter(
+                checkout_reconciliation_action::Column::Action
+                    .eq(CheckoutReconciliationAction::ApproveWriteOff.as_str()),
+            )
             .filter(checkout_reconciliation_action::Column::OperatorId.eq(request.operator_id))
             .one(&self.db)
             .await?
@@ -583,14 +607,19 @@ impl CheckoutReconciliationService {
                 {
                     return Err(replay_conflict(&record));
                 }
-                return Ok(ActionOutcome { record, replayed: true });
+                return Ok(ActionOutcome {
+                    record,
+                    replayed: true,
+                });
             }
             if request.action.is_local_decision()
                 && (record.action != request.action.as_str()
                     || record.operator_id != request.operator_id
                     || record.reason != request.reason
                     || record.evidence_ref != request.evidence_ref
-                    || request.outcome.is_some_and(|outcome| record.result_status != outcome.as_str()))
+                    || request
+                        .outcome
+                        .is_some_and(|outcome| record.result_status != outcome.as_str()))
             {
                 return Err(replay_conflict(&record));
             }
@@ -879,15 +908,19 @@ fn validate_request(
         .map(|value| normalize_bounded("evidence_ref", value, MAX_RECONCILIATION_EVIDENCE_LENGTH))
         .transpose()?;
 
-    if request.write_off_operator_id.is_some() && request.action != CheckoutReconciliationAction::ApproveWriteOff
-        || request.write_off_approval_id.is_some() && request.action != CheckoutReconciliationAction::WriteOff
+    if request.write_off_operator_id.is_some()
+        && request.action != CheckoutReconciliationAction::ApproveWriteOff
+        || request.write_off_approval_id.is_some()
+            && request.action != CheckoutReconciliationAction::WriteOff
     {
         return Err(CheckoutReconciliationError::Validation(
             "write-off fields do not belong to this action".into(),
         ));
     }
     if request.action == CheckoutReconciliationAction::ApproveWriteOff
-        && !request.write_off_operator_id.is_some_and(|id| !id.is_nil() && id != request.operator_id)
+        && !request
+            .write_off_operator_id
+            .is_some_and(|id| !id.is_nil() && id != request.operator_id)
     {
         return Err(invalid_approval_operator());
     }
@@ -1035,12 +1068,19 @@ fn approval_for_current_park(
     {
         return Err(CheckoutReconciliationError::WriteOffApprovalRequired);
     }
-    let approver = approval.approver_id
+    let approver = approval
+        .approver_id
         .filter(|id| !id.is_nil() && *id != executor)
         .ok_or(CheckoutReconciliationError::WriteOffApprovalRequired)?;
-    if approval.request_hash != approval_fingerprint(
-        operation, executor, approver, &approval.reason, approval.evidence_ref.as_deref()
-    )? {
+    if approval.request_hash
+        != approval_fingerprint(
+            operation,
+            executor,
+            approver,
+            &approval.reason,
+            approval.evidence_ref.as_deref(),
+        )?
+    {
         return Err(CheckoutReconciliationError::WriteOffApprovalRequired);
     }
     Ok(approver)
@@ -1053,7 +1093,9 @@ fn approval_fingerprint(
     reason: &str,
     evidence_ref: Option<&str>,
 ) -> CheckoutReconciliationResult<String> {
-    let parked_at = operation.completed_at.ok_or(CheckoutReconciliationError::WriteOffApprovalRequired)?;
+    let parked_at = operation
+        .completed_at
+        .ok_or(CheckoutReconciliationError::WriteOffApprovalRequired)?;
     // Canonical, structured encoding prevents ambiguity at field boundaries.
     let binding = json!([
         "checkout.write_off_approval",
@@ -1136,7 +1178,9 @@ fn replay(
     Ok(existing)
 }
 
-fn replay_conflict(existing: &checkout_reconciliation_action::Model) -> CheckoutReconciliationError {
+fn replay_conflict(
+    existing: &checkout_reconciliation_action::Model,
+) -> CheckoutReconciliationError {
     CheckoutReconciliationError::JournalConflict(format!(
         "idempotency key `{}` was already used for a different reconciliation action",
         existing.idempotency_key

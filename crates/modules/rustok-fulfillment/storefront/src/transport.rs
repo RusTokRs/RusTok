@@ -58,7 +58,9 @@ impl std::error::Error for ShippingSelectionTransportError {}
 impl ShippingSelectionError {
     pub fn message(&self) -> String {
         match self {
-            Self::AmbiguousDeliveryGroups => "delivery groups are missing or duplicated in the checkout cart".to_string(),
+            Self::AmbiguousDeliveryGroups => {
+                "delivery groups are missing or duplicated in the checkout cart".to_string()
+            }
             Self::MissingDeliveryGroup {
                 shipping_profile_slug,
                 seller_id,
@@ -156,17 +158,35 @@ pub fn build_shipping_selection_plan(
     let mut matched_target = false;
     let mut selections = Vec::with_capacity(request.delivery_groups.len());
     let mut observed_groups = std::collections::BTreeSet::new();
-    let request_seller = request.seller_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let requested_option = request.shipping_option_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let request_seller = request
+        .seller_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let requested_option = request
+        .shipping_option_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
 
     for group in &request.delivery_groups {
         let profile = group.shipping_profile_slug.trim();
-        let seller = group.seller_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let seller = group
+            .seller_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         if profile.is_empty() || !observed_groups.insert((profile, seller)) {
             return Err(ShippingSelectionError::AmbiguousDeliveryGroups);
         }
-        let group_matches = profile == request.shipping_profile_slug.trim() && seller == request_seller;
-        let is_available = |id: &str| group.available_shipping_option_ids.iter().any(|value| value.trim() == id);
+        let group_matches =
+            profile == request.shipping_profile_slug.trim() && seller == request_seller;
+        let is_available = |id: &str| {
+            group
+                .available_shipping_option_ids
+                .iter()
+                .any(|value| value.trim() == id)
+        };
         let selected_shipping_option_id = if group_matches {
             matched_target = true;
             if let Some(shipping_option_id) = requested_option {
@@ -181,7 +201,9 @@ pub fn build_shipping_selection_plan(
                 None
             }
         } else {
-            group.selected_shipping_option_id.as_deref()
+            group
+                .selected_shipping_option_id
+                .as_deref()
                 .map(str::trim)
                 .filter(|id| !id.is_empty() && is_available(id))
                 .map(str::to_owned)
@@ -298,7 +320,10 @@ mod tests {
         );
         let plan = build_shipping_selection_plan(&request).expect("two exact groups");
         assert_eq!(plan[0].selected_shipping_option_id, None);
-        assert_eq!(plan[1].selected_shipping_option_id.as_deref(), Some("seller-rate"));
+        assert_eq!(
+            plan[1].selected_shipping_option_id.as_deref(),
+            Some("seller-rate")
+        );
 
         request.delivery_groups.push(platform);
         assert_eq!(

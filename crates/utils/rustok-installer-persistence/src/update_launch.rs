@@ -59,13 +59,19 @@ pub async fn authorize_core_update_launch_file(
 }
 
 pub async fn authorize_core_recovery_launch_file(
-    host: CoreUpdateHost<'_>, database_url: &str, launch_file: &Path, schema_evidence_file: &Path,
+    host: CoreUpdateHost<'_>,
+    database_url: &str,
+    launch_file: &Path,
+    schema_evidence_file: &Path,
 ) -> Result<NativeUpdateLaunchHandoff, InstallExecutionError> {
     authorize_launch_file(host, database_url, launch_file, schema_evidence_file, true).await
 }
 
 async fn authorize_launch_file(
-    host: CoreUpdateHost<'_>, database_url: &str, launch_file: &Path, schema_evidence_file: &Path,
+    host: CoreUpdateHost<'_>,
+    database_url: &str,
+    launch_file: &Path,
+    schema_evidence_file: &Path,
     recovery: bool,
 ) -> Result<NativeUpdateLaunchHandoff, InstallExecutionError> {
     let (launch, launch_file_digest) = load_launch_document(launch_file)?;
@@ -114,12 +120,21 @@ async fn authorize_launch_file(
         .static_distribution_rollout(LaunchAuthority::default(), ());
     let node = p.node_id.to_string();
     let plan = if recovery {
-        read.inspect_native_recovery_launch_plan(p.rollout_id, &node).await
+        read.inspect_native_recovery_launch_plan(p.rollout_id, &node)
+            .await
     } else {
         read.inspect_native_launch_plan(p.rollout_id, &node).await
-    }.map_err(|cause| error(format!("native launch requires a current confirmed stop: {cause}")))?;
+    }
+    .map_err(|cause| {
+        error(format!(
+            "native launch requires a current confirmed stop: {cause}"
+        ))
+    })?;
     let trust = CoreUpdateLaunchTrust {
-        supervisor_public_key: key, placement: &p.placement, target: &p.target, operations_release_id: ops,
+        supervisor_public_key: key,
+        placement: &p.placement,
+        target: &p.target,
+        operations_release_id: ops,
     };
     let context = launch_context(p.actor_id, p.rollout_id, &signed);
     let mut command = if recovery {
@@ -129,13 +144,19 @@ async fn authorize_launch_file(
     };
     command.expires_at = command.expires_at.min(tools_until);
     let owner = ModuleControlPlane::new(db).static_distribution_rollout(
-        LaunchAuthority { decision: Some((command.clone(), p.issued_at, recovery)) }, (),
+        LaunchAuthority {
+            decision: Some((command.clone(), p.issued_at, recovery)),
+        },
+        (),
     );
     if recovery {
-        owner.authorize_native_recovery_launch(command.clone()).await
+        owner
+            .authorize_native_recovery_launch(command.clone())
+            .await
     } else {
         owner.authorize_native_launch(command.clone()).await
-    }.map_err(|cause| error(format!("native successor launch refused: {cause}")))?;
+    }
+    .map_err(|cause| error(format!("native successor launch refused: {cause}")))?;
     Ok(NativeUpdateLaunchHandoff {
         rollout_id: p.rollout_id,
         predecessor_rollout_id: p.predecessor_rollout_id,
@@ -187,17 +208,30 @@ fn launch_context(actor: Uuid, rollout: Uuid, digest: &str) -> ModuleCommandCont
 
 #[derive(Default)]
 struct LaunchAuthority {
-    decision: Option<(ModuleStaticNativeLaunchAuthorizationCommand, DateTime<Utc>, bool)>,
+    decision: Option<(
+        ModuleStaticNativeLaunchAuthorizationCommand,
+        DateTime<Utc>,
+        bool,
+    )>,
 }
 
 impl LaunchAuthority {
-    fn authorize_exact(&self, command: &ModuleStaticNativeLaunchAuthorizationCommand, recovery: bool)
-        -> Result<(), ModuleStaticDistributionRolloutError>
-    {
+    fn authorize_exact(
+        &self,
+        command: &ModuleStaticNativeLaunchAuthorizationCommand,
+        recovery: bool,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
         let now = Utc::now();
-        self.decision.as_ref().filter(|(expected, issued, is_recovery)| {
-            recovery == *is_recovery && command == expected && *issued <= now && now < expected.expires_at
-        }).map(|_| ()).ok_or_else(denied)
+        self.decision
+            .as_ref()
+            .filter(|(expected, issued, is_recovery)| {
+                recovery == *is_recovery
+                    && command == expected
+                    && *issued <= now
+                    && now < expected.expires_at
+            })
+            .map(|_| ())
+            .ok_or_else(denied)
     }
 }
 
@@ -218,7 +252,9 @@ impl ModuleStaticDistributionRolloutAuthorizer for LaunchAuthority {
     }
 
     async fn authorize_native_recovery_launch_intent(
-        &self, _: &DatabaseTransaction, command: &ModuleStaticNativeLaunchAuthorizationCommand,
+        &self,
+        _: &DatabaseTransaction,
+        command: &ModuleStaticNativeLaunchAuthorizationCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         self.authorize_exact(command, true)
     }

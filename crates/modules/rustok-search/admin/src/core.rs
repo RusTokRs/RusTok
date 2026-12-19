@@ -1,7 +1,7 @@
 pub use rustok_grid::{ColumnAlign, ColumnFilters, FilterValue, GridColumnDef, GridFilterType};
-use std::collections::BTreeMap;
 use rustok_ui_core::{AdminQueryKey, UiRouteQueryUpdate, route_query_update_for_text};
 pub use rustok_ui_core::{normalize_ui_text as optional_text, parse_ui_csv as parse_csv};
+use std::collections::BTreeMap;
 
 use crate::model::{
     LaggingSearchDocumentPayload, SearchAnalyticsInsightRowPayload, SearchAnalyticsQueryRowPayload,
@@ -126,7 +126,12 @@ pub(crate) fn preview_route_input(
     route: &BTreeMap<String, String>,
     locale: Option<String>,
 ) -> SearchPreviewFormInput<'_> {
-    let value = |key: AdminQueryKey| route.get(key.as_str()).map(String::as_str).unwrap_or_default();
+    let value = |key: AdminQueryKey| {
+        route
+            .get(key.as_str())
+            .map(String::as_str)
+            .unwrap_or_default()
+    };
     SearchPreviewFormInput {
         query: value(AdminQueryKey::Query),
         channel_id: value(AdminQueryKey::ChannelId),
@@ -146,7 +151,9 @@ pub(crate) fn preview_route_input(
     }
 }
 
-pub(crate) fn preview_route_snapshot(input: &SearchPreviewFormInput<'_>) -> BTreeMap<String, String> {
+pub(crate) fn preview_route_snapshot(
+    input: &SearchPreviewFormInput<'_>,
+) -> BTreeMap<String, String> {
     let mut route = BTreeMap::new();
     for (key, value) in [
         (AdminQueryKey::Query, input.query),
@@ -162,7 +169,10 @@ pub(crate) fn preview_route_snapshot(input: &SearchPreviewFormInput<'_>) -> BTre
         (AdminQueryKey::SortAttributeCode, input.sort_attribute_code),
         (AdminQueryKey::RankingProfile, input.ranking_profile),
         (AdminQueryKey::PresetKey, input.preset_key),
-        (AdminQueryKey::SortDesc, if input.sort_desc { "true" } else { "" }),
+        (
+            AdminQueryKey::SortDesc,
+            if input.sort_desc { "true" } else { "" },
+        ),
         (AdminQueryKey::RunPreview, "1"),
     ] {
         if let Some(value) = optional_text(value) {
@@ -175,11 +185,20 @@ pub(crate) fn preview_route_snapshot(input: &SearchPreviewFormInput<'_>) -> BTre
 pub(crate) fn preview_route_valid(route: &BTreeMap<String, String>) -> bool {
     let input = preview_route_input(route, None);
     let orphan_attribute = input.attribute_code.trim().is_empty()
-        && [input.attribute_values, input.attribute_min, input.attribute_max]
-            .iter().any(|value| !value.trim().is_empty());
+        && [
+            input.attribute_values,
+            input.attribute_min,
+            input.attribute_max,
+        ]
+        .iter()
+        .any(|value| !value.trim().is_empty());
     !orphan_attribute
-        && route.get(AdminQueryKey::SortDesc.as_str()).is_none_or(|value| matches!(value.as_str(), "true" | "false"))
-        && route.get(AdminQueryKey::RunPreview.as_str()).is_none_or(|value| value == "1")
+        && route
+            .get(AdminQueryKey::SortDesc.as_str())
+            .is_none_or(|value| matches!(value.as_str(), "true" | "false"))
+        && route
+            .get(AdminQueryKey::RunPreview.as_str())
+            .is_none_or(|value| value == "1")
 }
 
 #[cfg(test)]
@@ -202,7 +221,10 @@ fn preview_route_round_trips_filter_only_requests_and_rejects_orphans() {
     assert_eq!(request.query, "");
     assert_eq!(request.locale.as_deref(), Some("ru"));
     assert_eq!(request.filters.category_ids, vec!["one", "two"]);
-    assert_eq!(request.filters.attribute_filters[0].min.as_deref(), Some("10"));
+    assert_eq!(
+        request.filters.attribute_filters[0].min.as_deref(),
+        Some("10")
+    );
     assert!(request.filters.sort_desc);
     assert_eq!(request.preset_key.as_deref(), Some("winter"));
     let mut invalid = route.clone();
@@ -245,7 +267,12 @@ fn preview_completion_requires_live_request_and_auth_generation() {
     let mut changed = scope;
     changed.generation += 1;
     assert!(!preview_response_is_current(Some(2), 2, changed, scope));
-    assert!(!preview_response_is_current(Some(2), 2, ClientAuthScope::new(false), scope));
+    assert!(!preview_response_is_current(
+        Some(2),
+        2,
+        ClientAuthScope::new(false),
+        scope
+    ));
 }
 
 pub fn route_query_update(query: &str) -> RouteQueryUpdate {

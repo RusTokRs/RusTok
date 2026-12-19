@@ -45,43 +45,77 @@ pub(crate) async fn send(
     let request = pending.state.pending().ok_or(WriteJournalError::Changed)?;
     let key = pending.intent.to_string();
     let result = match request {
-        MediaRequest::Add { media_id, position, alt_text } =>
-            product_lifecycle_graphql::add_product_image(
-                token, tenant, scope.tenant_id.clone(), scope.actor_id.clone(),
-                scope.product_id.clone(), key,
-                ProductImageDraft {
-                    media_id: media_id.clone(), position: *position, alt_text: alt_text.clone(),
-                    locale: Some(scope.locale.clone()),
-                },
-            ).await.map(|image| valid_uuid(&image.id) && &image.media_id == media_id),
-        MediaRequest::UpdateAlt { image_id, alt_text } =>
+        MediaRequest::Add {
+            media_id,
+            position,
+            alt_text,
+        } => product_lifecycle_graphql::add_product_image(
+            token,
+            tenant,
+            scope.tenant_id.clone(),
+            scope.actor_id.clone(),
+            scope.product_id.clone(),
+            key,
+            ProductImageDraft {
+                media_id: media_id.clone(),
+                position: *position,
+                alt_text: alt_text.clone(),
+                locale: Some(scope.locale.clone()),
+            },
+        )
+        .await
+        .map(|image| valid_uuid(&image.id) && &image.media_id == media_id),
+        MediaRequest::UpdateAlt { image_id, alt_text } => {
             product_lifecycle_graphql::update_product_image(
-                token, tenant, scope.tenant_id.clone(), scope.actor_id.clone(),
-                scope.product_id.clone(), image_id.clone(), key,
+                token,
+                tenant,
+                scope.tenant_id.clone(),
+                scope.actor_id.clone(),
+                scope.product_id.clone(),
+                image_id.clone(),
+                key,
                 UpdateProductImageDraft {
-                    position: None, alt_text: Some(alt_text.clone()),
+                    position: None,
+                    alt_text: Some(alt_text.clone()),
                     locale: Some(scope.locale.clone()),
                 },
-            ).await.map(|image| &image.id == image_id),
-        MediaRequest::Delete { image_id } =>
+            )
+            .await
+            .map(|image| &image.id == image_id)
+        }
+        MediaRequest::Delete { image_id } => {
             product_lifecycle_graphql::delete_product_image(
-                token, tenant, scope.tenant_id.clone(), scope.actor_id.clone(),
-                scope.product_id.clone(), image_id.clone(), key,
-            ).await,
-        MediaRequest::Reorder { image_ids } =>
+                token,
+                tenant,
+                scope.tenant_id.clone(),
+                scope.actor_id.clone(),
+                scope.product_id.clone(),
+                image_id.clone(),
+                key,
+            )
+            .await
+        }
+        MediaRequest::Reorder { image_ids } => {
             product_lifecycle_graphql::reorder_product_images(
-                token, tenant, scope.tenant_id.clone(), scope.actor_id.clone(),
-                scope.product_id.clone(), image_ids.clone(), key,
-            ).await,
+                token,
+                tenant,
+                scope.tenant_id.clone(),
+                scope.actor_id.clone(),
+                scope.product_id.clone(),
+                image_ids.clone(),
+                key,
+            )
+            .await
+        }
     };
     match result {
         Ok(true) => {
             let settled = pending.settle_media(true)?;
             Ok(MediaWriteOutcome::Confirmed(settled))
         }
-        Ok(false) => {
-            Ok(MediaWriteOutcome::Unknown("Image operation was not confirmed.".into()))
-        }
+        Ok(false) => Ok(MediaWriteOutcome::Unknown(
+            "Image operation was not confirmed.".into(),
+        )),
         Err(error) => {
             let rejected = error.extensions.as_ref().is_some_and(|extensions| {
                 extensions.outcome.as_deref() == Some("rejected")
@@ -89,7 +123,10 @@ pub(crate) async fn send(
             });
             if rejected {
                 let settled = pending.settle_media(false)?;
-                Ok(MediaWriteOutcome::Rejected(settled, error.error.to_string()))
+                Ok(MediaWriteOutcome::Rejected(
+                    settled,
+                    error.error.to_string(),
+                ))
             } else {
                 Ok(MediaWriteOutcome::Unknown(error.error.to_string()))
             }

@@ -17,9 +17,9 @@ use super::super::commands::{
 use super::super::error::ModuleInstallationError;
 use super::super::helpers::{
     configure_rls_scope, decode_validated_descriptor, installation_scope_predicate,
-    load_scoped_installation_slug,
-    optional_uuid_from_row, positive_revision, require_activation_permission_registration,
-    required_uuid_from_row, scope_kind_and_optional_tenant, validate_lifecycle_command,
+    load_scoped_installation_slug, optional_uuid_from_row, positive_revision,
+    require_activation_permission_registration, required_uuid_from_row,
+    scope_kind_and_optional_tenant, validate_lifecycle_command,
 };
 use super::super::locks::{
     acquire_artifact_serving_locks, active_predecessor_installation,

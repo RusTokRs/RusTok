@@ -49,44 +49,45 @@ where
         #[cfg(target_arch = "wasm32")]
         let expected_epoch = crate::transport::browser_epoch::read();
         #[cfg(target_arch = "wasm32")]
-        let prepared = (|| -> Result<Option<crate::model::AuthSession>, AuthorizedBrowserClientError> {
-            let epoch = expected_epoch
-                .as_ref()
-                .map_err(|_| AuthorizedBrowserClientError::SessionUnavailable)?;
-            if !crate::transport::browser_epoch::matches(epoch) {
-                return Err(AuthorizedBrowserClientError::SessionUnavailable);
-            }
-            // gloo's convenience setter throws and returns (). The underlying
-            // web-sys API preserves the error so malformed auth metadata fails
-            // before BrowserClient sends the request.
-            let headers = request.headers().into_raw();
-            // Never fall back to an ambient SSR cookie if the verified
-            // memory projection was invalidated by another tab or transition.
-            let Some(session) = super::storage::request_session() else {
-                if REQUIRE_SESSION || super::storage::load_identity().0.is_some() {
+        let prepared =
+            (|| -> Result<Option<crate::model::AuthSession>, AuthorizedBrowserClientError> {
+                let epoch = expected_epoch
+                    .as_ref()
+                    .map_err(|_| AuthorizedBrowserClientError::SessionUnavailable)?;
+                if !crate::transport::browser_epoch::matches(epoch) {
                     return Err(AuthorizedBrowserClientError::SessionUnavailable);
                 }
-                // A public read can be anonymous. Do not copy tenant or
-                // authentication metadata from an unverified session.
-                return Ok(None);
-            };
-            headers
-                .set(
-                    "Authorization",
-                    format!("Bearer {}", session.token).as_str(),
-                )
-                .map_err(|_| AuthorizedBrowserClientError::AuthMetadataFailed)?;
-            headers
-                .set("X-Tenant-ID", session.tenant.as_str())
-                .map_err(|_| AuthorizedBrowserClientError::TenantMetadataFailed)?;
-            headers
-                .set("X-Tenant-Slug", session.tenant.as_str())
-                .map_err(|_| AuthorizedBrowserClientError::TenantMetadataFailed)?;
-            if !crate::transport::browser_epoch::matches(epoch) {
-                return Err(AuthorizedBrowserClientError::SessionUnavailable);
-            }
-            Ok(Some(session))
-        })();
+                // gloo's convenience setter throws and returns (). The underlying
+                // web-sys API preserves the error so malformed auth metadata fails
+                // before BrowserClient sends the request.
+                let headers = request.headers().into_raw();
+                // Never fall back to an ambient SSR cookie if the verified
+                // memory projection was invalidated by another tab or transition.
+                let Some(session) = super::storage::request_session() else {
+                    if REQUIRE_SESSION || super::storage::load_identity().0.is_some() {
+                        return Err(AuthorizedBrowserClientError::SessionUnavailable);
+                    }
+                    // A public read can be anonymous. Do not copy tenant or
+                    // authentication metadata from an unverified session.
+                    return Ok(None);
+                };
+                headers
+                    .set(
+                        "Authorization",
+                        format!("Bearer {}", session.token).as_str(),
+                    )
+                    .map_err(|_| AuthorizedBrowserClientError::AuthMetadataFailed)?;
+                headers
+                    .set("X-Tenant-ID", session.tenant.as_str())
+                    .map_err(|_| AuthorizedBrowserClientError::TenantMetadataFailed)?;
+                headers
+                    .set("X-Tenant-Slug", session.tenant.as_str())
+                    .map_err(|_| AuthorizedBrowserClientError::TenantMetadataFailed)?;
+                if !crate::transport::browser_epoch::matches(epoch) {
+                    return Err(AuthorizedBrowserClientError::SessionUnavailable);
+                }
+                Ok(Some(session))
+            })();
         async move {
             #[cfg(target_arch = "wasm32")]
             {

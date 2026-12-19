@@ -110,7 +110,7 @@ pub fn FormInput(
     let initial_html_value = (!omit_initial_value
         && !t.eq_ignore_ascii_case("password")
         && !t.eq_ignore_ascii_case("file"))
-        .then(|| value.get_untracked());
+    .then(|| value.get_untracked());
     let name_attr = name.or_else(|| field.as_ref().map(|f| f.name.clone()));
     let input_id = id.or_else(|| {
         field
@@ -129,7 +129,10 @@ pub fn FormInput(
             .unwrap_or(false)
     });
 
-    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| input_id.clone());
+    let id_for_desc = field
+        .as_ref()
+        .map(|f| f.id.clone())
+        .or_else(|| input_id.clone());
     let aria_describedby_signal = move || {
         if let Some(ref explicit) = aria_describedby {
             return Some(explicit.clone());
@@ -143,7 +146,10 @@ pub fn FormInput(
         })
     };
 
-    let id_for_err = field.as_ref().map(|f| f.id.clone()).or_else(|| input_id.clone());
+    let id_for_err = field
+        .as_ref()
+        .map(|f| f.id.clone())
+        .or_else(|| input_id.clone());
     let aria_errormessage_signal = move || {
         if is_invalid.get() {
             id_for_err.as_ref().map(|n| format!("{n}-message"))
@@ -294,7 +300,10 @@ pub fn FormPasswordInput(
             .unwrap_or(false)
     });
 
-    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| input_id.clone());
+    let id_for_desc = field
+        .as_ref()
+        .map(|f| f.id.clone())
+        .or_else(|| input_id.clone());
     let aria_describedby_signal = move || {
         id_for_desc.as_ref().map(|n| {
             if is_invalid.get() {
@@ -678,7 +687,10 @@ pub fn FormTextarea(
             .unwrap_or(false)
     });
 
-    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| textarea_id.clone());
+    let id_for_desc = field
+        .as_ref()
+        .map(|f| f.id.clone())
+        .or_else(|| textarea_id.clone());
     let aria_describedby_signal = move || {
         if let Some(ref explicit) = aria_describedby {
             return Some(explicit.clone());
@@ -692,7 +704,10 @@ pub fn FormTextarea(
         })
     };
 
-    let id_for_err = field.as_ref().map(|f| f.id.clone()).or_else(|| textarea_id.clone());
+    let id_for_err = field
+        .as_ref()
+        .map(|f| f.id.clone())
+        .or_else(|| textarea_id.clone());
     let aria_errormessage_signal = move || {
         if is_invalid.get() {
             id_for_err.as_ref().map(|n| format!("{n}-message"))
@@ -821,7 +836,10 @@ pub fn FormSelect(
             .unwrap_or(false)
     });
 
-    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| select_id.clone());
+    let id_for_desc = field
+        .as_ref()
+        .map(|f| f.id.clone())
+        .or_else(|| select_id.clone());
     let aria_describedby_signal = move || {
         if let Some(ref explicit) = aria_describedby {
             return Some(explicit.clone());
@@ -1091,7 +1109,10 @@ pub fn FormSwitch(
             .unwrap_or(false)
     });
 
-    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| switch_id.clone());
+    let id_for_desc = field
+        .as_ref()
+        .map(|f| f.id.clone())
+        .or_else(|| switch_id.clone());
     let aria_describedby_signal = move || {
         id_for_desc.as_ref().map(|n| {
             if is_invalid.get() {
@@ -1195,7 +1216,9 @@ pub fn FormRadioGroup(
     });
 
     let field_id = field.as_ref().map(|f| f.id.clone());
-    let group_id = id.or_else(|| field_id.clone()).unwrap_or_else(|| group_name.clone());
+    let group_id = id
+        .or_else(|| field_id.clone())
+        .unwrap_or_else(|| group_name.clone());
     let group_labelledby = if aria_label.is_none() {
         field_id.as_ref().map(|id| format!("{id}-label"))
     } else {
@@ -1500,12 +1523,19 @@ pub fn FormOtpInput(
     let desc_id = field.as_ref().map(|f| f.id.clone());
     let field_for_dirty = field;
     let on_digit_input = std::rc::Rc::new(move |idx: usize, ev: Event| {
-        if is_disabled.get_untracked() { return; }
+        if is_disabled.get_untracked() {
+            return;
+        }
         let current_val = value.get_untracked();
         let new_val = rustok_ui_forms::form_sanitizer::update_otp_digit(
-            &current_val, idx, &event_target_value(&ev), length,
+            &current_val,
+            idx,
+            &event_target_value(&ev),
+            length,
         );
-        if new_val == current_val { return; }
+        if new_val == current_val {
+            return;
+        }
 
         if let Some(ref f) = field_for_dirty {
             f.mark_dirty();
@@ -1621,7 +1651,10 @@ pub fn FormFileInput(
             .unwrap_or(false)
     });
 
-    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| input_id.clone());
+    let id_for_desc = field
+        .as_ref()
+        .map(|f| f.id.clone())
+        .or_else(|| input_id.clone());
     let aria_describedby = move || {
         id_for_desc.as_ref().map(|n| {
             if is_invalid.get() {
@@ -1720,10 +1753,13 @@ mod tests {
     #[test]
     fn sensitive_text_value_is_not_serialized_into_document_markup() {
         let owner = Owner::new();
-        let html = owner.with(|| view! {
-            <FormInput name="token" value=Signal::derive(|| "private-token-value".to_string())
-                omit_initial_value=true />
-        }.to_html());
+        let html = owner.with(|| {
+            view! {
+                <FormInput name="token" value=Signal::derive(|| "private-token-value".to_string())
+                    omit_initial_value=true />
+            }
+            .to_html()
+        });
         assert!(html.contains("name=\"token\""));
         assert!(!html.contains("private-token-value"));
     }
@@ -1731,14 +1767,17 @@ mod tests {
     #[test]
     fn general_password_input_does_not_serialize_value() {
         let owner = Owner::new();
-        let html = owner.with(|| view! {
-            <div>
-                <FormInput input_type="password" name="password"
-                    value=Signal::derive(|| "must-not-appear".to_string()) />
-                <FormInput input_type="PASSWORD" name="uppercase_password"
-                    value=Signal::derive(|| "must-not-appear".to_string()) />
-            </div>
-        }.to_html());
+        let html = owner.with(|| {
+            view! {
+                <div>
+                    <FormInput input_type="password" name="password"
+                        value=Signal::derive(|| "must-not-appear".to_string()) />
+                    <FormInput input_type="PASSWORD" name="uppercase_password"
+                        value=Signal::derive(|| "must-not-appear".to_string()) />
+                </div>
+            }
+            .to_html()
+        });
         assert!(!html.contains("must-not-appear"));
     }
 
@@ -1747,22 +1786,32 @@ mod tests {
         use crate::{DocumentForm, DocumentFormMethod};
 
         let owner = Owner::new();
-        let html = owner.with(|| view! {
+        let html = owner.with(|| {
+            view! {
             <DocumentForm method=DocumentFormMethod::Post action="/owner/submit">
                 <FormHiddenInput name="csrf" value=Signal::derive(|| "form-token".to_string()) />
                 <FormTextarea name="notes" value=Signal::derive(|| "restored notes".to_string()) />
                 <FormColorInput name="color" value=Signal::derive(|| "#123456".to_string()) />
                 <FormRangeInput name="range" value=Signal::derive(|| "25".to_string()) />
             </DocumentForm>
-        }.to_html());
+        }.to_html()
+        });
 
-        for (name, value) in [("csrf", "form-token"), ("color", "#123456"), ("range", "25")] {
-            let input = html.split('<').find(|tag| {
-                tag.starts_with("input ") && tag.contains(&format!("name=\"{name}\""))
-            }).expect("input must be rendered");
+        for (name, value) in [
+            ("csrf", "form-token"),
+            ("color", "#123456"),
+            ("range", "25"),
+        ] {
+            let input = html
+                .split('<')
+                .find(|tag| tag.starts_with("input ") && tag.contains(&format!("name=\"{name}\"")))
+                .expect("input must be rendered");
             assert!(input.contains(&format!("value=\"{value}\"")), "{input}");
         }
-        let textarea = html.split("</textarea>").next().expect("textarea must render");
+        let textarea = html
+            .split("</textarea>")
+            .next()
+            .expect("textarea must render");
         assert!(textarea.contains("restored notes"));
     }
 
@@ -1784,9 +1833,10 @@ mod tests {
         });
 
         for name in ["scoped", "direct"] {
-            let input = html.split('<').find(|tag| {
-                tag.starts_with("input ") && tag.contains(&format!("name=\"{name}\""))
-            }).expect("input must be rendered");
+            let input = html
+                .split('<')
+                .find(|tag| tag.starts_with("input ") && tag.contains(&format!("name=\"{name}\"")))
+                .expect("input must be rendered");
             assert!(input.contains(" disabled"), "{input}");
         }
     }

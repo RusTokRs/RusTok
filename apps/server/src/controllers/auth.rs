@@ -117,7 +117,8 @@ async fn register(
     .map_err(|e: AuthLifecycleError| Error::from(e))?;
 
     if runtime_ctx.settings().features.email_verification {
-        spawn_email_verification(runtime_ctx, &config, &user, request_context.locale.as_str()).await;
+        spawn_email_verification(runtime_ctx, &config, &user, request_context.locale.as_str())
+            .await;
     }
 
     tokens
@@ -539,7 +540,8 @@ async fn session_register(
     .map_err(|e: AuthLifecycleError| Error::from(e))?;
 
     if runtime_ctx.settings().features.email_verification {
-        spawn_email_verification(runtime_ctx, &config, &user, request_context.locale.as_str()).await;
+        spawn_email_verification(runtime_ctx, &config, &user, request_context.locale.as_str())
+            .await;
     }
 
     let credential = rustok_auth::AuthRefreshCookie::new(&tokens.refresh_token, seed)
@@ -856,10 +858,19 @@ async fn request_verification(
     if !ctx.runtime_ctx().settings().features.email_verification {
         return Ok(json_response(VerificationRequestResponse { status: "ok" }));
     }
-    let config = ctx.auth_config().cloned().ok_or(Error::InternalServerError)?;
+    let config = ctx
+        .auth_config()
+        .cloned()
+        .ok_or(Error::InternalServerError)?;
     AuthLifecycleService::request_email_verification_runtime(
-        ctx.runtime_ctx(), &config, tenant.id, &params.email, request_context.locale.as_str(),
-    ).await.map_err(Error::from)?;
+        ctx.runtime_ctx(),
+        &config,
+        tenant.id,
+        &params.email,
+        request_context.locale.as_str(),
+    )
+    .await
+    .map_err(Error::from)?;
 
     Ok(json_response(VerificationRequestResponse { status: "ok" }))
 }

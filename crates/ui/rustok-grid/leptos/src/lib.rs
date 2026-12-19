@@ -28,15 +28,15 @@
 use leptos::prelude::*;
 
 mod column_order;
-mod layout;
-mod results;
-mod sticky;
 pub mod filter_inputs;
 pub mod grid;
 pub mod header;
+mod layout;
 pub mod pagination;
 pub mod resize_handle;
+mod results;
 pub mod row;
+mod sticky;
 pub mod toolbar;
 
 pub use filter_inputs::GridFilterCell;

@@ -58,7 +58,9 @@ impl InventoryCheckoutRuntime {
         self.availability.clone()
     }
 
-    pub fn reservation_port(&self) -> Arc<dyn rustok_inventory_ports::InventoryReservationIdentityPort> {
+    pub fn reservation_port(
+        &self,
+    ) -> Arc<dyn rustok_inventory_ports::InventoryReservationIdentityPort> {
         self.reservations.clone()
     }
 }

@@ -15,11 +15,13 @@ use crate::services::platform_composition::PlatformCompositionService;
 use crate::services::rbac_service::RbacService;
 
 /// Host composition requirements for fields integrating Pages with another module.
-pub(crate) fn required_modules_for_setting(module_slug: &str, key: &str) -> &'static [&'static str] {
+pub(crate) fn required_modules_for_setting(
+    module_slug: &str,
+    key: &str,
+) -> &'static [&'static str] {
     match (module_slug, key) {
-        ("pages", "storefront_category_layout_page_id") | ("commerce", "storefront_home_page_id") => {
-            &["pages", "commerce", "product"]
-        }
+        ("pages", "storefront_category_layout_page_id")
+        | ("commerce", "storefront_home_page_id") => &["pages", "commerce", "product"],
         ("commerce", "storefront_shop_urls") => &["commerce", "product"],
         ("blog", "storefront_home_page_id") => &["pages", "blog"],
         ("forum", "storefront_home_page_id") => &["pages", "forum"],

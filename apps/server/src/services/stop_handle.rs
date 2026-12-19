@@ -78,7 +78,11 @@ pub(crate) async fn join_retiring_listener_tasks(
         if let Err(error) = result
             && !error.is_cancelled()
         {
-            tracing::warn!(worker, ?error, "Retired listener task failed while being replaced");
+            tracing::warn!(
+                worker,
+                ?error,
+                "Retired listener task failed while being replaced"
+            );
         }
     }
     !stop.is_stopping()
@@ -217,16 +221,16 @@ mod tests {
         })];
 
         let mut replacement = Box::pin(super::join_retiring_listener_tasks(
-            &stop, &mut tasks, "test listener",
+            &stop,
+            &mut tasks,
+            "test listener",
         ));
         assert!(futures_util::poll!(&mut replacement).is_pending());
         drop(replacement);
         assert_eq!(tasks.len(), 1);
 
         stop.stop().await;
-        assert!(!super::join_retiring_listener_tasks(
-            &stop, &mut tasks, "test listener",
-        ).await);
+        assert!(!super::join_retiring_listener_tasks(&stop, &mut tasks, "test listener",).await);
         assert_eq!(tasks.len(), 1);
         release.send(()).unwrap();
         tasks.pop().unwrap().await.unwrap();
@@ -236,9 +240,7 @@ mod tests {
     async fn completed_listener_replacement_consumes_join_handles_once() {
         let (stop, _) = StopHandle::new();
         let mut tasks = vec![tokio::spawn(async {})];
-        assert!(super::join_retiring_listener_tasks(
-            &stop, &mut tasks, "test listener",
-        ).await);
+        assert!(super::join_retiring_listener_tasks(&stop, &mut tasks, "test listener",).await);
         assert!(tasks.is_empty());
     }
 

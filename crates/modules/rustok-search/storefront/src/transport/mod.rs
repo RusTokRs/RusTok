@@ -202,5 +202,6 @@ pub async fn fetch_product_catalog(
         selected_transport_path(),
         move || native_server_adapter::fetch_product_catalog(native),
         move || graphql_adapter::fetch_product_catalog(input, locale),
-    ).await
+    )
+    .await
 }

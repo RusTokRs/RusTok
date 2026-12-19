@@ -15,11 +15,7 @@ use super::*;
 /// pre-transaction decision may authorize the mutation.
 #[async_trait::async_trait]
 pub trait ScheduledPublishAdmission: Send + Sync {
-    async fn admit(
-        &self,
-        transaction: &DatabaseTransaction,
-        tenant_id: Uuid,
-    ) -> BlogResult<()>;
+    async fn admit(&self, transaction: &DatabaseTransaction, tenant_id: Uuid) -> BlogResult<()>;
 }
 
 #[derive(Clone)]
@@ -74,7 +70,9 @@ impl PostService {
             return Err(BlogError::validation("Tenant ID must not be nil"));
         }
         if after.is_some_and(|(_, id)| id.is_nil()) {
-            return Err(BlogError::validation("Scheduled publication cursor ID must not be nil"));
+            return Err(BlogError::validation(
+                "Scheduled publication cursor ID must not be nil",
+            ));
         }
         let limit = limit.clamp(1, MAX_SCHEDULED_PUBLISH_BATCH);
         let now = chrono::Utc::now();
@@ -124,9 +122,11 @@ impl PostService {
             // the lifecycle fence, even if the pool default changes.
             use sea_orm::{ConnectionTrait, DbBackend, IsolationLevel};
             let transaction = match self.db.get_database_backend() {
-                DbBackend::Postgres => self.db
-                    .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
-                    .await,
+                DbBackend::Postgres => {
+                    self.db
+                        .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                        .await
+                }
                 DbBackend::Sqlite => self.db.begin().await,
                 _ => {
                     report.interruption = Some(BlogError::invariant(

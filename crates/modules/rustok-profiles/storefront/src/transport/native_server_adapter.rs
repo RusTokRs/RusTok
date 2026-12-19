@@ -36,13 +36,8 @@ pub async fn load_profile(
             let tenant_slug = expected_tenant_slug.ok_or_else(|| {
                 NativeProfilesStorefrontError("verified profile tenant is unavailable".into())
             })?;
-            profiles_storefront_authenticated_profile_native(
-                handle,
-                locale,
-                user_id,
-                tenant_slug,
-            )
-            .await
+            profiles_storefront_authenticated_profile_native(handle, locale, user_id, tenant_slug)
+                .await
         }
         None => profiles_storefront_profile_native(handle, locale).await,
     }
@@ -193,8 +188,12 @@ async fn profiles_avatar_set_native(
             ProfileMediaSlot, ProfileMutationContext, ProfileMutationService,
             validate_profile_media_asset,
         };
-        let (runtime, auth, tenant) =
-            avatar_owner(&expected_user_id, &expected_tenant_slug, avatar_id.is_some()).await?;
+        let (runtime, auth, tenant) = avatar_owner(
+            &expected_user_id,
+            &expected_tenant_slug,
+            avatar_id.is_some(),
+        )
+        .await?;
         let avatar = if let Some(id) = avatar_id {
             let id =
                 uuid::Uuid::parse_str(&id).map_err(|_| ServerFnError::new("invalid avatar ID"))?;
@@ -644,7 +643,9 @@ async fn profiles_storefront_follow_native(
             || relation.active != command.following
             || relation.revision <= 0
         {
-            return Err(ServerFnError::new("follow mutation receipt did not match the command"));
+            return Err(ServerFnError::new(
+                "follow mutation receipt did not match the command",
+            ));
         }
 
         Ok(ProfilesStorefrontFollowState {
@@ -661,7 +662,6 @@ async fn profiles_storefront_follow_native(
         ))
     }
 }
-
 
 fn profile_owner_scope_matches(
     expected_user_id: &str,
@@ -684,10 +684,18 @@ mod owner_scope_tests {
 
     #[test]
     fn native_profile_commands_require_the_original_user_and_tenant() {
-        assert!(profile_owner_scope_matches(USER_A, "store-a", USER_A, "store-a"));
-        assert!(!profile_owner_scope_matches(USER_A, "store-a", USER_B, "store-a"));
-        assert!(!profile_owner_scope_matches(USER_A, "store-a", USER_A, "store-b"));
-        assert!(!profile_owner_scope_matches("", "store-a", USER_A, "store-a"));
+        assert!(profile_owner_scope_matches(
+            USER_A, "store-a", USER_A, "store-a"
+        ));
+        assert!(!profile_owner_scope_matches(
+            USER_A, "store-a", USER_B, "store-a"
+        ));
+        assert!(!profile_owner_scope_matches(
+            USER_A, "store-a", USER_A, "store-b"
+        ));
+        assert!(!profile_owner_scope_matches(
+            "", "store-a", USER_A, "store-a"
+        ));
         assert!(!profile_owner_scope_matches(USER_A, "", USER_A, "store-a"));
     }
 }

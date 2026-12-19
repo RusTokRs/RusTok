@@ -66,17 +66,25 @@ pub use category_delete::{TaxonomyCategoryDeleteCleanupPort, delete_module_leaf_
 #[cfg(feature = "server")]
 pub use category_hierarchy::{MAX_TAXONOMY_CATEGORY_DEPTH, lock_category_hierarchy_writer_in_tx};
 #[cfg(feature = "server")]
-pub use category_media_assignments::{CategoryMediaRetainAttempt, CategoryMediaRetainPage, CategoryMediaRetainState, PreparedCategoryMediaAssignments, RetiredCategoryMediaAssignment, TaxonomyCategoryMediaCleanupPort};
+pub use category_media_assignments::{
+    CategoryMediaRetainAttempt, CategoryMediaRetainPage, CategoryMediaRetainState,
+    PreparedCategoryMediaAssignments, RetiredCategoryMediaAssignment,
+    TaxonomyCategoryMediaCleanupPort,
+};
 #[cfg(feature = "server")]
-pub use category_media_audit::{CategoryMediaAuditCursor, CategoryMediaAuditIssue, CategoryMediaAuditIssueKind, CategoryMediaAuditPage, CategoryMediaHold, CategoryMediaHoldPage, TaxonomyCategoryMediaAuditPort, MAX_CATEGORY_MEDIA_AUDIT_PAGE};
+pub use category_media_audit::{
+    CategoryMediaAuditCursor, CategoryMediaAuditIssue, CategoryMediaAuditIssueKind,
+    CategoryMediaAuditPage, CategoryMediaHold, CategoryMediaHoldPage,
+    MAX_CATEGORY_MEDIA_AUDIT_PAGE, TaxonomyCategoryMediaAuditPort,
+};
 #[cfg(feature = "server")]
 pub use category_presentation::{
     CategoryMediaBackfillFailure, CategoryMediaBackfillFailureKind, CategoryMediaBackfillPage,
-    MAX_CATEGORY_MEDIA_BACKFILL_PAGE, PreparedModuleCategoryImage, TAXONOMY_CATEGORY_ICON_KEY_MAX_BYTES,
-    TaxonomyCategoryMediaReferenceValidator, TaxonomyCategoryMediaRetentionPort,
-    apply_prepared_category_media_assignments_in_tx, apply_prepared_module_category_image_in_tx,
-    verify_prepared_category_media_assignments_in_tx,
-    normalize_taxonomy_category_color, normalize_taxonomy_category_icon_key,
+    MAX_CATEGORY_MEDIA_BACKFILL_PAGE, PreparedModuleCategoryImage,
+    TAXONOMY_CATEGORY_ICON_KEY_MAX_BYTES, TaxonomyCategoryMediaReferenceValidator,
+    TaxonomyCategoryMediaRetentionPort, apply_prepared_category_media_assignments_in_tx,
+    apply_prepared_module_category_image_in_tx, normalize_taxonomy_category_color,
+    normalize_taxonomy_category_icon_key, verify_prepared_category_media_assignments_in_tx,
 };
 #[cfg(feature = "server")]
 pub use dto::{

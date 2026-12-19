@@ -26,10 +26,7 @@ pub struct ProductChannelProjectionReconciler {
 }
 
 impl ProductChannelProjectionReconciler {
-    pub fn new(
-        db: DatabaseConnection,
-        source: std::sync::Arc<dyn SearchProjectionSource>,
-    ) -> Self {
+    pub fn new(db: DatabaseConnection, source: std::sync::Arc<dyn SearchProjectionSource>) -> Self {
         Self {
             driver: SearchProjectionDriver::new(db.clone(), source.clone()),
             db,

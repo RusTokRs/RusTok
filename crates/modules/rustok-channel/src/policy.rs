@@ -188,15 +188,15 @@ impl ResolutionPredicate {
                 .is_some_and(|host| host_matches_suffix(host, expected_suffix)),
             Self::OAuthAppEquals(app_id) => facts.oauth_app_id == Some(*app_id),
             Self::SurfaceIs(surface) => &facts.surface == surface,
-            Self::LocaleEquals(expected) => normalize_locale(expected)
-                .ok()
-                .is_some_and(|expected| {
+            Self::LocaleEquals(expected) => {
+                normalize_locale(expected).ok().is_some_and(|expected| {
                     facts
                         .locale
                         .as_deref()
                         .and_then(|value| normalize_locale(value).ok())
                         .is_some_and(|locale| locale == expected)
-                }),
+                })
+            }
         }
     }
 }
@@ -322,7 +322,11 @@ mod tests {
             }));
             assert!(!rule.matches(&RequestFacts::default()));
         }
-        assert!(ResolutionPredicate::LocaleEquals("und".to_string()).validated().is_err());
+        assert!(
+            ResolutionPredicate::LocaleEquals("und".to_string())
+                .validated()
+                .is_err()
+        );
     }
 
     #[test]

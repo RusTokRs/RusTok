@@ -1729,7 +1729,10 @@ impl CatalogService {
             ));
         }
         let combination_identity = variant_combination_identity(&input.axis_values);
-        if existing_variants.iter().any(|variant| variant.combination_identity == combination_identity) {
+        if existing_variants
+            .iter()
+            .any(|variant| variant.combination_identity == combination_identity)
+        {
             return Err(CommerceError::Validation(
                 "A variant with this axis combination already exists for this product".into(),
             ));
@@ -2020,7 +2023,11 @@ impl CatalogService {
             )
             .await?;
             ensure_variant_combination_available(
-                &txn, tenant_id, product_id, variant_id, axis_values,
+                &txn,
+                tenant_id,
+                product_id,
+                variant_id,
+                axis_values,
             )
             .await?;
         }
@@ -2652,7 +2659,9 @@ impl CatalogService {
             .await?;
         for variant_id in affected_variants {
             let mut variant: entities::product_variant::ActiveModel =
-                find_variant_for_update_in_tx(&txn, tenant_id, variant_id).await?.into();
+                find_variant_for_update_in_tx(&txn, tenant_id, variant_id)
+                    .await?
+                    .into();
             variant.image_id = Set(None);
             variant.updated_at = Set(Utc::now().into());
             variant.update(&txn).await?;
@@ -3237,9 +3246,13 @@ where
             requested_option_ids.push(*option_id);
         }
         match bindings.get(&axis.attribute_id) {
-            Some(binding) if matches!(binding.variant_axis_policy.as_str(), "allowed" | "required") => {
+            Some(binding)
+                if matches!(binding.variant_axis_policy.as_str(), "allowed" | "required") =>
+            {
                 validate_axis_selection_rules(
-                    axis.attribute_id, &axis.allowed_option_ids, &binding.validation,
+                    axis.attribute_id,
+                    &axis.allowed_option_ids,
+                    &binding.validation,
                 )?;
             }
             Some(binding) if binding.variant_axis_policy == "forbidden" => {
@@ -3378,19 +3391,31 @@ where
         CommerceError::Validation("variant axes require a primary structural category".into())
     })?;
     let form = ProductCatalogSchemaService::load_effective_form_for_category_in(
-        conn, taxonomy_port, tenant_id, category_id, &[],
+        conn,
+        taxonomy_port,
+        tenant_id,
+        category_id,
+        &[],
     )
     .await?;
     for value in axis_values {
-        let binding = form.attributes.iter().find(|binding| {
-            binding.attribute_id == value.attribute_id
-                && !binding.is_disabled
-                && matches!(binding.variant_axis_policy.as_str(), "allowed" | "required")
-        }).ok_or_else(|| {
-            CommerceError::Validation("variant axis is outside the allowed effective schema".into())
-        })?;
+        let binding = form
+            .attributes
+            .iter()
+            .find(|binding| {
+                binding.attribute_id == value.attribute_id
+                    && !binding.is_disabled
+                    && matches!(binding.variant_axis_policy.as_str(), "allowed" | "required")
+            })
+            .ok_or_else(|| {
+                CommerceError::Validation(
+                    "variant axis is outside the allowed effective schema".into(),
+                )
+            })?;
         validate_axis_selection_rules(
-            value.attribute_id, std::slice::from_ref(&value.option_id), &binding.validation,
+            value.attribute_id,
+            std::slice::from_ref(&value.option_id),
+            &binding.validation,
         )?;
     }
     Ok(())
@@ -3626,7 +3651,8 @@ async fn assign_variant_axis_value_rows_in_tx(
         ))
         .all(txn)
         .await?;
-        if !matches!(stored.as_slice(), [row] if row.id == value_id && row.option_id == Some(val.option_id)) {
+        if !matches!(stored.as_slice(), [row] if row.id == value_id && row.option_id == Some(val.option_id))
+        {
             return Err(axis_assignment_write_failed());
         }
     }
@@ -3797,10 +3823,18 @@ mod tests {
         let second = Uuid::from_u128(3);
         let validation = serde_json::json!({"options": [first, second], "maxSelections": 1});
         assert!(validate_axis_selection_rules(attribute_id, &[first, second], &validation).is_ok());
-        assert!(validate_axis_selection_rules(attribute_id, &[Uuid::from_u128(4)], &validation).is_err());
-        assert!(validate_axis_selection_rules(
-            attribute_id, &[first], &serde_json::json!({"minSelections": 2}),
-        ).is_err());
+        assert!(
+            validate_axis_selection_rules(attribute_id, &[Uuid::from_u128(4)], &validation)
+                .is_err()
+        );
+        assert!(
+            validate_axis_selection_rules(
+                attribute_id,
+                &[first],
+                &serde_json::json!({"minSelections": 2}),
+            )
+            .is_err()
+        );
     }
 
     #[tokio::test]
@@ -3821,10 +3855,38 @@ mod tests {
             "INSERT INTO product_variants (id, tenant_id, product_id, combination_identity) VALUES ($1, $2, $3, $4)",
             vec![variant.into(), tenant.into(), product.into(), variant_combination_identity(&tuple).into()],
         )).await.unwrap();
-        assert!(ensure_variant_combination_available(&db, tenant, product, variant, &tuple).await.is_ok());
-        assert!(ensure_variant_combination_available(&db, tenant, product, Uuid::from_u128(6), &tuple).await.is_err());
-        assert!(ensure_variant_combination_available(&db, tenant, Uuid::from_u128(7), Uuid::from_u128(6), &tuple).await.is_ok());
-        assert!(ensure_variant_combination_available(&db, Uuid::from_u128(8), product, Uuid::from_u128(6), &tuple).await.is_ok());
+        assert!(
+            ensure_variant_combination_available(&db, tenant, product, variant, &tuple)
+                .await
+                .is_ok()
+        );
+        assert!(
+            ensure_variant_combination_available(&db, tenant, product, Uuid::from_u128(6), &tuple)
+                .await
+                .is_err()
+        );
+        assert!(
+            ensure_variant_combination_available(
+                &db,
+                tenant,
+                Uuid::from_u128(7),
+                Uuid::from_u128(6),
+                &tuple
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            ensure_variant_combination_available(
+                &db,
+                Uuid::from_u128(8),
+                product,
+                Uuid::from_u128(6),
+                &tuple
+            )
+            .await
+            .is_ok()
+        );
     }
 
     #[tokio::test]
@@ -3842,7 +3904,9 @@ mod tests {
                 tenant_id TEXT NOT NULL, value_id TEXT NOT NULL, option_id TEXT NOT NULL,
                 PRIMARY KEY (tenant_id, value_id, option_id)
             );",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let tenant = Uuid::from_u128(1);
         let variant = Uuid::from_u128(2);
         let attribute = Uuid::from_u128(3);
@@ -3856,7 +3920,8 @@ mod tests {
         };
         let txn = db.begin().await.unwrap();
         assign_variant_axis_value_rows_in_tx(&txn, tenant, variant, &[first.clone()])
-            .await.unwrap();
+            .await
+            .unwrap();
         let read_id = || {
             IdRow::find_by_statement(Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
@@ -3866,7 +3931,8 @@ mod tests {
         };
         let original_id = read_id().one(&txn).await.unwrap().unwrap().id;
         assign_variant_axis_value_rows_in_tx(&txn, tenant, variant, &[replacement.clone()])
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(read_id().one(&txn).await.unwrap().unwrap().id, original_id);
         txn.commit().await.unwrap();
 

@@ -483,7 +483,9 @@ pub enum ManifestError {
     InvalidVersion,
     #[error("Module '{0}' has no verified package version")]
     MissingModulePackageVersion(String),
-    #[error("Module '{slug}' version '{requested}' is unavailable; the selected package declares '{available}'")]
+    #[error(
+        "Module '{slug}' version '{requested}' is unavailable; the selected package declares '{available}'"
+    )]
     RequestedModuleVersionUnavailable {
         slug: String,
         requested: String,

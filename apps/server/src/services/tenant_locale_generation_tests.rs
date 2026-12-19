@@ -146,7 +146,6 @@ async fn shutdown_takes_listener_tasks_retained_by_cancelled_replacement() {
     assert!(abort.is_finished());
 }
 
-
 #[tokio::test]
 #[serial_test::serial]
 async fn local_listener_restart_reconciles_before_readiness_recovers() {

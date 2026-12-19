@@ -3660,7 +3660,9 @@ async fn load_operation<C: ConnectionTrait>(
             .as_deref()
             .map(parse_phase)
             .transpose()?,
-        completed: backend.bool_from_row(&row, "completed").map_err(store_error)?,
+        completed: backend
+            .bool_from_row(&row, "completed")
+            .map_err(store_error)?,
     };
     if record.operation_kind != operation_kind
         || record.request_digest != request_digest

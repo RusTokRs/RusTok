@@ -270,7 +270,11 @@ async fn fetch_storefront_blog_server(
 /// by middleware. Page Builder does not accept any tenant or channel selector.
 #[cfg(feature = "ssr")]
 async fn editorial_scope() -> Result<
-    (rustok_api::HostRuntimeContext, rustok_api::TenantContext, rustok_api::RequestContext),
+    (
+        rustok_api::HostRuntimeContext,
+        rustok_api::TenantContext,
+        rustok_api::RequestContext,
+    ),
     ServerFnError,
 > {
     use rustok_api::{AuthContext, HostRuntimeContext, RequestContext, TenantContext};
@@ -291,7 +295,11 @@ async fn editorial_scope() -> Result<
     match rustok_api::is_tenant_module_enabled(host.db(), tenant.id, MODULE_SLUG).await {
         Ok(true) => {}
         Ok(false) => return Err(ServerFnError::new("Blog module is not enabled")),
-        Err(_) => return Err(ServerFnError::new("Blog module state is temporarily unavailable")),
+        Err(_) => {
+            return Err(ServerFnError::new(
+                "Blog module state is temporarily unavailable",
+            ));
+        }
     }
     // The published blocks apply the public channel gate even for signed-in users.
     if read_blog_channel_binding(&host, tenant.id, Some(&request)).await? == Some(false) {
@@ -307,7 +315,9 @@ pub(super) async fn read_category_directory(
     published_only: bool,
 ) -> Result<Vec<rustok_blog::BlogCategoryDirectoryEntry>, ServerFnError> {
     let (host, tenant, request) = editorial_scope().await?;
-    let event_bus = host.shared_get::<rustok_core::events::TransactionalEventBus>().ok_or_else(public_internal_error)?;
+    let event_bus = host
+        .shared_get::<rustok_core::events::TransactionalEventBus>()
+        .ok_or_else(public_internal_error)?;
     let rows = rustok_blog::CategoryService::new(host.db_clone(), event_bus.clone())
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
         .public_directory(tenant.id, locale, root_only)
@@ -329,13 +339,16 @@ pub(super) async fn read_tag_directory(
     locale: &str,
 ) -> Result<Vec<rustok_blog::BlogTagDirectoryEntry>, ServerFnError> {
     let (host, tenant, request) = editorial_scope().await?;
-    let event_bus = host.shared_get::<rustok_core::events::TransactionalEventBus>()
+    let event_bus = host
+        .shared_get::<rustok_core::events::TransactionalEventBus>()
         .ok_or_else(public_internal_error)?;
     rustok_blog::PostService::new(host.db_clone(), event_bus)
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
         .with_channel_availability(rustok_blog::BlogChannelAvailability::from_runtime(&host))
         .public_tag_directory(
-            tenant.id, locale, Some(tenant.default_locale.as_str()),
+            tenant.id,
+            locale,
+            Some(tenant.default_locale.as_str()),
             normalize_channel_slug(request.channel_slug.as_deref()).as_deref(),
         )
         .await
@@ -349,7 +362,9 @@ pub(super) async fn read_editorial_feed(
     latest_selection: rustok_blog::PublicLatestSelection<'_>,
 ) -> Result<crate::core::editorial::EditorialPage, ServerFnError> {
     let (host, tenant, request) = editorial_scope().await?;
-    let event_bus = host.shared_get::<rustok_core::events::TransactionalEventBus>().ok_or_else(public_internal_error)?;
+    let event_bus = host
+        .shared_get::<rustok_core::events::TransactionalEventBus>()
+        .ok_or_else(public_internal_error)?;
     let feed = rustok_blog::PostService::new(host.db_clone(), event_bus)
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
         .with_channel_availability(rustok_blog::BlogChannelAvailability::from_runtime(&host))
@@ -367,13 +382,19 @@ pub(super) async fn read_editorial_feed(
     let authors = rustok_blog::read_public_editorial_authors(
         reader.as_deref(),
         tenant.id,
-        feed.featured.iter().chain(&feed.latest).map(|post| post.author_id),
+        feed.featured
+            .iter()
+            .chain(&feed.latest)
+            .map(|post| post.author_id),
         locale,
         &tenant.default_locale,
     )
     .await;
     let map_card = |post: rustok_blog::PostSummary| {
-        let profile = authors.get(&post.author_id).cloned().map(map_author_profile);
+        let profile = authors
+            .get(&post.author_id)
+            .cloned()
+            .map(map_author_profile);
         map_editorial_post(post, profile)
     };
     Ok(crate::core::editorial::EditorialPage {
@@ -888,7 +909,10 @@ fn map_editorial_post(
     post: rustok_blog::PostSummary,
     author_profile: Option<BlogPostAuthorProfile>,
 ) -> BlogPostListItem {
-    let published_at = post.published_at.as_ref().map(|instant| instant.to_rfc3339());
+    let published_at = post
+        .published_at
+        .as_ref()
+        .map(|instant| instant.to_rfc3339());
     let mut item = map_post_list_item(post, author_profile);
     item.published_at = published_at;
     item

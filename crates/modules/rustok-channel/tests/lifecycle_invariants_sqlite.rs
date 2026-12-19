@@ -491,10 +491,12 @@ async fn direct_writes_enforce_default_activity_and_target_tenant_scope() {
     let first = create_channel(&db, tenant, "first").await;
     let foreign = create_channel(&db, other, "foreign").await;
 
-    let error = expect_rejected(&db,
+    let error = expect_rejected(
+        &db,
         "UPDATE channels SET is_active = 0 WHERE id = ?",
         vec![first.id.into()],
-    ).await;
+    )
+    .await;
     assert!(error.contains("ck_channels_default_active"));
     let error = expect_rejected(&db,
         "INSERT INTO channels (id, tenant_id, slug, is_active, is_default) VALUES (?, ?, 'bad', 0, 1)",
@@ -503,35 +505,55 @@ async fn direct_writes_enforce_default_activity_and_target_tenant_scope() {
     assert!(error.contains("ck_channels_default_active"));
 
     for invalid_tenant in [None, Some(other)] {
-        let error = expect_rejected(&db,
+        let error = expect_rejected(
+            &db,
             "INSERT INTO channel_targets (id, channel_id, tenant_id, target_type, value)
              VALUES (?, ?, ?, 'web_domain', 'invalid.example.test')",
-            vec![Uuid::new_v4().into(), first.id.into(), invalid_tenant.into()],
-        ).await;
+            vec![
+                Uuid::new_v4().into(),
+                first.id.into(),
+                invalid_tenant.into(),
+            ],
+        )
+        .await;
         assert!(error.contains("fk_channel_targets_tenant_channel"));
     }
     add_web_target(&db, first.id, "valid.example.test", true).await;
     for (sql, value) in [
-        ("UPDATE channel_targets SET tenant_id = ? WHERE channel_id = ?", other),
-        ("UPDATE channel_targets SET channel_id = ? WHERE channel_id = ?", foreign.id),
+        (
+            "UPDATE channel_targets SET tenant_id = ? WHERE channel_id = ?",
+            other,
+        ),
+        (
+            "UPDATE channel_targets SET channel_id = ? WHERE channel_id = ?",
+            foreign.id,
+        ),
     ] {
         let error = expect_rejected(&db, sql, vec![value.into(), first.id.into()]).await;
         assert!(error.contains("fk_channel_targets_tenant_channel"));
     }
-    let error = expect_rejected(&db,
+    let error = expect_rejected(
+        &db,
         "UPDATE channels SET tenant_id = ? WHERE id = ?",
         vec![other.into(), first.id.into()],
-    ).await;
+    )
+    .await;
     assert!(error.contains("fk_channel_targets_tenant_channel"));
 
     let service = ChannelService::new(db.clone());
     service.delete_channel(tenant, first.id).await.unwrap();
-    let remaining = db.query_one_raw(Statement::from_sql_and_values(
-        db.get_database_backend(),
-        "SELECT 1 FROM channel_targets WHERE channel_id = ?",
-        [first.id.into()],
-    )).await.unwrap();
-    assert!(remaining.is_none(), "deletion must still cascade to targets");
+    let remaining = db
+        .query_one_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT 1 FROM channel_targets WHERE channel_id = ?",
+            [first.id.into()],
+        ))
+        .await
+        .unwrap();
+    assert!(
+        remaining.is_none(),
+        "deletion must still cascade to targets"
+    );
 }
 
 #[tokio::test]
@@ -543,32 +565,51 @@ async fn target_identity_migration_rejects_duplicates_without_deleting_data() {
     let second = create_channel(&db, tenant, "second").await;
     let service = ChannelService::new(db.clone());
     let input = || CreateChannelTargetInput {
-        target_type: "mobile_app".into(), value: "App.Example".into(),
-        is_primary: false, settings: None,
+        target_type: "mobile_app".into(),
+        value: "App.Example".into(),
+        is_primary: false,
+        settings: None,
     };
     let original = service.add_target(first.id, input()).await.unwrap();
     service.add_target(second.id, input()).await.unwrap();
-    assert!(matches!(service.add_target(first.id, input()).await, Err(ChannelError::TargetAlreadyExists(_, _))));
+    assert!(matches!(
+        service.add_target(first.id, input()).await,
+        Err(ChannelError::TargetAlreadyExists(_, _))
+    ));
     let duplicate_id = Uuid::new_v4();
-    let insert = || Statement::from_sql_and_values(
+    let insert = || {
+        Statement::from_sql_and_values(
         db.get_database_backend(),
         "INSERT INTO channel_targets (id, channel_id, tenant_id, target_type, value, is_primary)
          VALUES (?, ?, ?, 'mobile_app', 'App.Example', FALSE)",
         [duplicate_id.into(), first.id.into(), tenant.into()],
-    );
+    )
+    };
     assert!(db.execute_raw(insert()).await.is_err());
     let manager = SchemaManager::new(&db);
-    let migration = rustok_channel::migrations::migrations().into_iter()
+    let migration = rustok_channel::migrations::migrations()
+        .into_iter()
         .find(|migration| migration.name() == "m20261213_000018_unique_channel_target_identity")
         .expect("target identity migration exists");
     migration.down(&manager).await.unwrap();
     db.execute_raw(insert()).await.unwrap();
     assert!(migration.up(&manager).await.is_err());
-    assert_eq!(service.get_channel_detail(first.id).await.unwrap().targets.len(), 2);
+    assert_eq!(
+        service
+            .get_channel_detail(first.id)
+            .await
+            .unwrap()
+            .targets
+            .len(),
+        2
+    );
     service.delete_target(first.id, duplicate_id).await.unwrap();
     migration.up(&manager).await.unwrap();
     assert!(db.execute_raw(insert()).await.is_err());
-    assert_eq!(service.get_channel_detail(first.id).await.unwrap().targets[0].id, original.id);
+    assert_eq!(
+        service.get_channel_detail(first.id).await.unwrap().targets[0].id,
+        original.id
+    );
 }
 
 #[tokio::test]
@@ -580,74 +621,138 @@ async fn rule_tenant_scope_migration_round_trip() {
     seed_tenant(&db, other, "rule-scope-other").await;
     let service = ChannelService::new(db.clone());
     let mut channels = Vec::new();
-    for (tenant_id, slug) in [(tenant, "default"), (tenant, "target"), (other, "foreign-default"), (other, "foreign-target")] {
-        channels.push(service.create_channel(CreateChannelInput {
-            tenant_id, slug: slug.into(), name: slug.into(), settings: None,
-        }).await.unwrap());
+    for (tenant_id, slug) in [
+        (tenant, "default"),
+        (tenant, "target"),
+        (other, "foreign-default"),
+        (other, "foreign-target"),
+    ] {
+        channels.push(
+            service
+                .create_channel(CreateChannelInput {
+                    tenant_id,
+                    slug: slug.into(),
+                    name: slug.into(),
+                    settings: None,
+                })
+                .await
+                .unwrap(),
+        );
     }
     let target = channels[1].id;
     let foreign = channels[3].id;
-    let policy = service.create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
-        tenant_id: tenant, slug: "policy".into(), name: "Policy".into(), is_active: false,
-    }).await.unwrap();
-    let foreign_policy = service.create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
-        tenant_id: other, slug: "foreign-policy".into(), name: "Policy".into(), is_active: false,
-    }).await.unwrap();
-    let rule = service.create_resolution_rule(policy.id, CreateChannelResolutionRuleInput {
-        priority: 10, is_active: true,
-        definition: ChannelResolutionRuleDefinition {
-            predicates: vec![ResolutionPredicate::HostEquals("rule.example.test".into())],
-            action: ResolutionAction::ResolveToChannel { channel_id: target },
-        },
-    }).await.unwrap();
+    let policy = service
+        .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+            tenant_id: tenant,
+            slug: "policy".into(),
+            name: "Policy".into(),
+            is_active: false,
+        })
+        .await
+        .unwrap();
+    let foreign_policy = service
+        .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+            tenant_id: other,
+            slug: "foreign-policy".into(),
+            name: "Policy".into(),
+            is_active: false,
+        })
+        .await
+        .unwrap();
+    let rule = service
+        .create_resolution_rule(
+            policy.id,
+            CreateChannelResolutionRuleInput {
+                priority: 10,
+                is_active: true,
+                definition: ChannelResolutionRuleDefinition {
+                    predicates: vec![ResolutionPredicate::HostEquals("rule.example.test".into())],
+                    action: ResolutionAction::ResolveToChannel { channel_id: target },
+                },
+            },
+        )
+        .await
+        .unwrap();
     for (sql, value, id) in [
-        ("UPDATE channel_resolution_policy_rules SET action_channel_id = ? WHERE id = ?", foreign, rule.id),
-        ("UPDATE channel_resolution_policy_rules SET policy_set_id = ? WHERE id = ?", foreign_policy.id, rule.id),
-        ("UPDATE channel_resolution_policy_rules SET tenant_id = ? WHERE id = ?", other, rule.id),
-        ("UPDATE channels SET tenant_id = ? WHERE id = ?", other, target),
-        ("UPDATE channel_resolution_policy_sets SET tenant_id = ? WHERE id = ?", other, policy.id),
+        (
+            "UPDATE channel_resolution_policy_rules SET action_channel_id = ? WHERE id = ?",
+            foreign,
+            rule.id,
+        ),
+        (
+            "UPDATE channel_resolution_policy_rules SET policy_set_id = ? WHERE id = ?",
+            foreign_policy.id,
+            rule.id,
+        ),
+        (
+            "UPDATE channel_resolution_policy_rules SET tenant_id = ? WHERE id = ?",
+            other,
+            rule.id,
+        ),
+        (
+            "UPDATE channels SET tenant_id = ? WHERE id = ?",
+            other,
+            target,
+        ),
+        (
+            "UPDATE channel_resolution_policy_sets SET tenant_id = ? WHERE id = ?",
+            other,
+            policy.id,
+        ),
     ] {
         let error = expect_rejected(&db, sql, vec![value.into(), id.into()]).await;
         assert!(error.contains("fk_channel_rules_tenant_scope"), "{error}");
     }
     // A direct INSERT cannot bypass the shared scope either.
-    let error = expect_rejected(&db,
+    let error = expect_rejected(
+        &db,
         "INSERT INTO channel_resolution_policy_rules
          (id, policy_set_id, tenant_id, priority, action_channel_id, definition)
          SELECT ?, policy_set_id, tenant_id, priority, ?, definition
          FROM channel_resolution_policy_rules WHERE id = ?",
         vec![Uuid::new_v4().into(), foreign.into(), rule.id.into()],
-    ).await;
+    )
+    .await;
     assert!(error.contains("fk_channel_rules_tenant_scope"), "{error}");
 
     let manager = SchemaManager::new(&db);
-    let migration = rustok_channel::migrations::migrations().into_iter()
+    let migration = rustok_channel::migrations::migrations()
+        .into_iter()
         .find(|migration| migration.name() == "m20261213_000017_enforce_channel_rule_tenant_scope")
         .expect("rule scope migration exists");
     migration.down(&manager).await.unwrap();
     // The former schema accepts a cross-tenant reference. Up must reject it
     // transactionally, without deleting the rule or partially installing DDL.
-    let update = |channel_id: Uuid| Statement::from_sql_and_values(
-        db.get_database_backend(),
-        "UPDATE channel_resolution_policy_rules SET action_channel_id = ? WHERE id = ?",
-        [channel_id.into(), rule.id.into()],
-    );
+    let update = |channel_id: Uuid| {
+        Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE channel_resolution_policy_rules SET action_channel_id = ? WHERE id = ?",
+            [channel_id.into(), rule.id.into()],
+        )
+    };
     db.execute_raw(update(foreign)).await.unwrap();
     assert!(migration.up(&manager).await.is_err());
     db.execute_raw(update(target)).await.unwrap();
     migration.up(&manager).await.unwrap();
-    let error = expect_rejected(&db,
+    let error = expect_rejected(
+        &db,
         "UPDATE channel_resolution_policy_rules SET action_channel_id = ? WHERE id = ?",
         vec![foreign.into(), rule.id.into()],
-    ).await;
+    )
+    .await;
     assert!(error.contains("fk_channel_rules_tenant_scope"), "{error}");
 
     service.delete_channel(tenant, target).await.unwrap();
-    assert!(db.query_one_raw(Statement::from_sql_and_values(
-        db.get_database_backend(),
-        "SELECT 1 FROM channel_resolution_policy_rules WHERE id = ?",
-        [rule.id.into()],
-    )).await.unwrap().is_none());
+    assert!(
+        db.query_one_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT 1 FROM channel_resolution_policy_rules WHERE id = ?",
+            [rule.id.into()],
+        ))
+        .await
+        .unwrap()
+        .is_none()
+    );
 }
 
 #[tokio::test]
@@ -662,46 +767,105 @@ async fn oauth_binding_tenant_scope_is_enforced_and_migration_is_reversible() {
     let app = Uuid::new_v4();
     let foreign_app = Uuid::new_v4();
     for (id, tenant_id) in [(app, tenant), (foreign_app, other)] {
-        db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
             "INSERT INTO oauth_apps (id, tenant_id, name, slug) VALUES (?, ?, 'App', 'app')",
-            [id.into(), tenant_id.into()])).await.unwrap();
+            [id.into(), tenant_id.into()],
+        ))
+        .await
+        .unwrap();
     }
     let service = ChannelService::new(db.clone());
-    let binding = service.bind_oauth_app(channel.id, rustok_channel::BindChannelOauthAppInput {
-        oauth_app_id: app, role: None,
-    }).await.unwrap();
-    let baseline = rustok_channel::read_resolution_invalidation_generation(&db).await.unwrap();
+    let binding = service
+        .bind_oauth_app(
+            channel.id,
+            rustok_channel::BindChannelOauthAppInput {
+                oauth_app_id: app,
+                role: None,
+            },
+        )
+        .await
+        .unwrap();
+    let baseline = rustok_channel::read_resolution_invalidation_generation(&db)
+        .await
+        .unwrap();
     for (sql, values) in [
-        ("INSERT INTO channel_oauth_apps (id, channel_id, oauth_app_id) VALUES (?, ?, ?)",
-         vec![Uuid::new_v4().into(), channel.id.into(), foreign_app.into()]),
-        ("UPDATE channel_oauth_apps SET oauth_app_id = ? WHERE id = ?",
-         vec![foreign_app.into(), binding.id.into()]),
-        ("UPDATE channel_oauth_apps SET channel_id = ? WHERE id = ?",
-         vec![foreign_channel.id.into(), binding.id.into()]),
-        ("UPDATE oauth_apps SET tenant_id = ? WHERE id = ?",
-         vec![other.into(), app.into()]),
+        (
+            "INSERT INTO channel_oauth_apps (id, channel_id, oauth_app_id) VALUES (?, ?, ?)",
+            vec![Uuid::new_v4().into(), channel.id.into(), foreign_app.into()],
+        ),
+        (
+            "UPDATE channel_oauth_apps SET oauth_app_id = ? WHERE id = ?",
+            vec![foreign_app.into(), binding.id.into()],
+        ),
+        (
+            "UPDATE channel_oauth_apps SET channel_id = ? WHERE id = ?",
+            vec![foreign_channel.id.into(), binding.id.into()],
+        ),
+        (
+            "UPDATE oauth_apps SET tenant_id = ? WHERE id = ?",
+            vec![other.into(), app.into()],
+        ),
     ] {
         let error = expect_rejected(&db, sql, values).await;
-        assert!(error.contains("fk_channel_oauth_apps_tenant_scope"), "{error}");
+        assert!(
+            error.contains("fk_channel_oauth_apps_tenant_scope"),
+            "{error}"
+        );
     }
-    assert_eq!(rustok_channel::read_resolution_invalidation_generation(&db).await.unwrap(), baseline);
+    assert_eq!(
+        rustok_channel::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        baseline
+    );
     let manager = SchemaManager::new(&db);
-    let migration = migrations::migrations().into_iter()
+    let migration = migrations::migrations()
+        .into_iter()
         .find(|migration| migration.name() == "m20261213_000021_enforce_oauth_binding_tenant_scope")
         .expect("OAuth binding scope migration exists");
     migration.down(&manager).await.unwrap();
-    let update = |id: Uuid| Statement::from_sql_and_values(db.get_database_backend(),
-        "UPDATE channel_oauth_apps SET oauth_app_id = ? WHERE id = ?", [id.into(), binding.id.into()]);
+    let update = |id: Uuid| {
+        Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE channel_oauth_apps SET oauth_app_id = ? WHERE id = ?",
+            [id.into(), binding.id.into()],
+        )
+    };
     db.execute_raw(update(foreign_app)).await.unwrap();
     assert!(migration.up(&manager).await.is_err());
     db.execute_raw(update(app)).await.unwrap();
     migration.up(&manager).await.unwrap();
-    assert_eq!(service.get_channel_detail(channel.id).await.unwrap().oauth_apps.len(), 1);
+    assert_eq!(
+        service
+            .get_channel_detail(channel.id)
+            .await
+            .unwrap()
+            .oauth_apps
+            .len(),
+        1
+    );
     service.delete_channel(tenant, channel.id).await.unwrap();
-    assert!(db.query_one_raw(Statement::from_sql_and_values(db.get_database_backend(),
-        "SELECT id FROM channel_oauth_apps WHERE id = ?", [binding.id.into()])).await.unwrap().is_none());
-    assert!(db.query_one_raw(Statement::from_sql_and_values(db.get_database_backend(),
-        "SELECT id FROM oauth_apps WHERE id = ?", [app.into()])).await.unwrap().is_some());
+    assert!(
+        db.query_one_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT id FROM channel_oauth_apps WHERE id = ?",
+            [binding.id.into()]
+        ))
+        .await
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+        db.query_one_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT id FROM oauth_apps WHERE id = ?",
+            [app.into()]
+        ))
+        .await
+        .unwrap()
+        .is_some()
+    );
 }
 
 #[tokio::test]

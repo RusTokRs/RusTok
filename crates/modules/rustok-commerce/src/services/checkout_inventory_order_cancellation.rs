@@ -25,8 +25,8 @@ use rustok_order::{
     services::cancellation::{LocalOrderCancellationEffect, OrderCancellationScope},
 };
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use serde_json::Value;
 use thiserror::Error;
@@ -805,7 +805,13 @@ fn validate_release_batch(
     tenant_id: Uuid,
     operation_id: Uuid,
     bindings: &[super::checkout_inventory_order_adoption::OrderLineBinding],
-) -> Result<(Vec<journal::Model>, Vec<InventoryIdentityReservationAdoptionItem>), PortError> {
+) -> Result<
+    (
+        Vec<journal::Model>,
+        Vec<InventoryIdentityReservationAdoptionItem>,
+    ),
+    PortError,
+> {
     if rows.len() != bindings.len() {
         return Err(unverified());
     }

@@ -56,10 +56,18 @@ fn labels(locale: Option<&str>) -> Labels {
         subtotal: t(locale, "cart-drawer-subtotal", "Subtotal"),
         discount: t(locale, "cart-drawer-discount", "Discount"),
         shipping: t(locale, "cart-drawer-shipping", "Shipping"),
-        shipping_calculated: t(locale, "cart-drawer-shippingCalculated", "Calculated at checkout"),
+        shipping_calculated: t(
+            locale,
+            "cart-drawer-shippingCalculated",
+            "Calculated at checkout",
+        ),
         unit_price: t(locale, "cart-drawer-unitPrice", "Price per unit"),
         continue_shopping: t(locale, "cart-drawer-continueShopping", "Continue Shopping"),
-        empty_subtitle: t(locale, "cart-drawer-emptySubtitle", "Explore our catalog to find products and curated bundles"),
+        empty_subtitle: t(
+            locale,
+            "cart-drawer-emptySubtitle",
+            "Explore our catalog to find products and curated bundles",
+        ),
     }
 }
 

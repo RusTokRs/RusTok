@@ -293,7 +293,10 @@ async fn active_price_list_projection_rejects_malformed_channel_scope() {
         fallback_locale: None,
     };
     let error = service
-        .list_active_price_list_projections(read_context(tenant_id, "invalid-list-scope"), request())
+        .list_active_price_list_projections(
+            read_context(tenant_id, "invalid-list-scope"),
+            request(),
+        )
         .await
         .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::InvariantViolation);

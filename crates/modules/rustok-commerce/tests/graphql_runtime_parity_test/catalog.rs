@@ -582,7 +582,10 @@ async fn storefront_graphql_rejects_disabled_channel_module() {
     let response = schema.execute(Request::new(mutation)).await;
     assert_eq!(response.errors.len(), 1, "expected module gate error");
     let error = &response.errors[0];
-    assert_eq!(error.message, "Cart is not available in this storefront scope");
+    assert_eq!(
+        error.message,
+        "Cart is not available in this storefront scope"
+    );
     assert!(matches!(
         error
             .extensions
@@ -916,6 +919,9 @@ async fn category_delete_graphql_requires_manage_permission() {
     ))).await;
     for response in [read, write] {
         assert_eq!(response.errors.len(), 1, "{:#?}", response.errors);
-        assert_eq!(response.errors[0].message, "Permission denied: products:manage required");
+        assert_eq!(
+            response.errors[0].message,
+            "Permission denied: products:manage required"
+        );
     }
 }

@@ -758,7 +758,8 @@ impl PaymentService {
 
         let mut active: entities::payment_collection::ActiveModel = collection.into();
         let collection_metadata = active.metadata.clone().take().unwrap_or_default();
-        let merged_collection_metadata = merge_collection_metadata(collection_metadata, input.metadata)?;
+        let merged_collection_metadata =
+            merge_collection_metadata(collection_metadata, input.metadata)?;
         validate_payment_metadata(
             &merged_collection_metadata,
             "capture collection merged metadata",
@@ -842,7 +843,8 @@ impl PaymentService {
 
         let mut active: entities::payment_collection::ActiveModel = collection.into();
         let collection_metadata = active.metadata.clone().take().unwrap_or_default();
-        let merged_collection_metadata = merge_collection_metadata(collection_metadata, input.metadata)?;
+        let merged_collection_metadata =
+            merge_collection_metadata(collection_metadata, input.metadata)?;
         validate_payment_metadata(
             &merged_collection_metadata,
             "cancel collection merged metadata",
@@ -1230,7 +1232,8 @@ pub(crate) fn merge_collection_metadata(
         // Optional input metadata defaults to null. It is not an identity update.
         return Ok(current);
     }
-    let conflicting_operation = checkout_operation_id_from_metadata(&patch) != Some(current_operation);
+    let conflicting_operation =
+        checkout_operation_id_from_metadata(&patch) != Some(current_operation);
     if !patch.is_object() {
         return Err(PaymentError::Validation(
             "bound checkout payment metadata must remain an object".into(),
@@ -1251,7 +1254,9 @@ pub(crate) fn merge_collection_metadata(
             .cloned()
             .unwrap_or_default();
         checkout.extend(
-            extra.iter().filter(|(key, _)| key.as_str() != "operation_id")
+            extra
+                .iter()
+                .filter(|(key, _)| key.as_str() != "operation_id")
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
         *checkout_update = Value::Object(checkout);

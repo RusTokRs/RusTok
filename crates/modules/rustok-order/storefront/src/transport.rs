@@ -39,7 +39,9 @@ pub struct CompleteCheckoutRequest {
 }
 
 impl CompleteCheckoutRequest {
-    pub(super) fn owner_metadata(&self) -> Result<serde_json::Value, CheckoutCompletionTransportError> {
+    pub(super) fn owner_metadata(
+        &self,
+    ) -> Result<serde_json::Value, CheckoutCompletionTransportError> {
         let mut metadata = serde_json::json!({
             "source_module": self.metadata.source_module,
             "source_surface": self.metadata.source_surface,
@@ -48,9 +50,13 @@ impl CompleteCheckoutRequest {
             "create_fulfillment": self.metadata.create_fulfillment,
         });
         if let Some(details) = &self.details {
-            let invalid = || CheckoutCompletionTransportError::Validation("Checkout details are invalid".into());
+            let invalid = || {
+                CheckoutCompletionTransportError::Validation("Checkout details are invalid".into())
+            };
             let details = details.normalized().ok_or_else(invalid)?;
-            if let serde_json::Value::Object(fields) = serde_json::to_value(details).map_err(|_| invalid())? {
+            if let serde_json::Value::Object(fields) =
+                serde_json::to_value(details).map_err(|_| invalid())?
+            {
                 for (key, value) in fields {
                     metadata[key] = value;
                 }
@@ -159,7 +165,8 @@ pub async fn fetch_orders(
         selected_transport_path(),
         move || native_server_adapter::fetch_orders(page, per_page, native_status),
         move || async move {
-            graphql_adapter::fetch_storefront_orders(page, per_page, graphql_status, token, tenant).await
+            graphql_adapter::fetch_storefront_orders(page, per_page, graphql_status, token, tenant)
+                .await
         },
     )
     .await

@@ -143,7 +143,9 @@ impl SettingsValidator for EmailSettingsValidator {
     }
 
     fn validate(&self, _settings: &Value) -> Result<(), Vec<String>> {
-        Err(vec!["Email transport settings are deployment-owned and read-only".to_string()])
+        Err(vec![
+            "Email transport settings are deployment-owned and read-only".to_string(),
+        ])
     }
 }
 
@@ -698,7 +700,11 @@ impl SettingsService {
             .filter(|row| category::ALL.contains(&row.category.as_str()))
             .map(|row| {
                 let category = row.category;
-                let schema_version = if category == category::EMAIL { 0 } else { row.schema_version };
+                let schema_version = if category == category::EMAIL {
+                    0
+                } else {
+                    row.schema_version
+                };
                 let settings = project_settings_document(ctx, &category, row.settings);
                 (
                     category,
@@ -977,8 +983,9 @@ impl SettingsService {
             category::EMAIL => deployment_email_settings(ctx),
             category::RATE_LIMIT => serde_json::to_value(&rs.rate_limit).unwrap_or(Value::Null),
             category::FEATURES => serde_json::to_value(&rs.features).unwrap_or(Value::Null),
-            category::CACHE => serde_json::to_value(deployment_cache_settings(ctx))
-                .unwrap_or(Value::Null),
+            category::CACHE => {
+                serde_json::to_value(deployment_cache_settings(ctx)).unwrap_or(Value::Null)
+            }
             _ => Value::Null,
         }
     }
@@ -1383,9 +1390,14 @@ fn prepare_cache_settings_for_write(
 // Construct the active projection without serializing deployment credentials.
 fn deployment_email_settings(ctx: &ServerRuntimeContext) -> Value {
     let email = &ctx.settings().email;
-    let reset_base_url = url::Url::parse(&email.reset_base_url).ok()
-        .filter(|url| matches!(url.scheme(), "http" | "https")
-            && url.host().is_some() && url.username().is_empty() && url.password().is_none())
+    let reset_base_url = url::Url::parse(&email.reset_base_url)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
         .map(|mut url| {
             url.set_query(None);
             url.set_fragment(None);
@@ -1412,10 +1424,14 @@ fn project_email_settings(settings: &Value) -> Value {
         return Value::Object(result);
     };
     let valid_port = |value: &Value| {
-        value.as_u64().is_some_and(|port| (1..=65535).contains(&port))
+        value
+            .as_u64()
+            .is_some_and(|port| (1..=65535).contains(&port))
     };
     let valid_text = |value: &Value| {
-        value.as_str().is_some_and(|text| !text.contains(['\r', '\n']))
+        value
+            .as_str()
+            .is_some_and(|text| !text.contains(['\r', '\n']))
     };
     let valid_from = |value: &Value| {
         value.as_str().is_some_and(|text| {
@@ -1423,28 +1439,37 @@ fn project_email_settings(settings: &Value) -> Value {
         })
     };
     let valid_url = |value: &Value| {
-        value.as_str().and_then(|text| url::Url::parse(text).ok()).is_some_and(|url| {
-            matches!(url.scheme(), "http" | "https")
-                && url.host().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-        })
+        value
+            .as_str()
+            .and_then(|text| url::Url::parse(text).ok())
+            .is_some_and(|url| {
+                matches!(url.scheme(), "http" | "https")
+                    && url.host().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+            })
     };
     for (key, value) in root {
         let valid = match key.as_str() {
             "enabled" => value.is_boolean(),
-            "provider" => value.as_str().is_some_and(|provider| matches!(provider, "smtp" | "none")),
+            "provider" => value
+                .as_str()
+                .is_some_and(|provider| matches!(provider, "smtp" | "none")),
             "from" | "from_address" => valid_from(value),
             "reset_base_url" | "resetBaseUrl" => valid_url(value),
             "smtp_host" | "smtpHost" | "smtp_username" | "smtpUsername" => valid_text(value),
             "smtp_port" | "smtpPort" => valid_port(value),
             "smtp" => {
                 if let Some(smtp) = value.as_object() {
-                    let safe = smtp.iter().filter(|(key, value)| match key.as_str() {
-                        "host" | "username" => valid_text(value),
-                        "port" => valid_port(value),
-                        _ => false,
-                    }).map(|(key, value)| (key.clone(), value.clone())).collect();
+                    let safe = smtp
+                        .iter()
+                        .filter(|(key, value)| match key.as_str() {
+                            "host" | "username" => valid_text(value),
+                            "port" => valid_port(value),
+                            _ => false,
+                        })
+                        .map(|(key, value)| (key.clone(), value.clone()))
+                        .collect();
                     result.insert(key.clone(), Value::Object(safe));
                 }
                 false
@@ -1602,7 +1627,11 @@ mod tests {
     #[test]
     fn email_validator_rejects_all_tenant_writes() {
         let validator = EmailSettingsValidator;
-        for document in [json!({}), json!({"provider": "smtp"}), json!({"enabled": false})] {
+        for document in [
+            json!({}),
+            json!({"provider": "smtp"}),
+            json!({"enabled": false}),
+        ] {
             assert!(validator.validate(&document).is_err());
         }
     }
@@ -1787,7 +1816,8 @@ mod tests {
     async fn malformed_runtime_cache_target_is_redacted_without_claiming_memory_mode() {
         let ctx = cache_context(Some(
             "redis://app:malformed-secret@cache.internal:invalid-port/0",
-        )).await;
+        ))
+        .await;
         let projected = project_settings_document(&ctx, category::CACHE, Value::Null);
         assert_eq!(projected["mode"], "redis");
         assert_eq!(projected["redis_url"], "");
@@ -1965,7 +1995,10 @@ mod tests {
         assert_eq!(expected["redis_host"], "active-cache.internal");
         assert_eq!(expected["redis_port"], 6380);
         assert_eq!(expected["redis_db"], 2);
-        assert_eq!(expected["redis_url"], "redis://app@active-cache.internal:6380/2");
+        assert_eq!(
+            expected["redis_url"],
+            "redis://app@active-cache.internal:6380/2"
+        );
         assert!(!expected.to_string().contains("runtime-secret"));
 
         let mut incoming = expected.clone();
@@ -1975,11 +2008,17 @@ mod tests {
         assert_eq!(stored["redis_host"], "active-cache.internal");
         assert_eq!(stored["redis_port"], 6380);
         assert_eq!(stored["redis_url"], "redis://active-cache.internal:6380/2");
-        assert_eq!(project_settings_document(&ctx, category::CACHE, stored), expected);
-        assert!(prepare_cache_settings_for_write(
-            &ctx,
-            json!({"mode": "redis", "redis_url": "redis://stale-config.internal:6379/0"}),
-        ).is_err());
+        assert_eq!(
+            project_settings_document(&ctx, category::CACHE, stored),
+            expected
+        );
+        assert!(
+            prepare_cache_settings_for_write(
+                &ctx,
+                json!({"mode": "redis", "redis_url": "redis://stale-config.internal:6379/0"}),
+            )
+            .is_err()
+        );
     }
 
     #[tokio::test]
@@ -2197,17 +2236,31 @@ mod tests {
             .unwrap();
         assert_eq!(snapshot.schema_version, 0);
         assert_eq!(snapshot.settings["smtp"]["host"], "active.example.test");
-        assert_eq!(snapshot.settings["reset_base_url"], "https://example.test/reset");
+        assert_eq!(
+            snapshot.settings["reset_base_url"],
+            "https://example.test/reset"
+        );
         assert!(!snapshot.settings.to_string().contains("private-"));
         assert_eq!(
-            project_settings_document(&ctx, category::EMAIL, json!({"smtp_host": "stale.example.test"})),
+            project_settings_document(
+                &ctx,
+                category::EMAIL,
+                json!({"smtp_host": "stale.example.test"})
+            ),
             snapshot.settings
         );
         assert!(matches!(
             SettingsService::update_if_current(
-                &ctx, &bus, tenant, category::EMAIL, json!({"enabled": true}),
-                Some(Uuid::new_v4()), &ValidatorRegistry::default(), 0
-            ).await,
+                &ctx,
+                &bus,
+                tenant,
+                category::EMAIL,
+                json!({"enabled": true}),
+                Some(Uuid::new_v4()),
+                &ValidatorRegistry::default(),
+                0
+            )
+            .await,
             Err(SettingsError::ValidationFailed(_))
         ));
     }

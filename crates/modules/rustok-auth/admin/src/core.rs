@@ -1295,7 +1295,10 @@ mod tests {
         );
         let cleared = prepare_update_user_input(&original, "  ".into(), "ACTIVE".into(), None)
             .expect("explicit name clearing");
-        assert_eq!(serde_json::to_value(cleared).unwrap(), serde_json::json!({"name": ""}));
+        assert_eq!(
+            serde_json::to_value(cleared).unwrap(),
+            serde_json::json!({"name": ""})
+        );
         let role_id = uuid::Uuid::new_v4();
         let target = crate::model::UserRoleTarget {
             id: role_id,

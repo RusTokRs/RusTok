@@ -53,7 +53,10 @@ mod tests {
             blueprint.content.pages.is_some(),
             cfg!(feature = "mod-pages")
         );
-        assert_eq!(blueprint.content.navigation.is_some(), cfg!(feature = "mod-navigation"));
+        assert_eq!(
+            blueprint.content.navigation.is_some(),
+            cfg!(feature = "mod-navigation")
+        );
         if let Some(navigation) = blueprint.content.navigation.as_ref() {
             for (link, enabled) in [
                 ("/", cfg!(feature = "mod-pages")),

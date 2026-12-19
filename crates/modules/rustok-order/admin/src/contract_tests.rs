@@ -8,7 +8,11 @@ mod tests {
         assert!(ui.contains("auth.client_scope_untracked() == scope"));
         assert!(ui.contains("result.me.id != actor.id"));
         assert!(ui.contains("tenant.as_deref() != Some(result.current_tenant.slug.as_str())"));
-        assert_eq!(ui.matches("move |id| selection_is_current(generation, id)").count(), 4);
+        assert_eq!(
+            ui.matches("move |id| selection_is_current(generation, id)")
+                .count(),
+            4
+        );
         assert!(ui.contains("route_generation.update"));
         assert!(ui.contains("if pending || !ready || query == attempted"));
         assert!(helpers.contains("if !selection_is_current(&order_id)"));

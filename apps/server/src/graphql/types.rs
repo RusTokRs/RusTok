@@ -88,7 +88,8 @@ impl Tenant {
                 false
             }
         };
-        let hide_locale_prefix = if let Some(channel) = ctx.data_opt::<rustok_api::ChannelContext>() {
+        let hide_locale_prefix = if let Some(channel) = ctx.data_opt::<rustok_api::ChannelContext>()
+        {
             use rustok_channel_ports::{
                 CHANNEL_LOCALE_PREFIX_READ_CLAIM, ChannelLocalePrefixReadPort,
             };

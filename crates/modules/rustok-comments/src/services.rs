@@ -72,7 +72,9 @@ fn next_comment_revision(current: i64) -> CommentsResult<i64> {
 /// Check a caller's precondition against locked owner state, even for no-ops.
 fn require_comment_revision(expected: i64, actual: i64) -> CommentsResult<()> {
     if expected <= 0 {
-        return Err(CommentsError::Validation("Expected comment revision must be positive".into()));
+        return Err(CommentsError::Validation(
+            "Expected comment revision must be positive".into(),
+        ));
     }
     if actual <= 0 {
         return Err(sea_orm::DbErr::Custom("Invalid stored comment revision".into()).into());
@@ -348,7 +350,9 @@ impl CommentsService {
             let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
 
             let txn = crate::public_read::begin_comment_read_snapshot(&self.db).await?;
-            let comment = self.find_comment_in_tx(&txn, tenant_id, comment_id, false).await?;
+            let comment = self
+                .find_comment_in_tx(&txn, tenant_id, comment_id, false)
+                .await?;
             // The canonical owner cannot determine whether an arbitrary
             // consumer target is publicly visible. Generic COMMENTS_READ
             // therefore authorizes only own comments, not another author's
@@ -421,15 +425,22 @@ impl CommentsService {
             ));
         }
         let locale = normalize_locale(&input.locale)?;
-        let candidate = self.find_comment_in_tx(txn, tenant_id, comment_id, false).await?;
+        let candidate = self
+            .find_comment_in_tx(txn, tenant_id, comment_id, false)
+            .await?;
         self.enforce_owned_scope(&security, Action::Update, candidate.author_id)?;
-        let (thread, existing) = self.lock_live_comment_in_tx(txn, tenant_id, candidate).await?;
+        let (thread, existing) = self
+            .lock_live_comment_in_tx(txn, tenant_id, candidate)
+            .await?;
         self.enforce_owned_scope(&security, Action::Update, existing.author_id)?;
         require_comment_revision(input.expected_revision, existing.revision)?;
 
         if let Some(body) = input.body {
             let body = serialize_comment_body(body)?;
-            if self.upsert_body_in_tx(txn, comment_id, &locale, body).await? {
+            if self
+                .upsert_body_in_tx(txn, comment_id, &locale, body)
+                .await?
+            {
                 let mut active: comment::ActiveModel = existing.clone().into();
                 active.revision = Set(next_comment_revision(existing.revision)?);
                 active.updated_at = Set(Utc::now().into());
@@ -445,7 +456,8 @@ impl CommentsService {
                         target_id: thread.target_id,
                         author_id: existing.author_id,
                     },
-                ).await?;
+                )
+                .await?;
             }
         }
 
@@ -465,8 +477,14 @@ impl CommentsService {
         let started = Instant::now();
         let result = async {
             let txn = self.db.begin().await?;
-            self.delete_comment_record_in_tx(&txn, tenant_id, security, comment_id, expected_revision)
-                .await?;
+            self.delete_comment_record_in_tx(
+                &txn,
+                tenant_id,
+                security,
+                comment_id,
+                expected_revision,
+            )
+            .await?;
             txn.commit().await?;
             Ok(())
         }
@@ -485,7 +503,8 @@ impl CommentsService {
         expected_revision: Option<i64>,
     ) -> CommentsResult<()> {
         self.delete_comment_record_in_tx(txn, tenant_id, security, comment_id, expected_revision)
-            .await.map(|_| ())
+            .await
+            .map(|_| ())
     }
 
     #[instrument(skip(self, txn, security), fields(tenant_id = %tenant_id, comment_id = %comment_id))]
@@ -509,11 +528,17 @@ impl CommentsService {
         }
         // Only a trusted system compensation may delete without a reviewed revision.
         if expected_revision.is_none() && security.actor_kind != SecurityActorKind::System {
-            return Err(CommentsError::Validation("Expected comment revision is required".into()));
+            return Err(CommentsError::Validation(
+                "Expected comment revision is required".into(),
+            ));
         }
-        let candidate = self.find_comment_in_tx(txn, tenant_id, comment_id, false).await?;
+        let candidate = self
+            .find_comment_in_tx(txn, tenant_id, comment_id, false)
+            .await?;
         self.enforce_owned_scope(&security, Action::Delete, candidate.author_id)?;
-        let (thread, existing) = self.lock_live_comment_in_tx(txn, tenant_id, candidate).await?;
+        let (thread, existing) = self
+            .lock_live_comment_in_tx(txn, tenant_id, candidate)
+            .await?;
         self.enforce_owned_scope(&security, Action::Delete, existing.author_id)?;
         if let Some(expected) = expected_revision {
             require_comment_revision(expected, existing.revision)?;
@@ -561,7 +586,9 @@ impl CommentsService {
             .find_also_related(comment_thread::Entity)
             .one(&self.db)
             .await?
-        else { return Ok(None); };
+        else {
+            return Ok(None);
+        };
         if thread.tenant_id != tenant_id {
             return Ok(None);
         }
@@ -1104,13 +1131,19 @@ impl CommentsService {
         }
         self.enforce_moderation_scope(&security)?;
         if expected_revision <= 0 {
-            return Err(CommentsError::Validation("Expected comment revision must be positive".into()));
+            return Err(CommentsError::Validation(
+                "Expected comment revision must be positive".into(),
+            ));
         }
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
 
-        let candidate = self.find_comment_in_tx(txn, tenant_id, comment_id, false).await?;
-        let (thread, existing) = self.lock_live_comment_in_tx(txn, tenant_id, candidate).await?;
+        let candidate = self
+            .find_comment_in_tx(txn, tenant_id, comment_id, false)
+            .await?;
+        let (thread, existing) = self
+            .lock_live_comment_in_tx(txn, tenant_id, candidate)
+            .await?;
         require_comment_revision(expected_revision, existing.revision)?;
         if existing.status != status {
             let old_status = comment_status_wire(existing.status);
@@ -1161,9 +1194,16 @@ impl CommentsService {
         let started = Instant::now();
         let result = async {
             let txn = self.db.begin().await?;
-            let thread = self.set_thread_status_in_tx(
-                &txn, tenant_id, security, thread_id, status, expected_revision,
-            ).await?;
+            let thread = self
+                .set_thread_status_in_tx(
+                    &txn,
+                    tenant_id,
+                    security,
+                    thread_id,
+                    status,
+                    expected_revision,
+                )
+                .await?;
             txn.commit().await?;
             Ok(thread)
         }
@@ -1215,7 +1255,8 @@ impl CommentsService {
             .one(txn)
             .await?
             .ok_or_else(missing)?;
-        let thread = Self::apply_locked_thread_status(txn, thread, status, expected_revision).await?;
+        let thread =
+            Self::apply_locked_thread_status(txn, thread, status, expected_revision).await?;
         Ok(Self::map_thread_summary(thread))
     }
 
@@ -1227,10 +1268,14 @@ impl CommentsService {
         expected_revision: i64,
     ) -> CommentsResult<comment_thread::Model> {
         if expected_revision <= 0 {
-            return Err(CommentsError::Validation("Expected thread status revision must be positive".into()));
+            return Err(CommentsError::Validation(
+                "Expected thread status revision must be positive".into(),
+            ));
         }
         if thread.status_revision <= 0 {
-            return Err(sea_orm::DbErr::Custom("Invalid stored thread status revision".into()).into());
+            return Err(
+                sea_orm::DbErr::Custom("Invalid stored thread status revision".into()).into(),
+            );
         }
         if expected_revision != thread.status_revision {
             return Err(CommentsError::StaleRevision {
@@ -1242,7 +1287,9 @@ impl CommentsService {
             return Ok(thread);
         }
 
-        let revision = thread.status_revision.checked_add(1)
+        let revision = thread
+            .status_revision
+            .checked_add(1)
             .ok_or_else(|| sea_orm::DbErr::Custom("Thread status revision exhausted".into()))?;
         let mut active: comment_thread::ActiveModel = thread.into();
         active.status = Set(status);
@@ -1583,7 +1630,10 @@ impl CommentsService {
         }
     }
 
-    pub(crate) fn enforce_moderation_scope(&self, security: &SecurityContext) -> CommentsResult<()> {
+    pub(crate) fn enforce_moderation_scope(
+        &self,
+        security: &SecurityContext,
+    ) -> CommentsResult<()> {
         if self.can_moderate(security) {
             return Ok(());
         }
@@ -2068,22 +2118,47 @@ mod richtext_validation_tests {
         assert_eq!(load().await.revision, 3);
 
         for body in [Some(test_document("stale body")), None] {
-            let error = service.update_comment(
-                tenant_id, author.clone(), created.id,
-                UpdateCommentInput { expected_revision: 2, locale: "en".into(), body },
-            ).await.expect_err("stale update must fail, including a no-op");
-            assert!(matches!(error, CommentsError::StaleRevision { expected: 2, actual: 3 }));
+            let error = service
+                .update_comment(
+                    tenant_id,
+                    author.clone(),
+                    created.id,
+                    UpdateCommentInput {
+                        expected_revision: 2,
+                        locale: "en".into(),
+                        body,
+                    },
+                )
+                .await
+                .expect_err("stale update must fail, including a no-op");
+            assert!(matches!(
+                error,
+                CommentsError::StaleRevision {
+                    expected: 2,
+                    actual: 3
+                }
+            ));
         }
         assert!(matches!(
-            service.delete_comment(tenant_id, author.clone(), created.id, Some(2)).await,
-            Err(CommentsError::StaleRevision { expected: 2, actual: 3 })
+            service
+                .delete_comment(tenant_id, author.clone(), created.id, Some(2))
+                .await,
+            Err(CommentsError::StaleRevision {
+                expected: 2,
+                actual: 3
+            })
         ));
         assert!(matches!(
-            service.delete_comment(tenant_id, author.clone(), created.id, None).await,
+            service
+                .delete_comment(tenant_id, author.clone(), created.id, None)
+                .await,
             Err(CommentsError::Validation(_))
         ));
         assert_eq!(load().await.revision, 3);
-        let current = service.get_comment(tenant_id, author.clone(), created.id, "en", None).await.unwrap();
+        let current = service
+            .get_comment(tenant_id, author.clone(), created.id, "en", None)
+            .await
+            .unwrap();
         assert_eq!(current.body_text, "second");
         assert_eq!(current.revision, Some(3));
 

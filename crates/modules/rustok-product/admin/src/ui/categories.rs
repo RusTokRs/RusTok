@@ -7,8 +7,8 @@ use rustok_grid_leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Label, Textarea};
 
-use crate::catalog_transport;
 use super::category_image::CategoryImageEditor;
+use crate::catalog_transport;
 use crate::core::{
     CategoryTreeRowViewModel, build_category_tree, build_category_tree_row_view_models,
     category_create_rule_json, filter_product_categories, flatten_category_tree,
@@ -84,7 +84,11 @@ fn CategoryTreeGrid(
         }
     }
 
-    let image_label = StoredValue::new(crate::i18n::t(locale.as_deref(), "product-category-image-title", "Category image"));
+    let image_label = StoredValue::new(crate::i18n::t(
+        locale.as_deref(),
+        "product-category-image-title",
+        "Category image",
+    ));
     let cell_renderer = Callback::new(move |(row, col_id): (CategoryTreeRowViewModel, String)| {
         match col_id.as_str() {
             "category" => {

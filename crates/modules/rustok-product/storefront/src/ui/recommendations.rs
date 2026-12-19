@@ -1,6 +1,8 @@
 //! Product mounts live recommendation rails beside its buyer controls.
 use leptos::prelude::*;
-use rustok_product_relations_storefront::{ProductRecommendations, RecommendationKind, RelatedProducts};
+use rustok_product_relations_storefront::{
+    ProductRecommendations, RecommendationKind, RelatedProducts,
+};
 
 pub(super) fn rails(
     route_base: String,
@@ -8,12 +10,10 @@ pub(super) fn rails(
     currency: Option<String>,
     recommendations: ProductRecommendations,
 ) -> impl IntoView {
-    let related = crate::core::related_product_links(
-        &route_base, currency.clone(), recommendations.related,
-    );
-    let accessories = crate::core::related_product_links(
-        &route_base, currency, recommendations.accessories,
-    );
+    let related =
+        crate::core::related_product_links(&route_base, currency.clone(), recommendations.related);
+    let accessories =
+        crate::core::related_product_links(&route_base, currency, recommendations.accessories);
     view! {
         <RelatedProducts items=accessories locale=locale.clone() kind=RecommendationKind::Accessories />
         <RelatedProducts items=related locale />
@@ -64,7 +64,9 @@ pub(super) mod client {
                     ticket = (state.generation < u64::MAX).then_some(state.generation);
                 }
             });
-            let Some(ticket) = ticket else { return; };
+            let Some(ticket) = ticket else {
+                return;
+            };
             if !self.cart.quote_context_ready_untracked() {
                 return;
             }
@@ -75,10 +77,18 @@ pub(super) mod client {
                     return;
                 }
                 let Ok(products) = crate::transport::refresh_recommendation_prices(
-                    owner.product_id, owner.locale.clone(), currency.clone(),
-                ).await else { return; };
+                    owner.product_id,
+                    owner.locale.clone(),
+                    currency.clone(),
+                )
+                .await
+                else {
+                    return;
+                };
                 if owner.current(ticket, currency.as_deref(), stamp) {
-                    owner.display.update(|state| state.settled = Some((stamp, products)));
+                    owner
+                        .display
+                        .update(|state| state.settled = Some((stamp, products)));
                 }
             });
         }
@@ -86,7 +96,8 @@ pub(super) mod client {
         fn current(&self, ticket: u64, currency: Option<&str>, stamp: BuyerQuoteCycle) -> bool {
             self.display.with_untracked(|state| {
                 state.mounted && state.generation == ticket && state.currency.as_deref() == currency
-            }) && self.cart.quote_context_ready_untracked() && untrack(|| scope_stamp(self.cart)) == stamp
+            }) && self.cart.quote_context_ready_untracked()
+                && untrack(|| scope_stamp(self.cart)) == stamp
         }
     }
 
@@ -100,8 +111,11 @@ pub(super) mod client {
         if article_id != snapshot.product.id {
             return None;
         }
-        let root = article.query_selector("[data-product-recommendations-seed]").ok()??
-            .dyn_into::<web_sys::HtmlElement>().ok()?;
+        let root = article
+            .query_selector("[data-product-recommendations-seed]")
+            .ok()??
+            .dyn_into::<web_sys::HtmlElement>()
+            .ok()?;
         let encoded = root.get_attribute("data-product-recommendations-seed")?;
         if encoded.len() > 2 * 1024 * 1024 {
             return None;
@@ -109,9 +123,9 @@ pub(super) mod client {
         let seed: ProductRecommendations = serde_json::from_str(&encoded).ok()?;
         let product_id = uuid::Uuid::parse_str(&snapshot.product.id).ok()?;
         let route = &snapshot.route;
-        let route_base = route.module_route_base(
-            &crate::core::resolve_route_segment(route.route_segment.as_deref()),
-        );
+        let route_base = route.module_route_base(&crate::core::resolve_route_segment(
+            route.route_segment.as_deref(),
+        ));
         let locale = route.locale.clone();
         let display = ArcRwSignal::new(Display {
             mounted: true,
@@ -132,19 +146,40 @@ pub(super) mod client {
                     {
                         seed.clone()
                     } else {
-                        let fresh = display.settled.as_ref()
-                            .filter(|(stamp, _)| cart.quote_context_ready() && scope_stamp(cart) == *stamp)
+                        let fresh = display
+                            .settled
+                            .as_ref()
+                            .filter(|(stamp, _)| {
+                                cart.quote_context_ready() && scope_stamp(cart) == *stamp
+                            })
                             .map(|(_, recommendations)| recommendations);
-                        crate::core::reprice_recommendation_cards(&seed, fresh, display.currency.as_deref())
+                        crate::core::reprice_recommendation_cards(
+                            &seed,
+                            fresh,
+                            display.currency.as_deref(),
+                        )
                     };
-                    rails(route_base.clone(), locale.clone(), display.currency, projected)
+                    rails(
+                        route_base.clone(),
+                        locale.clone(),
+                        display.currency,
+                        projected,
+                    )
                 }
             })
         };
-        let refresh = RecommendationRefresh { display: display.clone(), product_id, locale: snapshot.route.locale.clone(), cart };
-        Some((refresh, Box::new(move || {
-            display.update(|state| state.mounted = false);
-            drop(handle);
-        })))
+        let refresh = RecommendationRefresh {
+            display: display.clone(),
+            product_id,
+            locale: snapshot.route.locale.clone(),
+            cart,
+        };
+        Some((
+            refresh,
+            Box::new(move || {
+                display.update(|state| state.mounted = false);
+                drop(handle);
+            }),
+        ))
     }
 }

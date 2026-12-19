@@ -1030,7 +1030,13 @@ mod tests {
         };
         let json = serde_json::to_value(input).unwrap();
         assert_eq!(json.get("sku"), Some(&serde_json::Value::Null));
-        for field in ["imageId", "barcode", "shippingProfileSlug", "weight", "weightUnit"] {
+        for field in [
+            "imageId",
+            "barcode",
+            "shippingProfileSlug",
+            "weight",
+            "weightUnit",
+        ] {
             assert!(
                 json.get(field).is_none(),
                 "Untouched field must be omitted: {field}"

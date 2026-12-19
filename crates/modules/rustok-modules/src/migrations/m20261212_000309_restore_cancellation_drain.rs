@@ -1,14 +1,16 @@
 //! Irreversible restore admission closure; retain holds until a future cleanup receipt.
+use crate::backend::SupportedBackend;
 use sea_orm::ConnectionTrait;
 use sea_orm_migration::prelude::*;
-use crate::backend::SupportedBackend;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
@@ -18,7 +20,10 @@ impl MigrationTrait for Migration {
             SupportedBackend::Sqlite => ("TEXT", "TEXT"),
         };
         if backend == SupportedBackend::Postgres {
-            db.execute_unprepared("LOCK TABLE module_artifact_data_snapshot_holds IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            db.execute_unprepared(
+                "LOCK TABLE module_artifact_data_snapshot_holds IN ACCESS EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
         }
         db.execute_unprepared(&format!(
             "ALTER TABLE module_artifact_data_snapshot_holds ADD COLUMN drain_cancel_id {id} NULL;
@@ -137,6 +142,8 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Restore cancellation admission cannot be reopened safely".into()))
+        Err(DbErr::Migration(
+            "Restore cancellation admission cannot be reopened safely".into(),
+        ))
     }
 }

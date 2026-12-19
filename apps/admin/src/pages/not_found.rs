@@ -44,6 +44,9 @@ mod tests {
             provide_context(response.clone());
             mark_route_not_found();
         });
-        assert_eq!(response.0.read().status, Some(axum::http::StatusCode::NOT_FOUND));
+        assert_eq!(
+            response.0.read().status,
+            Some(axum::http::StatusCode::NOT_FOUND)
+        );
     }
 }

@@ -47,7 +47,11 @@ pub(super) fn available_search_scopes(
 ) -> Vec<SearchScope> {
     SearchScope::ALL_SCOPES
         .into_iter()
-        .filter(|scope| scope.source_module().is_none_or(|slug| enabled.contains(slug)))
+        .filter(|scope| {
+            scope
+                .source_module()
+                .is_none_or(|slug| enabled.contains(slug))
+        })
         .collect()
 }
 
@@ -64,8 +68,7 @@ pub(super) fn admitted_default_scope(
 }
 
 pub(super) fn build_header_links(locale: &str) -> (String, String) {
-    let locale = rustok_ui_i18n::normalize_locale_tag(locale)
-        .unwrap_or_else(|| "en".to_string());
+    let locale = rustok_ui_i18n::normalize_locale_tag(locale).unwrap_or_else(|| "en".to_string());
     let context = rustok_ui_core::UiRouteContext {
         locale: Some(locale.clone()),
         ..Default::default()
@@ -165,9 +168,18 @@ mod tests {
         assert_eq!(available_search_scopes(&HashSet::new()), [SearchScope::All]);
         let enabled = HashSet::from(["forum".to_string(), "blog".to_string()]);
         let scopes = available_search_scopes(&enabled);
-        assert_eq!(scopes, [SearchScope::Forum, SearchScope::Blog, SearchScope::All]);
+        assert_eq!(
+            scopes,
+            [SearchScope::Forum, SearchScope::Blog, SearchScope::All]
+        );
         assert_eq!(admitted_default_scope(None, &scopes), SearchScope::All);
-        assert_eq!(admitted_default_scope(Some("forum"), &scopes), SearchScope::Forum);
-        assert_eq!(admitted_default_scope(Some("products"), &scopes), SearchScope::All);
+        assert_eq!(
+            admitted_default_scope(Some("forum"), &scopes),
+            SearchScope::Forum
+        );
+        assert_eq!(
+            admitted_default_scope(Some("products"), &scopes),
+            SearchScope::All
+        );
     }
 }

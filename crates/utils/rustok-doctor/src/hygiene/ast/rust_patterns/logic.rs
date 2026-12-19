@@ -2,7 +2,10 @@ use super::{RustPatternVisitor, local_path_name, predicate_method_name, strip_pa
 use crate::catalog::rule::*;
 use crate::hygiene::flow_diagnostics;
 use syn::spanned::Spanned;
-use syn::{BinOp, Block, Expr, ExprBinary, ExprForLoop, ExprIf, ExprMatch, ExprMethodCall, ExprStruct, Ident, Lit, Pat, Stmt, UnOp};
+use syn::{
+    BinOp, Block, Expr, ExprBinary, ExprForLoop, ExprIf, ExprMatch, ExprMethodCall, ExprStruct,
+    Ident, Lit, Pat, Stmt, UnOp,
+};
 
 #[derive(PartialEq, Eq)]
 enum Predicate<'a> {
@@ -30,7 +33,10 @@ fn predicate(expr: &Expr) -> Option<(Predicate<'_>, bool)> {
                 BinOp::Ne(_) => false,
                 _ => return None,
             };
-            Some((Predicate::Equality(name(&binary.left)?, name(&binary.right)?), positive))
+            Some((
+                Predicate::Equality(name(&binary.left)?, name(&binary.right)?),
+                positive,
+            ))
         }
         _ => None,
     }
@@ -100,7 +106,8 @@ fn result_constructor(expr: &Expr, constructor: &str) -> bool {
 }
 
 fn literal(expr: &Expr) -> bool {
-    !super::conditional_expression(expr) && matches!(strip_parens(expr), Expr::Lit(value) if value.attrs.is_empty() && matches!(&value.lit, Lit::Bool(_) | Lit::Int(_) | Lit::Float(_) | Lit::Str(_) | Lit::Char(_) | Lit::Byte(_)))
+    !super::conditional_expression(expr)
+        && matches!(strip_parens(expr), Expr::Lit(value) if value.attrs.is_empty() && matches!(&value.lit, Lit::Bool(_) | Lit::Int(_) | Lit::Float(_) | Lit::Str(_) | Lit::Char(_) | Lit::Byte(_)))
 }
 
 fn simple_operand(expr: &Expr) -> bool {
@@ -123,7 +130,10 @@ fn local_binding(statement: &Stmt) -> Option<(&Ident, &Expr)> {
         return None;
     };
     let init = local.init.as_ref()?;
-    if !binding.attrs.is_empty() || binding.by_ref.is_some() || binding.subpat.is_some() || init.diverge.is_some()
+    if !binding.attrs.is_empty()
+        || binding.by_ref.is_some()
+        || binding.subpat.is_some()
+        || init.diverge.is_some()
         || super::conditional_expression(&init.expr)
     {
         return None;
@@ -187,7 +197,11 @@ fn parse_simple_call(expr: &Expr) -> Option<ParsedSimpleCall<'_>> {
         Expr::MethodCall(call)
             if call.attrs.is_empty() && call.turbofish.is_none() && call.args.len() == 1 =>
         {
-            (Some(call.receiver.as_ref()), &call.method, call.args.first()?)
+            (
+                Some(call.receiver.as_ref()),
+                &call.method,
+                call.args.first()?,
+            )
         }
         Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 => {
             (None, name(&call.func)?, call.args.first()?)
@@ -219,14 +233,24 @@ fn mutation_name(method: &Ident) -> bool {
     let method = method.to_string();
     ["save", "insert", "update", "delete", "remove", "persist"]
         .iter()
-        .any(|prefix| method == *prefix || method.strip_prefix(*prefix).is_some_and(|suffix| suffix.starts_with('_')))
+        .any(|prefix| {
+            method == *prefix
+                || method
+                    .strip_prefix(*prefix)
+                    .is_some_and(|suffix| suffix.starts_with('_'))
+        })
 }
 
 fn admission_name(method: &Ident) -> bool {
     let method = method.to_string();
     ["authorize", "is_authorized", "can_access", "has_permission"]
         .iter()
-        .any(|prefix| method == *prefix || method.strip_prefix(*prefix).is_some_and(|suffix| suffix.starts_with('_')))
+        .any(|prefix| {
+            method == *prefix
+                || method
+                    .strip_prefix(*prefix)
+                    .is_some_and(|suffix| suffix.starts_with('_'))
+        })
 }
 
 fn fallible_mutation(statement: &Stmt) -> Option<SimpleCall<'_>> {
@@ -264,7 +288,9 @@ fn checked_receiver(statement: &Stmt) -> Option<&Ident> {
     let Expr::MethodCall(check) = strip_parens(rejection_guard(statement)?) else {
         return None;
     };
-    if !check.attrs.is_empty() || !check.args.is_empty() || check.turbofish.is_some()
+    if !check.attrs.is_empty()
+        || !check.args.is_empty()
+        || check.turbofish.is_some()
         || !matches!(check.method.to_string().as_str(), "is_none" | "is_err")
     {
         return None;
@@ -287,9 +313,11 @@ fn unwrapped_receiver(statement: &Stmt) -> Option<&Ident> {
     let Expr::MethodCall(call) = strip_parens(expr) else {
         return None;
     };
-    if !call.attrs.is_empty() || call.turbofish.is_some()
+    if !call.attrs.is_empty()
+        || call.turbofish.is_some()
         || !(call.method == "unwrap" && call.args.is_empty()
-            || call.method == "expect" && call.args.len() == 1
+            || call.method == "expect"
+                && call.args.len() == 1
                 && matches!(call.args.first().map(strip_parens), Some(Expr::Lit(lit)) if lit.attrs.is_empty() && matches!(&lit.lit, Lit::Str(_))))
     {
         return None;
@@ -299,8 +327,10 @@ fn unwrapped_receiver(statement: &Stmt) -> Option<&Ident> {
 
 fn successful_exit(statement: &Stmt) -> bool {
     match statement {
-        Stmt::Expr(Expr::Return(ret), _) if ret.attrs.is_empty() =>
-            ret.expr.as_deref().is_some_and(|expr| result_constructor(expr, "Ok")),
+        Stmt::Expr(Expr::Return(ret), _) if ret.attrs.is_empty() => ret
+            .expr
+            .as_deref()
+            .is_some_and(|expr| result_constructor(expr, "Ok")),
         Stmt::Expr(expr, None) => result_constructor(expr, "Ok"),
         _ => false,
     }
@@ -315,7 +345,6 @@ fn assignment(statement: &Stmt) -> Option<(&Ident, &Expr)> {
     }
     Some((name(&assign.left)?, &assign.right))
 }
-
 
 fn bool_literal(expr: &Expr) -> bool {
     matches!(strip_parens(expr), Expr::Lit(value) if value.attrs.is_empty() && matches!(&value.lit, Lit::Bool(_)))
@@ -339,8 +368,7 @@ pub(in crate::hygiene) fn validation_result_replacement<'a>(
 
 fn changed_name(statement: &Stmt) -> Option<&Ident> {
     let (binding, value) = replacement(statement)?;
-    (literal(value) || name(value).is_some_and(|other| other != binding))
-        .then_some(binding)
+    (literal(value) || name(value).is_some_and(|other| other != binding)).then_some(binding)
 }
 
 fn validation_call(expr: &Expr) -> Option<SimpleCall<'_>> {
@@ -371,18 +399,24 @@ pub(in crate::hygiene) fn stale_validation_pair<'a>(
         (first, rest.first())
     } else if let Some((decision, expr)) = local_binding(first)
         && let Some(check) = validation_call(expr)
-        && check.argument == changed && decision != changed
-        && check.receiver != Some(changed) && check.argument != decision
+        && check.argument == changed
+        && decision != changed
+        && check.receiver != Some(changed)
+        && check.argument != decision
         && check.receiver != Some(decision)
-        && rest.first().filter(|stmt| !super::conditional_statement(stmt))
-            .and_then(negative_name_guard) == Some(decision)
+        && rest
+            .first()
+            .filter(|stmt| !super::conditional_statement(stmt))
+            .and_then(negative_name_guard)
+            == Some(decision)
     {
         (&rest[0], rest.get(1))
     } else {
         return None;
     };
     let target = target.filter(|stmt| !super::conditional_statement(stmt))?;
-    fallible_mutation(target).is_some_and(|call| call.argument == changed)
+    fallible_mutation(target)
+        .is_some_and(|call| call.argument == changed)
         .then_some((guard_statement, target))
 }
 
@@ -407,7 +441,9 @@ fn transaction_finalizer(statement: &Stmt) -> Option<&Ident> {
     let Expr::MethodCall(call) = expression else {
         return None;
     };
-    if !call.attrs.is_empty() || call.turbofish.is_some() || !call.args.is_empty()
+    if !call.attrs.is_empty()
+        || call.turbofish.is_some()
+        || !call.args.is_empty()
         || !(call.method == "commit" || call.method == "rollback")
     {
         return None;
@@ -428,7 +464,9 @@ fn retry_on_error(statement: &Stmt) -> Option<(&Ident, SimpleCall<'_>)> {
     let Expr::MethodCall(check) = strip_parens(&guard.cond) else {
         return None;
     };
-    if !check.attrs.is_empty() || check.turbofish.is_some() || !check.args.is_empty()
+    if !check.attrs.is_empty()
+        || check.turbofish.is_some()
+        || !check.args.is_empty()
         || check.method != "is_err"
     {
         return None;
@@ -446,7 +484,8 @@ fn success_field_receiver(statement: &Stmt) -> Option<&Ident> {
     let Stmt::Expr(Expr::Assign(assign), Some(_)) = statement else {
         return None;
     };
-    if !assign.attrs.is_empty() || !matches!(strip_parens(&assign.right),
+    if !assign.attrs.is_empty()
+        || !matches!(strip_parens(&assign.right),
         Expr::Lit(value) if value.attrs.is_empty() && matches!(&value.lit, Lit::Bool(value) if value.value))
     {
         return None;
@@ -457,12 +496,16 @@ fn success_field_receiver(statement: &Stmt) -> Option<&Ident> {
     let syn::Member::Named(member) = &field.member else {
         return None;
     };
-    if !field.attrs.is_empty() || !matches!(member.to_string().as_str(), "completed" | "committed" | "saved" | "success" | "is_complete" | "is_saved") {
+    if !field.attrs.is_empty()
+        || !matches!(
+            member.to_string().as_str(),
+            "completed" | "committed" | "saved" | "success" | "is_complete" | "is_saved"
+        )
+    {
         return None;
     }
     name(&field.base)
 }
-
 
 fn constructor_argument<'a>(expr: &'a Expr, constructor: &str) -> Option<&'a Expr> {
     if super::conditional_expression(expr) {
@@ -474,8 +517,11 @@ fn constructor_argument<'a>(expr: &'a Expr, constructor: &str) -> Option<&'a Exp
     let Expr::Path(path) = strip_parens(&call.func) else {
         return None;
     };
-    if !call.attrs.is_empty() || !path.attrs.is_empty() || path.qself.is_some()
-        || !path.path.is_ident(constructor) || call.args.len() != 1
+    if !call.attrs.is_empty()
+        || !path.attrs.is_empty()
+        || path.qself.is_some()
+        || !path.path.is_ident(constructor)
+        || call.args.len() != 1
     {
         return None;
     }
@@ -486,8 +532,10 @@ fn variant_pattern<'a>(pat: &'a Pat, variant: &str) -> Option<&'a Pat> {
     let Pat::TupleStruct(pattern) = pat else {
         return None;
     };
-    if !pattern.attrs.is_empty() || pattern.qself.is_some()
-        || !pattern.path.is_ident(variant) || pattern.elems.len() != 1
+    if !pattern.attrs.is_empty()
+        || pattern.qself.is_some()
+        || !pattern.path.is_ident(variant)
+        || pattern.elems.len() != 1
     {
         return None;
     }
@@ -498,7 +546,9 @@ fn plain_pattern(pat: &Pat) -> Option<&Ident> {
     let Pat::Ident(binding) = pat else {
         return None;
     };
-    if !binding.attrs.is_empty() || binding.by_ref.is_some() || binding.mutability.is_some()
+    if !binding.attrs.is_empty()
+        || binding.by_ref.is_some()
+        || binding.mutability.is_some()
         || binding.subpat.is_some()
     {
         return None;
@@ -530,7 +580,9 @@ fn true_literal(expr: &Expr) -> bool {
 }
 
 fn literal_default(expr: &Expr) -> bool {
-    if literal(expr) || matches!(strip_parens(expr), Expr::Tuple(tuple) if tuple.attrs.is_empty() && tuple.elems.is_empty()) {
+    if literal(expr)
+        || matches!(strip_parens(expr), Expr::Tuple(tuple) if tuple.attrs.is_empty() && tuple.elems.is_empty())
+    {
         return true;
     }
     matches!(strip_parens(expr), Expr::Call(call) if call.attrs.is_empty() && call.args.is_empty()
@@ -548,7 +600,9 @@ fn unchecked_upper_bound(statement: &Stmt) -> Option<(&Ident, &Ident)> {
     let Expr::MethodCall(length) = strip_parens(&comparison.right) else {
         return None;
     };
-    if !length.attrs.is_empty() || length.method != "len" || !length.args.is_empty()
+    if !length.attrs.is_empty()
+        || length.method != "len"
+        || !length.args.is_empty()
         || length.turbofish.is_some()
     {
         return None;
@@ -585,7 +639,9 @@ fn clone_receiver(expr: &Expr) -> Option<&Ident> {
     let Expr::MethodCall(call) = strip_parens(expr) else {
         return None;
     };
-    if !call.attrs.is_empty() || call.method != "clone" || !call.args.is_empty()
+    if !call.attrs.is_empty()
+        || call.method != "clone"
+        || !call.args.is_empty()
         || call.turbofish.is_some()
     {
         return None;
@@ -602,7 +658,6 @@ fn returned_ok_name(statement: &Stmt) -> Option<&Ident> {
     name(constructor_argument(expr, "Ok")?)
 }
 
-
 fn field_name(expr: &Expr) -> Option<(&Ident, &Ident)> {
     let Expr::Field(field) = strip_parens(expr) else {
         return None;
@@ -617,16 +672,27 @@ fn field_name(expr: &Expr) -> Option<(&Ident, &Ident)> {
 }
 
 fn identity_field(field: &Ident) -> bool {
-    matches!(field.to_string().as_str(),
-        "tenant_id" | "organization_id" | "owner_id" | "user_id" | "actor_id" | "account_id"
-        | "channel_id" | "seller_id" | "order_id")
+    matches!(
+        field.to_string().as_str(),
+        "tenant_id"
+            | "organization_id"
+            | "owner_id"
+            | "user_id"
+            | "actor_id"
+            | "account_id"
+            | "channel_id"
+            | "seller_id"
+            | "order_id"
+    )
 }
 
 fn missing_field(expr: &Expr) -> Option<(&Ident, &Ident)> {
     let Expr::MethodCall(call) = strip_parens(expr) else {
         return None;
     };
-    if !call.attrs.is_empty() || !call.args.is_empty() || call.turbofish.is_some()
+    if !call.attrs.is_empty()
+        || !call.args.is_empty()
+        || call.turbofish.is_some()
         || !(call.method == "is_none" || call.method == "is_empty")
     {
         return None;
@@ -660,7 +726,9 @@ fn nonempty_rejection_receiver(statement: &Stmt) -> Option<&Ident> {
     let Expr::MethodCall(call) = strip_parens(&negated.expr) else {
         return None;
     };
-    if !call.attrs.is_empty() || call.method != "is_empty" || !call.args.is_empty()
+    if !call.attrs.is_empty()
+        || call.method != "is_empty"
+        || !call.args.is_empty()
         || call.turbofish.is_some()
     {
         return None;
@@ -700,14 +768,23 @@ fn explicit_identity_default(expr: &Expr) -> bool {
     let Expr::Path(path) = strip_parens(&call.func) else {
         return false;
     };
-    call.attrs.is_empty() && call.args.is_empty() && path.attrs.is_empty()
+    call.attrs.is_empty()
+        && call.args.is_empty()
+        && path.attrs.is_empty()
         && path.qself.is_none()
-        && super::path_matches(&path.path, &[
-            "Default::default", "std::default::Default::default", "core::default::Default::default",
-            "Uuid::nil", "uuid::Uuid::nil", "Uuid::default", "uuid::Uuid::default",
-        ])
+        && super::path_matches(
+            &path.path,
+            &[
+                "Default::default",
+                "std::default::Default::default",
+                "core::default::Default::default",
+                "Uuid::nil",
+                "uuid::Uuid::nil",
+                "Uuid::default",
+                "uuid::Uuid::default",
+            ],
+        )
 }
-
 
 fn named(expr: &Expr, candidates: &[&str]) -> bool {
     name(expr).is_some_and(|ident| candidates.contains(&ident.to_string().as_str()))
@@ -732,14 +809,34 @@ fn unit_suffix(ident: &Ident) -> Option<(&'static str, &'static str)> {
 }
 
 fn percentage_name(expr: &Expr) -> bool {
-    named(expr, &["percent", "percentage", "discount_percent", "tax_percent", "rate_percent"])
+    named(
+        expr,
+        &[
+            "percent",
+            "percentage",
+            "discount_percent",
+            "tax_percent",
+            "rate_percent",
+        ],
+    )
 }
 
 fn money_name(expr: &Expr) -> bool {
-    named(expr, &[
-        "price_cents", "amount_cents", "total_cents", "balance_cents", "cost_cents",
-        "price_minor", "amount_minor", "total_minor", "balance_minor", "cost_minor",
-    ])
+    named(
+        expr,
+        &[
+            "price_cents",
+            "amount_cents",
+            "total_cents",
+            "balance_cents",
+            "cost_cents",
+            "price_minor",
+            "amount_minor",
+            "total_minor",
+            "balance_minor",
+            "cost_minor",
+        ],
+    )
 }
 
 fn number_is(expr: &Expr, expected: u128) -> bool {
@@ -753,7 +850,8 @@ fn zero_or_default_checked_fallback(item: &ExprMethodCall) -> bool {
         return false;
     }
     let fallback = (item.method == "unwrap_or_default" && item.args.is_empty())
-        || (item.method == "unwrap_or" && item.args.len() == 1
+        || (item.method == "unwrap_or"
+            && item.args.len() == 1
             && item.args.first().is_some_and(|arg| number_is(arg, 0)));
     if !fallback {
         return false;
@@ -761,20 +859,32 @@ fn zero_or_default_checked_fallback(item: &ExprMethodCall) -> bool {
     let Expr::MethodCall(checked) = strip_parens(&item.receiver) else {
         return false;
     };
-    checked.attrs.is_empty() && checked.turbofish.is_none() && checked.args.len() == 1
+    checked.attrs.is_empty()
+        && checked.turbofish.is_none()
+        && checked.args.len() == 1
         && name(&checked.receiver).is_some()
         && checked.args.first().is_some_and(simple_operand)
-        && matches!(checked.method.to_string().as_str(),
-            "checked_add" | "checked_sub" | "checked_mul" | "checked_div" | "checked_rem")
+        && matches!(
+            checked.method.to_string().as_str(),
+            "checked_add" | "checked_sub" | "checked_mul" | "checked_div" | "checked_rem"
+        )
 }
 
 fn rounded_money(expr: &Expr) -> bool {
     let Expr::MethodCall(call) = strip_parens(expr) else {
         return false;
     };
-    call.attrs.is_empty() && call.turbofish.is_none() && call.args.is_empty()
-        && matches!(call.method.to_string().as_str(), "round" | "floor" | "ceil" | "trunc")
-        && named(&call.receiver, &["price", "amount", "total", "cost", "balance"])
+    call.attrs.is_empty()
+        && call.turbofish.is_none()
+        && call.args.is_empty()
+        && matches!(
+            call.method.to_string().as_str(),
+            "round" | "floor" | "ceil" | "trunc"
+        )
+        && named(
+            &call.receiver,
+            &["price", "amount", "total", "cost", "balance"],
+        )
 }
 
 fn page_size(expr: &Expr) -> bool {
@@ -800,7 +910,6 @@ fn numeric_binding(statement: &Stmt) -> Option<(&Ident, &Expr)> {
     Some((binding, value))
 }
 
-
 fn propagated_call(statement: &Stmt) -> Option<SimpleCall<'_>> {
     let Stmt::Expr(expr, Some(_)) = statement else {
         return None;
@@ -823,12 +932,18 @@ fn propagated_expression(expr: &Expr) -> Option<SimpleCall<'_>> {
 }
 
 fn event_receiver(receiver: &Ident) -> bool {
-    matches!(receiver.to_string().as_str(), "events" | "event_bus" | "event_dispatcher" | "event_sink" | "events_port" | "publisher")
+    matches!(
+        receiver.to_string().as_str(),
+        "events" | "event_bus" | "event_dispatcher" | "event_sink" | "events_port" | "publisher"
+    )
 }
 
 fn is_event_publication(call: &SimpleCall<'_>) -> bool {
     call.receiver.is_some_and(event_receiver)
-        && matches!(call.method.to_string().as_str(), "publish" | "dispatch" | "emit")
+        && matches!(
+            call.method.to_string().as_str(),
+            "publish" | "dispatch" | "emit"
+        )
 }
 
 fn event_publication(statement: &Stmt) -> Option<SimpleCall<'_>> {
@@ -837,12 +952,18 @@ fn event_publication(statement: &Stmt) -> Option<SimpleCall<'_>> {
 }
 
 fn cache_receiver(receiver: &Ident) -> bool {
-    matches!(receiver.to_string().as_str(), "cache" | "local_cache" | "redis_cache")
+    matches!(
+        receiver.to_string().as_str(),
+        "cache" | "local_cache" | "redis_cache"
+    )
 }
 
 fn is_cache_invalidation(call: &SimpleCall<'_>) -> bool {
     call.receiver.is_some_and(cache_receiver)
-        && matches!(call.method.to_string().as_str(), "invalidate" | "evict" | "remove")
+        && matches!(
+            call.method.to_string().as_str(),
+            "invalidate" | "evict" | "remove"
+        )
 }
 
 fn cache_invalidation(statement: &Stmt) -> Option<SimpleCall<'_>> {
@@ -853,12 +974,14 @@ fn cache_invalidation(statement: &Stmt) -> Option<SimpleCall<'_>> {
 // Expose the original operand nodes to the shared flow query; the same
 // shape policy drives adjacent legacy review and the dormant preview.
 #[cfg(test)]
-pub(in crate::hygiene) fn select_ordered_state_effect(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
+pub(in crate::hygiene) fn select_ordered_state_effect(
+    expr: &Expr,
+) -> Option<(&Expr, Option<&Expr>)> {
     let call = parse_propagated_expression(expr)?;
     (is_event_publication(&call.shape)
         || is_cache_invalidation(&call.shape)
         || mutation_name(call.shape.method))
-        .then_some((call.argument_expr, call.receiver_expr))
+    .then_some((call.argument_expr, call.receiver_expr))
 }
 
 #[cfg(test)]
@@ -877,9 +1000,11 @@ pub(in crate::hygiene) fn ordered_state_effect_rule(
             return Some(RUST_EVENT_BEFORE_MUTATION);
         }
     }
-    (!same_receiver && first.receiver != second.receiver
-        && is_cache_invalidation(&first) && mutation_name(second.method))
-        .then_some(RUST_CACHE_INVALIDATION_BEFORE_MUTATION)
+    (!same_receiver
+        && first.receiver != second.receiver
+        && is_cache_invalidation(&first)
+        && mutation_name(second.method))
+    .then_some(RUST_CACHE_INVALIDATION_BEFORE_MUTATION)
 }
 
 fn is_cache_lookup(call: &SimpleCall<'_>) -> bool {
@@ -902,20 +1027,28 @@ pub(in crate::hygiene) fn is_state_effect_source(expr: &Expr) -> bool {
 }
 
 #[cfg(test)]
-pub(in crate::hygiene) fn select_cached_predecessor_effect(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
+pub(in crate::hygiene) fn select_cached_predecessor_effect(
+    expr: &Expr,
+) -> Option<(&Expr, Option<&Expr>)> {
     let call = parse_propagated_expression(expr)?;
     (is_cache_lookup(&call.shape) || mutation_name(call.shape.method))
         .then_some((call.argument_expr, call.receiver_expr))
 }
 
 #[cfg(test)]
-pub(in crate::hygiene) fn cached_predecessor_pair(first: &Expr, second: &Expr, same_receiver: bool) -> bool {
+pub(in crate::hygiene) fn cached_predecessor_pair(
+    first: &Expr,
+    second: &Expr,
+    same_receiver: bool,
+) -> bool {
     if same_receiver {
         return false;
     }
-    cached_lookup(first).zip(propagated_expression(second)).is_some_and(|(lookup, mutation)| {
-        lookup.receiver != mutation.receiver && mutation_name(mutation.method)
-    })
+    cached_lookup(first)
+        .zip(propagated_expression(second))
+        .is_some_and(|(lookup, mutation)| {
+            lookup.receiver != mutation.receiver && mutation_name(mutation.method)
+        })
 }
 
 #[cfg(test)]
@@ -955,14 +1088,22 @@ fn finalized_resource(statement: &Stmt) -> Option<&Ident> {
         value => value,
     };
     let (receiver, method) = no_argument_method(value)?;
-    (method == "close" && matches!(receiver.to_string().as_str(),
-        "conn" | "connection" | "stream" | "socket" | "channel" | "writer" | "reader"))
-        .then_some(receiver)
+    (method == "close"
+        && matches!(
+            receiver.to_string().as_str(),
+            "conn" | "connection" | "stream" | "socket" | "channel" | "writer" | "reader"
+        ))
+    .then_some(receiver)
 }
 
 fn resource_reused(statement: &Stmt, receiver: &Ident) -> bool {
-    propagated_call(statement).is_some_and(|call| call.receiver == Some(receiver)
-        && matches!(call.method.to_string().as_str(), "write" | "write_all" | "send" | "read" | "read_exact"))
+    propagated_call(statement).is_some_and(|call| {
+        call.receiver == Some(receiver)
+            && matches!(
+                call.method.to_string().as_str(),
+                "write" | "write_all" | "send" | "read" | "read_exact"
+            )
+    })
 }
 
 pub(in crate::hygiene) fn result_spawn(expr: &Expr) -> bool {
@@ -988,7 +1129,8 @@ pub(in crate::hygiene) fn result_spawn(expr: &Expr) -> bool {
         return false;
     };
     !super::conditional_statement(statement)
-        && (constructor_argument(tail, "Ok").is_some() || constructor_argument(tail, "Err").is_some())
+        && (constructor_argument(tail, "Ok").is_some()
+            || constructor_argument(tail, "Err").is_some())
 }
 
 fn singly_joined(statement: &Stmt) -> Option<&Ident> {
@@ -1036,11 +1178,13 @@ fn collection_direction(statement: &Stmt) -> Option<(&Ident, bool)> {
     if !call.attrs.is_empty() || call.turbofish.is_some() {
         return None;
     }
-    let increases = if call.method == "push" && call.args.len() == 1
+    let increases = if call.method == "push"
+        && call.args.len() == 1
         && call.args.first().is_some_and(simple_operand)
     {
         true
-    } else if call.method == "remove" && call.args.len() == 1
+    } else if call.method == "remove"
+        && call.args.len() == 1
         && call.args.first().is_some_and(simple_operand)
     {
         false
@@ -1051,17 +1195,31 @@ fn collection_direction(statement: &Stmt) -> Option<(&Ident, bool)> {
 }
 
 fn collection_count(collection: &Ident, counter: &Ident) -> bool {
-    matches!((collection.to_string().as_str(), counter.to_string().as_str()),
+    matches!(
+        (
+            collection.to_string().as_str(),
+            counter.to_string().as_str()
+        ),
         ("items", "item_count" | "items_count")
-        | ("entries", "entry_count" | "entries_count")
-        | ("records", "record_count" | "records_count")
-        | ("messages", "message_count" | "messages_count"))
+            | ("entries", "entry_count" | "entries_count")
+            | ("records", "record_count" | "records_count")
+            | ("messages", "message_count" | "messages_count")
+    )
 }
 
-
 fn data_field(field: &Ident) -> bool {
-    matches!(field.to_string().as_str(),
-        "name" | "title" | "description" | "email" | "phone" | "address" | "metadata" | "settings" | "tags")
+    matches!(
+        field.to_string().as_str(),
+        "name"
+            | "title"
+            | "description"
+            | "email"
+            | "phone"
+            | "address"
+            | "metadata"
+            | "settings"
+            | "tags"
+    )
 }
 
 fn explicit_empty_data(expr: &Expr) -> bool {
@@ -1079,16 +1237,21 @@ fn patch_default_source(expr: &Expr) -> Option<(&Ident, &Ident)> {
     let Expr::MethodCall(call) = strip_parens(expr) else {
         return None;
     };
-    if !call.attrs.is_empty() || call.turbofish.is_some()
+    if !call.attrs.is_empty()
+        || call.turbofish.is_some()
         || !((call.method == "unwrap_or_default" && call.args.is_empty())
-            || (call.method == "unwrap_or" && call.args.len() == 1
+            || (call.method == "unwrap_or"
+                && call.args.len() == 1
                 && call.args.first().is_some_and(explicit_empty_data)))
     {
         return None;
     }
     let (source, field) = field_name(&call.receiver)?;
-    matches!(source.to_string().as_str(), "patch" | "update" | "input" | "request")
-        .then_some((source, field))
+    matches!(
+        source.to_string().as_str(),
+        "patch" | "update" | "input" | "request"
+    )
+    .then_some((source, field))
 }
 
 fn rows_affected_receiver(expr: &Expr) -> Option<&Ident> {
@@ -1106,7 +1269,8 @@ fn zero_rows_guard(statement: &Stmt) -> Option<&Ident> {
     let Expr::If(guard) = strip_parens(expr) else {
         return None;
     };
-    if !guard.attrs.is_empty() || guard.else_branch.is_some()
+    if !guard.attrs.is_empty()
+        || guard.else_branch.is_some()
         || !direct_return(&guard.then_branch).is_some_and(|value| result_constructor(value, "Ok"))
     {
         return None;
@@ -1138,22 +1302,32 @@ fn discarded_filter(statement: &Stmt) -> Option<&Ident> {
     let Expr::MethodCall(filter) = strip_parens(value) else {
         return None;
     };
-    if !filter.attrs.is_empty() || filter.turbofish.is_some() || filter.method != "filter"
+    if !filter.attrs.is_empty()
+        || filter.turbofish.is_some()
+        || filter.method != "filter"
         || filter.args.len() != 1
     {
         return None;
     }
     let receiver = clone_receiver(&filter.receiver)?;
     (receiver != filtered
-        && matches!(receiver.to_string().as_str(), "query" | "select" | "base_query"))
-        .then_some(receiver)
+        && matches!(
+            receiver.to_string().as_str(),
+            "query" | "select" | "base_query"
+        ))
+    .then_some(receiver)
 }
 
 fn executed_query(statement: &Stmt) -> Option<&Ident> {
-    let expr = local_binding(statement).map(|(_, value)| value).or_else(|| discarded(statement))?;
+    let expr = local_binding(statement)
+        .map(|(_, value)| value)
+        .or_else(|| discarded(statement))?;
     let call = propagated_expression(expr)?;
-    matches!(call.method.to_string().as_str(), "all" | "one" | "fetch_all" | "fetch_one" | "fetch_optional")
-        .then_some(call.receiver?)
+    matches!(
+        call.method.to_string().as_str(),
+        "all" | "one" | "fetch_all" | "fetch_one" | "fetch_optional"
+    )
+    .then_some(call.receiver?)
 }
 
 fn json_string_source(expr: &Expr) -> Option<&Expr> {
@@ -1166,16 +1340,25 @@ fn json_string_source(expr: &Expr) -> Option<&Expr> {
     let Expr::Path(path) = strip_parens(&call.func) else {
         return None;
     };
-    if !tried.attrs.is_empty() || !call.attrs.is_empty() || !path.attrs.is_empty()
-        || path.qself.is_some() || call.args.len() != 1
-        || !super::path_matches(&path.path, &["serde_json::to_string", "serde_json::to_string_pretty"])
+    if !tried.attrs.is_empty()
+        || !call.attrs.is_empty()
+        || !path.attrs.is_empty()
+        || path.qself.is_some()
+        || call.args.len() != 1
+        || !super::path_matches(
+            &path.path,
+            &["serde_json::to_string", "serde_json::to_string_pretty"],
+        )
     {
         return None;
     }
     let argument = call.args.first()?;
     match strip_parens(argument) {
-        Expr::Reference(reference) if reference.attrs.is_empty() && reference.mutability.is_none() =>
-            Some(&reference.expr),
+        Expr::Reference(reference)
+            if reference.attrs.is_empty() && reference.mutability.is_none() =>
+        {
+            Some(&reference.expr)
+        }
         expression => Some(expression),
     }
 }
@@ -1191,10 +1374,13 @@ fn current_version(expr: &Expr) -> bool {
 
 fn matching_version_kind(left: &Expr, right: &Expr) -> bool {
     let kind = |expr: &Expr| {
-        name(expr).or_else(|| field_name(expr).map(|(_, field)| field))
+        name(expr)
+            .or_else(|| field_name(expr).map(|(_, field)| field))
             .map(|ident| ident.to_string().ends_with("revision"))
     };
-    kind(left).zip(kind(right)).is_some_and(|(left, right)| left == right)
+    kind(left)
+        .zip(kind(right))
+        .is_some_and(|(left, right)| left == right)
 }
 
 fn conflict_error(expr: &Expr) -> bool {
@@ -1208,29 +1394,46 @@ fn conflict_error(expr: &Expr) -> bool {
         }
         _ => return false,
     };
-    path.attrs.is_empty() && path.qself.is_none()
-        && path.path.segments.last().is_some_and(|segment|
-            matches!(segment.ident.to_string().as_str(), "Conflict" | "VersionConflict" | "RevisionConflict" | "StaleVersion" | "StaleRevision"))
+    path.attrs.is_empty()
+        && path.qself.is_none()
+        && path.path.segments.last().is_some_and(|segment| {
+            matches!(
+                segment.ident.to_string().as_str(),
+                "Conflict"
+                    | "VersionConflict"
+                    | "RevisionConflict"
+                    | "StaleVersion"
+                    | "StaleRevision"
+            )
+        })
 }
 
-
 fn forwarding_inputs(signature: &syn::Signature) -> Option<Vec<&Ident>> {
-    if signature.abi.is_some() || signature.variadic.is_some()
-        || !signature.generics.params.is_empty() || signature.generics.where_clause.is_some()
+    if signature.abi.is_some()
+        || signature.variadic.is_some()
+        || !signature.generics.params.is_empty()
+        || signature.generics.where_clause.is_some()
     {
         return None;
     }
-    let inputs: Vec<_> = signature.inputs.iter().filter_map(|input| match input {
-        syn::FnArg::Typed(argument) => Some(argument),
-        syn::FnArg::Receiver(_) => None,
-    }).collect();
-    inputs.into_iter().map(|argument| {
-        if !argument.attrs.is_empty() {
-            return None;
-        }
-        let binding = plain_pattern(&argument.pat)?;
-        (!binding.to_string().starts_with('_')).then_some(binding)
-    }).collect()
+    let inputs: Vec<_> = signature
+        .inputs
+        .iter()
+        .filter_map(|input| match input {
+            syn::FnArg::Typed(argument) => Some(argument),
+            syn::FnArg::Receiver(_) => None,
+        })
+        .collect();
+    inputs
+        .into_iter()
+        .map(|argument| {
+            if !argument.attrs.is_empty() {
+                return None;
+            }
+            let binding = plain_pattern(&argument.pat)?;
+            (!binding.to_string().starts_with('_')).then_some(binding)
+        })
+        .collect()
 }
 
 // Restrict comparison to a single direct delegation to a same-named member
@@ -1238,7 +1441,10 @@ fn forwarding_inputs(signature: &syn::Signature) -> Option<Vec<&Ident>> {
 fn forwarding_arguments<'a>(
     signature: &syn::Signature,
     block: &'a Block,
-) -> Option<(&'a syn::punctuated::Punctuated<Expr, syn::Token![,]>, Option<&'a Ident>)> {
+) -> Option<(
+    &'a syn::punctuated::Punctuated<Expr, syn::Token![,]>,
+    Option<&'a Ident>,
+)> {
     let [statement @ Stmt::Expr(expr, ending)] = block.stmts.as_slice() else {
         return None;
     };
@@ -1255,19 +1461,43 @@ fn forwarding_arguments<'a>(
         expr => expr,
     };
     match expr {
-        Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
-            && call.method == signature.ident
-            && (name(&call.receiver).is_some_and(|receiver|
-                matches!(receiver.to_string().as_str(), "inner" | "backend" | "service" | "port" | "repo" | "client" | "adapter" | "delegate"))
-                || field_name(&call.receiver).is_some_and(|(base, _)| base == "self")) =>
-            Some((&call.args, name(&call.receiver))),
+        Expr::MethodCall(call)
+            if call.attrs.is_empty()
+                && call.turbofish.is_none()
+                && call.method == signature.ident
+                && (name(&call.receiver).is_some_and(|receiver| {
+                    matches!(
+                        receiver.to_string().as_str(),
+                        "inner"
+                            | "backend"
+                            | "service"
+                            | "port"
+                            | "repo"
+                            | "client"
+                            | "adapter"
+                            | "delegate"
+                    )
+                }) || field_name(&call.receiver).is_some_and(|(base, _)| base == "self")) =>
+        {
+            Some((&call.args, name(&call.receiver)))
+        }
         Expr::Call(call) if call.attrs.is_empty() => {
             let Expr::Path(path) = strip_parens(&call.func) else {
                 return None;
             };
-            if !path.attrs.is_empty() || path.qself.is_some() || path.path.segments.len() < 2
-                || !path.path.segments.last().is_some_and(|segment| segment.ident == signature.ident)
-                || path.path.segments.iter().any(|segment| !matches!(&segment.arguments, syn::PathArguments::None))
+            if !path.attrs.is_empty()
+                || path.qself.is_some()
+                || path.path.segments.len() < 2
+                || !path
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|segment| segment.ident == signature.ident)
+                || path
+                    .path
+                    .segments
+                    .iter()
+                    .any(|segment| !matches!(&segment.arguments, syn::PathArguments::None))
             {
                 return None;
             }
@@ -1278,23 +1508,56 @@ fn forwarding_arguments<'a>(
 }
 
 fn authority_parameter(binding: &Ident) -> bool {
-    matches!(binding.to_string().as_str(),
-        "tenant_id" | "actor_id" | "actor" | "principal" | "auth" | "auth_context" | "authorization")
+    matches!(
+        binding.to_string().as_str(),
+        "tenant_id"
+            | "actor_id"
+            | "actor"
+            | "principal"
+            | "auth"
+            | "auth_context"
+            | "authorization"
+    )
 }
 
 fn query_parameter(binding: &Ident) -> bool {
-    matches!(binding.to_string().as_str(),
-        "filter" | "filters" | "sort" | "sort_by" | "order_by" | "pagination" | "page" | "page_size" | "cursor" | "limit" | "offset")
+    matches!(
+        binding.to_string().as_str(),
+        "filter"
+            | "filters"
+            | "sort"
+            | "sort_by"
+            | "order_by"
+            | "pagination"
+            | "page"
+            | "page_size"
+            | "cursor"
+            | "limit"
+            | "offset"
+    )
 }
 
 fn config_parameter(binding: &Ident) -> bool {
-    matches!(binding.to_string().as_str(),
-        "config" | "settings" | "timeout" | "timeout_ms" | "max_retries" | "retry_limit" | "enabled" | "strict" | "verify")
+    matches!(
+        binding.to_string().as_str(),
+        "config"
+            | "settings"
+            | "timeout"
+            | "timeout_ms"
+            | "max_retries"
+            | "retry_limit"
+            | "enabled"
+            | "strict"
+            | "verify"
+    )
 }
 
 fn variant_path_name(path: &syn::Path) -> Option<&Ident> {
     if path.segments.len() < 2
-        || path.segments.iter().any(|segment| !matches!(&segment.arguments, syn::PathArguments::None))
+        || path
+            .segments
+            .iter()
+            .any(|segment| !matches!(&segment.arguments, syn::PathArguments::None))
     {
         return None;
     }
@@ -1303,10 +1566,19 @@ fn variant_path_name(path: &syn::Path) -> Option<&Ident> {
 
 fn mapped_variant(pat: &Pat) -> Option<&Ident> {
     match pat {
-        Pat::Path(path) if path.attrs.is_empty() && path.qself.is_none() => variant_path_name(&path.path),
-        Pat::TupleStruct(pattern) if pattern.attrs.is_empty() && pattern.qself.is_none()
-            && pattern.elems.iter().all(|elem| matches!(elem, Pat::Wild(wild) if wild.attrs.is_empty())) =>
-            variant_path_name(&pattern.path),
+        Pat::Path(path) if path.attrs.is_empty() && path.qself.is_none() => {
+            variant_path_name(&path.path)
+        }
+        Pat::TupleStruct(pattern)
+            if pattern.attrs.is_empty()
+                && pattern.qself.is_none()
+                && pattern
+                    .elems
+                    .iter()
+                    .all(|elem| matches!(elem, Pat::Wild(wild) if wild.attrs.is_empty())) =>
+        {
+            variant_path_name(&pattern.path)
+        }
         _ => None,
     }
 }
@@ -1319,7 +1591,9 @@ fn error_variant(expr: &Expr) -> Option<&Ident> {
     };
     let value = constructor_argument(expr, "Err")?;
     match strip_parens(value) {
-        Expr::Path(path) if path.attrs.is_empty() && path.qself.is_none() => variant_path_name(&path.path),
+        Expr::Path(path) if path.attrs.is_empty() && path.qself.is_none() => {
+            variant_path_name(&path.path)
+        }
         Expr::Call(call) if call.attrs.is_empty() => {
             let Expr::Path(path) = strip_parens(&call.func) else {
                 return None;
@@ -1343,9 +1617,13 @@ fn grpc_status_name(expr: &Expr) -> Option<&Ident> {
     let Expr::Path(path) = strip_parens(&call.func) else {
         return None;
     };
-    if !call.attrs.is_empty() || !path.attrs.is_empty() || path.qself.is_some() || call.args.len() != 1
+    if !call.attrs.is_empty()
+        || !path.attrs.is_empty()
+        || path.qself.is_some()
+        || call.args.len() != 1
         || path.path.segments.len() != 3
-        || path.path.segments[0].ident != "tonic" || path.path.segments[1].ident != "Status"
+        || path.path.segments[0].ident != "tonic"
+        || path.path.segments[1].ident != "Status"
     {
         return None;
     }
@@ -1353,13 +1631,22 @@ fn grpc_status_name(expr: &Expr) -> Option<&Ident> {
 }
 
 impl RustPatternVisitor<'_> {
-
     fn check_numeric_binary(&mut self, item: &ExprBinary) {
-        if matches!(&item.op, BinOp::Add(_) | BinOp::Sub(_) | BinOp::Eq(_) | BinOp::Ne(_)
-            | BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_))
-            && let (Some(left), Some(right)) =
-                (name(&item.left).and_then(unit_suffix), name(&item.right).and_then(unit_suffix))
-            && left.0 == right.0 && left.1 != right.1
+        if matches!(
+            &item.op,
+            BinOp::Add(_)
+                | BinOp::Sub(_)
+                | BinOp::Eq(_)
+                | BinOp::Ne(_)
+                | BinOp::Lt(_)
+                | BinOp::Le(_)
+                | BinOp::Gt(_)
+                | BinOp::Ge(_)
+        ) && let (Some(left), Some(right)) = (
+            name(&item.left).and_then(unit_suffix),
+            name(&item.right).and_then(unit_suffix),
+        ) && left.0 == right.0
+            && left.1 != right.1
         {
             self.add(
                 item.span().start().line, RUST_MIXED_NAMED_UNITS, "Arithmetic or Comparison Mixes Named Units", super::Severity::Medium,
@@ -1383,7 +1670,8 @@ impl RustPatternVisitor<'_> {
         }
         if !super::conditional_expression(&item.expr)
             && let Expr::Binary(divided) = strip_parens(&item.expr)
-            && divided.attrs.is_empty() && matches!(&divided.op, BinOp::Div(_))
+            && divided.attrs.is_empty()
+            && matches!(&divided.op, BinOp::Div(_))
             && percentage_name(&divided.left)
             && super::unsigned_literal(&divided.right)
                 .is_some_and(|(value, suffix)| value == 100 && !matches!(suffix, "f32" | "f64"))
@@ -1408,8 +1696,10 @@ impl RustPatternVisitor<'_> {
         }
         let binding = binding.to_string();
         let line = statement.span().start().line;
-        if matches!(binding.as_str(), "amount_cents" | "price_cents" | "total_cents" | "cost_cents" | "balance_cents")
-            && matches!(&binary.op, BinOp::Mul(_))
+        if matches!(
+            binding.as_str(),
+            "amount_cents" | "price_cents" | "total_cents" | "cost_cents" | "balance_cents"
+        ) && matches!(&binary.op, BinOp::Mul(_))
             && ((rounded_money(&binary.left) && number_is(&binary.right, 100))
                 || (rounded_money(&binary.right) && number_is(&binary.left, 100)))
         {
@@ -1422,8 +1712,10 @@ impl RustPatternVisitor<'_> {
 
         if matches!(binding.as_str(), "discount_amount" | "tax_amount")
             && matches!(&binary.op, BinOp::Mul(_))
-            && ((named(&binary.left, &["price", "amount", "subtotal", "total"]) && percentage_name(&binary.right))
-                || (named(&binary.right, &["price", "amount", "subtotal", "total"]) && percentage_name(&binary.left)))
+            && ((named(&binary.left, &["price", "amount", "subtotal", "total"])
+                && percentage_name(&binary.right))
+                || (named(&binary.right, &["price", "amount", "subtotal", "total"])
+                    && percentage_name(&binary.left)))
         {
             self.add(
                 line, RUST_PERCENT_SCALE_OMITTED, "Percentage Amount Multiplied Without Visible Scaling", super::Severity::Medium,
@@ -1432,8 +1724,10 @@ impl RustPatternVisitor<'_> {
             );
         }
 
-        if matches!(binding.as_str(), "remaining" | "remaining_qty" | "remaining_quantity" | "remaining_stock")
-            && matches!(&binary.op, BinOp::Add(_))
+        if matches!(
+            binding.as_str(),
+            "remaining" | "remaining_qty" | "remaining_quantity" | "remaining_stock"
+        ) && matches!(&binary.op, BinOp::Add(_))
             && ((named(&binary.left, &["total", "stock", "quantity", "available"])
                 && named(&binary.right, &["used", "consumed", "sold", "reserved"]))
                 || (named(&binary.right, &["total", "stock", "quantity", "available"])
@@ -1447,7 +1741,9 @@ impl RustPatternVisitor<'_> {
         }
 
         if matches!(binding.as_str(), "offset" | "page_offset")
-            && ((matches!(&binary.op, BinOp::Div(_)) && page_number(&binary.left) && page_size(&binary.right))
+            && ((matches!(&binary.op, BinOp::Div(_))
+                && page_number(&binary.left)
+                && page_size(&binary.right))
                 || (matches!(&binary.op, BinOp::Add(_))
                     && ((one_based_page(&binary.left) && page_size(&binary.right))
                         || (one_based_page(&binary.right) && page_size(&binary.left)))))
@@ -1459,11 +1755,20 @@ impl RustPatternVisitor<'_> {
             );
         }
 
-        if matches!(binding.as_str(), "elapsed" | "elapsed_ms" | "elapsed_seconds" | "duration" | "duration_ms" | "duration_seconds")
-            && matches!(&binary.op, BinOp::Sub(_))
-            && ((named(&binary.left, &["start", "started_at"]) && named(&binary.right, &["end", "ended_at"]))
+        if matches!(
+            binding.as_str(),
+            "elapsed"
+                | "elapsed_ms"
+                | "elapsed_seconds"
+                | "duration"
+                | "duration_ms"
+                | "duration_seconds"
+        ) && matches!(&binary.op, BinOp::Sub(_))
+            && ((named(&binary.left, &["start", "started_at"])
+                && named(&binary.right, &["end", "ended_at"]))
                 || (named(&binary.left, &["start_ms"]) && named(&binary.right, &["end_ms"]))
-                || (named(&binary.left, &["start_seconds"]) && named(&binary.right, &["end_seconds"])))
+                || (named(&binary.left, &["start_seconds"])
+                    && named(&binary.right, &["end_seconds"])))
         {
             self.add(
                 line, RUST_REVERSED_ELAPSED_SUBTRACTION, "Elapsed Duration Subtracts End From Start", super::Severity::Medium,
@@ -1479,8 +1784,10 @@ impl RustPatternVisitor<'_> {
         }
         self.check_numeric_binary(item);
         let line = item.span().start().line;
-        if matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_))
-            && name(&item.left).is_some()
+        if matches!(
+            &item.op,
+            BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_)
+        ) && name(&item.left).is_some()
             && name(&item.left) == name(&item.right)
         {
             self.add(
@@ -1522,7 +1829,8 @@ impl RustPatternVisitor<'_> {
         if let Some((_, otherwise)) = &item.else_branch {
             match strip_parens(otherwise) {
                 Expr::If(next) if next.attrs.is_empty() => {
-                    if let (Some(first), Some(second)) = (predicate(&item.cond), predicate(&next.cond))
+                    if let (Some(first), Some(second)) =
+                        (predicate(&item.cond), predicate(&next.cond))
                         && first == second
                     {
                         self.add(
@@ -1532,9 +1840,13 @@ impl RustPatternVisitor<'_> {
                         );
                     }
                 }
-                Expr::Block(other) if other.attrs.is_empty() && other.label.is_none()
-                    && predicate(&item.cond).is_some()
-                    && tail_name(&item.then_branch).is_some_and(|name| Some(name) == tail_name(&other.block)) => {
+                Expr::Block(other)
+                    if other.attrs.is_empty()
+                        && other.label.is_none()
+                        && predicate(&item.cond).is_some()
+                        && tail_name(&item.then_branch)
+                            .is_some_and(|name| Some(name) == tail_name(&other.block)) =>
+                {
                     self.add(
                         line, RUST_IDENTICAL_VALUE_BRANCHES, "Conditional Branches Return Same Name", super::Severity::Medium,
                         "Both branches return the same simple name with no other visible statements.",
@@ -1547,7 +1859,9 @@ impl RustPatternVisitor<'_> {
         let Expr::MethodCall(check) = strip_parens(&item.cond) else {
             return;
         };
-        if !check.attrs.is_empty() || !check.args.is_empty() || check.turbofish.is_some()
+        if !check.attrs.is_empty()
+            || !check.args.is_empty()
+            || check.turbofish.is_some()
             || name(&check.receiver).is_none()
         {
             return;
@@ -1557,7 +1871,8 @@ impl RustPatternVisitor<'_> {
                 || (check.method == "is_ok" && result_constructor(result, "Err")))
         {
             self.add_at(
-                (item.span(), item.cond.span(), item.then_branch.span()), flow_diagnostics::INVERTED_RESULT_GUARD,
+                (item.span(), item.cond.span(), item.then_branch.span()),
+                flow_diagnostics::INVERTED_RESULT_GUARD,
             );
         }
     }
@@ -1572,7 +1887,8 @@ impl RustPatternVisitor<'_> {
             return;
         };
         let line = expr.span().start().line;
-        if matches!(strip_parens(expr), Expr::Async(block) if block.attrs.is_empty() && !block.block.stmts.is_empty()) {
+        if matches!(strip_parens(expr), Expr::Async(block) if block.attrs.is_empty() && !block.block.stmts.is_empty())
+        {
             self.add(
                 line, RUST_DISCARDED_ASYNC_BLOCK, "Explicit Async Block Discarded Without Polling", super::Severity::High,
                 "An explicit nonempty async block is used as a discarded statement or wildcard initializer. Constructing a future does not execute its body.",
@@ -1581,7 +1897,8 @@ impl RustPatternVisitor<'_> {
         }
         if call_name(expr).is_some_and(|method| predicate_method_name(&method.to_string())) {
             self.add_at(
-                (expr.span(), expr.span(), expr.span()), flow_diagnostics::IGNORED_VALIDATION_RESULT,
+                (expr.span(), expr.span(), expr.span()),
+                flow_diagnostics::IGNORED_VALIDATION_RESULT,
             );
         }
         if arithmetic(expr) {
@@ -1593,14 +1910,16 @@ impl RustPatternVisitor<'_> {
         }
     }
 
-
     fn check_flow_pair(&mut self, first: &Stmt, second: &Stmt) {
         let line = second.span().start().line;
-        let overwritten = local_binding(first).zip(local_binding(second))
+        let overwritten = local_binding(first)
+            .zip(local_binding(second))
             .or_else(|| assignment(first).zip(assignment(second)))
             .or_else(|| local_binding(first).zip(assignment(second)));
         if let Some(((original, value), (replacement, new_value))) = overwritten
-            && original == replacement && arithmetic(value) && literal(new_value)
+            && original == replacement
+            && arithmetic(value)
+            && literal(new_value)
         {
             self.add(
                 line, RUST_CALCULATION_OVERWRITTEN, "Calculated Value Immediately Overwritten", super::Severity::Medium,
@@ -1614,10 +1933,12 @@ impl RustPatternVisitor<'_> {
                 && call_name(value).is_some_and(|method| predicate_method_name(&method.to_string()))
             {
                 self.add_at(
-                    (second.span(), value.span(), second.span()), flow_diagnostics::VALIDATION_BEFORE_SUCCESS,
+                    (second.span(), value.span(), second.span()),
+                    flow_diagnostics::VALIDATION_BEFORE_SUCCESS,
                 );
             }
-            if let Some(value) = discarded(first).or_else(|| local_binding(first).map(|(_, value)| value))
+            if let Some(value) =
+                discarded(first).or_else(|| local_binding(first).map(|(_, value)| value))
                 && let Some(call) = simple_call(value)
                 && mutation_name(call.method)
             {
@@ -1631,18 +1952,22 @@ impl RustPatternVisitor<'_> {
 
         if let Some(guard) = negative_validation(first)
             && let Some(operation) = fallible_mutation(second)
-            && admission_name(guard.method) && guard.argument != operation.argument
+            && admission_name(guard.method)
+            && guard.argument != operation.argument
         {
             self.add_at(
-                (second.span(), first.span(), second.span()), flow_diagnostics::ADMISSION_TARGET_MISMATCH,
+                (second.span(), first.span(), second.span()),
+                flow_diagnostics::ADMISSION_TARGET_MISMATCH,
             );
         }
 
-        if let (Some(checked), Some(consumed)) = (checked_receiver(first), unwrapped_receiver(second))
+        if let (Some(checked), Some(consumed)) =
+            (checked_receiver(first), unwrapped_receiver(second))
             && checked != consumed
         {
             self.add_at(
-                (second.span(), first.span(), second.span()), flow_diagnostics::UNWRAP_TARGET_MISMATCH,
+                (second.span(), first.span(), second.span()),
+                flow_diagnostics::UNWRAP_TARGET_MISMATCH,
             );
         }
 
@@ -1651,11 +1976,13 @@ impl RustPatternVisitor<'_> {
             && operation.argument == guard.argument
         {
             self.add_at(
-                (second.span(), second.span(), first.span()), flow_diagnostics::MUTATION_BEFORE_VALIDATION,
+                (second.span(), second.span(), first.span()),
+                flow_diagnostics::MUTATION_BEFORE_VALIDATION,
             );
         }
 
-        if let (Some(first_call), Some(second_call)) = (fallible_mutation(first), fallible_mutation(second))
+        if let (Some(first_call), Some(second_call)) =
+            (fallible_mutation(first), fallible_mutation(second))
             && first_call == second_call
         {
             self.add(
@@ -1666,12 +1993,12 @@ impl RustPatternVisitor<'_> {
         }
     }
 
-
     fn check_effect_pair(&mut self, first: &Stmt, second: &Stmt) {
         let line = second.span().start().line;
         if let Some((expr, value)) = validation_result_replacement(first, second) {
             self.add_at(
-                (second.span(), expr.span(), value.span()), flow_diagnostics::VALIDATION_RESULT_REPLACED,
+                (second.span(), expr.span(), value.span()),
+                flow_diagnostics::VALIDATION_RESULT_REPLACED,
             );
         }
 
@@ -1704,8 +2031,10 @@ impl RustPatternVisitor<'_> {
             && let Some(original) = simple_call(value)
             && mutation_name(original.method)
             && let Some((checked, retry)) = retry_on_error(second)
-            && checked == binding && original == retry
-            && original.receiver != Some(binding) && original.argument != binding
+            && checked == binding
+            && original == retry
+            && original.receiver != Some(binding)
+            && original.argument != binding
         {
             self.add(
                 line, RUST_RETRY_UNCLASSIFIED_MUTATION, "Mutation Retried On Any Error", super::Severity::High,
@@ -1730,7 +2059,8 @@ impl RustPatternVisitor<'_> {
             return;
         };
         self.add_at(
-            (target.span(), guard_statement.span(), target.span()), flow_diagnostics::STALE_VALIDATION,
+            (target.span(), guard_statement.span(), target.span()),
+            flow_diagnostics::STALE_VALIDATION,
         );
     }
 
@@ -1753,7 +2083,9 @@ impl RustPatternVisitor<'_> {
                 }
                 if let (Some((binding, value)), Some((next_binding, new_value))) =
                     (tracked, replacement(next))
-                    && binding == next_binding && arithmetic(value) && literal(new_value)
+                    && binding == next_binding
+                    && arithmetic(value)
+                    && literal(new_value)
                 {
                     self.check_flow_pair(first, next);
                     break;
@@ -1768,23 +2100,31 @@ impl RustPatternVisitor<'_> {
         }
     }
 
-
-
     pub(super) fn check_logic_forwarding(&mut self, signature: &syn::Signature, block: &Block) {
-        let (Some(mut inputs), Some((args, receiver))) = (forwarding_inputs(signature), forwarding_arguments(signature, block)) else {
+        let (Some(mut inputs), Some((args, receiver))) = (
+            forwarding_inputs(signature),
+            forwarding_arguments(signature, block),
+        ) else {
             return;
         };
         // A parameter used as the receiver has been consumed by the delegation
         // even though it is absent from the explicit argument list.
         inputs.retain(|binding| Some(*binding) != receiver);
-        if inputs.is_empty() || args.len() > inputs.len()
-            || args.iter().any(|arg| !literal(arg) && !named(arg, &["None"])
-                && !name(arg).is_some_and(|binding| inputs.contains(&binding)))
+        if inputs.is_empty()
+            || args.len() > inputs.len()
+            || args.iter().any(|arg| {
+                !literal(arg)
+                    && !named(arg, &["None"])
+                    && !name(arg).is_some_and(|binding| inputs.contains(&binding))
+            })
         {
             return;
         }
-        let missing: Vec<_> = inputs.iter().copied()
-            .filter(|binding| !args.iter().any(|arg| name(arg) == Some(*binding))).collect();
+        let missing: Vec<_> = inputs
+            .iter()
+            .copied()
+            .filter(|binding| !args.iter().any(|arg| name(arg) == Some(*binding)))
+            .collect();
         let line = signature.ident.span().start().line;
         if missing.iter().any(|binding| authority_parameter(binding)) {
             self.add(
@@ -1801,8 +2141,9 @@ impl RustPatternVisitor<'_> {
             );
         }
         if inputs.len() == args.len()
-            && inputs.iter().zip(args).any(|(binding, arg)| config_parameter(binding)
-                && missing.contains(binding) && literal(arg))
+            && inputs.iter().zip(args).any(|(binding, arg)| {
+                config_parameter(binding) && missing.contains(binding) && literal(arg)
+            })
         {
             self.add(
                 line, RUST_FORWARDING_CONFIG_LITERAL, "Configuration Input Replaced by Literal During Delegation", super::Severity::Medium,
@@ -1810,9 +2151,13 @@ impl RustPatternVisitor<'_> {
                 "Verify configuration precedence and whether an explicit fixed policy is intended. Forward the caller's admitted configuration when required.",
             );
         }
-        if args.len() < inputs.len() && args.iter().all(|arg| name(arg).is_some())
-            && missing.iter().any(|binding| !authority_parameter(binding) && !query_parameter(binding)
-                && !config_parameter(binding))
+        if args.len() < inputs.len()
+            && args.iter().all(|arg| name(arg).is_some())
+            && missing.iter().any(|binding| {
+                !authority_parameter(binding)
+                    && !query_parameter(binding)
+                    && !config_parameter(binding)
+            })
         {
             self.add(
                 line, RUST_FORWARDING_INPUT_OMITTED, "Input Missing From Same-Named Direct Delegation", super::Severity::Medium,
@@ -1820,8 +2165,12 @@ impl RustPatternVisitor<'_> {
                 "Verify whether the receiver supplies the missing input or the delegated contract deliberately differs. Preserve required caller inputs.",
             );
         }
-        if inputs.len() == args.len() && missing.is_empty()
-            && inputs.iter().zip(args).any(|(binding, arg)| name(arg) != Some(*binding))
+        if inputs.len() == args.len()
+            && missing.is_empty()
+            && inputs
+                .iter()
+                .zip(args)
+                .any(|(binding, arg)| name(arg) != Some(*binding))
         {
             self.add(
                 line, RUST_FORWARDING_ARGUMENT_ORDER, "Direct Delegation Reorders Inputs", super::Severity::Medium,
@@ -1833,9 +2182,15 @@ impl RustPatternVisitor<'_> {
         // at least one missing input, a repeated argument necessarily exists.
         // For mixed literal/name arguments, compare only actual input slots;
         // the accepted bare None constructor is not a forwarded parameter.
-        if inputs.len() == args.len() && !missing.is_empty()
-            && args.iter().filter(|arg| name(arg).is_some_and(|binding|
-                binding != "None" || inputs.contains(&binding))).count() > inputs.len() - missing.len()
+        if inputs.len() == args.len()
+            && !missing.is_empty()
+            && args
+                .iter()
+                .filter(|arg| {
+                    name(arg).is_some_and(|binding| binding != "None" || inputs.contains(&binding))
+                })
+                .count()
+                > inputs.len() - missing.len()
         {
             self.add(
                 line, RUST_FORWARDING_DUPLICATE_ARGUMENT, "Direct Delegation Repeats Input and Omits Another", super::Severity::Medium,
@@ -1858,8 +2213,10 @@ impl RustPatternVisitor<'_> {
             let Some(source) = mapped_variant(pattern) else {
                 continue;
             };
-            if matches!(source.to_string().as_str(), "Forbidden" | "PermissionDenied" | "Unauthorized" | "Unauthenticated")
-                && error_variant(&arm.body).is_some_and(|target| target == "NotFound")
+            if matches!(
+                source.to_string().as_str(),
+                "Forbidden" | "PermissionDenied" | "Unauthorized" | "Unauthenticated"
+            ) && error_variant(&arm.body).is_some_and(|target| target == "NotFound")
             {
                 self.add(
                     arm.span().start().line, RUST_AUTH_ERROR_AS_NOT_FOUND, "Access Error Translated Into Missing Entity", super::Severity::Medium,
@@ -1868,9 +2225,13 @@ impl RustPatternVisitor<'_> {
                 );
             }
             if let Some(status) = grpc_status_name(&arm.body)
-                && matches!((source.to_string().as_str(), status.to_string().as_str()),
-                    ("NotFound", "already_exists") | ("AlreadyExists", "not_found")
-                    | ("InvalidArgument", "unavailable") | ("Unavailable", "invalid_argument"))
+                && matches!(
+                    (source.to_string().as_str(), status.to_string().as_str()),
+                    ("NotFound", "already_exists")
+                        | ("AlreadyExists", "not_found")
+                        | ("InvalidArgument", "unavailable")
+                        | ("Unavailable", "invalid_argument")
+                )
             {
                 self.add(
                     arm.span().start().line, RUST_GRPC_ERROR_STATUS_MISMATCH, "Error Variant Translated to Incompatible gRPC Status", super::Severity::Medium,
@@ -1883,7 +2244,8 @@ impl RustPatternVisitor<'_> {
 
     pub(super) fn check_logic_match(&mut self, item: &ExprMatch) {
         self.check_error_mapping(item);
-        if !item.attrs.is_empty() || item.arms.len() != 2
+        if !item.attrs.is_empty()
+            || item.arms.len() != 2
             || item.arms.iter().any(|arm| !arm.attrs.is_empty())
         {
             return;
@@ -1909,7 +2271,8 @@ impl RustPatternVisitor<'_> {
         };
         let both_ok = constructor_argument(success_body, "Ok").is_some()
             && constructor_argument(failure_body, "Ok").is_some_and(literal_default);
-        let default_value = plain_pattern(success_pat).is_some_and(|binding| name(success_body) == Some(binding))
+        let default_value = plain_pattern(success_pat)
+            .is_some_and(|binding| name(success_body) == Some(binding))
             && literal_default(failure_body);
         if both_ok || default_value {
             self.add(
@@ -1934,8 +2297,10 @@ impl RustPatternVisitor<'_> {
         let Some(argument) = item.args.first() else {
             return;
         };
-        if item.method == "unwrap_or" && true_literal(argument)
-            && call_name(&item.receiver).is_some_and(|method| predicate_method_name(&method.to_string()))
+        if item.method == "unwrap_or"
+            && true_literal(argument)
+            && call_name(&item.receiver)
+                .is_some_and(|method| predicate_method_name(&method.to_string()))
         {
             self.add(
                 item.span().start().line, RUST_VALIDATION_FAIL_OPEN, "Validation Fallback Permits Success", super::Severity::High,
@@ -1949,8 +2314,13 @@ impl RustPatternVisitor<'_> {
         let Expr::Closure(closure) = strip_parens(argument) else {
             return;
         };
-        if !closure.attrs.is_empty() || closure.asyncness.is_some() || closure.inputs.len() != 1
-            || !closure.inputs.first().is_some_and(|pat| matches!(pat, Pat::Wild(wild) if wild.attrs.is_empty()))
+        if !closure.attrs.is_empty()
+            || closure.asyncness.is_some()
+            || closure.inputs.len() != 1
+            || !closure
+                .inputs
+                .first()
+                .is_some_and(|pat| matches!(pat, Pat::Wild(wild) if wild.attrs.is_empty()))
         {
             return;
         }
@@ -2004,7 +2374,8 @@ impl RustPatternVisitor<'_> {
     }
 
     fn check_invariant_sequence(&mut self, first: &Stmt, second: &Stmt, third: Option<&Stmt>) {
-        if let (Some(checked), Some(accessed)) = (unchecked_upper_bound(first), index_access(second))
+        if let (Some(checked), Some(accessed)) =
+            (unchecked_upper_bound(first), index_access(second))
             && checked == accessed
         {
             self.add(
@@ -2016,7 +2387,8 @@ impl RustPatternVisitor<'_> {
         if let Some((snapshot, expr)) = local_binding(first)
             && let Some(receiver) = clone_receiver(expr)
             && snapshot != receiver
-            && fallible_mutation(second).is_some_and(|call| call.receiver == Some(receiver) && call.argument != snapshot)
+            && fallible_mutation(second)
+                .is_some_and(|call| call.receiver == Some(receiver) && call.argument != snapshot)
             && third.and_then(returned_ok_name) == Some(snapshot)
         {
             self.add(
@@ -2028,9 +2400,9 @@ impl RustPatternVisitor<'_> {
         }
     }
 
-
     fn check_domain_guard(&mut self, item: &ExprIf) {
-        if !item.attrs.is_empty() || item.else_branch.is_some()
+        if !item.attrs.is_empty()
+            || item.else_branch.is_some()
             || !direct_return(&item.then_branch).is_some_and(|expr| result_constructor(expr, "Err"))
         {
             return;
@@ -2043,9 +2415,11 @@ impl RustPatternVisitor<'_> {
         }
         let line = item.span().start().line;
         if matches!(&condition.op, BinOp::And(_)) {
-            if let (Some((base, left)), Some((other_base, right))) =
-                (missing_field(&condition.left), missing_field(&condition.right))
-                && base == other_base && left != right
+            if let (Some((base, left)), Some((other_base, right))) = (
+                missing_field(&condition.left),
+                missing_field(&condition.right),
+            ) && base == other_base
+                && left != right
             {
                 self.add(
                     line, RUST_REQUIRED_FIELDS_CONJUNCTION, "Missing-Field Guard Requires Both Fields Missing", super::Severity::Medium,
@@ -2053,10 +2427,17 @@ impl RustPatternVisitor<'_> {
                     "Verify whether both fields are individually mandatory or at least one is sufficient. Use disjunction for independently required fields.",
                 );
             }
-            if let (Some((left, left_below, left_value, left_suffix)), Some((right, right_below, right_value, right_suffix))) =
-                (integer_bound(&condition.left), integer_bound(&condition.right))
-                && left == right && left_below != right_below && left_suffix == right_suffix
-                && ((left_below && left_value <= right_value) || (!left_below && right_value <= left_value))
+            if let (
+                Some((left, left_below, left_value, left_suffix)),
+                Some((right, right_below, right_value, right_suffix)),
+            ) = (
+                integer_bound(&condition.left),
+                integer_bound(&condition.right),
+            ) && left == right
+                && left_below != right_below
+                && left_suffix == right_suffix
+                && ((left_below && left_value <= right_value)
+                    || (!left_below && right_value <= left_value))
             {
                 self.add(
                     line, RUST_IMPOSSIBLE_RANGE_REJECTION, "Range Rejection Requires Incompatible Bounds", super::Severity::High,
@@ -2068,7 +2449,9 @@ impl RustPatternVisitor<'_> {
         if matches!(&condition.op, BinOp::Eq(_) | BinOp::Ne(_))
             && let (Some((left_base, left_field)), Some((right_base, right_field))) =
                 (field_name(&condition.left), field_name(&condition.right))
-            && left_base == right_base && left_field == right_field && identity_field(left_field)
+            && left_base == right_base
+            && left_field == right_field
+            && identity_field(left_field)
         {
             self.add(
                 line, RUST_IDENTITY_FIELD_SELF_CHECK, "Identity Guard Compares Same Field", super::Severity::High,
@@ -2091,9 +2474,15 @@ impl RustPatternVisitor<'_> {
             if !field.attrs.is_empty() {
                 continue;
             }
-            if item.rest.as_ref().is_some_and(|base| name(base).is_some_and(|ident|
-                matches!(ident.to_string().as_str(), "existing" | "previous" | "current" | "entity" | "record" | "model")))
-                && data_field(destination) && explicit_empty_data(&field.expr)
+            if item.rest.as_ref().is_some_and(|base| {
+                name(base).is_some_and(|ident| {
+                    matches!(
+                        ident.to_string().as_str(),
+                        "existing" | "previous" | "current" | "entity" | "record" | "model"
+                    )
+                })
+            }) && data_field(destination)
+                && explicit_empty_data(&field.expr)
             {
                 self.add(
                     field.span().start().line, RUST_DATA_FIELD_RESET_ON_UPDATE, "Stored Data Field Reset in Struct Update", super::Severity::Medium,
@@ -2102,7 +2491,8 @@ impl RustPatternVisitor<'_> {
                 );
             }
             if item.rest.as_ref().is_some_and(|base| name(base).is_some())
-                && identity_field(destination) && explicit_identity_default(&field.expr)
+                && identity_field(destination)
+                && explicit_identity_default(&field.expr)
             {
                 self.add(
                     field.span().start().line, RUST_IDENTITY_RESET_ON_UPDATE, "Identity Reset in Struct Update", super::Severity::High,
@@ -2116,18 +2506,21 @@ impl RustPatternVisitor<'_> {
             if destination == source_field {
                 continue;
             }
-            if identity_field(destination) && destination == "tenant_id" && identity_field(source_field) {
+            if identity_field(destination)
+                && destination == "tenant_id"
+                && identity_field(source_field)
+            {
                 self.add(
                     field.span().start().line, RUST_TENANT_FIELD_IDENTITY_MISMATCH, "Tenant Field Receives Different Identity Role", super::Severity::High,
                     "A tenant_id initializer reads a different conventionally named identity field from a simple source object.",
                     "Verify the mapping from canonical tenant authority. Different identity roles may deliberately share values, but must not be substituted without a contract.",
                 );
             }
-            if item.fields.iter().skip(index + 1).any(|other|
+            if item.fields.iter().skip(index + 1).any(|other| {
                 other.attrs.is_empty()
                     && matches!(&other.member, syn::Member::Named(member) if member == source_field)
-                    && field_name(&other.expr) == Some((source, destination)))
-            {
+                    && field_name(&other.expr) == Some((source, destination))
+            }) {
                 self.add(
                     field.span().start().line, RUST_RECIPROCAL_FIELD_MAPPING, "Reciprocal Field Mapping", super::Severity::Medium,
                     "Two destination fields receive each other's correspondingly named fields from the same source object.",
@@ -2138,9 +2531,10 @@ impl RustPatternVisitor<'_> {
     }
 
     fn check_domain_sequence(&mut self, first: &Stmt, second: &Stmt) {
-        if let (Some(checked), Some(accessed)) =
-            (nonempty_rejection_receiver(first), zero_index_receiver(second))
-            && checked == accessed
+        if let (Some(checked), Some(accessed)) = (
+            nonempty_rejection_receiver(first),
+            zero_index_receiver(second),
+        ) && checked == accessed
         {
             self.add(
                 second.span().start().line, RUST_INVERTED_EMPTY_GUARD, "Nonempty Collection Rejected Before First Index", super::Severity::High,
@@ -2150,12 +2544,12 @@ impl RustPatternVisitor<'_> {
         }
     }
 
-
     fn check_async_state_sequence(&mut self, first: &Stmt, second: &Stmt, third: Option<&Stmt>) {
         let line = second.span().start().line;
 
         if let Some((handle, value)) = local_binding(first)
-            && result_spawn(value) && singly_joined(second) == Some(handle)
+            && result_spawn(value)
+            && singly_joined(second) == Some(handle)
         {
             self.add(
                 line, RUST_JOIN_INNER_RESULT_DISCARDED, "Spawned Task Inner Result Discarded", super::Severity::High,
@@ -2164,8 +2558,10 @@ impl RustPatternVisitor<'_> {
             );
         }
 
-        if let (Some(publication), Some(mutation)) = (event_publication(first), fallible_mutation(second))
-            && publication.argument == mutation.argument && publication.receiver != mutation.receiver
+        if let (Some(publication), Some(mutation)) =
+            (event_publication(first), fallible_mutation(second))
+            && publication.argument == mutation.argument
+            && publication.receiver != mutation.receiver
         {
             self.add(
                 line, RUST_EVENT_BEFORE_MUTATION, "Event Published Before Related Mutation", super::Severity::Medium,
@@ -2184,8 +2580,10 @@ impl RustPatternVisitor<'_> {
             );
         }
 
-        if let (Some(invalidation), Some(mutation)) = (cache_invalidation(first), fallible_mutation(second))
-            && invalidation.argument == mutation.argument && invalidation.receiver != mutation.receiver
+        if let (Some(invalidation), Some(mutation)) =
+            (cache_invalidation(first), fallible_mutation(second))
+            && invalidation.argument == mutation.argument
+            && invalidation.receiver != mutation.receiver
         {
             self.add(
                 line, RUST_CACHE_INVALIDATION_BEFORE_MUTATION, "Cache Invalidated Before Related Mutation", super::Severity::Medium,
@@ -2196,10 +2594,13 @@ impl RustPatternVisitor<'_> {
 
         if let Some((cached, value)) = local_binding(first)
             && let Some(lookup) = cached_lookup(value)
-            && lookup.argument != cached && lookup.receiver != Some(cached)
-            && fallible_mutation(second).is_some_and(|call|
-                call.argument == lookup.argument && call.receiver != lookup.receiver
-                    && call.receiver != Some(cached))
+            && lookup.argument != cached
+            && lookup.receiver != Some(cached)
+            && fallible_mutation(second).is_some_and(|call| {
+                call.argument == lookup.argument
+                    && call.receiver != lookup.receiver
+                    && call.receiver != Some(cached)
+            })
             && let Some(exit) = third
             && returned_ok_name(exit) == Some(cached)
         {
@@ -2222,7 +2623,8 @@ impl RustPatternVisitor<'_> {
 
         if let (Some((collection, grows)), Some((counter, increases))) =
             (collection_direction(first), counter_direction(second))
-            && grows != increases && collection_count(collection, counter)
+            && grows != increases
+            && collection_count(collection, counter)
         {
             self.add(
                 line, RUST_COLLECTION_COUNTER_DIRECTION, "Collection and Named Counter Move in Opposite Directions", super::Severity::Medium,
@@ -2231,7 +2633,6 @@ impl RustPatternVisitor<'_> {
             );
         }
     }
-
 
     fn check_data_sequence(&mut self, first: &Stmt, second: &Stmt) {
         let line = second.span().start().line;
@@ -2268,7 +2669,8 @@ impl RustPatternVisitor<'_> {
         }
 
         if successful_exit(second)
-            && let Some(value) = discarded(first).or_else(|| local_binding(first).map(|(_, value)| value))
+            && let Some(value) =
+                discarded(first).or_else(|| local_binding(first).map(|(_, value)| value))
             && rows_affected_receiver(value).is_some()
         {
             self.add(
@@ -2286,10 +2688,16 @@ impl RustPatternVisitor<'_> {
         if !assign.attrs.is_empty() {
             return;
         }
-        if let (Some((target, field)), Some((source, patch_field))) =
-            (field_name(&assign.left), patch_default_source(&assign.right))
-            && target != source && field == patch_field && data_field(field)
-            && matches!(target.to_string().as_str(), "existing" | "current" | "entity" | "model" | "record")
+        if let (Some((target, field)), Some((source, patch_field))) = (
+            field_name(&assign.left),
+            patch_default_source(&assign.right),
+        ) && target != source
+            && field == patch_field
+            && data_field(field)
+            && matches!(
+                target.to_string().as_str(),
+                "existing" | "current" | "entity" | "model" | "record"
+            )
         {
             self.add(
                 statement.span().start().line, RUST_PATCH_ABSENCE_DEFAULT_OVERWRITE, "Patch Absence Overwrites Existing Field With Default", super::Severity::Medium,
@@ -2303,13 +2711,18 @@ impl RustPatternVisitor<'_> {
         if !item.attrs.is_empty() || item.else_branch.is_some() {
             return;
         }
-        let Some(error) = direct_return(&item.then_branch).and_then(|value| constructor_argument(value, "Err")) else {
+        let Some(error) =
+            direct_return(&item.then_branch).and_then(|value| constructor_argument(value, "Err"))
+        else {
             return;
         };
         let Expr::Binary(compare) = strip_parens(&item.cond) else {
             return;
         };
-        if !compare.attrs.is_empty() || !matches!(&compare.op, BinOp::Eq(_)) || !conflict_error(error) {
+        if !compare.attrs.is_empty()
+            || !matches!(&compare.op, BinOp::Eq(_))
+            || !conflict_error(error)
+        {
             return;
         }
         if matching_version_kind(&compare.left, &compare.right)
@@ -2329,7 +2742,10 @@ impl RustPatternVisitor<'_> {
             if pair.iter().any(super::conditional_statement) {
                 continue;
             }
-            let third = block.stmts.get(index + 2).filter(|stmt| !super::conditional_statement(stmt));
+            let third = block
+                .stmts
+                .get(index + 2)
+                .filter(|stmt| !super::conditional_statement(stmt));
             self.check_flow_pair(&pair[0], &pair[1]);
             self.check_effect_pair(&pair[0], &pair[1]);
             self.check_data_sequence(&pair[0], &pair[1]);
@@ -2340,7 +2756,9 @@ impl RustPatternVisitor<'_> {
             self.check_literal_gap(&pair[0], &block.stmts[index + 1..]);
             if let (Some((first, value)), Some((second, replacement))) =
                 (local_binding(&pair[0]), local_binding(&pair[1]))
-                && first == second && config_field(value) && literal(replacement)
+                && first == second
+                && config_field(value)
+                && literal(replacement)
             {
                 self.add(
                     pair[1].span().start().line, RUST_CONFIG_SHADOWED_BY_LITERAL, "Configuration Read Shadowed by Literal", super::Severity::Medium,

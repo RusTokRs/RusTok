@@ -81,7 +81,10 @@ fn recovery_reconciliation_requires_exact_evidence_and_explicit_confirmation() {
         ("decision", serde_json::json!("resend")),
         ("confirm", serde_json::json!(false)),
         ("evidence_id", serde_json::json!("provider transcript")),
-        ("operator_id", serde_json::json!(uuid::Uuid::nil().to_string())),
+        (
+            "operator_id",
+            serde_json::json!(uuid::Uuid::nil().to_string()),
+        ),
     ] {
         let mut bad = good.clone();
         bad["options"][key] = value;
@@ -104,8 +107,16 @@ async fn recovery_reconciliation_dry_run_is_refused_before_database_access() {
     let provider = AuthCommandProvider {
         runtime: RuntimeComposition::without_database(serde_json::Value::Null),
     };
-    let result = provider.execute(CommandRequest::new(
-        "auth", "recovery-email-reconcile", serde_json::json!({}), true,
-    )).await;
-    assert!(matches!(result, Err(CliCoreError::DryRunNotSupported { .. })));
+    let result = provider
+        .execute(CommandRequest::new(
+            "auth",
+            "recovery-email-reconcile",
+            serde_json::json!({}),
+            true,
+        ))
+        .await;
+    assert!(matches!(
+        result,
+        Err(CliCoreError::DryRunNotSupported { .. })
+    ));
 }

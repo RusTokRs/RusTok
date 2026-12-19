@@ -10,13 +10,25 @@ impl MigrationTrait for Migration {
         let backend = manager.get_database_backend();
         let txn = manager.get_connection().begin().await?;
         let column = match backend {
-            DbBackend::Postgres => "ALTER TABLE channel_resolution_policy_rules ADD COLUMN tenant_id UUID",
-            DbBackend::Sqlite => "ALTER TABLE channel_resolution_policy_rules ADD COLUMN tenant_id TEXT",
-            other => return Err(DbErr::Custom(format!("Unsupported Channel database: {other:?}"))),
+            DbBackend::Postgres => {
+                "ALTER TABLE channel_resolution_policy_rules ADD COLUMN tenant_id UUID"
+            }
+            DbBackend::Sqlite => {
+                "ALTER TABLE channel_resolution_policy_rules ADD COLUMN tenant_id TEXT"
+            }
+            other => {
+                return Err(DbErr::Custom(format!(
+                    "Unsupported Channel database: {other:?}"
+                )));
+            }
         };
         // Acquire the child-table write fence before inspecting existing data.
         txn.execute_unprepared(column).await?;
-        if txn.query_one_raw(Statement::from_string(backend, PREFLIGHT)).await?.is_some() {
+        if txn
+            .query_one_raw(Statement::from_string(backend, PREFLIGHT))
+            .await?
+            .is_some()
+        {
             return Err(DbErr::Custom(
                 "Cross-tenant Channel policy rule must be repaired before migration".into(),
             ));
@@ -26,7 +38,8 @@ impl MigrationTrait for Migration {
                 SELECT tenant_id FROM channel_resolution_policy_sets
                 WHERE id = channel_resolution_policy_rules.policy_set_id
              )",
-        ).await?;
+        )
+        .await?;
         let sql = match backend {
             DbBackend::Postgres => POSTGRES_UP,
             _ => SQLITE_UP,
@@ -39,7 +52,11 @@ impl MigrationTrait for Migration {
         let sql = match manager.get_database_backend() {
             DbBackend::Postgres => POSTGRES_DOWN,
             DbBackend::Sqlite => SQLITE_DOWN,
-            other => return Err(DbErr::Custom(format!("Unsupported Channel database: {other:?}"))),
+            other => {
+                return Err(DbErr::Custom(format!(
+                    "Unsupported Channel database: {other:?}"
+                )));
+            }
         };
         let txn = manager.get_connection().begin().await?;
         txn.execute_unprepared(sql).await?;

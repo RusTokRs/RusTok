@@ -1,10 +1,10 @@
-use sea_orm::{Condition, ConnectionTrait, DbBackend, FromQueryResult, Statement, sea_query::Expr};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
 use rustok_search_ports::embedded::{
-    MAX_PRODUCT_AXIS_FACETS, MAX_PRODUCT_AXIS_FACET_OPTIONS, MAX_PRODUCT_AXIS_READ_PRODUCTS,
+    MAX_PRODUCT_AXIS_FACET_OPTIONS, MAX_PRODUCT_AXIS_FACETS, MAX_PRODUCT_AXIS_READ_PRODUCTS,
     MAX_PRODUCT_AXIS_READ_VARIANTS, ProductAxisFacetAdmission, ProductAxisReadAdmission,
     ProductAxisReadScope, ProductAxisWitness,
 };
+use sea_orm::{Condition, ConnectionTrait, DbBackend, FromQueryResult, Statement, sea_query::Expr};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use uuid::Uuid;
 
 use crate::error::{CommerceError, CommerceResult};
@@ -163,11 +163,15 @@ pub(super) async fn admit_catalog_axis_selection(
     ))
     .all(db)
     .await?;
-    let admitted = rows.iter()
+    let admitted = rows
+        .iter()
         .map(|row| (row.attribute_id, row.option_id))
         .collect::<std::collections::HashSet<_>>();
     if rows.len() != selection.pairs().len()
-        || selection.pairs().iter().any(|pair| !admitted.contains(&(pair.attribute_id, pair.option_id)))
+        || selection
+            .pairs()
+            .iter()
+            .any(|pair| !admitted.contains(&(pair.attribute_id, pair.option_id)))
     {
         return Err(CommerceError::Validation(
             "variant axis selection contains an unavailable attribute or option".into(),
@@ -191,8 +195,14 @@ impl super::CatalogService {
         if selection.is_empty() {
             return Ok(None);
         }
-        let admission = self.load_catalog_axis_admission_in(db, tenant_id, selection).await?;
-        let attributes = selection.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
+        let admission = self
+            .load_catalog_axis_admission_in(db, tenant_id, selection)
+            .await?;
+        let attributes = selection
+            .pairs()
+            .iter()
+            .map(|pair| pair.attribute_id)
+            .collect::<Vec<_>>();
         Ok(Some(admission.categories_for_attributes(&attributes)))
     }
 
@@ -205,7 +215,8 @@ impl super::CatalogService {
         selection: &rustok_product_ports::ProductVariantAxisSelection,
         facet_axes: &[Uuid],
     ) -> CommerceResult<ProductAxisReadAdmission> {
-        self.resolve_scoped_search_axis_admission_in(db, scope, selection, facet_axes, None).await
+        self.resolve_scoped_search_axis_admission_in(db, scope, selection, facet_axes, None)
+            .await
     }
 
     /// Named scope counterpart for an embedded caller that has already admitted Channel.
@@ -226,7 +237,9 @@ impl super::CatalogService {
                 "Invalid ranked Product axis facets".into(),
             ));
         }
-        let mut products = self.read_search_axis_witnesses_in(db, scope, channel).await?;
+        let mut products = self
+            .read_search_axis_witnesses_in(db, scope, channel)
+            .await?;
         if facet_axes.is_empty() && selection.is_empty() {
             return Ok(ProductAxisReadAdmission {
                 products,
@@ -414,7 +427,8 @@ impl super::CatalogService {
         db: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
         selection: &rustok_product_ports::ProductVariantAxisSelection,
-    ) -> CommerceResult<crate::services::catalog_schema_service::policy::CatalogAxisCategoryAdmission> {
+    ) -> CommerceResult<crate::services::catalog_schema_service::policy::CatalogAxisCategoryAdmission>
+    {
         if self.category_parents_port.is_some() || self.taxonomy_port.is_none() {
             return Err(rustok_core::error::Error::External(
                 "Scoped variant axis selection requires transaction-bound Taxonomy schema admission".into(),
@@ -423,8 +437,11 @@ impl super::CatalogService {
         admit_catalog_axis_selection(db, tenant_id, selection).await?;
         let taxonomy = self.taxonomy();
         crate::ProductCatalogSchemaService::catalog_axis_category_admission_in(
-            db, taxonomy.as_ref(), tenant_id,
-        ).await
+            db,
+            taxonomy.as_ref(),
+            tenant_id,
+        )
+        .await
     }
 
     pub(super) async fn load_catalog_axis_conditions(
@@ -433,14 +450,22 @@ impl super::CatalogService {
         tenant_id: Uuid,
         selection: &rustok_product_ports::ProductVariantAxisSelection,
     ) -> CommerceResult<Option<Condition>> {
-        let Some(categories) = self.resolve_catalog_axis_categories_in(db, tenant_id, selection).await? else {
+        let Some(categories) = self
+            .resolve_catalog_axis_categories_in(db, tenant_id, selection)
+            .await?
+        else {
             return Ok(None);
         };
-        let assignments = catalog_axis_assignment_condition(db.get_database_backend(), tenant_id, selection)
-            .ok_or_else(|| CommerceError::Database(sea_orm::DbErr::Custom(
-                "Nonempty catalog axis admission lost its assignment predicate".into(),
-            )))?;
-        Ok(Some(assignments.add(catalog_axis_category_condition(categories))))
+        let assignments =
+            catalog_axis_assignment_condition(db.get_database_backend(), tenant_id, selection)
+                .ok_or_else(|| {
+                    CommerceError::Database(sea_orm::DbErr::Custom(
+                        "Nonempty catalog axis admission lost its assignment predicate".into(),
+                    ))
+                })?;
+        Ok(Some(
+            assignments.add(catalog_axis_category_condition(categories)),
+        ))
     }
 }
 
@@ -642,7 +667,10 @@ fn append_axis_variant_predicates(
     selection: &rustok_product_ports::ProductVariantAxisSelection,
     facet_attribute: Option<Uuid>,
 ) {
-    for choices in selection.pairs().chunk_by(|left, right| left.attribute_id == right.attribute_id) {
+    for choices in selection
+        .pairs()
+        .chunk_by(|left, right| left.attribute_id == right.attribute_id)
+    {
         values.push(choices[0].attribute_id.into());
         let attribute = format!("{{p{}}}", values.len());
         let mut options = Vec::with_capacity(choices.len());
@@ -656,7 +684,11 @@ fn append_axis_variant_predicates(
     if let Some(attribute_id) = facet_attribute {
         values.push(attribute_id.into());
         let attribute = format!("{{p{}}}", values.len());
-        append_axis_assignment_predicate(sql, &attribute, "pvao.option_id = facet_selected.option_id");
+        append_axis_assignment_predicate(
+            sql,
+            &attribute,
+            "pvao.option_id = facet_selected.option_id",
+        );
     }
 }
 
@@ -985,28 +1017,93 @@ mod tests {
         let tenant = id(1);
         let product = id(2);
         let insert = |sql: &str, ids: &[Uuid]| {
-            Statement::from_sql_and_values(DbBackend::Sqlite, sql, ids.iter().copied().map(Into::into).collect::<Vec<sea_orm::Value>>())
+            Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                sql,
+                ids.iter()
+                    .copied()
+                    .map(Into::into)
+                    .collect::<Vec<sea_orm::Value>>(),
+            )
         };
-        db.execute_raw(insert("INSERT INTO products VALUES ($1,$2)", &[product, tenant])).await.unwrap();
+        db.execute_raw(insert(
+            "INSERT INTO products VALUES ($1,$2)",
+            &[product, tenant],
+        ))
+        .await
+        .unwrap();
         for variant in [id(10), id(11)] {
-            db.execute_raw(insert("INSERT INTO product_variants VALUES ($1,$2,$3)", &[variant, tenant, product])).await.unwrap();
+            db.execute_raw(insert(
+                "INSERT INTO product_variants VALUES ($1,$2,$3)",
+                &[variant, tenant, product],
+            ))
+            .await
+            .unwrap();
         }
         for (attribute, axis) in [(id(3), id(30)), (id(4), id(40))] {
-            db.execute_raw(insert("INSERT INTO product_attributes VALUES ($1,$2,NULL,TRUE,'select','both')", &[attribute, tenant])).await.unwrap();
-            db.execute_raw(insert("INSERT INTO product_variant_axes VALUES ($1,$2,$3,$4)", &[axis, tenant, product, attribute])).await.unwrap();
+            db.execute_raw(insert(
+                "INSERT INTO product_attributes VALUES ($1,$2,NULL,TRUE,'select','both')",
+                &[attribute, tenant],
+            ))
+            .await
+            .unwrap();
+            db.execute_raw(insert(
+                "INSERT INTO product_variant_axes VALUES ($1,$2,$3,$4)",
+                &[axis, tenant, product, attribute],
+            ))
+            .await
+            .unwrap();
         }
-        for (attribute, axis, option) in [(3,30,31),(3,30,32),(3,30,33),(4,40,41),(4,40,42)] {
-            db.execute_raw(insert("INSERT INTO product_attribute_options VALUES ($1,$2,$3,NULL)", &[id(option), tenant, id(attribute)])).await.unwrap();
-            db.execute_raw(insert("INSERT INTO product_variant_axis_values VALUES ($1,$2,$3)", &[tenant,id(axis),id(option)])).await.unwrap();
+        for (attribute, axis, option) in [
+            (3, 30, 31),
+            (3, 30, 32),
+            (3, 30, 33),
+            (4, 40, 41),
+            (4, 40, 42),
+        ] {
+            db.execute_raw(insert(
+                "INSERT INTO product_attribute_options VALUES ($1,$2,$3,NULL)",
+                &[id(option), tenant, id(attribute)],
+            ))
+            .await
+            .unwrap();
+            db.execute_raw(insert(
+                "INSERT INTO product_variant_axis_values VALUES ($1,$2,$3)",
+                &[tenant, id(axis), id(option)],
+            ))
+            .await
+            .unwrap();
         }
-        for (value, variant, attribute, option) in [(101,10,3,31),(102,10,4,41),(103,11,3,32),(104,11,4,42)] {
-            db.execute_raw(insert("INSERT INTO product_variant_attribute_values VALUES ($1,$2,$3,$4,NULL)", &[id(value),tenant,id(variant),id(attribute)])).await.unwrap();
-            db.execute_raw(insert("INSERT INTO product_variant_attribute_value_options VALUES ($1,$2,$3)", &[tenant,id(value),id(option)])).await.unwrap();
+        for (value, variant, attribute, option) in [
+            (101, 10, 3, 31),
+            (102, 10, 4, 41),
+            (103, 11, 3, 32),
+            (104, 11, 4, 42),
+        ] {
+            db.execute_raw(insert(
+                "INSERT INTO product_variant_attribute_values VALUES ($1,$2,$3,$4,NULL)",
+                &[id(value), tenant, id(variant), id(attribute)],
+            ))
+            .await
+            .unwrap();
+            db.execute_raw(insert(
+                "INSERT INTO product_variant_attribute_value_options VALUES ($1,$2,$3)",
+                &[tenant, id(value), id(option)],
+            ))
+            .await
+            .unwrap();
         }
-        let select = |pairs: &[(u128,u128)]| {
-            ProductVariantAxisSelection::try_from(pairs.iter().map(|&(a,o)| VariantAxisValueInput {
-                attribute_id: id(a), option_id: id(o),
-            }).collect::<Vec<_>>()).unwrap()
+        let select = |pairs: &[(u128, u128)]| {
+            ProductVariantAxisSelection::try_from(
+                pairs
+                    .iter()
+                    .map(|&(a, o)| VariantAxisValueInput {
+                        attribute_id: id(a),
+                        option_id: id(o),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap()
         };
         async fn matches(
             db: &sea_orm::DatabaseConnection,
@@ -1015,26 +1112,38 @@ mod tests {
         ) -> bool {
             let mut query = Query::select();
             query.column(Alias::new("id")).from(Alias::new("products"));
-            if let Some(condition) = catalog_axis_assignment_condition(DbBackend::Sqlite, tenant, selection) {
+            if let Some(condition) =
+                catalog_axis_assignment_condition(DbBackend::Sqlite, tenant, selection)
+            {
                 query.cond_where(condition);
             }
             let statement = DbBackend::Sqlite.build(&query);
             db.query_one_raw(statement).await.unwrap().is_some()
         }
 
-        let red_m = select(&[(3,31),(4,41)]);
-        let red_l = select(&[(3,31),(4,42)]);
-        let both = select(&[(3,31),(3,32)]);
-        let green = select(&[(3,33)]);
-        for selection in [&red_m,&red_l,&both,&green] {
-            admit_catalog_axis_selection(&db,tenant,selection).await.unwrap();
+        let red_m = select(&[(3, 31), (4, 41)]);
+        let red_l = select(&[(3, 31), (4, 42)]);
+        let both = select(&[(3, 31), (3, 32)]);
+        let green = select(&[(3, 33)]);
+        for selection in [&red_m, &red_l, &both, &green] {
+            admit_catalog_axis_selection(&db, tenant, selection)
+                .await
+                .unwrap();
         }
-        assert!(matches(&db,tenant,&red_m).await);
-        assert!(!matches(&db,tenant,&red_l).await);
-        assert!(matches(&db,tenant,&both).await);
-        assert!(!matches(&db,tenant,&green).await);
-        assert!(admit_catalog_axis_selection(&db,tenant,&select(&[(3,41)])).await.is_err());
-        assert!(admit_catalog_axis_selection(&db,id(99),&red_m).await.is_err());
+        assert!(matches(&db, tenant, &red_m).await);
+        assert!(!matches(&db, tenant, &red_l).await);
+        assert!(matches(&db, tenant, &both).await);
+        assert!(!matches(&db, tenant, &green).await);
+        assert!(
+            admit_catalog_axis_selection(&db, tenant, &select(&[(3, 41)]))
+                .await
+                .is_err()
+        );
+        assert!(
+            admit_catalog_axis_selection(&db, id(99), &red_m)
+                .await
+                .is_err()
+        );
 
         // Filterability is mutable query admission, not the actual SKU tuple.
         // A stored Index term can remain unchanged while the current owner
@@ -1044,25 +1153,65 @@ mod tests {
             "SELECT pvav.attribute_id, pvao.option_id {} WHERE pv.tenant_id = $1 AND pv.id = $2 ORDER BY pvav.attribute_id",
             crate::index_projection::PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM,
         );
-        let before = CatalogAxisDictionaryPair::find_by_statement(insert(&canonical, &[tenant,id(10)]))
-            .all(&db).await.unwrap().into_iter()
-            .map(|row| (row.attribute_id, row.option_id)).collect::<Vec<_>>();
-        db.execute_raw(insert("UPDATE product_attributes SET is_filterable = FALSE WHERE id = $1", &[id(3)])).await.unwrap();
-        assert!(admit_catalog_axis_selection(&db,tenant,&red_m).await.is_err());
-        assert!(!matches(&db,tenant,&red_m).await);
-        let after = CatalogAxisDictionaryPair::find_by_statement(insert(&canonical, &[tenant,id(10)]))
-            .all(&db).await.unwrap().into_iter()
-            .map(|row| (row.attribute_id, row.option_id)).collect::<Vec<_>>();
+        let before =
+            CatalogAxisDictionaryPair::find_by_statement(insert(&canonical, &[tenant, id(10)]))
+                .all(&db)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.attribute_id, row.option_id))
+                .collect::<Vec<_>>();
+        db.execute_raw(insert(
+            "UPDATE product_attributes SET is_filterable = FALSE WHERE id = $1",
+            &[id(3)],
+        ))
+        .await
+        .unwrap();
+        assert!(
+            admit_catalog_axis_selection(&db, tenant, &red_m)
+                .await
+                .is_err()
+        );
+        assert!(!matches(&db, tenant, &red_m).await);
+        let after =
+            CatalogAxisDictionaryPair::find_by_statement(insert(&canonical, &[tenant, id(10)]))
+                .all(&db)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.attribute_id, row.option_id))
+                .collect::<Vec<_>>();
         assert_eq!(before, after);
-        db.execute_raw(insert("UPDATE product_attributes SET is_filterable = TRUE WHERE id = $1", &[id(3)])).await.unwrap();
-        admit_catalog_axis_selection(&db,tenant,&red_m).await.unwrap();
-        assert!(matches(&db,tenant,&red_m).await);
+        db.execute_raw(insert(
+            "UPDATE product_attributes SET is_filterable = TRUE WHERE id = $1",
+            &[id(3)],
+        ))
+        .await
+        .unwrap();
+        admit_catalog_axis_selection(&db, tenant, &red_m)
+            .await
+            .unwrap();
+        assert!(matches(&db, tenant, &red_m).await);
 
-        db.execute_raw(insert("UPDATE product_variant_attribute_values SET detached_at = 'detached' WHERE id = $1", &[id(101)])).await.unwrap();
-        assert!(!matches(&db,tenant,&red_m).await);
-        db.execute_raw(insert("UPDATE product_attribute_options SET archived_at = 'archived' WHERE id = $1", &[id(32)])).await.unwrap();
-        assert!(admit_catalog_axis_selection(&db,tenant,&both).await.is_err());
-        assert!(!matches(&db,tenant,&both).await);
+        db.execute_raw(insert(
+            "UPDATE product_variant_attribute_values SET detached_at = 'detached' WHERE id = $1",
+            &[id(101)],
+        ))
+        .await
+        .unwrap();
+        assert!(!matches(&db, tenant, &red_m).await);
+        db.execute_raw(insert(
+            "UPDATE product_attribute_options SET archived_at = 'archived' WHERE id = $1",
+            &[id(32)],
+        ))
+        .await
+        .unwrap();
+        assert!(
+            admit_catalog_axis_selection(&db, tenant, &both)
+                .await
+                .is_err()
+        );
+        assert!(!matches(&db, tenant, &both).await);
     }
 
     #[test]

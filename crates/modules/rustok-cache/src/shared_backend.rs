@@ -4,9 +4,9 @@ use std::time::Duration;
 #[cfg(any(feature = "redis-cache", test))]
 use async_trait::async_trait;
 use rustok_cache_ports::CacheBackend;
-use rustok_core::InMemoryCacheBackend;
 #[cfg(any(feature = "redis-cache", test))]
 use rustok_cache_ports::{CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats};
+use rustok_core::InMemoryCacheBackend;
 
 #[cfg(feature = "redis-cache")]
 use rustok_core::{CircuitBreaker, CircuitBreakerConfig, CircuitBreakerError};
@@ -179,12 +179,7 @@ impl CacheBackend for SharedClientRedisCacheBackend {
         self.set_with_ttl(key, value, self.ttl).await
     }
 
-    async fn set_with_ttl(
-        &self,
-        key: String,
-        value: Vec<u8>,
-        ttl: Duration,
-    ) -> CacheResult<()> {
+    async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> CacheResult<()> {
         let Some(ttl_millis) = ttl_millis(ttl) else {
             return self.invalidate(&key).await;
         };
@@ -347,7 +342,8 @@ impl CacheService {
 
         self.shared_backend_slot(key.clone(), || async {
             self.build_shared_value_backend(&key).await
-        }).await
+        })
+        .await
     }
 
     /// Canonical target factory shared by construction and local activation.
@@ -573,7 +569,12 @@ mod tests {
         crate::observe_cache_backend_generation(&prefix, 1).unwrap();
         assert_eq!(entries.get("key").await.unwrap(), None);
         assert_eq!(weighted.get("key").await.unwrap(), None);
-        assert!(weighted.set_at_epoch(epoch, "key".into(), b"old".to_vec(), None).await.is_err());
+        assert!(
+            weighted
+                .set_at_epoch(epoch, "key".into(), b"old".to_vec(), None)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -599,7 +600,13 @@ mod tests {
         let service = CacheService::from_url(Some("redis://127.0.0.1:1/"));
         let options = service.default_backend_options().clone();
         let backend = service
-            .raw_value_backend("startup-outage", Duration::from_secs(30), 16, false, &options)
+            .raw_value_backend(
+                "startup-outage",
+                Duration::from_secs(30),
+                16,
+                false,
+                &options,
+            )
             .await;
 
         assert!(backend.health().await.is_err());

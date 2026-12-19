@@ -67,7 +67,12 @@ impl StarterEngine {
         }
 
         #[cfg(not(feature = "mod-navigation"))]
-        if blueprint.content.navigation.as_ref().is_some_and(|navigation| !navigation.menus.is_empty()) {
+        if blueprint
+            .content
+            .navigation
+            .as_ref()
+            .is_some_and(|navigation| !navigation.menus.is_empty())
+        {
             return Err(crate::error::StarterError::ModuleNotInstalled("navigation"));
         }
 

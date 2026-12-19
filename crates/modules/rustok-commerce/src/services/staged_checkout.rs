@@ -228,7 +228,11 @@ impl StagedCheckoutService {
         }
 
         let initial_plan = if claimed.stage == CheckoutOperationStage::CartLocked.as_str() {
-            match self.pipeline.has_bound_order_plan(tenant_id, claimed.id, &prepared.snapshot_hash).await {
+            match self
+                .pipeline
+                .has_bound_order_plan(tenant_id, claimed.id, &prepared.snapshot_hash)
+                .await
+            {
                 Ok(true) => None, // A prior attempt already committed the plan before reserving.
                 Ok(false) => match self
                     .plan_builder
@@ -236,13 +240,17 @@ impl StagedCheckoutService {
                     .await
                 {
                     Ok(plan) => Some(plan),
-                    Err(checkout) => return Err(self
-                        .persist_checkout_failure(tenant_id, claimed.id, lease_owner, checkout)
-                        .await),
+                    Err(checkout) => {
+                        return Err(self
+                            .persist_checkout_failure(tenant_id, claimed.id, lease_owner, checkout)
+                            .await);
+                    }
                 },
-                Err(pipeline) => return Err(self
-                    .persist_pipeline_failure(tenant_id, claimed.id, lease_owner, pipeline)
-                    .await),
+                Err(pipeline) => {
+                    return Err(self
+                        .persist_pipeline_failure(tenant_id, claimed.id, lease_owner, pipeline)
+                        .await);
+                }
             }
         } else {
             None
@@ -672,7 +680,9 @@ pub(crate) async fn read_completed_checkout(
     input: &CompleteCheckoutInput,
 ) -> StagedCheckoutResult<Option<CompleteCheckoutResponse>> {
     let journal = CheckoutOperationJournal::new(db.clone(), events.clone());
-    let Some(operation) = journal.find_by_key(tenant_id, input.cart_id, idempotency_key).await?
+    let Some(operation) = journal
+        .find_by_key(tenant_id, input.cart_id, idempotency_key)
+        .await?
     else {
         return Ok(None);
     };
@@ -684,35 +694,49 @@ pub(crate) async fn read_completed_checkout(
     {
         return Err(CheckoutOperationError::Conflict(
             "completed checkout does not match the checkout request".into(),
-        ).into());
+        )
+        .into());
     }
-    let snapshot = atomic_cart.read_snapshot(tenant_id).await
+    let snapshot = atomic_cart
+        .read_snapshot(tenant_id)
+        .await
         .map_err(|error| checkout_port_error("read_completed_cart_checkout", error))?;
     if operation.snapshot_hash.as_deref() != Some(snapshot.snapshot_hash.as_str()) {
         return Err(CheckoutOperationError::Conflict(
             "completed checkout no longer matches the Cart snapshot".into(),
-        ).into());
+        )
+        .into());
     }
 
     let plans = super::CheckoutOrderPlanJournal::new(db.clone());
     let order = rustok_order::CheckoutOrderRecoveryAdapter::new(db.clone(), events.clone());
     let ready = super::checkout_order_stages::read_checkout_payment_ready_state(
-        &journal, &plans, &order, tenant_id, operation.id,
-    ).await.map_err(CheckoutStagePipelineError::from)?;
+        &journal,
+        &plans,
+        &order,
+        tenant_id,
+        operation.id,
+    )
+    .await
+    .map_err(CheckoutStagePipelineError::from)?;
     if ready.plan.snapshot_hash != snapshot.snapshot_hash {
         return Err(CheckoutOperationError::Conflict(
             "completed checkout plan does not match the Cart snapshot".into(),
-        ).into());
+        )
+        .into());
     }
     let captured = super::CheckoutPaymentStageExecutor::new(db.clone(), events.clone())
         .load_payment_captured_state(tenant_id, operation.id, ready.order, ready.plan)
-        .await.map_err(CheckoutStagePipelineError::from)?;
+        .await
+        .map_err(CheckoutStagePipelineError::from)?;
     let fulfilled = super::CheckoutFulfillmentStageExecutor::new(db.clone(), events.clone())
         .read_completed_fulfillment_state(tenant_id, captured)
-        .await.map_err(CheckoutStagePipelineError::from)?;
+        .await
+        .map_err(CheckoutStagePipelineError::from)?;
     let completed = super::CheckoutFinalizationExecutor::new(db, events, cart_port)
         .read_completed(tenant_id, actor_id, fulfilled)
-        .await.map_err(CheckoutStagePipelineError::from)?;
+        .await
+        .map_err(CheckoutStagePipelineError::from)?;
     Ok(Some(completed_response(completed)))
 }
 
@@ -882,10 +906,12 @@ mod tests {
             ("commerce.checkout_channel_module_disabled", false),
         ] {
             let error = CheckoutStagePipelineError::OrderStage(Box::new(
-                CheckoutOrderStageError::Inventory(CheckoutInventoryExecutionError::ChannelAdmission {
-                    code: code.to_owned(),
-                    retryable,
-                }),
+                CheckoutOrderStageError::Inventory(
+                    CheckoutInventoryExecutionError::ChannelAdmission {
+                        code: code.to_owned(),
+                        retryable,
+                    },
+                ),
             ));
             assert_eq!(pipeline_error_code(&error), code);
             assert!(pipeline_failure_message(&error).contains("channel admission"));

@@ -16,9 +16,7 @@ use rustok_api::{
 };
 use rustok_core::{generate_id, money};
 use rustok_fulfillment_ports::{
-    ReadShippingOptionProjectionRequest,
-    ShippingOptionReadPort,
-    ShippingOptionResponse,
+    ReadShippingOptionProjectionRequest, ShippingOptionReadPort, ShippingOptionResponse,
 };
 use rustok_region::RegionService;
 use rustok_tax::{

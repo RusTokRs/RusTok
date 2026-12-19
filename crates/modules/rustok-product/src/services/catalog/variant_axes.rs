@@ -348,12 +348,14 @@ fn plan(snapshot: &AxisSnapshot, input: &SetVariantAxesInput) -> CommerceResult<
     let membership = snapshot
         .variants
         .iter()
-        .map(|variant| (
-            variant.id,
-            variant.revision,
-            &variant.sku,
-            &variant.combination_identity,
-        ))
+        .map(|variant| {
+            (
+                variant.id,
+                variant.revision,
+                &variant.sku,
+                &variant.combination_identity,
+            )
+        })
         .collect::<Vec<_>>();
     // A state-only tuple fingerprint admits A -> B -> A. Include the existing Variant
     // business predecessor, not its independent Index watermark or Inventory quantity.
@@ -543,7 +545,9 @@ fn verify_axis_settlement(
     }
 
     for (previous, current) in before.variants.iter().zip(&after.variants) {
-        let expected = approved.variants.iter()
+        let expected = approved
+            .variants
+            .iter()
             .find(|row| row.variant_id == previous.id)
             .ok_or_else(axis_settlement_failed)?;
         if current.id != previous.id
@@ -555,11 +559,19 @@ fn verify_axis_settlement(
     }
 
     for previous in &before.axes {
-        if let Some(current) = after.axes.iter().find(|axis| axis.attribute_id == previous.attribute_id) {
+        if let Some(current) = after
+            .axes
+            .iter()
+            .find(|axis| axis.attribute_id == previous.attribute_id)
+        {
             if current.id != previous.id {
                 return Err(axis_settlement_failed());
             }
-            for old_value in before.allowed.iter().filter(|value| value.axis_id == previous.id) {
+            for old_value in before
+                .allowed
+                .iter()
+                .filter(|value| value.axis_id == previous.id)
+            {
                 if let Some(new_value) = after.allowed.iter().find(|value| {
                     value.axis_id == current.id && value.option_id == old_value.option_id
                 }) {
@@ -571,13 +583,19 @@ fn verify_axis_settlement(
         }
     }
 
-    let target_attributes = input.axes.iter()
+    let target_attributes = input
+        .axes
+        .iter()
         .map(|axis| axis.attribute_id)
         .collect::<HashSet<_>>();
-    let removed_before = before.assignments.iter()
+    let removed_before = before
+        .assignments
+        .iter()
         .filter(|row| !target_attributes.contains(&row.attribute_id))
         .collect::<Vec<_>>();
-    let removed_after = after.assignments.iter()
+    let removed_after = after
+        .assignments
+        .iter()
         .filter(|row| !target_attributes.contains(&row.attribute_id))
         .collect::<Vec<_>>();
     if removed_before != removed_after {
@@ -585,13 +603,22 @@ fn verify_axis_settlement(
     }
 
     let mut actual = BTreeMap::<Uuid, Vec<VariantAxisValueInput>>::new();
-    for row in after.assignments.iter().filter(|row| target_attributes.contains(&row.attribute_id)) {
-        let option_id = row.option_id.filter(|_| !row.detached)
+    for row in after
+        .assignments
+        .iter()
+        .filter(|row| target_attributes.contains(&row.attribute_id))
+    {
+        let option_id = row
+            .option_id
+            .filter(|_| !row.detached)
             .ok_or_else(axis_settlement_failed)?;
-        actual.entry(row.variant_id).or_default().push(VariantAxisValueInput {
-            attribute_id: row.attribute_id,
-            option_id,
-        });
+        actual
+            .entry(row.variant_id)
+            .or_default()
+            .push(VariantAxisValueInput {
+                attribute_id: row.attribute_id,
+                option_id,
+            });
     }
     for expected in &approved.preview.variants {
         let values = actual.remove(&expected.variant_id).unwrap_or_default();
@@ -743,7 +770,10 @@ impl CatalogService {
             title_snapshot.refresh(&txn, tenant_id, product_id).await?;
             if snapshot.product.status == entities::product::ProductStatus::Active {
                 ProductCatalogSchemaService::validate_product_publish_requirements_in(
-                    &txn, taxonomy_port.as_ref(), tenant_id, product_id,
+                    &txn,
+                    taxonomy_port.as_ref(),
+                    tenant_id,
+                    product_id,
                 )
                 .await?;
             }
@@ -758,7 +788,9 @@ impl CatalogService {
             )
             .await?;
 
-            let retained_attributes = snapshot.axes.iter()
+            let retained_attributes = snapshot
+                .axes
+                .iter()
                 .map(|axis| axis.attribute_id)
                 .collect::<Vec<_>>();
             let stored_product = find_product_for_update_in_tx(&txn, tenant_id, product_id)
@@ -767,12 +799,18 @@ impl CatalogService {
                     tracing::error!(%error, "axis settlement lost the Product row");
                     axis_settlement_failed()
                 })?;
-            let stored = load_snapshot(&txn, tenant_id, stored_product, &input, &retained_attributes)
-                .await
-                .map_err(|error| {
-                    tracing::error!(%error, "axis settlement snapshot could not be loaded");
-                    axis_settlement_failed()
-                })?;
+            let stored = load_snapshot(
+                &txn,
+                tenant_id,
+                stored_product,
+                &input,
+                &retained_attributes,
+            )
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "axis settlement snapshot could not be loaded");
+                axis_settlement_failed()
+            })?;
             verify_axis_settlement(&snapshot, &stored, &input, &plan, revision)?;
         }
         let result = super::super::projection::load_product_variant_axes(
@@ -1373,9 +1411,12 @@ mod tests {
         stored.product.revision += 1;
         stored.axes.retain(|axis| axis.attribute_id == id(3));
         stored.allowed.retain(|value| value.axis_id == id(20));
-        stored.assignments.iter_mut()
+        stored
+            .assignments
+            .iter_mut()
             .find(|row| row.variant_id == id(11) && row.attribute_id == id(3))
-            .unwrap().option_id = Some(id(6));
+            .unwrap()
+            .option_id = Some(id(6));
         for (variant, planned) in stored.variants.iter_mut().zip(&approved.variants) {
             variant.combination_identity = planned.identity.clone();
         }
@@ -1383,7 +1424,12 @@ mod tests {
         assert!(verify_axis_settlement(&before, &stored, &proposal, &approved, revision).is_ok());
 
         let mut drift = stored.clone();
-        drift.assignments.iter_mut().find(|row| row.attribute_id == id(4)).unwrap().detached = true;
+        drift
+            .assignments
+            .iter_mut()
+            .find(|row| row.attribute_id == id(4))
+            .unwrap()
+            .detached = true;
         assert!(verify_axis_settlement(&before, &drift, &proposal, &approved, revision).is_err());
         let mut drift = stored.clone();
         drift.allowed[0].id = id(999);
@@ -1392,8 +1438,16 @@ mod tests {
         drift.product.revision = before.product.revision;
         assert!(verify_axis_settlement(&before, &drift, &proposal, &approved, revision).is_err());
         let mut drift = stored.clone();
-        for row in drift.assignments.iter_mut().filter(|row| row.attribute_id == id(3)) {
-            row.option_id = Some(if row.variant_id == id(10) { id(6) } else { id(5) });
+        for row in drift
+            .assignments
+            .iter_mut()
+            .filter(|row| row.attribute_id == id(3))
+        {
+            row.option_id = Some(if row.variant_id == id(10) {
+                id(6)
+            } else {
+                id(5)
+            });
         }
         let first = drift.variants[0].combination_identity.clone();
         drift.variants[0].combination_identity = drift.variants[1].combination_identity.clone();

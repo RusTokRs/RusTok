@@ -14,7 +14,8 @@ pub mod services;
 
 pub use dto::{
     BrandCategoryDto, BrandDto, BrandFilter, BrandListResponse, BrandTranslationDto,
-    BrandTranslationInput, CreateBrandInput, StorefrontBrandDirectory, StorefrontBrandOption, UpdateBrandInput,
+    BrandTranslationInput, CreateBrandInput, StorefrontBrandDirectory, StorefrontBrandOption,
+    UpdateBrandInput,
 };
 pub use error::{BrandError, BrandResult};
 pub use logo::brand_logo_public_url;

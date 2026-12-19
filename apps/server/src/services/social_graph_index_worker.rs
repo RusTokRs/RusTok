@@ -3,23 +3,20 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use rustok_iggy_connector::migrations::{
-    ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore,
+use rustok_events_module::{
+    ConsumerLoopExit, ConsumerOpenError, ConsumerRetryPolicy, ContractConsumer,
+    ContractDecodeFailure, ContractDelivery, ContractEventDelivery, DEFAULT_CONSUMER_IDLE_POLL_MS,
+    NeutralPoisonError, NeutralPoisonPolicy, consumer_idle_poll, establish_neutral_poison_result,
+    finish_iggy_consumer, lookup_neutral_poison_receipt,
 };
+use rustok_iggy_connector::migrations::{ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore};
 use rustok_index::MutationApplyOutcome;
 use rustok_social_graph::index_consumer::{
-    SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
-    SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer, SocialGraphIndexConsumerError,
-    SocialGraphIndexDlqPublishOutcome, SocialGraphIndexProcessOutcome,
+    SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE, SOCIAL_GRAPH_INDEX_TOPIC,
+    SocialGraphIndexConsumer, SocialGraphIndexConsumerError, SocialGraphIndexDlqPublishOutcome,
+    SocialGraphIndexProcessOutcome,
 };
 use rustok_telemetry::runtime_consumer_metrics;
-use rustok_events_module::{
-    NeutralPoisonError, NeutralPoisonPolicy, establish_neutral_poison_result,
-    lookup_neutral_poison_receipt,
-    ContractConsumer, ContractDecodeFailure, ContractDelivery, ContractEventDelivery,
-    ConsumerLoopExit, ConsumerOpenError, ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS,
-    consumer_idle_poll, finish_iggy_consumer,
-};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -179,10 +176,18 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
     let config = SocialGraphIndexWorkerConfig::from_context(ctx)?;
     // Every replica admits the same Events route before owner retention
     // preparation and cursor opening.
-    let route = event_runtime.verified_contract_consumer_route().await
-        .map_err(|error| Error::Message(format!("Social Graph Index route observation failed: {error}")))?;
+    let route = event_runtime
+        .verified_contract_consumer_route()
+        .await
+        .map_err(|error| {
+            Error::Message(format!(
+                "Social Graph Index route observation failed: {error}"
+            ))
+        })?;
     if stop.is_stopping() {
-        return Err(Error::Message("Social Graph Index route admission interrupted by shutdown".into()));
+        return Err(Error::Message(
+            "Social Graph Index route admission interrupted by shutdown".into(),
+        ));
     }
     let preparation = if profile == EventDeliveryProfile::Iggy {
         SocialGraphIndexConsumer::prepare_admitted_standalone(ctx.db_clone(), &route).await
@@ -192,9 +197,12 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         match SocialGraphIndexConsumer::bind_physical_source_route(ctx.db_clone(), &route).await {
             Ok(generation) => {
                 if stop.is_stopping() {
-                    return Err(Error::Message("Social Graph Index startup interrupted by shutdown".into()));
+                    return Err(Error::Message(
+                        "Social Graph Index startup interrupted by shutdown".into(),
+                    ));
                 }
-                SocialGraphIndexConsumer::prepare(ctx.db_clone()).await
+                SocialGraphIndexConsumer::prepare(ctx.db_clone())
+                    .await
                     .map(|preparation| (preparation, generation))
             }
             Err(error) => Err(error),
@@ -215,21 +223,32 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         }
     };
     if stop.is_stopping() {
-        return Err(Error::Message("Social Graph Index startup interrupted by shutdown".into()));
+        return Err(Error::Message(
+            "Social Graph Index startup interrupted by shutdown".into(),
+        ));
     }
     let consumer = preparation.into_consumer();
-    if let Err(error) = consumer.check_physical_source_admission(&route, admission_generation).await {
-        runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_STARTUP, error.stable_code());
+    if let Err(error) = consumer
+        .check_physical_source_admission(&route, admission_generation)
+        .await
+    {
+        runtime_consumer_metrics::record_failure(
+            METRICS_CONSUMER,
+            STAGE_STARTUP,
+            error.stable_code(),
+        );
         return Err(Error::Message(format!(
-            "Social Graph Index admission lost during preparation [{}]", error.stable_code(),
+            "Social Graph Index admission lost during preparation [{}]",
+            error.stable_code(),
         )));
     }
-    let cursor = event_runtime.open_contract_consumer(
-        consumer.physical_group(),
-        SOCIAL_GRAPH_INDEX_TOPIC,
-        &stop.subscribe(),
-    )
-    .await;
+    let cursor = event_runtime
+        .open_contract_consumer(
+            consumer.physical_group(),
+            SOCIAL_GRAPH_INDEX_TOPIC,
+            &stop.subscribe(),
+        )
+        .await;
     let group = match cursor {
         Ok(Some(group)) => group,
         Ok(None) => {
@@ -260,23 +279,31 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
             )));
         }
     };
-    if let Err(error) = consumer.check_physical_source_admission(&route, admission_generation).await {
-        runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_STARTUP, error.stable_code());
+    if let Err(error) = consumer
+        .check_physical_source_admission(&route, admission_generation)
+        .await
+    {
+        runtime_consumer_metrics::record_failure(
+            METRICS_CONSUMER,
+            STAGE_STARTUP,
+            error.stable_code(),
+        );
         if let Err(close_error) = group.shutdown().await {
             crate::services::app_lifecycle::record_runtime_shutdown_failure(
-                ctx, "Social Graph Index consumer",
+                ctx,
+                "Social Graph Index consumer",
             );
             tracing::error!(worker = METRICS_CONSUMER, error = %close_error,
                 "Failed to close cursor after losing route admission");
         }
         return Err(Error::Message(format!(
-            "Social Graph Index admission lost while opening cursor [{}]", error.stable_code(),
+            "Social Graph Index admission lost while opening cursor [{}]",
+            error.stable_code(),
         )));
     }
     let group = Arc::new(group);
-    let poison_receipts = consumer.guard_neutral_poison_receipts(
-        ConsumerPoisonReceiptStore::new(ctx.db_clone()),
-    );
+    let poison_receipts =
+        consumer.guard_neutral_poison_receipts(ConsumerPoisonReceiptStore::new(ctx.db_clone()));
     let poison_publisher_id = Uuid::new_v4();
 
     // The startup reservation excludes competing initializers; this short
@@ -354,7 +381,10 @@ async fn social_graph_index_worker_loop(
             break ConsumerLoopExit::Stopped;
         }
 
-        if let Err(error) = consumer.check_physical_source_admission(&route, admission_generation).await {
+        if let Err(error) = consumer
+            .check_physical_source_admission(&route, admission_generation)
+            .await
+        {
             record_route_admission_failure(&error);
             break ConsumerLoopExit::Failed("social_graph_index_route_admission_closed");
         }
@@ -376,7 +406,10 @@ async fn social_graph_index_worker_loop(
         // A delivery admitted by this check may settle to completion; pause
         // is not an assertion that all in-flight work has drained.
         if matches!(&received, Ok(Some(_))) {
-            if let Err(error) = consumer.check_physical_source_admission(&route, admission_generation).await {
+            if let Err(error) = consumer
+                .check_physical_source_admission(&route, admission_generation)
+                .await
+            {
                 record_route_admission_failure(&error);
                 break ConsumerLoopExit::Failed("social_graph_index_route_admission_closed");
             }
@@ -384,9 +417,16 @@ async fn social_graph_index_worker_loop(
         match received {
             Ok(Some(ContractDelivery::Event(consumed))) => {
                 if let Err(exit) = handle_event_delivery(
-                    &consumer, &group, &poison_receipts, poison_publisher_id,
-                    &config, &mut stop_rx, consumed,
-                ).await {
+                    &consumer,
+                    &group,
+                    &poison_receipts,
+                    poison_publisher_id,
+                    &config,
+                    &mut stop_rx,
+                    consumed,
+                )
+                .await
+                {
                     break exit;
                 }
             }
@@ -434,8 +474,11 @@ async fn social_graph_index_worker_loop(
 fn record_route_admission_failure(error: &SocialGraphIndexConsumerError) {
     runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_RECEIVE, error.stable_code());
     record_worker_termination("route_admission_closed");
-    tracing::warn!(worker = METRICS_CONSUMER, error_code = error.stable_code(),
-        "Social Graph Index route admission lost; closing cursor without admitting another delivery");
+    tracing::warn!(
+        worker = METRICS_CONSUMER,
+        error_code = error.stable_code(),
+        "Social Graph Index route admission lost; closing cursor without admitting another delivery"
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -450,7 +493,17 @@ async fn handle_event_delivery(
 ) -> std::result::Result<(), ConsumerLoopExit> {
     let delivery_started = Instant::now();
     runtime_consumer_metrics::begin_delivery(METRICS_CONSUMER, consumed.offset());
-    match process_delivery(consumer, group, poison_receipts, poison_publisher_id, config, stop_rx, &consumed).await {
+    match process_delivery(
+        consumer,
+        group,
+        poison_receipts,
+        poison_publisher_id,
+        config,
+        stop_rx,
+        &consumed,
+    )
+    .await
+    {
         Ok(DeliveryCompletion::Completed(outcome)) => {
             let outcome_label = process_outcome_label(&outcome);
             runtime_consumer_metrics::complete_delivery(
@@ -484,7 +537,9 @@ async fn handle_event_delivery(
                 error_code = "social_graph_index_delivery_failed",
                 "Social Graph Index worker terminated with broker offset uncommitted"
             );
-            Err(ConsumerLoopExit::Failed("social_graph_index_delivery_failed"))
+            Err(ConsumerLoopExit::Failed(
+                "social_graph_index_delivery_failed",
+            ))
         }
     }
 }
@@ -532,8 +587,10 @@ async fn handle_decode_failure(
         }
         Ok(RawPoisonCompletion::ProjectionRecovered) => {
             runtime_consumer_metrics::complete_delivery(
-                METRICS_CONSUMER, "decode_projection_recovered",
-                delivery_started.elapsed(), Some(failure.offset()),
+                METRICS_CONSUMER,
+                "decode_projection_recovered",
+                delivery_started.elapsed(),
+                Some(failure.offset()),
             );
             tracing::info!(
                 worker = METRICS_CONSUMER,
@@ -559,7 +616,9 @@ async fn handle_decode_failure(
                 failure_code = "social_graph_index_decode_terminalization_failed",
                 "Social Graph Index worker terminated with undecodable broker offset uncommitted"
             );
-            Err(ConsumerLoopExit::Failed("social_graph_index_decode_terminalization_failed"))
+            Err(ConsumerLoopExit::Failed(
+                "social_graph_index_decode_terminalization_failed",
+            ))
         }
     }
 }
@@ -600,29 +659,55 @@ async fn process_delivery(
     // A schema/decoder upgrade must not turn an existing neutral poison
     // decision into a new Index mutation or a second owner DLQ publication.
     let policy = neutral_policy(config);
-    let identity = group.neutral_event_identity(consumed)
+    let identity = group
+        .neutral_event_identity(consumed)
         .map_err(|error| format!("neutral poison identity rejected [{error:?}]"))?;
-    let existing = match lookup_neutral_poison_receipt(
-        poison_receipts, &identity, policy, stop_rx,
-    ).await {
-        Ok(receipt) => receipt,
-        Err(NeutralPoisonError::Stopped) => return Ok(DeliveryCompletion::Stopped),
-        Err(error) => return Err(format!("neutral poison recovery lookup failed [{error:?}]")),
-    };
+    let existing =
+        match lookup_neutral_poison_receipt(poison_receipts, &identity, policy, stop_rx).await {
+            Ok(receipt) => receipt,
+            Err(NeutralPoisonError::Stopped) => return Ok(DeliveryCompletion::Stopped),
+            Err(error) => return Err(format!("neutral poison recovery lookup failed [{error:?}]")),
+        };
     if let Some(receipt) = existing {
-        if let Err(error) = consumer.ensure_no_owner_dlq_for_neutral_event(consumed).await {
-            runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_POISON_RECEIPT, error.stable_code());
-            tracing::error!(error_code = error.stable_code(),
-                "Cannot establish exclusive neutral poison recovery authority");
-            return Err(format!("neutral poison owner conflict check failed [{}]", error.stable_code()));
+        if let Err(error) = consumer
+            .ensure_no_owner_dlq_for_neutral_event(consumed)
+            .await
+        {
+            runtime_consumer_metrics::record_failure(
+                METRICS_CONSUMER,
+                STAGE_POISON_RECEIPT,
+                error.stable_code(),
+            );
+            tracing::error!(
+                error_code = error.stable_code(),
+                "Cannot establish exclusive neutral poison recovery authority"
+            );
+            return Err(format!(
+                "neutral poison owner conflict check failed [{}]",
+                error.stable_code()
+            ));
         }
-        if matches!(receipt.state, ConsumerPoisonReceiptState::Reserved | ConsumerPoisonReceiptState::Publishing) {
-            let poison = consumed.semantic_poison(
-                &receipt.stable_error_code, receipt.first_delivery_attempt_count,
-            ).map_err(|_| "neutral poison recovery descriptor rejected".to_owned())?;
+        if matches!(
+            receipt.state,
+            ConsumerPoisonReceiptState::Reserved | ConsumerPoisonReceiptState::Publishing
+        ) {
+            let poison = consumed
+                .semantic_poison(
+                    &receipt.stable_error_code,
+                    receipt.first_delivery_attempt_count,
+                )
+                .map_err(|_| "neutral poison recovery descriptor rejected".to_owned())?;
             match establish_neutral_poison_result(
-                group, poison_receipts, poison_publisher_id, policy, stop_rx, &identity, &poison,
-            ).await {
+                group,
+                poison_receipts,
+                poison_publisher_id,
+                policy,
+                stop_rx,
+                &identity,
+                &poison,
+            )
+            .await
+            {
                 Ok(_) => {}
                 Err(NeutralPoisonError::Stopped) => return Ok(DeliveryCompletion::Stopped),
                 Err(error) => return Err(neutral_poison_terminalization_failure(error)),
@@ -633,14 +718,22 @@ async fn process_delivery(
 
         // The validated envelope now supplies the canonical Outbox payload;
         // preserve the owner retention obligation without projecting it.
-        return match group.acknowledge_neutral_event_with_preparation(
-            poison_receipts, policy, stop_rx, consumed,
-            "social_graph.index.transport_unavailable",
-            || async {
-                consumer.prepare_neutral_event_acknowledgement(consumed).await
-                    .map_err(|error| (error.stable_code(), error.is_retryable()))
-            },
-        ).await {
+        return match group
+            .acknowledge_neutral_event_with_preparation(
+                poison_receipts,
+                policy,
+                stop_rx,
+                consumed,
+                "social_graph.index.transport_unavailable",
+                || async {
+                    consumer
+                        .prepare_neutral_event_acknowledgement(consumed)
+                        .await
+                        .map_err(|error| (error.stable_code(), error.is_retryable()))
+                },
+            )
+            .await
+        {
             Ok(()) => Ok(DeliveryCompletion::Completed(
                 SocialGraphIndexProcessOutcome::DeadLettered {
                     error_code: SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
@@ -655,8 +748,10 @@ async fn process_delivery(
     loop {
         match consumer.project_consumed(consumed).await {
             Ok(outcome) => {
-                return acknowledge_terminal_result(consumer, group, config, stop_rx, consumed, outcome)
-                    .await;
+                return acknowledge_terminal_result(
+                    consumer, group, config, stop_rx, consumed, outcome,
+                )
+                .await;
             }
             Err(error) => {
                 let error_code = error.stable_code();
@@ -677,7 +772,8 @@ async fn process_delivery(
                         retry_delay_ms = delay_ms,
                         "Social Graph Index projection failed; retrying without acknowledgement"
                     );
-                    if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
+                    if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await
+                    {
                         return Ok(DeliveryCompletion::Stopped);
                     }
                     attempt += 1;
@@ -688,7 +784,10 @@ async fn process_delivery(
                     .should_terminalize_to_dlq(consumed, config.dlq_enabled)
                     .await
                     .map_err(|error| {
-                        format!("failed to resolve terminal outcome [{}]", error.stable_code())
+                        format!(
+                            "failed to resolve terminal outcome [{}]",
+                            error.stable_code()
+                        )
                     })?;
                 if should_terminalize {
                     let publish_outcome = match publish_dead_lettered_result(
@@ -810,11 +909,7 @@ async fn publish_dead_lettered_result(
                         settlement_only = publication_confirmation.is_some(),
                         "Social Graph DLQ settlement is retryable; retaining the source delivery"
                     );
-                    if wait_for_worker_retry_or_stop(
-                        Duration::from_millis(delay_ms),
-                        stop_rx,
-                    )
-                    .await
+                    if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await
                     {
                         return Ok(DlqPublishCompletion::Stopped);
                     }
@@ -846,7 +941,8 @@ async fn process_decode_failure(
     failure: &ContractDecodeFailure,
 ) -> std::result::Result<RawPoisonCompletion, String> {
     let poison = failure.poison();
-    let identity = group.neutral_poison_identity(&poison)
+    let identity = group
+        .neutral_poison_identity(&poison)
         .map_err(|error| format!("neutral poison identity rejected [{error:?}]"))?;
 
     let policy = neutral_policy(config);
@@ -854,7 +950,10 @@ async fn process_decode_failure(
     // second neutral terminal result for the same physical source.
     let mut attempt = 1;
     loop {
-        match consumer.prepare_raw_projection_acknowledgement(failure).await {
+        match consumer
+            .prepare_raw_projection_acknowledgement(failure)
+            .await
+        {
             Ok(false) => {}
             Ok(true) => {
                 match lookup_neutral_poison_receipt(poison_receipts, &identity, policy, stop_rx).await {
@@ -869,11 +968,24 @@ async fn process_decode_failure(
                         let error = SocialGraphIndexConsumerError::Transport(error.to_string());
                         if !config.retry.can_retry(attempt) {
                             runtime_consumer_metrics::record_failure(
-                                METRICS_CONSUMER, STAGE_ACKNOWLEDGEMENT, error.stable_code(),
+                                METRICS_CONSUMER,
+                                STAGE_ACKNOWLEDGEMENT,
+                                error.stable_code(),
                             );
-                            return Err(format!("projection acknowledgement recovery failed [{}]", error.stable_code()));
+                            return Err(format!(
+                                "projection acknowledgement recovery failed [{}]",
+                                error.stable_code()
+                            ));
                         }
-                        if wait_raw_owner_recovery_retry(&error, STAGE_ACKNOWLEDGEMENT, attempt, config, stop_rx).await {
+                        if wait_raw_owner_recovery_retry(
+                            &error,
+                            STAGE_ACKNOWLEDGEMENT,
+                            attempt,
+                            config,
+                            stop_rx,
+                        )
+                        .await
+                        {
                             return Ok(RawPoisonCompletion::Stopped);
                         }
                         attempt += 1;
@@ -882,63 +994,128 @@ async fn process_decode_failure(
                 }
             }
             Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
-                if wait_raw_owner_recovery_retry(&error, STAGE_POISON_RECEIPT, attempt, config, stop_rx).await {
+                if wait_raw_owner_recovery_retry(
+                    &error,
+                    STAGE_POISON_RECEIPT,
+                    attempt,
+                    config,
+                    stop_rx,
+                )
+                .await
+                {
                     return Ok(RawPoisonCompletion::Stopped);
                 }
                 attempt += 1;
                 continue;
             }
             Err(error) => {
-                runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_POISON_RECEIPT, error.stable_code());
-                return Err(format!("physical projection recovery failed [{}]", error.stable_code()));
+                runtime_consumer_metrics::record_failure(
+                    METRICS_CONSUMER,
+                    STAGE_POISON_RECEIPT,
+                    error.stable_code(),
+                );
+                return Err(format!(
+                    "physical projection recovery failed [{}]",
+                    error.stable_code()
+                ));
             }
         }
         let recovery = consumer.find_raw_owner_dlq_recovery(failure).await;
         match recovery {
             Ok(None) => break,
             Ok(Some(recovery)) => {
-                match lookup_neutral_poison_receipt(poison_receipts, &identity, policy, stop_rx).await {
+                match lookup_neutral_poison_receipt(poison_receipts, &identity, policy, stop_rx)
+                    .await
+                {
                     Ok(None) => {}
-                    Ok(Some(_)) => return Err("conflicting owner and neutral poison receipts; reconciliation required".to_owned()),
+                    Ok(Some(_)) => return Err(
+                        "conflicting owner and neutral poison receipts; reconciliation required"
+                            .to_owned(),
+                    ),
                     Err(NeutralPoisonError::Stopped) => return Ok(RawPoisonCompletion::Stopped),
-                    Err(error) => return Err(format!("neutral poison conflict lookup failed [{error:?}]")),
+                    Err(error) => {
+                        return Err(format!("neutral poison conflict lookup failed [{error:?}]"));
+                    }
                 }
-                match consumer.acknowledge_raw_owner_dlq(failure, recovery, || {
-                    group.acknowledge_decode_failure(failure)
-                }).await {
+                match consumer
+                    .acknowledge_raw_owner_dlq(failure, recovery, || {
+                        group.acknowledge_decode_failure(failure)
+                    })
+                    .await
+                {
                     Ok(()) => {
                         runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, "already_published");
                         return Ok(RawPoisonCompletion::Completed { recovered: true });
                     }
                     Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
-                        if wait_raw_owner_recovery_retry(&error, STAGE_ACKNOWLEDGEMENT, attempt, config, stop_rx).await {
+                        if wait_raw_owner_recovery_retry(
+                            &error,
+                            STAGE_ACKNOWLEDGEMENT,
+                            attempt,
+                            config,
+                            stop_rx,
+                        )
+                        .await
+                        {
                             return Ok(RawPoisonCompletion::Stopped);
                         }
                     }
                     Err(error) => {
-                        runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_ACKNOWLEDGEMENT, error.stable_code());
-                        return Err(format!("owner DLQ acknowledgement recovery failed [{}]", error.stable_code()));
+                        runtime_consumer_metrics::record_failure(
+                            METRICS_CONSUMER,
+                            STAGE_ACKNOWLEDGEMENT,
+                            error.stable_code(),
+                        );
+                        return Err(format!(
+                            "owner DLQ acknowledgement recovery failed [{}]",
+                            error.stable_code()
+                        ));
                     }
                 }
             }
             Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
-                if wait_raw_owner_recovery_retry(&error, STAGE_POISON_RECEIPT, attempt, config, stop_rx).await {
+                if wait_raw_owner_recovery_retry(
+                    &error,
+                    STAGE_POISON_RECEIPT,
+                    attempt,
+                    config,
+                    stop_rx,
+                )
+                .await
+                {
                     return Ok(RawPoisonCompletion::Stopped);
                 }
             }
             Err(error) => {
-                runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_POISON_RECEIPT, error.stable_code());
-                tracing::error!(error_code = error.stable_code(),
-                    "Existing owner DLQ decision blocks new neutral poison publication");
-                return Err(format!("owner DLQ recovery failed [{}]", error.stable_code()));
+                runtime_consumer_metrics::record_failure(
+                    METRICS_CONSUMER,
+                    STAGE_POISON_RECEIPT,
+                    error.stable_code(),
+                );
+                tracing::error!(
+                    error_code = error.stable_code(),
+                    "Existing owner DLQ decision blocks new neutral poison publication"
+                );
+                return Err(format!(
+                    "owner DLQ recovery failed [{}]",
+                    error.stable_code()
+                ));
             }
         }
         attempt += 1;
     }
 
     let recovered = match establish_neutral_poison_result(
-        group, poison_receipts, poison_publisher_id, policy, stop_rx, &identity, &poison,
-    ).await {
+        group,
+        poison_receipts,
+        poison_publisher_id,
+        policy,
+        stop_rx,
+        &identity,
+        &poison,
+    )
+    .await
+    {
         Ok(recovered) => recovered,
         Err(NeutralPoisonError::Stopped) => return Ok(RawPoisonCompletion::Stopped),
         Err(error) => return Err(neutral_poison_terminalization_failure(error)),
@@ -966,8 +1143,12 @@ async fn wait_raw_owner_recovery_retry(
     runtime_consumer_metrics::record_failure(METRICS_CONSUMER, stage, error.stable_code());
     runtime_consumer_metrics::record_retry(METRICS_CONSUMER, stage);
     let delay_ms = config.retry.retry_delay_ms(attempt);
-    tracing::warn!(error_code = error.stable_code(), attempt, retry_delay_ms = delay_ms,
-        "Existing owner result recovery failed; retaining source offset");
+    tracing::warn!(
+        error_code = error.stable_code(),
+        attempt,
+        retry_delay_ms = delay_ms,
+        "Existing owner result recovery failed; retaining source offset"
+    );
     wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await
 }
 
@@ -983,10 +1164,14 @@ fn neutral_poison_terminalization_failure(error: NeutralPoisonError) -> String {
     // Keep established Social Graph alert labels at the host boundary.
     match error {
         NeutralPoisonError::PublicationAmbiguous => runtime_consumer_metrics::record_failure(
-            METRICS_CONSUMER, STAGE_DLQ_PUBLISH, "social_graph.index.dlq_publish_ambiguous",
+            METRICS_CONSUMER,
+            STAGE_DLQ_PUBLISH,
+            "social_graph.index.dlq_publish_ambiguous",
         ),
         NeutralPoisonError::ReconciliationRequired => runtime_consumer_metrics::record_failure(
-            METRICS_CONSUMER, STAGE_POISON_RECEIPT, "social_graph.index.poison_reconciliation_required",
+            METRICS_CONSUMER,
+            STAGE_POISON_RECEIPT,
+            "social_graph.index.poison_reconciliation_required",
         ),
         _ => {}
     }
@@ -1002,17 +1187,27 @@ async fn acknowledge_raw_poison_result(
     failure: &ContractDecodeFailure,
     recovered: bool,
 ) -> std::result::Result<RawPoisonCompletion, String> {
-    match group.acknowledge_neutral_decode_failure(
-        poison_receipts, policy, stop_rx, failure,
-        "social_graph.index.transport_unavailable",
-        || async {
-            consumer.prepare_decode_failure_acknowledgement(failure).await
-                .map_err(|error| (error.stable_code(), error.is_retryable()))
-        },
-    ).await {
+    match group
+        .acknowledge_neutral_decode_failure(
+            poison_receipts,
+            policy,
+            stop_rx,
+            failure,
+            "social_graph.index.transport_unavailable",
+            || async {
+                consumer
+                    .prepare_decode_failure_acknowledgement(failure)
+                    .await
+                    .map_err(|error| (error.stable_code(), error.is_retryable()))
+            },
+        )
+        .await
+    {
         Ok(()) => Ok(RawPoisonCompletion::Completed { recovered }),
         Err(NeutralPoisonError::Stopped) => Ok(RawPoisonCompletion::Stopped),
-        Err(error) => Err(format!("neutral poison acknowledgement failed [{error:?}]; source offset remains uncommitted")),
+        Err(error) => Err(format!(
+            "neutral poison acknowledgement failed [{error:?}]; source offset remains uncommitted"
+        )),
     }
 }
 

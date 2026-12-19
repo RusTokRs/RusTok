@@ -64,7 +64,6 @@ pub struct ProductAxisFacetAdmission {
     pub options: Vec<Uuid>,
 }
 
-
 /// Runtime source boundary used by the Search ingestion owner.
 ///
 /// Cursors advance over bounded raw owner candidates, not only visible output,

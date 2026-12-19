@@ -482,11 +482,18 @@ pub fn add_related_posts(
         if related.len() >= 3 {
             break;
         }
-        let Some(slug) = candidate.slug.as_deref().filter(|slug| !slug.trim().is_empty()) else {
+        let Some(slug) = candidate
+            .slug
+            .as_deref()
+            .filter(|slug| !slug.trim().is_empty())
+        else {
             continue;
         };
-        if candidate.id == selected.id || Some(slug) == selected.slug.as_deref()
-            || related.iter().any(|post| post.id == candidate.id || post.slug.as_deref() == Some(slug))
+        if candidate.id == selected.id
+            || Some(slug) == selected.slug.as_deref()
+            || related
+                .iter()
+                .any(|post| post.id == candidate.id || post.slug.as_deref() == Some(slug))
         {
             continue;
         }

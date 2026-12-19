@@ -1423,7 +1423,12 @@ async fn verify_standalone_storefront_lists(
             .map(|image| image.media_id),
         Some(media_id)
     );
-    assert!(remote_page.items.iter().all(|item| item.price_from.is_none()));
+    assert!(
+        remote_page
+            .items
+            .iter()
+            .all(|item| item.price_from.is_none())
+    );
     println!("PRODUCT_STOREFRONT_DIRECT_TYPED_REFERENCE_OK");
 
     product_tag::ActiveModel {

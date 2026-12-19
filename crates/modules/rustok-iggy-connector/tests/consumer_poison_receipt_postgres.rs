@@ -100,22 +100,48 @@ async fn released_neutral_settlement_never_falls_back_to_historical_tails() -> T
     };
     let store = ConsumerPoisonReceiptStore::new(test_db.db.clone());
     let historical = ConsumerPoisonIdentity::new(
-        Uuid::new_v4(), "retired-group", "rustok", "domain", 1, 9, vec![1],
+        Uuid::new_v4(),
+        "retired-group",
+        "rustok",
+        "domain",
+        1,
+        9,
+        vec![1],
     )?;
     let current = ConsumerPoisonIdentity::new(
-        Uuid::new_v4(), "reused-group", "rustok", "domain", 1, 3, vec![2],
+        Uuid::new_v4(),
+        "reused-group",
+        "rustok",
+        "domain",
+        1,
+        3,
+        vec![2],
     )?;
     for receipt in [&historical, &current] {
         let publisher = Uuid::new_v4();
-        assert_eq!(store.reserve_and_claim(
-            receipt, "iggy.contract.decode_invalid", 1, publisher, Duration::from_secs(30),
-        ).await?, ConsumerPoisonPublishClaim::Claimed);
+        assert_eq!(
+            store
+                .reserve_and_claim(
+                    receipt,
+                    "iggy.contract.decode_invalid",
+                    1,
+                    publisher,
+                    Duration::from_secs(30),
+                )
+                .await?,
+            ConsumerPoisonPublishClaim::Claimed
+        );
         store.mark_published(receipt, publisher).await?;
         store.mark_acknowledged(receipt).await?;
     }
 
     let key = |group: &str, stream: &str| {
-        (group.to_owned(), stream.to_owned(), "domain".to_owned(), 1_u32)
+        (
+            group.to_owned(),
+            stream.to_owned(),
+            "domain".to_owned(),
+            1_u32,
+        )
     };
     let old = BTreeMap::from([
         (key("retired-group", "rustok"), 9),
@@ -124,43 +150,90 @@ async fn released_neutral_settlement_never_falls_back_to_historical_tails() -> T
     let mut new = BTreeMap::from([(key("reused-group", "rustok"), 3)]);
     let groups = BTreeSet::from(["reused-group".to_owned()]);
     let txn = test_db.db.begin().await?;
-    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
-    ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await?;
+    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .await?;
+    ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+        .await?;
     // Even though the historical tail covers offset 3, it is not
     // authority for the reused group once the successor is released.
     new.insert(key("reused-group", "rustok"), 2);
-    assert!(ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await.is_err());
+    assert!(
+        ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+            .await
+            .is_err()
+    );
     new.clear();
-    assert!(ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await.is_err());
+    assert!(
+        ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+            .await
+            .is_err()
+    );
     new.insert(key("reused-group", "wrong-stream"), 100);
-    assert!(ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await.is_err());
+    assert!(
+        ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+            .await
+            .is_err()
+    );
     new = BTreeMap::from([(key("reused-group", "rustok"), 3)]);
-    assert!(ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(
-        &txn, &BTreeMap::new(), &new, &groups,
-    ).await.is_err());
+    assert!(
+        ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(
+            &txn,
+            &BTreeMap::new(),
+            &new,
+            &groups,
+        )
+        .await
+        .is_err()
+    );
     txn.rollback().await?;
 
     let pending = ConsumerPoisonIdentity::new(
-        Uuid::new_v4(), "reused-group", "rustok", "domain", 1, 2, vec![3],
+        Uuid::new_v4(),
+        "reused-group",
+        "rustok",
+        "domain",
+        1,
+        2,
+        vec![3],
     )?;
     let publisher = Uuid::new_v4();
-    assert_eq!(store.reserve_and_claim(
-        &pending, "iggy.contract.decode_invalid", 1, publisher, Duration::from_secs(30),
-    ).await?, ConsumerPoisonPublishClaim::Claimed);
+    assert_eq!(
+        store
+            .reserve_and_claim(
+                &pending,
+                "iggy.contract.decode_invalid",
+                1,
+                publisher,
+                Duration::from_secs(30),
+            )
+            .await?,
+        ConsumerPoisonPublishClaim::Claimed
+    );
     store.mark_published(&pending, publisher).await?;
     let txn = test_db.db.begin().await?;
-    assert!(ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await.is_err());
+    assert!(
+        ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+            .await
+            .is_err()
+    );
     txn.rollback().await?;
     store.mark_acknowledged(&pending).await?;
 
     let txn = test_db.db.begin().await?;
-    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
-    assert!(ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await.is_err());
+    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .await?;
+    assert!(
+        ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+            .await
+            .is_err()
+    );
     txn.rollback().await?;
 
     let txn = test_db.db.begin().await?;
-    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
-    ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await?;
+    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .await?;
+    ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+        .await?;
     txn.rollback().await?;
     test_db.cleanup().await
 }
@@ -296,7 +369,8 @@ async fn expired_lease_requires_reconciliation_and_preserves_original_publisher(
 }
 
 #[tokio::test]
-async fn group_scope_upgrade_preserves_ambiguous_receipt_and_admits_second_group() -> TestResult<()> {
+async fn group_scope_upgrade_preserves_ambiguous_receipt_and_admits_second_group() -> TestResult<()>
+{
     let Some(test_db) = PostgresPoisonReceiptTestDb::setup("group_scope_upgrade").await? else {
         return Ok(());
     };
@@ -304,63 +378,105 @@ async fn group_scope_upgrade_preserves_ambiguous_receipt_and_admits_second_group
     let migration = rustok_iggy_connector::migrations::migrations()
         .pop()
         .expect("group-scope migration must be registered");
-    assert_eq!(migration.name(), "m20261211_000001_scope_consumer_poison_receipts");
+    assert_eq!(
+        migration.name(),
+        "m20261211_000001_scope_consumer_poison_receipts"
+    );
     migration.down(&manager).await?;
 
     let delivery = identity(Uuid::new_v4(), 1, 49, vec![0xff, 0x00])?;
     let original_publisher = Uuid::new_v4();
-    test_db.db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "INSERT INTO iggy_consumer_poison_receipts
+    test_db
+        .db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO iggy_consumer_poison_receipts
          (delivery_id, consumer_group, source_stream, source_topic, source_partition,
           source_offset, payload, stable_error_code, delivery_attempt_count,
           state, publisher_id, lease_expires_at)
          VALUES ($1, $2, 'rustok', 'domain', 1, 49, $3,
           'iggy.contract.decode_invalid', 1, 'publishing', $4,
           CURRENT_TIMESTAMP - INTERVAL '1 second')",
-        vec![
-            delivery.delivery_id().into(),
-            CONSUMER_GROUP.to_owned().into(),
-            delivery.payload().to_vec().into(),
-            original_publisher.into(),
-        ],
-    )).await?;
+            vec![
+                delivery.delivery_id().into(),
+                CONSUMER_GROUP.to_owned().into(),
+                delivery.payload().to_vec().into(),
+                original_publisher.into(),
+            ],
+        ))
+        .await?;
 
     migration.up(&manager).await?;
     let first_store = ConsumerPoisonReceiptStore::new(test_db.connect_worker().await?);
     let second_store = ConsumerPoisonReceiptStore::new(test_db.connect_worker().await?);
-    let old = first_store.find(&delivery).await?.expect("old receipt survives upgrade");
+    let old = first_store
+        .find(&delivery)
+        .await?
+        .expect("old receipt survives upgrade");
     assert_eq!(old.state, ConsumerPoisonReceiptState::Publishing);
     assert_eq!(old.publication_id, delivery.delivery_id());
     assert_eq!(
-        first_store.reserve_and_claim(
-            &delivery, "iggy.contract.decode_invalid", 1, Uuid::new_v4(), Duration::from_secs(30),
-        ).await?,
+        first_store
+            .reserve_and_claim(
+                &delivery,
+                "iggy.contract.decode_invalid",
+                1,
+                Uuid::new_v4(),
+                Duration::from_secs(30),
+            )
+            .await?,
         ConsumerPoisonPublishClaim::ReconciliationRequired,
     );
 
     let second = ConsumerPoisonIdentity::new(
-        delivery.delivery_id(), "rustok-forum-fixture", "rustok", "domain", 1, 49,
+        delivery.delivery_id(),
+        "rustok-forum-fixture",
+        "rustok",
+        "domain",
+        1,
+        49,
         delivery.payload().to_vec(),
     )?;
     let second_publisher = Uuid::new_v4();
     assert_eq!(
-        second_store.reserve_and_claim(
-            &second, "iggy.contract.decode_invalid", 1, second_publisher, Duration::from_secs(30),
-        ).await?,
+        second_store
+            .reserve_and_claim(
+                &second,
+                "iggy.contract.decode_invalid",
+                1,
+                second_publisher,
+                Duration::from_secs(30),
+            )
+            .await?,
         ConsumerPoisonPublishClaim::Claimed,
     );
-    let new = second_store.find(&second).await?.expect("independent receipt must exist");
+    let new = second_store
+        .find(&second)
+        .await?
+        .expect("independent receipt must exist");
     assert_eq!(new.publication_id, second.publication_id());
     assert_ne!(old.publication_id, new.publication_id);
-    second_store.mark_published(&second, second_publisher).await?;
+    second_store
+        .mark_published(&second, second_publisher)
+        .await?;
     second_store.mark_acknowledged(&second).await?;
-    assert_eq!(first_store.find(&delivery).await?.unwrap().state, ConsumerPoisonReceiptState::Publishing);
+    assert_eq!(
+        first_store.find(&delivery).await?.unwrap().state,
+        ConsumerPoisonReceiptState::Publishing
+    );
 
-    first_store.mark_published(&delivery, original_publisher).await?;
+    first_store
+        .mark_published(&delivery, original_publisher)
+        .await?;
     first_store.mark_acknowledged(&delivery).await?;
-    assert_eq!(first_store.find(&delivery).await?.unwrap().publication_id, delivery.delivery_id());
-    assert!(migration.down(&manager).await.is_err(), "downgrade must not discard group publication identity");
+    assert_eq!(
+        first_store.find(&delivery).await?.unwrap().publication_id,
+        delivery.delivery_id()
+    );
+    assert!(
+        migration.down(&manager).await.is_err(),
+        "downgrade must not discard group publication identity"
+    );
     assert_eq!(count_receipts(&test_db.db).await?, 2);
     test_db.cleanup().await
 }

@@ -10,11 +10,11 @@ use crate::transport::{
     CreateOAuthAppResult, create_oauth_app, list_oauth_apps, revoke_oauth_app,
     rotate_oauth_app_secret, update_oauth_app, user_creation_scope,
 };
-use crate::ui::components::{Button};
+use crate::ui::components::Button;
 use leptos::prelude::*;
-use rustok_forms_leptos::{FormField, FormInput, FormLabel, FormTextarea};
 use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_forms_leptos::{FormField, FormInput, FormLabel, FormTextarea};
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
 use rustok_grid_leptos::DataGrid;
 use rustok_ui_core::UiRouteContext;
@@ -32,7 +32,9 @@ fn oauth_form_scope(
         scope.is_ready()
             && auth.client_scope_untracked() == scope
             && token.as_deref().is_some_and(|value| !value.is_empty())
-            && tenant.as_deref().is_some_and(|value| !value.trim().is_empty())
+            && tenant
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty())
             && untrack(|| auth.get_token() == token && auth.get_tenant() == tenant)
     }
 }
@@ -56,11 +58,26 @@ fn oauth_labels() -> impl Fn(&str, &str) -> String + Copy {
 pub fn AppTypeBadge(app_type: AppType) -> impl IntoView {
     let label = oauth_labels();
     let (variant, label) = match app_type {
-        AppType::Embedded => (BadgeVariant::Secondary, label("oauthApps.form.typeEmbedded", "Embedded")),
-        AppType::FirstParty => (BadgeVariant::Default, label("oauthApps.form.typeFirstParty", "First Party")),
-        AppType::Mobile => (BadgeVariant::Default, label("oauthApps.form.typeMobile", "Mobile")),
-        AppType::Service => (BadgeVariant::Outline, label("oauthApps.form.typeService", "Service")),
-        AppType::ThirdParty => (BadgeVariant::Warning, label("oauthApps.form.typeThirdParty", "Third Party")),
+        AppType::Embedded => (
+            BadgeVariant::Secondary,
+            label("oauthApps.form.typeEmbedded", "Embedded"),
+        ),
+        AppType::FirstParty => (
+            BadgeVariant::Default,
+            label("oauthApps.form.typeFirstParty", "First Party"),
+        ),
+        AppType::Mobile => (
+            BadgeVariant::Default,
+            label("oauthApps.form.typeMobile", "Mobile"),
+        ),
+        AppType::Service => (
+            BadgeVariant::Outline,
+            label("oauthApps.form.typeService", "Service"),
+        ),
+        AppType::ThirdParty => (
+            BadgeVariant::Warning,
+            label("oauthApps.form.typeThirdParty", "Third Party"),
+        ),
     };
 
     view! {
@@ -310,8 +327,11 @@ pub fn CreateAppForm(
     let (error, set_error) = signal(None::<String>);
 
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-    let uncertain_message = StoredValue::new(t(locale.as_deref(), "oauthApps.operationUnconfirmed",
-        "Operation not confirmed. Close this dialog and reload the app list before trying again."));
+    let uncertain_message = StoredValue::new(t(
+        locale.as_deref(),
+        "oauthApps.operationUnconfirmed",
+        "Operation not confirmed. Close this dialog and reload the app list before trying again.",
+    ));
     let scope_is_current = oauth_form_scope(token.clone(), tenant.clone());
     let (unconfirmed, set_unconfirmed) = signal(false);
     let submit = move || {
@@ -367,7 +387,7 @@ pub fn CreateAppForm(
                 Err(_) => {
                     set_unconfirmed.set(true);
                     set_error.set(uncertain_message.try_get_value());
-                },
+                }
             }
         });
     };
@@ -496,8 +516,11 @@ pub fn EditAppForm(
     let (error, set_error) = signal(None::<String>);
 
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-    let uncertain_message = StoredValue::new(t(locale.as_deref(), "oauthApps.operationUnconfirmed",
-        "Operation not confirmed. Close this dialog and reload the app list before trying again."));
+    let uncertain_message = StoredValue::new(t(
+        locale.as_deref(),
+        "oauthApps.operationUnconfirmed",
+        "Operation not confirmed. Close this dialog and reload the app list before trying again.",
+    ));
     let scope_is_current = oauth_form_scope(token.clone(), tenant.clone());
     let (unconfirmed, set_unconfirmed) = signal(false);
     let submit = move || {
@@ -552,7 +575,7 @@ pub fn EditAppForm(
                 Err(_) => {
                     set_unconfirmed.set(true);
                     set_error.set(uncertain_message.try_get_value());
-                },
+                }
             }
         });
     };
@@ -766,8 +789,11 @@ pub fn RevokeAppDialog(
     let (error, set_error) = signal(None::<String>);
 
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-    let uncertain_message = StoredValue::new(t(locale.as_deref(), "oauthApps.operationUnconfirmed",
-        "Operation not confirmed. Close this dialog and reload the app list before trying again."));
+    let uncertain_message = StoredValue::new(t(
+        locale.as_deref(),
+        "oauthApps.operationUnconfirmed",
+        "Operation not confirmed. Close this dialog and reload the app list before trying again.",
+    ));
     let scope_is_current = oauth_form_scope(token.clone(), tenant.clone());
     let (unconfirmed, set_unconfirmed) = signal(false);
     let revoke = move || {
@@ -802,7 +828,7 @@ pub fn RevokeAppDialog(
                 Err(_) => {
                     set_unconfirmed.set(true);
                     set_error.set(uncertain_message.try_get_value());
-                },
+                }
             }
         });
     };
@@ -848,12 +874,20 @@ pub fn OAuthAppsPage() -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-    let sign_in = t(locale.as_deref(), "oauthApps.rotation.signIn", "Sign in again to manage app connections.");
+    let sign_in = t(
+        locale.as_deref(),
+        "oauthApps.rotation.signIn",
+        "Sign in again to manage app connections.",
+    );
     let workspace_scope = Memo::new(move |_| {
         let scope = auth.client_scope();
         let token = token.get();
         let tenant = tenant.get();
-        if !scope.is_ready() || tenant.as_deref().is_none_or(|value| value.trim().is_empty()) {
+        if !scope.is_ready()
+            || tenant
+                .as_deref()
+                .is_none_or(|value| value.trim().is_empty())
+        {
             return None;
         }
         user_creation_scope(token.as_deref(), tenant).map(|expected| (scope.generation, expected))
@@ -890,13 +924,23 @@ fn OAuthAppsWorkspace(generation: u64, expected: UserAdminScope) -> impl IntoVie
     let expected = StoredValue::new(expected);
     let scope_current = Signal::derive(move || {
         let scope = auth.client_scope();
-        scope.is_ready() && scope.generation == generation
-            && expected.with_value(|expected| user_creation_scope(token.get().as_deref(), tenant.get()).as_ref() == Some(expected))
+        scope.is_ready()
+            && scope.generation == generation
+            && expected.with_value(|expected| {
+                user_creation_scope(token.get().as_deref(), tenant.get()).as_ref() == Some(expected)
+            })
     });
     let (refresh_counter, set_refresh_counter) = signal(0u64);
     let (modal_state, set_modal_state) = signal(ModalState::None);
     let apps = Resource::new(
-        move || (scope_current.get(), refresh_counter.get(), token.get(), tenant.get()),
+        move || {
+            (
+                scope_current.get(),
+                refresh_counter.get(),
+                token.get(),
+                tenant.get(),
+            )
+        },
         move |(current, refresh, token, tenant)| async move {
             let result = if current {
                 list_oauth_apps(token, tenant).await
@@ -909,26 +953,53 @@ fn OAuthAppsWorkspace(generation: u64, expected: UserAdminScope) -> impl IntoVie
     let current_apps = Signal::derive(move || {
         current_oauth_apps_result(apps.get(), scope_current.get(), refresh_counter.get())
     });
-    let can_open = move || scope_current.try_get_untracked() == Some(true)
-        && modal_state.try_get_untracked() == Some(ModalState::None);
+    let can_open = move || {
+        scope_current.try_get_untracked() == Some(true)
+            && modal_state.try_get_untracked() == Some(ModalState::None)
+    };
     let on_edit = Callback::new(move |app: OAuthApp| {
-        if can_open() && current_apps.try_get_untracked().flatten().is_some_and(|result|
-            result.is_ok_and(|rows| rows.iter().any(|row| row == &app && row.can_edit)))
-        { set_modal_state.set(ModalState::EditApp(app)); }
+        if can_open()
+            && current_apps
+                .try_get_untracked()
+                .flatten()
+                .is_some_and(|result| {
+                    result.is_ok_and(|rows| rows.iter().any(|row| row == &app && row.can_edit))
+                })
+        {
+            set_modal_state.set(ModalState::EditApp(app));
+        }
     });
     let on_rotate = Callback::new(move |app: OAuthApp| {
-        if can_open() && current_apps.try_get_untracked().flatten().is_some_and(|result|
-            result.is_ok_and(|rows| rows.iter().any(|row| row == &app && row.can_rotate_secret)))
-        { set_modal_state.set(ModalState::RotateSecret(app)); }
+        if can_open()
+            && current_apps
+                .try_get_untracked()
+                .flatten()
+                .is_some_and(|result| {
+                    result.is_ok_and(|rows| {
+                        rows.iter().any(|row| row == &app && row.can_rotate_secret)
+                    })
+                })
+        {
+            set_modal_state.set(ModalState::RotateSecret(app));
+        }
     });
     let on_revoke = Callback::new(move |app: OAuthApp| {
-        if can_open() && current_apps.try_get_untracked().flatten().is_some_and(|result|
-            result.is_ok_and(|rows| rows.iter().any(|row| row == &app && row.can_revoke)))
-        { set_modal_state.set(ModalState::RevokeApp(app)); }
+        if can_open()
+            && current_apps
+                .try_get_untracked()
+                .flatten()
+                .is_some_and(|result| {
+                    result.is_ok_and(|rows| rows.iter().any(|row| row == &app && row.can_revoke))
+                })
+        {
+            set_modal_state.set(ModalState::RevokeApp(app));
+        }
     });
     let close_modal = move || {
         if scope_current.try_get_untracked() == Some(true)
-            && modal_state.try_get_untracked().is_some_and(|state| state != ModalState::None)
+            && modal_state
+                .try_get_untracked()
+                .is_some_and(|state| state != ModalState::None)
         {
             // Closing an uncertain mutation is not confirmation of rollback.
             // Retire the old list before admitting another operation.

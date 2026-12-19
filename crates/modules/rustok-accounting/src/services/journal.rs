@@ -343,8 +343,8 @@ impl AccountingDocumentPostingPort for AccountingJournalService {
         request: PostingRuleRequest,
         initiated_by: Option<Uuid>,
     ) -> Result<Uuid, PortError> {
-        let journal = AccountingJournalService::post_document(self, context, request, initiated_by)
-            .await?;
+        let journal =
+            AccountingJournalService::post_document(self, context, request, initiated_by).await?;
         Ok(journal.id)
     }
 }

@@ -391,13 +391,20 @@ pub fn visible_column_count(columns: &[GridColumnDef]) -> usize {
 }
 
 fn fixed_position(column: &GridColumnDef) -> bool {
-    column.pinned.is_some() || matches!(column.id.as_str(), CHECKBOX_COLUMN_ID | "select" | "actions")
+    column.pinned.is_some()
+        || matches!(
+            column.id.as_str(),
+            CHECKBOX_COLUMN_ID | "select" | "actions"
+        )
 }
 
 /// Visible data slots, in display order. Ambiguous identities cannot be moved safely.
 pub fn movable_column_ids(columns: &[GridColumnDef]) -> Vec<ColumnId> {
     let mut seen = HashSet::new();
-    if columns.iter().any(|col| col.id.trim().is_empty() || !seen.insert(&col.id)) {
+    if columns
+        .iter()
+        .any(|col| col.id.trim().is_empty() || !seen.insert(&col.id))
+    {
         return Vec::new();
     }
     visible_columns(columns)
@@ -417,7 +424,9 @@ pub fn move_column(columns: &[GridColumnDef], source: &str, target: &str) -> Opt
     let moved = movable.remove(from);
     movable.insert(to, moved);
     let mut order: Vec<_> = columns.iter().map(|col| col.id.clone()).collect();
-    let slots = columns.iter().zip(&mut order)
+    let slots = columns
+        .iter()
+        .zip(&mut order)
         .filter(|(col, _)| col.visible && !fixed_position(col));
     for ((_, slot), id) in slots.zip(movable) {
         *slot = id;
@@ -466,12 +475,30 @@ mod tests {
         ];
         assert_eq!(movable_column_ids(&columns), ["name", "code", "status"]);
         let order = move_column(&columns, "name", "status").unwrap();
-        assert_eq!(order, [CHECKBOX_COLUMN_ID, "code", "hidden", "status", "fixed", "name", "actions"]);
+        assert_eq!(
+            order,
+            [
+                CHECKBOX_COLUMN_ID,
+                "code",
+                "hidden",
+                "status",
+                "fixed",
+                "name",
+                "actions"
+            ]
+        );
         let moved = apply_column_order(&columns, &order);
         assert_eq!(moved[5], columns[1]);
         let back = move_column(&moved, "name", "code").unwrap();
         assert_eq!(apply_column_order(&columns, &back), columns);
-        for invalid in [CHECKBOX_COLUMN_ID, "fixed", "hidden", "actions", "missing", "code"] {
+        for invalid in [
+            CHECKBOX_COLUMN_ID,
+            "fixed",
+            "hidden",
+            "actions",
+            "missing",
+            "code",
+        ] {
             assert!(move_column(&columns, invalid, "code").is_none());
             assert!(move_column(&columns, "code", invalid).is_none());
         }

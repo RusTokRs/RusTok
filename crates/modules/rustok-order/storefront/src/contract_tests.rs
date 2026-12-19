@@ -14,9 +14,17 @@ mod tests {
         assert!(native.contains("auth.tenant_id != tenant.id"));
         assert!(native.contains("customer_id: Some(customer_id)"));
         assert!(native.contains("order.customer_id != Some(customer_id)"));
-        assert_eq!(native.matches("client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient").count(), 2);
+        assert_eq!(
+            native
+                .matches("client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient")
+                .count(),
+            2
+        );
         assert!(!native.contains("graphql_adapter::fetch_storefront_order"));
-        let reads = graphql.split("pub(super) async fn fetch_storefront_order(").nth(1).unwrap();
+        let reads = graphql
+            .split("pub(super) async fn fetch_storefront_order(")
+            .nth(1)
+            .unwrap();
         assert!(!reads.contains("configured_tenant_slug()"));
         assert!(reads.contains("token,\n        tenant,"));
     }

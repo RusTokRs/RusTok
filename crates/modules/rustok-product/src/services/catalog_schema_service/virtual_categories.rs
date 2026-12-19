@@ -98,7 +98,10 @@ fn validate_attribute_condition(
 ) -> CommerceResult<()> {
     match condition {
         VirtualCategoryAttributeCondition::Range { .. }
-            if !matches!(value_type, AttributeValueType::Integer | AttributeValueType::Decimal) =>
+            if !matches!(
+                value_type,
+                AttributeValueType::Integer | AttributeValueType::Decimal
+            ) =>
         {
             return Err(CommerceError::Validation(format!(
                 "virtual category range attribute {code} must be integer or decimal"
@@ -129,7 +132,11 @@ mod tests {
             (AttributeValueType::Decimal, "12.5", "not-a-number"),
             (AttributeValueType::Boolean, "true", "maybe"),
             (AttributeValueType::Date, "2026-12-13", "2026-02-30"),
-            (AttributeValueType::Datetime, "2026-12-13T00:00:00Z", "2026-12-13"),
+            (
+                AttributeValueType::Datetime,
+                "2026-12-13T00:00:00Z",
+                "2026-12-13",
+            ),
         ] {
             for (value, accepted) in [(valid, true), (invalid, false)] {
                 let condition = VirtualCategoryAttributeCondition::Eq {
@@ -143,4 +150,3 @@ mod tests {
         }
     }
 }
-

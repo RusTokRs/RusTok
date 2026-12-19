@@ -157,9 +157,8 @@ impl<'a> IggyCutover<'a> {
     /// The caller must already hold the standalone queue drain fences.
     pub async fn verify_local_resume_in_tx(txn: &DatabaseTransaction) -> Result<()> {
         if txn.get_database_backend() == DatabaseBackend::Postgres {
-            txn.execute_unprepared(
-                "LOCK TABLE outbox_iggy_cutovers IN SHARE MODE NOWAIT",
-            ).await?;
+            txn.execute_unprepared("LOCK TABLE outbox_iggy_cutovers IN SHARE MODE NOWAIT")
+                .await?;
         }
         Self::verify_local_resume(txn).await
     }

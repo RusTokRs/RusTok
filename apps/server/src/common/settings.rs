@@ -203,7 +203,10 @@ impl std::fmt::Debug for EmailSettings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EmailSettings")
             .field("enabled", &self.enabled)
-            .field("durable_auth_recovery_enabled", &self.durable_auth_recovery_enabled)
+            .field(
+                "durable_auth_recovery_enabled",
+                &self.durable_auth_recovery_enabled,
+            )
             .field("provider", &self.provider)
             .field(
                 "allow_disabled_in_production",
@@ -245,7 +248,10 @@ impl std::fmt::Debug for SearchSettings {
             )
             .field("index_prefix", &self.index_prefix)
             .field("reindex", &self.reindex)
-            .field("product_catalog_pilot_configured", &self.product_catalog_pilot.is_some())
+            .field(
+                "product_catalog_pilot_configured",
+                &self.product_catalog_pilot.is_some(),
+            )
             .finish()
     }
 }
@@ -1086,14 +1092,21 @@ impl RustokSettings {
         }
 
         if parsed.cache.mode == CacheDeploymentMode::Memory
-            && parsed.cache.redis_url.as_deref().is_some_and(|url| !url.trim().is_empty())
+            && parsed
+                .cache
+                .redis_url
+                .as_deref()
+                .is_some_and(|url| !url.trim().is_empty())
         {
             return Err(settings_validation_error(
                 "rustok.cache.mode=memory contradicts an explicit rustok.cache.redis_url",
             ));
         }
 
-        let cache_redis_url = parsed.cache.mode.resolve_url(parsed.cache.redis_url.as_deref());
+        let cache_redis_url = parsed
+            .cache
+            .mode
+            .resolve_url(parsed.cache.redis_url.as_deref());
         if parsed.cache.mode == CacheDeploymentMode::Redis && cache_redis_url.is_none() {
             return Err(settings_validation_error(
                 "rustok.cache.mode=redis requires rustok.cache.redis_url, RUSTOK_REDIS_URL or REDIS_URL",
@@ -1458,7 +1471,8 @@ fn parse_email_environment_bool(name: &str, value: &str) -> Result<bool, serde_j
 fn apply_email_environment_overrides(email: &mut EmailSettings) -> Result<(), serde_json::Error> {
     const DURABLE_RECOVERY_ENV: &str = "RUSTOK_EMAIL_DURABLE_AUTH_RECOVERY_ENABLED";
     if let Some(value) = read_optional_environment_value(DURABLE_RECOVERY_ENV)? {
-        email.durable_auth_recovery_enabled = parse_email_environment_bool(DURABLE_RECOVERY_ENV, &value)?;
+        email.durable_auth_recovery_enabled =
+            parse_email_environment_bool(DURABLE_RECOVERY_ENV, &value)?;
     }
     if let Some(value) = read_optional_environment_value("EMAIL_ENABLED")? {
         email.enabled = parse_email_environment_bool("EMAIL_ENABLED", &value)?;
@@ -2156,7 +2170,8 @@ mod tests {
         assert!(!legacy.durable_auth_recovery_enabled);
         let selected: super::EmailSettings = serde_json::from_value(serde_json::json!({
             "durable_auth_recovery_enabled": true,
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(selected.durable_auth_recovery_enabled);
     }
 
@@ -2224,8 +2239,14 @@ mod tests {
             email.smtp.host = host.into();
             validate_email_settings(&email, false).expect("valid SMTP hostname");
         }
-        for host in ["localhost:2525", "localhost/", "localhost/path", "user@localhost",
-                     "localhost?value=1", "localhost#fragment"] {
+        for host in [
+            "localhost:2525",
+            "localhost/",
+            "localhost/path",
+            "user@localhost",
+            "localhost?value=1",
+            "localhost#fragment",
+        ] {
             email.smtp.host = host.into();
             assert!(validate_email_settings(&email, false).is_err(), "{host}");
         }
@@ -2930,24 +2951,41 @@ mod tests {
         let _event = EnvVarGuard::clear(EVENT_TRANSPORT_ENV);
         let _redis = EnvVarGuard::set(RUSTOK_REDIS_URL_ENV, "redis://localhost:6379/0");
         let _generic = EnvVarGuard::clear(REDIS_URL_ENV);
-        let raw = |cache, rate_limit| Some(serde_json::json!({
-            "rustok": {"cache": cache, "rate_limit": rate_limit}
-        }));
+        let raw = |cache, rate_limit| {
+            Some(serde_json::json!({
+                "rustok": {"cache": cache, "rate_limit": rate_limit}
+            }))
+        };
         let settings = RustokSettings::from_settings(&raw(
             serde_json::json!({"mode": "memory"}),
             serde_json::json!({"enabled": false}),
-        )).unwrap();
+        ))
+        .unwrap();
         assert_eq!(settings.cache.mode, CacheDeploymentMode::Memory);
-        assert!(settings.cache.mode.resolve_url(settings.cache.redis_url.as_deref()).is_none());
+        assert!(
+            settings
+                .cache
+                .mode
+                .resolve_url(settings.cache.redis_url.as_deref())
+                .is_none()
+        );
 
         for (cache, rate_limit) in [
-            (serde_json::json!({"mode": "memory", "redis_url": "redis://localhost:6379/0"}),
-             serde_json::json!({"enabled": false})),
-            (serde_json::json!({"mode": "memory"}),
-             serde_json::json!({"enabled": true, "backend": "redis"})),
+            (
+                serde_json::json!({"mode": "memory", "redis_url": "redis://localhost:6379/0"}),
+                serde_json::json!({"enabled": false}),
+            ),
+            (
+                serde_json::json!({"mode": "memory"}),
+                serde_json::json!({"enabled": true, "backend": "redis"}),
+            ),
         ] {
-            assert!(RustokSettings::from_settings(&raw(cache, rate_limit))
-                .unwrap_err().to_string().contains("contradicts"));
+            assert!(
+                RustokSettings::from_settings(&raw(cache, rate_limit))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("contradicts")
+            );
         }
     }
 
@@ -2961,7 +2999,11 @@ mod tests {
             "rustok": {"cache": {"mode": "redis"}, "rate_limit": {"enabled": false}}
         }));
         let error = RustokSettings::from_settings(&raw).unwrap_err();
-        assert!(error.to_string().contains("rustok.cache.mode=redis requires"));
+        assert!(
+            error
+                .to_string()
+                .contains("rustok.cache.mode=redis requires")
+        );
     }
 
     #[test]
@@ -3115,11 +3157,18 @@ mod tests {
     #[test]
     fn tenant_header_policy_cannot_reuse_channel_selectors() {
         let mut settings = TenantSettings::default();
-        for header in ["X-Channel-ID", "x-channel-id", "X-CHANNEL-SLUG", "x-channel-slug"] {
+        for header in [
+            "X-Channel-ID",
+            "x-channel-id",
+            "X-CHANNEL-SLUG",
+            "x-channel-slug",
+        ] {
             settings.header_name = header.to_owned();
             assert_eq!(
                 settings.validate(),
-                Err(TenantSettingsError::ChannelSelectorHeaderReserved(header.to_owned()))
+                Err(TenantSettingsError::ChannelSelectorHeaderReserved(
+                    header.to_owned()
+                ))
             );
         }
         settings.header_name = "X-Workspace-ID".into();

@@ -33,7 +33,11 @@ mod tests {
     async fn collection_requires_observed_absence_not_delete_acknowledgement() {
         let storage = StorageRuntime::in_memory();
         let path = Path::from("module-artifact/objects/platform/collection-test");
-        storage.objects.put(&path, bytes::Bytes::from_static(b"visible").into()).await.unwrap();
+        storage
+            .objects
+            .put(&path, bytes::Bytes::from_static(b"visible").into())
+            .await
+            .unwrap();
         assert!(confirm_absence(&storage, &path).await.is_err());
         storage.objects.delete(&path).await.unwrap();
         confirm_absence(&storage, &path).await.unwrap();

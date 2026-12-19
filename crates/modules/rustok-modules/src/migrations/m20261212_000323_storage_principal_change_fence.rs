@@ -45,18 +45,26 @@ BEGIN SELECT RAISE(ABORT,'storage principal change conflicts with historical evi
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         match SupportedBackend::new(manager.get_database_backend())? {
-            SupportedBackend::Postgres => { db.execute_unprepared(PG).await?; }
-            SupportedBackend::Sqlite => { db.execute_unprepared(SQLITE).await?; }
+            SupportedBackend::Postgres => {
+                db.execute_unprepared(PG).await?;
+            }
+            SupportedBackend::Sqlite => {
+                db.execute_unprepared(SQLITE).await?;
+            }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("storage principal change fencing cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "storage principal change fencing cannot be removed safely".into(),
+        ))
     }
 }

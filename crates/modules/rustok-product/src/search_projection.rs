@@ -12,11 +12,11 @@ use async_trait::async_trait;
 use chrono::SecondsFormat;
 use rust_decimal::Decimal;
 use sea_orm::{
-    sea_query::Expr, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    DbBackend, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Statement,
-    TransactionTrait, Value as DbValue,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
+    Value as DbValue, sea_query::Expr,
 };
-use serde_json::{json, Value as JsonValue};
+use serde_json::{Value as JsonValue, json};
 use uuid::Uuid;
 
 use rustok_api::PortContext;
@@ -25,25 +25,26 @@ use rustok_channel_ports::{
 };
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
 use rustok_search_ports::embedded::{
+    MAX_PRODUCT_AXIS_READ_PRODUCTS, MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY,
     SearchConsistencyKey, SearchConsistencyReadPort, SearchProjectionDocument,
     SearchProjectionPage, SearchProjectionSource, SearchProjectionSourceFactory,
-    MAX_PRODUCT_AXIS_READ_PRODUCTS, MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY,
 };
 
-use crate::{
-    product_attribute_boolean_term, product_attribute_date_term, product_attribute_datetime_term,
-    product_attribute_decimal_term, product_attribute_integer_term, product_attribute_option_term,
-    product_attribute_text_term, CatalogService, ProductCatalogReadRuntime,
-    ProductSearchAttributeValue, ProductSearchDocumentFacts, ProductSearchVariantCommerceFacts,
-};
 use crate::search_consistency::{
     NEUTRAL_SEARCH_PRODUCT_SQL, SearchConsistencyReader, load_neutral_search_product_locales,
+};
+use crate::{
+    CatalogService, ProductCatalogReadRuntime, ProductSearchAttributeValue,
+    ProductSearchDocumentFacts, ProductSearchVariantCommerceFacts, product_attribute_boolean_term,
+    product_attribute_date_term, product_attribute_datetime_term, product_attribute_decimal_term,
+    product_attribute_integer_term, product_attribute_option_term, product_attribute_text_term,
 };
 
 const COMMERCE_SEARCH_SOURCE_MODULE: &str = "commerce";
 const PRODUCT_SEARCH_PROJECTION_PAGE_SIZE: usize = 16;
 
-pub(crate) const SEARCH_PROJECTION_PROFILE_TARGET: &str = "rustok_product::search_projection_profile";
+pub(crate) const SEARCH_PROJECTION_PROFILE_TARGET: &str =
+    "rustok_product::search_projection_profile";
 
 /// A no-op when DEBUG is filtered out. Laps are sequential wall time, not
 /// PostgreSQL CPU time, and are never attached to the projected document.
@@ -62,7 +63,6 @@ impl SearchProjectionTimer {
         elapsed
     }
 }
-
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ProductSearchProjectionSourceFactory;
@@ -181,9 +181,9 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
         ensure_locale_document_bound(transaction, tenant_id, &product_ids).await?;
 
         let next_cursor = if candidates.len() == page_limit {
-            candidates.last().map(|candidate| {
-                format!("{}:{}", candidate.document_id, candidate.locale)
-            })
+            candidates
+                .last()
+                .map(|candidate| format!("{}:{}", candidate.document_id, candidate.locale))
         } else {
             None
         };
@@ -215,7 +215,10 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
             }
         }
 
-        Ok(SearchProjectionPage { documents, next_cursor })
+        Ok(SearchProjectionPage {
+            documents,
+            next_cursor,
+        })
     }
 
     async fn load_public_entity_in_transaction(
@@ -232,8 +235,7 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
         }
         if tenant_id.is_nil() || entity_id.is_nil() {
             return Err(Error::Validation(
-                "Product Search entity refresh requires non-nil tenant and product ids"
-                    .to_string(),
+                "Product Search entity refresh requires non-nil tenant and product ids".to_string(),
             ));
         }
         let catalog = self.require_catalog()?;
@@ -442,7 +444,9 @@ impl CatalogService {
             || rustok_api::normalize_locale_tag(locale).as_deref() != Some(locale)
             || channel_slug.is_some_and(|slug| canonical_channel_slug(slug).as_deref() != Ok(slug))
         {
-            return Err(Error::Validation("Invalid named Product Search cursor scope".into()));
+            return Err(Error::Validation(
+                "Invalid named Product Search cursor scope".into(),
+            ));
         }
         let mut query = Entity::find()
             .select_only()
@@ -457,7 +461,10 @@ impl CatalogService {
                 [locale.to_owned()],
             ));
         if channel_slug.is_some() {
-            query = query.filter(product_channel_visibility_condition(DbBackend::Postgres, channel_slug));
+            query = query.filter(product_channel_visibility_condition(
+                DbBackend::Postgres,
+                channel_slug,
+            ));
         }
         if let Some(after) = after {
             query = query.filter(Column::Id.gt(after));
@@ -488,17 +495,13 @@ impl CatalogService {
         if product_id.is_nil() {
             return Err(invalid_named_copy_scope());
         }
-        let Some(admission) = Self::admit_channel_search_in(
-            transaction,
-            channel_owner,
-            context,
-            channel_id,
-        )
-        .await?
+        let Some(admission) =
+            Self::admit_channel_search_in(transaction, channel_owner, context, channel_id).await?
         else {
             return Ok(None);
         };
-        self.project_admitted_channel_search_copy(&admission, product_id).await
+        self.project_admitted_channel_search_copy(&admission, product_id)
+            .await
     }
 
     /// Check the exact named Channel once for this owner witness batch.
@@ -509,9 +512,13 @@ impl CatalogService {
         context: PortContext,
         channel_id: Uuid,
     ) -> Result<Option<ProductChannelSearchAdmission<'tx>>> {
-        let tenant_id = Uuid::parse_str(&context.tenant_id).map_err(|_| invalid_named_copy_scope())?;
+        let tenant_id =
+            Uuid::parse_str(&context.tenant_id).map_err(|_| invalid_named_copy_scope())?;
         let locale = context.locale.clone();
-        let channel_slug = context.channel.clone().ok_or_else(invalid_named_copy_scope)?;
+        let channel_slug = context
+            .channel
+            .clone()
+            .ok_or_else(invalid_named_copy_scope)?;
         let canonical_slug = crate::index_channel_visibility::canonical_channel_slug(&channel_slug)
             .map_err(|_| invalid_named_copy_scope())?;
         if tenant_id.is_nil()
@@ -537,13 +544,20 @@ impl CatalogService {
             )
             .await
             .map_err(|error| {
-                Error::External(format!("Product Search Channel admission failed: {}", error.code))
+                Error::External(format!(
+                    "Product Search Channel admission failed: {}",
+                    error.code
+                ))
             })?
         {
             return Ok(None);
         }
         Ok(Some(ProductChannelSearchAdmission {
-            transaction, tenant_id, channel_id, channel_slug, locale,
+            transaction,
+            tenant_id,
+            channel_id,
+            channel_slug,
+            locale,
         }))
     }
 
@@ -554,8 +568,10 @@ impl CatalogService {
         admission: &ProductChannelSearchAdmission<'_>,
         product_id: Uuid,
     ) -> Result<Option<ProductChannelSearchCopy>> {
-        Ok(self.project_admitted_channel_search_copies(admission, &[product_id])
-            .await?.remove(&product_id))
+        Ok(self
+            .project_admitted_channel_search_copies(admission, &[product_id])
+            .await?
+            .remove(&product_id))
     }
 
     /// Bulk counterpart used by ranked Search. Missing Products remain
@@ -565,34 +581,44 @@ impl CatalogService {
         admission: &ProductChannelSearchAdmission<'_>,
         product_ids: &[Uuid],
     ) -> Result<BTreeMap<Uuid, ProductChannelSearchCopy>> {
-        let profile = tracing::enabled!(target: SEARCH_PROJECTION_PROFILE_TARGET, tracing::Level::DEBUG);
+        let profile =
+            tracing::enabled!(target: SEARCH_PROJECTION_PROFILE_TARGET, tracing::Level::DEBUG);
         let mut timer = SearchProjectionTimer::new(profile);
-        let entries = self.project_search_document_facts_batch_in(
-            admission.transaction,
-            admission.tenant_id,
-            product_ids,
-            &admission.locale,
-            rustok_api::PLATFORM_FALLBACK_LOCALE,
-            Some(&admission.channel_slug),
-        ).await.map_err(|error| {
-            Error::External(format!("Product owner Search projection failed: {error}"))
-        })?;
-        let product_facts_us = timer.lap_us();
-        let copies = entries.into_iter().map(|(product_id, facts)| {
-            let document = build_search_projection_document(
+        let entries = self
+            .project_search_document_facts_batch_in(
+                admission.transaction,
                 admission.tenant_id,
-                product_id,
+                product_ids,
                 &admission.locale,
-                Some((admission.channel_id, &admission.channel_slug)),
-                &facts,
-            )?;
-            Ok((product_id, ProductChannelSearchCopy {
-                channel_id: admission.channel_id,
-                channel_slug: admission.channel_slug.clone(),
-                document,
-                variant_commerce: facts.variant_commerce,
-            }))
-        }).collect::<Result<_>>()?;
+                rustok_api::PLATFORM_FALLBACK_LOCALE,
+                Some(&admission.channel_slug),
+            )
+            .await
+            .map_err(|error| {
+                Error::External(format!("Product owner Search projection failed: {error}"))
+            })?;
+        let product_facts_us = timer.lap_us();
+        let copies = entries
+            .into_iter()
+            .map(|(product_id, facts)| {
+                let document = build_search_projection_document(
+                    admission.tenant_id,
+                    product_id,
+                    &admission.locale,
+                    Some((admission.channel_id, &admission.channel_slug)),
+                    &facts,
+                )?;
+                Ok((
+                    product_id,
+                    ProductChannelSearchCopy {
+                        channel_id: admission.channel_id,
+                        channel_slug: admission.channel_slug.clone(),
+                        document,
+                        variant_commerce: facts.variant_commerce,
+                    },
+                ))
+            })
+            .collect::<Result<_>>()?;
         if profile {
             tracing::debug!(target: SEARCH_PROJECTION_PROFILE_TARGET,
                 product_facts_us, product_document_json_us = timer.lap_us(),
@@ -618,17 +644,27 @@ fn build_search_projection_document(
         || facts.axes.locale != locale
         || facts.axes.channel_slug.as_deref() != channel.map(|(_, slug)| slug)
     {
-        return Err(Error::External("Product Search facts do not match the document scope".into()));
+        return Err(Error::External(
+            "Product Search facts do not match the document scope".into(),
+        ));
     }
     // Named copies are not published by the neutral Search driver. Their keys
     // must stay distinct even if the channel's slug is renamed.
     let document_key = match channel {
         None => format!("commerce:product:{product_id}:{locale}"),
-        Some((id, _)) => rustok_search_ports::product_channel_document_key(tenant_id, product_id, id, locale),
+        Some((id, _)) => {
+            rustok_search_ports::product_channel_document_key(tenant_id, product_id, id, locale)
+        }
     };
     let attribute_values = JsonValue::Array(build_attribute_values(facts)?);
-    let in_stock = facts.variant_commerce.iter().any(|variant| variant.has_channel_stock);
-    let available_to_order = facts.variant_commerce.iter().any(|variant| variant.available_to_order);
+    let in_stock = facts
+        .variant_commerce
+        .iter()
+        .any(|variant| variant.has_channel_stock);
+    let available_to_order = facts
+        .variant_commerce
+        .iter()
+        .any(|variant| variant.available_to_order);
 
     let mut currency_ranges = BTreeMap::<String, (Decimal, Decimal)>::new();
     for variant in &facts.variant_commerce {
@@ -637,8 +673,12 @@ fn build_search_projection_document(
             currency_ranges
                 .entry(price.currency_code.clone())
                 .and_modify(|range| {
-                    if amount < range.0 { range.0 = amount; }
-                    if amount > range.1 { range.1 = amount; }
+                    if amount < range.0 {
+                        range.0 = amount;
+                    }
+                    if amount > range.1 {
+                        range.1 = amount;
+                    }
                 })
                 .or_insert((amount, amount));
         }
@@ -646,16 +686,25 @@ fn build_search_projection_document(
     let has_price = !currency_ranges.is_empty();
     let price_ranges = currency_ranges
         .iter()
-        .map(|(currency_code, (minimum, maximum))| json!({
-            "currency_code": currency_code,
-            "min_amount": minimum.normalize().to_string(),
-            "max_amount": maximum.normalize().to_string()
-        }))
+        .map(|(currency_code, (minimum, maximum))| {
+            json!({
+                "currency_code": currency_code,
+                "min_amount": minimum.normalize().to_string(),
+                "max_amount": maximum.normalize().to_string()
+            })
+        })
         .collect::<Vec<_>>();
     let (price_min, price_max) = if currency_ranges.len() == 1 {
-        currency_ranges.values().next().map(|(minimum, maximum)| {
-            (Some(minimum.normalize().to_string()), Some(maximum.normalize().to_string()))
-        }).unwrap_or((None, None))
+        currency_ranges
+            .values()
+            .next()
+            .map(|(minimum, maximum)| {
+                (
+                    Some(minimum.normalize().to_string()),
+                    Some(maximum.normalize().to_string()),
+                )
+            })
+            .unwrap_or((None, None))
     } else {
         (None, None)
     };
@@ -752,12 +801,17 @@ fn build_attribute_values(facts: &ProductSearchDocumentFacts) -> Result<Vec<Json
     }
     for variant in &facts.axes.variants {
         for axis in &variant.axis_values {
-            let attribute_code = axis.code.as_deref().map(str::trim)
+            let attribute_code = axis
+                .code
+                .as_deref()
+                .map(str::trim)
                 .filter(|code| !code.is_empty())
-                .ok_or_else(|| Error::Validation(format!(
-                    "Product variant {} has a Search axis without an attribute code",
-                    variant.variant_id
-                )))?;
+                .ok_or_else(|| {
+                    Error::Validation(format!(
+                        "Product variant {} has a Search axis without an attribute code",
+                        variant.variant_id
+                    ))
+                })?;
             let value_key = product_attribute_option_term(axis.attribute_id, axis.option_id)
                 .map_err(|error| Error::Validation(error.to_string()))?;
             let value_label = axis.label.clone();
@@ -824,7 +878,9 @@ fn root_attribute_value_terms(
                 .map_err(|error| Error::Validation(error.to_string()))?;
             (key, Some(display.clone()), display, Some(number))
         }
-        ProductSearchAttributeValue::Option { option_id, label, .. } => {
+        ProductSearchAttributeValue::Option {
+            option_id, label, ..
+        } => {
             let key = product_attribute_option_term(attribute_id, *option_id)
                 .map_err(|error| Error::Validation(error.to_string()))?;
             (key, Some(label.clone()), label.to_lowercase(), None)
@@ -839,7 +895,11 @@ fn build_keywords_text(facts: &ProductSearchDocumentFacts) -> String {
     push_keyword(&mut keywords, facts.vendor.as_deref());
     push_keyword(&mut keywords, facts.meta_title.as_deref());
     push_keyword(&mut keywords, facts.meta_description.as_deref());
-    for attribute in facts.root_attributes.iter().filter(|attribute| attribute.is_searchable) {
+    for attribute in facts
+        .root_attributes
+        .iter()
+        .filter(|attribute| attribute.is_searchable)
+    {
         for value in &attribute.values {
             push_keyword(&mut keywords, Some(&display_attribute_value(value)));
         }
@@ -859,7 +919,9 @@ fn display_attribute_value(value: &ProductSearchAttributeValue) -> String {
         ProductSearchAttributeValue::Decimal(value) => value.normalize().to_string(),
         ProductSearchAttributeValue::Boolean(value) => value.to_string(),
         ProductSearchAttributeValue::Date(value) => value.format("%Y-%m-%d").to_string(),
-        ProductSearchAttributeValue::Datetime(value) => value.to_rfc3339_opts(SecondsFormat::Nanos, true),
+        ProductSearchAttributeValue::Datetime(value) => {
+            value.to_rfc3339_opts(SecondsFormat::Nanos, true)
+        }
         ProductSearchAttributeValue::Option { label, .. } => label.clone(),
     }
 }
@@ -873,12 +935,12 @@ fn push_keyword(keywords: &mut Vec<String>, value: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
-    use rust_decimal::Decimal;
     use crate::{
         ProductSearchAxisFacts, ProductSearchBasePriceFacts, ProductSearchRootAttributeFacts,
         ProductSearchVariantAxisFacts, ProductSearchVariantCommerceFacts,
     };
+    use chrono::Utc;
+    use rust_decimal::Decimal;
 
     #[tokio::test]
     async fn unavailable_catalog_is_not_an_empty_projection() {
@@ -896,17 +958,23 @@ mod tests {
             Err(Error::External(_))
         ));
         assert!(matches!(
-            source.load_public_entity(tenant_id, "product", product_id).await,
+            source
+                .load_public_entity(tenant_id, "product", product_id)
+                .await,
             Err(Error::External(_))
         ));
 
         let tx = db.begin().await.unwrap();
         assert!(matches!(
-            source.list_public_documents_in_transaction(&tx, tenant_id, None, 1).await,
+            source
+                .list_public_documents_in_transaction(&tx, tenant_id, None, 1)
+                .await,
             Err(Error::External(_))
         ));
         assert!(matches!(
-            source.load_public_entity_in_transaction(&tx, tenant_id, "product", product_id).await,
+            source
+                .load_public_entity_in_transaction(&tx, tenant_id, "product", product_id)
+                .await,
             Err(Error::External(_))
         ));
         tx.rollback().await.unwrap();
@@ -971,20 +1039,38 @@ mod tests {
         };
         let mut named_facts = facts.clone();
         named_facts.axes.channel_slug = Some("web".into());
-        assert!(build_search_projection_document(
-            tenant_id, product_id, "en-US", None, &named_facts,
-        ).is_err());
+        assert!(
+            build_search_projection_document(tenant_id, product_id, "en-US", None, &named_facts,)
+                .is_err()
+        );
         let channel_id = Uuid::from_u128(7);
         let named = build_search_projection_document(
-            tenant_id, product_id, "en-US", Some((channel_id, "web")), &named_facts,
-        ).unwrap();
+            tenant_id,
+            product_id,
+            "en-US",
+            Some((channel_id, "web")),
+            &named_facts,
+        )
+        .unwrap();
         named_facts.axes.channel_slug = Some("store".into());
-        assert!(build_search_projection_document(
-            tenant_id, product_id, "en-US", Some((channel_id, "web")), &named_facts,
-        ).is_err());
+        assert!(
+            build_search_projection_document(
+                tenant_id,
+                product_id,
+                "en-US",
+                Some((channel_id, "web")),
+                &named_facts,
+            )
+            .is_err()
+        );
         let after_rename = build_search_projection_document(
-            tenant_id, product_id, "en-US", Some((channel_id, "store")), &named_facts,
-        ).unwrap();
+            tenant_id,
+            product_id,
+            "en-US",
+            Some((channel_id, "store")),
+            &named_facts,
+        )
+        .unwrap();
         assert_eq!(named.document_key, after_rename.document_key);
         assert!(!named.is_public);
         let document =
@@ -992,26 +1078,44 @@ mod tests {
         assert_ne!(document.document_key, named.document_key);
         let expected_term = product_attribute_text_term(attribute_id, "Cotton").unwrap();
         assert_eq!(document.source_module, "commerce");
-        assert_eq!(document.document_key, format!("commerce:product:{product_id}:en-US"));
+        assert_eq!(
+            document.document_key,
+            format!("commerce:product:{product_id}:en-US")
+        );
         assert_eq!(
             document.payload["category_ids"],
             json!([category_id.to_string(), ancestor_id.to_string()])
         );
-        assert_eq!(document.payload["attribute_values"][0]["facet_bucket_key"], expected_term);
+        assert_eq!(
+            document.payload["attribute_values"][0]["facet_bucket_key"],
+            expected_term
+        );
         assert_eq!(
             document.payload["channel_visibility"]["allowed_channel_slugs"],
             json!(["web"])
         );
         assert_eq!(document.facets["in_stock"], true);
         assert_eq!(document.facets["category_id"], json!(category_id));
-        assert_eq!(document.facets["category_ids"], document.payload["category_ids"]);
-        assert_eq!(document.facets["attribute_values"], document.payload["attribute_values"]);
+        assert_eq!(
+            document.facets["category_ids"],
+            document.payload["category_ids"]
+        );
+        assert_eq!(
+            document.facets["attribute_values"],
+            document.payload["attribute_values"]
+        );
         assert_eq!(document.payload["price_ranges"][0]["currency_code"], "USD");
         assert_eq!(document.payload["price_ranges"][0]["min_amount"], "19.99");
         for copy in [&document, &named] {
-            assert_eq!(copy.payload["root_attributes"], json!(&facts.root_attributes));
+            assert_eq!(
+                copy.payload["root_attributes"],
+                json!(&facts.root_attributes)
+            );
             assert_eq!(copy.payload["variant_axes"], json!(&facts.axes.variants));
-            assert_eq!(copy.payload["variant_commerce"], json!(&facts.variant_commerce));
+            assert_eq!(
+                copy.payload["variant_commerce"],
+                json!(&facts.variant_commerce)
+            );
             assert_eq!(copy.payload["direct_category_ids"], json!([category_id]));
             assert_eq!(copy.payload["published_at"], json!(facts.published_at));
         }

@@ -1,15 +1,27 @@
 //! Supervised owner recovery over the existing Auth intent ledger.
-use std::time::Duration;
-use rustok_auth::recovery_email::{RecoveryEmailListener, RecoveryEmailListenerBinding, RecoveryEmailRecoveryCursor};
+use crate::services::stop_handle::{
+    may_admit_next_worker_operation, run_admitted_worker_operation,
+};
+use rustok_auth::recovery_email::{
+    RecoveryEmailListener, RecoveryEmailListenerBinding, RecoveryEmailRecoveryCursor,
+};
 use sea_orm::DatabaseConnection;
-use tokio::{task::JoinHandle, time::{interval, MissedTickBehavior}, sync::watch};
-use crate::services::stop_handle::{may_admit_next_worker_operation, run_admitted_worker_operation};
+use std::time::Duration;
+use tokio::{
+    sync::watch,
+    task::JoinHandle,
+    time::{MissedTickBehavior, interval},
+};
 
 pub(crate) struct RecoveryEmailWorkerHandle(JoinHandle<()>);
 
 impl RecoveryEmailWorkerHandle {
-    pub(crate) fn is_finished(&self) -> bool { self.0.is_finished() }
-    pub(crate) fn into_task(self) -> JoinHandle<()> { self.0 }
+    pub(crate) fn is_finished(&self) -> bool {
+        self.0.is_finished()
+    }
+    pub(crate) fn into_task(self) -> JoinHandle<()> {
+        self.0
+    }
 }
 
 pub(crate) fn spawn_recovery_email_worker(
@@ -23,7 +35,9 @@ pub(crate) fn spawn_recovery_email_worker(
         let mut ticker = interval(Duration::from_secs(1));
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
-            if !may_admit_next_worker_operation(&stop) { break; }
+            if !may_admit_next_worker_operation(&stop) {
+                break;
+            }
             tokio::select! {
                 biased;
                 changed = stop.changed() => {

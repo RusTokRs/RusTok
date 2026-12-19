@@ -258,7 +258,9 @@ async fn global_and_unknown_generation_keys_clear_all_locale_policies() {
         assert_eq!(request_locale(&app, &tenant_a_context).await, after);
         assert_eq!(request_locale(&app, &tenant_b_context).await, after);
         assert_eq!(
-            listener.tracker.last_generation(TENANT_CACHE_GENERATION_CHANNEL),
+            listener
+                .tracker
+                .last_generation(TENANT_CACHE_GENERATION_CHANNEL),
             Some(generation)
         );
         assert!(health.is_ready());

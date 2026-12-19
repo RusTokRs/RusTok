@@ -48,7 +48,9 @@ pub fn PublishedStorefrontCategoryLayout(locale: String) -> impl IntoView {
 }
 
 #[cfg(feature = "ssr")]
-pub use rustok_page_builder_storefront::{BlogEditorialPlan, BlogEditorialSlot, ShopCatalogRequest, ShopCatalogSlot};
+pub use rustok_page_builder_storefront::{
+    BlogEditorialPlan, BlogEditorialSlot, ShopCatalogRequest, ShopCatalogSlot,
+};
 
 #[cfg(feature = "ssr")]
 pub type BlogEditorialSlotRenderer =

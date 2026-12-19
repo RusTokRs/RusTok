@@ -39,17 +39,17 @@ pub use execution::{
 };
 pub use plan::{
     AdminBootstrap, DatabaseConfig, DatabaseEngine, InstallComposition, InstallDistributionBinding,
-    InstallEnvironment, InstallEventDelivery, InstallPlan, InstallProfile, InstallRole, InstallRoleAssignment,
-    InstallSurface, InstallTopology, InstallTopologyMode, ModuleSelection, SeedProfile,
-    TenantBootstrap,
+    InstallEnvironment, InstallEventDelivery, InstallPlan, InstallProfile, InstallRole,
+    InstallRoleAssignment, InstallSurface, InstallTopology, InstallTopologyMode, ModuleSelection,
+    SeedProfile, TenantBootstrap,
 };
 #[cfg(not(feature = "host-runtime"))]
 pub use plan::{InstallDistributionRole, InstallDistributionRoleArtifact};
 pub use preflight::{
     DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE, DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE,
-    PreflightIssue, PreflightReport, PreflightSeverity, evaluate_preflight,
-    evaluate_preflight_with_deployment, evaluate_preflight_with_host_capabilities,
-    EVENT_DELIVERY_UNAVAILABLE_CODE, EVENT_DELIVERY_UNAVAILABLE_MESSAGE,
+    EVENT_DELIVERY_UNAVAILABLE_CODE, EVENT_DELIVERY_UNAVAILABLE_MESSAGE, PreflightIssue,
+    PreflightReport, PreflightSeverity, evaluate_preflight, evaluate_preflight_with_deployment,
+    evaluate_preflight_with_host_capabilities,
 };
 #[cfg(feature = "host-runtime")]
 pub use receipt::VerifiedInstallBaseDistributionReceipt;

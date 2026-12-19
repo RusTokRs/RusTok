@@ -13,8 +13,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_api::Permission;
 use rustok_core::{
-    HealthStatus, MigrationDependencyDescriptor, MigrationSource, ModuleKind,
-    ModuleEventListenerContext, ModuleEventListenerRegistry, ModuleRuntimeExtensions, RusToKModule,
+    HealthStatus, MigrationDependencyDescriptor, MigrationSource, ModuleEventListenerContext,
+    ModuleEventListenerRegistry, ModuleKind, ModuleRuntimeExtensions, RusToKModule,
     events::EventHandler,
 };
 use sea_orm_migration::MigrationTrait;

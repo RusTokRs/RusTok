@@ -281,7 +281,13 @@ pub async fn delete_comment(
 
     runtime
         .comment_service()
-        .delete_comment(tenant.id, id, security_context(&auth), params.command_id, params.expected_revision)
+        .delete_comment(
+            tenant.id,
+            id,
+            security_context(&auth),
+            params.command_id,
+            params.expected_revision,
+        )
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(StatusCode::NO_CONTENT)

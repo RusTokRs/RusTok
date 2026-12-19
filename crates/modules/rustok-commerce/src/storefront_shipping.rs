@@ -11,13 +11,12 @@ use crate::{
 };
 use rustok_api::{HostRuntimeContext, PortContext, PortError};
 use rustok_channel_ports::StoredChannelAdmissionPort;
-use std::sync::Arc;
 use rustok_fulfillment::{FulfillmentError, FulfillmentResult, FulfillmentService};
 use rustok_fulfillment_ports::{
-    ListShippingOptionProjectionsRequest,
-    ReadShippingOptionProjectionRequest,
+    ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
     ShippingOptionReadPort,
 };
+use std::sync::Arc;
 
 pub(crate) const DEFAULT_SHIPPING_PROFILE_SLUG: &str = "default";
 const STOREFRONT_SHIPPING_ENRICHMENT_BOUNDARY: &str = "commerce_storefront_shipping_enrichment";
@@ -332,12 +331,9 @@ pub(crate) async fn read_native_cart_shipping_options(
     tenant_default_locale: &str,
 ) -> Result<(Option<String>, Vec<ShippingOptionResponse>), PortError> {
     let owner = host.shared_get::<Arc<dyn StoredChannelAdmissionPort>>();
-    let channel = crate::storefront_channel::resolve_cart_channel_with_port(
-        owner.as_deref(),
-        &context,
-        cart,
-    )
-    .await?;
+    let channel =
+        crate::storefront_channel::resolve_cart_channel_with_port(owner.as_deref(), &context, cart)
+            .await?;
     let shipping = host
         .shared_get::<crate::graphql_runtime::CommerceShippingOptionReadRuntime>()
         .ok_or_else(|| {
@@ -545,10 +541,12 @@ mod tests {
             effective_locale: Some("en".to_string()),
             available_locales: vec!["en".to_string()],
             translation_revision: "rev-1".to_string(),
-            translations: vec![rustok_fulfillment_ports::ShippingOptionTranslationResponse {
-                locale: "en".to_string(),
-                name: "Bulky Freight".to_string(),
-            }],
+            translations: vec![
+                rustok_fulfillment_ports::ShippingOptionTranslationResponse {
+                    locale: "en".to_string(),
+                    name: "Bulky Freight".to_string(),
+                },
+            ],
         };
         let required_profiles = BTreeSet::from([String::from("bulky")]);
 
@@ -578,10 +576,12 @@ mod tests {
             effective_locale: Some("en".to_string()),
             available_locales: vec!["en".to_string()],
             translation_revision: "rev-1".to_string(),
-            translations: vec![rustok_fulfillment_ports::ShippingOptionTranslationResponse {
-                locale: "en".to_string(),
-                name: "Standard".to_string(),
-            }],
+            translations: vec![
+                rustok_fulfillment_ports::ShippingOptionTranslationResponse {
+                    locale: "en".to_string(),
+                    name: "Standard".to_string(),
+                },
+            ],
         };
         let required_profiles = BTreeSet::from([String::from("default")]);
 
@@ -613,10 +613,12 @@ mod tests {
             effective_locale: Some("en".to_string()),
             available_locales: vec!["en".to_string()],
             translation_revision: "rev-1".to_string(),
-            translations: vec![rustok_fulfillment_ports::ShippingOptionTranslationResponse {
-                locale: "en".to_string(),
-                name: "Standard".to_string(),
-            }],
+            translations: vec![
+                rustok_fulfillment_ports::ShippingOptionTranslationResponse {
+                    locale: "en".to_string(),
+                    name: "Standard".to_string(),
+                },
+            ],
         };
         let required_profiles = BTreeSet::from([String::from("default")]);
 

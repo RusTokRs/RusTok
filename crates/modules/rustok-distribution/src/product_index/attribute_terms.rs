@@ -19,8 +19,13 @@ pub fn variant_axis_scope(
     let terms = selection.url_values();
     let mut terms = terms.into_iter();
     let mut axes = Vec::new();
-    for choices in selection.pairs().chunk_by(|left, right| left.attribute_id == right.attribute_id) {
-        let mut alternatives = terms.by_ref().take(choices.len())
+    for choices in selection
+        .pairs()
+        .chunk_by(|left, right| left.attribute_id == right.attribute_id)
+    {
+        let mut alternatives = terms
+            .by_ref()
+            .take(choices.len())
             .map(|term| FilterExpr::Contains(path.clone(), IndexValue::String(term)))
             .collect::<Vec<_>>();
         let predicate = if alternatives.len() == 1 {
@@ -46,7 +51,9 @@ pub async fn resolve_variant_axis_filter_in(
     tenant_id: uuid::Uuid,
     selection: &ProductVariantAxisSelection,
 ) -> rustok_product::CommerceResult<Option<rustok_index::FilterExpr>> {
-    let categories = catalog.resolve_catalog_axis_categories_in(db, tenant_id, selection).await?;
+    let categories = catalog
+        .resolve_catalog_axis_categories_in(db, tenant_id, selection)
+        .await?;
     admitted_variant_axis_filter(selection, categories)
         .map_err(|error| rustok_product::CommerceError::Validation(error.to_string()))
 }
@@ -57,7 +64,9 @@ fn admitted_variant_axis_filter(
 ) -> Result<Option<rustok_index::FilterExpr>, DomainError> {
     use rustok_index::{FieldName, FieldPath, FilterExpr, IndexValue};
     let (Some(scope), Some(categories)) = (variant_axis_scope(selection)?, categories) else {
-        return if selection.is_empty() { Ok(None) } else {
+        return if selection.is_empty() {
+            Ok(None)
+        } else {
             // The owner must provide a category result for every nonempty selection.
             Err(DomainError::EmptySelection)
         };
@@ -210,24 +219,45 @@ mod tests {
 
     #[test]
     fn axis_query_requires_current_category_admission_at_the_root() {
-        let selection = ProductVariantAxisSelection::try_from(vec![rustok_product_ports::VariantAxisValueInput {
-            attribute_id: Uuid::from_u128(1), option_id: Uuid::from_u128(2),
-        }]).unwrap();
+        let selection = ProductVariantAxisSelection::try_from(vec![
+            rustok_product_ports::VariantAxisValueInput {
+                attribute_id: Uuid::from_u128(1),
+                option_id: Uuid::from_u128(2),
+            },
+        ])
+        .unwrap();
         assert!(admitted_variant_axis_filter(&selection, None).is_err());
         let category = Uuid::from_u128(3);
-        let Some(FilterExpr::And(filters)) = admitted_variant_axis_filter(&selection, Some(vec![category])).unwrap() else {
+        let Some(FilterExpr::And(filters)) =
+            admitted_variant_axis_filter(&selection, Some(vec![category])).unwrap()
+        else {
             panic!("root category and linked Variant predicates required");
         };
-        assert_eq!(filters[0], FilterExpr::In(
-            FieldPath::new(FieldName::new("primary_category_id").unwrap()),
-            vec![IndexValue::Uuid(category)],
-        ));
-        assert_eq!(Some(filters[1].clone()), variant_axis_scope(&selection).unwrap());
-        let Some(FilterExpr::And(refusal)) = admitted_variant_axis_filter(&selection, Some(vec![])).unwrap() else {
+        assert_eq!(
+            filters[0],
+            FilterExpr::In(
+                FieldPath::new(FieldName::new("primary_category_id").unwrap()),
+                vec![IndexValue::Uuid(category)],
+            )
+        );
+        assert_eq!(
+            Some(filters[1].clone()),
+            variant_axis_scope(&selection).unwrap()
+        );
+        let Some(FilterExpr::And(refusal)) =
+            admitted_variant_axis_filter(&selection, Some(vec![])).unwrap()
+        else {
             panic!("empty eligible categories must not broaden the query");
         };
-        assert!(matches!(&refusal[..], [FilterExpr::IsNull(_, true), FilterExpr::IsNull(_, false)]));
-        assert!(admitted_variant_axis_filter(&ProductVariantAxisSelection::default(), None).unwrap().is_none());
+        assert!(matches!(
+            &refusal[..],
+            [FilterExpr::IsNull(_, true), FilterExpr::IsNull(_, false)]
+        ));
+        assert!(
+            admitted_variant_axis_filter(&ProductVariantAxisSelection::default(), None)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -237,24 +267,40 @@ mod tests {
             attribute_id: Uuid::from_u128(attribute),
             option_id: Uuid::from_u128(option),
         };
-        let selection = ProductVariantAxisSelection::try_from(vec![
-            pair(2, 21), pair(1, 12), pair(1, 11),
-        ]).unwrap();
-        let FilterExpr::AnyLinked { link, predicate } = variant_axis_scope(&selection).unwrap().unwrap() else {
+        let selection =
+            ProductVariantAxisSelection::try_from(vec![pair(2, 21), pair(1, 12), pair(1, 11)])
+                .unwrap();
+        let FilterExpr::AnyLinked { link, predicate } =
+            variant_axis_scope(&selection).unwrap().unwrap()
+        else {
             panic!("one Variant scope required");
         };
         assert_eq!(link.as_str(), "variants");
-        let FilterExpr::And(axes) = *predicate else { panic!("AND between axes"); };
+        let FilterExpr::And(axes) = *predicate else {
+            panic!("AND between axes");
+        };
         assert_eq!(axes.len(), 2);
-        let FilterExpr::Or(colors) = &axes[0] else { panic!("OR within color"); };
+        let FilterExpr::Or(colors) = &axes[0] else {
+            panic!("OR within color");
+        };
         let field = FieldPath::linked([link], FieldName::new("axis_terms").unwrap());
         let terms = selection.url_values();
-        assert_eq!(colors, &vec![
-            FilterExpr::Contains(field.clone(), IndexValue::String(terms[0].clone())),
-            FilterExpr::Contains(field.clone(), IndexValue::String(terms[1].clone())),
-        ]);
-        assert_eq!(axes[1], FilterExpr::Contains(field, IndexValue::String(terms[2].clone())));
-        assert!(variant_axis_scope(&ProductVariantAxisSelection::default()).unwrap().is_none());
+        assert_eq!(
+            colors,
+            &vec![
+                FilterExpr::Contains(field.clone(), IndexValue::String(terms[0].clone())),
+                FilterExpr::Contains(field.clone(), IndexValue::String(terms[1].clone())),
+            ]
+        );
+        assert_eq!(
+            axes[1],
+            FilterExpr::Contains(field, IndexValue::String(terms[2].clone()))
+        );
+        assert!(
+            variant_axis_scope(&ProductVariantAxisSelection::default())
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

@@ -107,8 +107,8 @@ async fn checkout_runtime_keeps_both_owner_admission_boundaries() {
 #[tokio::test]
 async fn identity_adoption_public_boundary_rejects_bad_admission_before_persistence() {
     use crate::in_process_inventory_reservation_identity_port;
-    use rustok_inventory_ports::InventoryIdentityReservationAdoptionRequest;
     use rustok_api::{PortActor, PortContext};
+    use rustok_inventory_ports::InventoryIdentityReservationAdoptionRequest;
     use std::time::Duration;
     let db = sea_orm::DatabaseConnection::default();
     let events = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(

@@ -76,7 +76,9 @@ where
                     EXISTS (SELECT 1 FROM iggy_journal_retirement WHERE singleton) AS retired",
         )).await?.ok_or_else(|| Error::Validation("Iggy retirement visibility unavailable".into()))?;
         if !row.try_get::<bool>("", "visible")? {
-            return Err(Error::Validation("Iggy retirement requires complete visibility".into()));
+            return Err(Error::Validation(
+                "Iggy retirement requires complete visibility".into(),
+            ));
         }
         if row.try_get::<bool>("", "retired")? {
             return Ok(());
@@ -248,9 +250,19 @@ mod tests {
     #[tokio::test]
     async fn installer_profile_does_not_fall_back_on_sqlite() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        verify_installation_publisher_profile(&db, EventDeliveryProfile::Outbox).await.unwrap();
-        assert!(verify_installation_publisher_profile(&db, EventDeliveryProfile::Iggy).await.is_err());
-        assert!(verify_installation_publisher_profile(&db, EventDeliveryProfile::OutboxIggy).await.is_err());
+        verify_installation_publisher_profile(&db, EventDeliveryProfile::Outbox)
+            .await
+            .unwrap();
+        assert!(
+            verify_installation_publisher_profile(&db, EventDeliveryProfile::Iggy)
+                .await
+                .is_err()
+        );
+        assert!(
+            verify_installation_publisher_profile(&db, EventDeliveryProfile::OutboxIggy)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

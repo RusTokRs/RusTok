@@ -457,16 +457,17 @@ pub async fn create_order_return_decision(
                     error,
                 )
             }
-            ReturnDecisionOwnerOrchestrationError::PaymentCommand { collection_id, error } => {
-                super::payments::map_payment_command_error(
-                    tenant.id,
-                    auth.user_id,
-                    collection_id,
-                    "create_return_refund",
-                    &context,
-                    error,
-                )
-            }
+            ReturnDecisionOwnerOrchestrationError::PaymentCommand {
+                collection_id,
+                error,
+            } => super::payments::map_payment_command_error(
+                tenant.id,
+                auth.user_id,
+                collection_id,
+                "create_return_refund",
+                &context,
+                error,
+            ),
             ReturnDecisionOwnerOrchestrationError::PostOrder(error) => {
                 map_admin_order_return_orchestration_error(
                     AdminOrderReturnOrchestrationErrorContext::new(

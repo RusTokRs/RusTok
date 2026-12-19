@@ -137,7 +137,11 @@ impl TranslationTargetProvider for ChannelTranslationTargetProvider {
         validated(request.validate())?;
         // The cursor, membership and exact names must describe one committed
         // observation, even when a name is edited or deleted during the page read.
-        let txn = self.0.begin_resolution_snapshot().await.map_err(owner_error)?;
+        let txn = self
+            .0
+            .begin_resolution_snapshot()
+            .await
+            .map_err(owner_error)?;
         let (entries, next_cursor) = self
             .baseline(&txn, tenant, &request, Some(&request.source_locale))
             .await?;
@@ -168,7 +172,11 @@ impl TranslationTargetProvider for ChannelTranslationTargetProvider {
     ) -> Result<TranslationTargetChangePage, PortError> {
         let tenant = read_tenant(&context)?;
         validated(request.validate())?;
-        let txn = self.0.begin_resolution_snapshot().await.map_err(owner_error)?;
+        let txn = self
+            .0
+            .begin_resolution_snapshot()
+            .await
+            .map_err(owner_error)?;
         let (entries, next_cursor) = self.baseline(&txn, tenant, &request, None).await?;
         let changes = entries
             .into_iter()
@@ -310,7 +318,11 @@ impl TranslationTargetProvider for ChannelTranslationTargetProvider {
         // Clock and journal must describe the same committed observation.
         // In particular, a concurrent tenant deletion must not turn a missing
         // page into a successful checkpoint at a now-unrelated high water.
-        let txn = self.0.begin_resolution_snapshot().await.map_err(owner_error)?;
+        let txn = self
+            .0
+            .begin_resolution_snapshot()
+            .await
+            .map_err(owner_error)?;
         let db = &txn;
         let highwater: i64 = db
             .query_one_raw(statement(

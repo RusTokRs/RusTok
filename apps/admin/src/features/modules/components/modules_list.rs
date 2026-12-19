@@ -5,7 +5,9 @@ use super::detail::json_editor::parse_scalar_input_value;
 use super::module_card::ModuleCard;
 use super::module_detail_panel::{ModuleDetailPanel, ModuleDetailPanelInput};
 use super::module_update_card::ModuleUpdateCard;
-use super::transition_control_card::{TransitionAction, TransitionControlCard, transition_action_available};
+use super::transition_control_card::{
+    TransitionAction, TransitionControlCard, transition_action_available,
+};
 use crate::app::providers::enabled_modules::use_enabled_modules_context;
 use crate::entities::module::{
     BuildJob, InstalledModule, MarketplaceModule, ModuleCompositionSnapshot, ModuleInfo,
@@ -160,9 +162,16 @@ fn visible_settings_schema(
     schema: &[ModuleSettingField],
     enabled: &HashSet<String>,
 ) -> Vec<ModuleSettingField> {
-    schema.iter().filter(|field| {
-        field.required_modules.iter().all(|slug| enabled.contains(slug))
-    }).cloned().collect()
+    schema
+        .iter()
+        .filter(|field| {
+            field
+                .required_modules
+                .iter()
+                .all(|slug| enabled.contains(slug))
+        })
+        .cloned()
+        .collect()
 }
 
 fn settings_snapshot_object(
@@ -284,18 +293,35 @@ fn retained_recovery_command(
         .clone()
 }
 
-fn merge_selected_transition(active: &mut Vec<ModuleTransitionCheckpointView>, selected: ModuleTransitionCheckpointView) {
-    let newer = active.iter().find(|item| item.operation_id == selected.operation_id && item.revision >= selected.revision).cloned();
+fn merge_selected_transition(
+    active: &mut Vec<ModuleTransitionCheckpointView>,
+    selected: ModuleTransitionCheckpointView,
+) {
+    let newer = active
+        .iter()
+        .find(|item| {
+            item.operation_id == selected.operation_id && item.revision >= selected.revision
+        })
+        .cloned();
     active.retain(|item| item.operation_id != selected.operation_id);
     active.insert(0, newer.unwrap_or(selected));
 }
 
-fn retained_command_key<K: Eq + std::hash::Hash>(keys: &mut HashMap<K, String>, identity: K) -> String {
-    keys.entry(identity).or_insert_with(|| uuid::Uuid::new_v4().to_string()).clone()
+fn retained_command_key<K: Eq + std::hash::Hash>(
+    keys: &mut HashMap<K, String>,
+    identity: K,
+) -> String {
+    keys.entry(identity)
+        .or_insert_with(|| uuid::Uuid::new_v4().to_string())
+        .clone()
 }
 
 // Rollback's owner contract is operation + reason, not the UI observation revision.
-fn transition_command_identity(operation_id: String, observed_revision: i64, action: TransitionAction) -> (String, TransitionAction, Option<i64>) {
+fn transition_command_identity(
+    operation_id: String,
+    observed_revision: i64,
+    action: TransitionAction,
+) -> (String, TransitionAction, Option<i64>) {
     let revision = matches!(action, TransitionAction::Finalize).then_some(observed_revision);
     (operation_id, action, revision)
 }
@@ -594,14 +620,19 @@ pub fn ModulesList(
     let auth_for_detail = auth.clone();
     let auth_for_refresh = auth.clone();
     let refresh_scope = Signal::derive(move || auth_for_refresh.client_scope());
-    let refresh_scope_current = move |token_value: &Option<String>, tenant_value: &Option<String>| {
-        refresh_scope.try_get_untracked().is_some_and(|scope| {
-            scope.is_ready() && scope.generation == initial_scope_generation
-        }) && token_value.as_deref().is_some_and(|value| !value.is_empty())
-            && tenant_value.as_deref().is_some_and(|value| !value.is_empty())
-            && token.try_get_untracked().as_ref() == Some(token_value)
-            && tenant.try_get_untracked().as_ref() == Some(tenant_value)
-    };
+    let refresh_scope_current =
+        move |token_value: &Option<String>, tenant_value: &Option<String>| {
+            refresh_scope.try_get_untracked().is_some_and(|scope| {
+                scope.is_ready() && scope.generation == initial_scope_generation
+            }) && token_value
+                .as_deref()
+                .is_some_and(|value| !value.is_empty())
+                && tenant_value
+                    .as_deref()
+                    .is_some_and(|value| !value.is_empty())
+                && token.try_get_untracked().as_ref() == Some(token_value)
+                && tenant.try_get_untracked().as_ref() == Some(tenant_value)
+        };
     let navigate = use_navigate();
     let query = use_query_map();
     let enabled_modules = StoredValue::new(use_enabled_modules_context());
@@ -613,7 +644,8 @@ pub fn ModulesList(
     let transition_command_busy = RwSignal::new(false);
     let transition_read_pending = RwSignal::new(false);
     let transition_action_error = RwSignal::new(None::<String>);
-    let transition_keys = RwSignal::new(HashMap::<(String, TransitionAction, Option<i64>), String>::new());
+    let transition_keys =
+        RwSignal::new(HashMap::<(String, TransitionAction, Option<i64>), String>::new());
     let selected_transition = Signal::derive(move || {
         let values = query.get();
         values.get("op_id").or_else(|| values.get("operation_id"))
@@ -635,7 +667,10 @@ pub fn ModulesList(
         {
             return;
         }
-        let Some(request) = transition_request.try_get_untracked().and_then(|value| value.checked_add(1)) else {
+        let Some(request) = transition_request
+            .try_get_untracked()
+            .and_then(|value| value.checked_add(1))
+        else {
             return;
         };
         set_transition_request.set(request);
@@ -645,7 +680,8 @@ pub fn ModulesList(
         spawn_local(async move {
             let current = || {
                 accepts_module_refresh_response(
-                    request, transition_request.try_get_untracked(),
+                    request,
+                    transition_request.try_get_untracked(),
                     refresh_scope_current(&token_val, &tenant_val),
                 ) && selected_transition.try_get_untracked().as_ref() == Some(&op_id_opt)
             };
@@ -655,15 +691,22 @@ pub fn ModulesList(
             let mut selection_error = None;
             let selected = if let Some(op_id) = op_id_opt.clone() {
                 match transport::fetch_transition_checkpoint(
-                    token_val.clone(), tenant_val.clone(), op_id.clone(),
-                ).await {
+                    token_val.clone(),
+                    tenant_val.clone(),
+                    op_id.clone(),
+                )
+                .await
+                {
                     Ok(Some(checkpoint)) if checkpoint.operation_id == op_id => Some(checkpoint),
                     Ok(_) => {
-                        selection_error = Some("The selected transition was not found or did not match.".to_string());
+                        selection_error = Some(
+                            "The selected transition was not found or did not match.".to_string(),
+                        );
                         None
                     }
                     Err(error) => {
-                        selection_error = Some(format!("Failed to load selected transition: {error}"));
+                        selection_error =
+                            Some(format!("Failed to load selected transition: {error}"));
                         None
                     }
                 }
@@ -673,7 +716,8 @@ pub fn ModulesList(
             if !current() {
                 return;
             }
-            let active_result = transport::fetch_active_transitions(token_val.clone(), tenant_val.clone()).await;
+            let active_result =
+                transport::fetch_active_transitions(token_val.clone(), tenant_val.clone()).await;
             if !current() {
                 return;
             }
@@ -691,14 +735,16 @@ pub fn ModulesList(
                 }
                 Err(error) => {
                     set_active_transitions.set(Vec::new());
-                    set_transition_error.set(Some(format!("Failed to load module transitions: {error}")));
+                    set_transition_error
+                        .set(Some(format!("Failed to load module transitions: {error}")));
                 }
             }
             if transition_scope.get_untracked().as_ref() != Some(&scope) {
                 set_transition_scope.set(Some(scope.clone()));
             }
 
-            let holds_result = transport::fetch_retention_holds(token_val.clone(), tenant_val.clone()).await;
+            let holds_result =
+                transport::fetch_retention_holds(token_val.clone(), tenant_val.clone()).await;
             if !current() {
                 return;
             }
@@ -713,7 +759,8 @@ pub fn ModulesList(
                 }
                 Err(error) => {
                     set_retention_holds.set(Vec::new());
-                    set_retention_error.set(Some(format!("Failed to load retention holds: {error}")));
+                    set_retention_error
+                        .set(Some(format!("Failed to load retention holds: {error}")));
                 }
             }
             if retention_scope.get_untracked().as_ref() != Some(&scope) {
@@ -724,18 +771,27 @@ pub fn ModulesList(
     };
 
     Effect::new(move |_| {
-        let _scope = (refresh_scope.get(), token.get(), tenant.get(), selected_transition.get(), selected_tab.get());
+        let _scope = (
+            refresh_scope.get(),
+            token.get(),
+            tenant.get(),
+            selected_transition.get(),
+            selected_tab.get(),
+        );
         refresh_transition_state();
     });
 
     let transition_scope_visible = Signal::derive(move || {
         let scope = refresh_scope.get();
-        scope.is_ready() && scope.generation == initial_scope_generation
-            && transition_scope.get() == Some((token.get(), tenant.get(), selected_transition.get()))
+        scope.is_ready()
+            && scope.generation == initial_scope_generation
+            && transition_scope.get()
+                == Some((token.get(), tenant.get(), selected_transition.get()))
     });
     let retention_scope_visible = Signal::derive(move || {
         let scope = refresh_scope.get();
-        scope.is_ready() && scope.generation == initial_scope_generation
+        scope.is_ready()
+            && scope.generation == initial_scope_generation
             && retention_scope.get() == Some((token.get(), tenant.get(), selected_transition.get()))
     });
 
@@ -868,8 +924,11 @@ pub fn ModulesList(
             || transition_command_busy.get()
     });
     let mutation_blocked = Signal::derive(move || {
-        mutation_busy.get() || orchestration_pending.get() || recovery_refreshing.get()
-            || !registry_confirmed.get() || tenant_reconciliation_required.get()
+        mutation_busy.get()
+            || orchestration_pending.get()
+            || recovery_refreshing.get()
+            || !registry_confirmed.get()
+            || tenant_reconciliation_required.get()
     });
     let can_start_mutation = move |token_value: &Option<String>, tenant_value: &Option<String>| {
         admits_workspace_mutation(
@@ -883,7 +942,9 @@ pub fn ModulesList(
     };
     // The catalog has one publisher, shared by polling and explicit filter changes.
     let platform_mutation_blocked = Signal::derive(move || {
-        mutation_blocked.get() || !active_build_confirmed.get() || active_build_state.get().is_some()
+        mutation_blocked.get()
+            || !active_build_confirmed.get()
+            || active_build_state.get().is_some()
     });
     let refresh_orchestration_state =
         move |token_value: Option<String>,
@@ -905,7 +966,12 @@ pub fn ModulesList(
             set_orchestration_request.set(request);
             orchestration_pending.set(true);
             if refresh_catalog {
-                refresh_marketplace_catalog(token_value.clone(), tenant_value.clone(), filters, true);
+                refresh_marketplace_catalog(
+                    token_value.clone(),
+                    tenant_value.clone(),
+                    filters,
+                    true,
+                );
             }
             let enabled_modules_for_refresh = enabled_modules.get_value();
             spawn_local(async move {
@@ -938,9 +1004,9 @@ pub fn ModulesList(
                     }
                 }
                 if tenant_reconciliation_required.get_untracked() {
-                    let tenant_modules = transport::fetch_tenant_modules(
-                        token_value.clone(), tenant_value.clone(),
-                    ).await;
+                    let tenant_modules =
+                        transport::fetch_tenant_modules(token_value.clone(), tenant_value.clone())
+                            .await;
                     if !response_is_current() {
                         return;
                     }
@@ -990,9 +1056,13 @@ pub fn ModulesList(
                     }
                     Err(_) => active_build_confirmed.set(false),
                 }
-                let history =
-                    transport::fetch_build_history(token_value.clone(), tenant_value.clone(), 10, 0)
-                        .await;
+                let history = transport::fetch_build_history(
+                    token_value.clone(),
+                    tenant_value.clone(),
+                    10,
+                    0,
+                )
+                .await;
                 if !response_is_current() {
                     return;
                 }
@@ -1004,51 +1074,75 @@ pub fn ModulesList(
         };
 
     let transition_action_blocked = Signal::derive(move || {
-        mutation_blocked.get() || transition_read_pending.get() || !transition_scope_visible.get()
+        mutation_blocked.get()
+            || transition_read_pending.get()
+            || !transition_scope_visible.get()
             || transition_error.get().is_some()
     });
-    let on_transition_action = Callback::new(move |(operation_id, revision, action): (String, i64, TransitionAction)| {
-        let token_value = token.get_untracked();
-        let tenant_value = tenant.get_untracked();
-        if !can_start_mutation(&token_value, &tenant_value)
-            || transition_action_blocked.try_get_untracked() != Some(false)
-        {
-            return;
-        }
-        let valid = active_transitions.with_untracked(|items| items.iter().any(|item| {
-            item.operation_id == operation_id && item.revision == revision
-                && transition_action_available(item, &action)
-        }));
-        if !valid {
-            transition_action_error.set(Some("Transition checkpoint changed. Refresh and review before retrying.".to_string()));
-            return;
-        }
-        let identity = transition_command_identity(operation_id.clone(), revision, action.clone());
-        let Some(key) = transition_keys.try_update(|keys| {
-            retained_command_key(keys, identity.clone())
-        }) else {
-            return;
-        };
-        transition_command_busy.set(true);
-        set_success_message.set(None);
-        transition_action_error.set(None);
-        tenant_reconciliation_required.set(true);
-        spawn_local(async move {
-            if !refresh_scope_current(&token_value, &tenant_value) {
+    let on_transition_action = Callback::new(
+        move |(operation_id, revision, action): (String, i64, TransitionAction)| {
+            let token_value = token.get_untracked();
+            let tenant_value = tenant.get_untracked();
+            if !can_start_mutation(&token_value, &tenant_value)
+                || transition_action_blocked.try_get_untracked() != Some(false)
+            {
                 return;
             }
-            let result = match action {
-                TransitionAction::Finalize => transport::finalize_module_transition(
-                    token_value.clone(), tenant_value.clone(), operation_id.clone(), revision, key,
-                ).await.map(|checkpoint| checkpoint.operation_id == operation_id && checkpoint.revision >= revision),
-                TransitionAction::Rollback(reason) => transport::rollback_module_transition(
-                    token_value.clone(), tenant_value.clone(), operation_id, reason, key,
-                ).await.map(|_| true),
+            let valid = active_transitions.with_untracked(|items| {
+                items.iter().any(|item| {
+                    item.operation_id == operation_id
+                        && item.revision == revision
+                        && transition_action_available(item, &action)
+                })
+            });
+            if !valid {
+                transition_action_error.set(Some(
+                    "Transition checkpoint changed. Refresh and review before retrying."
+                        .to_string(),
+                ));
+                return;
+            }
+            let identity =
+                transition_command_identity(operation_id.clone(), revision, action.clone());
+            let Some(key) =
+                transition_keys.try_update(|keys| retained_command_key(keys, identity.clone()))
+            else {
+                return;
             };
-            if !refresh_scope_current(&token_value, &tenant_value) {
-                return;
-            }
-            match result {
+            transition_command_busy.set(true);
+            set_success_message.set(None);
+            transition_action_error.set(None);
+            tenant_reconciliation_required.set(true);
+            spawn_local(async move {
+                if !refresh_scope_current(&token_value, &tenant_value) {
+                    return;
+                }
+                let result = match action {
+                    TransitionAction::Finalize => transport::finalize_module_transition(
+                        token_value.clone(),
+                        tenant_value.clone(),
+                        operation_id.clone(),
+                        revision,
+                        key,
+                    )
+                    .await
+                    .map(|checkpoint| {
+                        checkpoint.operation_id == operation_id && checkpoint.revision >= revision
+                    }),
+                    TransitionAction::Rollback(reason) => transport::rollback_module_transition(
+                        token_value.clone(),
+                        tenant_value.clone(),
+                        operation_id,
+                        reason,
+                        key,
+                    )
+                    .await
+                    .map(|_| true),
+                };
+                if !refresh_scope_current(&token_value, &tenant_value) {
+                    return;
+                }
+                match result {
                 Ok(true) => {
                     transition_keys.update(|keys| { keys.remove(&identity); });
                     set_success_message.set(Some("Transition command confirmed".to_string()));
@@ -1056,11 +1150,17 @@ pub fn ModulesList(
                 Ok(false) => transition_action_error.set(Some("Transition receipt did not match the command; reconciling owner state.".to_string())),
                 Err(error) => transition_action_error.set(Some(format!("Transition outcome not confirmed: {error}. Review the owner checkpoint before retrying."))),
             }
-            refresh_orchestration_state(token_value, tenant_value, applied_catalog_filters.get_untracked(), true);
-            transition_command_busy.set(false);
-            refresh_transition_state();
-        });
-    });
+                refresh_orchestration_state(
+                    token_value,
+                    tenant_value,
+                    applied_catalog_filters.get_untracked(),
+                    true,
+                );
+                transition_command_busy.set(false);
+                refresh_transition_state();
+            });
+        },
+    );
 
     let recovery_request = RwSignal::new(0_u64);
     let refresh_module_recovery_plans =
@@ -1139,67 +1239,70 @@ pub fn ModulesList(
         });
 
         // leptos-use owns and clears the interval on component cleanup.
-        use_interval_fn(move || {
-            let token_value = token.get_untracked();
-            let tenant_value = tenant.get_untracked();
-            if !refresh_scope_current(&token_value, &tenant_value) {
-                socket.set_value(None);
-                return;
-            }
-            if selected_tab.try_get_untracked() == Some(ModulesTab::Updates)
-                && transition_read_pending.try_get_untracked() == Some(false)
-                && mutation_busy.try_get_untracked() == Some(false)
-            {
-                refresh_transition_state();
-            }
-            let tick = (ticks.get_value() + 1) % 6;
-            ticks.set_value(tick);
-            socket.update_value(|slot| {
-                let maintenance = slot.as_mut().map(BuildProgressSocket::maintenance);
-                match maintenance {
-                    Some(SocketMaintenance::Stop) => {
-                        retry_allowed.set_value(false);
-                        *slot = None;
+        use_interval_fn(
+            move || {
+                let token_value = token.get_untracked();
+                let tenant_value = tenant.get_untracked();
+                if !refresh_scope_current(&token_value, &tenant_value) {
+                    socket.set_value(None);
+                    return;
+                }
+                if selected_tab.try_get_untracked() == Some(ModulesTab::Updates)
+                    && transition_read_pending.try_get_untracked() == Some(false)
+                    && mutation_busy.try_get_untracked() == Some(false)
+                {
+                    refresh_transition_state();
+                }
+                let tick = (ticks.get_value() + 1) % 6;
+                ticks.set_value(tick);
+                socket.update_value(|slot| {
+                    let maintenance = slot.as_mut().map(BuildProgressSocket::maintenance);
+                    match maintenance {
+                        Some(SocketMaintenance::Stop) => {
+                            retry_allowed.set_value(false);
+                            *slot = None;
+                        }
+                        Some(SocketMaintenance::Retry) => *slot = None,
+                        _ => {}
                     }
-                    Some(SocketMaintenance::Retry) => *slot = None,
-                    _ => {}
+                });
+                // Bounded reconnect (at most once per 30 seconds), no retry for
+                // explicit rejection/completion until a new mounted scope.
+                if tick == 0 && retry_allowed.get_value() && socket.with_value(Option::is_none) {
+                    socket.set_value(connect(
+                        token_value.clone(),
+                        tenant_value.clone(),
+                        i18n.current().as_str(),
+                    ));
                 }
-            });
-            // Bounded reconnect (at most once per 30 seconds), no retry for
-            // explicit rejection/completion until a new mounted scope.
-            if tick == 0 && retry_allowed.get_value() && socket.with_value(Option::is_none) {
-                socket.set_value(connect(
-                    token_value.clone(),
-                    tenant_value.clone(),
-                    i18n.current().as_str(),
-                ));
-            }
-            // Broadcast streams are lossy and ACK is not a subscription receipt.
-            // Always reconcile active builds; also discover external builds while idle.
-            let active = active_build_state
-                .try_get_untracked()
-                .flatten()
-                .as_ref()
-                .is_some_and(is_build_active);
-            if build_poll_due(
-                active,
-                hint_pending.get_value(),
-                tick == 0,
-                orchestration_pending.try_get_untracked() != Some(false)
-                    || mutation_busy.try_get_untracked() != Some(false),
-            ) {
-                hint_pending.set_value(false);
-                refresh_orchestration_state(
-                    token_value.clone(),
-                    tenant_value.clone(),
-                    applied_catalog_filters.get_untracked(),
-                    catalog_pending.try_get_untracked() == Some(false),
-                );
-                if active && recovery_refreshing.try_get_untracked() == Some(false) {
-                    refresh_module_recovery_plans(token_value, tenant_value);
+                // Broadcast streams are lossy and ACK is not a subscription receipt.
+                // Always reconcile active builds; also discover external builds while idle.
+                let active = active_build_state
+                    .try_get_untracked()
+                    .flatten()
+                    .as_ref()
+                    .is_some_and(is_build_active);
+                if build_poll_due(
+                    active,
+                    hint_pending.get_value(),
+                    tick == 0,
+                    orchestration_pending.try_get_untracked() != Some(false)
+                        || mutation_busy.try_get_untracked() != Some(false),
+                ) {
+                    hint_pending.set_value(false);
+                    refresh_orchestration_state(
+                        token_value.clone(),
+                        tenant_value.clone(),
+                        applied_catalog_filters.get_untracked(),
+                        catalog_pending.try_get_untracked() == Some(false),
+                    );
+                    if active && recovery_refreshing.try_get_untracked() == Some(false) {
+                        refresh_module_recovery_plans(token_value, tenant_value);
+                    }
                 }
-            }
-        }, 5000);
+            },
+            5000,
+        );
         on_cleanup(move || socket.set_value(None));
     }
 
@@ -1217,7 +1320,8 @@ pub fn ModulesList(
         }
     });
 
-    let lifecycle_command_keys = RwSignal::new(HashMap::<(String, String, i64, String), String>::new());
+    let lifecycle_command_keys =
+        RwSignal::new(HashMap::<(String, String, i64, String), String>::new());
     let module_list_for_toggle = module_list;
     let on_toggle = Callback::new(move |(slug, enabled): (String, bool)| {
         let token_val = token.get_untracked();
@@ -1237,10 +1341,15 @@ pub fn ModulesList(
             return;
         };
         let slug_clone = slug.clone();
-        let identity = ("toggle".to_string(), slug.clone(), expected_revision, enabled.to_string());
-        let Some(idempotency_key) = lifecycle_command_keys.try_update(|keys| {
-            retained_command_key(keys, identity.clone())
-        }) else {
+        let identity = (
+            "toggle".to_string(),
+            slug.clone(),
+            expected_revision,
+            enabled.to_string(),
+        );
+        let Some(idempotency_key) =
+            lifecycle_command_keys.try_update(|keys| retained_command_key(keys, identity.clone()))
+        else {
             return;
         };
         tenant_reconciliation_required.set(true);
@@ -1271,7 +1380,9 @@ pub fn ModulesList(
                     ));
                 }
                 Ok(result) => {
-                lifecycle_command_keys.update(|keys| { keys.remove(&identity); });
+                    lifecycle_command_keys.update(|keys| {
+                        keys.remove(&identity);
+                    });
                     set_form_state.set(FormState::idle());
                     set_tenant_module_list.update(|modules: &mut Vec<TenantModule>| {
                         let module = TenantModule {
@@ -1531,17 +1642,24 @@ pub fn ModulesList(
             if !can_start_mutation(&token_val, &tenant_val) {
                 return;
             }
-            if expected_revision <= 0 || platform_mutation_blocked.try_get_untracked() != Some(false) {
+            if expected_revision <= 0
+                || platform_mutation_blocked.try_get_untracked() != Some(false)
+            {
                 return;
             }
             let slug_clone = slug.clone();
             set_platform_loading_slug.set(Some(slug.clone()));
             set_form_state.set(FormState::idle());
             set_success_message.set(None);
-            let identity = ("install".to_string(), slug.clone(), expected_revision, version.clone());
-            let Some(idempotency_key) = lifecycle_command_keys.try_update(|keys| {
-                retained_command_key(keys, identity.clone())
-            }) else {
+            let identity = (
+                "install".to_string(),
+                slug.clone(),
+                expected_revision,
+                version.clone(),
+            );
+            let Some(idempotency_key) = lifecycle_command_keys
+                .try_update(|keys| retained_command_key(keys, identity.clone()))
+            else {
                 return;
             };
             spawn_local(async move {
@@ -1563,7 +1681,9 @@ pub fn ModulesList(
                 }
                 match result {
                     Ok(build) => {
-                    lifecycle_command_keys.update(|keys| { keys.remove(&identity); });
+                        lifecycle_command_keys.update(|keys| {
+                            keys.remove(&identity);
+                        });
                         set_form_state.set(FormState::idle());
                         let candidate = is_candidate_build(&build);
                         if !candidate {
@@ -1606,10 +1726,15 @@ pub fn ModulesList(
         set_platform_loading_slug.set(Some(slug.clone()));
         set_form_state.set(FormState::idle());
         set_success_message.set(None);
-        let identity = ("uninstall".to_string(), slug.clone(), expected_revision, String::new());
-        let Some(idempotency_key) = lifecycle_command_keys.try_update(|keys| {
-            retained_command_key(keys, identity.clone())
-        }) else {
+        let identity = (
+            "uninstall".to_string(),
+            slug.clone(),
+            expected_revision,
+            String::new(),
+        );
+        let Some(idempotency_key) =
+            lifecycle_command_keys.try_update(|keys| retained_command_key(keys, identity.clone()))
+        else {
             return;
         };
         spawn_local(async move {
@@ -1630,7 +1755,9 @@ pub fn ModulesList(
             }
             match result {
                 Ok(build) => {
-                lifecycle_command_keys.update(|keys| { keys.remove(&identity); });
+                    lifecycle_command_keys.update(|keys| {
+                        keys.remove(&identity);
+                    });
                     set_form_state.set(FormState::idle());
                     let candidate = is_candidate_build(&build);
                     if !candidate {
@@ -1720,7 +1847,10 @@ pub fn ModulesList(
         let Some(preview) = pending_composition_change.get_untracked() else {
             return;
         };
-        let Some(revision) = preview.revision_to_confirm().filter(|revision| *revision > 0) else {
+        let Some(revision) = preview
+            .revision_to_confirm()
+            .filter(|revision| *revision > 0)
+        else {
             return;
         };
         pending_composition_change.set(None);
@@ -1745,7 +1875,10 @@ pub fn ModulesList(
         set_platform_loading_slug.set(Some(slug.clone()));
         set_form_state.set(FormState::idle());
         set_success_message.set(None);
-        let Some(expected_revision) = composition_revision.get_untracked().filter(|revision| *revision > 0) else {
+        let Some(expected_revision) = composition_revision
+            .get_untracked()
+            .filter(|revision| *revision > 0)
+        else {
             set_form_state.set(FormState::with_form_error(
                 "The platform composition revision is unavailable. Refresh and try again."
                     .to_string(),
@@ -1753,10 +1886,15 @@ pub fn ModulesList(
             set_platform_loading_slug.set(None);
             return;
         };
-        let identity = ("upgrade".to_string(), slug.clone(), expected_revision, version.clone());
-        let Some(idempotency_key) = lifecycle_command_keys.try_update(|keys| {
-            retained_command_key(keys, identity.clone())
-        }) else {
+        let identity = (
+            "upgrade".to_string(),
+            slug.clone(),
+            expected_revision,
+            version.clone(),
+        );
+        let Some(idempotency_key) =
+            lifecycle_command_keys.try_update(|keys| retained_command_key(keys, identity.clone()))
+        else {
             return;
         };
         spawn_local(async move {
@@ -1778,7 +1916,9 @@ pub fn ModulesList(
             }
             match result {
                 Ok(build) => {
-                lifecycle_command_keys.update(|keys| { keys.remove(&identity); });
+                    lifecycle_command_keys.update(|keys| {
+                        keys.remove(&identity);
+                    });
                     set_form_state.set(FormState::idle());
                     set_composition_revision.set(Some(build.manifest_revision));
                     push_build_job(build);
@@ -1850,7 +1990,10 @@ pub fn ModulesList(
         }
     });
     let settings_display_schema = Signal::derive(move || {
-        visible_settings_schema(&settings_form_schema.get(), &effective_settings_modules.get())
+        visible_settings_schema(
+            &settings_form_schema.get(),
+            &effective_settings_modules.get(),
+        )
     });
     let settings_hide_raw = Signal::derive(move || {
         settings_form_schema.get().len() != settings_display_schema.get().len()
@@ -2019,7 +2162,8 @@ pub fn ModulesList(
 
         set_form_state.set(FormState::idle());
         set_success_message.set(None);
-        let visible_schema = visible_settings_schema(&schema, &effective_settings_modules.get_untracked());
+        let visible_schema =
+            visible_settings_schema(&schema, &effective_settings_modules.get_untracked());
         let settings_payload = if schema_supports_generated_form(&visible_schema) {
             let initial_draft = match build_settings_form_draft(&schema, tenant_module.as_ref()) {
                 Ok(draft) => draft,
@@ -2030,7 +2174,9 @@ pub fn ModulesList(
             };
             let draft = module_settings_form_draft.get_untracked();
             if schema.iter().any(|field| {
-                !visible_schema.iter().any(|visible| visible.key == field.key)
+                !visible_schema
+                    .iter()
+                    .any(|visible| visible.key == field.key)
                     && draft.get(&field.key) != initial_draft.get(&field.key)
             }) {
                 set_form_state.set(FormState::with_form_error(
@@ -2038,12 +2184,7 @@ pub fn ModulesList(
                 ));
                 return;
             }
-            match schema_settings_payload(
-                &visible_schema,
-                &draft,
-                &initial_draft,
-                baseline,
-            ) {
+            match schema_settings_payload(&visible_schema, &draft, &initial_draft, baseline) {
                 Ok(payload) => payload,
                 Err(err) => {
                     set_form_state.set(FormState::with_form_error(err));
@@ -2184,7 +2325,10 @@ pub fn ModulesList(
                 Err(_) => set_form_state.set(FormState::idle()),
             }
             refresh_orchestration_state(
-                token_val, tenant_val, applied_catalog_filters.get_untracked(), true,
+                token_val,
+                tenant_val,
+                applied_catalog_filters.get_untracked(),
+                true,
             );
             set_settings_loading_slug.set(None);
         });
@@ -2964,8 +3108,14 @@ mod tests {
         let signature = ("install", "forum", 7, "1.0.0");
         let first = retained_command_key(&mut keys, signature);
         assert_eq!(retained_command_key(&mut keys, signature), first);
-        assert_ne!(retained_command_key(&mut keys, ("install", "forum", 8, "1.0.0")), first);
-        assert_ne!(retained_command_key(&mut keys, ("upgrade", "forum", 7, "1.0.0")), first);
+        assert_ne!(
+            retained_command_key(&mut keys, ("install", "forum", 8, "1.0.0")),
+            first
+        );
+        assert_ne!(
+            retained_command_key(&mut keys, ("upgrade", "forum", 7, "1.0.0")),
+            first
+        );
         keys.remove(&signature);
         assert_ne!(retained_command_key(&mut keys, signature), first);
     }
@@ -2996,8 +3146,14 @@ mod tests {
         let mut active = vec![checkpoint];
         merge_selected_transition(&mut active, newer.clone());
         assert_eq!(active, vec![newer.clone()]);
-        assert!(!transition_action_available(&newer, &TransitionAction::Finalize));
-        assert!(!transition_action_available(&newer, &TransitionAction::Rollback("reason".into())));
+        assert!(!transition_action_available(
+            &newer,
+            &TransitionAction::Finalize
+        ));
+        assert!(!transition_action_available(
+            &newer,
+            &TransitionAction::Rollback("reason".into())
+        ));
     }
 
     #[test]
@@ -3023,7 +3179,10 @@ mod tests {
         let retry = ("operation".to_string(), RecoveryCommandKind::Retry);
         let compensate = ("operation".to_string(), RecoveryCommandKind::Compensate);
         let first = retained_recovery_command(&mut commands, retry.clone(), 7);
-        assert_eq!(retained_recovery_command(&mut commands, retry.clone(), 9), first);
+        assert_eq!(
+            retained_recovery_command(&mut commands, retry.clone(), 9),
+            first
+        );
         let other = retained_recovery_command(&mut commands, compensate, 9);
         assert_eq!(other.0, 9);
         assert_ne!(other.1, first.1);

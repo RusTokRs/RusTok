@@ -157,7 +157,11 @@ pub struct ProductDetail {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accessories: Vec<rustok_product_relations_storefront::RelatedProduct>,
     pub id: String,
-    #[serde(rename = "primaryCategoryId", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "primaryCategoryId",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub primary_category_id: Option<uuid::Uuid>,
     pub status: String,
     #[serde(rename = "sellerId", default)]
@@ -327,7 +331,6 @@ pub struct ProductVariantAxisValue {
     #[serde(rename = "optionId")]
     pub option_id: String,
 }
-
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

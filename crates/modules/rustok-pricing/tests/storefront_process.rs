@@ -7,8 +7,9 @@ use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext, PortErrorKind};
 use rustok_product::entities::product::ProductStatus;
 use rustok_product_ports::{
-    FilteredPublishedProductsRequest, ProductCatalogReadPort, StorefrontProductCardDetailsRequest,
-    StorefrontPriceFilter, StorefrontProductListQuery, grpc::GrpcProductCatalogReadProvider,
+    FilteredPublishedProductsRequest, ProductCatalogReadPort, StorefrontPriceFilter,
+    StorefrontProductCardDetailsRequest, StorefrontProductListQuery,
+    grpc::GrpcProductCatalogReadProvider,
 };
 use rustok_test_utils::{
     connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
@@ -107,30 +108,44 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
             currency_code: Some("USD".into()),
             ..Default::default()
         }
-        .with_price_filter(StorefrontPriceFilter::from_wire(Some("USD"), Some("11.50"), Some("11.50")).unwrap())
+        .with_price_filter(
+            StorefrontPriceFilter::from_wire(Some("USD"), Some("11.50"), Some("11.50")).unwrap(),
+        )
         .with_price_filter_probe(true)
         .with_pagination(page, per_page),
     };
-    let refused = provider.list_filtered_published_products(
-        context(tenant_id, 2000), request_for_range(1, 1),
-    ).await.expect_err("remote Pricing must not be consulted within the Product read transaction");
+    let refused = provider
+        .list_filtered_published_products(context(tenant_id, 2000), request_for_range(1, 1))
+        .await
+        .expect_err("remote Pricing must not be consulted within the Product read transaction");
     assert_eq!(refused.kind, PortErrorKind::Unavailable);
 
     let bus = rustok_test_utils::mock_transactional_event_bus();
-    let embedded = rustok_product::CatalogService::new(database.clone(), bus.clone())
-        .with_pricing_port(rustok_pricing::in_process_product_pricing_port(database.clone(), bus));
-    let page = embedded.list_filtered_published_products(
-        context(tenant_id, 2000), request_for_range(1, 1),
-    ).await?;
-    assert_eq!(page.applied_price_filter, request_for_range(1, 1).query.price_filter);
+    let embedded =
+        rustok_product::CatalogService::new(database.clone(), bus.clone()).with_pricing_port(
+            rustok_pricing::in_process_product_pricing_port(database.clone(), bus),
+        );
+    let page = embedded
+        .list_filtered_published_products(context(tenant_id, 2000), request_for_range(1, 1))
+        .await?;
+    assert_eq!(
+        page.applied_price_filter,
+        request_for_range(1, 1).query.price_filter
+    );
     assert_eq!(page.price_filter_available, Some(true));
     assert_eq!(page.total, 1);
-    assert_eq!(page.items.iter().map(|item| item.id).collect::<Vec<_>>(), vec![card]);
-    assert_eq!(page.items[0].price_from.as_ref().map(|price| price.amount), Some(Decimal::new(1150, 2)));
+    assert_eq!(
+        page.items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![card]
+    );
+    assert_eq!(
+        page.items[0].price_from.as_ref().map(|price| price.amount),
+        Some(Decimal::new(1150, 2))
+    );
     assert!(!page.has_next);
-    let empty_page = embedded.list_filtered_published_products(
-        context(tenant_id, 2000), request_for_range(2, 1),
-    ).await?;
+    let empty_page = embedded
+        .list_filtered_published_products(context(tenant_id, 2000), request_for_range(2, 1))
+        .await?;
     assert_eq!(empty_page.total, 1);
     assert!(empty_page.items.is_empty());
     assert_eq!(empty_page.applied_price_filter, page.applied_price_filter);

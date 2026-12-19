@@ -145,7 +145,8 @@ pub async fn create_cart(
             )
         })?;
 
-    let cart = runtime.cart_storefront_port()
+    let cart = runtime
+        .cart_storefront_port()
         .create_storefront_cart(
             super::storefront_cart_port_context(
                 tenant.id,

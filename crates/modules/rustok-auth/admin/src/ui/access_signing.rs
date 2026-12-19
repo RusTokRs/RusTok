@@ -95,16 +95,29 @@ pub(super) fn AccessSigningPanel(scope_current: Signal<bool>) -> impl IntoView {
 
     let check = Callback::new(move |_| {
         if interactive.try_get_untracked() != Some(true)
-            || !operation.try_get_untracked().is_some_and(|state| state.can_check())
+            || !operation
+                .try_get_untracked()
+                .is_some_and(|state| state.can_check())
         {
             return;
         }
-        let Some(credentials) = current_credentials() else { return; };
-        let Some(selection) = current_status.try_get_untracked().flatten()
+        let Some(credentials) = current_credentials() else {
+            return;
+        };
+        let Some(selection) = current_status
+            .try_get_untracked()
+            .flatten()
             .and_then(|status| status.selection_for(&selected.get_untracked()))
-        else { return; };
-        let Some(next) = attempt.get_untracked().checked_add(1) else { return; };
-        let intent = ReviewIntent { attempt: next, selection };
+        else {
+            return;
+        };
+        let Some(next) = attempt.get_untracked().checked_add(1) else {
+            return;
+        };
+        let intent = ReviewIntent {
+            attempt: next,
+            selection,
+        };
         attempt.set(next);
         operation.set(SigningOperation::Checking(intent.clone()));
         spawn_local(async move {
@@ -112,12 +125,18 @@ pub(super) fn AccessSigningPanel(scope_current: Signal<bool>) -> impl IntoView {
                 Some(intent.selection.clone()),
                 Some(credentials.0.clone()),
                 Some(credentials.1.clone()),
-            ).await;
+            )
+            .await;
             if current_credentials().as_ref() != Some(&credentials)
-                || !operation.try_get_untracked().is_some_and(|state| state.accepts_review(&intent))
-                || current_status.try_get_untracked().flatten()
+                || !operation
+                    .try_get_untracked()
+                    .is_some_and(|state| state.accepts_review(&intent))
+                || current_status
+                    .try_get_untracked()
+                    .flatten()
                     .and_then(|status| status.selection_for(&selected.get_untracked()))
-                    .as_ref() != Some(&intent.selection)
+                    .as_ref()
+                    != Some(&intent.selection)
             {
                 return;
             }
@@ -134,15 +153,22 @@ pub(super) fn AccessSigningPanel(scope_current: Signal<bool>) -> impl IntoView {
         if interactive.try_get_untracked() != Some(true) {
             return;
         }
-        let Some(credentials) = current_credentials() else { return; };
-        let Some(SigningOperation::Checked(intent, Some(_), true)) =
-            operation.try_get_untracked()
-        else { return; };
+        let Some(credentials) = current_credentials() else {
+            return;
+        };
+        let Some(SigningOperation::Checked(intent, Some(_), true)) = operation.try_get_untracked()
+        else {
+            return;
+        };
         // Bind the actual rendered button to its own review, not just the
         // currently available review. A queued old callback cannot borrow it.
-        if rendered != intent || current_status.try_get_untracked().flatten()
-            .and_then(|status| status.selection_for(&selected.get_untracked()))
-            .as_ref() != Some(&intent.selection)
+        if rendered != intent
+            || current_status
+                .try_get_untracked()
+                .flatten()
+                .and_then(|status| status.selection_for(&selected.get_untracked()))
+                .as_ref()
+                != Some(&intent.selection)
         {
             return;
         }
@@ -152,7 +178,8 @@ pub(super) fn AccessSigningPanel(scope_current: Signal<bool>) -> impl IntoView {
                 intent.selection.clone(),
                 Some(credentials.0.clone()),
                 Some(credentials.1.clone()),
-            ).await;
+            )
+            .await;
             if current_credentials().as_ref() != Some(&credentials)
                 || operation.try_get_untracked() != Some(SigningOperation::Activating(intent))
             {
@@ -285,7 +312,10 @@ mod tests {
     fn intent(attempt: u64) -> ReviewIntent {
         ReviewIntent {
             attempt,
-            selection: AccessSigningSelection { generation: "8".into(), kid: "next".into() },
+            selection: AccessSigningSelection {
+                generation: "8".into(),
+                kid: "next".into(),
+            },
         }
     }
 

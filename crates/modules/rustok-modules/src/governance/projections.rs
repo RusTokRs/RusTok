@@ -381,14 +381,20 @@ impl SeaOrmModuleGovernanceService {
             return Ok(None);
         };
         let Some(checksum_sha256) = optional_column::<String>(&row, "artifact_checksum_sha256")?
-            else { return Ok(None); };
+        else {
+            return Ok(None);
+        };
         let Some(size_bytes) = optional_column::<i64>(&row, "artifact_size")?
             .and_then(|size| u64::try_from(size).ok())
             .filter(|size| *size <= crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64)
-            else { return Ok(None); };
+        else {
+            return Ok(None);
+        };
         // A stored locator is not authority to read an arbitrary object
         // in the shared storage runtime. Require the exact digest-derived key.
-        if registry_publish_artifact_storage_key(&checksum_sha256).ok().as_deref()
+        if registry_publish_artifact_storage_key(&checksum_sha256)
+            .ok()
+            .as_deref()
             != Some(storage_key.as_str())
         {
             return Ok(None);

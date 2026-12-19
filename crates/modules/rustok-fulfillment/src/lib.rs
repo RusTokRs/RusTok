@@ -50,11 +50,11 @@ mod contract_tests;
 #[cfg(feature = "server")]
 pub use admin_command::{
     CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, FulfillmentAdminCommandPort,
-    FulfillmentAdminCommandRuntime, FulfillmentProviderResolution, InProcessFulfillmentAdminCommandPort,
-    QuarantineStaleFulfillmentOperationsRequest, ReopenAdminFulfillmentRequest,
-    ReshipAdminFulfillmentRequest, ResolveFulfillmentProviderOperationRequest,
-    RetryLocalFulfillmentPersistenceRequest, ShipAdminFulfillmentRequest,
-    in_process_fulfillment_admin_command_port,
+    FulfillmentAdminCommandRuntime, FulfillmentProviderResolution,
+    InProcessFulfillmentAdminCommandPort, QuarantineStaleFulfillmentOperationsRequest,
+    ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest,
+    ResolveFulfillmentProviderOperationRequest, RetryLocalFulfillmentPersistenceRequest,
+    ShipAdminFulfillmentRequest, in_process_fulfillment_admin_command_port,
 };
 #[cfg(feature = "server")]
 pub use admin_create_command::{
@@ -76,8 +76,8 @@ pub use dto::{
     CancelFulfillmentInput, CreateFulfillmentInput, CreateFulfillmentItemInput,
     CreateShippingOptionInput, DeliverFulfillmentInput, FulfillmentItemQuantityInput,
     FulfillmentItemResponse, FulfillmentResponse, ListFulfillmentsInput, ReopenFulfillmentInput,
-    ReshipFulfillmentInput, ShipFulfillmentInput,
-    ShippingOptionTranslationInput, UpdateShippingOptionInput,
+    ReshipFulfillmentInput, ShipFulfillmentInput, ShippingOptionTranslationInput,
+    UpdateShippingOptionInput,
 };
 #[cfg(feature = "server")]
 pub use entities::fulfillment as fulfillment_entity;
@@ -87,13 +87,6 @@ pub use entities::fulfillment_item as fulfillment_item_entity;
 pub use entities::shipping_option as shipping_option_entity;
 #[cfg(feature = "server")]
 pub use fulfillment_read::{InProcessFulfillmentReadPort, in_process_fulfillment_read_port};
-#[cfg(feature = "server")]
-pub use rustok_fulfillment_ports::{
-    FindLatestFulfillmentByOrderProjectionRequest, FulfillmentLifecycleReadBinding,
-    FulfillmentProjectionPage, FulfillmentReadPort, FulfillmentReconciliationOperation,
-    ListFulfillmentProjectionsRequest, ListFulfillmentReconciliationRequest,
-    ReadFulfillmentProjectionRequest,
-};
 #[cfg(feature = "server")]
 pub use module::FulfillmentModule;
 #[cfg(feature = "server")]
@@ -111,6 +104,19 @@ pub use providers::{
     FulfillmentRateQuoteRequest, MANUAL_FULFILLMENT_PROVIDER_ID, ManualFulfillmentProvider,
 };
 #[cfg(feature = "server")]
+pub use rustok_fulfillment_ports::{
+    CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
+    ReactivateAdminShippingOptionRequest, ShippingOptionAdminCommandBinding,
+    ShippingOptionAdminCommandPort, UpdateAdminShippingOptionRequest,
+};
+#[cfg(feature = "server")]
+pub use rustok_fulfillment_ports::{
+    FindLatestFulfillmentByOrderProjectionRequest, FulfillmentLifecycleReadBinding,
+    FulfillmentProjectionPage, FulfillmentReadPort, FulfillmentReconciliationOperation,
+    ListFulfillmentProjectionsRequest, ListFulfillmentReconciliationRequest,
+    ReadFulfillmentProjectionRequest,
+};
+#[cfg(feature = "server")]
 pub use shipment_stock::{
     MAX_SHIPMENT_STOCK_ITEMS, NoopShipmentStockPort, PreparedFulfillmentStock,
     PreparedShipmentStock, ShipmentStockAction, ShipmentStockError, ShipmentStockItemScope,
@@ -120,12 +126,6 @@ pub use shipment_stock::{
 pub use shipping_option_admin_command::{
     InProcessShippingOptionAdminCommandPort, ShippingOptionAdminCommandRuntime,
     in_process_shipping_option_admin_command_port,
-};
-#[cfg(feature = "server")]
-pub use rustok_fulfillment_ports::{
-    CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
-    ReactivateAdminShippingOptionRequest, ShippingOptionAdminCommandBinding,
-    ShippingOptionAdminCommandPort, UpdateAdminShippingOptionRequest,
 };
 #[cfg(feature = "server")]
 pub use shipping_option_read::{

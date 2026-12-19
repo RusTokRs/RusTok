@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_search::storefront_rate_limit::{
-    SearchRateLimitError, SearchRateLimitExceeded, SearchRateLimiter,
-    SearchRateLimiterHandle,
+    SearchRateLimitError, SearchRateLimitExceeded, SearchRateLimiter, SearchRateLimiterHandle,
 };
 
 use crate::middleware::rate_limit::{RateLimitCheckError, RateLimiter, SharedSearchRateLimiter};
@@ -42,8 +41,6 @@ pub fn search_rate_limiter_from_context(
     ctx: &ServerRuntimeContext,
 ) -> Option<SearchRateLimiterHandle> {
     ctx.shared_get::<SharedSearchRateLimiter>().map(|shared| {
-        SearchRateLimiterHandle(Arc::new(ServerSearchRateLimiter {
-            limiter: shared.0,
-        }))
+        SearchRateLimiterHandle(Arc::new(ServerSearchRateLimiter { limiter: shared.0 }))
     })
 }

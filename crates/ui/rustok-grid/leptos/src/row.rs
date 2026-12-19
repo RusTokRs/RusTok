@@ -1,7 +1,7 @@
 use leptos::prelude::*;
 
-use rustok_grid::{ColumnAlign, GridColumnDef};
 use crate::sticky::{StickyColumns, column_position};
+use rustok_grid::{ColumnAlign, GridColumnDef};
 
 /// A single data row. Cells are rendered reactively from the column signal so
 /// toggling column visibility or resizing does not rebuild the whole table.

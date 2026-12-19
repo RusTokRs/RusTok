@@ -111,7 +111,9 @@ pub fn start_forum_search_inbox_worker_if_ready(ctx: &ServerRuntimeContext) -> R
         extensions
             .get::<rustok_search::SearchNativeProjectionScopes>()
             .copied()
-            .ok_or_else(|| Error::Message("Search projection scopes are unavailable".to_string()))?,
+            .ok_or_else(|| {
+                Error::Message("Search projection scopes are unavailable".to_string())
+            })?,
     );
     if !reconciler.supports_background_reconciliation() {
         tracing::info!("Forum Search inbox worker not started: PostgreSQL backend is required");

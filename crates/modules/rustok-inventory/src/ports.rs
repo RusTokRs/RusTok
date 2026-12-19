@@ -273,9 +273,10 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             variant_id: request.variant_id,
             external_id: &request.external_id,
         };
-        let new_identity = identity.lock(&txn).await.map_err(|error| {
-            storage_unavailable_with_context(&context, owner_operation, error)
-        })?;
+        let new_identity = identity
+            .lock(&txn)
+            .await
+            .map_err(|error| storage_unavailable_with_context(&context, owner_operation, error))?;
         // Product policy and deletion serialize before the shared Inventory item lock.
         let variant = require_tenant_variant(
             &context,
@@ -574,18 +575,29 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             external_id: &request.external_id,
         };
         let new_identity = identity.lock(&txn).await.map_err(storage)?;
-        load_tenant_variant(&context, owner_operation, &txn, tenant_id, request.variant_id).await?;
+        load_tenant_variant(
+            &context,
+            owner_operation,
+            &txn,
+            tenant_id,
+            request.variant_id,
+        )
+        .await?;
         let retired = identity_retired(&identity, &txn, &context, owner_operation).await?;
 
         // Old allocations predate this identity registry. Attest absence against
         // the historical ledger too, including terminal/deleted allocations.
-        let item = load_inventory_item_for_update(
-            &context, owner_operation, &txn, request.variant_id,
-        ).await?;
+        let item =
+            load_inventory_item_for_update(&context, owner_operation, &txn, request.variant_id)
+                .await?;
         let reservation = reservation_item::Entity::find_by_id(request.reservation_id)
-            .one(&txn).await.map_err(storage)?;
+            .one(&txn)
+            .await
+            .map_err(storage)?;
         if let Some(reservation) = reservation {
-            if !item.as_ref().is_some_and(|item| item.id == reservation.inventory_item_id)
+            if !item
+                .as_ref()
+                .is_some_and(|item| item.id == reservation.inventory_item_id)
                 || reservation.external_id.as_deref() != Some(request.external_id.as_str())
             {
                 return Err(reservation_identity_conflict());
@@ -601,8 +613,14 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         }
         if let Some(item) = item
             && find_reservation_by_external_id(
-                &context, owner_operation, &txn, item.id, &request.external_id,
-            ).await?.is_some()
+                &context,
+                owner_operation,
+                &txn,
+                item.id,
+                &request.external_id,
+            )
+            .await?
+            .is_some()
         {
             return Err(reservation_identity_conflict());
         }
@@ -656,9 +674,14 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         // Resolve the caller's scope before looking at the reservation. Lock the
         // same Inventory item reserve uses; an ID belonging to another item can
         // neither disclose its external identity nor mutate its stock.
-        let variant =
-            load_tenant_variant(&context, owner_operation, &txn, tenant_id, request.variant_id)
-                .await?;
+        let variant = load_tenant_variant(
+            &context,
+            owner_operation,
+            &txn,
+            tenant_id,
+            request.variant_id,
+        )
+        .await?;
         let not_found = || {
             PortError::not_found(
                 "inventory.reservation_not_found",
@@ -754,7 +777,11 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         {
             return Err(allocation_mismatch());
         }
-        let mut metadata = reservation.metadata.as_object().cloned().ok_or_else(allocation_mismatch)?;
+        let mut metadata = reservation
+            .metadata
+            .as_object()
+            .cloned()
+            .ok_or_else(allocation_mismatch)?;
         let event_plan = ReservationEventPlan::prepare(&txn, &context, owner_operation, &variant)
             .await
             .map_err(|error| inventory_error_to_port_error(&context, owner_operation, error))?;
@@ -785,12 +812,18 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         }
 
         metadata.insert("inventory_disposition".into(), Value::from("released"));
-        metadata.insert("identity_release_quantity".into(), Value::from(released_quantity));
+        metadata.insert(
+            "identity_release_quantity".into(),
+            Value::from(released_quantity),
+        );
         metadata.insert("released_at".into(), Value::from(Utc::now().to_rfc3339()));
         let now = Utc::now();
         let updated = reservation_item::Entity::update_many()
             .col_expr(reservation_item::Column::Quantity, Expr::value(0))
-            .col_expr(reservation_item::Column::Metadata, Expr::value(Value::Object(metadata)))
+            .col_expr(
+                reservation_item::Column::Metadata,
+                Expr::value(Value::Object(metadata)),
+            )
             .col_expr(reservation_item::Column::UpdatedAt, Expr::value(now))
             .col_expr(reservation_item::Column::DeletedAt, Expr::value(now))
             .filter(reservation_item::Column::Id.eq(reservation.id))
@@ -853,7 +886,9 @@ async fn identity_retired(
     context: &PortContext,
     operation: &'static str,
 ) -> Result<bool, PortError> {
-    identity.retired(txn).await
+    identity
+        .retired(txn)
+        .await
         .map_err(|error| storage_unavailable_with_context(context, operation, error))?
         .ok_or_else(reservation_identity_conflict)
 }

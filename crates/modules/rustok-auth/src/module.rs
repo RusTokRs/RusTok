@@ -60,9 +60,13 @@ impl RusToKModule for AuthModule {
     ) {
         // No implicit installation: the host must supply a verified binding
         // after the delivery/recovery and retention admission gates.
-        if let Some(binding) = ctx.extensions.get::<crate::recovery_email::RecoveryEmailListenerBinding>() {
+        if let Some(binding) = ctx
+            .extensions
+            .get::<crate::recovery_email::RecoveryEmailListenerBinding>()
+        {
             registry.register(crate::recovery_email::RecoveryEmailListener::new(
-                ctx.db.clone(), binding.clone(),
+                ctx.db.clone(),
+                binding.clone(),
             ));
         }
     }

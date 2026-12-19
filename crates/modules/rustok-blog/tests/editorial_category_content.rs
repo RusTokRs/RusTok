@@ -92,8 +92,20 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
 
     let mut stories = vec![
         ("web-story".to_owned(), web_child, Some("web"), true, true),
-        ("draft-story".to_owned(), draft_only, Some("web"), false, true),
-        ("mobile-story".to_owned(), mobile_only, Some("mobile"), true, true),
+        (
+            "draft-story".to_owned(),
+            draft_only,
+            Some("web"),
+            false,
+            true,
+        ),
+        (
+            "mobile-story".to_owned(),
+            mobile_only,
+            Some("mobile"),
+            true,
+            true,
+        ),
         ("global-story".to_owned(), global, None, true, true),
     ];
     // Newer untagged posts must not crowd the older matches before the limit.
@@ -111,7 +123,11 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
                     excerpt: None,
                     slug: Some(slug),
                     publish: published,
-                    tags: if tagged { vec!["Rust Core".into()] } else { Vec::new() },
+                    tags: if tagged {
+                        vec!["Rust Core".into()]
+                    } else {
+                        Vec::new()
+                    },
                     category_id: Some(category_id),
                     featured_image_url: None,
                     seo_title: None,
@@ -170,26 +186,61 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
         [global]
     );
 
-    let latest_for_tag = posts.public_editorial_feed(
-        tenant_id, "en", Some("en"), Some("web"), PublicFeaturedSelection::Omit,
-        PublicLatestSelection::from_filters(true, None, Some("rust-core")),
-    ).await.unwrap();
-    let mut slugs = latest_for_tag.latest.into_iter().map(|post| post.slug).collect::<Vec<_>>();
+    let latest_for_tag = posts
+        .public_editorial_feed(
+            tenant_id,
+            "en",
+            Some("en"),
+            Some("web"),
+            PublicFeaturedSelection::Omit,
+            PublicLatestSelection::from_filters(true, None, Some("rust-core")),
+        )
+        .await
+        .unwrap();
+    let mut slugs = latest_for_tag
+        .latest
+        .into_iter()
+        .map(|post| post.slug)
+        .collect::<Vec<_>>();
     slugs.sort_unstable();
     assert_eq!(slugs, ["global-story", "web-story"]);
 
-    let combined = posts.public_editorial_feed(
-        tenant_id, "en", Some("en"), Some("web"), PublicFeaturedSelection::ArticleSlug("other-1"),
-        PublicLatestSelection::from_filters(true, Some(&web_child.to_string()), Some("Rust Core")),
-    ).await.unwrap();
+    let combined = posts
+        .public_editorial_feed(
+            tenant_id,
+            "en",
+            Some("en"),
+            Some("web"),
+            PublicFeaturedSelection::ArticleSlug("other-1"),
+            PublicLatestSelection::from_filters(
+                true,
+                Some(&web_child.to_string()),
+                Some("Rust Core"),
+            ),
+        )
+        .await
+        .unwrap();
     assert_eq!(combined.featured.unwrap().slug, "other-1");
-    assert_eq!(combined.latest.into_iter().map(|post| post.slug).collect::<Vec<_>>(), ["web-story"]);
+    assert_eq!(
+        combined
+            .latest
+            .into_iter()
+            .map(|post| post.slug)
+            .collect::<Vec<_>>(),
+        ["web-story"]
+    );
 
-    let unknown = posts.public_editorial_feed(
-        tenant_id, "en", Some("en"), Some("web"), PublicFeaturedSelection::ArticleSlug("other-1"),
-        PublicLatestSelection::from_filters(true, None, Some("no-such-tag")),
-    ).await.unwrap();
+    let unknown = posts
+        .public_editorial_feed(
+            tenant_id,
+            "en",
+            Some("en"),
+            Some("web"),
+            PublicFeaturedSelection::ArticleSlug("other-1"),
+            PublicLatestSelection::from_filters(true, None, Some("no-such-tag")),
+        )
+        .await
+        .unwrap();
     assert_eq!(unknown.featured.unwrap().slug, "other-1");
     assert!(unknown.latest.is_empty());
-
 }

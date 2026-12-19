@@ -2,7 +2,8 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::dto::{
-    BrandCategoryDto, BrandDto, BrandFilter, BrandListResponse, CreateBrandInput, StorefrontBrandDirectory, UpdateBrandInput,
+    BrandCategoryDto, BrandDto, BrandFilter, BrandListResponse, CreateBrandInput,
+    StorefrontBrandDirectory, UpdateBrandInput,
 };
 use crate::error::BrandResult;
 

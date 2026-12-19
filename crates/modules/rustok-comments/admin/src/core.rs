@@ -131,8 +131,16 @@ pub(crate) struct SetThreadStatusCommand {
 }
 
 impl SetThreadStatusCommand {
-    pub(crate) fn new(thread_id: String, status: CommentThreadStatus, expected_revision: i64) -> Self {
-        Self { thread_id, status, expected_revision }
+    pub(crate) fn new(
+        thread_id: String,
+        status: CommentThreadStatus,
+        expected_revision: i64,
+    ) -> Self {
+        Self {
+            thread_id,
+            status,
+            expected_revision,
+        }
     }
 
     pub(crate) fn validate(&self) -> Result<Uuid, CommentsAdminValidationError> {
@@ -162,7 +170,12 @@ pub(crate) struct SetCommentStatusCommand {
 }
 
 impl SetCommentStatusCommand {
-    pub(crate) fn new(comment_id: String, expected_revision: i64, status: CommentStatus, locale: String) -> Self {
+    pub(crate) fn new(
+        comment_id: String,
+        expected_revision: i64,
+        status: CommentStatus,
+        locale: String,
+    ) -> Self {
         Self {
             comment_id,
             expected_revision,
@@ -197,7 +210,8 @@ pub(crate) struct ModerationScope {
 
 impl ModerationScope {
     pub(crate) fn matches_actor(self, actor: Option<&str>) -> bool {
-        !self.tenant_id.is_nil() && !self.actor_id.is_nil()
+        !self.tenant_id.is_nil()
+            && !self.actor_id.is_nil()
             && actor.and_then(|id| Uuid::parse_str(id).ok()) == Some(self.actor_id)
     }
 }
@@ -229,7 +243,9 @@ pub(crate) enum ModerationCommand {
 impl ModerationCommand {
     pub(crate) fn valid(&self) -> bool {
         match self {
-            Self::Comment(command) => command.validate().is_ok() && !command.locale.trim().is_empty(),
+            Self::Comment(command) => {
+                command.validate().is_ok() && !command.locale.trim().is_empty()
+            }
             Self::Thread(command) => command.validate().is_ok(),
         }
     }
@@ -243,8 +259,18 @@ impl ModerationCommand {
 
     pub(crate) fn summary(&self) -> String {
         match self {
-            Self::Comment(command) => format!("{} · {} · revision {}", command.comment_id, comment_status_label(command.status), command.expected_revision),
-            Self::Thread(command) => format!("{} · {} · revision {}", command.thread_id, thread_status_label(command.status), command.expected_revision),
+            Self::Comment(command) => format!(
+                "{} · {} · revision {}",
+                command.comment_id,
+                comment_status_label(command.status),
+                command.expected_revision
+            ),
+            Self::Thread(command) => format!(
+                "{} · {} · revision {}",
+                command.thread_id,
+                thread_status_label(command.status),
+                command.expected_revision
+            ),
         }
     }
 }
@@ -292,11 +318,24 @@ pub(crate) struct DetailKey {
 }
 
 impl DetailKey {
-    pub(crate) fn admits(&self, live: &Self, detail: &CommentThreadDetail, comment_id: &str, revision: i64) -> bool {
+    pub(crate) fn admits(
+        &self,
+        live: &Self,
+        detail: &CommentThreadDetail,
+        comment_id: &str,
+        revision: i64,
+    ) -> bool {
         self == live
             && revision > 0
-            && self.thread_id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) == Some(detail.thread.id)
-            && detail.comments.iter().any(|row| row.id.to_string() == comment_id && row.revision == Some(revision))
+            && self
+                .thread_id
+                .as_deref()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                == Some(detail.thread.id)
+            && detail
+                .comments
+                .iter()
+                .any(|row| row.id.to_string() == comment_id && row.revision == Some(revision))
     }
 }
 
@@ -633,8 +672,12 @@ mod tests {
         let valid_id = Uuid::new_v4();
         let cmd = SetThreadStatusCommand::new(valid_id.to_string(), CommentThreadStatus::Closed, 1);
         assert_eq!(cmd.validate().unwrap(), valid_id);
-        let invalid_revision = SetThreadStatusCommand::new(valid_id.to_string(), CommentThreadStatus::Closed, 0);
-        assert_eq!(invalid_revision.validate().unwrap_err(), CommentsAdminValidationError::InvalidRevision);
+        let invalid_revision =
+            SetThreadStatusCommand::new(valid_id.to_string(), CommentThreadStatus::Closed, 0);
+        assert_eq!(
+            invalid_revision.validate().unwrap_err(),
+            CommentsAdminValidationError::InvalidRevision
+        );
 
         let empty = SetThreadStatusCommand::new("".to_string(), CommentThreadStatus::Open, 1);
         assert_eq!(
@@ -642,7 +685,8 @@ mod tests {
             CommentsAdminValidationError::EmptyThreadId
         );
 
-        let nil = SetThreadStatusCommand::new(Uuid::nil().to_string(), CommentThreadStatus::Open, 1);
+        let nil =
+            SetThreadStatusCommand::new(Uuid::nil().to_string(), CommentThreadStatus::Open, 1);
         assert_eq!(
             nil.validate().unwrap_err(),
             CommentsAdminValidationError::NilThreadId
@@ -700,15 +744,34 @@ mod tests {
             locale: "ru".into(),
             generation: 4,
         };
-        let detail = CommentThreadDetail { thread, comments: vec![row], total_comments: 1 };
+        let detail = CommentThreadDetail {
+            thread,
+            comments: vec![row],
+            total_comments: 1,
+        };
         assert!(key.admits(&key, &detail, &id, 1));
         assert!(!key.admits(&key, &detail, &id, 2));
         for live in [
-            DetailKey { generation: 5, ..key.clone() },
-            DetailKey { actor_id: Some(Uuid::new_v4().to_string()), ..key.clone() },
-            DetailKey { tenant: Some("other".into()), ..key.clone() },
-            DetailKey { thread_id: Some(Uuid::new_v4().to_string()), ..key.clone() },
-            DetailKey { locale: "en".into(), ..key.clone() },
+            DetailKey {
+                generation: 5,
+                ..key.clone()
+            },
+            DetailKey {
+                actor_id: Some(Uuid::new_v4().to_string()),
+                ..key.clone()
+            },
+            DetailKey {
+                tenant: Some("other".into()),
+                ..key.clone()
+            },
+            DetailKey {
+                thread_id: Some(Uuid::new_v4().to_string()),
+                ..key.clone()
+            },
+            DetailKey {
+                locale: "en".into(),
+                ..key.clone()
+            },
         ] {
             assert!(!key.admits(&live, &detail, &id, 1));
         }

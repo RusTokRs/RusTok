@@ -23,7 +23,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Ok(mode) if mode == "native_preparation" => return native_main::run(false).await,
         Ok(mode) if mode == "native_startup_probe" => return native_main::run(true).await,
         #[cfg(any(target_os = "linux", windows))]
-        Ok(mode) if mode == "native_recovery_boot" => return native_main::run_local_recovery_boot().await,
+        Ok(mode) if mode == "native_recovery_boot" => {
+            return native_main::run_local_recovery_boot().await;
+        }
         #[cfg(any(target_os = "linux", windows))]
         Ok(mode) if mode == "native_first_install" => {
             return native_main::run_local_first_install().await;

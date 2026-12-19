@@ -60,13 +60,25 @@ pub fn build_order_tracking_steps(status: &str, is_ru: bool) -> Vec<OrderTrackin
         ),
         (
             2,
-            if is_ru { "Подтверждён" } else { "Confirmed" },
-            if is_ru { "Заказ подтверждён" } else { "Order confirmed" },
+            if is_ru {
+                "Подтверждён"
+            } else {
+                "Confirmed"
+            },
+            if is_ru {
+                "Заказ подтверждён"
+            } else {
+                "Order confirmed"
+            },
         ),
         (
             3,
             if is_ru { "Оплачен" } else { "Paid" },
-            if is_ru { "Оплата зафиксирована" } else { "Payment recorded" },
+            if is_ru {
+                "Оплата зафиксирована"
+            } else {
+                "Payment recorded"
+            },
         ),
         (
             4,
@@ -110,12 +122,54 @@ pub fn observed_order_events(
     is_ru: bool,
 ) -> Vec<(&'static str, String)> {
     [
-        (if is_ru { "Заказ создан" } else { "Order created" }, Some(order.created_at.as_str())),
-        (if is_ru { "Заказ подтверждён" } else { "Order confirmed" }, order.confirmed_at.as_deref()),
-        (if is_ru { "Оплата зафиксирована" } else { "Payment recorded" }, order.paid_at.as_deref()),
-        (if is_ru { "Отправка зафиксирована" } else { "Shipment recorded" }, order.shipped_at.as_deref()),
-        (if is_ru { "Доставка зафиксирована" } else { "Delivery recorded" }, order.delivered_at.as_deref()),
-        (if is_ru { "Заказ отменён" } else { "Order cancelled" }, order.cancelled_at.as_deref()),
+        (
+            if is_ru {
+                "Заказ создан"
+            } else {
+                "Order created"
+            },
+            Some(order.created_at.as_str()),
+        ),
+        (
+            if is_ru {
+                "Заказ подтверждён"
+            } else {
+                "Order confirmed"
+            },
+            order.confirmed_at.as_deref(),
+        ),
+        (
+            if is_ru {
+                "Оплата зафиксирована"
+            } else {
+                "Payment recorded"
+            },
+            order.paid_at.as_deref(),
+        ),
+        (
+            if is_ru {
+                "Отправка зафиксирована"
+            } else {
+                "Shipment recorded"
+            },
+            order.shipped_at.as_deref(),
+        ),
+        (
+            if is_ru {
+                "Доставка зафиксирована"
+            } else {
+                "Delivery recorded"
+            },
+            order.delivered_at.as_deref(),
+        ),
+        (
+            if is_ru {
+                "Заказ отменён"
+            } else {
+                "Order cancelled"
+            },
+            order.cancelled_at.as_deref(),
+        ),
     ]
     .into_iter()
     .filter_map(|(title, timestamp)| {

@@ -659,21 +659,33 @@ impl OutboxConsumer {
     ) -> std::result::Result<(), sea_orm::DbErr> {
         validate_consumer_key(consumer_key)
             .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
-        if envelope.id().is_nil() || envelope.tenant_id().is_nil()
+        if envelope.id().is_nil()
+            || envelope.tenant_id().is_nil()
             || envelope.event_type().contains('\0')
             || envelope.event_type().trim().is_empty()
             || envelope.event_type().trim() != envelope.event_type()
             || envelope.event_type().len() > 255
         {
-            return Err(sea_orm::DbErr::Custom("invalid outbox consumer payload backfill identity".to_owned()));
+            return Err(sea_orm::DbErr::Custom(
+                "invalid outbox consumer payload backfill identity".to_owned(),
+            ));
         }
         let payload = serde_json::to_value(envelope).map_err(|error| {
-            sea_orm::DbErr::Custom(format!("outbox consumer envelope serialization failed: {error}"))
+            sea_orm::DbErr::Custom(format!(
+                "outbox consumer envelope serialization failed: {error}"
+            ))
         })?;
         Self::acknowledge_on(
-            txn, consumer_key, envelope.id(), Some(envelope.event_type()),
-            Some(envelope.tenant_id()), Some(&payload), ReceiptAction::Backfill,
-        ).await.map(|_| ())
+            txn,
+            consumer_key,
+            envelope.id(),
+            Some(envelope.event_type()),
+            Some(envelope.tenant_id()),
+            Some(&payload),
+            ReceiptAction::Backfill,
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Reserve an exact consumer effect in the caller's SQL transaction.

@@ -1851,7 +1851,9 @@ fn replay_receipt(
         .ok_or(ModuleStaticDistributionError::IdempotencyConflict)?;
     let composition_digest: Option<String> =
         row.try_get("", "composition_digest").map_err(store_error)?;
-    let completed = backend.bool_from_row(row, "completed").map_err(store_error)?;
+    let completed = backend
+        .bool_from_row(row, "completed")
+        .map_err(store_error)?;
     if !completed {
         return Err(ModuleStaticDistributionError::IdempotencyConflict);
     }

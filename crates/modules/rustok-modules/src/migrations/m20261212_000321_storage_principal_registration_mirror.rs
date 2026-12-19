@@ -44,7 +44,10 @@ impl MigrationTrait for Migration {
         let db = manager.get_connection();
         match SupportedBackend::new(manager.get_database_backend())? {
             SupportedBackend::Postgres => {
-                db.execute_unprepared("LOCK TABLE module_artifact_storage_principals IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+                db.execute_unprepared(
+                    "LOCK TABLE module_artifact_storage_principals IN ACCESS EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
                 db.execute_unprepared(PG).await?;
             }
             SupportedBackend::Sqlite => {
@@ -55,7 +58,9 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("storage principal registration compatibility cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "storage principal registration compatibility cannot be removed safely".into(),
+        ))
     }
 }
 
@@ -67,37 +72,69 @@ mod tests {
     #[tokio::test]
     async fn principal_history_preclassified_registration_preserves_exact_purpose() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("CREATE TABLE module_artifact_storage_principals(
-            principal_id TEXT PRIMARY KEY, identity_digest TEXT UNIQUE, purpose TEXT NOT NULL)")
-            .await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE module_artifact_storage_principals(
+            principal_id TEXT PRIMARY KEY, identity_digest TEXT UNIQUE, purpose TEXT NOT NULL)",
+        )
+        .await
+        .unwrap();
         let manager = SchemaManager::new(&db);
-        super::super::m20261212_000319_storage_principal_purposes::Migration.up(&manager).await.unwrap();
+        super::super::m20261212_000319_storage_principal_purposes::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         Migration.up(&manager).await.unwrap();
         let generation = format!("sha256:{}", "a".repeat(64));
         let issuer = format!("sha256:{}", "b".repeat(64));
         let unknown = format!("sha256:{}", "c".repeat(64));
         for (id, purpose) in [(&generation, "generation"), (&issuer, "restore_issuer")] {
-            db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
+            db.execute_raw(Statement::from_sql_and_values(
+                db.get_database_backend(),
                 "INSERT INTO module_artifact_storage_principal_purposes VALUES (?,?)",
-                vec![id.clone().into(), purpose.to_owned().into()])).await.unwrap();
+                vec![id.clone().into(), purpose.to_owned().into()],
+            ))
+            .await
+            .unwrap();
         }
         for (principal, id, expected) in [
-            ("generation", &generation, true), ("issuer", &issuer, false),
-            ("unknown", &unknown, true), ("alias", &generation, false),
+            ("generation", &generation, true),
+            ("issuer", &issuer, false),
+            ("unknown", &unknown, true),
+            ("alias", &generation, false),
         ] {
-            let result = db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
-                "INSERT INTO module_artifact_storage_principals VALUES (?,?,'generation')",
-                vec![principal.to_owned().into(), id.clone().into()])).await;
+            let result = db
+                .execute_raw(Statement::from_sql_and_values(
+                    db.get_database_backend(),
+                    "INSERT INTO module_artifact_storage_principals VALUES (?,?,'generation')",
+                    vec![principal.to_owned().into(), id.clone().into()],
+                ))
+                .await;
             assert_eq!(result.is_ok(), expected);
         }
-        let row = db.query_one_raw(Statement::from_string(db.get_database_backend(),
-            "SELECT COUNT(*) AS count FROM module_artifact_storage_principal_purposes"))
-            .await.unwrap().unwrap();
+        let row = db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS count FROM module_artifact_storage_principal_purposes",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "count").unwrap(), 3);
-        let row = db.query_one_raw(Statement::from_string(db.get_database_backend(),
-            "SELECT COUNT(*) AS count FROM module_artifact_storage_principals"))
-            .await.unwrap().unwrap();
+        let row = db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS count FROM module_artifact_storage_principals",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "count").unwrap(), 2);
-        assert!(db.execute_unprepared("UPDATE module_artifact_storage_principal_purposes SET purpose='legacy'").await.is_err());
+        assert!(
+            db.execute_unprepared(
+                "UPDATE module_artifact_storage_principal_purposes SET purpose='legacy'"
+            )
+            .await
+            .is_err()
+        );
     }
 }

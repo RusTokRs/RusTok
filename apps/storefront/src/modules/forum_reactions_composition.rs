@@ -67,13 +67,7 @@ pub fn ForumStorefrontComposition() -> impl IntoView {
     );
 
     let reply_revision_resource = Resource::new_blocking(
-        move || {
-            (
-                reactions_enabled.get(),
-                reply_id,
-                reply_locale.clone(),
-            )
-        },
+        move || (reactions_enabled.get(), reply_id, reply_locale.clone()),
         |(reactions_enabled, reply_id, locale)| async move {
             if !reactions_enabled {
                 return Ok(None);

@@ -2,8 +2,8 @@ use rust_decimal::Decimal;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait,
-    ExprTrait, IsolationLevel, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
+    DatabaseTransaction, EntityTrait, ExprTrait, IsolationLevel, QueryFilter, QueryOrder,
+    QuerySelect, Statement, TransactionTrait,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tracing::instrument;
@@ -227,7 +227,11 @@ impl PricingService {
             }
         };
         let snapshot = Self::resolve_price_snapshot_in(
-            &txn, tenant_id, variant_ids, context, chrono::Utc::now(),
+            &txn,
+            tenant_id,
+            variant_ids,
+            context,
+            chrono::Utc::now(),
         )
         .await?;
         txn.commit().await?;
@@ -252,7 +256,8 @@ impl PricingService {
         const OPERATION: &str = "resolve_admitted_catalog_prices_in";
         caller.require_policy(PortCallPolicy::read())?;
         let tenant_id = parse_port_tenant_id(caller, OPERATION)?;
-        let context = context.normalized()
+        let context = context
+            .normalized()
             .map_err(|err| pricing_error_to_port_error(caller, OPERATION, err))?;
         if txn.get_database_backend() != DatabaseBackend::Postgres
             || context.channel_id.is_none()
@@ -269,35 +274,53 @@ impl PricingService {
         }
         read_with_deadline(caller, async {
             if let Some(region_id) = context.region_id {
-                let currency = rustok_region::RegionService::read_currency_in_tx(
-                    txn, tenant_id, region_id,
-                )
-                .await
-                .map_err(|err| {
-                    pricing_error_to_port_error(caller, OPERATION, CommerceError::Database(err))
-                })?;
+                let currency =
+                    rustok_region::RegionService::read_currency_in_tx(txn, tenant_id, region_id)
+                        .await
+                        .map_err(|err| {
+                            pricing_error_to_port_error(
+                                caller,
+                                OPERATION,
+                                CommerceError::Database(err),
+                            )
+                        })?;
                 crate::ports::read::validate_quote_region_currency(
-                    currency.as_deref(), &context.currency_code,
+                    currency.as_deref(),
+                    &context.currency_code,
                 )?;
             }
             let priced = async {
-                let identities = rustok_product::services::catalog_references::find_variant_references_in_conn(
-                    txn, tenant_id, &variant_ids,
-                ).await?;
+                let identities =
+                    rustok_product::services::catalog_references::find_variant_references_in_conn(
+                        txn,
+                        tenant_id,
+                        &variant_ids,
+                    )
+                    .await?;
                 if identities.len() != variant_ids.len() {
                     return Err(CommerceError::Validation(
                         "Embedded catalog price quote contains an unavailable SKU".into(),
-                    ).into());
+                    )
+                    .into());
                 }
-                let row = txn.query_one_raw(Statement::from_string(
-                    DatabaseBackend::Postgres,
-                    "SELECT transaction_timestamp() AS quote_at",
-                )).await?.ok_or_else(|| resolution::invalid_data("Pricing transaction time is unavailable"))?;
+                let row = txn
+                    .query_one_raw(Statement::from_string(
+                        DatabaseBackend::Postgres,
+                        "SELECT transaction_timestamp() AS quote_at",
+                    ))
+                    .await?
+                    .ok_or_else(|| {
+                        resolution::invalid_data("Pricing transaction time is unavailable")
+                    })?;
                 let resolved_at = row.try_get("", "quote_at")?;
-                Self::resolve_price_snapshot_in(txn, tenant_id, variant_ids, context, resolved_at).await
-            }.await.map_err(|err| resolution_error_to_port_error(caller, OPERATION, err))?;
+                Self::resolve_price_snapshot_in(txn, tenant_id, variant_ids, context, resolved_at)
+                    .await
+            }
+            .await
+            .map_err(|err| resolution_error_to_port_error(caller, OPERATION, err))?;
             Ok(priced.prices.into_iter().collect())
-        }).await
+        })
+        .await
     }
 
     async fn resolve_price_snapshot_in(
@@ -381,7 +404,10 @@ impl PricingService {
         let rows = if variant_ids.is_empty() {
             Vec::new()
         } else {
-            query.limit((MAX_PRICE_RESOLUTION_ROWS + 1) as u64).all(txn).await?
+            query
+                .limit((MAX_PRICE_RESOLUTION_ROWS + 1) as u64)
+                .all(txn)
+                .await?
         };
         if rows.len() > MAX_PRICE_RESOLUTION_ROWS {
             return Err(ResolutionError::RowBudget);
@@ -507,8 +533,7 @@ impl PricingService {
                 // that the canonical quote path would reject.
                 super::scope::validate_active_price_list_at(&price_list, now)
                     .map_err(ResolutionError::into_commerce)?;
-                resolution::stored_rule(&price_list)
-                    .map_err(ResolutionError::into_commerce)?;
+                resolution::stored_rule(&price_list).map_err(ResolutionError::into_commerce)?;
                 let translations = translations_by_list
                     .remove(&price_list.id)
                     .unwrap_or_default();

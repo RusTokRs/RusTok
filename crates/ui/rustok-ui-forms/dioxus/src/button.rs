@@ -162,7 +162,11 @@ pub fn ResetButton(
         .trim()
         .to_string();
 
-    let button_type = if on_reset.is_some() { "button" } else { "reset" };
+    let button_type = if on_reset.is_some() {
+        "button"
+    } else {
+        "reset"
+    };
     rsx! {
         button {
             r#type: button_type,

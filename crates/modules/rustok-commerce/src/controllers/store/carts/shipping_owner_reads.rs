@@ -2,10 +2,8 @@ use rustok_api::{AuthContext, PortContext, PortError, PortErrorKind, RequestCont
 use rustok_cart::CartStorefrontPort;
 use rustok_channel_ports::StoredChannelAdmissionPort;
 use rustok_fulfillment_ports::{
-    ListShippingOptionProjectionsRequest,
-    ReadShippingOptionProjectionRequest,
-    ShippingOptionReadPort,
-    ShippingOptionResponse,
+    ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
+    ShippingOptionReadPort, ShippingOptionResponse,
 };
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
@@ -479,7 +477,10 @@ pub(super) async fn apply_cart_context_patch(
             shipping_option_read_port,
             tenant_id,
             context,
-            target.locale_code.as_deref().unwrap_or(&request_context.locale),
+            target
+                .locale_code
+                .as_deref()
+                .unwrap_or(&request_context.locale),
             tenant_default_locale,
             cart.id,
         )
@@ -489,11 +490,8 @@ pub(super) async fn apply_cart_context_patch(
         .update_storefront_context(write_context, command)
         .await
         .map_err(rustok_web::port_error_to_http_error)?;
-    let updated_cart = apply_cart_shipping_options(
-        updated_cart,
-        options,
-        public_channel_slug.as_deref(),
-    );
+    let updated_cart =
+        apply_cart_shipping_options(updated_cart, options, public_channel_slug.as_deref());
 
     Ok(StoreCartResponse {
         cart: updated_cart,

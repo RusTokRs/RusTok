@@ -15,7 +15,9 @@ fn HeaderSearchInput(locale: String) -> impl IntoView {
     let enabled = crate::shared::context::enabled_modules::use_enabled_modules().get_untracked();
     let scopes = available_search_scopes(&enabled);
     let default_scope = admitted_default_scope(route_segment, &scopes);
-    let search_action_url = route_context.as_ref().map(|route| route.module_route_base("search"))
+    let search_action_url = route_context
+        .as_ref()
+        .map(|route| route.module_route_base("search"))
         .unwrap_or_else(|| build_header_links(&locale).1);
     let scope_label = crate::shared::local::message(&locale, "header.search.scope");
     let search_label = crate::shared::local::message(&locale, "header.search.submit");
@@ -61,10 +63,15 @@ pub fn Header(
     navigation_views: Vec<AnyView>,
     #[prop(optional)] action_views: Vec<AnyView>,
 ) -> impl IntoView {
-    let section_shortcuts = use_context::<crate::widgets::section_navigation::SectionShortcuts>().unwrap_or_default();
+    let section_shortcuts =
+        use_context::<crate::widgets::section_navigation::SectionShortcuts>().unwrap_or_default();
     let (home_href, _) = build_header_links(&locale);
     #[cfg(feature = "ssr")]
-    let home_href = if crate::locale_urls::bare_navigation() { "/".to_string() } else { home_href };
+    let home_href = if crate::locale_urls::bare_navigation() {
+        "/".to_string()
+    } else {
+        home_href
+    };
     let about_href = format!("{home_href}#about");
     let nav_catalog_href = catalog_href.clone();
     let nav_menu = crate::shared::local::message(&locale, "nav.menu");
@@ -223,7 +230,8 @@ mod tests {
                     search_available=false
                     navigation_views=vec![view! { <a href="/ru/custom">"Custom"</a> }.into_any()]
                 />
-            }.to_html()
+            }
+            .to_html()
         });
         assert!(html.contains("id=\"storefront-mobile-navigation-toggle\""));
         assert!(html.contains("for=\"storefront-mobile-navigation-toggle\""));

@@ -190,7 +190,11 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
         .await?;
     let unavailable = call_storefront(&without_provider, &tenant, &web_context).await?;
     assert_ne!(unavailable.status, StatusCode::OK);
-    assert!(unavailable.body.contains("Pages channel availability is temporarily unavailable"));
+    assert!(
+        unavailable
+            .body
+            .contains("Pages channel availability is temporarily unavailable")
+    );
     assert_eq!(cache.snapshot().generation_reads, 0);
 
     let enabled = call_storefront(&app, &tenant, &web_context).await?;

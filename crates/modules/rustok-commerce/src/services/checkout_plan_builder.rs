@@ -91,7 +91,10 @@ impl CheckoutPlanBuilder {
                 db.clone(),
             ),
             shipping_option_read_port: in_process_shipping_option_read_port(db.clone()),
-            context_service: StoreContextService::with_optional_region_read_port(db, region_read_port),
+            context_service: StoreContextService::with_optional_region_read_port(
+                db,
+                region_read_port,
+            ),
         }
     }
 
@@ -204,15 +207,13 @@ impl CheckoutPlanBuilder {
             .map_err(|error| match error {
                 super::StoreContextError::RegionBoundary {
                     kind, retryable, ..
-                } => {
-                    CheckoutError::BoundaryFailure {
-                        stage: "resolve_context",
-                        kind,
-                        code: "commerce.checkout_region_read_failed".into(),
-                        message: "Checkout regional context could not be resolved".into(),
-                        retryable,
-                    }
-                }
+                } => CheckoutError::BoundaryFailure {
+                    stage: "resolve_context",
+                    kind,
+                    code: "commerce.checkout_region_read_failed".into(),
+                    message: "Checkout regional context could not be resolved".into(),
+                    retryable,
+                },
                 other => stage_error("resolve_context")(other),
             })?;
         self.validate_delivery_groups(

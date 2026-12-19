@@ -90,11 +90,15 @@ DROP FUNCTION taxonomy_preserve_category_media_assignment_ids();
 // SQLite UUIDs may be stored as 16-byte blobs or text. Normalize to a
 // single key so mixed representations cannot evade cross-slot uniqueness.
 fn sqlite_key(column: &str) -> String {
-    format!("CASE WHEN typeof({column}) = 'blob' THEN lower(hex({column})) ELSE lower(replace(CAST({column} AS TEXT), '-', '')) END")
+    format!(
+        "CASE WHEN typeof({column}) = 'blob' THEN lower(hex({column})) ELSE lower(replace(CAST({column} AS TEXT), '-', '')) END"
+    )
 }
 
 fn sqlite_valid(key: &str) -> String {
-    format!("(length({key}) = 32 AND ({key}) NOT GLOB '*[^0-9a-f]*' AND ({key}) <> '00000000000000000000000000000000')")
+    format!(
+        "(length({key}) = 32 AND ({key}) NOT GLOB '*[^0-9a-f]*' AND ({key}) <> '00000000000000000000000000000000')"
+    )
 }
 
 fn sqlite_reservation(slot: &str, update: bool) -> String {
@@ -111,7 +115,8 @@ fn sqlite_reservation(slot: &str, update: bool) -> String {
     let condition = format!("{assignment} IS NOT NULL{changed}");
     // RAISE(ABORT) is deliberate: an outer INSERT OR IGNORE or REPLACE
     // must not suppress the reservation's uniqueness check.
-    format!(r#"
+    format!(
+        r#"
     SELECT CASE WHEN {assignment} IS NOT NULL AND
         ({asset} IS NULL OR NOT {valid_asset} OR NOT {valid_key})
         THEN RAISE(ABORT, 'Invalid protected Category Media identity') END;
@@ -120,7 +125,8 @@ fn sqlite_reservation(slot: &str, update: bool) -> String {
     ) THEN RAISE(ABORT, 'Category Media assignment identity already used') END;
     INSERT INTO taxonomy_category_media_assignment_ids (assignment_id)
         SELECT ({key}) WHERE {condition};
-"#)
+"#
+    )
 }
 
 fn sqlite_up() -> String {
@@ -132,7 +138,8 @@ fn sqlite_up() -> String {
     let insert_cover = sqlite_reservation("cover", false);
     let update_image = sqlite_reservation("image", true);
     let update_cover = sqlite_reservation("cover", true);
-    format!(r#"
+    format!(
+        r#"
 CREATE TABLE taxonomy_category_media_assignment_ids (
     assignment_id TEXT NOT NULL PRIMARY KEY CHECK (
         length(assignment_id) = 32 AND assignment_id NOT GLOB '*[^0-9a-f]*'
@@ -195,7 +202,8 @@ BEGIN SELECT RAISE(ABORT, 'Committed Category Media assignment IDs are permanent
 CREATE TRIGGER taxonomy_category_media_assignment_ids_delete_guard
 BEFORE DELETE ON taxonomy_category_media_assignment_ids
 BEGIN SELECT RAISE(ABORT, 'Committed Category Media assignment IDs are permanent'); END;
-"#)
+"#
+    )
 }
 
 const SQLITE_DOWN: &str = r#"
@@ -212,7 +220,11 @@ impl MigrationTrait for Migration {
         let sql = match manager.get_database_backend() {
             DbBackend::Postgres => POSTGRES_UP.to_owned(),
             DbBackend::Sqlite => sqlite_up(),
-            backend => return Err(DbErr::Custom(format!("Category Media assignment registry unsupported on {backend:?}"))),
+            backend => {
+                return Err(DbErr::Custom(format!(
+                    "Category Media assignment registry unsupported on {backend:?}"
+                )));
+            }
         };
         let txn = manager.get_connection().begin().await?;
         txn.execute_unprepared(&sql).await?;
@@ -224,7 +236,11 @@ impl MigrationTrait for Migration {
         let sql = match backend {
             DbBackend::Postgres => POSTGRES_DOWN,
             DbBackend::Sqlite => SQLITE_DOWN,
-            _ => return Err(DbErr::Custom(format!("Category Media assignment registry unsupported on {backend:?}"))),
+            _ => {
+                return Err(DbErr::Custom(format!(
+                    "Category Media assignment registry unsupported on {backend:?}"
+                )));
+            }
         };
         let txn = manager.get_connection().begin().await?;
         match backend {
@@ -237,10 +253,17 @@ impl MigrationTrait for Migration {
             }
             _ => unreachable!(),
         }
-        if txn.query_one_raw(Statement::from_string(backend,
-            "SELECT 1 FROM taxonomy_category_media_assignment_ids LIMIT 1".to_owned(),
-        )).await?.is_some() {
-            return Err(DbErr::Custom("Cannot discard committed Category Media assignment identity history".into()));
+        if txn
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT 1 FROM taxonomy_category_media_assignment_ids LIMIT 1".to_owned(),
+            ))
+            .await?
+            .is_some()
+        {
+            return Err(DbErr::Custom(
+                "Cannot discard committed Category Media assignment identity history".into(),
+            ));
         }
         txn.execute_unprepared(sql).await?;
         txn.commit().await

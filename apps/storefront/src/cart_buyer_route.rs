@@ -1,8 +1,6 @@
 //! Host-side composition of Product selection with the current Cart route reference.
 
-use rustok_ui_core::{
-    apply_ui_query_pairs, decode_single_value_ui_query, encode_ui_query_pairs,
-};
+use rustok_ui_core::{apply_ui_query_pairs, decode_single_value_ui_query, encode_ui_query_pairs};
 
 /// Both the source and the resulting URL must satisfy the host query contract.
 pub(crate) fn reference_target(
@@ -26,10 +24,9 @@ pub(crate) fn selection_target(path: &str, href: &str, current_search: &str) -> 
     if target_path != path || href.contains('#') {
         return None;
     }
-    let current = decode_single_value_ui_query(
-        current_search.strip_prefix('?').unwrap_or(current_search),
-    )
-    .ok()?;
+    let current =
+        decode_single_value_ui_query(current_search.strip_prefix('?').unwrap_or(current_search))
+            .ok()?;
     let mut target = decode_single_value_ui_query(query).ok()?;
     // The hydrated Product snapshot must not overwrite a newer route's identity.
     // Handle-only bookmarks can acquire the resolved UUID on the first edit.
@@ -104,14 +101,20 @@ mod tests {
             .join("&");
         let search = format!("?{full}");
         assert!(super::decode_single_value_ui_query(&full).is_ok());
-        assert_eq!(selection_target(path, "/en/products?quantity=2", &search), None);
+        assert_eq!(
+            selection_target(path, "/en/products?quantity=2", &search),
+            None
+        );
         assert_eq!(reference_target(path, &search, Some("cart".into())), None);
         assert!(reference_target(path, &search, None).is_some());
 
         // Exact byte limit: adding either selector would create an inadmissible URL.
         let query = format!("q={}", "x".repeat(16 * 1024 - 2));
         assert!(super::decode_single_value_ui_query(&query).is_ok());
-        assert_eq!(selection_target(path, "/en/products?quantity=2", &query), None);
+        assert_eq!(
+            selection_target(path, "/en/products?quantity=2", &query),
+            None
+        );
         assert_eq!(reference_target(path, &query, Some("cart".into())), None);
 
         // Even without adding fields, encoding literal Unicode can expand the query.
@@ -125,17 +128,27 @@ mod tests {
     fn cart_reference_preserves_host_values_and_can_remove_a_selector_at_capacity() {
         let path = "/en/products";
         assert_eq!(
-            reference_target(path, "?quantity=&cart_id=old&campaign=live", Some("new".into())),
+            reference_target(
+                path,
+                "?quantity=&cart_id=old&campaign=live",
+                Some("new".into())
+            ),
             Some("/en/products?quantity=&cart_id=new&campaign=live".into())
         );
-        assert_eq!(reference_target(path, "?cart_id=old", None), Some(path.into()));
+        assert_eq!(
+            reference_target(path, "?cart_id=old", None),
+            Some(path.into())
+        );
         assert_eq!(reference_target(path, "?cart_id=a&cart_id=b", None), None);
         let full = (0..255)
             .map(|i| format!("host{i}=x"))
             .collect::<Vec<_>>()
             .join("&");
         let search = format!("?{full}&cart_id=old");
-        assert_eq!(reference_target(path, &search, None), Some(format!("{path}?{full}")));
+        assert_eq!(
+            reference_target(path, &search, None),
+            Some(format!("{path}?{full}"))
+        );
         assert_eq!(
             reference_target(path, &search, Some("new".into())),
             Some(format!("{path}?{full}&cart_id=new"))

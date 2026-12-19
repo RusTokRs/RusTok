@@ -88,7 +88,9 @@ pub fn delivery_groups_addressable(groups: &[StorefrontDeliveryGroup]) -> bool {
     })
 }
 
-pub fn confirmed_shipping_option(group: &StorefrontDeliveryGroup) -> Option<&StorefrontShippingOption> {
+pub fn confirmed_shipping_option(
+    group: &StorefrontDeliveryGroup,
+) -> Option<&StorefrontShippingOption> {
     group.available_shipping_options.iter().find(|option| {
         option.active
             && is_shipping_option_selected(group.selected_shipping_option_id.as_deref(), &option.id)

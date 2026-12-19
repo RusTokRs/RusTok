@@ -14,7 +14,12 @@ fn in_scope(view: &HomepageWebRouting, scope: &Scope) -> bool {
 
 fn canonical_segment(segment: &str) -> Option<String> {
     let trimmed = segment.trim();
-    (!trimmed.is_empty()).then(|| trimmed.strip_prefix('/').unwrap_or(trimmed).to_ascii_lowercase())
+    (!trimmed.is_empty()).then(|| {
+        trimmed
+            .strip_prefix('/')
+            .unwrap_or(trimmed)
+            .to_ascii_lowercase()
+    })
 }
 
 fn segment_edit(can_edit: bool, draft: &str, explicit: Option<&str>) -> Option<String> {
@@ -30,7 +35,8 @@ fn preference_value(hide: Option<bool>) -> String {
         None => "inherit",
         Some(true) => "hide",
         Some(false) => "show",
-    }.to_owned()
+    }
+    .to_owned()
 }
 
 #[component]
@@ -51,8 +57,15 @@ pub(crate) fn HomepageWebRoutingAdmin(
         move |(epoch, token)| async move {
             let scope = expected.get_value();
             let routing = transport::fetch_homepage_web_routing(
-                token, scope.session.tenant.clone(), scope.channel, scope.target,
-            ).await.ok().filter(|view| in_scope(view, &scope)).ok_or(());
+                token,
+                scope.session.tenant.clone(),
+                scope.channel,
+                scope.target,
+            )
+            .await
+            .ok()
+            .filter(|view| in_scope(view, &scope))
+            .ok_or(());
             (epoch, routing)
         },
     );
@@ -174,11 +187,16 @@ fn WebRoutingEditor(
     let text = move |key, fallback| label.with_value(|locale| t(Some(locale), key, fallback));
     let Some(initial) = initial_locale
         .and_then(|locale| snapshot.routes.iter().find(|route| route.locale == locale))
-        .or_else(|| snapshot.routes.first()).cloned()
+        .or_else(|| snapshot.routes.first())
+        .cloned()
     else {
         return view! { <p>{text("pages-web-routing-empty", "No Web languages are available.")}</p> }.into_any();
     };
-    let options = snapshot.routes.iter().map(|route| SelectOption::new(&route.locale, &route.locale)).collect::<Vec<_>>();
+    let options = snapshot
+        .routes
+        .iter()
+        .map(|route| SelectOption::new(&route.locale, &route.locale))
+        .collect::<Vec<_>>();
     let (language, set_language) = signal(initial.locale);
     let (segment, set_segment) = signal(initial.segment.unwrap_or_default());
     let (blog, set_blog) = signal(initial.explicit_blog_segment.unwrap_or_default());
@@ -191,20 +209,41 @@ fn WebRoutingEditor(
     let preference = snapshot.hide_locale_prefix;
     let inherited_hide = snapshot.inherited_hide_locale_prefix;
     let expected = StoredValue::new(snapshot);
-    let route = Signal::derive(move || expected.with_value(|snapshot| {
-        let locale = language.get();
-        snapshot.routes.iter().find(|route| route.locale == locale).cloned()
-    }));
-    let selected_segment = Signal::derive(move || {
-        if can_edit_shop { canonical_segment(&segment.get()) }
-        else { route.get().and_then(|route| route.segment) }
+    let route = Signal::derive(move || {
+        expected.with_value(|snapshot| {
+            let locale = language.get();
+            snapshot
+                .routes
+                .iter()
+                .find(|route| route.locale == locale)
+                .cloned()
+        })
     });
-    let blog_edit = Signal::derive(move || route.get().and_then(|route| {
-        segment_edit(can_edit_blog, &blog.get(), route.explicit_blog_segment.as_deref())
-    }));
-    let forum_edit = Signal::derive(move || route.get().and_then(|route| {
-        segment_edit(can_edit_forum, &forum.get(), route.explicit_forum_segment.as_deref())
-    }));
+    let selected_segment = Signal::derive(move || {
+        if can_edit_shop {
+            canonical_segment(&segment.get())
+        } else {
+            route.get().and_then(|route| route.segment)
+        }
+    });
+    let blog_edit = Signal::derive(move || {
+        route.get().and_then(|route| {
+            segment_edit(
+                can_edit_blog,
+                &blog.get(),
+                route.explicit_blog_segment.as_deref(),
+            )
+        })
+    });
+    let forum_edit = Signal::derive(move || {
+        route.get().and_then(|route| {
+            segment_edit(
+                can_edit_forum,
+                &forum.get(),
+                route.explicit_forum_segment.as_deref(),
+            )
+        })
+    });
     let hide_selected = Signal::derive(move || match prefix.get().as_str() {
         "hide" => Some(true),
         "show" => Some(false),
@@ -212,19 +251,26 @@ fn WebRoutingEditor(
     });
     let edit_disabled = Signal::derive(move || disabled.get() || !can_edit);
     let save_disabled = Signal::derive(move || {
-        edit_disabled.get() || route.get().is_none_or(|route| {
-            hide_selected.get() == preference && selected_segment.get() == route.segment
-                && blog_edit.get().is_none() && forum_edit.get().is_none()
-        })
+        edit_disabled.get()
+            || route.get().is_none_or(|route| {
+                hide_selected.get() == preference
+                    && selected_segment.get() == route.segment
+                    && blog_edit.get().is_none()
+                    && forum_edit.get().is_none()
+            })
     });
     let inherited_label = text("pages-web-routing-inherited", "Inherited");
     let effective_label = text("pages-web-routing-effective", "Effective");
     let inherited_prefix_label = if inherited_hide {
         text("pages-web-routing-hide", "Hide locale prefix")
-    } else { text("pages-web-routing-show", "Show locale prefix") };
+    } else {
+        text("pages-web-routing-show", "Show locale prefix")
+    };
     let effective_prefix_label = if preference.unwrap_or(inherited_hide) {
         text("pages-web-routing-hide", "Hide locale prefix")
-    } else { text("pages-web-routing-show", "Show locale prefix") };
+    } else {
+        text("pages-web-routing-show", "Show locale prefix")
+    };
     let prefix_options = vec![
         SelectOption::new("inherit", text("pages-web-routing-inherit", "Inherit")),
         SelectOption::new("show", text("pages-web-routing-show", "Show locale prefix")),

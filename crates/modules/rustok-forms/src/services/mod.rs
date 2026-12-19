@@ -502,7 +502,15 @@ mod tests {
         let other = Uuid::new_v4();
         let service = FormsService::new(db.clone(), None);
         let id = service
-            .submit(tenant_id, "contact", None, None, Map::new(), "fixture", None)
+            .submit(
+                tenant_id,
+                "contact",
+                None,
+                None,
+                Map::new(),
+                "fixture",
+                None,
+            )
             .await?
             .id;
         let observed = form_submission::Entity::find_by_id(id)
@@ -513,13 +521,7 @@ mod tests {
         assert_eq!(current, FormSubmissionState::New);
 
         let saved = service
-            .apply_state_if_current(
-                tenant_id,
-                id,
-                current,
-                FormSubmissionState::Handled,
-                winner,
-            )
+            .apply_state_if_current(tenant_id, id, current, FormSubmissionState::Handled, winner)
             .await?;
         assert_eq!(saved.handled_by, Some(winner));
         assert!(saved.handled_at.is_some());

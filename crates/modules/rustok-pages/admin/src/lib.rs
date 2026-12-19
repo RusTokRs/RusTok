@@ -8,6 +8,8 @@
 #![recursion_limit = "256"]
 
 mod access;
+#[cfg(not(target_arch = "wasm32"))]
+mod blog_editorial_settings;
 mod browser_intent;
 mod browser_problem;
 mod builder;
@@ -41,11 +43,10 @@ mod rollback_control;
 #[cfg(not(target_arch = "wasm32"))]
 mod shop_catalog_settings;
 #[cfg(not(target_arch = "wasm32"))]
-mod blog_editorial_settings;
-#[cfg(not(target_arch = "wasm32"))]
 pub use blog_editorial_settings::{
     BlogArticleDirectory, BlogArticleDirectoryFuture, BlogArticleOption, BlogCategoryDirectory,
-    BlogCategoryDirectoryFuture, BlogCategoryOption, BlogTagDirectory, BlogTagDirectoryFuture, BlogTagOption,
+    BlogCategoryDirectoryFuture, BlogCategoryOption, BlogTagDirectory, BlogTagDirectoryFuture,
+    BlogTagOption,
 };
 mod standalone_metadata;
 mod starter_admin;
@@ -77,8 +78,6 @@ pub use access::{
     pages_editor_capability_policy_from_effective, pages_editor_permissions_from_effective,
     pages_editor_provider_state,
 };
-#[cfg(not(target_arch = "wasm32"))]
-pub use shop_catalog_settings::{ShopCategoryDirectory, ShopCategoryDirectoryFuture, ShopCategoryOption};
 pub use browser_intent::{
     PagesBrowserIntentError, PagesBrowserIntentResponse, pages_browser_default_durable_store,
     pages_browser_draft_store, set_pages_browser_draft_store,
@@ -92,9 +91,10 @@ pub use builder_rollout_settings::{
 };
 pub use contribution_browser_intent::{
     PagesBrowserIntentAccessError, dispatch_pages_browser_intent,
-    dispatch_pages_browser_intent_with_capabilities, dispatch_pages_browser_intent_with_store,
-    dispatch_pages_browser_intent_with_sections, dispatch_pages_browser_intent_with_store_and_capabilities,
-    pages_intent_uses_blog_editorial, pages_intent_uses_shop_catalog, pages_palette_block_access,
+    dispatch_pages_browser_intent_with_capabilities, dispatch_pages_browser_intent_with_sections,
+    dispatch_pages_browser_intent_with_store,
+    dispatch_pages_browser_intent_with_store_and_capabilities, pages_intent_uses_blog_editorial,
+    pages_intent_uses_shop_catalog, pages_palette_block_access,
 };
 pub use contributions::{
     FLY_BUILTIN_PROVIDER, FLY_BUILTIN_PROVIDER_VERSION, PAGES_BUILDER_CAPABILITIES,
@@ -102,10 +102,10 @@ pub use contributions::{
     PAGES_LANDING_BLOCKS_CONTRIBUTION_ID, PAGES_METADATA_CAPABILITIES,
     PAGES_METADATA_COMPONENT_TYPE, PAGES_METADATA_CONTRIBUTION_ID,
     PAGES_METADATA_PROPERTY_EDITOR_ID, PAGES_MODULE_ID, PAGES_OWNER_PROVIDER,
-    PAGES_OWNER_PROVIDER_VERSION, PagesSectionBlockAdmission, build_pages_admin_contribution_registry,
-    pages_admin_contribution_policy, pages_contribution_manifest,
-    pages_landing_blocks_contribution, pages_metadata_contribution, pages_metadata_property_schema,
-    pages_shop_catalog_modules_enabled,
+    PAGES_OWNER_PROVIDER_VERSION, PagesSectionBlockAdmission,
+    build_pages_admin_contribution_registry, pages_admin_contribution_policy,
+    pages_contribution_manifest, pages_landing_blocks_contribution, pages_metadata_contribution,
+    pages_metadata_property_schema, pages_shop_catalog_modules_enabled,
 };
 pub use core::DOCUMENT_LOCALE_QUERY_KEY;
 pub use core::{LAYOUT_DRAFT_PREVIEW_PATH, PAGE_LAYOUT_ASSIGNMENT_PATH};
@@ -134,6 +134,10 @@ pub use preview::{
 };
 pub use preview::{PagesServerPreview, pages_server_preview_store};
 pub use rustok_page_builder_admin::{DraftSessionOwner, SsrDraftSessionStore};
+#[cfg(not(target_arch = "wasm32"))]
+pub use shop_catalog_settings::{
+    ShopCategoryDirectory, ShopCategoryDirectoryFuture, ShopCategoryOption,
+};
 #[cfg(feature = "ssr")]
 pub use transport::fetch_layout_draft_preview;
 
@@ -197,5 +201,6 @@ pub fn PagesAdmin() -> impl IntoView {
                 }
             }}
         </div>
-    }.into_any()
+    }
+    .into_any()
 }

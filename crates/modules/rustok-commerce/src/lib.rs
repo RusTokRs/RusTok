@@ -69,15 +69,15 @@ mod storefront_channel;
 #[cfg(feature = "server")]
 mod storefront_customer;
 #[cfg(feature = "server")]
-pub use storefront_customer::resolve_host_storefront_customer_id;
-#[cfg(feature = "server")]
 pub use storefront_channel::{admit_storefront_buyer_request, admit_storefront_cart_request};
 #[cfg(feature = "server")]
-pub mod storefront_shop_routes;
+pub use storefront_customer::resolve_host_storefront_customer_id;
 #[cfg(feature = "server")]
 pub mod storefront_cart_runtime;
 #[cfg(feature = "server")]
 mod storefront_checkout_pricing;
+#[cfg(feature = "server")]
+pub mod storefront_shop_routes;
 #[cfg(feature = "server")]
 pub use storefront_checkout_pricing::{
     prepare_storefront_cart_context, read_storefront_cart_line_quote,
@@ -144,10 +144,10 @@ pub use services::{
     PaymentOrchestrationResult, PaymentOrchestrationService, PlanCheckoutInventoryReservation,
     PostOrderOrchestrationError, PostOrderOrchestrationService, ReconciliationResolution,
     RecoveringStagedCheckoutError, RecoveringStagedCheckoutResult, RecoveringStagedCheckoutService,
-    ReturnClaimDecisionInput, ReturnCompletionOperationCheckpoint,
-    ReturnCompletionOperationError, ReturnCompletionOperationJournal,
-    ReturnCompletionOperationResult, ReturnCompletionOperationStage,
-    ReturnCompletionOperationStatus, ReturnCompletionOrchestrationService, ReturnDecisionInput,
+    ReturnClaimDecisionInput, ReturnCompletionOperationCheckpoint, ReturnCompletionOperationError,
+    ReturnCompletionOperationJournal, ReturnCompletionOperationResult,
+    ReturnCompletionOperationStage, ReturnCompletionOperationStatus,
+    ReturnCompletionOrchestrationService, ReturnDecisionInput,
     ReturnDecisionOwnerOrchestrationError, ReturnDecisionOwnerOrchestrationResult,
     ReturnDecisionOwnerOrchestrationService, ReturnDecisionResponse, ReturnExchangeDecisionInput,
     ReturnRefundDecisionInput, ShippingProfileService, StagedCheckoutError, StagedCheckoutResult,

@@ -912,7 +912,8 @@ pub(super) async fn is_recovery_stop_executor(
     dispatch_key: Uuid,
     actor_id: Uuid,
 ) -> Result<bool, ModuleStaticDistributionRolloutError> {
-    Ok(load_authorization(tx, rollout_id).await?
+    Ok(load_authorization(tx, rollout_id)
+        .await?
         .and_then(|grant| grant.dispatch)
         .is_some_and(|dispatch| dispatch.key == dispatch_key && dispatch.actor_id == actor_id))
 }

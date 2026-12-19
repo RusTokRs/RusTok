@@ -3715,14 +3715,16 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
         None,
         None,
     );
-    let payment = || format!(
-        r#"mutation {{
+    let payment = || {
+        format!(
+            r#"mutation {{
             createStorefrontPaymentCollection(tenantId: "{tenant_id}", input: {{ cartId: "{}" }}) {{
                 id status
             }}
         }}"#,
-        cart.id,
-    );
+            cart.id,
+        )
+    };
     let denied = rustok_cart::with_guest_cart_request_scope(
         guest_token.clone(),
         without_region.execute(payment()),
@@ -3730,15 +3732,16 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
     .await;
     assert_eq!(denied.errors.len(), 1);
     assert_eq!(
-        denied.errors[0].extensions.as_ref().and_then(|ext| ext.get("code")),
+        denied.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
         Some(&async_graphql::Value::from("store_context_unavailable")),
     );
 
-    let created = rustok_cart::with_guest_cart_request_scope(
-        guest_token.clone(),
-        schema.execute(payment()),
-    )
-    .await;
+    let created =
+        rustok_cart::with_guest_cart_request_scope(guest_token.clone(), schema.execute(payment()))
+            .await;
     assert!(created.errors.is_empty(), "{:?}", created.errors);
     let created = created.data.into_json().unwrap();
     let reused = rustok_cart::with_guest_cart_request_scope(
@@ -4163,9 +4166,9 @@ async fn storefront_graphql_checkout_preserves_shipping_total_and_shipping_promo
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    let fulfillment = fulfillment.with_shipment_stock_port(
-        std::sync::Arc::new(rustok_fulfillment::NoopShipmentStockPort),
-    );
+    let fulfillment = fulfillment.with_shipment_stock_port(std::sync::Arc::new(
+        rustok_fulfillment::NoopShipmentStockPort,
+    ));
     let created = catalog
         .create_product(tenant_id, actor_id, create_product_input())
         .await
@@ -4614,7 +4617,9 @@ async fn storefront_graphql_discovery_queries_follow_live_region_and_shipping_co
             _: rustok_api::PortContext,
             _: rustok_region::RegionListRequest,
         ) -> Result<Vec<rustok_region::RegionReadProjection>, rustok_api::PortError> {
-            Ok(vec![rustok_region::RegionReadProjection { region: self.0.clone() }])
+            Ok(vec![rustok_region::RegionReadProjection {
+                region: self.0.clone(),
+            }])
         }
     }
 
@@ -4630,7 +4635,10 @@ async fn storefront_graphql_discovery_queries_follow_live_region_and_shipping_co
     let rejected = foreign.execute("{ storefrontRegions { id } }").await;
     assert_eq!(rejected.errors.len(), 1, "{:?}", rejected.errors);
     assert_eq!(
-        rejected.errors[0].extensions.as_ref().and_then(|ext| ext.get("code")),
+        rejected.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
         Some(&async_graphql::Value::from("REGION_OPERATION_FAILED")),
     );
 
@@ -4644,8 +4652,13 @@ async fn storefront_graphql_discovery_queries_follow_live_region_and_shipping_co
     let unavailable = missing.execute("{ storefrontRegions { id } }").await;
     assert_eq!(unavailable.errors.len(), 1, "{:?}", unavailable.errors);
     assert_eq!(
-        unavailable.errors[0].extensions.as_ref().and_then(|ext| ext.get("code")),
-        Some(&async_graphql::Value::from("REGION_TEMPORARILY_UNAVAILABLE")),
+        unavailable.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from(
+            "REGION_TEMPORARILY_UNAVAILABLE"
+        )),
     );
 
     let shipping_for_cart = format!(
@@ -4657,15 +4670,29 @@ async fn storefront_graphql_discovery_queries_follow_live_region_and_shipping_co
         missing.execute(shipping_for_cart),
     )
     .await;
-    assert_eq!(blocked_shipping.errors.len(), 1, "{:?}", blocked_shipping.errors);
     assert_eq!(
-        blocked_shipping.errors[0].extensions.as_ref().and_then(|ext| ext.get("code")),
-        Some(&async_graphql::Value::from("STORE_CONTEXT_TEMPORARILY_UNAVAILABLE")),
+        blocked_shipping.errors.len(),
+        1,
+        "{:?}",
+        blocked_shipping.errors
     );
-    let unscoped_shipping = missing.execute(
-        r#"{ storefrontShippingOptions(filter: { currencyCode: "EUR" }) { id } }"#,
-    ).await;
-    assert!(unscoped_shipping.errors.is_empty(), "{:?}", unscoped_shipping.errors);
+    assert_eq!(
+        blocked_shipping.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from(
+            "STORE_CONTEXT_TEMPORARILY_UNAVAILABLE"
+        )),
+    );
+    let unscoped_shipping = missing
+        .execute(r#"{ storefrontShippingOptions(filter: { currencyCode: "EUR" }) { id } }"#)
+        .await;
+    assert!(
+        unscoped_shipping.errors.is_empty(),
+        "{:?}",
+        unscoped_shipping.errors
+    );
 
     let schema = build_schema(
         &db,

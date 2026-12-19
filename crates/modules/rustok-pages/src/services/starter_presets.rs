@@ -314,9 +314,11 @@ fn build_ecommerce_showcase_doc(title: &str) -> fly::FlyResult<ProjectDocument> 
 
     // The Product storefront supplies data only at delivery time. The authored
     // Pages document keeps a movable, inert component with no record snapshot.
-    let catalog = json!(rustok_page_builder::shop_catalog_slot::shop_catalog_slot_component(
-        Some("eco-live-catalog".to_string()),
-    ));
+    let catalog = json!(
+        rustok_page_builder::shop_catalog_slot::shop_catalog_slot_component(Some(
+            "eco-live-catalog".to_string()
+        ),)
+    );
     wrap_page_document(title, vec![hero, catalog, highlights])
 }
 
@@ -331,9 +333,18 @@ fn build_editorial_blog_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
                 "content": "Stories",
                 "style": { "font-size": "clamp(34px, 6vw, 64px)", "line-height": "1.1" }
             }),
-            json!(BlogEditorialSlot::Featured.section(Some("editorial-featured"), BlogEditorialSlot::Featured.default_title())),
-            json!(BlogEditorialSlot::Categories.section(Some("editorial-categories"), BlogEditorialSlot::Categories.default_title())),
-            json!(BlogEditorialSlot::Latest.section(Some("editorial-latest"), BlogEditorialSlot::Latest.default_title())),
+            json!(BlogEditorialSlot::Featured.section(
+                Some("editorial-featured"),
+                BlogEditorialSlot::Featured.default_title()
+            )),
+            json!(BlogEditorialSlot::Categories.section(
+                Some("editorial-categories"),
+                BlogEditorialSlot::Categories.default_title()
+            )),
+            json!(BlogEditorialSlot::Latest.section(
+                Some("editorial-latest"),
+                BlogEditorialSlot::Latest.default_title()
+            )),
         ],
     )
 }
@@ -798,12 +809,18 @@ mod tests {
 
     #[test]
     fn editorial_starter_publishes_empty_ordered_blog_slots() {
-        use rustok_page_builder::blog_editorial_slot::{BLOG_EDITORIAL_ATTRIBUTE, BlogEditorialSlot};
+        use rustok_page_builder::blog_editorial_slot::{
+            BLOG_EDITORIAL_ATTRIBUTE, BlogEditorialSlot,
+        };
         let project = instantiate_starter_preset("editorial_blog", "Stories").unwrap();
         let artifact = publish_starter_fixture(project);
         let html = &artifact.pages[0].body_html;
         let mut previous = 0;
-        for slot in [BlogEditorialSlot::Featured, BlogEditorialSlot::Categories, BlogEditorialSlot::Latest] {
+        for slot in [
+            BlogEditorialSlot::Featured,
+            BlogEditorialSlot::Categories,
+            BlogEditorialSlot::Latest,
+        ] {
             let marker = format!(r#"{BLOG_EDITORIAL_ATTRIBUTE}="{}""#, slot.marker());
             assert_eq!(html.matches(&marker).count(), 1, "{html}");
             let current = html.find(&marker).unwrap();
@@ -847,10 +864,13 @@ mod tests {
     fn reviewed_static_shop_markup_preserves_each_catalog_marker() {
         use rustok_page_builder::shop_catalog_slot::ShopCatalogSlot;
 
-        let mut nodes = vec![json!({"id":"heading","type":"heading","tagName":"h1","content":"Store"})];
-        nodes.extend(ShopCatalogSlot::ALL.into_iter().map(|slot| {
-            json!(slot.component(Some(format!("catalog-{}", slot.marker()))))
-        }));
+        let mut nodes =
+            vec![json!({"id":"heading","type":"heading","tagName":"h1","content":"Store"})];
+        nodes.extend(
+            ShopCatalogSlot::ALL
+                .into_iter()
+                .map(|slot| json!(slot.component(Some(format!("catalog-{}", slot.marker()))))),
+        );
         let document = wrap_page_document("Store", nodes).unwrap();
         let project = GrapesJsCodec::encode_value(&document).unwrap();
         let artifact = publish_starter_fixture(project);

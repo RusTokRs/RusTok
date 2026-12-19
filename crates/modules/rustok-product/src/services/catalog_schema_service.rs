@@ -429,15 +429,17 @@ pub fn storefront_category_options(
 
     entries
         .into_iter()
-        .map(|(id, parent_id, value, label, name, image_media_id)| StorefrontCategoryOption {
-            image_media_id,
-            value,
-            label,
-            name,
-            parent_id: parent_id
-                .filter(|parent| *parent != id && ids.contains(parent))
-                .map(|parent| parent.to_string()),
-        })
+        .map(
+            |(id, parent_id, value, label, name, image_media_id)| StorefrontCategoryOption {
+                image_media_id,
+                value,
+                label,
+                name,
+                parent_id: parent_id
+                    .filter(|parent| *parent != id && ids.contains(parent))
+                    .map(|parent| parent.to_string()),
+            },
+        )
         .collect()
 }
 
@@ -1931,7 +1933,10 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            options.iter().map(|item| item.value.clone()).collect::<Vec<_>>(),
+            options
+                .iter()
+                .map(|item| item.value.clone())
+                .collect::<Vec<_>>(),
             Vec::from([root, child, detached].map(|id| id.to_string())),
         );
         assert_eq!(options[0].parent_id, None);

@@ -2,12 +2,15 @@
 //! sender implementation lives in Auth; the host provides trusted delivery.
 use std::sync::Arc;
 
+use super::{application_clock, statement};
 use async_trait::async_trait;
-use rustok_core::{Error, events::{EventHandler, HandlerResult}};
+use rustok_core::{
+    Error,
+    events::{EventHandler, HandlerResult},
+};
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Value};
 use uuid::Uuid;
-use super::{application_clock, statement};
 
 use super::{
     RecoveryEmailAttempt, RecoveryEmailClaim, RecoveryEmailOutcome, RecoveryEmailStatus,
@@ -42,9 +45,13 @@ fn unconfirmed() -> Error {
 
 #[async_trait]
 impl EventHandler for RecoveryEmailListener {
-    fn name(&self) -> &'static str { "auth.recovery_email" }
+    fn name(&self) -> &'static str {
+        "auth.recovery_email"
+    }
 
-    fn handles(&self, _: &DomainEvent) -> bool { false }
+    fn handles(&self, _: &DomainEvent) -> bool {
+        false
+    }
 
     async fn handle(&self, _: &EventEnvelope) -> HandlerResult {
         Err(unconfirmed())
@@ -60,7 +67,8 @@ impl EventHandler for RecoveryEmailListener {
         else {
             return Err(unconfirmed());
         };
-        self.process_intent(envelope.tenant_id(), event.intent_id).await
+        self.process_intent(envelope.tenant_id(), event.intent_id)
+            .await
     }
 }
 
@@ -78,7 +86,8 @@ pub struct RecoveryEmailRecoveryCursor {
 impl RecoveryEmailListener {
     async fn process_intent(&self, tenant: Uuid, id: Uuid) -> HandlerResult {
         match claim_recovery_email_attempt(&self.db, tenant, id)
-            .await.map_err(|_| unconfirmed())?
+            .await
+            .map_err(|_| unconfirmed())?
         {
             RecoveryEmailClaim::Missing => Err(unconfirmed()),
             // A committed owner row retains the obligation independently of
@@ -94,7 +103,8 @@ impl RecoveryEmailListener {
             RecoveryEmailClaim::Claimed(attempt) => {
                 let outcome = self.delivery.0.deliver(&attempt).await;
                 if !settle_recovery_email_attempt(&self.db, attempt, outcome)
-                    .await.map_err(|_| unconfirmed())?
+                    .await
+                    .map_err(|_| unconfirmed())?
                 {
                     return Err(unconfirmed());
                 }
@@ -123,11 +133,14 @@ impl RecoveryEmailListener {
         }
         // Local time is only a candidate selection hint, not the clock
         // evidence used to mutate owner state or authorize an external effect.
-        let now = application_clock::local_now().map_err(|_| unconfirmed())?.timestamp();
+        let now = application_clock::local_now()
+            .map_err(|_| unconfirmed())?
+            .timestamp();
         let mut values: Vec<Value> = vec![
             now.into(),
             now.saturating_sub(INITIAL_WAKEUP_GRACE_SECS).into(),
-            now.saturating_sub(super::dispatch::ABANDONED_AFTER_SECS).into(),
+            now.saturating_sub(super::dispatch::ABANDONED_AFTER_SECS)
+                .into(),
         ];
         let mut sql = String::from(
             "SELECT tenant_id, id, created_at FROM auth_recovery_email_intents
@@ -141,7 +154,7 @@ impl RecoveryEmailListener {
                        AND u.status = 'active' AND t.is_active = TRUE
                        AND u.recovery_revision = auth_recovery_email_intents.recovery_revision
                        AND (auth_recovery_email_intents.purpose = 'password_reset'
-                            OR u.email_verified_at IS NULL))))"
+                            OR u.email_verified_at IS NULL))))",
         );
         if let Some((created, id)) = cursor.after {
             sql.push_str(" AND (created_at > $4 OR (created_at = $4 AND id > $5))");
@@ -149,8 +162,11 @@ impl RecoveryEmailListener {
             values.push(id.into());
         }
         sql.push_str(" ORDER BY created_at, id LIMIT 1");
-        let Some(row) = self.db.query_one_raw(statement(backend, &sql, values))
-            .await.map_err(|_| unconfirmed())?
+        let Some(row) = self
+            .db
+            .query_one_raw(statement(backend, &sql, values))
+            .await
+            .map_err(|_| unconfirmed())?
         else {
             cursor.after = None;
             return Ok(false);
@@ -167,7 +183,10 @@ impl RecoveryEmailListener {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recovery_email::{admit_recovery_email_intent, tests::{fixture, TestPublisher}};
+    use crate::recovery_email::{
+        admit_recovery_email_intent,
+        tests::{TestPublisher, fixture},
+    };
     use rustok_core::events::TransactionalEventBus;
     use rustok_events::AuthRecoveryEmailEvent;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -186,13 +205,23 @@ mod tests {
     async fn transport_ack_does_not_consume_or_advance_owner_retry_budget() {
         let (db, request) = fixture().await;
         let tenant = request.tenant_id;
-        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher { refuse_after_write: false }));
-        let id = admit_recovery_email_intent(&db, &publisher, request).await.unwrap().unwrap();
+        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher {
+            refuse_after_write: false,
+        }));
+        let id = admit_recovery_email_intent(&db, &publisher, request)
+            .await
+            .unwrap()
+            .unwrap();
         let envelope = ContractEventEnvelope::new_with_envelope_id(
-            id, tenant, None, AuthRecoveryEmailEvent { intent_id: id },
-        ).unwrap();
+            id,
+            tenant,
+            None,
+            AuthRecoveryEmailEvent { intent_id: id },
+        )
+        .unwrap();
         let delivery = Arc::new(RefusingDelivery(AtomicUsize::new(0)));
-        let listener = RecoveryEmailListener::new(db, RecoveryEmailListenerBinding(delivery.clone()));
+        let listener =
+            RecoveryEmailListener::new(db, RecoveryEmailListenerBinding(delivery.clone()));
         for _ in 0..8 {
             assert!(listener.handle_contract(&envelope).await.is_ok());
         }
@@ -206,13 +235,23 @@ mod tests {
         let (db, mut request) = fixture().await;
         request.requested_at -= chrono::Duration::seconds(120);
         let tenant = request.tenant_id;
-        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher { refuse_after_write: false }));
-        let id = admit_recovery_email_intent(&db, &publisher, request).await.unwrap().unwrap();
+        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher {
+            refuse_after_write: false,
+        }));
+        let id = admit_recovery_email_intent(&db, &publisher, request)
+            .await
+            .unwrap()
+            .unwrap();
         let envelope = ContractEventEnvelope::new_with_envelope_id(
-            id, tenant, None, AuthRecoveryEmailEvent { intent_id: id },
-        ).unwrap();
+            id,
+            tenant,
+            None,
+            AuthRecoveryEmailEvent { intent_id: id },
+        )
+        .unwrap();
         let delivery = Arc::new(UnknownDelivery(AtomicUsize::new(0)));
-        let listener = RecoveryEmailListener::new(db, RecoveryEmailListenerBinding(delivery.clone()));
+        let listener =
+            RecoveryEmailListener::new(db, RecoveryEmailListenerBinding(delivery.clone()));
         let mut cursor = RecoveryEmailRecoveryCursor::default();
         assert!(listener.recover_one(&mut cursor).await.unwrap());
         assert!(!listener.recover_one(&mut cursor).await.unwrap());
@@ -226,24 +265,44 @@ mod tests {
         request.requested_at -= chrono::Duration::seconds(120);
         let started = request.requested_at.timestamp() + 1;
         let tenant = request.tenant_id;
-        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher { refuse_after_write: false }));
-        let due = admit_recovery_email_intent(&db, &publisher, request.clone()).await.unwrap().unwrap();
-        let abandoned = admit_recovery_email_intent(&db, &publisher, request).await.unwrap().unwrap();
+        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher {
+            refuse_after_write: false,
+        }));
+        let due = admit_recovery_email_intent(&db, &publisher, request.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let abandoned = admit_recovery_email_intent(&db, &publisher, request)
+            .await
+            .unwrap()
+            .unwrap();
         for id in [due, abandoned] {
-            db.execute_raw(statement(DbBackend::Sqlite,
+            db.execute_raw(statement(
+                DbBackend::Sqlite,
                 "UPDATE auth_recovery_email_intents SET status = 'admitted',
                  attempt = 1, attempt_started_at = $1 WHERE tenant_id = $2 AND id = $3",
                 [Value::from(started), tenant.into(), id.into()],
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
         }
-        db.execute_raw(statement(DbBackend::Sqlite,
+        db.execute_raw(statement(
+            DbBackend::Sqlite,
             "UPDATE auth_recovery_email_intents SET status = 'retryable_refusal',
              settled_at = $1, next_attempt_at = $2 WHERE tenant_id = $3 AND id = $4",
-            [Value::from(started + 1), Value::from(started + 31), tenant.into(), due.into()],
-        )).await.unwrap();
+            [
+                Value::from(started + 1),
+                Value::from(started + 31),
+                tenant.into(),
+                due.into(),
+            ],
+        ))
+        .await
+        .unwrap();
         let delivery = Arc::new(UnknownDelivery(AtomicUsize::new(0)));
         // No transport redelivery is required after process restart.
-        let listener = RecoveryEmailListener::new(db.clone(), RecoveryEmailListenerBinding(delivery.clone()));
+        let listener =
+            RecoveryEmailListener::new(db.clone(), RecoveryEmailListenerBinding(delivery.clone()));
         let mut cursor = RecoveryEmailRecoveryCursor::default();
         assert!(listener.recover_one(&mut cursor).await.unwrap());
         assert!(listener.recover_one(&mut cursor).await.unwrap());
@@ -255,7 +314,10 @@ mod tests {
                 [tenant.into(), id.into()],
             )).await.unwrap().unwrap();
             assert_eq!(row.try_get::<i32>("", "attempt").unwrap(), ordinal);
-            assert_eq!(row.try_get::<String>("", "status").unwrap(), "reconciliation_required");
+            assert_eq!(
+                row.try_get::<String>("", "status").unwrap(),
+                "reconciliation_required"
+            );
         }
     }
 
@@ -263,24 +325,41 @@ mod tests {
     async fn recovery_cancels_newly_ineligible_work_without_waiting_for_retry_or_initial_grace() {
         let (db, request) = fixture().await;
         let tenant = request.tenant_id;
-        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher { refuse_after_write: false }));
-        let pending = admit_recovery_email_intent(&db, &publisher, request.clone()).await.unwrap().unwrap();
-        let retry = admit_recovery_email_intent(&db, &publisher, request).await.unwrap().unwrap();
+        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher {
+            refuse_after_write: false,
+        }));
+        let pending = admit_recovery_email_intent(&db, &publisher, request.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let retry = admit_recovery_email_intent(&db, &publisher, request)
+            .await
+            .unwrap()
+            .unwrap();
         let envelope = ContractEventEnvelope::new_with_envelope_id(
-            retry, tenant, None, AuthRecoveryEmailEvent { intent_id: retry },
-        ).unwrap();
+            retry,
+            tenant,
+            None,
+            AuthRecoveryEmailEvent { intent_id: retry },
+        )
+        .unwrap();
         let delivery = Arc::new(RefusingDelivery(AtomicUsize::new(0)));
-        let listener = RecoveryEmailListener::new(db.clone(), RecoveryEmailListenerBinding(delivery.clone()));
+        let listener =
+            RecoveryEmailListener::new(db.clone(), RecoveryEmailListenerBinding(delivery.clone()));
         assert!(listener.handle_contract(&envelope).await.is_ok());
-        db.execute_unprepared("UPDATE tenants SET is_active = FALSE").await.unwrap();
+        db.execute_unprepared("UPDATE tenants SET is_active = FALSE")
+            .await
+            .unwrap();
         let mut cursor = RecoveryEmailRecoveryCursor::default();
         assert!(listener.recover_one(&mut cursor).await.unwrap());
         assert!(listener.recover_one(&mut cursor).await.unwrap());
         assert!(!listener.recover_one(&mut cursor).await.unwrap());
         assert_eq!(delivery.0.load(Ordering::SeqCst), 1);
         for id in [pending, retry] {
-            assert!(matches!(claim_recovery_email_attempt(&db, tenant, id).await.unwrap(),
-                RecoveryEmailClaim::Closed(RecoveryEmailStatus::Cancelled)));
+            assert!(matches!(
+                claim_recovery_email_attempt(&db, tenant, id).await.unwrap(),
+                RecoveryEmailClaim::Closed(RecoveryEmailStatus::Cancelled)
+            ));
         }
     }
 
@@ -298,13 +377,23 @@ mod tests {
     async fn duplicate_event_does_not_replay_unknown_smtp_effect() {
         let (db, request) = fixture().await;
         let tenant = request.tenant_id;
-        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher { refuse_after_write: false }));
-        let id = admit_recovery_email_intent(&db, &publisher, request).await.unwrap().unwrap();
+        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher {
+            refuse_after_write: false,
+        }));
+        let id = admit_recovery_email_intent(&db, &publisher, request)
+            .await
+            .unwrap()
+            .unwrap();
         let envelope = ContractEventEnvelope::new_with_envelope_id(
-            id, tenant, None, AuthRecoveryEmailEvent { intent_id: id },
-        ).unwrap();
+            id,
+            tenant,
+            None,
+            AuthRecoveryEmailEvent { intent_id: id },
+        )
+        .unwrap();
         let delivery = Arc::new(UnknownDelivery(AtomicUsize::new(0)));
-        let listener = RecoveryEmailListener::new(db, RecoveryEmailListenerBinding(delivery.clone()));
+        let listener =
+            RecoveryEmailListener::new(db, RecoveryEmailListenerBinding(delivery.clone()));
         assert!(listener.handle_contract(&envelope).await.is_ok());
         assert!(listener.handle_contract(&envelope).await.is_ok());
         assert_eq!(delivery.0.load(Ordering::SeqCst), 1);

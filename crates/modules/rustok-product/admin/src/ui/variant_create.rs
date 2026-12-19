@@ -198,7 +198,9 @@ pub(super) fn ProductVariantCreateSection(
         let ten = tenant.get_untracked();
         record.set(Some(expected.clone()));
         busy.set(true);
-        if let Some(set_busy) = set_parent_busy { set_busy.set(true); }
+        if let Some(set_busy) = set_parent_busy {
+            set_busy.set(true);
+        }
         on_lock_change.run(true);
         error.set(None);
         spawn_local(async move {
@@ -220,11 +222,15 @@ pub(super) fn ProductVariantCreateSection(
             {
                 if busy.try_get_untracked().is_some() {
                     busy.set(false);
-                    if let Some(set_busy) = set_parent_busy { set_busy.set(false); }
+                    if let Some(set_busy) = set_parent_busy {
+                        set_busy.set(false);
+                    }
                 }
                 return;
             }
-            if let Some(set_busy) = set_parent_busy { set_busy.set(false); }
+            if let Some(set_busy) = set_parent_busy {
+                set_busy.set(false);
+            }
             if matches!(outcome, VariantCreateOutcome::Unknown) {
                 error.set(Some(text("product-variantCreate-pending")));
             } else {

@@ -3,13 +3,13 @@
 
 use std::time::Duration;
 
+use rustok_api::{Action, Resource};
 use rustok_api::{
     AuthContext, AuthPrincipalKind, HostRuntimeContext, Permission, PortActor, PortContext,
     PortError, TenantContext, TenantLocale, has_any_effective_permission,
     module_policy::SharedModuleEffectivePolicyReader,
 };
 use rustok_core::{PermissionScope, SecurityContext};
-use rustok_api::{Action, Resource};
 use uuid::Uuid;
 
 use crate::{
@@ -64,7 +64,8 @@ pub async fn read_category_image(
     locale: &str,
     category_id: Uuid,
 ) -> Result<CategoryImageSnapshot, PortError> {
-    let (owner, scope) = admit_category_image(host, tenant, auth, locale, category_id, None).await?;
+    let (owner, scope) =
+        admit_category_image(host, tenant, auth, locale, category_id, None).await?;
     owner.read_category_image(scope, category_id).await
 }
 
@@ -76,8 +77,11 @@ pub async fn write_category_image(
     category_id: Uuid,
     mutation: CategoryImageWrite,
 ) -> Result<CategoryImageSnapshot, PortError> {
-    let (owner, scope) = admit_category_image(host, tenant, auth, locale, category_id, Some(mutation)).await?;
-    owner.write_category_image(scope, category_id, mutation).await
+    let (owner, scope) =
+        admit_category_image(host, tenant, auth, locale, category_id, Some(mutation)).await?;
+    owner
+        .write_category_image(scope, category_id, mutation)
+        .await
 }
 
 async fn admit_category_image(
@@ -89,9 +93,13 @@ async fn admit_category_image(
     mutation: Option<CategoryImageWrite>,
 ) -> Result<(SharedProductTaxonomyPort, CategoryImageScope), PortError> {
     let principal = AuthPrincipalKind::from_authenticated_facts(
-        &auth.grant_type, auth.client_id, auth.session_id,
+        &auth.grant_type,
+        auth.client_id,
+        auth.session_id,
     );
-    if tenant.id.is_nil() || auth.tenant_id != tenant.id || auth.user_id.is_nil()
+    if tenant.id.is_nil()
+        || auth.tenant_id != tenant.id
+        || auth.user_id.is_nil()
         || principal != Some(AuthPrincipalKind::DirectUser)
         || !has_any_effective_permission(&auth.permissions, &[Permission::PRODUCTS_MANAGE])
     {
@@ -101,47 +109,95 @@ async fn admit_category_image(
         ));
     }
     if category_id.is_nil() {
-        return Err(PortError::validation("product.category_image_category_invalid", "Category is required"));
+        return Err(PortError::validation(
+            "product.category_image_category_invalid",
+            "Category is required",
+        ));
     }
     let security = SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
-    let action = if mutation.is_some() { Action::Update } else { Action::Read };
+    let action = if mutation.is_some() {
+        Action::Update
+    } else {
+        Action::Read
+    };
     if security.get_scope(Resource::Taxonomy, action) != PermissionScope::All {
-        return Err(PortError::forbidden("product.category_image_access_denied", "Taxonomy permission is required"));
+        return Err(PortError::forbidden(
+            "product.category_image_access_denied",
+            "Taxonomy permission is required",
+        ));
     }
     let needs_media = mutation.is_some_and(|write| write.image_media_id.is_some());
     if needs_media && !has_any_effective_permission(&auth.permissions, &[Permission::MEDIA_READ]) {
-        return Err(PortError::forbidden("product.category_image_access_denied", "Media read permission is required"));
+        return Err(PortError::forbidden(
+            "product.category_image_access_denied",
+            "Media read permission is required",
+        ));
     }
-    let policy = host.shared_get::<SharedModuleEffectivePolicyReader>().ok_or_else(category_image_unavailable)?
-        .0.resolve(tenant.id).await.map_err(|_| category_image_unavailable())?;
-    let module_enabled = |slug| policy.decisions.iter().any(|row| row.module_slug == slug && row.enabled);
-    if !module_enabled("product") || !module_enabled("taxonomy") || (needs_media && !module_enabled("media")) {
+    let policy = host
+        .shared_get::<SharedModuleEffectivePolicyReader>()
+        .ok_or_else(category_image_unavailable)?
+        .0
+        .resolve(tenant.id)
+        .await
+        .map_err(|_| category_image_unavailable())?;
+    let module_enabled = |slug| {
+        policy
+            .decisions
+            .iter()
+            .any(|row| row.module_slug == slug && row.enabled)
+    };
+    if !module_enabled("product")
+        || !module_enabled("taxonomy")
+        || (needs_media && !module_enabled("media"))
+    {
         return Err(category_image_unavailable());
     }
 
     // No native-table fallback when the selected Product profile is extracted.
-    let read = host.shared_get::<ProductCatalogReadRuntime>().ok_or_else(category_image_unavailable)?;
-    let write = host.shared_get::<ProductCatalogCommandRuntime>().ok_or_else(category_image_unavailable)?;
+    let read = host
+        .shared_get::<ProductCatalogReadRuntime>()
+        .ok_or_else(category_image_unavailable)?;
+    let write = host
+        .shared_get::<ProductCatalogCommandRuntime>()
+        .ok_or_else(category_image_unavailable)?;
     if read.profile() != ProductCatalogReadProfile::EmbeddedNative
         || write.profile() != ProductCatalogCommandProfile::EmbeddedNative
     {
         return Err(category_image_unavailable());
     }
 
-    let locale = TenantLocale::new(locale)
-        .map_err(|_| PortError::validation("product.category_image_locale_invalid", "Invalid catalog locale"))?;
+    let locale = TenantLocale::new(locale).map_err(|_| {
+        PortError::validation(
+            "product.category_image_locale_invalid",
+            "Invalid catalog locale",
+        )
+    })?;
     let media = if needs_media {
-        let provider = host.shared_get::<MediaPublicImageProvider>().ok_or_else(category_image_unavailable)?;
+        let provider = host
+            .shared_get::<MediaPublicImageProvider>()
+            .ok_or_else(category_image_unavailable)?;
         let context = PortContext::new(
-            tenant.id.to_string(), PortActor::user(auth.user_id.to_string()),
-            locale.into_inner(), format!("write_product_category_image:{}", Uuid::new_v4()),
-        ).with_deadline(Duration::from_secs(2));
+            tenant.id.to_string(),
+            PortActor::user(auth.user_id.to_string()),
+            locale.into_inner(),
+            format!("write_product_category_image:{}", Uuid::new_v4()),
+        )
+        .with_deadline(Duration::from_secs(2));
         Some((provider, context))
     } else {
         None
     };
-    let factory = host.shared_get::<ProductTaxonomyPortFactory>().ok_or_else(category_image_unavailable)?;
-    Ok(((factory.0)(host.db_clone()), CategoryImageScope { tenant_id: tenant.id, security, media }))
+    let factory = host
+        .shared_get::<ProductTaxonomyPortFactory>()
+        .ok_or_else(category_image_unavailable)?;
+    Ok((
+        (factory.0)(host.db_clone()),
+        CategoryImageScope {
+            tenant_id: tenant.id,
+            security,
+            media,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -151,7 +207,10 @@ mod tests {
     #[test]
     fn revision_is_nonnegative_full_width_and_never_coerced_to_js_number() {
         assert_eq!(parse_category_image_revision("0").unwrap(), 0);
-        assert_eq!(parse_category_image_revision("9223372036854775807").unwrap(), i64::MAX);
+        assert_eq!(
+            parse_category_image_revision("9223372036854775807").unwrap(),
+            i64::MAX
+        );
         for invalid in ["", "-1", " 1", "+1", "1.0", "9223372036854775808"] {
             assert!(parse_category_image_revision(invalid).is_err(), "{invalid}");
         }

@@ -186,8 +186,9 @@ pub async fn observe_receipt<T: Serialize>(
     match inspect_receipt(existing, &operation, &hash)? {
         ReceiptInspection::Completed(value) => Ok(ReceiptObservation::Completed(value)),
         ReceiptInspection::Failed(error) => Ok(ReceiptObservation::Failed(error)),
-        ReceiptInspection::Unfinished(existing) if existing.status == STATUS_PROCESSING =>
-            Ok(ReceiptObservation::Processing),
+        ReceiptInspection::Unfinished(existing) if existing.status == STATUS_PROCESSING => {
+            Ok(ReceiptObservation::Processing)
+        }
         ReceiptInspection::Unfinished(_) => Ok(ReceiptObservation::Released),
     }
 }
@@ -1080,22 +1081,30 @@ fn inspect_receipt(
         ));
     }
     match existing.status.as_str() {
-        STATUS_COMPLETED => existing.response_json
+        STATUS_COMPLETED => existing
+            .response_json
             .map(ReceiptInspection::Completed)
-            .ok_or_else(|| PortError::invariant_violation(
-                "outbox.operation_receipt_corrupt",
-                "completed owner operation receipt has no response",
-            )),
+            .ok_or_else(|| {
+                PortError::invariant_violation(
+                    "outbox.operation_receipt_corrupt",
+                    "completed owner operation receipt has no response",
+                )
+            }),
         STATUS_FAILED => {
-            let value = existing.error_json.ok_or_else(|| PortError::invariant_violation(
-                "outbox.operation_receipt_corrupt",
-                "failed owner operation receipt has no error",
-            ))?;
+            let value = existing.error_json.ok_or_else(|| {
+                PortError::invariant_violation(
+                    "outbox.operation_receipt_corrupt",
+                    "failed owner operation receipt has no error",
+                )
+            })?;
             serde_json::from_value(value)
                 .map(ReceiptInspection::Failed)
-                .map_err(|error| PortError::invariant_violation(
-                    "outbox.operation_receipt_corrupt", error.to_string(),
-                ))
+                .map_err(|error| {
+                    PortError::invariant_violation(
+                        "outbox.operation_receipt_corrupt",
+                        error.to_string(),
+                    )
+                })
         }
         STATUS_PROCESSING | STATUS_RELEASED => Ok(ReceiptInspection::Unfinished(existing)),
         _ => Err(PortError::invariant_violation(
@@ -2083,37 +2092,153 @@ mod tests {
     #[tokio::test]
     async fn receipt_observation_is_read_only_and_requires_exact_identity() {
         let database = Database::connect("sqlite::memory:").await.unwrap();
-        SysEventsMigration.up(&SchemaManager::new(&database)).await.unwrap();
+        SysEventsMigration
+            .up(&SchemaManager::new(&database))
+            .await
+            .unwrap();
         let scope = OwnerOperationScope::Tenant(Uuid::new_v4());
         let request = serde_json::json!({"actor": "one", "comment": Uuid::new_v4()});
-        let observe = || observe_receipt(&database, scope, "comments", "recover", "delete_comment", &request);
+        let observe = || {
+            observe_receipt(
+                &database,
+                scope,
+                "comments",
+                "recover",
+                "delete_comment",
+                &request,
+            )
+        };
         assert_eq!(observe().await.unwrap(), ReceiptObservation::Missing);
-        let Admission::Run(lease) = admit(&database, scope, "comments", "recover", "delete_comment", &request).await.unwrap() else {
+        let Admission::Run(lease) = admit(
+            &database,
+            scope,
+            "comments",
+            "recover",
+            "delete_comment",
+            &request,
+        )
+        .await
+        .unwrap() else {
             panic!("observation must not admit a receipt");
         };
-        let before = entity::Entity::find_by_id(lease.operation_id).one(&database).await.unwrap().unwrap();
+        let before = entity::Entity::find_by_id(lease.operation_id)
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(observe().await.unwrap(), ReceiptObservation::Processing);
-        assert_eq!(entity::Entity::find_by_id(lease.operation_id).one(&database).await.unwrap().unwrap(), before);
-        let mismatch = observe_receipt(&database, scope, "comments", "recover", "delete_comment", &serde_json::json!({"actor": "two"})).await.unwrap_err();
+        assert_eq!(
+            entity::Entity::find_by_id(lease.operation_id)
+                .one(&database)
+                .await
+                .unwrap()
+                .unwrap(),
+            before
+        );
+        let mismatch = observe_receipt(
+            &database,
+            scope,
+            "comments",
+            "recover",
+            "delete_comment",
+            &serde_json::json!({"actor": "two"}),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(mismatch.code, "outbox.operation_receipt_conflict");
-        let wrong_operation = observe_receipt(&database, scope, "comments", "recover", "update_comment", &request).await.unwrap_err();
+        let wrong_operation = observe_receipt(
+            &database,
+            scope,
+            "comments",
+            "recover",
+            "update_comment",
+            &request,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(wrong_operation.code, "outbox.operation_receipt_conflict");
-        assert_eq!(observe_receipt(&database, OwnerOperationScope::Tenant(Uuid::new_v4()), "comments", "recover", "delete_comment", &request).await.unwrap(), ReceiptObservation::Missing);
+        assert_eq!(
+            observe_receipt(
+                &database,
+                OwnerOperationScope::Tenant(Uuid::new_v4()),
+                "comments",
+                "recover",
+                "delete_comment",
+                &request
+            )
+            .await
+            .unwrap(),
+            ReceiptObservation::Missing
+        );
 
-        release_retryable(&database, lease, &PortError::unavailable("test.temporary", "temporary")).await.unwrap();
-        let released = entity::Entity::find_by_id(lease.operation_id).one(&database).await.unwrap().unwrap();
+        release_retryable(
+            &database,
+            lease,
+            &PortError::unavailable("test.temporary", "temporary"),
+        )
+        .await
+        .unwrap();
+        let released = entity::Entity::find_by_id(lease.operation_id)
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(observe().await.unwrap(), ReceiptObservation::Released);
-        assert_eq!(entity::Entity::find_by_id(lease.operation_id).one(&database).await.unwrap().unwrap(), released);
-        let Admission::Run(reclaimed) = admit(&database, scope, "comments", "recover", "delete_comment", &request).await.unwrap() else {
+        assert_eq!(
+            entity::Entity::find_by_id(lease.operation_id)
+                .one(&database)
+                .await
+                .unwrap()
+                .unwrap(),
+            released
+        );
+        let Admission::Run(reclaimed) = admit(
+            &database,
+            scope,
+            "comments",
+            "recover",
+            "delete_comment",
+            &request,
+        )
+        .await
+        .unwrap() else {
             panic!("observation must not reclaim the lease");
         };
-        complete_on_database(&database, reclaimed, &()).await.unwrap();
-        assert_eq!(observe().await.unwrap(), ReceiptObservation::Completed(serde_json::Value::Null));
+        complete_on_database(&database, reclaimed, &())
+            .await
+            .unwrap();
+        assert_eq!(
+            observe().await.unwrap(),
+            ReceiptObservation::Completed(serde_json::Value::Null)
+        );
 
-        let Admission::Run(failed) = admit(&database, scope, "comments", "failed", "delete_comment", &request).await.unwrap() else { panic!("new receipt") };
+        let Admission::Run(failed) = admit(
+            &database,
+            scope,
+            "comments",
+            "failed",
+            "delete_comment",
+            &request,
+        )
+        .await
+        .unwrap() else {
+            panic!("new receipt")
+        };
         let error = PortError::validation("test.invalid", "invalid");
         fail(&database, failed, &error).await.unwrap();
-        assert_eq!(observe_receipt(&database, scope, "comments", "failed", "delete_comment", &request).await.unwrap(), ReceiptObservation::Failed(error));
+        assert_eq!(
+            observe_receipt(
+                &database,
+                scope,
+                "comments",
+                "failed",
+                "delete_comment",
+                &request
+            )
+            .await
+            .unwrap(),
+            ReceiptObservation::Failed(error)
+        );
     }
 
     #[tokio::test]

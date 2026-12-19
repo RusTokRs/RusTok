@@ -148,7 +148,13 @@ impl MenuBindingService {
         let menu = match find_binding_in(&txn, tenant_id, channel_id, location).await? {
             Some(binding) => {
                 let mut menu = MenuService::new(self.db.clone())
-                    .get_in(&txn, tenant_id, &security, binding.menu_id, effective_locale)
+                    .get_in(
+                        &txn,
+                        tenant_id,
+                        &security,
+                        binding.menu_id,
+                        effective_locale,
+                    )
                     .await?;
                 menu.location = binding.location;
                 Some(menu)

@@ -175,7 +175,9 @@ impl CoreUpdateWorkers {
             (),
         );
         if recovery {
-            owner.authorize_native_recovery_workers(command.clone()).await
+            owner
+                .authorize_native_recovery_workers(command.clone())
+                .await
         } else {
             owner.authorize_native_workers(command.clone()).await
         }
@@ -212,7 +214,10 @@ impl ModuleStaticDistributionRolloutAuthorizer for WorkerAuthority {
         _: &DatabaseTransaction,
         command: &ModuleStaticNativeWorkerAuthorizationCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
-        if !self.recovery && self.decision.as_ref() == Some(command) && Utc::now() < command.expires_at {
+        if !self.recovery
+            && self.decision.as_ref() == Some(command)
+            && Utc::now() < command.expires_at
+        {
             Ok(())
         } else {
             Err(denied())
@@ -224,7 +229,10 @@ impl ModuleStaticDistributionRolloutAuthorizer for WorkerAuthority {
         _: &DatabaseTransaction,
         command: &ModuleStaticNativeWorkerAuthorizationCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
-        if self.recovery && self.decision.as_ref() == Some(command) && Utc::now() < command.expires_at {
+        if self.recovery
+            && self.decision.as_ref() == Some(command)
+            && Utc::now() < command.expires_at
+        {
             Ok(())
         } else {
             Err(denied())
@@ -334,10 +342,18 @@ mod tests {
         signed.payload.boot.process_id += 1;
         assert!(signed.verified_digest(&trusted, false).is_err());
         payload.contract = crate::CORE_UPDATE_LAUNCH_CONTRACT.into();
-        assert!(sign(payload.clone()).verified_digest(&trusted, false).is_err());
+        assert!(
+            sign(payload.clone())
+                .verified_digest(&trusted, false)
+                .is_err()
+        );
         payload.contract = CORE_UPDATE_WORKERS_CONTRACT.into();
         payload.expires_at = now + chrono::Duration::seconds(31);
-        assert!(sign(payload.clone()).verified_digest(&trusted, false).is_err());
+        assert!(
+            sign(payload.clone())
+                .verified_digest(&trusted, false)
+                .is_err()
+        );
         payload.expires_at = now - chrono::Duration::seconds(1);
         assert!(sign(payload).verified_digest(&trusted, false).is_err());
     }

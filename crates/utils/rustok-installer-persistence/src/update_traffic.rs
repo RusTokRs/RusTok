@@ -132,7 +132,9 @@ impl CoreUpdateTrafficHost<'_> {
         let owner = ModuleControlPlane::new(db)
             .static_distribution_rollout(TrafficAuthority(None, recovery), ());
         let plan = if recovery {
-            owner.inspect_native_recovery_traffic_plan(observation).await
+            owner
+                .inspect_native_recovery_traffic_plan(observation)
+                .await
         } else {
             owner.inspect_native_traffic_plan(observation).await
         }
@@ -245,7 +247,9 @@ impl CoreUpdateTraffic {
         let owner = ModuleControlPlane::new(db)
             .static_distribution_rollout(TrafficAuthority(Some(command.clone()), recovery), ());
         if recovery {
-            owner.authorize_native_recovery_traffic(command.clone()).await
+            owner
+                .authorize_native_recovery_traffic(command.clone())
+                .await
         } else {
             owner.authorize_native_traffic(command.clone()).await
         }
@@ -384,13 +388,29 @@ mod tests {
                 signature: STANDARD.encode(signer.sign(&bytes).to_bytes()),
             }
         };
-        assert!(sign(payload.clone()).verified_digest(&key, now, true).is_err());
+        assert!(
+            sign(payload.clone())
+                .verified_digest(&key, now, true)
+                .is_err()
+        );
         let mut recovery = payload.clone();
         recovery.contract = CORE_RECOVERY_TRAFFIC_CONTRACT.into();
-        assert!(sign(recovery.clone()).verified_digest(&key, now, true).is_ok());
-        assert!(sign(recovery.clone()).verified_digest(&key, now, false).is_err());
+        assert!(
+            sign(recovery.clone())
+                .verified_digest(&key, now, true)
+                .is_ok()
+        );
+        assert!(
+            sign(recovery.clone())
+                .verified_digest(&key, now, false)
+                .is_err()
+        );
         recovery.allow_degraded = true;
-        assert!(sign(recovery.clone()).verified_digest(&key, now, true).is_err());
+        assert!(
+            sign(recovery.clone())
+                .verified_digest(&key, now, true)
+                .is_err()
+        );
         recovery.allow_degraded = false;
         recovery.observation.status = ModuleStaticNativeReadinessStatus::Degraded;
         assert!(sign(recovery).verified_digest(&key, now, true).is_err());
@@ -399,13 +419,29 @@ mod tests {
         signed.payload.observation.loopback_port += 1;
         assert!(signed.verified_digest(&key, now, false).is_err());
         payload.observation.status = ModuleStaticNativeReadinessStatus::Degraded;
-        assert!(sign(payload.clone()).verified_digest(&key, now, false).is_err());
+        assert!(
+            sign(payload.clone())
+                .verified_digest(&key, now, false)
+                .is_err()
+        );
         payload.allow_degraded = true;
-        assert!(sign(payload.clone()).verified_digest(&key, now, false).is_ok());
+        assert!(
+            sign(payload.clone())
+                .verified_digest(&key, now, false)
+                .is_ok()
+        );
         payload.expires_at = now + chrono::Duration::seconds(11);
-        assert!(sign(payload.clone()).verified_digest(&key, now, false).is_err());
+        assert!(
+            sign(payload.clone())
+                .verified_digest(&key, now, false)
+                .is_err()
+        );
         payload.expires_at = now;
-        assert!(sign(payload.clone()).verified_digest(&key, now, false).is_err());
+        assert!(
+            sign(payload.clone())
+                .verified_digest(&key, now, false)
+                .is_err()
+        );
         payload.expires_at = now + chrono::Duration::seconds(5);
         payload.contract = crate::CORE_UPDATE_WORKERS_CONTRACT.into();
         assert!(sign(payload).verified_digest(&key, now, false).is_err());

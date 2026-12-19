@@ -5,8 +5,7 @@ use uuid::Uuid;
 
 use rustok_seo_targets::{
     ProductCategorySeoCopy, ProductCategorySeoCopyReader, ProductCategorySeoImageReader,
-    SeoBulkSummaryPage,
-    SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
+    SeoBulkSummaryPage, SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
     SeoSitemapCandidateRecord, SeoTargetAlternateRoute, SeoTargetBulkPageRequest,
     SeoTargetCapabilities, SeoTargetError, SeoTargetLoadRequest, SeoTargetOpenGraphRecord,
     SeoTargetProvider, SeoTargetResult as AnyResult, SeoTargetRouteResolveRequest,
@@ -83,16 +82,22 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
             let reader = runtime
                 .runtime_extensions
                 .get::<std::sync::Arc<dyn ProductCategorySeoCopyReader>>()
-                .ok_or_else(|| SeoTargetError::provider("Product Category SEO reader is unavailable"))?;
+                .ok_or_else(|| {
+                    SeoTargetError::provider("Product Category SEO reader is unavailable")
+                })?;
             reader
-                .read_copy(runtime, request.tenant_id, category.id, &category.effective_locale)
+                .read_copy(
+                    runtime,
+                    request.tenant_id,
+                    category.id,
+                    &category.effective_locale,
+                )
                 .await?
         } else {
             ProductCategorySeoCopy::default()
         };
-        let (title, description) = category_metadata(
-            &category.name, category.description.as_deref(), copy,
-        );
+        let (title, description) =
+            category_metadata(&category.name, category.description.as_deref(), copy);
         let route = format!("/categories/{}", category.slug);
 
         // Load all localized slugs to provide exact hreflang alternate routes
@@ -137,15 +142,17 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
                 .runtime_extensions
                 .get::<std::sync::Arc<dyn ProductCategorySeoImageReader>>()
             {
-                Some(reader) => reader
-                    .read_public_image(
-                        runtime,
-                        request,
-                        &category.effective_locale,
-                        category.cover_media_id.map(|id| id.into_uuid()),
-                        category.image_media_id.map(|id| id.into_uuid()),
-                    )
-                    .await,
+                Some(reader) => {
+                    reader
+                        .read_public_image(
+                            runtime,
+                            request,
+                            &category.effective_locale,
+                            category.cover_media_id.map(|id| id.into_uuid()),
+                            category.image_media_id.map(|id| id.into_uuid()),
+                        )
+                        .await
+                }
                 None => None,
             }
         } else {
@@ -423,10 +430,22 @@ mod category_route_tests {
 
     #[test]
     fn route_parser_claims_only_category_paths() {
-        for path in ["/categories/shoes", "category/shoes/", "/categories/shoes?q=1#top", "/categories/shoes#top"] {
+        for path in [
+            "/categories/shoes",
+            "category/shoes/",
+            "/categories/shoes?q=1#top",
+            "/categories/shoes#top",
+        ] {
             assert_eq!(category_route_slug(path), Some("shoes"));
         }
-        for path in ["shoes", "/shoes", "/products/shoes", "/categories/", "/categories/a/b", "/"] {
+        for path in [
+            "shoes",
+            "/shoes",
+            "/products/shoes",
+            "/categories/",
+            "/categories/a/b",
+            "/",
+        ] {
             assert_eq!(category_route_slug(path), None);
         }
     }
@@ -448,31 +467,97 @@ mod category_route_tests {
         let fr = Uuid::new_v4();
         let txn = db.begin().await.expect("transaction");
         for (id, scope, locale, key, aliases, position) in [
-            (en, "product", "en", "english", vec!["old-shoes".to_string()], 0),
+            (
+                en,
+                "product",
+                "en",
+                "english",
+                vec!["old-shoes".to_string()],
+                0,
+            ),
             (fr, "product", "fr", "french", vec![], 1),
         ] {
-            crate::sync_module_category_in_tx(&txn, tenant, crate::SyncModuleCategoryInput {
-                category_id: id, module_scope: scope.to_string(), canonical_key: key.to_string(),
-                locale: locale.to_string(), name: key.to_string(), slug: "shoes".to_string(),
-                aliases, description: None, parent_id: None, position, icon_key: None, color: None,
-            }).await.expect("category sync");
+            crate::sync_module_category_in_tx(
+                &txn,
+                tenant,
+                crate::SyncModuleCategoryInput {
+                    category_id: id,
+                    module_scope: scope.to_string(),
+                    canonical_key: key.to_string(),
+                    locale: locale.to_string(),
+                    name: key.to_string(),
+                    slug: "shoes".to_string(),
+                    aliases,
+                    description: None,
+                    parent_id: None,
+                    position,
+                    icon_key: None,
+                    color: None,
+                },
+            )
+            .await
+            .expect("category sync");
         }
         txn.commit().await.expect("commit");
-        assert_eq!(resolve_category_seo_route(&db, tenant, "fr", "en", "shoes").await.unwrap(), Some(fr));
-        assert_eq!(resolve_category_seo_route(&db, tenant, "de", "en", "shoes").await.unwrap(), Some(en));
-        assert_eq!(resolve_category_seo_route(&db, tenant, "en", "en", "old-shoes").await.unwrap(), Some(en));
-        assert_eq!(resolve_category_seo_route(&db, Uuid::new_v4(), "en", "en", "shoes").await.unwrap(), None);
+        assert_eq!(
+            resolve_category_seo_route(&db, tenant, "fr", "en", "shoes")
+                .await
+                .unwrap(),
+            Some(fr)
+        );
+        assert_eq!(
+            resolve_category_seo_route(&db, tenant, "de", "en", "shoes")
+                .await
+                .unwrap(),
+            Some(en)
+        );
+        assert_eq!(
+            resolve_category_seo_route(&db, tenant, "en", "en", "old-shoes")
+                .await
+                .unwrap(),
+            Some(en)
+        );
+        assert_eq!(
+            resolve_category_seo_route(&db, Uuid::new_v4(), "en", "en", "shoes")
+                .await
+                .unwrap(),
+            None
+        );
 
         let txn = db.begin().await.expect("transaction");
-        crate::sync_module_category_in_tx(&txn, tenant, crate::SyncModuleCategoryInput {
-            category_id: Uuid::new_v4(), module_scope: "blog".to_string(),
-            canonical_key: "blog-shoes".to_string(), locale: "en".to_string(),
-            name: "Blog shoes".to_string(), slug: "shoes".to_string(), aliases: vec![],
-            description: None, parent_id: None, position: 0, icon_key: None, color: None,
-        }).await.expect("second scope category");
+        crate::sync_module_category_in_tx(
+            &txn,
+            tenant,
+            crate::SyncModuleCategoryInput {
+                category_id: Uuid::new_v4(),
+                module_scope: "blog".to_string(),
+                canonical_key: "blog-shoes".to_string(),
+                locale: "en".to_string(),
+                name: "Blog shoes".to_string(),
+                slug: "shoes".to_string(),
+                aliases: vec![],
+                description: None,
+                parent_id: None,
+                position: 0,
+                icon_key: None,
+                color: None,
+            },
+        )
+        .await
+        .expect("second scope category");
         txn.commit().await.expect("commit");
-        assert_eq!(resolve_category_seo_route(&db, tenant, "en", "fr", "shoes").await.unwrap(), None);
-        assert_eq!(resolve_category_seo_route(&db, tenant, "fr", "en", "shoes").await.unwrap(), Some(fr));
+        assert_eq!(
+            resolve_category_seo_route(&db, tenant, "en", "fr", "shoes")
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_category_seo_route(&db, tenant, "fr", "en", "shoes")
+                .await
+                .unwrap(),
+            Some(fr)
+        );
     }
 }
 
@@ -481,10 +566,12 @@ fn category_metadata(
     description: Option<&str>,
     copy: ProductCategorySeoCopy,
 ) -> (String, Option<String>) {
-    let title = copy.meta_title
+    let title = copy
+        .meta_title
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| name.to_owned());
-    let description = copy.meta_description
+    let description = copy
+        .meta_description
         .filter(|value| !value.trim().is_empty())
         .or_else(|| description.map(str::to_owned));
     (title, description)
@@ -496,15 +583,23 @@ mod category_metadata_tests {
 
     #[test]
     fn product_copy_overrides_each_fallback_field_independently() {
-        let result = category_metadata("Shoes", Some("Catalog copy"), ProductCategorySeoCopy {
-            meta_title: Some("Buy shoes".into()),
-            meta_description: None,
-        });
+        let result = category_metadata(
+            "Shoes",
+            Some("Catalog copy"),
+            ProductCategorySeoCopy {
+                meta_title: Some("Buy shoes".into()),
+                meta_description: None,
+            },
+        );
         assert_eq!(result, ("Buy shoes".into(), Some("Catalog copy".into())));
-        let result = category_metadata("Shoes", Some("Catalog copy"), ProductCategorySeoCopy {
-            meta_title: Some("   ".into()),
-            meta_description: Some("SEO copy".into()),
-        });
+        let result = category_metadata(
+            "Shoes",
+            Some("Catalog copy"),
+            ProductCategorySeoCopy {
+                meta_title: Some("   ".into()),
+                meta_description: Some("SEO copy".into()),
+            },
+        );
         assert_eq!(result, ("Shoes".into(), Some("SEO copy".into())));
         assert_eq!(
             category_metadata("Shoes", None, ProductCategorySeoCopy::default()),

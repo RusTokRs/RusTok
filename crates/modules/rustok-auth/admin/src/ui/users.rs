@@ -1,11 +1,11 @@
 use leptos::prelude::*;
-use rustok_forms_leptos::{FormField, FormInput, FormLabel};
 use leptos::task::spawn_local;
 use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_query_map};
 use leptos_use::use_debounce_fn;
 use rustok_auth_ui::model::ClientAuthScope;
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_forms_leptos::{FormField, FormInput, FormLabel};
 use rustok_grid_leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Badge, BadgeVariant, Select, SelectOption};
@@ -207,8 +207,13 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
         move |(key, token_value, tenant_value)| async move {
             let result = if key.1 {
                 fetch_users(
-                    key.3, key.4, key.5.clone(), key.6.clone(), key.7.clone(),
-                    token_value, tenant_value,
+                    key.3,
+                    key.4,
+                    key.5.clone(),
+                    key.6.clone(),
+                    key.7.clone(),
+                    token_value,
+                    tenant_value,
                 )
                 .await
                 .map(Some)
@@ -220,7 +225,8 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
     );
     let current_users = Signal::derive(move || {
         let expected = list_key.get();
-        users_resource.get()
+        users_resource
+            .get()
             .filter(|(key, _)| *key == expected)
             .map(|(_, result)| result)
     });
@@ -546,7 +552,9 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                     }
                     set_created.set(true);
                 }
-                Err(failure @ (UserCreationFailure::InvalidInput | UserCreationFailure::Rejected)) => {
+                Err(
+                    failure @ (UserCreationFailure::InvalidInput | UserCreationFailure::Rejected),
+                ) => {
                     let message = match failure {
                         UserCreationFailure::InvalidInput => t_local(
                             "users.create.invalidInput",

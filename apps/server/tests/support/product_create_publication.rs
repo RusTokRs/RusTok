@@ -271,8 +271,15 @@ async fn verify_create_publication(url: &str) -> TestResult<()> {
             }
         }
         super::product_axes_browser::verify(
-            url, &db, tenant, &collision, &apply_products, (run_next, run_leptos), (&catalog, actor),
-        ).await?;
+            url,
+            &db,
+            tenant,
+            &collision,
+            &apply_products,
+            (run_next, run_leptos),
+            (&catalog, actor),
+        )
+        .await?;
     }
     verify_product_local_size_subset(&db, &catalog, tenant, actor, input.clone()).await?;
     verify_draft_creator_cannot_change_shared_options(&db, &catalog, tenant, input.clone()).await?;
@@ -297,22 +304,30 @@ async fn verify_product_local_size_subset(
         }
         draft
     };
-    let peer = catalog.create_product(tenant, actor, create("shared-size-peer")).await?;
+    let peer = catalog
+        .create_product(tenant, actor, create("shared-size-peer"))
+        .await?;
     let mut source = create("shared-size-source");
     // A does not use Large, but B's second SKU does. Both start with both allowed values.
-    let source_size = source.variants[1].axis_values.iter_mut()
-        .find(|value| value.attribute_id == SIZE).ok_or("missing source Size assignment")?;
+    let source_size = source.variants[1]
+        .axis_values
+        .iter_mut()
+        .find(|value| value.attribute_id == SIZE)
+        .ok_or("missing source Size assignment")?;
     source_size.option_id = SMALL;
     let source = catalog.create_product(tenant, actor, source).await?;
     assert_eq!(source.primary_category_id, peer.primary_category_id);
     let peer_before = serde_json::to_value(catalog.get_product(tenant, peer.id).await?)?;
     let dictionary_large = || async {
-        let row = db.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT code, archived_at IS NULL AS active FROM product_attribute_options
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT code, archived_at IS NULL AS active FROM product_attribute_options
              WHERE tenant_id = $1 AND attribute_id = $2 AND id = $3",
-            [tenant.into(), SIZE.into(), LARGE.into()],
-        )).await?.ok_or("shared Large disappeared from the dictionary")?;
+                [tenant.into(), SIZE.into(), LARGE.into()],
+            ))
+            .await?
+            .ok_or("shared Large disappeared from the dictionary")?;
         Ok::<_, Box<dyn Error + Send + Sync>>((
             row.try_get::<String>("", "code")?,
             row.try_get::<bool>("", "active")?,
@@ -322,24 +337,49 @@ async fn verify_product_local_size_subset(
     assert!(shared_before.1);
     let mut update = SetVariantAxesInput {
         axes: vec![
-            VariantAxisInput { attribute_id: COLOR, position: 0, allowed_option_ids: vec![RED, BLUE] },
-            VariantAxisInput { attribute_id: SIZE, position: 1, allowed_option_ids: vec![SMALL] },
+            VariantAxisInput {
+                attribute_id: COLOR,
+                position: 0,
+                allowed_option_ids: vec![RED, BLUE],
+            },
+            VariantAxisInput {
+                attribute_id: SIZE,
+                position: 1,
+                allowed_option_ids: vec![SMALL],
+            },
         ],
         expected_state: None,
         reassignments: vec![],
     };
-    let preview = catalog.preview_variant_axes(tenant, source.id, update.clone()).await?;
+    let preview = catalog
+        .preview_variant_axes(tenant, source.id, update.clone())
+        .await?;
     assert!(preview.can_apply && preview.has_changes && preview.conflicts.is_empty());
     update.expected_state = Some(preview.state_token);
-    catalog.set_variant_axes(tenant, actor, source.id, update).await?;
+    catalog
+        .set_variant_axes(tenant, actor, source.id, update)
+        .await?;
 
     let narrowed = catalog.get_product(tenant, source.id).await?;
-    let allowed = &narrowed.variant_axes.iter().find(|axis| axis.attribute_id == SIZE)
-        .ok_or("source Size axis missing")?.allowed_values;
-    assert_eq!(allowed.iter().map(|value| value.option_id).collect::<Vec<_>>(), [SMALL]);
+    let allowed = &narrowed
+        .variant_axes
+        .iter()
+        .find(|axis| axis.attribute_id == SIZE)
+        .ok_or("source Size axis missing")?
+        .allowed_values;
+    assert_eq!(
+        allowed
+            .iter()
+            .map(|value| value.option_id)
+            .collect::<Vec<_>>(),
+        [SMALL]
+    );
     assert_eq!(narrowed.variants.len(), 2);
     assert_eq!(narrowed.revision, source.revision + 1);
-    assert_eq!(serde_json::to_value(catalog.get_product(tenant, peer.id).await?)?, peer_before);
+    assert_eq!(
+        serde_json::to_value(catalog.get_product(tenant, peer.id).await?)?,
+        peer_before
+    );
     assert_eq!(dictionary_large().await?, shared_before);
     Ok(())
 }
@@ -360,7 +400,10 @@ async fn verify_variant_capacity(
         EntityKey, EntityName, FieldName, IndexMutation, IndexSourceLoadRequest,
         IndexSourceScanRequest, IndexValue, ModuleName, SchemaRef, SchemaVersion,
     };
-    use std::{collections::{BTreeMap, BTreeSet}, time::Instant};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        time::Instant,
+    };
 
     let registry = rustok_core::ModuleRegistry::new()
         .register(IndexModule)
@@ -368,28 +411,37 @@ async fn verify_variant_capacity(
         .register(rustok_product::ProductModule);
     let mut extensions = rustok_distribution::build_runtime_extensions(&registry)?;
     materialize_postgres_index_sources(&mut extensions, db.clone())?;
-    let sources = materialize_index_source_registry(&extensions)?
-        .ok_or("missing Index source registry")?;
-    let schemas = extensions.get::<SharedIndexSchemaRegistry>()
+    let sources =
+        materialize_index_source_registry(&extensions)?.ok_or("missing Index source registry")?;
+    let schemas = extensions
+        .get::<SharedIndexSchemaRegistry>()
         .ok_or("missing Index schema registry")?;
     let schema_ref = SchemaRef {
         module: ModuleName::new("rustok-product")?,
         entity: EntityName::new("product_variant")?,
         version: SchemaVersion::new(2),
     };
-    let schema = &schemas.registry().iter()
+    let schema = &schemas
+        .registry()
+        .iter()
         .find(|registered| registered.schema.reference == schema_ref)
-        .ok_or("missing ProductVariant Index schema")?.schema;
-    PostgresSchemaRegistrationStore::new(db.clone()).register(tenant, schema).await?;
+        .ok_or("missing ProductVariant Index schema")?
+        .schema;
+    PostgresSchemaRegistrationStore::new(db.clone())
+        .register(tenant, schema)
+        .await?;
     let sink = PostgresMutationStore::new(db.clone());
     let axis_terms = FieldName::new("axis_terms")?;
     let load = |ids: &BTreeSet<Uuid>| {
-        let keys = ids.iter().map(|id| EntityKey {
-            tenant_id: tenant,
-            schema: schema_ref.clone(),
-            entity_id: *id,
-            locale: None,
-        }).collect();
+        let keys = ids
+            .iter()
+            .map(|id| EntityKey {
+                tenant_id: tenant,
+                schema: schema_ref.clone(),
+                entity_id: *id,
+                locale: None,
+            })
+            .collect();
         let sources = &sources;
         async move {
             let request = IndexSourceLoadRequest::new(keys)?;
@@ -398,7 +450,9 @@ async fn verify_variant_capacity(
         }
     };
 
-    let category = template.primary_category_id.ok_or("capacity fixture category missing")?;
+    let category = template
+        .primary_category_id
+        .ok_or("capacity fixture category missing")?;
     let material = Uuid::new_v4();
     // Seed only the dictionary and its category policy. All product and SKU rows
     // must be created through the normal bounded owner commands.
@@ -409,12 +463,16 @@ async fn verify_variant_capacity(
          INSERT INTO category_attributes
             (id, tenant_id, category_id, attribute_id, is_required, variant_axis_policy)
          VALUES (gen_random_uuid(), '{tenant}', '{category}', '{material}', FALSE, 'allowed');"
-    )).await?;
+    ))
+    .await?;
     let mut axes = Vec::new();
-    for (position, (attribute, code, count)) in
-        [(COLOR, "color", 20), (SIZE, "size", 10), (material, "material", 3)]
-            .into_iter()
-            .enumerate()
+    for (position, (attribute, code, count)) in [
+        (COLOR, "color", 20),
+        (SIZE, "size", 10),
+        (material, "material", 3),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let mut allowed_option_ids = Vec::new();
         for option in 0..count {
@@ -422,7 +480,8 @@ async fn verify_variant_capacity(
             txn.execute_unprepared(&format!(
                 "INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code, position)
                  VALUES ('{id}', '{tenant}', '{attribute}', 'capacity-{code}-{option}', {option});"
-            )).await?;
+            ))
+            .await?;
             allowed_option_ids.push(id);
         }
         axes.push(VariantAxisInput {
@@ -463,18 +522,26 @@ async fn verify_variant_capacity(
     };
     let context = |operation: &str, count: usize| {
         let key = format!("capacity-{operation}-{count}");
-        PortContext::new(tenant.to_string(), PortActor::user(actor.to_string()), "en", &key)
-            .with_idempotency_key(&key)
-            .with_deadline(Duration::from_secs(60))
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            &key,
+        )
+        .with_idempotency_key(&key)
+        .with_deadline(Duration::from_secs(60))
     };
     let counts = || async {
-        let row = db.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT
              (SELECT COUNT(*) FROM products WHERE tenant_id = $1) AS products,
              (SELECT COUNT(*) FROM product_variants WHERE tenant_id = $1) AS variants",
-            [tenant.into()],
-        )).await?.ok_or("missing capacity counts")?;
+                [tenant.into()],
+            ))
+            .await?
+            .ok_or("missing capacity counts")?;
         Ok::<_, Box<dyn Error + Send + Sync>>((
             row.try_get::<i64>("", "products")?,
             row.try_get::<i64>("", "variants")?,
@@ -485,17 +552,29 @@ async fn verify_variant_capacity(
     for count in [255, 256] {
         let started = Instant::now();
         let product = ProductCatalogCommandPort::create_product(
-            catalog, context("create", count), input(count),
-        ).await?;
+            catalog,
+            context("create", count),
+            input(count),
+        )
+        .await?;
         let create_elapsed = started.elapsed();
         assert_eq!(product.variants.len(), count);
         let ids: BTreeSet<_> = product.variants.iter().map(|sku| sku.id).collect();
         assert_eq!(ids.len(), count);
         let before_index = load(&ids).await?;
         assert_eq!(before_index.len(), count);
-        assert_eq!(before_index.iter().map(|row| row.key().entity_id).collect::<BTreeSet<_>>(), ids);
+        assert_eq!(
+            before_index
+                .iter()
+                .map(|row| row.key().entity_id)
+                .collect::<BTreeSet<_>>(),
+            ids
+        );
 
-        let mut proposal = SetVariantAxesInput { axes: axes.clone(), ..Default::default() };
+        let mut proposal = SetVariantAxesInput {
+            axes: axes.clone(),
+            ..Default::default()
+        };
         // A zero beyond index zero asks the owner for a default position.
         // Put Size at index zero so its requested zero is explicit.
         proposal.axes.swap(0, 1);
@@ -503,35 +582,75 @@ async fn verify_variant_capacity(
             axis.position = position as i32;
         }
         let started = Instant::now();
-        let preview = catalog.preview_variant_axes(tenant, product.id, proposal.clone()).await?;
+        let preview = catalog
+            .preview_variant_axes(tenant, product.id, proposal.clone())
+            .await?;
         let preview_elapsed = started.elapsed();
         assert!(preview.can_apply && preview.has_changes && preview.conflicts.is_empty());
         assert_eq!(preview.variant_count as usize, count);
         assert_eq!(preview.variants.len(), count);
-        assert_eq!(preview.variants.iter().map(|sku| sku.variant_id).collect::<BTreeSet<_>>(), ids);
-        assert!(preview.variants.iter().all(|sku| sku.current_values == sku.proposed_values));
+        assert_eq!(
+            preview
+                .variants
+                .iter()
+                .map(|sku| sku.variant_id)
+                .collect::<BTreeSet<_>>(),
+            ids
+        );
+        assert!(
+            preview
+                .variants
+                .iter()
+                .all(|sku| sku.current_values == sku.proposed_values)
+        );
         let preview_bytes = serde_json::to_vec(&preview)?.len();
 
         proposal.expected_state = Some(preview.state_token);
         let started = Instant::now();
         let applied = ProductCatalogCommandPort::set_variant_axes(
-            catalog, context("apply", count), product.id, proposal.clone(),
-        ).await?;
+            catalog,
+            context("apply", count),
+            product.id,
+            proposal.clone(),
+        )
+        .await?;
         let apply_elapsed = started.elapsed();
         let replay = ProductCatalogCommandPort::set_variant_axes(
-            catalog, context("apply", count), product.id, proposal,
-        ).await?;
-        assert_eq!(serde_json::to_value(&applied)?, serde_json::to_value(&replay)?);
+            catalog,
+            context("apply", count),
+            product.id,
+            proposal,
+        )
+        .await?;
+        assert_eq!(
+            serde_json::to_value(&applied)?,
+            serde_json::to_value(&replay)?
+        );
         let document = catalog.get_product(tenant, product.id).await?;
         assert_eq!(document.revision, product.revision + 1);
-        assert_eq!(document.variants.iter().map(|sku| sku.id).collect::<BTreeSet<_>>(), ids);
         assert_eq!(
-            document.variant_axes.iter().map(|axis| (axis.attribute_id, axis.position)).collect::<Vec<_>>(),
+            document
+                .variants
+                .iter()
+                .map(|sku| sku.id)
+                .collect::<BTreeSet<_>>(),
+            ids
+        );
+        assert_eq!(
+            document
+                .variant_axes
+                .iter()
+                .map(|axis| (axis.attribute_id, axis.position))
+                .collect::<Vec<_>>(),
             [(SIZE, 0), (COLOR, 1), (material, 2)],
         );
         for sku in &document.variants {
             let sku_code = sku.sku.as_deref().ok_or("capacity SKU code missing")?;
-            let index: usize = sku_code.rsplit_once('-').ok_or("bad capacity SKU code")?.1.parse()?;
+            let index: usize = sku_code
+                .rsplit_once('-')
+                .ok_or("bad capacity SKU code")?
+                .1
+                .parse()?;
             let grid = (index * 7) % 600;
             let expected_title = format!(
                 "capacity-size-{} / capacity-color-{} / capacity-material-{}",
@@ -541,7 +660,9 @@ async fn verify_variant_capacity(
             );
             assert_eq!(sku.title, expected_title);
             assert_eq!(
-                sku.translations.iter().find(|copy| copy.locale == "en")
+                sku.translations
+                    .iter()
+                    .find(|copy| copy.locale == "en")
                     .and_then(|copy| copy.title.as_deref()),
                 Some(expected_title.as_str()),
             );
@@ -549,40 +670,62 @@ async fn verify_variant_capacity(
 
         let after_index = load(&ids).await?;
         assert_eq!(after_index.len(), count);
-        let before_by_id: BTreeMap<_, _> =
-            before_index.iter().map(|row| (row.key().entity_id, row)).collect();
+        let before_by_id: BTreeMap<_, _> = before_index
+            .iter()
+            .map(|row| (row.key().entity_id, row))
+            .collect();
         let variants_by_id: BTreeMap<_, _> =
             document.variants.iter().map(|sku| (sku.id, sku)).collect();
         for after in &after_index {
             let id = after.key().entity_id;
-            let before = before_by_id.get(&id).ok_or("Index replay added an unknown SKU")?;
+            let before = before_by_id
+                .get(&id)
+                .ok_or("Index replay added an unknown SKU")?;
             assert!(after.source_version() > before.source_version());
-            let (IndexMutation::Upsert { record: old, .. }, IndexMutation::Upsert { record: new, .. }) =
-                (*before, after)
+            let (
+                IndexMutation::Upsert { record: old, .. },
+                IndexMutation::Upsert { record: new, .. },
+            ) = (*before, after)
             else {
                 return Err("live SKU returned a tombstone during reorder".into());
             };
             assert_eq!(old.fields, new.fields);
-            let sku = variants_by_id.get(&id).ok_or("Index returned an unknown SKU")?;
-            let mut expected: Vec<_> = sku.axis_values.iter().map(|value| {
-                format!("{}:{}", value.attribute_id, value.option_id)
-            }).collect();
+            let sku = variants_by_id
+                .get(&id)
+                .ok_or("Index returned an unknown SKU")?;
+            let mut expected: Vec<_> = sku
+                .axis_values
+                .iter()
+                .map(|value| format!("{}:{}", value.attribute_id, value.option_id))
+                .collect();
             expected.sort();
-            assert_eq!(new.fields.get(&axis_terms), Some(&IndexValue::List(
-                expected.into_iter().map(IndexValue::String).collect(),
-            )));
+            assert_eq!(
+                new.fields.get(&axis_terms),
+                Some(&IndexValue::List(
+                    expected.into_iter().map(IndexValue::String).collect(),
+                ))
+            );
         }
         if count == 256 {
             let mut scanned = BTreeMap::new();
             let mut cursor = None;
             let mut pages = 0;
             loop {
-                let page = sources.scan(IndexSourceScanRequest::new(
-                    tenant, schema_ref.clone(), cursor, 127,
-                )?).await?;
+                let page = sources
+                    .scan(IndexSourceScanRequest::new(
+                        tenant,
+                        schema_ref.clone(),
+                        cursor,
+                        127,
+                    )?)
+                    .await?;
                 pages += 1;
                 assert!(pages <= 8, "cursor did not terminate on bounded fixture");
-                for row in page.mutations().iter().filter(|row| ids.contains(&row.key().entity_id)) {
+                for row in page
+                    .mutations()
+                    .iter()
+                    .filter(|row| ids.contains(&row.key().entity_id))
+                {
                     assert!(scanned.insert(row.key().entity_id, row.clone()).is_none());
                 }
                 if let Some(next) = page.next_cursor() {
@@ -592,12 +735,19 @@ async fn verify_variant_capacity(
                 }
             }
             assert!(pages > 1);
-            assert_eq!(scanned, after_index.iter().map(|row| (row.key().entity_id, row.clone())).collect());
+            assert_eq!(
+                scanned,
+                after_index
+                    .iter()
+                    .map(|row| (row.key().entity_id, row.clone()))
+                    .collect()
+            );
 
             // Install representative mutations through the real PostgreSQL sink.
             // An exact re-delivery and a differently keyed stale delivery are distinct paths.
             let sample = after_index.last().ok_or("missing Index mutation sample")?;
-            let predecessor = *before_by_id.get(&sample.key().entity_id)
+            let predecessor = *before_by_id
+                .get(&sample.key().entity_id)
                 .ok_or("missing Index predecessor")?;
             let source = "product-variant-capacity-fixture";
             let old = MutationDelivery::from_event(source, (*predecessor).clone())?;
@@ -605,53 +755,95 @@ async fn verify_variant_capacity(
             let stale = MutationDelivery::new(source, "stale-predecessor", (*predecessor).clone())?;
             let schema_registry = schemas.registry();
             let current_version = sample.source_version();
-            assert_eq!(sink.apply(schema_registry, &old).await?,
-                MutationApplyOutcome::Applied { source_version: predecessor.source_version() });
-            assert_eq!(sink.apply(schema_registry, &new).await?,
-                MutationApplyOutcome::Applied { source_version: current_version });
-            assert_eq!(sink.apply(schema_registry, &new).await?,
-                MutationApplyOutcome::Duplicate { source_version: current_version });
-            assert_eq!(sink.apply(schema_registry, &stale).await?,
+            assert_eq!(
+                sink.apply(schema_registry, &old).await?,
+                MutationApplyOutcome::Applied {
+                    source_version: predecessor.source_version()
+                }
+            );
+            assert_eq!(
+                sink.apply(schema_registry, &new).await?,
+                MutationApplyOutcome::Applied {
+                    source_version: current_version
+                }
+            );
+            assert_eq!(
+                sink.apply(schema_registry, &new).await?,
+                MutationApplyOutcome::Duplicate {
+                    source_version: current_version
+                }
+            );
+            assert_eq!(
+                sink.apply(schema_registry, &stale).await?,
                 MutationApplyOutcome::StaleIgnored {
                     incoming_source_version: predecessor.source_version(),
                     current_source_version: current_version,
-                });
+                }
+            );
 
             let before = serde_json::to_value(&document)?;
-            let mut extra = input(257).variants.pop().ok_or("missing additional SKU fixture")?;
+            let mut extra = input(257)
+                .variants
+                .pop()
+                .ok_or("missing additional SKU fixture")?;
             extra.sku = Some("capacity-append-257".into());
-            let refused = catalog.create_variant(tenant, actor, product.id, extra).await;
-            assert!(matches!(refused, Err(CommerceError::Validation(ref message))
-                if message.contains("at most 256 variants")), "{refused:?}");
-            assert_eq!(serde_json::to_value(catalog.get_product(tenant, product.id).await?)?, before);
+            let refused = catalog
+                .create_variant(tenant, actor, product.id, extra)
+                .await;
+            assert!(
+                matches!(refused, Err(CommerceError::Validation(ref message))
+                if message.contains("at most 256 variants")),
+                "{refused:?}"
+            );
+            assert_eq!(
+                serde_json::to_value(catalog.get_product(tenant, product.id).await?)?,
+                before
+            );
         }
         catalog.publish_product(tenant, actor, product.id).await?;
         verify_variant_capacity_quote(db, tenant, product.id, count, &ids, peer_sku).await?;
-        if count == 256
-            && std::env::var("RUSTOK_PRODUCT_QUOTE_CAPACITY_HTTP").as_deref() == Ok("1")
+        if count == 256 && std::env::var("RUSTOK_PRODUCT_QUOTE_CAPACITY_HTTP").as_deref() == Ok("1")
         {
-            let selected = document.variants.iter().find(|sku| {
-                sku.sku.as_deref() == Some("capacity-256-255")
-            }).ok_or("missing final quote fixture SKU")?.id;
+            let selected = document
+                .variants
+                .iter()
+                .find(|sku| sku.sku.as_deref() == Some("capacity-256-255"))
+                .ok_or("missing final quote fixture SKU")?
+                .id;
             super::verify_capacity_quote_transports(
-                db_url, db, tenant, product.id, &ids, selected,
+                db_url,
+                db,
+                tenant,
+                product.id,
+                &ids,
+                selected,
                 peer_sku.ok_or("missing neighboring Product SKU")?,
                 &document.variants,
-            ).await?;
+            )
+            .await?;
         }
         peer_sku = ids.first().copied();
 
         eprintln!(
             "product variant capacity {count}: create={}ms preview={}ms apply={}ms preview_bytes={preview_bytes}",
-            create_elapsed.as_millis(), preview_elapsed.as_millis(), apply_elapsed.as_millis(),
+            create_elapsed.as_millis(),
+            preview_elapsed.as_millis(),
+            apply_elapsed.as_millis(),
         );
     }
     let before = counts().await?;
     for count in [257, 600] {
         let refused = catalog.create_product(tenant, actor, input(count)).await;
-        assert!(matches!(refused, Err(CommerceError::Validation(ref message))
-            if message.contains("at most 256 variants")), "{refused:?}");
-        assert_eq!(counts().await?, before, "over-limit create left rows behind");
+        assert!(
+            matches!(refused, Err(CommerceError::Validation(ref message))
+            if message.contains("at most 256 variants")),
+            "{refused:?}"
+        );
+        assert_eq!(
+            counts().await?,
+            before,
+            "over-limit create left rows behind"
+        );
     }
     Ok(())
 }
@@ -669,7 +861,10 @@ async fn verify_variant_capacity_quote(
         ProductCatalogReadRuntime, StorefrontProductProjectionRequest,
         StorefrontProductProjectionSubject,
     };
-    use std::{collections::{BTreeMap, BTreeSet}, time::Instant};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        time::Instant,
+    };
 
     let bus = TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(db.clone())));
     let runtime = ProductCatalogReadRuntime::in_process(db.clone(), bus.clone());
@@ -697,50 +892,98 @@ async fn verify_variant_capacity_quote(
     };
 
     let start = Instant::now();
-    let quote = pricing.resolve_product_prices(ctx(), request.clone()).await?;
+    let quote = pricing
+        .resolve_product_prices(ctx(), request.clone())
+        .await?;
     let quote_ms = start.elapsed().as_millis();
     let start = Instant::now();
-    let visible = runtime.read_port().read_storefront_product_projection(
-        ctx(),
-        StorefrontProductProjectionRequest {
-            subject: StorefrontProductProjectionSubject::ProductId { product_id },
-            locale: Some("en".into()),
-            fallback_locale: Some("en".into()),
-            public_channel_slug: quote.context.channel_slug.clone(),
-        },
-    ).await?.ok_or("published capacity Product is missing from storefront")?;
+    let visible = runtime
+        .read_port()
+        .read_storefront_product_projection(
+            ctx(),
+            StorefrontProductProjectionRequest {
+                subject: StorefrontProductProjectionSubject::ProductId { product_id },
+                locale: Some("en".into()),
+                fallback_locale: Some("en".into()),
+                public_channel_slug: quote.context.channel_slug.clone(),
+            },
+        )
+        .await?
+        .ok_or("published capacity Product is missing from storefront")?;
     let projection_ms = start.elapsed().as_millis();
     assert_eq!(quote.context, request.pricing);
     assert_eq!(quote.items.len(), count);
     assert_eq!(visible.variants.len(), count);
-    assert_eq!(visible.variants.iter().map(|sku| sku.id).collect::<BTreeSet<_>>(), *ids);
-    assert_eq!(quote.items.iter().map(|row| row.variant_id).collect::<BTreeSet<_>>(), *ids);
-    let mut quotes: BTreeMap<_, _> = quote.items.into_iter().map(|row| {
-        assert_eq!(row.product_id, product_id);
-        (row.variant_id, row.price)
-    }).collect();
+    assert_eq!(
+        visible
+            .variants
+            .iter()
+            .map(|sku| sku.id)
+            .collect::<BTreeSet<_>>(),
+        *ids
+    );
+    assert_eq!(
+        quote
+            .items
+            .iter()
+            .map(|row| row.variant_id)
+            .collect::<BTreeSet<_>>(),
+        *ids
+    );
+    let mut quotes: BTreeMap<_, _> = quote
+        .items
+        .into_iter()
+        .map(|row| {
+            assert_eq!(row.product_id, product_id);
+            (row.variant_id, row.price)
+        })
+        .collect();
     let final_code = format!("capacity-{count}-{}", count - 1);
-    assert_eq!(visible.variants.iter().filter(|sku| sku.sku.as_deref() == Some(&final_code)).count(), 1);
+    assert_eq!(
+        visible
+            .variants
+            .iter()
+            .filter(|sku| sku.sku.as_deref() == Some(&final_code))
+            .count(),
+        1
+    );
     for sku in &visible.variants {
-        let price = quotes.remove(&sku.id).flatten().ok_or("SKU missing effective price")?;
+        let price = quotes
+            .remove(&sku.id)
+            .flatten()
+            .ok_or("SKU missing effective price")?;
         assert_eq!(price.currency_code, "USD");
-        assert_eq!(price.amount, if sku.sku.as_deref() == Some(&final_code) { 37 } else { 19 }.into());
+        assert_eq!(
+            price.amount,
+            if sku.sku.as_deref() == Some(&final_code) {
+                37
+            } else {
+                19
+            }
+            .into()
+        );
     }
     assert!(quotes.is_empty());
 
     if let Some(peer) = peer_sku {
         let mut oversized = request.clone();
         oversized.variant_ids.push(peer);
-        let error = pricing.resolve_product_prices(ctx(), oversized).await
+        let error = pricing
+            .resolve_product_prices(ctx(), oversized)
+            .await
             .expect_err("the 257-SKU quote must be rejected before Product identity reads");
         assert_eq!(error.kind, PortErrorKind::Validation);
         assert_eq!(error.code, "pricing.batch_size_invalid");
         let mut mixed = request;
         mixed.variant_ids[0] = peer;
-        assert!(pricing.resolve_product_prices(ctx(), mixed).await.is_err(),
-            "a same-size request cannot substitute a real SKU from another Product");
+        assert!(
+            pricing.resolve_product_prices(ctx(), mixed).await.is_err(),
+            "a same-size request cannot substitute a real SKU from another Product"
+        );
     }
-    eprintln!("product variant quote capacity {count}: quote={quote_ms}ms projection={projection_ms}ms");
+    eprintln!(
+        "product variant quote capacity {count}: quote={quote_ms}ms projection={projection_ms}ms"
+    );
     Ok(())
 }
 
@@ -798,12 +1041,9 @@ async fn verify_draft_creator_cannot_change_shared_options(
     for (index, variant) in draft.variants.iter_mut().enumerate() {
         variant.sku = Some(format!("limited-creator-{index}"));
     }
-    let saved = ProductCatalogCommandPort::create_product(
-        catalog,
-        context("creator-product-draft"),
-        draft,
-    )
-    .await?;
+    let saved =
+        ProductCatalogCommandPort::create_product(catalog, context("creator-product-draft"), draft)
+            .await?;
     assert_eq!(saved.status, ProductStatus::Draft);
     assert_eq!(saved.variants.len(), 2);
     assert!(stored_option().await?.is_none());
@@ -814,7 +1054,9 @@ async fn verify_draft_creator_cannot_change_shared_options(
         option,
     )
     .await?;
-    let row = stored_option().await?.ok_or("manager option did not persist")?;
+    let row = stored_option()
+        .await?
+        .ok_or("manager option did not persist")?;
     assert_eq!(row.try_get::<Uuid>("", "id")?, allowed.id);
     Ok(())
 }
@@ -1180,7 +1422,9 @@ async fn verify_optional_axis_removal(
 }
 
 async fn attach_variant_images(
-    db: &DatabaseConnection, tenant: Uuid, product_id: Uuid,
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    product_id: Uuid,
 ) -> TestResult<()> {
     db.execute_unprepared(&format!(
         r#"
@@ -1200,7 +1444,9 @@ async fn attach_variant_images(
 }
 
 pub(super) async fn axis_preserved_links(
-    db: &DatabaseConnection, tenant: Uuid, product_id: Uuid,
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    product_id: Uuid,
 ) -> Result<Value, Box<dyn Error + Send + Sync>> {
     let row = db.query_one_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,

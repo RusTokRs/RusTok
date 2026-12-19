@@ -11,7 +11,8 @@ use rustok_core::{PermissionScope, SecurityContext};
 pub use rustok_taxonomy_ports::MAX_TAXONOMY_CATEGORY_DEPTH;
 
 use crate::dto::{
-    SetTaxonomyCategoryPlacementInput, TaxonomyCategoryPlacement, TaxonomyScopeType, TaxonomyTermKind,
+    SetTaxonomyCategoryPlacementInput, TaxonomyCategoryPlacement, TaxonomyScopeType,
+    TaxonomyTermKind,
 };
 use crate::entities::{taxonomy_category_hierarchy, taxonomy_term};
 use crate::error::{TaxonomyError, TaxonomyResult};

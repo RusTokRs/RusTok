@@ -74,7 +74,9 @@ fn DynamicFieldControl(
 ) -> impl IntoView {
     let mut field = field;
     let name = field.name.clone();
-    if field.label.is_none() { field.label = Some(name.clone()); }
+    if field.label.is_none() {
+        field.label = Some(name.clone());
+    }
     let name_for_val = name.clone();
     let value_sig =
         Signal::derive(move || values.with(|m| m.get(&name_for_val).cloned().unwrap_or_default()));
@@ -462,8 +464,12 @@ pub fn DynamicForm(
     class: String,
 ) -> impl IntoView {
     let initial = schema.initial_dynamic_payload(DynamicFormPayload {
-        values: values.map(|signal| signal.get_untracked()).unwrap_or_default(),
-        selections: selections.map(|signal| signal.get_untracked()).unwrap_or_default(),
+        values: values
+            .map(|signal| signal.get_untracked())
+            .unwrap_or_default(),
+        selections: selections
+            .map(|signal| signal.get_untracked())
+            .unwrap_or_default(),
     });
     let local_values = if let Some(signal) = values {
         signal.set(initial.values.clone());
@@ -471,8 +477,7 @@ pub fn DynamicForm(
     } else {
         RwSignal::new(initial.values.clone())
     };
-    let local_selections = selections
-        .unwrap_or_else(|| RwSignal::new(initial.selections.clone()));
+    let local_selections = selections.unwrap_or_else(|| RwSignal::new(initial.selections.clone()));
     let form_state = state;
 
     if let Some(tracker) = dirty_tracker {
@@ -586,7 +591,13 @@ mod tests {
                 <DynamicForm schema=schema state=second id_prefix="right" on_submit=Callback::new(|_| ()) />
             }.to_html()
         });
-        for id in ["left-title", "right-title", "left-tags-option-0", "right-tags-option-0", "left-title-message"] {
+        for id in [
+            "left-title",
+            "right-title",
+            "left-tags-option-0",
+            "right-tags-option-0",
+            "left-title-message",
+        ] {
             assert!(html.contains(&format!("id=\"{id}\"")));
         }
         assert_eq!(html.matches("name=\"title\"").count(), 2);

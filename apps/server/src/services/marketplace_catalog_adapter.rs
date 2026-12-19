@@ -531,12 +531,14 @@ fn map_setting_fields(
                         .map_err(|_| ModuleMarketplaceError::InvalidContract)?,
                 );
             }
-            let required_modules = crate::services::static_module_settings_admin::required_modules_for_setting(
-                module_slug, &key,
-            )
-            .iter()
-            .map(|slug| (*slug).to_owned())
-            .collect();
+            let required_modules =
+                crate::services::static_module_settings_admin::required_modules_for_setting(
+                    module_slug,
+                    &key,
+                )
+                .iter()
+                .map(|slug| (*slug).to_owned())
+                .collect();
             Ok(ModuleSettingField {
                 key,
                 required_modules,

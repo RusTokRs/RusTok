@@ -45,7 +45,6 @@ pub async fn enrich_native_cart_shipping(
     ))
 }
 
-
 #[derive(Clone, Debug)]
 pub struct StorefrontCartAddCommand {
     pub cart_id: Uuid,

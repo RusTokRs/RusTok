@@ -18,7 +18,9 @@ use crate::services::outbox_retention_worker::{
 };
 use rustok_api::HostAuthorityContext;
 use rustok_events_module::OutboxMetricsScrape;
-use sea_orm::{AccessMode, ConnectionTrait, DbBackend, IsolationLevel, Statement, TransactionTrait};
+use sea_orm::{
+    AccessMode, ConnectionTrait, DbBackend, IsolationLevel, Statement, TransactionTrait,
+};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -510,7 +512,10 @@ async fn render_search_metrics(ctx: &ServerRuntimeContext) -> String {
     let snapshot = async {
         let tx = if backend == DbBackend::Postgres {
             ctx.db()
-                .begin_with_config(Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly))
+                .begin_with_config(
+                    Some(IsolationLevel::RepeatableRead),
+                    Some(AccessMode::ReadOnly),
+                )
                 .await?
         } else {
             ctx.db().begin().await?
@@ -519,8 +524,11 @@ async fn render_search_metrics(ctx: &ServerRuntimeContext) -> String {
         let extensions = ctx.shared_get::<Arc<rustok_core::ModuleRuntimeExtensions>>();
         let pending = if let Some(extensions) = extensions {
             match rustok_search::SearchDiagnosticsService::bootstrap_pending_tenants(
-                &tx, extensions.as_ref(),
-            ).await {
+                &tx,
+                extensions.as_ref(),
+            )
+            .await
+            {
                 Ok(count) => Some(count),
                 Err(error) => {
                     warn!(%error, "failed to collect Search bootstrap pending metric");
@@ -538,7 +546,8 @@ async fn render_search_metrics(ctx: &ServerRuntimeContext) -> String {
             tx.rollback().await?;
         }
         Ok::<_, sea_orm::DbErr>((row, pending))
-    }.await;
+    }
+    .await;
 
     match snapshot {
         Ok((Some(row), pending)) => {
@@ -872,14 +881,23 @@ mod tests {
             let mut settings = RustokSettings::default();
             settings.runtime.host_mode = host_mode;
             let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
-            assert!(super::render_runtime_worker_metrics(&ctx)
-                .contains("rustok_runtime_worker_state{worker=\"event_forwarder\"} 0\n"));
+            assert!(
+                super::render_runtime_worker_metrics(&ctx)
+                    .contains("rustok_runtime_worker_state{worker=\"event_forwarder\"} 0\n")
+            );
             ctx.shared_insert(crate::services::event_bus::SharedEventBus(
                 std::sync::Arc::new(rustok_core::EventBus::new()),
             ));
             let payload = super::render_runtime_worker_metrics(&ctx);
-            assert!(payload.contains("rustok_runtime_worker_state{worker=\"event_forwarder\"} -1\n"));
-            assert_eq!(payload.matches("rustok_runtime_worker_state{worker=\"event_forwarder\"}").count(), 1);
+            assert!(
+                payload.contains("rustok_runtime_worker_state{worker=\"event_forwarder\"} -1\n")
+            );
+            assert_eq!(
+                payload
+                    .matches("rustok_runtime_worker_state{worker=\"event_forwarder\"}")
+                    .count(),
+                1
+            );
         }
     }
 
@@ -1218,16 +1236,26 @@ mod tests {
     #[async_trait::async_trait]
     impl rustok_search_ports::embedded::SearchConsistencyReadPort for MetricsOwner {
         async fn page(
-            &self, _tx: &sea_orm::DatabaseTransaction, _tenant: uuid::Uuid,
-            _after: Option<&rustok_search_ports::embedded::SearchConsistencyKey>, _limit: usize,
-        ) -> rustok_core::Result<Vec<rustok_search_ports::embedded::SearchConsistencyEntry>> {
+            &self,
+            _tx: &sea_orm::DatabaseTransaction,
+            _tenant: uuid::Uuid,
+            _after: Option<&rustok_search_ports::embedded::SearchConsistencyKey>,
+            _limit: usize,
+        ) -> rustok_core::Result<Vec<rustok_search_ports::embedded::SearchConsistencyEntry>>
+        {
             unreachable!("bootstrap metrics must not scan individual documents")
         }
 
         async fn source_tenant_page(
-            &self, _tx: &sea_orm::DatabaseTransaction, after: Option<uuid::Uuid>, limit: usize,
+            &self,
+            _tx: &sea_orm::DatabaseTransaction,
+            after: Option<uuid::Uuid>,
+            limit: usize,
         ) -> rustok_core::Result<Vec<uuid::Uuid>> {
-            Ok(self.0.iter().copied()
+            Ok(self
+                .0
+                .iter()
+                .copied()
                 .filter(|id| after.is_none_or(|after| *id > after))
                 .take(limit)
                 .collect())
@@ -1239,17 +1267,23 @@ mod tests {
         content: Option<Vec<uuid::Uuid>>,
         product: Option<Vec<uuid::Uuid>>,
     ) {
-        use rustok_search_ports::embedded::{ContentSearchConsistencyPort, ProductSearchConsistencyPort};
+        use rustok_search_ports::embedded::{
+            ContentSearchConsistencyPort, ProductSearchConsistencyPort,
+        };
         let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
         extensions.insert(rustok_search::SearchNativeProjectionScopes {
             content: content.is_some(),
             product: product.is_some(),
         });
         if let Some(ids) = content {
-            extensions.insert(ContentSearchConsistencyPort(std::sync::Arc::new(MetricsOwner(ids))));
+            extensions.insert(ContentSearchConsistencyPort(std::sync::Arc::new(
+                MetricsOwner(ids),
+            )));
         }
         if let Some(ids) = product {
-            extensions.insert(ProductSearchConsistencyPort(std::sync::Arc::new(MetricsOwner(ids))));
+            extensions.insert(ProductSearchConsistencyPort(std::sync::Arc::new(
+                MetricsOwner(ids),
+            )));
         }
         ctx.shared_insert(std::sync::Arc::new(extensions));
     }

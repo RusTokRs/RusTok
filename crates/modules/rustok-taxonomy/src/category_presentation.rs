@@ -1,15 +1,21 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{Action, PortContext, PortError, Resource};
-use rustok_core::{PermissionScope, SecurityContext, events::{ReliabilityLevel, TransactionalEventBus}};
+use rustok_core::{
+    PermissionScope, SecurityContext,
+    events::{ReliabilityLevel, TransactionalEventBus},
+};
 use rustok_events::{ContractEventEnvelope, TaxonomyCategoryMediaDetachedEvent};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    Condition, QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::{Expr, LockType},
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+    sea_query::{Expr, LockType},
 };
 use uuid::Uuid;
 
-use crate::category_media_assignments::{PreparedCategoryMediaAssignments, category_delete_detachments, ensure_legacy_change_allowed};
+use crate::category_media_assignments::{
+    PreparedCategoryMediaAssignments, category_delete_detachments, ensure_legacy_change_allowed,
+};
 use crate::dto::{
     SetTaxonomyCategoryPresentationInput, SetTaxonomyModuleCategoryImageInput,
     TaxonomyCategoryMediaId, TaxonomyCategoryPresentation, TaxonomyModuleCategoryImageTarget,
@@ -154,8 +160,13 @@ impl TaxonomyService {
         let txn = self.database().begin().await?;
         lock_category_for_presentation(&txn, tenant_id, term_id).await?;
         let existing = category_presentation_row(&txn, tenant_id, term_id).await?;
-        let input = SetTaxonomyCategoryPresentationInput { icon_key, color, ..input };
-        let result = persist_category_presentation(&txn, tenant_id, term_id, existing, input, None).await?;
+        let input = SetTaxonomyCategoryPresentationInput {
+            icon_key,
+            color,
+            ..input
+        };
+        let result =
+            persist_category_presentation(&txn, tenant_id, term_id, existing, input, None).await?;
         txn.commit().await?;
         Ok(result)
     }
@@ -173,17 +184,26 @@ impl TaxonomyService {
         media_validator: Option<&dyn TaxonomyCategoryMediaReferenceValidator>,
         retention: &dyn TaxonomyCategoryMediaRetentionPort,
     ) -> TaxonomyResult<TaxonomyCategoryPresentation> {
-        let events = self.event_bus().ok_or_else(|| TaxonomyError::internal(
-            "Retained Category presentation requires selected Events",
-        ))?;
+        let events = self.event_bus().ok_or_else(|| {
+            TaxonomyError::internal("Retained Category presentation requires selected Events")
+        })?;
         require_durable_category_media_events(events)?;
-        let prepared = self.prepare_retained_category_media_assignments(
-            tenant_id, security, term_id, &input, context, media_validator, retention,
-        ).await?;
+        let prepared = self
+            .prepare_retained_category_media_assignments(
+                tenant_id,
+                security,
+                term_id,
+                &input,
+                context,
+                media_validator,
+                retention,
+            )
+            .await?;
         let txn = self.database().begin().await?;
         let saved = apply_prepared_category_media_assignments_in_tx(
             &txn, tenant_id, term_id, prepared, events,
-        ).await?;
+        )
+        .await?;
         txn.commit().await?;
         Ok(saved)
     }
@@ -204,26 +224,55 @@ impl TaxonomyService {
     ) -> TaxonomyResult<PreparedCategoryMediaAssignments> {
         enforce_module_category_presentation_scope(security, Action::Update)?;
         require_retention_context(tenant_id, &context)?;
-        let revision = input.expected_revision.filter(|revision| *revision >= 0)
-            .ok_or_else(|| TaxonomyError::validation("Retained Category Media requires an explicit nonnegative revision"))?;
+        let revision = input
+            .expected_revision
+            .filter(|revision| *revision >= 0)
+            .ok_or_else(|| {
+                TaxonomyError::validation(
+                    "Retained Category Media requires an explicit nonnegative revision",
+                )
+            })?;
         // Reject invalid presentation input before acquiring any hold.
         let input = SetTaxonomyCategoryPresentationInput {
-            icon_key: input.icon_key.as_deref().map(normalize_taxonomy_category_icon_key).transpose()?.flatten(),
-            color: input.color.as_deref().map(normalize_taxonomy_category_color).transpose()?.flatten(),
+            icon_key: input
+                .icon_key
+                .as_deref()
+                .map(normalize_taxonomy_category_icon_key)
+                .transpose()?
+                .flatten(),
+            color: input
+                .color
+                .as_deref()
+                .map(normalize_taxonomy_category_color)
+                .transpose()?
+                .flatten(),
             ..(*input).clone()
         };
         let owner = load_category(self.database(), tenant_id, term_id).await?;
         if owner.scope_type != TaxonomyScopeType::Global {
-            return Err(TaxonomyError::forbidden("Module-owned Categories require the scoped owner preparation"));
+            return Err(TaxonomyError::forbidden(
+                "Module-owned Categories require the scoped owner preparation",
+            ));
         }
         let row = category_presentation_row(self.database(), tenant_id, term_id).await?;
         require_preparation_revision(row.as_ref(), revision)?;
         validate_changed_media_references(
-            media_validator, tenant_id, row.as_ref(), input.image_media_id, input.cover_media_id,
-        ).await?;
+            media_validator,
+            tenant_id,
+            row.as_ref(),
+            input.image_media_id,
+            input.cover_media_id,
+        )
+        .await?;
         PreparedCategoryMediaAssignments::prepare_durable(
-            self.database(), &owner, row.as_ref(), input, context, retention,
-        ).await
+            self.database(),
+            &owner,
+            row.as_ref(),
+            input,
+            context,
+            retention,
+        )
+        .await
     }
 
     /// Staged Product/module thumbnail preparation preserves the exact cover
@@ -240,22 +289,36 @@ impl TaxonomyService {
     ) -> TaxonomyResult<PreparedCategoryMediaAssignments> {
         enforce_module_category_presentation_scope(security, Action::Update)?;
         require_retention_context(tenant_id, &context)?;
-        let owner = load_module_category_for_image(self.database(), tenant_id, target, None).await?;
+        let owner =
+            load_module_category_for_image(self.database(), tenant_id, target, None).await?;
         let row = category_presentation_row(self.database(), tenant_id, target.term_id).await?;
         require_preparation_revision(row.as_ref(), input.expected_revision)?;
-        let cover = row.as_ref().and_then(|row| row.cover_media_id.map(Into::into));
+        let cover = row
+            .as_ref()
+            .and_then(|row| row.cover_media_id.map(Into::into));
         validate_changed_media_references(
-            media_validator, tenant_id, row.as_ref(), input.image_media_id, cover,
-        ).await?;
+            media_validator,
+            tenant_id,
+            row.as_ref(),
+            input.image_media_id,
+            cover,
+        )
+        .await?;
         PreparedCategoryMediaAssignments::prepare_durable(
-            self.database(), &owner, row.as_ref(), SetTaxonomyCategoryPresentationInput {
+            self.database(),
+            &owner,
+            row.as_ref(),
+            SetTaxonomyCategoryPresentationInput {
                 icon_key: row.as_ref().and_then(|row| row.icon_key.clone()),
                 color: row.as_ref().and_then(|row| row.color.clone()),
                 image_media_id: input.image_media_id,
                 cover_media_id: cover,
                 expected_revision: Some(input.expected_revision),
-            }, context, retention,
-        ).await
+            },
+            context,
+            retention,
+        )
+        .await
     }
 
     /// Staged maintenance-window backfill. The trusted host must quiesce old
@@ -275,22 +338,38 @@ impl TaxonomyService {
         enforce_module_category_presentation_scope(security, Action::Update)?;
         require_retention_context(tenant_id, &context)?;
         require_durable_category_media_events(events)?;
-        if limit == 0 || limit > MAX_CATEGORY_MEDIA_BACKFILL_PAGE
+        if limit == 0
+            || limit > MAX_CATEGORY_MEDIA_BACKFILL_PAGE
             || after.is_some_and(|id| id.is_nil())
         {
-            return Err(TaxonomyError::validation("Invalid Category Media backfill page"));
+            return Err(TaxonomyError::validation(
+                "Invalid Category Media backfill page",
+            ));
         }
         use taxonomy_category_presentation::Column as C;
         let mut query = taxonomy_category_presentation::Entity::find()
             .filter(C::TenantId.eq(tenant_id))
-            .filter(Condition::any()
-                .add(Condition::all().add(C::ImageMediaId.is_not_null()).add(C::ImageAssignmentId.is_null()))
-                .add(Condition::all().add(C::CoverMediaId.is_not_null()).add(C::CoverAssignmentId.is_null())))
+            .filter(
+                Condition::any()
+                    .add(
+                        Condition::all()
+                            .add(C::ImageMediaId.is_not_null())
+                            .add(C::ImageAssignmentId.is_null()),
+                    )
+                    .add(
+                        Condition::all()
+                            .add(C::CoverMediaId.is_not_null())
+                            .add(C::CoverAssignmentId.is_null()),
+                    ),
+            )
             .order_by_asc(C::TermId);
         if let Some(after) = after {
             query = query.filter(C::TermId.gt(after));
         }
-        let mut rows = query.limit(u64::from(limit) + 1).all(self.database()).await?;
+        let mut rows = query
+            .limit(u64::from(limit) + 1)
+            .all(self.database())
+            .await?;
         let has_more = rows.len() > usize::from(limit);
         rows.truncate(usize::from(limit));
         let mut result = CategoryMediaBackfillPage {
@@ -305,19 +384,36 @@ impl TaxonomyService {
                 let owner = load_category(self.database(), tenant_id, category_id).await?;
                 // Re-read immediately before external I/O. The writer then
                 // repeats this exact snapshot check under the owner lock.
-                if category_presentation_row(self.database(), tenant_id, category_id).await?.as_ref() != Some(&row) {
-                    return Err(TaxonomyError::conflict("Category Media backfill snapshot changed"));
+                if category_presentation_row(self.database(), tenant_id, category_id)
+                    .await?
+                    .as_ref()
+                    != Some(&row)
+                {
+                    return Err(TaxonomyError::conflict(
+                        "Category Media backfill snapshot changed",
+                    ));
                 }
                 let prepared = PreparedCategoryMediaAssignments::prepare_backfill(
-                    self.database(), &owner, &row, context.clone(), retention,
-                ).await?;
+                    self.database(),
+                    &owner,
+                    &row,
+                    context.clone(),
+                    retention,
+                )
+                .await?;
                 let txn = self.database().begin().await?;
                 apply_prepared_category_media_assignments_in_tx(
-                    &txn, tenant_id, category_id, prepared, events,
-                ).await?;
+                    &txn,
+                    tenant_id,
+                    category_id,
+                    prepared,
+                    events,
+                )
+                .await?;
                 txn.commit().await?;
                 Ok::<(), TaxonomyError>(())
-            }.await;
+            }
+            .await;
             match attempt {
                 Ok(()) => {
                     result.completed.push(category_id);
@@ -325,10 +421,12 @@ impl TaxonomyService {
                 }
                 Err(error) => {
                     let kind = match error {
-                        TaxonomyError::Conflict(_) | TaxonomyError::TermNotFound(_) =>
-                            CategoryMediaBackfillFailureKind::StaleOrMissingCategory,
-                        TaxonomyError::Validation(_) =>
-                            CategoryMediaBackfillFailureKind::InvalidLegacyReference,
+                        TaxonomyError::Conflict(_) | TaxonomyError::TermNotFound(_) => {
+                            CategoryMediaBackfillFailureKind::StaleOrMissingCategory
+                        }
+                        TaxonomyError::Validation(_) => {
+                            CategoryMediaBackfillFailureKind::InvalidLegacyReference
+                        }
                         _ => CategoryMediaBackfillFailureKind::Unavailable,
                     };
                     result.failed = Some(CategoryMediaBackfillFailure { category_id, kind });
@@ -351,7 +449,8 @@ impl TaxonomyService {
         let txn = self.database().begin().await?;
         load_module_category_for_image(&txn, tenant_id, target, Some(LockType::Share)).await?;
         let existing = category_presentation_row(&txn, tenant_id, target.term_id).await?;
-        let presentation = existing.map(presentation_from_model)
+        let presentation = existing
+            .map(presentation_from_model)
             .unwrap_or_else(|| empty_presentation(target.term_id));
         txn.commit().await?;
         Ok(presentation)
@@ -368,7 +467,8 @@ impl TaxonomyService {
         input: SetTaxonomyModuleCategoryImageInput,
         media_validator: Option<&dyn TaxonomyCategoryMediaReferenceValidator>,
     ) -> TaxonomyResult<TaxonomyCategoryPresentation> {
-        let prepared = self.prepare_module_category_image(tenant_id, security, target, input, media_validator)
+        let prepared = self
+            .prepare_module_category_image(tenant_id, security, target, input, media_validator)
             .await?;
         let txn = self.database().begin().await?;
         let result = apply_prepared_module_category_image_in_tx(&txn, prepared).await?;
@@ -396,7 +496,11 @@ impl TaxonomyService {
         load_module_category_for_image(self.database(), tenant_id, target, None).await?;
         validate_media_references(media_validator, tenant_id, input.image_media_id, None).await?;
 
-        Ok(PreparedModuleCategoryImage { tenant_id, target, input })
+        Ok(PreparedModuleCategoryImage {
+            tenant_id,
+            target,
+            input,
+        })
     }
 }
 
@@ -405,13 +509,19 @@ pub async fn apply_prepared_module_category_image_in_tx(
     txn: &DatabaseTransaction,
     prepared: PreparedModuleCategoryImage<'_>,
 ) -> TaxonomyResult<TaxonomyCategoryPresentation> {
-    let PreparedModuleCategoryImage { tenant_id, target, input } = prepared;
+    let PreparedModuleCategoryImage {
+        tenant_id,
+        target,
+        input,
+    } = prepared;
     load_module_category_for_image(txn, tenant_id, target, Some(LockType::Update)).await?;
     let existing = category_presentation_row(txn, tenant_id, target.term_id).await?;
     let composed = SetTaxonomyCategoryPresentationInput {
         icon_key: existing.as_ref().and_then(|row| row.icon_key.clone()),
         color: existing.as_ref().and_then(|row| row.color.clone()),
-        cover_media_id: existing.as_ref().and_then(|row| row.cover_media_id.map(Into::into)),
+        cover_media_id: existing
+            .as_ref()
+            .and_then(|row| row.cover_media_id.map(Into::into)),
         image_media_id: input.image_media_id,
         expected_revision: Some(input.expected_revision),
     };
@@ -456,22 +566,39 @@ pub async fn apply_prepared_category_media_assignments_in_tx(
         let write = prepared.into_write();
         let assignments = (write.image_assignment_id, write.cover_assignment_id);
         let saved = persist_category_presentation(
-            &work, tenant_id, term_id, existing, write.input, Some(assignments),
-        ).await?;
+            &work,
+            tenant_id,
+            term_id,
+            existing,
+            write.input,
+            Some(assignments),
+        )
+        .await?;
         let current = category_presentation_row(&work, tenant_id, term_id).await?;
         let current_assignments = current.as_ref().map_or((None, None), |row| {
             (row.image_assignment_id, row.cover_assignment_id)
         });
         if current_assignments != assignments
-            || current.map(presentation_from_model).unwrap_or_else(|| empty_presentation(term_id)) != saved
+            || current
+                .map(presentation_from_model)
+                .unwrap_or_else(|| empty_presentation(term_id))
+                != saved
         {
-            return Err(TaxonomyError::invariant("Category Media presentation readback mismatch"));
+            return Err(TaxonomyError::invariant(
+                "Category Media presentation readback mismatch",
+            ));
         }
         publish_category_media_detachments_in_tx(
-            &work, events, tenant_id, write.actor_id, write.detachments,
-        ).await?;
+            &work,
+            events,
+            tenant_id,
+            write.actor_id,
+            write.detachments,
+        )
+        .await?;
         Ok(saved)
-    }.await;
+    }
+    .await;
     match result {
         Ok(saved) => {
             work.commit().await?;
@@ -486,7 +613,9 @@ pub async fn apply_prepared_category_media_assignments_in_tx(
 
 fn require_retention_context(tenant_id: Uuid, context: &PortContext) -> TaxonomyResult<()> {
     if tenant_id.is_nil() || Uuid::parse_str(&context.tenant_id).ok() != Some(tenant_id) {
-        return Err(TaxonomyError::forbidden("Category Media tenant identity mismatch"));
+        return Err(TaxonomyError::forbidden(
+            "Category Media tenant identity mismatch",
+        ));
     }
     Ok(())
 }
@@ -496,10 +625,14 @@ fn require_preparation_revision(
     expected: i64,
 ) -> TaxonomyResult<()> {
     if expected < 0 {
-        return Err(TaxonomyError::validation("Category presentation expected revision cannot be negative"));
+        return Err(TaxonomyError::validation(
+            "Category presentation expected revision cannot be negative",
+        ));
     }
     if row.map_or(0, |row| row.revision) != expected {
-        return Err(TaxonomyError::conflict("Category presentation revision changed"));
+        return Err(TaxonomyError::conflict(
+            "Category presentation revision changed",
+        ));
     }
     Ok(())
 }
@@ -521,7 +654,11 @@ pub(crate) async fn category_presentation_row<C: ConnectionTrait>(
     tenant_id: Uuid,
     term_id: Uuid,
 ) -> TaxonomyResult<Option<taxonomy_category_presentation::Model>> {
-    Ok(taxonomy_category_presentation::Entity::find_by_id((tenant_id, term_id)).one(db).await?)
+    Ok(
+        taxonomy_category_presentation::Entity::find_by_id((tenant_id, term_id))
+            .one(db)
+            .await?,
+    )
 }
 
 async fn persist_category_presentation(
@@ -533,7 +670,11 @@ async fn persist_category_presentation(
     retained_assignments: Option<(Option<Uuid>, Option<Uuid>)>,
 ) -> TaxonomyResult<TaxonomyCategoryPresentation> {
     let SetTaxonomyCategoryPresentationInput {
-        icon_key, color, image_media_id, cover_media_id, expected_revision,
+        icon_key,
+        color,
+        image_media_id,
+        cover_media_id,
+        expected_revision,
     } = input;
     match existing {
         None => {
@@ -669,8 +810,13 @@ async fn persist_category_presentation(
 }
 
 fn require_durable_category_media_events(events: &TransactionalEventBus) -> TaxonomyResult<()> {
-    if !matches!(events.reliability_level(), Some(ReliabilityLevel::Outbox | ReliabilityLevel::Streaming)) {
-        return Err(TaxonomyError::internal("Category Media writer requires durable Events"));
+    if !matches!(
+        events.reliability_level(),
+        Some(ReliabilityLevel::Outbox | ReliabilityLevel::Streaming)
+    ) {
+        return Err(TaxonomyError::internal(
+            "Category Media writer requires durable Events",
+        ));
     }
     Ok(())
 }
@@ -686,11 +832,21 @@ async fn publish_category_media_detachments_in_tx(
     for fact in facts {
         let id = fact.assignment_id;
         let envelope = ContractEventEnvelope::new_with_envelope_id(id, tenant_id, actor_id, fact)
-            .map_err(|error| TaxonomyError::internal(format!("Category Media event encoding failed: {error}")))?;
-        let recorded_id = events.publish_contract_once_in_tx(txn, envelope).await
-            .map_err(|error| TaxonomyError::internal(format!("Category Media detachment publication failed: {error:?}")))?;
+            .map_err(|error| {
+            TaxonomyError::internal(format!("Category Media event encoding failed: {error}"))
+        })?;
+        let recorded_id = events
+            .publish_contract_once_in_tx(txn, envelope)
+            .await
+            .map_err(|error| {
+                TaxonomyError::internal(format!(
+                    "Category Media detachment publication failed: {error:?}"
+                ))
+            })?;
         if recorded_id != id {
-            return Err(TaxonomyError::invariant("Category Media detachment event identity mismatch"));
+            return Err(TaxonomyError::invariant(
+                "Category Media detachment event identity mismatch",
+            ));
         }
     }
     Ok(())
@@ -719,12 +875,18 @@ impl<'a> CategoryMediaDeletion<'a> {
             None => Vec::new(),
         };
         if !facts.is_empty() {
-            let bus = events.ok_or_else(|| TaxonomyError::conflict(
-                "Category Media assignment requires coordinated detachment",
-            ))?;
+            let bus = events.ok_or_else(|| {
+                TaxonomyError::conflict("Category Media assignment requires coordinated detachment")
+            })?;
             require_durable_category_media_events(bus)?;
         }
-        Ok(Self { tenant_id, term_id, actor_id, facts, events })
+        Ok(Self {
+            tenant_id,
+            term_id,
+            actor_id,
+            facts,
+            events,
+        })
     }
 
     /// Called only after the exact owner delete succeeds. The enclosing
@@ -732,20 +894,31 @@ impl<'a> CategoryMediaDeletion<'a> {
     pub(crate) async fn finish_in_tx(self, txn: &DatabaseTransaction) -> TaxonomyResult<()> {
         if taxonomy_term::Entity::find_by_id(self.term_id)
             .filter(taxonomy_term::Column::TenantId.eq(self.tenant_id))
-            .one(txn).await?.is_some()
-            || category_presentation_row(txn, self.tenant_id, self.term_id).await?.is_some()
+            .one(txn)
+            .await?
+            .is_some()
+            || category_presentation_row(txn, self.tenant_id, self.term_id)
+                .await?
+                .is_some()
         {
-            return Err(TaxonomyError::invariant("Category Media deletion readback mismatch"));
+            return Err(TaxonomyError::invariant(
+                "Category Media deletion readback mismatch",
+            ));
         }
         if self.facts.is_empty() {
             return Ok(());
         }
-        let events = self.events.ok_or_else(|| TaxonomyError::invariant(
-            "Category Media deletion lost its Events authority",
-        ))?;
+        let events = self.events.ok_or_else(|| {
+            TaxonomyError::invariant("Category Media deletion lost its Events authority")
+        })?;
         publish_category_media_detachments_in_tx(
-            txn, events, self.tenant_id, self.actor_id, self.facts,
-        ).await
+            txn,
+            events,
+            self.tenant_id,
+            self.actor_id,
+            self.facts,
+        )
+        .await
     }
 }
 
@@ -837,8 +1010,15 @@ async fn load_module_category_for_image<C: ConnectionTrait>(
         .filter(taxonomy_term::Column::ScopeType.eq(TaxonomyScopeType::Module))
         .filter(taxonomy_term::Column::ScopeValue.eq(target.module_slug))
         .filter(taxonomy_term::Column::CanonicalKey.eq(target.canonical_key));
-    let query = if let Some(lock) = lock { query.lock(lock) } else { query };
-    query.one(db).await?.ok_or(TaxonomyError::TermNotFound(target.term_id))
+    let query = if let Some(lock) = lock {
+        query.lock(lock)
+    } else {
+        query
+    };
+    query
+        .one(db)
+        .await?
+        .ok_or(TaxonomyError::TermNotFound(target.term_id))
 }
 
 fn enforce_module_category_presentation_scope(

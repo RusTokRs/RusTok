@@ -48,10 +48,22 @@ fn usage(stdout: &mut impl Write) -> std::io::Result<()> {
         stdout,
         "Usage: cargo xtask doctor hygiene [--crate NAME | --path PATH | --all-modules | --all | --staged | --changed | --diff REF]"
     )?;
-    writeln!(stdout, "  [--severity P0|P1|P2] [--confidence high|heuristic] [--strict | --fail-on P0|P1|P2] [--ignore-rule IDS]")?;
-    writeln!(stdout, "  [--json] [--summary-only] [--suggest-fixes] [--csv FILE]")?;
-    writeln!(stdout, "  [--markdown-report FILE] [--patch FILE] [--github-annotations] [--threads N]")?;
-    writeln!(stdout, "  [--cargo-diagnostics FILE] [--only-new with --diff REF or --changed]")?;
+    writeln!(
+        stdout,
+        "  [--severity P0|P1|P2] [--confidence high|heuristic] [--strict | --fail-on P0|P1|P2] [--ignore-rule IDS]"
+    )?;
+    writeln!(
+        stdout,
+        "  [--json] [--summary-only] [--suggest-fixes] [--csv FILE]"
+    )?;
+    writeln!(
+        stdout,
+        "  [--markdown-report FILE] [--patch FILE] [--github-annotations] [--threads N]"
+    )?;
+    writeln!(
+        stdout,
+        "  [--cargo-diagnostics FILE] [--only-new with --diff REF or --changed]"
+    )?;
     Ok(())
 }
 
@@ -153,10 +165,15 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
     };
     if let Some(gate) = gate {
         if options.severity.is_some_and(|limit| limit < gate) {
-            return Err("--severity must include every severity covered by --strict or --fail-on".to_owned());
+            return Err(
+                "--severity must include every severity covered by --strict or --fail-on"
+                    .to_owned(),
+            );
         }
         if options.confidence == Some(Confidence::Heuristic) {
-            return Err("--confidence heuristic cannot be combined with --strict or --fail-on".to_owned());
+            return Err(
+                "--confidence heuristic cannot be combined with --strict or --fail-on".to_owned(),
+            );
         }
     }
     if options.threads == Some(0) {
@@ -336,8 +353,12 @@ struct ScannedFile {
 
 fn selected_finding(options: &Options, finding: &Finding) -> bool {
     !options.ignored.contains(finding.pattern_id)
-        && options.severity.is_none_or(|limit| finding.severity <= limit)
-        && options.confidence.is_none_or(|confidence| finding.confidence == confidence)
+        && options
+            .severity
+            .is_none_or(|limit| finding.severity <= limit)
+        && options
+            .confidence
+            .is_none_or(|confidence| finding.confidence == confidence)
 }
 
 #[derive(serde::Serialize)]
@@ -394,58 +415,56 @@ fn scan(
         let mut handles = Vec::new();
         let mut failure = None;
         for chunk in targets.chunks(chunk_size) {
-            let worker = std::thread::Builder::new()
-                .spawn_scoped(scope, move || {
-                    chunk
-                        .iter()
-                        .map(|target| {
-                            let (previous, baseline_error) = if let Some(previous) =
-                                baseline.and_then(|base| base.previous.get(&target.path))
-                            {
-                                let source = discovery::read(root, previous)?;
-                                let dev_only = dev_only_crates_for_target(
-                                    &previous.path,
-                                    baseline_manifests_ref,
-                                )
-                                .unwrap_or(empty_ref);
-                                let (findings, error) =
-                                    scan_crate_source_with_status(&previous.path, &source, dev_only);
-                                let failure = error.map(|message| report::AstParseFailure {
-                                    file: crate::source::report_path(&previous.path),
-                                    baseline: true,
-                                    message,
-                                });
-                                (findings, failure)
-                            } else {
-                                (Vec::new(), None)
-                            };
-                            let source = discovery::read(root, target)?;
+            let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
+                chunk
+                    .iter()
+                    .map(|target| {
+                        let (previous, baseline_error) = if let Some(previous) =
+                            baseline.and_then(|base| base.previous.get(&target.path))
+                        {
+                            let source = discovery::read(root, previous)?;
                             let dev_only =
-                                dev_only_crates_for_target(&target.path, manifests_ref)
+                                dev_only_crates_for_target(&previous.path, baseline_manifests_ref)
                                     .unwrap_or(empty_ref);
-                            let (mut findings, ast_error) =
-                                scan_crate_source_with_status(&target.path, &source, dev_only);
-                            if let Some(diagnostics) = cargo_diagnostics {
-                                findings.extend(diagnostics.findings(&target.path, &source)?);
-                            }
-                            let existing_findings = remove_existing(&mut findings, &previous);
-                            findings.retain(|finding| selected_finding(options, finding));
-                            if findings.len() < findings.capacity() / 2 || findings.is_empty() {
-                                findings.shrink_to_fit();
-                            }
-                            let source = (options.patch.is_some()
-                                && findings.iter().any(|finding| finding.suggested_fix.is_some()))
-                                .then_some(source);
-                            Ok(ScannedFile {
-                                findings,
-                                source,
-                                ast_error,
-                                baseline_error,
-                                existing_findings,
-                            })
+                            let (findings, error) =
+                                scan_crate_source_with_status(&previous.path, &source, dev_only);
+                            let failure = error.map(|message| report::AstParseFailure {
+                                file: crate::source::report_path(&previous.path),
+                                baseline: true,
+                                message,
+                            });
+                            (findings, failure)
+                        } else {
+                            (Vec::new(), None)
+                        };
+                        let source = discovery::read(root, target)?;
+                        let dev_only = dev_only_crates_for_target(&target.path, manifests_ref)
+                            .unwrap_or(empty_ref);
+                        let (mut findings, ast_error) =
+                            scan_crate_source_with_status(&target.path, &source, dev_only);
+                        if let Some(diagnostics) = cargo_diagnostics {
+                            findings.extend(diagnostics.findings(&target.path, &source)?);
+                        }
+                        let existing_findings = remove_existing(&mut findings, &previous);
+                        findings.retain(|finding| selected_finding(options, finding));
+                        if findings.len() < findings.capacity() / 2 || findings.is_empty() {
+                            findings.shrink_to_fit();
+                        }
+                        let source = (options.patch.is_some()
+                            && findings
+                                .iter()
+                                .any(|finding| finding.suggested_fix.is_some()))
+                        .then_some(source);
+                        Ok(ScannedFile {
+                            findings,
+                            source,
+                            ast_error,
+                            baseline_error,
+                            existing_findings,
                         })
-                        .collect::<Result<Vec<_>, String>>()
-                });
+                    })
+                    .collect::<Result<Vec<_>, String>>()
+            });
             match worker {
                 Ok(handle) => handles.push(handle),
                 Err(error) => {
@@ -589,12 +608,18 @@ fn validate_outputs(
         match fs::symlink_metadata(&destination) {
             Ok(metadata) => {
                 if metadata.file_type().is_symlink() && !destination.exists() {
-                    return Err(format!("output path is a dangling symlink: {}", path.display()));
+                    return Err(format!(
+                        "output path is a dangling symlink: {}",
+                        path.display()
+                    ));
                 }
                 let resolved = fs::metadata(&destination)
                     .map_err(|error| format!("{}: {error}", path.display()))?;
                 if !resolved.is_file() {
-                    return Err(format!("output path is not a regular file: {}", path.display()));
+                    return Err(format!(
+                        "output path is not a regular file: {}",
+                        path.display()
+                    ));
                 }
                 #[cfg(unix)]
                 {
@@ -603,7 +628,10 @@ fn validate_outputs(
                     // Refuse multiply linked destinations rather than truncate
                     // another name for a scanned or unrelated file.
                     if resolved.nlink() > 1 {
-                        return Err(format!("output path has multiple hard links: {}", path.display()));
+                        return Err(format!(
+                            "output path has multiple hard links: {}",
+                            path.display()
+                        ));
                     }
                 }
             }
@@ -646,7 +674,10 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         None => targets(&root, &options)?,
     };
     if let Some(target) = targets.iter().find(|target| target.path.to_str().is_none()) {
-        return Err(format!("source path cannot be represented as UTF-8: {:?}", target.path));
+        return Err(format!(
+            "source path cannot be represented as UTF-8: {:?}",
+            target.path
+        ));
     }
     if options.hotspots {
         return crate::hotspots::run(
@@ -729,13 +760,14 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     };
     // Strict mode deliberately gates only high-confidence findings. Heuristic
     // findings remain visible in reports but do not fail the process exit code.
-    let exit = if build_succeeded == Some(false) || (fail_on.is_some() && !ast_failures.is_empty()) {
+    let exit = if build_succeeded == Some(false) || (fail_on.is_some() && !ast_failures.is_empty())
+    {
         2
     } else {
         i32::from(fail_on.is_some_and(|limit| {
-            findings.iter().any(|finding| {
-                finding.confidence == Confidence::High && finding.severity <= limit
-            })
+            findings
+                .iter()
+                .any(|finding| finding.confidence == Confidence::High && finding.severity <= limit)
         }))
     };
     // Validate and construct the patch before writing any requested report.
@@ -751,7 +783,13 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         report::write(
             &root,
             path,
-            &report::markdown(&findings, count, &description, build_succeeded, &ast_failures),
+            &report::markdown(
+                &findings,
+                count,
+                &description,
+                build_succeeded,
+                &ast_failures,
+            ),
         )?;
     }
     if let (Some(path), Some(content)) = (&options.patch, &patch) {
@@ -772,8 +810,7 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
             target: &description,
             total_findings: findings.len(),
         };
-        serde_json::to_writer_pretty(&mut *stdout, &payload)
-            .map_err(report::output_error)?;
+        serde_json::to_writer_pretty(&mut *stdout, &payload).map_err(report::output_error)?;
         stdout.write_all(b"\n").map_err(report::output_error)?;
         return Ok(exit);
     }

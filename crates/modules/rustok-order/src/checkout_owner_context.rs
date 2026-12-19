@@ -8,9 +8,9 @@ use uuid::Uuid;
 
 use crate::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
-    CheckoutOrderCompensationSnapshot, CheckoutOrderIdentityPort, CheckoutOrderPaymentSettlementPort,
-    LocalCheckoutOrderCompensationEffect, OrderResponse, SettleCheckoutOrderPaymentRequest,
-    checkout_compensation, checkout_payment_settlement,
+    CheckoutOrderCompensationSnapshot, CheckoutOrderIdentityPort,
+    CheckoutOrderPaymentSettlementPort, LocalCheckoutOrderCompensationEffect, OrderResponse,
+    SettleCheckoutOrderPaymentRequest, checkout_compensation, checkout_payment_settlement,
 };
 
 const ORDER_COMPENSATION_OWNER: &str = "rustok_order.checkout_compensation";

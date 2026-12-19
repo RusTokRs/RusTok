@@ -12,7 +12,6 @@ use rustok_ui_transport::UiTransportPath;
 use serde::{Deserialize, Serialize};
 
 use crate::app::modules::{AdminPageLookup, lookup_page_for_route_segment, module_shell_links};
-use rustok_ui_core::AdminQueryKey;
 use crate::app::providers::enabled_modules::use_enabled_modules;
 use crate::features::auth::UserMenu;
 use crate::shared::api::queries::ADMIN_GLOBAL_SEARCH_QUERY;
@@ -20,6 +19,7 @@ use crate::shared::api::request;
 use crate::shared::ui::{LanguageToggle, ThemeModeToggle};
 use crate::use_admin_locale;
 use crate::widgets::app_shell::core::href_is_active;
+use rustok_ui_core::AdminQueryKey;
 
 #[derive(Clone, PartialEq)]
 struct Breadcrumb {
@@ -87,8 +87,8 @@ pub fn Header(
     let auth = use_auth();
     // The standalone SSR host uses GraphQL and serves no hydration scripts.
     // Keep the interactive autocomplete for CSR and embedded hydration.
-    let scriptless = cfg!(feature = "ssr")
-        && use_context::<UiTransportPath>() == Some(UiTransportPath::Graphql);
+    let scriptless =
+        cfg!(feature = "ssr") && use_context::<UiTransportPath>() == Some(UiTransportPath::Graphql);
     let breadcrumbs = Memo::new(move |_| {
         resolve_breadcrumbs(
             unmounted_path(&location.pathname.get()),
@@ -178,7 +178,11 @@ fn SidebarToggle(sidebar_open: Signal<bool>, set_sidebar_open: WriteSignal<bool>
     let class = "hidden h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex";
     #[cfg(feature = "ssr")]
     if crate::app::preferences::standalone_document() {
-        let value = if sidebar_open.get_untracked() { "hidden" } else { "visible" };
+        let value = if sidebar_open.get_untracked() {
+            "hidden"
+        } else {
+            "visible"
+        };
         return view! {
             <form method="post" action=crate::app::preferences::PREFERENCES_PATH>
                 <crate::shared::ui::PreferenceFields preference="sidebar" />
@@ -188,7 +192,8 @@ fn SidebarToggle(sidebar_open: Signal<bool>, set_sidebar_open: WriteSignal<bool>
                     <SidebarToggleIcon sidebar_open=sidebar_open />
                 </button>
             </form>
-        }.into_any();
+        }
+        .into_any();
     }
     view! {
         <button type="button" class=class
@@ -197,7 +202,8 @@ fn SidebarToggle(sidebar_open: Signal<bool>, set_sidebar_open: WriteSignal<bool>
             on:click=move |_| set_sidebar_open.update(|open| *open = !*open)>
             <SidebarToggleIcon sidebar_open=sidebar_open />
         </button>
-    }.into_any()
+    }
+    .into_any()
 }
 
 #[component]
@@ -239,7 +245,14 @@ fn HeaderGlobalSearch() -> impl IntoView {
     let (debounced_query, set_debounced_query) = signal(String::new());
     let (is_open, set_is_open) = signal(false);
     let request_seq = RwSignal::new(0_u64);
-    let completed = RwSignal::new(None::<(u64, ClientAuthScope, String, Result<Vec<AdminGlobalSearchItem>, ()>)>);
+    let completed = RwSignal::new(
+        None::<(
+            u64,
+            ClientAuthScope,
+            String,
+            Result<Vec<AdminGlobalSearchItem>, ()>,
+        )>,
+    );
 
     // Display and keyboard navigation consume only a result for the current
     // input and verified auth scope, even before an Effect has rerun.
@@ -247,23 +260,39 @@ fn HeaderGlobalSearch() -> impl IntoView {
     let current_read = Signal::derive(move || {
         let scope = read_auth.client_scope();
         let current_query = query.get();
-        completed.get().and_then(|(seq, submitted_scope, submitted_query, result)| {
-            search_response_is_current(
-                Some(request_seq.get()), seq, is_open.get(), scope, submitted_scope,
-                &current_query, &submitted_query,
-            ).then_some((seq, submitted_scope, submitted_query, result))
-        })
+        completed
+            .get()
+            .and_then(|(seq, submitted_scope, submitted_query, result)| {
+                search_response_is_current(
+                    Some(request_seq.get()),
+                    seq,
+                    is_open.get(),
+                    scope,
+                    submitted_scope,
+                    &current_query,
+                    &submitted_query,
+                )
+                .then_some((seq, submitted_scope, submitted_query, result))
+            })
     });
     let results = Signal::derive(move || {
-        current_read.get().and_then(|(_, _, _, result)| result.ok()).unwrap_or_default()
+        current_read
+            .get()
+            .and_then(|(_, _, _, result)| result.ok())
+            .unwrap_or_default()
     });
     let error = Signal::derive(move || {
-        current_read.get().and_then(|(_, _, _, result)| result.err()).map(|()| i18n.translate("errors.unknown"))
+        current_read
+            .get()
+            .and_then(|(_, _, _, result)| result.err())
+            .map(|()| i18n.translate("errors.unknown"))
     });
     let loading_auth = auth.clone();
     let is_loading = Signal::derive(move || {
-        is_open.get() && query.get().trim().len() >= 2
-            && loading_auth.client_scope().is_ready() && current_read.get().is_none()
+        is_open.get()
+            && query.get().trim().len() >= 2
+            && loading_auth.client_scope().is_ready()
+            && current_read.get().is_none()
     });
 
     // Invalidate synchronously on close/edit: an already queued response must
@@ -300,7 +329,9 @@ fn HeaderGlobalSearch() -> impl IntoView {
         let current_request = request_seq.get_untracked().wrapping_add(1);
         request_seq.set(current_request);
         completed.set(None);
-        if !is_panel_open || raw_query != search_value || search_value.trim().len() < 2
+        if !is_panel_open
+            || raw_query != search_value
+            || search_value.trim().len() < 2
             || !scope.is_ready()
             || token_value.as_deref().is_none_or(str::is_empty)
             || tenant_value.as_deref().is_none_or(str::is_empty)
@@ -343,10 +374,13 @@ fn HeaderGlobalSearch() -> impl IntoView {
                 return;
             };
             if !search_response_is_current(
-                request_seq.try_get_untracked(), current_request,
+                request_seq.try_get_untracked(),
+                current_request,
                 is_open.try_get_untracked() == Some(true),
-                response_auth.client_scope_untracked(), scope,
-                &current_query, &search_value,
+                response_auth.client_scope_untracked(),
+                scope,
+                &current_query,
+                &search_value,
             ) {
                 return;
             }
@@ -355,7 +389,10 @@ fn HeaderGlobalSearch() -> impl IntoView {
                 tracing::warn!("admin global search read failed");
             }
             drop(completed.try_set(Some((
-                current_request, scope, search_value, response.map(|payload| payload.items),
+                current_request,
+                scope,
+                search_value,
+                response.map(|payload| payload.items),
             ))));
         });
     });
@@ -368,7 +405,9 @@ fn HeaderGlobalSearch() -> impl IntoView {
         };
         if is_open.try_get_untracked() != Some(true)
             || !full_search_auth.client_scope_untracked().is_ready()
-            || !enabled_modules.try_get_untracked().is_some_and(|modules| search_route_available(&modules))
+            || !enabled_modules
+                .try_get_untracked()
+                .is_some_and(|modules| search_route_available(&modules))
             || current_query.trim().len() < 2
         {
             return;
@@ -379,7 +418,12 @@ fn HeaderGlobalSearch() -> impl IntoView {
     });
     let selection_auth = auth.clone();
     let navigate_to_result = Callback::new(
-        move |(item, seq, scope, submitted_query): (AdminGlobalSearchItem, u64, ClientAuthScope, String)| {
+        move |(item, seq, scope, submitted_query): (
+            AdminGlobalSearchItem,
+            u64,
+            ClientAuthScope,
+            String,
+        )| {
             let Some(current_query) = query.try_get_untracked() else {
                 return;
             };
@@ -694,7 +738,10 @@ mod search_lifecycle_tests {
     #[test]
     fn global_search_requires_the_owner_read_permission() {
         assert!(!search_permission_granted(&[]));
-        assert!(!search_permission_granted(&["users:read".into(), "invalid".into()]));
+        assert!(!search_permission_granted(&[
+            "users:read".into(),
+            "invalid".into()
+        ]));
         assert!(search_permission_granted(&["settings:read".into()]));
         assert!(search_permission_granted(&["settings:manage".into()]));
     }
@@ -732,23 +779,76 @@ mod search_lifecycle_tests {
         ] {
             assert_eq!(resolve_admin_href(&entry, "a&b", |_| true), fallback);
         }
-        assert_eq!(resolve_admin_href(&item("node", "pages", id), "a&b", |_| false), fallback);
+        assert_eq!(
+            resolve_admin_href(&item("node", "pages", id), "a&b", |_| false),
+            fallback
+        );
     }
 
     #[test]
     fn search_completion_requires_live_request_panel_scope_and_input() {
         let ready = ClientAuthScope::new(true);
-        assert!(search_response_is_current(Some(2), 2, true, ready, ready, "book", "book"));
-        assert!(!search_response_is_current(None, 2, true, ready, ready, "book", "book"));
+        assert!(search_response_is_current(
+            Some(2),
+            2,
+            true,
+            ready,
+            ready,
+            "book",
+            "book"
+        ));
+        assert!(!search_response_is_current(
+            None, 2, true, ready, ready, "book", "book"
+        ));
         // A retained row from a closed/reopened panel cannot navigate even
         // when the new query and authenticated scope are identical.
-        assert!(!search_response_is_current(Some(3), 2, true, ready, ready, "book", "book"));
-        assert!(!search_response_is_current(Some(2), 2, false, ready, ready, "book", "book"));
-        assert!(!search_response_is_current(Some(2), 2, true, ready, ready, "books", "book"));
-        assert!(!search_response_is_current(Some(2), 2, true, ClientAuthScope::new(false), ready, "book", "book"));
+        assert!(!search_response_is_current(
+            Some(3),
+            2,
+            true,
+            ready,
+            ready,
+            "book",
+            "book"
+        ));
+        assert!(!search_response_is_current(
+            Some(2),
+            2,
+            false,
+            ready,
+            ready,
+            "book",
+            "book"
+        ));
+        assert!(!search_response_is_current(
+            Some(2),
+            2,
+            true,
+            ready,
+            ready,
+            "books",
+            "book"
+        ));
+        assert!(!search_response_is_current(
+            Some(2),
+            2,
+            true,
+            ClientAuthScope::new(false),
+            ready,
+            "book",
+            "book"
+        ));
         let mut other = ready;
         other.generation += 1;
-        assert!(!search_response_is_current(Some(2), 2, true, other, ready, "book", "book"));
+        assert!(!search_response_is_current(
+            Some(2),
+            2,
+            true,
+            other,
+            ready,
+            "book",
+            "book"
+        ));
     }
 }
 

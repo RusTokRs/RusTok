@@ -23,7 +23,10 @@ impl ForumAdminScope {
 
     pub(super) fn child() -> Self {
         let parent = expect_context::<Self>();
-        Self { mounted: StoredValue::new(()), ..parent }
+        Self {
+            mounted: StoredValue::new(()),
+            ..parent
+        }
     }
 
     pub(super) fn current(self) -> bool {
@@ -52,7 +55,9 @@ impl ForumAdminScope {
         self,
         future: impl Future<Output = Result<T, String>>,
     ) -> Result<T, String> {
-        self.run(future).await.unwrap_or_else(|| Err("Forum admin session unavailable".into()))
+        self.run(future)
+            .await
+            .unwrap_or_else(|| Err("Forum admin session unavailable".into()))
     }
 
     pub(super) fn spawn(self, future: impl Future<Output = ()> + 'static) {
@@ -161,9 +166,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     use rustok_auth_ui::{
         model::{AuthSession, AuthUser},
-        ui::leptos::{
-            ServerAuthSnapshot, provide_auth_context, provide_server_auth_snapshot,
-        },
+        ui::leptos::{ServerAuthSnapshot, provide_auth_context, provide_server_auth_snapshot},
     };
     #[cfg(not(target_arch = "wasm32"))]
     use std::{cell::Cell, rc::Rc};

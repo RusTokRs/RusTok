@@ -4,7 +4,9 @@ use fly_ui::{
     ModuleContributionManifest as GeneratedPagesManifest,
     build_admin_contribution_registry_from_manifests,
 };
-use rustok_page_builder_admin::{AdminCanvasController, AdminCanvasError, ConsumerPropertyEditorSchema};
+use rustok_page_builder_admin::{
+    AdminCanvasController, AdminCanvasError, ConsumerPropertyEditorSchema,
+};
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
@@ -122,11 +124,25 @@ pub(crate) fn install_pages_shop_catalog_blocks(
     use rustok_page_builder::shop_catalog_slot::ShopCatalogSlot;
 
     controller.install_contribution_registries(|registries| {
-        for (slot, id) in ShopCatalogSlot::PALETTE.into_iter().zip(PAGES_SHOP_CATALOG_BLOCK_IDS) {
+        for (slot, id) in ShopCatalogSlot::PALETTE
+            .into_iter()
+            .zip(PAGES_SHOP_CATALOG_BLOCK_IDS)
+        {
             let (message, fallback) = match slot {
-                ShopCatalogSlot::Overview => ("pages-builder-shop-catalog-block", "Live catalog (Shop homepage)"),
-                ShopCatalogSlot::Categories => ("pages-builder-shop-catalog-categories", "Categories (Shop homepage)"),
-                ShopCatalogSlot::NewProducts | ShopCatalogSlot::NewProductsCompact | ShopCatalogSlot::NewProductsExtended => ("pages-builder-shop-catalog-new-products", "New arrivals (Shop homepage)"),
+                ShopCatalogSlot::Overview => (
+                    "pages-builder-shop-catalog-block",
+                    "Live catalog (Shop homepage)",
+                ),
+                ShopCatalogSlot::Categories => (
+                    "pages-builder-shop-catalog-categories",
+                    "Categories (Shop homepage)",
+                ),
+                ShopCatalogSlot::NewProducts
+                | ShopCatalogSlot::NewProductsCompact
+                | ShopCatalogSlot::NewProductsExtended => (
+                    "pages-builder-shop-catalog-new-products",
+                    "New arrivals (Shop homepage)",
+                ),
             };
             let block = fly::BlockDefinition {
                 id: (*id).to_string(),
@@ -138,10 +154,15 @@ pub(crate) fn install_pages_shop_catalog_blocks(
             // Never silently replace a different definition using the same ID.
             if let Some(existing) = registries.blocks.get(id) {
                 if existing.component != block.component {
-                    return Err("Pages Shop catalog block conflicts with the active registry".to_string());
+                    return Err(
+                        "Pages Shop catalog block conflicts with the active registry".to_string(),
+                    );
                 }
             } else {
-                registries.blocks.register(block).map_err(|error| error.to_string())?;
+                registries
+                    .blocks
+                    .register(block)
+                    .map_err(|error| error.to_string())?;
             }
         }
         Ok(())
@@ -237,35 +258,71 @@ mod tests {
     fn shop_catalog_block_uses_the_same_marker_as_the_starter() {
         assert!(!pages_shop_catalog_modules_enabled(["commerce", "pages"]));
         assert!(!pages_shop_catalog_modules_enabled(["product", "pages"]));
-        assert!(pages_shop_catalog_modules_enabled(["commerce", "product", "pages"]));
+        assert!(pages_shop_catalog_modules_enabled([
+            "commerce", "product", "pages"
+        ]));
         let policy = pages_admin_contribution_policy();
-        assert!(build_pages_admin_contribution_registry(&policy)
-            .registry.get(PAGES_SHOP_CATALOG_CONTRIBUTION_ID).is_none());
-        assert!(build_pages_admin_contribution_registry_with_sections(
-            &policy,
-            PagesSectionBlockAdmission { shop_catalog: true, ..Default::default() },
-        )
-            .registry.get(PAGES_SHOP_CATALOG_CONTRIBUTION_ID).is_some());
+        assert!(
+            build_pages_admin_contribution_registry(&policy)
+                .registry
+                .get(PAGES_SHOP_CATALOG_CONTRIBUTION_ID)
+                .is_none()
+        );
+        assert!(
+            build_pages_admin_contribution_registry_with_sections(
+                &policy,
+                PagesSectionBlockAdmission {
+                    shop_catalog: true,
+                    ..Default::default()
+                },
+            )
+            .registry
+            .get(PAGES_SHOP_CATALOG_CONTRIBUTION_ID)
+            .is_some()
+        );
 
-        let mut controller = AdminCanvasController::new("home", "rev-1", serde_json::json!({
-            "pages": [{ "id": "home", "component": { "id": "root", "type": "wrapper" } }],
-        })).unwrap();
-        use rustok_page_builder::shop_catalog_slot::{ShopCatalogSlot, SHOP_CATALOG_SLOT_ATTRIBUTE};
+        let mut controller = AdminCanvasController::new(
+            "home",
+            "rev-1",
+            serde_json::json!({
+                "pages": [{ "id": "home", "component": { "id": "root", "type": "wrapper" } }],
+            }),
+        )
+        .unwrap();
+        use rustok_page_builder::shop_catalog_slot::{
+            SHOP_CATALOG_SLOT_ATTRIBUTE, ShopCatalogSlot,
+        };
         install_pages_shop_catalog_blocks(&mut controller, Some("en")).unwrap();
-        for (slot, id) in ShopCatalogSlot::PALETTE.into_iter().zip(PAGES_SHOP_CATALOG_BLOCK_IDS) {
+        for (slot, id) in ShopCatalogSlot::PALETTE
+            .into_iter()
+            .zip(PAGES_SHOP_CATALOG_BLOCK_IDS)
+        {
             let block = controller.palette_block(id).unwrap();
             assert_eq!(block.component, slot.component(None));
             let insert = controller.insert_palette_block_intent(id).unwrap();
             controller.dispatch(insert).unwrap();
         }
         let mut markers = std::collections::BTreeSet::new();
-        controller.editor().document().project().visit_components(|component, _, _| {
-            if let Some(marker) = component.attributes.get(SHOP_CATALOG_SLOT_ATTRIBUTE).and_then(serde_json::Value::as_str) {
-                markers.insert(marker.to_owned());
-            }
-        });
-        assert_eq!(markers, ShopCatalogSlot::PALETTE.into_iter()
-            .map(|slot| slot.marker().to_owned()).collect::<std::collections::BTreeSet<_>>());
+        controller
+            .editor()
+            .document()
+            .project()
+            .visit_components(|component, _, _| {
+                if let Some(marker) = component
+                    .attributes
+                    .get(SHOP_CATALOG_SLOT_ATTRIBUTE)
+                    .and_then(serde_json::Value::as_str)
+                {
+                    markers.insert(marker.to_owned());
+                }
+            });
+        assert_eq!(
+            markers,
+            ShopCatalogSlot::PALETTE
+                .into_iter()
+                .map(|slot| slot.marker().to_owned())
+                .collect::<std::collections::BTreeSet<_>>()
+        );
     }
 
     #[test]

@@ -62,7 +62,10 @@ pub fn register_component(component: AdminComponentRegistration) {
 
 pub fn register_page(page: AdminPageRegistration) {
     let mut entries = PAGE_REGISTRY.write().expect("Admin page registry poisoned");
-    if entries.iter().any(|entry| entry.route_segment == page.route_segment) {
+    if entries
+        .iter()
+        .any(|entry| entry.route_segment == page.route_segment)
+    {
         drop(entries);
         panic!("duplicate admin route segment '{}'", page.route_segment);
     }
@@ -74,9 +77,7 @@ pub fn components_for_slot(
     enabled_modules: Option<&HashSet<String>>,
 ) -> Vec<AdminComponentRegistration> {
     super::init_modules();
-    let registry = REGISTRY
-        .read()
-        .expect("Admin registry poisoned");
+    let registry = REGISTRY.read().expect("Admin registry poisoned");
     let mut components = registry
         .iter()
         .filter(|component| component.slot == slot)
@@ -109,9 +110,7 @@ pub fn lookup_page_for_route_segment(
     enabled_modules: Option<&HashSet<String>>,
 ) -> AdminPageLookup {
     super::init_modules();
-    let registry = PAGE_REGISTRY
-        .read()
-        .expect("Admin registry poisoned");
+    let registry = PAGE_REGISTRY.read().expect("Admin registry poisoned");
     let page = registry
         .iter()
         .find(|page| page.route_segment == route_segment)
@@ -337,9 +336,8 @@ mod tests {
         duplicate.module_slug = "different-owner";
         assert!(std::panic::catch_unwind(|| register_page(duplicate)).is_err());
         let enabled = std::collections::HashSet::from(["registry-duplicate-test".to_string()]);
-        let result = super::lookup_page_for_route_segment(
-            "registry-duplicate-test", Some(&enabled)
-        );
+        let result =
+            super::lookup_page_for_route_segment("registry-duplicate-test", Some(&enabled));
         assert!(matches!(
             result, super::AdminPageLookup::Found(page) if page.module_slug == "registry-duplicate-test"
         ));
@@ -347,7 +345,9 @@ mod tests {
 
     #[test]
     fn duplicate_component_registration_preserves_original_owner() {
-        use super::{AdminComponentRegistration, AdminSlot, register_component, components_for_slot};
+        use super::{
+            AdminComponentRegistration, AdminSlot, components_for_slot, register_component,
+        };
         let component = AdminComponentRegistration {
             id: "registry-duplicate-component-test",
             module_slug: Some("registry-original-owner"),
@@ -364,7 +364,10 @@ mod tests {
             "registry-other-owner".to_string(),
         ]);
         let registered = components_for_slot(AdminSlot::HeaderActions, Some(&enabled));
-        let matching = registered.iter().filter(|entry| entry.id == "registry-duplicate-component-test").collect::<Vec<_>>();
+        let matching = registered
+            .iter()
+            .filter(|entry| entry.id == "registry-duplicate-component-test")
+            .collect::<Vec<_>>();
         assert_eq!(matching.len(), 1);
         assert_eq!(matching[0].module_slug, Some("registry-original-owner"));
     }

@@ -19,5 +19,7 @@ pub(super) async fn change_delivery_country(
 ) -> Result<(), ShippingSelectionTransportError> {
     server_functions::change_delivery_country_native(cart_id, country_code)
         .await
-        .map_err(|_| ShippingSelectionTransportError::ServerFn("Delivery country is unconfirmed".into()))
+        .map_err(|_| {
+            ShippingSelectionTransportError::ServerFn("Delivery country is unconfirmed".into())
+        })
 }

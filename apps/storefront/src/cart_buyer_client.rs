@@ -211,8 +211,12 @@ pub(crate) fn start(
         let shell = unique_element(&document, "[data-rustok-storefront-tenant]")?
             .ok_or_else(|| error("Storefront tenant host unavailable"))?;
         if !shell.contains(Some(host.unchecked_ref::<web_sys::Node>()))
-            || header.as_ref().is_some_and(|node| !shell.contains(Some(node.unchecked_ref::<web_sys::Node>())))
-            || product.as_ref().is_some_and(|node| !shell.contains(Some(node.unchecked_ref::<web_sys::Node>())))
+            || header
+                .as_ref()
+                .is_some_and(|node| !shell.contains(Some(node.unchecked_ref::<web_sys::Node>())))
+            || product
+                .as_ref()
+                .is_some_and(|node| !shell.contains(Some(node.unchecked_ref::<web_sys::Node>())))
         {
             return Err(error("Buyer mount is outside the shared tenant host"));
         }
@@ -226,13 +230,17 @@ pub(crate) fn start(
                 && !value.chars().any(char::is_control)
         })
         .ok_or_else(|| error("Storefront tenant is unavailable"))?;
-    if shared.as_ref().is_some_and(|(expected, _)| expected != &tenant) {
+    if shared
+        .as_ref()
+        .is_some_and(|(expected, _)| expected != &tenant)
+    {
         return Err(error("Cart tenant differs from the shared Auth owner"));
     }
     let locale = host
         .get_attribute("data-locale")
         .filter(|value| !value.is_empty());
-    let hide_storefront_locale_prefix = host.get_attribute("data-hide-locale-prefix").as_deref() == Some("true");
+    let hide_storefront_locale_prefix =
+        host.get_attribute("data-hide-locale-prefix").as_deref() == Some("true");
     let path = window.location().pathname()?;
     let query = window.location().search()?;
     let query =

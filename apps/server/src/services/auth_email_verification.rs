@@ -23,9 +23,14 @@ impl AuthLifecycleService {
             return Ok(());
         }
         crate::services::email::request_recovery_email_runtime(
-            ctx, config, tenant_id, email, locale,
+            ctx,
+            config,
+            tenant_id,
+            email,
+            locale,
             rustok_auth::recovery_email::RecoveryEmailPurpose::EmailVerification,
-        ).await
+        )
+        .await
     }
 
     /// Confirm an email-verification token and mark the address verified.

@@ -21,8 +21,7 @@ pub(crate) struct GridScrollEnd(pub NodeRef<Div>);
 pub fn GridPaginationBar(
     pagination: Signal<GridPagination>,
     on_page_change: Callback<usize>,
-    #[prop(optional_no_strip, into)]
-    on_page_size_change: Option<Callback<usize>>,
+    #[prop(optional_no_strip, into)] on_page_size_change: Option<Callback<usize>>,
     on_mode_change: Callback<PaginationMode>,
     on_load_more: Callback<()>,
     /// Whether the footer offers the cumulative mode and its load-more controls.

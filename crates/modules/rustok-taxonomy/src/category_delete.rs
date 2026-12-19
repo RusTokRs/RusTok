@@ -48,8 +48,14 @@ impl TaxonomyService {
             return Err(TaxonomyError::forbidden("Permission denied"));
         }
 
-        self.delete_category_with_cleanup_inner(tenant_id, category_id, None, security.user_id, cleanup)
-            .await
+        self.delete_category_with_cleanup_inner(
+            tenant_id,
+            category_id,
+            None,
+            security.user_id,
+            cleanup,
+        )
+        .await
     }
 
     /// Hard-delete a Category owned by a module that already authorized its consumer command.
@@ -99,8 +105,16 @@ impl TaxonomyService {
     {
         let txn = self.database().begin().await.map_err(TaxonomyError::from)?;
         delete_category_in_tx(
-            &txn, tenant_id, category_id, module_scope, None, actor_id, self.event_bus(), cleanup,
-        ).await?;
+            &txn,
+            tenant_id,
+            category_id,
+            module_scope,
+            None,
+            actor_id,
+            self.event_bus(),
+            cleanup,
+        )
+        .await?;
         txn.commit().await.map_err(TaxonomyError::from)?;
         Ok(())
     }
@@ -123,12 +137,21 @@ where
 {
     let module_scope = module_scope.trim().to_ascii_lowercase();
     if module_scope.is_empty() || expected_owner_revision <= 0 {
-        return Err(TaxonomyError::validation("Invalid module category delete scope or revision").into());
+        return Err(
+            TaxonomyError::validation("Invalid module category delete scope or revision").into(),
+        );
     }
     delete_category_in_tx(
-        txn, tenant_id, category_id, Some(module_scope.as_str()),
-        Some(expected_owner_revision), None, None, cleanup,
-    ).await
+        txn,
+        tenant_id,
+        category_id,
+        Some(module_scope.as_str()),
+        Some(expected_owner_revision),
+        None,
+        None,
+        cleanup,
+    )
+    .await
 }
 
 async fn delete_category_in_tx<E>(
@@ -145,7 +168,6 @@ where
     E: From<TaxonomyError> + Send,
 {
     crate::lock_category_hierarchy_writer_in_tx(txn, tenant_id).await?;
-
 
     let mut term_query = taxonomy_term::Entity::find_by_id(category_id)
         .filter(taxonomy_term::Column::TenantId.eq(tenant_id))
@@ -164,17 +186,33 @@ where
     if module_scope.is_none() && term.scope_type == TaxonomyScopeType::Module {
         return Err(TaxonomyError::forbidden(
             "Module-owned Categories must be deleted by their owning module",
-        ).into());
+        )
+        .into());
     }
     let media_deletion = crate::category_presentation::CategoryMediaDeletion::capture_in_tx(
-        txn, tenant_id, category_id, actor_id, events,
-    ).await?;
+        txn,
+        tenant_id,
+        category_id,
+        actor_id,
+        events,
+    )
+    .await?;
     if let Some(expected) = expected_leaf_revision {
         if term.revision != expected {
-            return Err(TaxonomyError::conflict("Category owner revision changed before deletion").into());
+            return Err(
+                TaxonomyError::conflict("Category owner revision changed before deletion").into(),
+            );
         }
-        let scope = module_scope.ok_or_else(|| TaxonomyError::validation("Module scope is required for leaf deletion"))?;
-        crate::delete_module_category_placement_and_compact_in_tx(txn, tenant_id, category_id, scope).await?;
+        let scope = module_scope.ok_or_else(|| {
+            TaxonomyError::validation("Module scope is required for leaf deletion")
+        })?;
+        crate::delete_module_category_placement_and_compact_in_tx(
+            txn,
+            tenant_id,
+            category_id,
+            scope,
+        )
+        .await?;
     }
     let translations = taxonomy_term_translation::Entity::find()
         .filter(taxonomy_term_translation::Column::TermId.eq(category_id))

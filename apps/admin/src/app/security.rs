@@ -124,8 +124,8 @@ pub async fn admin_security_headers(mut request: Request, next: Next) -> Respons
         .is_err()
     {
         log::error!("could not enforce standalone admin response cookie security");
-        let mut error = rustok_web::HttpError::internal("Response cookie security unavailable")
-            .into_response();
+        let mut error =
+            rustok_web::HttpError::internal("Response cookie security unavailable").into_response();
         rustok_auth_ui::ui::leptos::ssr::mark_private(&mut error);
         return error;
     }
@@ -449,10 +449,17 @@ mod tests {
         use rustok_pages_admin::NATIVE_SYMBOL_TEXT_PREVIEW_PATH;
 
         let app = Router::new()
-            .route(NATIVE_SYMBOL_TEXT_PREVIEW_PATH, post(|| async { StatusCode::BAD_REQUEST }))
+            .route(
+                NATIVE_SYMBOL_TEXT_PREVIEW_PATH,
+                post(|| async { StatusCode::BAD_REQUEST }),
+            )
             .layer(middleware::from_fn(admin_security_headers));
         let response = app
-            .oneshot(Request::post(NATIVE_SYMBOL_TEXT_PREVIEW_PATH).body(Body::empty()).unwrap())
+            .oneshot(
+                Request::post(NATIVE_SYMBOL_TEXT_PREVIEW_PATH)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -561,10 +568,9 @@ mod tests {
                 "other=fixture; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Secure",
             ),
         );
-        response.headers_mut().insert(
-            header::ETAG,
-            HeaderValue::from_static("\"stale\""),
-        );
+        response
+            .headers_mut()
+            .insert(header::ETAG, HeaderValue::from_static("\"stale\""));
         super::apply_admin_cookie_policy(&mut response, true).unwrap();
         let cookies = response.headers().get_all(header::SET_COOKIE);
         let cookies = cookies.iter().collect::<Vec<_>>();
@@ -578,7 +584,10 @@ mod tests {
             "other=fixture; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Secure"
         );
         assert!(cookies.iter().all(|cookie| cookie.is_sensitive()));
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
         assert!(!response.headers().contains_key(header::ETAG));
 
         let before = response.headers().clone();
@@ -628,18 +637,27 @@ mod tests {
                 }),
             )
             .layer(middleware::from_fn(admin_security_headers));
-        let document = app.clone().oneshot(
-            Request::get("/dashboard")
-                .header("sec-purpose", "prefetch")
-                .body(Body::empty()).unwrap()
-        ).await.unwrap();
-        assert_eq!(document.headers()[header::CACHE_CONTROL], "private, no-store");
+        let document = app
+            .clone()
+            .oneshot(
+                Request::get("/dashboard")
+                    .header("sec-purpose", "prefetch")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            document.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
         assert!(!document.headers().contains_key(header::ETAG));
         assert!(!document.headers().contains_key(header::LAST_MODIFIED));
 
-        let asset = app.oneshot(
-            Request::get("/assets/app.css").body(Body::empty()).unwrap()
-        ).await.unwrap();
+        let asset = app
+            .oneshot(Request::get("/assets/app.css").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
         assert_eq!(asset.headers()[header::CACHE_CONTROL], "public, max-age=60");
     }
 

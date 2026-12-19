@@ -5,10 +5,8 @@ use rustok_core::{Error, Result};
 use rustok_search_ports::embedded::{
     SearchConsistencyEntry, SearchConsistencyKey, SearchConsistencyReadPort,
 };
+use rustok_taxonomy_ports::{MAX_PRODUCT_CATEGORY_PARENT_IDS, MAX_TAXONOMY_CATEGORY_DEPTH};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, FromQueryResult, Statement};
-use rustok_taxonomy_ports::{
-    MAX_PRODUCT_CATEGORY_PARENT_IDS, MAX_TAXONOMY_CATEGORY_DEPTH,
-};
 use uuid::Uuid;
 
 use crate::ports::ProductTaxonomyPort;
@@ -103,7 +101,11 @@ pub enum ProductSearchAttributeValue {
     Boolean(bool),
     Date(chrono::NaiveDate),
     Datetime(chrono::DateTime<chrono::Utc>),
-    Option { option_id: Uuid, code: String, label: String },
+    Option {
+        option_id: Uuid,
+        code: String,
+        label: String,
+    },
 }
 
 #[derive(FromQueryResult)]
@@ -138,14 +140,16 @@ pub(crate) async fn load_search_direct_category_ids_batch<C: ConnectionTrait>(
         || product_ids.iter().any(Uuid::is_nil)
         || product_ids.iter().collect::<HashSet<_>>().len() != product_ids.len()
     {
-        return Err(CommerceError::Validation("Invalid Search category membership scope".into()));
+        return Err(CommerceError::Validation(
+            "Invalid Search category membership scope".into(),
+        ));
     }
     let placeholders = (2..=product_ids.len() + 1)
         .map(|index| format!("${index}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let values = std::iter::once(tenant_id.into())
-        .chain(product_ids.iter().copied().map(Into::into));
+    let values =
+        std::iter::once(tenant_id.into()).chain(product_ids.iter().copied().map(Into::into));
     let limit = MAX_PRODUCT_CATEGORY_PARENT_IDS;
     let rows = SearchDirectCategoryRow::find_by_statement(Statement::from_sql_and_values(
         connection.get_database_backend(),
@@ -225,9 +229,7 @@ pub(crate) async fn load_search_category_ids_in(
         let parents = taxonomy
             .load_product_category_parents_in_tx(txn, tenant_id, &frontier)
             .await?;
-        if parents.len() != frontier.len()
-            || frontier.iter().any(|id| !parents.contains_key(id))
-        {
+        if parents.len() != frontier.len() || frontier.iter().any(|id| !parents.contains_key(id)) {
             return Err(CommerceError::Validation(
                 "Taxonomy returned incomplete Search category parent proof".into(),
             ));
@@ -264,10 +266,7 @@ pub(crate) async fn load_search_category_ids_in(
         ));
     }
 
-    let ancestor_ids = requested
-        .difference(&direct)
-        .copied()
-        .collect::<Vec<_>>();
+    let ancestor_ids = requested.difference(&direct).copied().collect::<Vec<_>>();
     let mut eligible_ancestors = HashSet::new();
     if !ancestor_ids.is_empty() {
         let placeholders = (0..ancestor_ids.len())
@@ -283,9 +282,11 @@ pub(crate) async fn load_search_category_ids_in(
         let mut values: Vec<sea_orm::Value> = Vec::with_capacity(ancestor_ids.len() + 1);
         values.push(tenant_id.into());
         values.extend(ancestor_ids.iter().copied().map(Into::into));
-        let rows = SearchCategoryAncestorRow::find_by_statement(
-            Statement::from_sql_and_values(DbBackend::Postgres, sql, values),
-        )
+        let rows = SearchCategoryAncestorRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            sql,
+            values,
+        ))
         .all(txn)
         .await?;
         if rows.len() != ancestor_ids.len() {
@@ -306,7 +307,10 @@ pub(crate) async fn load_search_category_ids_in(
                     "Product category ancestor has an unknown category kind".into(),
                 ));
             }
-            if row.is_live && row.is_active && matches!(row.kind.as_str(), "structural" | "collection") {
+            if row.is_live
+                && row.is_active
+                && matches!(row.kind.as_str(), "structural" | "collection")
+            {
                 eligible_ancestors.insert(row.id);
             }
         }
@@ -394,16 +398,23 @@ pub(crate) fn filter_complete_search_axis_tuple(
         })
         || configured.windows(2).any(|pair| pair[0] >= pair[1])
     {
-        return Err(CommerceError::Validation("Incomplete or ambiguous Search SKU axis tuple".into()));
+        return Err(CommerceError::Validation(
+            "Incomplete or ambiguous Search SKU axis tuple".into(),
+        ));
     }
     let canonical = values
         .iter()
         .map(|value| (value.attribute_id, value.option_id))
         .collect::<Vec<_>>();
     if !seen.insert(canonical) {
-        return Err(CommerceError::Validation("Duplicate Search SKU axis tuple".into()));
+        return Err(CommerceError::Validation(
+            "Duplicate Search SKU axis tuple".into(),
+        ));
     }
-    Ok(values.into_iter().filter(|value| filterable.contains(&value.attribute_id)).collect())
+    Ok(values
+        .into_iter()
+        .filter(|value| filterable.contains(&value.attribute_id))
+        .collect())
 }
 
 /// An admitted Product must have SKUs, and an axis-free Product has exactly
@@ -413,7 +424,9 @@ pub(crate) fn validate_search_variant_cardinality(
     variant_count: usize,
 ) -> CommerceResult<()> {
     if variant_count == 0 || (axis_count == 0 && variant_count != 1) {
-        return Err(CommerceError::Validation("Invalid Search SKU cardinality".into()));
+        return Err(CommerceError::Validation(
+            "Invalid Search SKU cardinality".into(),
+        ));
     }
     Ok(())
 }
@@ -438,19 +451,48 @@ mod axis_facts_tests {
         let red = pair(1, 11);
         let medium = pair(2, 21);
         let mut seen = HashSet::new();
-        assert_eq!(filter_complete_search_axis_tuple(
-            &configured, vec![red.clone(), medium.clone()], &visible, &mut seen,
-        ).unwrap(), vec![medium.clone()]);
-        assert!(filter_complete_search_axis_tuple(
-            &configured, vec![medium.clone()], &visible, &mut seen,
-        ).is_err());
-        assert!(filter_complete_search_axis_tuple(
-            &configured, vec![red.clone(), pair(1, 12)], &visible, &mut seen,
-        ).is_err());
-        assert!(filter_complete_search_axis_tuple(
-            &configured, vec![red, pair(2, 0)], &visible, &mut seen,
-        ).is_err());
-        assert!(filter_complete_search_axis_tuple(&[], vec![], &visible, &mut seen).unwrap().is_empty());
+        assert_eq!(
+            filter_complete_search_axis_tuple(
+                &configured,
+                vec![red.clone(), medium.clone()],
+                &visible,
+                &mut seen,
+            )
+            .unwrap(),
+            vec![medium.clone()]
+        );
+        assert!(
+            filter_complete_search_axis_tuple(
+                &configured,
+                vec![medium.clone()],
+                &visible,
+                &mut seen,
+            )
+            .is_err()
+        );
+        assert!(
+            filter_complete_search_axis_tuple(
+                &configured,
+                vec![red.clone(), pair(1, 12)],
+                &visible,
+                &mut seen,
+            )
+            .is_err()
+        );
+        assert!(
+            filter_complete_search_axis_tuple(
+                &configured,
+                vec![red, pair(2, 0)],
+                &visible,
+                &mut seen,
+            )
+            .is_err()
+        );
+        assert!(
+            filter_complete_search_axis_tuple(&[], vec![], &visible, &mut seen)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -460,16 +502,13 @@ mod axis_facts_tests {
         let mut seen = HashSet::new();
         let red = vec![pair(1, 11), pair(2, 21)];
         let blue = vec![pair(1, 12), pair(2, 21)];
-        let first = filter_complete_search_axis_tuple(
-            &configured, red.clone(), &visible, &mut seen,
-        ).unwrap();
-        let second = filter_complete_search_axis_tuple(
-            &configured, blue, &visible, &mut seen,
-        ).unwrap();
+        let first =
+            filter_complete_search_axis_tuple(&configured, red.clone(), &visible, &mut seen)
+                .unwrap();
+        let second =
+            filter_complete_search_axis_tuple(&configured, blue, &visible, &mut seen).unwrap();
         assert_eq!(first, second);
-        assert!(filter_complete_search_axis_tuple(
-            &configured, red, &visible, &mut seen,
-        ).is_err());
+        assert!(filter_complete_search_axis_tuple(&configured, red, &visible, &mut seen,).is_err());
     }
 
     #[test]
@@ -527,13 +566,15 @@ mod search_category_membership_tests {
     fn rejects_missing_parent_proof_and_cycles() {
         let direct = [id(1)];
         let missing = HashMap::from([(id(1), Some(id(2)))]);
-        assert!(assemble_search_category_membership_ids(&direct, &missing, &HashSet::new()).is_err());
+        assert!(
+            assemble_search_category_membership_ids(&direct, &missing, &HashSet::new()).is_err()
+        );
 
-        let cycle = HashMap::from([
-            (id(1), Some(id(2))),
-            (id(2), Some(id(1))),
-        ]);
-        assert!(assemble_search_category_membership_ids(&direct, &cycle, &HashSet::from([id(2)])).is_err());
+        let cycle = HashMap::from([(id(1), Some(id(2))), (id(2), Some(id(1)))]);
+        assert!(
+            assemble_search_category_membership_ids(&direct, &cycle, &HashSet::from([id(2)]))
+                .is_err()
+        );
     }
 
     #[test]
@@ -552,16 +593,18 @@ mod search_category_membership_tests {
     #[test]
     fn rejects_duplicate_and_nil_direct_memberships() {
         let parents = HashMap::from([(id(1), None)]);
-        assert!(assemble_search_category_membership_ids(
-            &[id(1), id(1)],
-            &parents,
-            &HashSet::new(),
-        ).is_err());
-        assert!(assemble_search_category_membership_ids(
-            &[Uuid::nil()],
-            &HashMap::new(),
-            &HashSet::new(),
-        ).is_err());
+        assert!(
+            assemble_search_category_membership_ids(&[id(1), id(1)], &parents, &HashSet::new(),)
+                .is_err()
+        );
+        assert!(
+            assemble_search_category_membership_ids(
+                &[Uuid::nil()],
+                &HashMap::new(),
+                &HashSet::new(),
+            )
+            .is_err()
+        );
     }
 }
 
@@ -587,12 +630,16 @@ mod document_facts_tests {
         db.execute_raw(statement(
             "INSERT INTO products VALUES ($1, $2, $3)",
             vec![product.into(), tenant.into(), id(11).into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         let other = id(99);
         db.execute_raw(statement(
             "INSERT INTO products VALUES ($1, $2, $3)",
             vec![other.into(), tenant.into(), Option::<Uuid>::None.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         for (category, owner, kind, active, deleted) in [
             (11, tenant, "structural", true, None),
             (12, tenant, "collection", true, None),
@@ -605,9 +652,16 @@ mod document_facts_tests {
         ] {
             db.execute_raw(statement(
                 "INSERT INTO catalog_categories VALUES ($1, $2, $3, $4, $5)",
-                vec![id(category).into(), owner.into(), kind.into(), active.into(),
-                     deleted.map(str::to_owned).into()],
-            )).await.unwrap();
+                vec![
+                    id(category).into(),
+                    owner.into(),
+                    kind.into(),
+                    active.into(),
+                    deleted.map(str::to_owned).into(),
+                ],
+            ))
+            .await
+            .unwrap();
         }
         for (owner, target, category, kind) in [
             (tenant, product, 11, "navigation"),
@@ -622,19 +676,35 @@ mod document_facts_tests {
         ] {
             db.execute_raw(statement(
                 "INSERT INTO product_categories VALUES ($1, $2, $3, $4)",
-                vec![owner.into(), target.into(), id(category).into(), kind.into()],
-            )).await.unwrap();
+                vec![
+                    owner.into(),
+                    target.into(),
+                    id(category).into(),
+                    kind.into(),
+                ],
+            ))
+            .await
+            .unwrap();
         }
         let requested = [product, other, id(101)];
-        let actual = load_search_direct_category_ids_batch(&db, tenant, &requested).await.unwrap();
-        assert_eq!(actual, HashMap::from([
-            (product, vec![id(11), id(12)]),
-            (other, vec![id(18)]),
-        ]));
-        assert!(load_search_direct_category_ids_batch(&db, foreign, &requested)
-            .await.unwrap().is_empty());
-        assert!(load_search_direct_category_ids_batch(&db, tenant, &[product, product])
-            .await.is_err());
+        let actual = load_search_direct_category_ids_batch(&db, tenant, &requested)
+            .await
+            .unwrap();
+        assert_eq!(
+            actual,
+            HashMap::from([(product, vec![id(11), id(12)]), (other, vec![id(18)]),])
+        );
+        assert!(
+            load_search_direct_category_ids_batch(&db, foreign, &requested)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            load_search_direct_category_ids_batch(&db, tenant, &[product, product])
+                .await
+                .is_err()
+        );
     }
 }
 
@@ -812,11 +882,13 @@ mod postgres_corpus_tests {
             );
             next = Some(key);
         }
-        assert!(reader
-            .page(&txn, Uuid::from_u128(1), next.as_ref(), 1)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            reader
+                .page(&txn, Uuid::from_u128(1), next.as_ref(), 1)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         let tenant_id = Uuid::from_u128(1);
         for (id, expected) in [(1, &["en", "ru"][..]), (2, &[][..]), (5, &[][..])] {
             assert_eq!(

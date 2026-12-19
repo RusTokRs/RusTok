@@ -2,15 +2,18 @@
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_ARCHIVE_LABEL_ATTRIBUTE, BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
-    BLOG_FEATURED_SLUG_ATTRIBUTE,
-    BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE,
-    BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_LATEST_TAG_ATTRIBUTE, BLOG_SEARCH_CATEGORY_ATTRIBUTE,
-    BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, BLOG_TAG_LIMIT_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
-    BlogCategoryContent, BlogCategoryLimit, BlogStoryExcerpt, BlogTagLimit, read_blog_archive_label,
+    BLOG_ARCHIVE_LABEL_ATTRIBUTE, BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE,
+    BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
+    BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE,
+    BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_LATEST_TAG_ATTRIBUTE,
+    BLOG_SEARCH_CATEGORY_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE,
+    BLOG_TAG_LIMIT_ATTRIBUTE, BlogCategoryContent, BlogCategoryDepth, BlogCategoryLimit,
+    BlogFeaturedSource, BlogStoryExcerpt, BlogTagLimit, read_blog_archive_label,
 };
 
-pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogFeaturedLayout, BlogLatestLayout, BlogLatestLimit, BlogStoryByline};
+pub use rustok_page_builder::blog_editorial_slot::{
+    BlogEditorialSlot, BlogFeaturedLayout, BlogLatestLayout, BlogLatestLimit, BlogStoryByline,
+};
 
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct BlogEditorialPlan {
@@ -82,7 +85,8 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                 match slot {
                     BlogEditorialSlot::Latest => {
                         plan.latest_hide_excerpt =
-                            BlogStoryExcerpt::from_attribute(attr(BLOG_STORY_EXCERPT_ATTRIBUTE)).is_hidden();
+                            BlogStoryExcerpt::from_attribute(attr(BLOG_STORY_EXCERPT_ATTRIBUTE))
+                                .is_hidden();
                         plan.latest_byline =
                             BlogStoryByline::from_attribute(attr(BLOG_STORY_BYLINE_ATTRIBUTE));
                         plan.latest_limit =
@@ -103,14 +107,17 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                             BlogCategoryDepth::from_attribute(attr(BLOG_CATEGORY_DEPTH_ATTRIBUTE));
                         plan.category_limit =
                             BlogCategoryLimit::from_attribute(attr(BLOG_CATEGORY_LIMIT_ATTRIBUTE));
-                        plan.category_content =
-                            BlogCategoryContent::from_attribute(attr(BLOG_CATEGORY_CONTENT_ATTRIBUTE));
+                        plan.category_content = BlogCategoryContent::from_attribute(attr(
+                            BLOG_CATEGORY_CONTENT_ATTRIBUTE,
+                        ));
                     }
                     BlogEditorialSlot::Featured => {
                         plan.featured_hide_excerpt =
-                            BlogStoryExcerpt::from_attribute(attr(BLOG_STORY_EXCERPT_ATTRIBUTE)).is_hidden();
-                        plan.featured_layout =
-                            BlogFeaturedLayout::from_attribute(attr(BLOG_FEATURED_LAYOUT_ATTRIBUTE));
+                            BlogStoryExcerpt::from_attribute(attr(BLOG_STORY_EXCERPT_ATTRIBUTE))
+                                .is_hidden();
+                        plan.featured_layout = BlogFeaturedLayout::from_attribute(attr(
+                            BLOG_FEATURED_LAYOUT_ATTRIBUTE,
+                        ));
                         plan.featured_byline =
                             BlogStoryByline::from_attribute(attr(BLOG_STORY_BYLINE_ATTRIBUTE));
                         plan.featured_source = BlogFeaturedSource::from_attribute(attr(
@@ -122,15 +129,17 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                             .map(str::to_owned);
                     }
                     BlogEditorialSlot::Tags => {
-                        plan.tag_limit = BlogTagLimit::from_attribute(attr(BLOG_TAG_LIMIT_ATTRIBUTE));
+                        plan.tag_limit =
+                            BlogTagLimit::from_attribute(attr(BLOG_TAG_LIMIT_ATTRIBUTE));
                     }
                     BlogEditorialSlot::Search => {
-                        plan.search_category_id =
-                            attr(BLOG_SEARCH_CATEGORY_ATTRIBUTE).map(|value| value.trim().to_owned());
+                        plan.search_category_id = attr(BLOG_SEARCH_CATEGORY_ATTRIBUTE)
+                            .map(|value| value.trim().to_owned());
                     }
                     BlogEditorialSlot::Archive => {
-                        plan.archive_label = read_blog_archive_label(attr(BLOG_ARCHIVE_LABEL_ATTRIBUTE))
-                            .map(str::to_owned);
+                        plan.archive_label =
+                            read_blog_archive_label(attr(BLOG_ARCHIVE_LABEL_ATTRIBUTE))
+                                .map(str::to_owned);
                     }
                     BlogEditorialSlot::Rss => {}
                 }
@@ -146,12 +155,14 @@ mod tests {
     use super::*;
     #[test]
     fn latest_tag_uses_the_first_admitted_latest_slot() {
-        let plan = discover_blog_editorial_slots(r#"
+        let plan = discover_blog_editorial_slots(
+            r#"
             <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-latest-tag="Wrong slot"></div>
             <template><div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-tag="Nested"></div></template>
             <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-tag=" Rust Core "></div>
             <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-tag="Duplicate"></div>
-        "#);
+        "#,
+        );
         assert_eq!(plan.latest_tag.as_deref(), Some("Rust Core"));
     }
 
@@ -332,11 +343,13 @@ mod tests {
 
     #[test]
     fn only_the_first_eligible_featured_slot_can_select_the_wide_cover() {
-        let plan = discover_blog_editorial_slots(r#"
+        let plan = discover_blog_editorial_slots(
+            r#"
             <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-layout="split">static content</div>
             <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-layout="wide"></div>
             <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-layout="split"></div>
-        "#);
+        "#,
+        );
         assert_eq!(plan.featured_layout, BlogFeaturedLayout::Wide);
         let plan = discover_blog_editorial_slots(
             r#"<div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-layout="invalid"></div>"#,
@@ -346,12 +359,14 @@ mod tests {
 
     #[test]
     fn only_the_first_live_tag_marker_can_set_the_tag_limit() {
-        let plan = discover_blog_editorial_slots(r#"
+        let plan = discover_blog_editorial_slots(
+            r#"
             <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="4">static content</div>
             <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-tag-limit="4"></div>
             <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="8"></div>
             <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="4"></div>
-        "#);
+        "#,
+        );
         assert_eq!(plan.tag_limit, BlogTagLimit::Eight);
         let plan = discover_blog_editorial_slots(
             r#"<div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="0"></div>"#,
@@ -361,12 +376,14 @@ mod tests {
 
     #[test]
     fn category_limit_is_read_from_the_first_eligible_category_marker() {
-        let plan = discover_blog_editorial_slots(r#"
+        let plan = discover_blog_editorial_slots(
+            r#"
             <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-limit="3">static content</div>
             <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-category-limit="3"></div>
             <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="roots" data-rustok-blog-category-limit="6" data-rustok-blog-category-content="published"></div>
             <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-limit="9"></div>
-        "#);
+        "#,
+        );
         assert_eq!(plan.category_depth, BlogCategoryDepth::Roots);
         assert_eq!(plan.category_limit, BlogCategoryLimit::Six);
         assert_eq!(plan.category_content, BlogCategoryContent::Published);
@@ -379,25 +396,29 @@ mod tests {
 
     #[test]
     fn excerpt_visibility_is_scoped_to_the_first_live_story_of_each_kind() {
-        let plan = discover_blog_editorial_slots(r#"
+        let plan = discover_blog_editorial_slots(
+            r#"
             <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-story-excerpt="hide">static text</div>
             <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-excerpt="hide"></div>
             <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-excerpt="show"></div>
             <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-story-excerpt="unknown"></div>
-        "#);
+        "#,
+        );
         assert!(plan.featured_hide_excerpt);
         assert!(!plan.latest_hide_excerpt);
     }
 
     #[test]
     fn bylines_are_independent_and_only_the_first_live_story_slot_can_set_them() {
-        let plan = discover_blog_editorial_slots(r#"
+        let plan = discover_blog_editorial_slots(
+            r#"
             <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-byline="hidden">static content</div>
             <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-byline="author"></div>
             <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-byline="hidden"></div>
             <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-story-byline="date"></div>
             <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-story-byline="hidden"></div>
-        "#);
+        "#,
+        );
         assert_eq!(plan.featured_byline, BlogStoryByline::Author);
         assert_eq!(plan.latest_byline, BlogStoryByline::Date);
         let plan = discover_blog_editorial_slots(

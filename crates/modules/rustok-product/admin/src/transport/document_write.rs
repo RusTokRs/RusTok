@@ -15,7 +15,10 @@ pub(crate) fn prepare(
     draft: ProductDraft,
 ) -> Result<DocumentWriteRecord, WriteJournalError> {
     write_journal::verify(saved)?;
-    if saved.state.blocks_new_write(saved.scope.product_id.is_none()) {
+    if saved
+        .state
+        .blocks_new_write(saved.scope.product_id.is_none())
+    {
         return Err(WriteJournalError::Changed);
     }
     let ready = if saved.state.is_terminal() {
@@ -46,29 +49,57 @@ pub(crate) async fn send(
 ) -> Result<DocumentWriteOutcome, WriteJournalError> {
     write_journal::verify(pending)?;
     let scope = &pending.scope;
-    let draft = pending.state.pending().ok_or(WriteJournalError::Changed)?.clone();
+    let draft = pending
+        .state
+        .pending()
+        .ok_or(WriteJournalError::Changed)?
+        .clone();
     let key = pending.intent.to_string();
     let result = match scope.product_id.as_ref() {
-        Some(id) => product_lifecycle_graphql::update_product(
-            token, tenant, scope.tenant_id.clone(), scope.actor_id.clone(),
-            id.clone(), key, draft,
-        ).await,
-        None => product_lifecycle_graphql::create_product(
-            token, tenant, scope.tenant_id.clone(), scope.actor_id.clone(), key, draft,
-        ).await,
+        Some(id) => {
+            product_lifecycle_graphql::update_product(
+                token,
+                tenant,
+                scope.tenant_id.clone(),
+                scope.actor_id.clone(),
+                id.clone(),
+                key,
+                draft,
+            )
+            .await
+        }
+        None => {
+            product_lifecycle_graphql::create_product(
+                token,
+                tenant,
+                scope.tenant_id.clone(),
+                scope.actor_id.clone(),
+                key,
+                draft,
+            )
+            .await
+        }
     };
     match result {
-        Ok(detail) if valid_uuid(&detail.id)
-            && scope.product_id.as_ref().is_none_or(|id| id == &detail.id) => {
+        Ok(detail)
+            if valid_uuid(&detail.id)
+                && scope.product_id.as_ref().is_none_or(|id| id == &detail.id) =>
+        {
             let settled = pending.settle_document(Some(detail.id.clone()))?;
             Ok(DocumentWriteOutcome::Confirmed(settled, detail))
         }
-        Ok(_) => Ok(DocumentWriteOutcome::Unknown("Product acknowledgement did not identify the requested document.".into())),
+        Ok(_) => Ok(DocumentWriteOutcome::Unknown(
+            "Product acknowledgement did not identify the requested document.".into(),
+        )),
         Err(error) => {
             if error.extensions.as_ref().is_some_and(|extensions| {
-                extensions.outcome.as_deref() == Some("rejected") && extensions.retryable == Some(false)
+                extensions.outcome.as_deref() == Some("rejected")
+                    && extensions.retryable == Some(false)
             }) {
-                Ok(DocumentWriteOutcome::Rejected(pending.settle_document(None)?, error.error.to_string()))
+                Ok(DocumentWriteOutcome::Rejected(
+                    pending.settle_document(None)?,
+                    error.error.to_string(),
+                ))
             } else {
                 Ok(DocumentWriteOutcome::Unknown(error.error.to_string()))
             }

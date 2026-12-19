@@ -6,10 +6,11 @@ use crate::topic_merge_model::{
 
 #[cfg(feature = "ssr")]
 use super::native_server_support::{
-    parse_uuid, require_expected_session, require_forum_module_enabled, require_permission, require_tenant_scope, runtime,
+    parse_uuid, require_expected_session, require_forum_module_enabled, require_permission,
+    require_tenant_scope, runtime,
 };
 #[cfg(feature = "ssr")]
-use super::topic_candidates::{ForumCursorPageCollector, FORUM_ADMIN_CURSOR_PAGE_SIZE};
+use super::topic_candidates::{FORUM_ADMIN_CURSOR_PAGE_SIZE, ForumCursorPageCollector};
 
 #[cfg(feature = "ssr")]
 fn map_receipt(result: rustok_forum::ForumTopicMergeResult) -> ForumTopicMergeReceipt {

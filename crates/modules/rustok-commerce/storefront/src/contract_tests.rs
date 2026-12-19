@@ -3,9 +3,9 @@ use crate::core::{
     build_fulfillment_delivery_groups, build_fulfillment_shipping_selection_labels,
     build_order_checkout_action_labels, build_order_checkout_result_data,
     build_order_checkout_result_labels, build_payment_collection_action_labels,
-    checkout_payment_status,
     build_select_shipping_option_request, build_storefront_context_view_model,
-    build_storefront_route_state, build_storefront_shell_view_model, error_with_context,
+    build_storefront_route_state, build_storefront_shell_view_model, checkout_payment_status,
+    error_with_context,
 };
 use crate::model::{
     StorefrontCheckoutCart, StorefrontCheckoutCompletion, StorefrontCheckoutDeliveryGroup,

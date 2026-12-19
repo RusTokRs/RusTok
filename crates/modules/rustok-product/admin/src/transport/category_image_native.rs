@@ -44,13 +44,22 @@ pub async fn product_admin_category_image(
     {
         let (host, auth, tenant) = category_image_context(&tenant_id, &actor_id).await?;
         rustok_product::category_image_admin::read_category_image(
-            &host, &tenant, &auth, &locale, parse_id(&category_id)?,
-        ).await.map(Into::into).map_err(super::native_server_adapter::map_schema_port_error)
+            &host,
+            &tenant,
+            &auth,
+            &locale,
+            parse_id(&category_id)?,
+        )
+        .await
+        .map(Into::into)
+        .map_err(super::native_server_adapter::map_schema_port_error)
     }
     #[cfg(not(feature = "ssr"))]
     {
         let _ = (tenant_id, actor_id, locale, category_id);
-        Err(ServerFnError::new("Product category image requires the native server"))
+        Err(ServerFnError::new(
+            "Product category image requires the native server",
+        ))
     }
 }
 
@@ -69,29 +78,53 @@ pub async fn product_admin_set_category_image(
 ) -> Result<AdminCategoryImage, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use rustok_product::category_image_admin::{CategoryImageWrite, parse_category_image_revision, write_category_image};
         use super::native_server_adapter::map_schema_port_error;
+        use rustok_product::category_image_admin::{
+            CategoryImageWrite, parse_category_image_revision, write_category_image,
+        };
         let (host, auth, tenant) = category_image_context(&tenant_id, &actor_id).await?;
         let image_media_id = match selection {
             CategoryImageSelection::Assign { media_id } => Some(parse_id(&media_id)?),
             CategoryImageSelection::Clear => None,
         };
-        let expected_revision = parse_category_image_revision(&expected_revision).map_err(map_schema_port_error)?;
+        let expected_revision =
+            parse_category_image_revision(&expected_revision).map_err(map_schema_port_error)?;
         write_category_image(
-            &host, &tenant, &auth, &locale, parse_id(&category_id)?,
-            CategoryImageWrite { expected_revision, image_media_id },
-        ).await.map(Into::into).map_err(map_schema_port_error)
+            &host,
+            &tenant,
+            &auth,
+            &locale,
+            parse_id(&category_id)?,
+            CategoryImageWrite {
+                expected_revision,
+                image_media_id,
+            },
+        )
+        .await
+        .map(Into::into)
+        .map_err(map_schema_port_error)
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (tenant_id, actor_id, locale, category_id, expected_revision, selection);
-        Err(ServerFnError::new("Product category image requires the native server"))
+        let _ = (
+            tenant_id,
+            actor_id,
+            locale,
+            category_id,
+            expected_revision,
+            selection,
+        );
+        Err(ServerFnError::new(
+            "Product category image requires the native server",
+        ))
     }
 }
 
 #[cfg(feature = "ssr")]
 fn parse_id(value: &str) -> Result<uuid::Uuid, ServerFnError> {
-    uuid::Uuid::parse_str(value).ok().filter(|id| !id.is_nil())
+    uuid::Uuid::parse_str(value)
+        .ok()
+        .filter(|id| !id.is_nil())
         .ok_or_else(|| ServerFnError::new("Invalid category image identifier"))
 }
 
@@ -99,12 +132,21 @@ fn parse_id(value: &str) -> Result<uuid::Uuid, ServerFnError> {
 async fn category_image_context(
     expected_tenant: &str,
     expected_actor: &str,
-) -> Result<(rustok_api::HostRuntimeContext, rustok_api::AuthContext, rustok_api::TenantContext), ServerFnError> {
+) -> Result<
+    (
+        rustok_api::HostRuntimeContext,
+        rustok_api::AuthContext,
+        rustok_api::TenantContext,
+    ),
+    ServerFnError,
+> {
     let host = use_context::<rustok_api::HostRuntimeContext>()
         .ok_or_else(|| ServerFnError::new("Product category image is unavailable"))?;
-    let auth = leptos_axum::extract::<rustok_api::AuthContext>().await
+    let auth = leptos_axum::extract::<rustok_api::AuthContext>()
+        .await
         .map_err(|_| ServerFnError::new("Authentication required"))?;
-    let tenant = leptos_axum::extract::<rustok_api::TenantContext>().await
+    let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
+        .await
         .map_err(|_| ServerFnError::new("Product category image is unavailable"))?;
     if parse_id(expected_tenant)? != tenant.id || parse_id(expected_actor)? != auth.user_id {
         return Err(ServerFnError::new("Product authenticated context changed"));

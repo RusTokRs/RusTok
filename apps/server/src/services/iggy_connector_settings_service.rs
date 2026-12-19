@@ -42,7 +42,9 @@ impl IggyConnectorSettingsService {
     ) -> Result<IggyConnectorConfigurationSnapshot, IggyConnectorSettingsError> {
         let stored = Entity::find_by_id(SINGLETON_ID).one(ctx.db()).await?;
         let runtime = ctx.shared_get::<Arc<EventRuntime>>();
-        let active_mode = runtime.as_ref().and_then(|runtime| runtime.iggy_mode.clone());
+        let active_mode = runtime
+            .as_ref()
+            .and_then(|runtime| runtime.iggy_mode.clone());
         let desired_mode = match stored.as_ref() {
             Some(settings) => parse_mode(&settings.mode)?,
             None => ctx.settings().events.iggy.mode.clone(),
@@ -57,9 +59,9 @@ impl IggyConnectorSettingsService {
             active != &desired_mode
                 || desired_config.as_ref().is_ok_and(|desired| {
                     desired.mode == IggyMode::External
-                        && runtime.as_ref().is_some_and(|runtime| {
-                            runtime.external_iggy_settings_changed(desired)
-                        })
+                        && runtime
+                            .as_ref()
+                            .is_some_and(|runtime| runtime.external_iggy_settings_changed(desired))
                 })
         });
         let configuration_error = desired_config.err().map(|error| error.to_string());

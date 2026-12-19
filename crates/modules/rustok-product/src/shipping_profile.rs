@@ -32,7 +32,9 @@ impl CatalogService {
             return Ok(());
         }
         if slugs.len() > 100
-            || slugs.iter().any(|slug| slug.len() > 100 || slug.contains('\0'))
+            || slugs
+                .iter()
+                .any(|slug| slug.len() > 100 || slug.contains('\0'))
         {
             return Err(CommerceError::Validation(
                 "Invalid shipping profile selection".into(),

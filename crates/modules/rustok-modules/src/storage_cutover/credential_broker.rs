@@ -124,7 +124,11 @@ async fn load(
     .transpose()
 }
 
-fn dispatch_outcome(has_response: bool, admitted: bool, globally_allowed: bool) -> StorageCredentialDispatchOutcome {
+fn dispatch_outcome(
+    has_response: bool,
+    admitted: bool,
+    globally_allowed: bool,
+) -> StorageCredentialDispatchOutcome {
     match (has_response, admitted, globally_allowed) {
         (true, true, true) => StorageCredentialDispatchOutcome::ResponseAdmitted,
         (true, false, _) => StorageCredentialDispatchOutcome::ResponseDiscarded,
@@ -167,8 +171,15 @@ impl ArtifactStorageCutoverService {
             return Err(store_error("invalid storage principal identity commitment"));
         }
         if let Some(issuer) = issuer {
-            super::principal_purpose::bind_generation_issuer_on(&tx, backend, &request, &identity_digest, issuer)
-                .await.map_err(store_error)?;
+            super::principal_purpose::bind_generation_issuer_on(
+                &tx,
+                backend,
+                &request,
+                &identity_digest,
+                issuer,
+            )
+            .await
+            .map_err(store_error)?;
         }
         let inserted = tx
             .execute_raw(Statement::from_sql_and_values(
@@ -231,11 +242,20 @@ impl ArtifactStorageCutoverService {
         // A globally denied but locally valid response is uncertain under
         // the existing SQL return contract; never release its secret.
         let globally_allowed = if let Some(issuer) = issuer {
-            super::principal_history::allowed_on(&tx, backend, &permit.identity_digest, "generation")
-                .await.map_err(store_error)?
+            super::principal_history::allowed_on(
+                &tx,
+                backend,
+                &permit.identity_digest,
+                "generation",
+            )
+            .await
+            .map_err(store_error)?
                 && super::principal_history::allowed_on(&tx, backend, issuer, "generation_issuer")
-                    .await.map_err(store_error)?
-        } else { true };
+                    .await
+                    .map_err(store_error)?
+        } else {
+            true
+        };
         let outcome = dispatch_outcome(has_response, admitted, globally_allowed);
         let inserted = tx
             .execute_raw(Statement::from_sql_and_values(
@@ -284,7 +304,8 @@ impl ArtifactStorageCutoverService {
         request: StorageCredentialIssuance,
         provider: &P,
     ) -> Result<P::Credential, ModuleInstallationError> {
-        self.issue_storage_credential_once(request, provider, None).await
+        self.issue_storage_credential_once(request, provider, None)
+            .await
     }
 
     // Production calls only through the concrete AWS adapter after the
@@ -300,7 +321,9 @@ impl ArtifactStorageCutoverService {
             return Err(conflict("authenticated storage issuer required"));
         }
         let reservation = self.reserve_storage_credential_issuance(request).await?;
-        let permit = self.admit_credential_dispatch(reservation.issuance, issuer).await?;
+        let permit = self
+            .admit_credential_dispatch(reservation.issuance, issuer)
+            .await?;
         let response = tokio::time::timeout(
             PROVIDER_CALL_TIMEOUT,
             provider.issue_once(&permit.request, &permit.identity_digest),

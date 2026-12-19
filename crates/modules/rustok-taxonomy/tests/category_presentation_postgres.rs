@@ -212,7 +212,6 @@ async fn create_term(
         .await?)
 }
 
-
 #[tokio::test]
 async fn postgres_category_media_cross_slot_identity_race_admits_one_commit() -> TestResult<()> {
     let Some(database_url) = postgres_database_url() else {
@@ -234,8 +233,11 @@ async fn postgres_category_media_cross_slot_identity_race_admits_one_commit() ->
         "INSERT INTO taxonomy_category_presentations (tenant_id, term_id, cover_media_id, cover_assignment_id, revision) VALUES ($1,$2,$3,$4,1)",
         vec![tenant.into(), b.into(), asset.into(), assignment.into()]));
     let (l, r) = tokio::join!(l, r);
-    assert_eq!(usize::from(l.is_ok()) + usize::from(r.is_ok()), 1,
-        "cross-slot assignment uniqueness must serialize concurrent inserts: left={l:?} right={r:?}");
+    assert_eq!(
+        usize::from(l.is_ok()) + usize::from(r.is_ok()),
+        1,
+        "cross-slot assignment uniqueness must serialize concurrent inserts: left={l:?} right={r:?}"
+    );
     let row = left.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
         "SELECT count(*) AS n FROM taxonomy_category_media_assignment_ids WHERE assignment_id=$1",
         vec![assignment.into()])).await?.ok_or("missing registry count")?;

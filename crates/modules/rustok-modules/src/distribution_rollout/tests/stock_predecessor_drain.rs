@@ -601,9 +601,14 @@ pub(super) async fn verify_recovery_cli(
         use sea_orm::TransactionTrait;
 
         let tx = db.begin().await.unwrap();
-        let activation = load_native_activation(&tx, incumbent_id).await.unwrap().unwrap();
+        let activation = load_native_activation(&tx, incumbent_id)
+            .await
+            .unwrap()
+            .unwrap();
         let live = load_serving_lease(&tx, incumbent_id, activation.receipt.lease_key)
-            .await.unwrap().unwrap();
+            .await
+            .unwrap()
+            .unwrap();
         tx.rollback().await.unwrap();
         let claim = ModuleStaticNativeDrainClaimCommand {
             predecessor_rollout_id: incumbent_id,
@@ -611,46 +616,94 @@ pub(super) async fn verify_recovery_cli(
             node_id: node.clone(),
             actor_id: live.executor_id,
         };
-        assert!(agent.claim_native_drain(claim.clone()).await.unwrap().is_none());
+        assert!(
+            agent
+                .claim_native_drain(claim.clone())
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         // The stock fixture creates this disposable database itself. Change
         // only the timestamp of one existing row, leaving the migration names
         // unchanged, then restore the exact row before continuing the test.
         let journal = rustok_core::migrations::observe_postgres_migration_journal(db)
-            .await.unwrap();
+            .await
+            .unwrap();
         let (version, timestamp) = journal.first().unwrap();
-        let change_timestamp = |value| Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE public.seaql_migrations SET applied_at = $1 WHERE version = $2",
-            [value, version.clone().into()],
-        );
+        let change_timestamp = |value| {
+            Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE public.seaql_migrations SET applied_at = $1 WHERE version = $2",
+                [value, version.clone().into()],
+            )
+        };
         let changed = || change_timestamp(timestamp.checked_add(1).unwrap().into());
         let restored = || change_timestamp((*timestamp).into());
         assert_eq!(db.execute_raw(changed()).await.unwrap().rows_affected(), 1);
         let refused = agent.claim_native_recovery_drain(claim.clone()).await;
-        let still_undispatched = db.query_one_raw(grant()).await.unwrap().unwrap()
-            .try_get::<Option<Uuid>>("", "dispatch_key").unwrap().is_none();
+        let still_undispatched = db
+            .query_one_raw(grant())
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<Option<Uuid>>("", "dispatch_key")
+            .unwrap()
+            .is_none();
         assert_eq!(db.execute_raw(restored()).await.unwrap().rows_affected(), 1);
-        assert!(refused.unwrap().is_none(), "changed journal must not grant a Recovery stop");
-        assert!(still_undispatched, "the failed check must not consume the grant");
+        assert!(
+            refused.unwrap().is_none(),
+            "changed journal must not grant a Recovery stop"
+        );
+        assert!(
+            still_undispatched,
+            "the failed check must not consume the grant"
+        );
 
-        let work = agent.claim_native_recovery_drain(claim.clone()).await.unwrap().unwrap();
+        let work = agent
+            .claim_native_recovery_drain(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(work.predecessor_pid, incumbent_pid);
         assert_eq!(work.work.candidate.rollout_id, recovery.rollout_id);
-        assert_eq!(&work.work.candidate.assignments[0].candidate_artifact_digest, artifact);
+        assert_eq!(
+            &work.work.candidate.assignments[0].candidate_artifact_digest,
+            artifact
+        );
         assert_eq!(work.work.predecessor.rollout_id, incumbent_id);
         assert!(work.work.remaining_window().is_some());
         assert_eq!(db.execute_raw(changed()).await.unwrap().rows_affected(), 1);
         let refused = agent.claim_native_recovery_drain(claim.clone()).await;
         assert_eq!(db.execute_raw(restored()).await.unwrap().rows_affected(), 1);
-        assert!(refused.unwrap().is_none(), "an issued dispatch must recheck the live journal");
-        assert_eq!(rustok_core::migrations::observe_postgres_migration_journal(db).await.unwrap(), journal);
-        println!("PASS: a changed PostgreSQL journal refused both initial Recovery dispatch and redispatch");
+        assert!(
+            refused.unwrap().is_none(),
+            "an issued dispatch must recheck the live journal"
+        );
+        assert_eq!(
+            rustok_core::migrations::observe_postgres_migration_journal(db)
+                .await
+                .unwrap(),
+            journal
+        );
+        println!(
+            "PASS: a changed PostgreSQL journal refused both initial Recovery dispatch and redispatch"
+        );
 
         let dispatched = db.query_one_raw(grant()).await.unwrap().unwrap();
-        assert_eq!(dispatched.try_get::<Option<Uuid>>("", "dispatch_key").unwrap(), Some(claim.dispatch_key));
+        assert_eq!(
+            dispatched
+                .try_get::<Option<Uuid>>("", "dispatch_key")
+                .unwrap(),
+            Some(claim.dispatch_key)
+        );
         assert_eq!(load_release_state(db, false).await.unwrap(), release);
-        assert_eq!(load_rollout_state(db, false).await.unwrap().observed_id, Some(incumbent_id));
-        println!("PASS: Content fixture issued a bounded Recovery dispatch for the live PID; serving stayed on the incumbent");
+        assert_eq!(
+            load_rollout_state(db, false).await.unwrap().observed_id,
+            Some(incumbent_id)
+        );
+        println!(
+            "PASS: Content fixture issued a bounded Recovery dispatch for the live PID; serving stayed on the incumbent"
+        );
     }
 }

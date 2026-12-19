@@ -49,7 +49,9 @@ pub(super) fn storefront_brand_condition(tenant_id: Uuid, brand_id: Uuid) -> Con
 
 pub(super) fn validate_storefront_brand(brand_id: Option<Uuid>) -> CommerceResult<()> {
     if brand_id.is_some_and(|id| id.is_nil()) {
-        return Err(CommerceError::Validation("brand ID cannot be nil".to_owned()));
+        return Err(CommerceError::Validation(
+            "brand ID cannot be nil".to_owned(),
+        ));
     }
     Ok(())
 }
@@ -1035,10 +1037,14 @@ pub(super) fn validate_inventory_snapshot_scope(
     quantities: &HashMap<Uuid, i32>,
 ) -> CommerceResult<()> {
     let requested: HashSet<_> = variant_ids.iter().copied().collect();
-    if quantities.keys().any(|variant_id| !requested.contains(variant_id)) {
+    if quantities
+        .keys()
+        .any(|variant_id| !requested.contains(variant_id))
+    {
         return Err(rustok_core::error::Error::Internal(
             "Inventory returned stock outside the requested variant scope".into(),
-        ).into());
+        )
+        .into());
     }
     Ok(())
 }

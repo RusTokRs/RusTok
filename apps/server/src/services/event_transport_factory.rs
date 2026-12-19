@@ -94,7 +94,10 @@ async fn settle_startup_cleanup(
         "event startup resource cleanup",
     );
     StopHandle::ensure(ctx).request_stop();
-    tracing::warn!(failure_code = failure, "Event startup resource cleanup incomplete");
+    tracing::warn!(
+        failure_code = failure,
+        "Event startup resource cleanup incomplete"
+    );
 }
 
 async fn abort_registration(
@@ -213,7 +216,10 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
         }));
     }
 
-    let result = slot.as_mut().expect("event preparation task registered").await;
+    let result = slot
+        .as_mut()
+        .expect("event preparation task registered")
+        .await;
     slot.take();
     match result {
         Ok(result) => result,
@@ -223,12 +229,17 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 "event runtime preparation task",
             );
             stop.request_stop();
-            Err(Error::Message(format!("event runtime preparation task failed: {error}")))
+            Err(Error::Message(format!(
+                "event runtime preparation task failed: {error}"
+            )))
         }
     }
 }
 
-async fn prepare_event_runtime(ctx: &ServerRuntimeContext, stop: &StopHandle) -> Result<EventRuntime> {
+async fn prepare_event_runtime(
+    ctx: &ServerRuntimeContext,
+    stop: &StopHandle,
+) -> Result<EventRuntime> {
     if stop.is_stopping() {
         return Err(event_runtime_shutdown_error());
     }
@@ -812,7 +823,8 @@ mod tests {
                     Err(rustok_core::Error::External("cleanup refused".into()))
                 },
                 Duration::ZERO,
-            ).await;
+            )
+            .await;
             assert!(StopHandle::ensure(&ctx).is_stopping());
             for _ in 0..2 {
                 let error = crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
@@ -858,13 +870,19 @@ mod tests {
         assert!(futures_util::poll!(&mut caller).is_pending());
         drop(caller);
         StopHandle::ensure(&ctx).stop().await;
-        assert!(!initialization.settle_for_shutdown(tokio::time::Instant::now()).await);
+        assert!(
+            !initialization
+                .settle_for_shutdown(tokio::time::Instant::now())
+                .await
+        );
         assert!(initialization.lock().await.is_some());
 
         release.send(()).unwrap();
-        assert!(initialization.settle_for_shutdown(
-            tokio::time::Instant::now() + Duration::from_secs(1)
-        ).await);
+        assert!(
+            initialization
+                .settle_for_shutdown(tokio::time::Instant::now() + Duration::from_secs(1))
+                .await
+        );
         assert!(initialization.lock().await.is_none());
     }
 
@@ -889,7 +907,9 @@ mod tests {
         release.send(()).unwrap();
 
         let result = build_event_runtime(&ctx).await;
-        assert!(matches!(result, Err(error) if error.to_string().contains("original preparation failure")));
+        assert!(
+            matches!(result, Err(error) if error.to_string().contains("original preparation failure"))
+        );
         assert!(initialization.lock().await.is_none());
     }
 

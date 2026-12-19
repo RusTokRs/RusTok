@@ -1,9 +1,9 @@
 use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+mod page_builder;
 #[cfg(all(test, feature = "ssr"))]
 mod test_support;
 pub(super) mod widget;
-#[cfg(feature = "ssr")]
-mod page_builder;
 #[cfg(feature = "ssr")]
 pub use page_builder::{
     load_page_builder_category_options, load_page_builder_published_articles,
@@ -18,8 +18,8 @@ use std::sync::Arc;
 
 use crate::core::creation::CreationScope;
 use crate::model::{
-    BlogCategoryOption, BlogModerationCommentList, BlogModerationOutcome, BlogModerationStatus, BlogPostDetail,
-    BlogPostDraft, BlogPostList, BlogPostUpdate,
+    BlogCategoryOption, BlogModerationCommentList, BlogModerationOutcome, BlogModerationStatus,
+    BlogPostDetail, BlogPostDraft, BlogPostList, BlogPostUpdate,
 };
 #[cfg(feature = "ssr")]
 use crate::model::{BlogModerationComment, BlogPostListItem};
@@ -121,7 +121,15 @@ pub(super) async fn moderate_comment(
     status: BlogModerationStatus,
     locale: Option<String>,
 ) -> Result<BlogModerationOutcome, ServerFnError> {
-    blog_admin_moderate_comment_native(scope, comment_id, command_id, expected_revision, status, locale).await
+    blog_admin_moderate_comment_native(
+        scope,
+        comment_id,
+        command_id,
+        expected_revision,
+        status,
+        locale,
+    )
+    .await
 }
 
 #[cfg(feature = "ssr")]
@@ -628,7 +636,9 @@ async fn blog_admin_update_post_native(
             )
             .await;
         match result {
-            Ok(()) => Ok(crate::model::BlogPostCreationOutcome::Created(post_id.to_string())),
+            Ok(()) => Ok(crate::model::BlogPostCreationOutcome::Created(
+                post_id.to_string(),
+            )),
             Err(rustok_blog::BlogError::EditRejected(public)) => Ok(
                 crate::model::BlogPostCreationOutcome::Rejected(public.message),
             ),
@@ -932,7 +942,9 @@ async fn blog_admin_moderate_comment_native(
                 security_context(&context.auth),
                 ModerateCommentInput {
                     command_id,
-                    expected_revision: expected_revision.parse::<i64>().map_err(|_| ServerFnError::new("Invalid expected comment revision"))?,
+                    expected_revision: expected_revision
+                        .parse::<i64>()
+                        .map_err(|_| ServerFnError::new("Invalid expected comment revision"))?,
                     status,
                     locale,
                 },
@@ -953,7 +965,14 @@ async fn blog_admin_moderate_comment_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (scope, comment_id, command_id, expected_revision, status, locale);
+        let _ = (
+            scope,
+            comment_id,
+            command_id,
+            expected_revision,
+            status,
+            locale,
+        );
         Err(ServerFnError::new(
             "blog/admin/moderate-comment requires the `ssr` feature",
         ))

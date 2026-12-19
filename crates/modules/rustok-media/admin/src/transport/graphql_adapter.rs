@@ -271,9 +271,7 @@ pub(super) async fn fetch_media_translations_graphql(
     let media_id = required_media_id(&media_id)?;
     let response: MediaTranslationsResponse = graphql_request(
         MEDIA_TRANSLATIONS_QUERY,
-        Some(MediaTranslationsVariables {
-            media_id,
-        }),
+        Some(MediaTranslationsVariables { media_id }),
         token,
         tenant_slug,
     )
@@ -289,13 +287,8 @@ pub(super) async fn fetch_media_usage_graphql(
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<MediaUsageSnapshot, ApiError> {
-    let response: MediaUsageResponse = graphql_request(
-        MEDIA_USAGE_QUERY,
-        None::<()>,
-        token,
-        tenant_slug,
-    )
-    .await?;
+    let response: MediaUsageResponse =
+        graphql_request(MEDIA_USAGE_QUERY, None::<()>, token, tenant_slug).await?;
     Ok(MediaUsageSnapshot {
         tenant_id: response.media_usage.tenant_id,
         file_count: response.media_usage.file_count,
@@ -346,7 +339,10 @@ pub(super) async fn delete_media_graphql(
 
 #[cfg(test)]
 mod tests {
-    use super::{PaginationInput, library_pagination, required_media_id, MEDIA_ITEM_QUERY, MEDIA_TRANSLATIONS_QUERY, MEDIA_USAGE_QUERY, UPSERT_MEDIA_TRANSLATION_MUTATION, DELETE_MEDIA_MUTATION};
+    use super::{
+        DELETE_MEDIA_MUTATION, MEDIA_ITEM_QUERY, MEDIA_TRANSLATIONS_QUERY, MEDIA_USAGE_QUERY,
+        PaginationInput, UPSERT_MEDIA_TRANSLATION_MUTATION, library_pagination, required_media_id,
+    };
 
     #[test]
     fn library_pages_do_not_skip_the_first_item_of_later_pages() {
@@ -372,7 +368,13 @@ mod tests {
 
     #[test]
     fn csr_documents_use_authenticated_tenant_instead_of_serializing_slug_as_uuid() {
-        for document in [MEDIA_ITEM_QUERY, MEDIA_TRANSLATIONS_QUERY, MEDIA_USAGE_QUERY, UPSERT_MEDIA_TRANSLATION_MUTATION, DELETE_MEDIA_MUTATION] {
+        for document in [
+            MEDIA_ITEM_QUERY,
+            MEDIA_TRANSLATIONS_QUERY,
+            MEDIA_USAGE_QUERY,
+            UPSERT_MEDIA_TRANSLATION_MUTATION,
+            DELETE_MEDIA_MUTATION,
+        ] {
             assert!(!document.contains("$tenantId"));
         }
     }

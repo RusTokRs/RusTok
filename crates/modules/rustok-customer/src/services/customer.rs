@@ -158,14 +158,12 @@ impl CustomerService {
                 customers
                     .into_iter()
                     .filter_map(|customer| {
-                        customer
-                            .user_id
-                            .map(|user_id| CustomerProfileEnrichment {
-                                user_id,
-                                first_name: customer.first_name,
-                                last_name: customer.last_name,
-                                preferred_locale: customer.locale,
-                            })
+                        customer.user_id.map(|user_id| CustomerProfileEnrichment {
+                            user_id,
+                            first_name: customer.first_name,
+                            last_name: customer.last_name,
+                            preferred_locale: customer.locale,
+                        })
                     })
                     .collect()
             })

@@ -1,4 +1,6 @@
-use async_graphql::{ComplexObject, Context, ErrorExtensions, InputObject, Object, Result, SimpleObject};
+use async_graphql::{
+    ComplexObject, Context, ErrorExtensions, InputObject, Object, Result, SimpleObject,
+};
 use rustok_api::{
     Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext, TenantContext,
     graphql::require_module_enabled,
@@ -6,8 +8,8 @@ use rustok_api::{
 use rustok_core::events::TransactionalEventBus;
 use rustok_product::{
     AdminProductListQuery, AdminProductListQueryExt, StorefrontCatalogFacet,
-    StorefrontCatalogFacetValue, StorefrontCatalogFacetsRequest, StorefrontProductListQuery,
-    StorefrontPriceFilter, StorefrontProductListQueryExt,
+    StorefrontCatalogFacetValue, StorefrontCatalogFacetsRequest, StorefrontPriceFilter,
+    StorefrontProductListQuery, StorefrontProductListQueryExt,
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -16,10 +18,9 @@ use rustok_product_relations::ports::ProductRelationsPort;
 
 use super::{
     GqlProduct, GqlProductList, GqlProductListItem, GqlProductRelation, GqlProductStatus,
-    GqlRelationType, GqlStorefrontPrimaryBrand,
-    PRODUCT_MODULE_SLUG, map_product_service_error, product_query_tenant,
-    require_commerce_permission,
+    GqlRelationType, GqlStorefrontPrimaryBrand, PRODUCT_MODULE_SLUG,
     catalog_channel::{catalog_channel_modules_available, require_catalog_channel_enabled},
+    map_product_service_error, product_query_tenant, require_commerce_permission,
 };
 
 fn product_catalog_correlation_id(request_context: Option<&RequestContext>) -> String {
@@ -112,7 +113,10 @@ async fn admit_storefront_brand_scope(
         if request.tenant_id != tenant.id
             || request.channel_id.is_some() != request.channel_slug.is_some()
             || request.channel_id.is_some_and(|id| id.is_nil())
-            || request.channel_slug.as_deref().is_some_and(|slug| slug.trim().is_empty())
+            || request
+                .channel_slug
+                .as_deref()
+                .is_some_and(|slug| slug.trim().is_empty())
         {
             return Err(product_catalog_port_error(
                 port_context,
@@ -123,16 +127,19 @@ async fn admit_storefront_brand_scope(
                 operation,
             ));
         }
-        let enabled = catalog_channel_modules_available(ctx, request, &[PRODUCT_MODULE_SLUG, "brand"])
-            .await
-            .map_err(|_| product_catalog_port_error(
-                port_context,
-                PortError::unavailable(
-                    "product.brand_channel_unavailable",
-                    "Channel policy is unavailable",
-                ),
-                operation,
-            ))?;
+        let enabled =
+            catalog_channel_modules_available(ctx, request, &[PRODUCT_MODULE_SLUG, "brand"])
+                .await
+                .map_err(|_| {
+                    product_catalog_port_error(
+                        port_context,
+                        PortError::unavailable(
+                            "product.brand_channel_unavailable",
+                            "Channel policy is unavailable",
+                        ),
+                        operation,
+                    )
+                })?;
         if !enabled {
             return Err(async_graphql::Error::new(
                 "Brand catalog is not enabled for the current channel",
@@ -151,14 +158,23 @@ async fn admit_storefront_price_filter(
 ) -> Result<()> {
     require_module_enabled(ctx, "pricing").await?;
     if let Some(request) = request {
-        let enabled = catalog_channel_modules_available(ctx, request, &["pricing"]).await.map_err(|_| product_catalog_port_error(
-            port_context,
-            PortError::unavailable("product.pricing_channel_unavailable", "Pricing channel policy is unavailable"),
-            operation,
-        ))?;
+        let enabled = catalog_channel_modules_available(ctx, request, &["pricing"])
+            .await
+            .map_err(|_| {
+                product_catalog_port_error(
+                    port_context,
+                    PortError::unavailable(
+                        "product.pricing_channel_unavailable",
+                        "Pricing channel policy is unavailable",
+                    ),
+                    operation,
+                )
+            })?;
         if !enabled {
-            return Err(async_graphql::Error::new("Pricing is not enabled for the current channel")
-                .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")));
+            return Err(async_graphql::Error::new(
+                "Pricing is not enabled for the current channel",
+            )
+            .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")));
         }
     }
     Ok(())
@@ -185,22 +201,24 @@ async fn admit_storefront_catalog_brand(
         ));
     }
 
-    let active = BrandReadPort::validate_brand_ids(
-        &BrandService::new(db.clone()),
-        tenant.id,
-        &[brand_id],
-    )
-        .await
-        .map_err(|_| {
-            product_catalog_port_error(
-                port_context,
-                PortError::unavailable("product.brand_unavailable", "Brand catalog is unavailable"),
-                OPERATION,
-            )
-        })?;
+    let active =
+        BrandReadPort::validate_brand_ids(&BrandService::new(db.clone()), tenant.id, &[brand_id])
+            .await
+            .map_err(|_| {
+                product_catalog_port_error(
+                    port_context,
+                    PortError::unavailable(
+                        "product.brand_unavailable",
+                        "Brand catalog is unavailable",
+                    ),
+                    OPERATION,
+                )
+            })?;
     if active.as_slice() != &[brand_id] {
-        return Err(async_graphql::Error::new("Brand is not available in this storefront")
-            .extend_with(|_, ext| ext.set("code", "BRAND_NOT_FOUND")));
+        return Err(
+            async_graphql::Error::new("Brand is not available in this storefront")
+                .extend_with(|_, ext| ext.set("code", "BRAND_NOT_FOUND")),
+        );
     }
     Ok(())
 }
@@ -697,9 +715,13 @@ impl ProductCatalogQuery {
                 require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
                 require_catalog_channel_enabled(ctx).await?;
                 admit_storefront_brand_scope(ctx, tenant, request, &context, OPERATION).await
-            }.await;
+            }
+            .await;
             if let Err(error) = admitted {
-                let code = error.extensions.as_ref().and_then(|values| values.get("code"));
+                let code = error
+                    .extensions
+                    .as_ref()
+                    .and_then(|values| values.get("code"));
                 if code == Some(&async_graphql::Value::from("MODULE_NOT_ENABLED")) {
                     return Ok(None);
                 }
@@ -707,28 +729,45 @@ impl ProductCatalogQuery {
             }
 
             let owner = BrandService::new(db.clone());
-            let directory = BrandReadPort::storefront_directory(&owner, tenant.id, &locale, search.as_deref())
-                .await
-                .map_err(|error| {
-                    let public = match error {
-                        rustok_brand::BrandError::InvalidInput(_) => PortError::validation(
-                            "brand.directory_search_invalid", "Invalid Brand directory search",
-                        ),
-                        _ => PortError::unavailable("brand.directory_unavailable", "Brand directory is unavailable"),
-                    };
-                    product_catalog_port_error(&context, public, OPERATION)
-                })?;
+            let directory =
+                BrandReadPort::storefront_directory(&owner, tenant.id, &locale, search.as_deref())
+                    .await
+                    .map_err(|error| {
+                        let public = match error {
+                            rustok_brand::BrandError::InvalidInput(_) => PortError::validation(
+                                "brand.directory_search_invalid",
+                                "Invalid Brand directory search",
+                            ),
+                            _ => PortError::unavailable(
+                                "brand.directory_unavailable",
+                                "Brand directory is unavailable",
+                            ),
+                        };
+                        product_catalog_port_error(&context, public, OPERATION)
+                    })?;
             Ok(Some(GqlStorefrontCatalogBrandDirectory {
-                entries: directory.entries.into_iter().map(|entry| GqlStorefrontCatalogBrandOption {
-                    id: entry.id, name: entry.name,
-                }).collect(),
+                entries: directory
+                    .entries
+                    .into_iter()
+                    .map(|entry| GqlStorefrontCatalogBrandOption {
+                        id: entry.id,
+                        name: entry.name,
+                    })
+                    .collect(),
                 has_more: directory.has_more,
             }))
-        }).await.map_err(|_| product_catalog_port_error(
-            &context,
-            PortError::timeout("brand.directory_timeout", "Brand directory read exceeded its request budget"),
-            OPERATION,
-        ))?
+        })
+        .await
+        .map_err(|_| {
+            product_catalog_port_error(
+                &context,
+                PortError::timeout(
+                    "brand.directory_timeout",
+                    "Brand directory read exceeded its request budget",
+                ),
+                OPERATION,
+            )
+        })?
     }
 
     async fn storefront_product_catalog(
@@ -759,7 +798,10 @@ impl ProductCatalogQuery {
             (Some(argument), Some(input)) if argument != input => {
                 return Err(product_catalog_port_error(
                     &port_context,
-                    PortError::validation("product.conflicting_brand_scope", "Conflicting Brand filters"),
+                    PortError::validation(
+                        "product.conflicting_brand_scope",
+                        "Conflicting Brand filters",
+                    ),
                     "storefront_product_catalog",
                 ));
             }
@@ -784,27 +826,53 @@ impl ProductCatalogQuery {
             )
         };
         let price_filter = StorefrontPriceFilter::from_wire(
-            filter.currency_code.as_deref(), filter.min_price.as_deref(), filter.max_price.as_deref(),
-        ).map_err(|error| product_catalog_port_error(&port_context, error, "storefront_product_catalog_input"))?;
+            filter.currency_code.as_deref(),
+            filter.min_price.as_deref(),
+            filter.max_price.as_deref(),
+        )
+        .map_err(|error| {
+            product_catalog_port_error(&port_context, error, "storefront_product_catalog_input")
+        })?;
         // Scope admission and the one selected owner call spend the same resolver budget.
         let probe_price_filter = tokio::time::timeout_at(deadline, async {
             require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
             require_catalog_channel_enabled(ctx).await?;
             if let Some(brand_id) = brand_id {
-                admit_storefront_catalog_brand(ctx, tenant, request_context, brand_id, &port_context)
-                    .await?;
+                admit_storefront_catalog_brand(
+                    ctx,
+                    tenant,
+                    request_context,
+                    brand_id,
+                    &port_context,
+                )
+                .await?;
             }
             let probe_requested = filter.probe_price_filter.unwrap_or(false);
             let admitted = if price_filter.is_some() {
-                admit_storefront_price_filter(ctx, request_context, &port_context, "storefront_product_catalog").await?;
+                admit_storefront_price_filter(
+                    ctx,
+                    request_context,
+                    &port_context,
+                    "storefront_product_catalog",
+                )
+                .await?;
                 probe_requested
             } else if probe_requested {
                 // Keep this optional policy probe within a small fraction of the
                 // catalog budget. Failed/missing policy cannot enable the form.
-                matches!(tokio::time::timeout(
-                    std::time::Duration::from_millis(150),
-                    admit_storefront_price_filter(ctx, request_context, &port_context, "storefront_product_catalog"),
-                ).await, Ok(Ok(())))
+                matches!(
+                    tokio::time::timeout(
+                        std::time::Duration::from_millis(150),
+                        admit_storefront_price_filter(
+                            ctx,
+                            request_context,
+                            &port_context,
+                            "storefront_product_catalog"
+                        ),
+                    )
+                    .await,
+                    Ok(Ok(()))
+                )
             } else {
                 false
             };
@@ -876,7 +944,8 @@ impl ProductCatalogQuery {
         }
 
         Ok(GqlProductList {
-            price_filter_available: probe_price_filter.then(|| products.price_filter_available.unwrap_or(false)),
+            price_filter_available: probe_price_filter
+                .then(|| products.price_filter_available.unwrap_or(false)),
             total: products.total,
             page: products.page,
             per_page: products.per_page,
@@ -954,15 +1023,34 @@ impl ProductCatalogQuery {
             None => port_context,
         };
         if let Some(brand_id) = brand_id {
-            admit_storefront_catalog_brand(ctx, tenant, request_context, brand_id, &port_context).await?;
+            admit_storefront_catalog_brand(ctx, tenant, request_context, brand_id, &port_context)
+                .await?;
         }
         let price_filter = StorefrontPriceFilter::from_wire(
-            filter.currency_code.as_deref(), filter.min_price.as_deref(), filter.max_price.as_deref(),
-        ).map_err(|error| product_catalog_port_error(&port_context, error, "storefront_product_catalog_facets_input"))?;
+            filter.currency_code.as_deref(),
+            filter.min_price.as_deref(),
+            filter.max_price.as_deref(),
+        )
+        .map_err(|error| {
+            product_catalog_port_error(
+                &port_context,
+                error,
+                "storefront_product_catalog_facets_input",
+            )
+        })?;
         if price_filter.is_some() {
-            admit_storefront_price_filter(ctx, request_context, &port_context, "storefront_product_catalog_facets").await?;
-            list_query = list_query.with_currency_code(filter.currency_code)
-                .map_err(|error| map_product_service_error(error, "storefront_product_catalog_facets_input"))?
+            admit_storefront_price_filter(
+                ctx,
+                request_context,
+                &port_context,
+                "storefront_product_catalog_facets",
+            )
+            .await?;
+            list_query = list_query
+                .with_currency_code(filter.currency_code)
+                .map_err(|error| {
+                    map_product_service_error(error, "storefront_product_catalog_facets_input")
+                })?
                 .with_price_filter(price_filter.clone());
         }
         let product_read_runtime =
@@ -992,17 +1080,29 @@ impl ProductCatalogQuery {
                 )
             })?;
 
-        if facets.iter().any(|facet| facet.applied_brand_id != brand_id) {
+        if facets
+            .iter()
+            .any(|facet| facet.applied_brand_id != brand_id)
+        {
             return Err(product_catalog_port_error(
                 &port_context,
-                PortError::unavailable("product.brand_scope_unconfirmed", "Product did not confirm the requested brand scope"),
+                PortError::unavailable(
+                    "product.brand_scope_unconfirmed",
+                    "Product did not confirm the requested brand scope",
+                ),
                 "storefront_product_catalog_facets",
             ));
         }
-        if facets.iter().any(|facet| facet.applied_price_filter != price_filter) {
+        if facets
+            .iter()
+            .any(|facet| facet.applied_price_filter != price_filter)
+        {
             return Err(product_catalog_port_error(
                 &port_context,
-                PortError::unavailable("product.price_filter_unconfirmed", "Product did not confirm the requested price filter"),
+                PortError::unavailable(
+                    "product.price_filter_unconfirmed",
+                    "Product did not confirm the requested price filter",
+                ),
                 "storefront_product_catalog_facets",
             ));
         }
@@ -1212,7 +1312,8 @@ impl ProductCatalogQuery {
         locale: Option<String>,
     ) -> Result<Vec<GqlStorefrontRelatedProduct>> {
         load_storefront_recommendations(ctx, product_id, locale, false, None)
-            .await.map(|result| result.related)
+            .await
+            .map(|result| result.related)
     }
 
     /// Separate merchant-curated Related and Accessory groups.

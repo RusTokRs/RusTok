@@ -144,7 +144,9 @@ mod tests {
         let error = result.unwrap_err();
         assert_eq!(error.message, "Invalid catalog search input");
         assert_eq!(
-            error.extensions.and_then(|extensions| extensions.get("code").cloned()),
+            error
+                .extensions
+                .and_then(|extensions| extensions.get("code").cloned()),
             Some(async_graphql::Value::from("BAD_USER_INPUT"))
         );
     }

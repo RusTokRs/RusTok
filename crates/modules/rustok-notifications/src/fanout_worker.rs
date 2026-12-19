@@ -3,8 +3,8 @@ use std::sync::Arc;
 use crate::NotificationSourceRegistry;
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -226,7 +226,9 @@ impl NotificationFanoutWorker {
                 } else {
                     NotificationSourceInboxStatus::RetryableError
                 }),
-                next_attempt_at: Set((!exhausted).then_some(timestamp + Duration::seconds(reason.retry_seconds()))),
+                next_attempt_at: Set(
+                    (!exhausted).then_some(timestamp + Duration::seconds(reason.retry_seconds()))
+                ),
                 lease_owner: Set(None),
                 lease_expires_at: Set(None),
                 last_error_code: Set(Some(if exhausted {
@@ -286,7 +288,9 @@ impl NotificationFanoutWorker {
                 } else {
                     NotificationJobStatus::RetryableError
                 }),
-                next_attempt_at: Set((!exhausted).then_some(timestamp + Duration::seconds(reason.retry_seconds()))),
+                next_attempt_at: Set(
+                    (!exhausted).then_some(timestamp + Duration::seconds(reason.retry_seconds()))
+                ),
                 lease_owner: Set(None),
                 lease_expires_at: Set(None),
                 last_error_code: Set(Some(if exhausted {

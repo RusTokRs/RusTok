@@ -22,9 +22,8 @@ impl ColumnOrder {
         let columns = Memo::new(move |_| {
             definitions.with(|defs| order.with(|ids| apply_column_order(defs, ids)))
         });
-        let changed = Memo::new(move |_| {
-            definitions.with(|defs| columns.with(|cols| defs != cols))
-        });
+        let changed =
+            Memo::new(move |_| definitions.with(|defs| columns.with(|cols| defs != cols)));
         let movable = Memo::new(move |_| columns.with(|cols| movable_column_ids(cols)));
         Self {
             columns,
@@ -52,7 +51,10 @@ impl ColumnOrder {
     }
 
     fn move_to(self, source: &str, target: &str) {
-        if let Some(ids) = self.columns.with_untracked(|cols| move_column(cols, source, target)) {
+        if let Some(ids) = self
+            .columns
+            .with_untracked(|cols| move_column(cols, source, target))
+        {
             self.order.set(ids);
         }
     }
@@ -62,30 +64,48 @@ impl ColumnOrder {
 // under the pointer and accept only a destination in this same header row.
 fn drop_target(handle: &web_sys::Element, event: &PointerEvent) -> Option<String> {
     let row = handle.closest("tr").ok()??;
-    let cell = handle.owner_document()?
+    let cell = handle
+        .owner_document()?
         .element_from_point(event.client_x() as f32, event.client_y() as f32)?
-        .closest("th").ok()??;
+        .closest("th")
+        .ok()??;
     if cell.parent_element()? != row {
         return None;
     }
-    cell.query_selector("[data-column-handle]").ok()??.get_attribute("data-column-handle")
+    cell.query_selector("[data-column-handle]")
+        .ok()??
+        .get_attribute("data-column-handle")
 }
 
-pub(crate) fn column_handle(order: ColumnOrder, column: &GridColumnDef, messages: &GridMessages) -> impl IntoView + use<> {
+pub(crate) fn column_handle(
+    order: ColumnOrder,
+    column: &GridColumnDef,
+    messages: &GridMessages,
+) -> impl IntoView + use<> {
     let id = StoredValue::new(column.id.clone());
     let handle = NodeRef::<leptos::html::Span>::new();
-    let title = if column.title.trim().is_empty() { column.id.as_str() } else { &column.title };
+    let title = if column.title.trim().is_empty() {
+        column.id.as_str()
+    } else {
+        &column.title
+    };
     let label = messages.column_label("grid.moveColumn", title);
-    let position = move || order.movable.with(|ids| {
-        ids.iter().position(|value| *value == id.get_value()).map(|index| index + 1)
-    });
+    let position = move || {
+        order.movable.with(|ids| {
+            ids.iter()
+                .position(|value| *value == id.get_value())
+                .map(|index| index + 1)
+        })
+    };
     let on_key = move |event: KeyboardEvent| {
         if event.key() == "Escape" {
             order.cancel();
             return;
         }
         let ids = order.movable.get_untracked();
-        let Some(index) = ids.iter().position(|value| *value == id.get_value()) else { return };
+        let Some(index) = ids.iter().position(|value| *value == id.get_value()) else {
+            return;
+        };
         let target = match event.key().as_str() {
             "ArrowLeft" | "ArrowDown" => ids.get(index.saturating_sub(1)),
             "ArrowRight" | "ArrowUp" => ids.get(index + 1),
@@ -100,7 +120,9 @@ pub(crate) fn column_handle(order: ColumnOrder, column: &GridColumnDef, messages
             order.move_to(&id.get_value(), target);
             // Moving an existing DOM node can clear focus in the browser.
             request_animation_frame(move || {
-                if let Some(handle) = handle.get_untracked() && handle.focus().is_err() {
+                if let Some(handle) = handle.get_untracked()
+                    && handle.focus().is_err()
+                {
                     leptos::logging::warn!("Could not restore column handle focus");
                 }
             });
@@ -118,7 +140,9 @@ pub(crate) fn column_handle(order: ColumnOrder, column: &GridColumnDef, messages
         }
     };
     let destination = move |event: &PointerEvent| {
-        handle.get_untracked().and_then(|node| drop_target(&node, event))
+        handle
+            .get_untracked()
+            .and_then(|node| drop_target(&node, event))
             .filter(|target| id.with_value(|source| source.as_str() != target))
     };
     view! {

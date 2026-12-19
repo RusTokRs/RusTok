@@ -23,13 +23,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, FromQueryResult, Statement};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, FromQueryResult, Statement,
+};
 use uuid::Uuid;
 
 use crate::dto::{StorefrontProductAttributeResponse, StorefrontProductAttributeValueResponse};
 use crate::error::{CommerceError, CommerceResult};
-use crate::search_consistency::{ProductSearchAttributeValue, ProductSearchRootAttributeFacts};
 use crate::ports::{AsTaxonomyConnection, ProductTaxonomyPort};
+use crate::search_consistency::{ProductSearchAttributeValue, ProductSearchRootAttributeFacts};
 use crate::services::catalog_schema::AttributeValueType;
 use crate::services::catalog_schema_service::ProductCatalogSchemaService;
 
@@ -294,7 +296,11 @@ struct SearchRootLabels {
 
 impl SearchRootLabels {
     fn missing(&mut self, ids: &[Uuid]) -> Vec<Uuid> {
-        let missing: Vec<_> = ids.iter().copied().filter(|id| !self.resolved.contains(id)).collect();
+        let missing: Vec<_> = ids
+            .iter()
+            .copied()
+            .filter(|id| !self.resolved.contains(id))
+            .collect();
         if self.resolved.len() + missing.len() <= SEARCH_ROOT_LABEL_BATCH
             || self.resolved.is_empty()
         {
@@ -370,9 +376,14 @@ pub(super) async fn load_search_root_attributes_batch_in(
         root_assembly_us += timer.lap_us();
         if !requested_categories.is_empty() {
             if category_forms.is_none() {
-                category_forms = Some(ProductCatalogSchemaService::search_category_forms_in(
-                    db, taxonomy_port, tenant_id,
-                ).await?);
+                category_forms = Some(
+                    ProductCatalogSchemaService::search_category_forms_in(
+                        db,
+                        taxonomy_port,
+                        tenant_id,
+                    )
+                    .await?,
+                );
             }
             if let Some(forms) = &mut category_forms {
                 forms.prepare(requested_categories).await?;
@@ -388,34 +399,55 @@ pub(super) async fn load_search_root_attributes_batch_in(
             // to this Product; absence from the form never revives a value.
             let form = primary_category_id
                 .map(|id| {
-                    category_forms.as_ref().ok_or_else(|| {
-                        CommerceError::Validation("Search Product effective form is missing".into())
-                    })?.form(id)
+                    category_forms
+                        .as_ref()
+                        .ok_or_else(|| {
+                            CommerceError::Validation(
+                                "Search Product effective form is missing".into(),
+                            )
+                        })?
+                        .form(id)
                 })
                 .transpose()?;
             selected.extend(select_search_root_attributes(rows, form)?);
         }
         if !grouped.is_empty() {
-            return Err(CommerceError::Validation("Unexpected Product in Search attribute batch".into()));
+            return Err(CommerceError::Validation(
+                "Unexpected Product in Search attribute batch".into(),
+            ));
         }
         root_assembly_us += timer.lap_us();
         if selected.is_empty() {
             continue;
         }
-        let mut attribute_ids = selected.iter().map(|entry| entry.0.attribute_id).collect::<Vec<_>>();
+        let mut attribute_ids = selected
+            .iter()
+            .map(|entry| entry.0.attribute_id)
+            .collect::<Vec<_>>();
         attribute_ids.sort_unstable();
         attribute_ids.dedup();
-        for ids in attribute_labels.missing(&attribute_ids).chunks(SEARCH_ROOT_LABEL_BATCH) {
+        for ids in attribute_labels
+            .missing(&attribute_ids)
+            .chunks(SEARCH_ROOT_LABEL_BATCH)
+        {
             attribute_labels.record(
                 ids,
-                super::facets::load_facet_attribute_labels(db, ids, locale, fallback_locale).await?,
+                super::facets::load_facet_attribute_labels(db, ids, locale, fallback_locale)
+                    .await?,
             );
         }
         root_dictionary_us += timer.lap_us();
-        let local_value_ids = selected.iter()
-            .filter(|(row, kind, ..)| row.is_localized && matches!(
-                kind, AttributeValueType::Text | AttributeValueType::Textarea | AttributeValueType::Richtext
-            ))
+        let local_value_ids = selected
+            .iter()
+            .filter(|(row, kind, ..)| {
+                row.is_localized
+                    && matches!(
+                        kind,
+                        AttributeValueType::Text
+                            | AttributeValueType::Textarea
+                            | AttributeValueType::Richtext
+                    )
+            })
             .map(|entry| entry.0.id)
             .collect::<Vec<_>>();
         let mut localized_texts = HashMap::new();
@@ -428,15 +460,26 @@ pub(super) async fn load_search_root_attributes_batch_in(
         let value_ids = selected.iter().map(|entry| entry.0.id).collect::<Vec<_>>();
         let option_rows = load_value_options(db, &value_ids, Some(MAX_SEARCH_ROOT_OPTIONS)).await?;
         root_options_us += timer.lap_us();
-        let mut option_ids = option_rows.values().flatten().map(|row| row.option_id).collect::<Vec<_>>();
+        let mut option_ids = option_rows
+            .values()
+            .flatten()
+            .map(|row| row.option_id)
+            .collect::<Vec<_>>();
         option_ids.sort_unstable();
         option_ids.dedup();
-        for ids in option_labels.missing(&option_ids).chunks(SEARCH_ROOT_LABEL_BATCH) {
+        for ids in option_labels
+            .missing(&option_ids)
+            .chunks(SEARCH_ROOT_LABEL_BATCH)
+        {
             option_labels.record(ids, load_option_labels(db, ids, &candidates).await?);
         }
         root_dictionary_us += timer.lap_us();
         append_search_root_attributes(
-            &mut output, selected, &attribute_labels.labels, &localized_texts, &option_rows,
+            &mut output,
+            selected,
+            &attribute_labels.labels,
+            &localized_texts,
+            &option_rows,
             &option_labels.labels,
         )?;
         root_assembly_us += timer.lap_us();
@@ -449,20 +492,33 @@ pub(super) async fn load_search_root_attributes_batch_in(
     Ok(output)
 }
 
-type SearchRootAttribute = (StorefrontAttributeValueRow, AttributeValueType, bool, bool, bool);
+type SearchRootAttribute = (
+    StorefrontAttributeValueRow,
+    AttributeValueType,
+    bool,
+    bool,
+    bool,
+);
 
 fn select_search_root_attributes(
     rows: Vec<StorefrontAttributeValueRow>,
     form: Option<&crate::services::catalog_schema::EffectiveProductForm>,
 ) -> CommerceResult<Vec<SearchRootAttribute>> {
-    let bindings: HashMap<_, _> = form.map(|form| {
-        form.attributes.iter().map(|binding| (binding.attribute_id, binding)).collect()
-    }).unwrap_or_default();
+    let bindings: HashMap<_, _> = form
+        .map(|form| {
+            form.attributes
+                .iter()
+                .map(|binding| (binding.attribute_id, binding))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut selected = Vec::new();
     let mut seen = HashSet::new();
     for row in rows {
         if row.attribute_id.is_nil() || row.id.is_nil() || !seen.insert(row.attribute_id) {
-            return Err(CommerceError::Validation("Invalid or duplicate Search root attribute identity".into()));
+            return Err(CommerceError::Validation(
+                "Invalid or duplicate Search root attribute identity".into(),
+            ));
         }
         let binding = bindings.get(&row.attribute_id);
         if form.is_some() && binding.is_none_or(|binding| binding.is_disabled) {
@@ -476,7 +532,11 @@ fn select_search_root_attributes(
             continue;
         }
         // Only numeric types have a supported numeric ordering contract here.
-        let sortable = flags.2 && matches!(value_type, AttributeValueType::Integer | AttributeValueType::Decimal);
+        let sortable = flags.2
+            && matches!(
+                value_type,
+                AttributeValueType::Integer | AttributeValueType::Decimal
+            );
         if flags.0 || flags.1 || sortable {
             selected.push((row, value_type, flags.0, flags.1, sortable));
         }
@@ -495,30 +555,52 @@ fn append_search_root_attributes(
     for (row, value_type, is_filterable, is_searchable, is_sortable) in selected {
         let values: Vec<ProductSearchAttributeValue> = match value_type {
             AttributeValueType::Select | AttributeValueType::Multiselect => {
-                let options = option_rows.get(&row.id).map(Vec::as_slice).unwrap_or_default();
+                let options = option_rows
+                    .get(&row.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
                 let mut seen_options = HashSet::new();
                 if (value_type == AttributeValueType::Select && options.len() > 1)
-                    || options.iter().any(|option| option.option_id.is_nil() || !seen_options.insert(option.option_id)) {
-                    return Err(CommerceError::Validation("Invalid Search root option cardinality".into()));
+                    || options.iter().any(|option| {
+                        option.option_id.is_nil() || !seen_options.insert(option.option_id)
+                    })
+                {
+                    return Err(CommerceError::Validation(
+                        "Invalid Search root option cardinality".into(),
+                    ));
                 }
-                options.iter().map(|option| ProductSearchAttributeValue::Option {
-                    option_id: option.option_id,
-                    code: option.option_code.clone(),
-                    label: option_labels.get(&option.option_id).cloned().unwrap_or_else(|| option.option_code.clone()),
-                }).collect()
+                options
+                    .iter()
+                    .map(|option| ProductSearchAttributeValue::Option {
+                        option_id: option.option_id,
+                        code: option.option_code.clone(),
+                        label: option_labels
+                            .get(&option.option_id)
+                            .cloned()
+                            .unwrap_or_else(|| option.option_code.clone()),
+                    })
+                    .collect()
             }
-            _ => search_scalar_value(&row, value_type, localized_texts).into_iter().collect(),
+            _ => search_scalar_value(&row, value_type, localized_texts)
+                .into_iter()
+                .collect(),
         };
         if !values.is_empty() {
-            output.entry(row.product_id).or_default().push(ProductSearchRootAttributeFacts {
-                attribute_id: row.attribute_id,
-                facet_label: labels.get(&row.attribute_id).cloned().unwrap_or_else(|| row.code.clone()),
-                code: row.code,
-                is_filterable,
-                is_searchable,
-                is_sortable,
-                values,
-            });
+            output
+                .entry(row.product_id)
+                .or_default()
+                .push(ProductSearchRootAttributeFacts {
+                    attribute_id: row.attribute_id,
+                    facet_label: labels
+                        .get(&row.attribute_id)
+                        .cloned()
+                        .unwrap_or_else(|| row.code.clone()),
+                    code: row.code,
+                    is_filterable,
+                    is_searchable,
+                    is_sortable,
+                    values,
+                });
         }
     }
     Ok(())
@@ -529,9 +611,15 @@ fn effective_search_flags(
     overrides: Option<&crate::services::catalog_schema::AttributeVisibilityOverrides>,
 ) -> (bool, bool, bool) {
     (
-        overrides.and_then(|flags| flags.is_filterable).unwrap_or(row.is_filterable),
-        overrides.and_then(|flags| flags.is_searchable).unwrap_or(row.is_searchable),
-        overrides.and_then(|flags| flags.is_sortable).unwrap_or(row.is_sortable),
+        overrides
+            .and_then(|flags| flags.is_filterable)
+            .unwrap_or(row.is_filterable),
+        overrides
+            .and_then(|flags| flags.is_searchable)
+            .unwrap_or(row.is_searchable),
+        overrides
+            .and_then(|flags| flags.is_sortable)
+            .unwrap_or(row.is_sortable),
     )
 }
 
@@ -556,7 +644,9 @@ fn search_scalar_value(
         AttributeValueType::Boolean => row.value_boolean.map(Value::Boolean),
         AttributeValueType::Date => row.value_date.map(Value::Date),
         AttributeValueType::Datetime => row.value_datetime.map(Value::Datetime),
-        AttributeValueType::Select | AttributeValueType::Multiselect | AttributeValueType::Json => None,
+        AttributeValueType::Select | AttributeValueType::Multiselect | AttributeValueType::Json => {
+            None
+        }
     }
 }
 
@@ -766,7 +856,10 @@ where
     let (predicate, values) = if backend == DbBackend::Postgres && limit.is_some() {
         // Search's bounded batches vary in size. One UUID-array parameter
         // keeps the same statement shape and membership semantics.
-        ("pavo.value_id = ANY($1::uuid[])".to_owned(), vec![value_ids.to_vec().into()])
+        (
+            "pavo.value_id = ANY($1::uuid[])".to_owned(),
+            vec![value_ids.to_vec().into()],
+        )
     } else {
         let mut values = Vec::<sea_orm::Value>::new();
         let ids = value_ids
@@ -800,23 +893,29 @@ where
          WHERE {predicate}"
     );
     let select = match limit {
-        Some(limit) => format!("SELECT * FROM ({select}) ranked WHERE row_num <= {}", limit + 1),
+        Some(limit) => format!(
+            "SELECT * FROM ({select}) ranked WHERE row_num <= {}",
+            limit + 1
+        ),
         None => select,
     };
-    let rows = StorefrontAttributeValueOptionRow::find_by_statement(Statement::from_sql_and_values(
-        backend,
-        format!("{select} ORDER BY value_id, option_position, option_code, option_id"),
-        values,
-    ))
-    .all(db)
-    .await?;
+    let rows =
+        StorefrontAttributeValueOptionRow::find_by_statement(Statement::from_sql_and_values(
+            backend,
+            format!("{select} ORDER BY value_id, option_position, option_code, option_id"),
+            values,
+        ))
+        .all(db)
+        .await?;
     let mut by_value = HashMap::<Uuid, Vec<StorefrontAttributeValueOptionRow>>::new();
     let mut counts = HashMap::<Uuid, usize>::new();
     for row in rows {
         if let Some(limit) = limit {
             let count = counts.entry(row.product_id).or_default();
             if *count == limit {
-                return Err(CommerceError::Validation("Search root option projection exceeds its read bound".into()));
+                return Err(CommerceError::Validation(
+                    "Search root option projection exceeds its read bound".into(),
+                ));
             }
             *count += 1;
         }
@@ -1009,9 +1108,25 @@ mod search_root_label_tests {
         let db = Database::connect(&url).await.unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let tx = db.begin().await.unwrap();
-        let [tenant, foreign, product_a, product_b, attribute, another_attribute, a, b, c,
-            blue, red, blue_tie, archived, wrong_attribute, wrong_tenant] = std::array::from_fn(|_| Uuid::new_v4());
-        tx.execute_unprepared(&format!(r#"
+        let [
+            tenant,
+            foreign,
+            product_a,
+            product_b,
+            attribute,
+            another_attribute,
+            a,
+            b,
+            c,
+            blue,
+            red,
+            blue_tie,
+            archived,
+            wrong_attribute,
+            wrong_tenant,
+        ] = std::array::from_fn(|_| Uuid::new_v4());
+        tx.execute_unprepared(&format!(
+            r#"
             CREATE TEMP TABLE product_attribute_values (
                 id uuid PRIMARY KEY, tenant_id uuid, product_id uuid, attribute_id uuid
             );
@@ -1039,25 +1154,40 @@ mod search_root_label_tests {
               ('{tenant}', '{a}', '{wrong_attribute}'), ('{foreign}', '{a}', '{wrong_tenant}'),
               ('{tenant}', '{b}', '{wrong_tenant}'),
               ('{tenant}', '{b}', '{blue}'), ('{tenant}', '{c}', '{red}');
-        "#)).await.unwrap();
+        "#
+        ))
+        .await
+        .unwrap();
         let options = load_value_options(&tx, &[b, a, a], Some(3)).await.unwrap();
         let mut blue_ids = [blue, blue_tie];
         blue_ids.sort_unstable();
-        assert_eq!(options[&a].iter().map(|option| option.option_id).collect::<Vec<_>>(),
-            [blue_ids[0], blue_ids[1], red]);
+        assert_eq!(
+            options[&a]
+                .iter()
+                .map(|option| option.option_id)
+                .collect::<Vec<_>>(),
+            [blue_ids[0], blue_ids[1], red]
+        );
         assert_eq!(options[&b][0].option_id, blue);
         assert!(matches!(
             load_value_options(&tx, &[a, b, c], Some(3)).await,
             Err(CommerceError::Validation(message)) if message.contains("exceeds its read bound")
         ));
-        assert!(load_value_options(&tx, &[], Some(3)).await.unwrap().is_empty());
+        assert!(
+            load_value_options(&tx, &[], Some(3))
+                .await
+                .unwrap()
+                .is_empty()
+        );
         tx.rollback().await.unwrap();
     }
 
     #[test]
     fn dictionary_reuses_known_absence_and_reloads_on_retention_overflow() {
         let mut dictionary = SearchRootLabels::default();
-        let ids: Vec<_> = (1..=SEARCH_ROOT_LABEL_BATCH).map(|id| Uuid::from_u128(id as u128)).collect();
+        let ids: Vec<_> = (1..=SEARCH_ROOT_LABEL_BATCH)
+            .map(|id| Uuid::from_u128(id as u128))
+            .collect();
         assert_eq!(dictionary.missing(&ids), ids);
         dictionary.record(&ids, HashMap::from([(ids[0], "Color".into())]));
         assert!(dictionary.missing(&[ids[0], ids[1]]).is_empty());
@@ -1108,7 +1238,10 @@ mod diagnostic_projection_tests {
             ..Default::default()
         };
         assert_eq!(effective_search_flags(&row, None), (true, false, true));
-        assert_eq!(effective_search_flags(&row, Some(&overrides)), (false, true, false));
+        assert_eq!(
+            effective_search_flags(&row, Some(&overrides)),
+            (false, true, false)
+        );
     }
 
     #[test]
@@ -1120,12 +1253,29 @@ mod diagnostic_projection_tests {
         row.value_text = Some("base display only".into());
         row.is_localized = true;
         let mut localized = HashMap::new();
-        assert_eq!(search_scalar_value(&row, AttributeValueType::Integer, &localized), Some(ProductSearchAttributeValue::Integer(0)));
-        assert_eq!(search_scalar_value(&row, AttributeValueType::Decimal, &localized), Some(ProductSearchAttributeValue::Decimal(Decimal::new(123456789, 8))));
-        assert_eq!(search_scalar_value(&row, AttributeValueType::Boolean, &localized), Some(ProductSearchAttributeValue::Boolean(false)));
-        assert_eq!(search_scalar_value(&row, AttributeValueType::Text, &localized), None);
+        assert_eq!(
+            search_scalar_value(&row, AttributeValueType::Integer, &localized),
+            Some(ProductSearchAttributeValue::Integer(0))
+        );
+        assert_eq!(
+            search_scalar_value(&row, AttributeValueType::Decimal, &localized),
+            Some(ProductSearchAttributeValue::Decimal(Decimal::new(
+                123456789, 8
+            )))
+        );
+        assert_eq!(
+            search_scalar_value(&row, AttributeValueType::Boolean, &localized),
+            Some(ProductSearchAttributeValue::Boolean(false))
+        );
+        assert_eq!(
+            search_scalar_value(&row, AttributeValueType::Text, &localized),
+            None
+        );
         localized.insert(row.id, "localized".into());
-        assert_eq!(search_scalar_value(&row, AttributeValueType::Text, &localized), Some(ProductSearchAttributeValue::Text("localized".into())));
+        assert_eq!(
+            search_scalar_value(&row, AttributeValueType::Text, &localized),
+            Some(ProductSearchAttributeValue::Text("localized".into()))
+        );
     }
 
     #[test]

@@ -464,15 +464,33 @@ pub async fn round_trip(
             .is_empty()
     );
 
-    owner.delete_resolution_policy_set(tenant, policy.id).await?;
-    let policy_deleted = provider.read_changes(
-        context(tenant, "policy-deleted"),
-        TranslationTargetChangesRequest { after: new_window.next_cursor, limit: 20 },
-    ).await?;
+    owner
+        .delete_resolution_policy_set(tenant, policy.id)
+        .await?;
+    let policy_deleted = provider
+        .read_changes(
+            context(tenant, "policy-deleted"),
+            TranslationTargetChangesRequest {
+                after: new_window.next_cursor,
+                limit: 20,
+            },
+        )
+        .await?;
     assert_eq!(policy_deleted.changes.len(), 1);
-    assert_eq!(policy_deleted.changes[0].lifecycle, TranslationResourceLifecycle::Deleted);
-    assert_eq!(policy_deleted.changes[0].identity.resource_id.as_str(), format!("2:{}", policy.id));
-    assert!(owner.get_resolution_policy_set_for_tenant(tenant, policy.id).await.is_err());
+    assert_eq!(
+        policy_deleted.changes[0].lifecycle,
+        TranslationResourceLifecycle::Deleted
+    );
+    assert_eq!(
+        policy_deleted.changes[0].identity.resource_id.as_str(),
+        format!("2:{}", policy.id)
+    );
+    assert!(
+        owner
+            .get_resolution_policy_set_for_tenant(tenant, policy.id)
+            .await
+            .is_err()
+    );
 
     // A corrupt journal must not be acknowledged by a later cursor. Delete
     // an interior position to exercise the same regression on both backends.
@@ -482,11 +500,22 @@ pub async fn round_trip(
     } else {
         "DELETE FROM channel_translation_changes WHERE tenant_id = ? AND position = 2"
     };
-    db.execute_raw(Statement::from_sql_and_values(backend, sql, [tenant.into()])).await?;
-    let error = provider.read_changes(
-        context(tenant, "corrupt-journal"),
-        TranslationTargetChangesRequest { after: None, limit: 20 },
-    ).await.unwrap_err();
+    db.execute_raw(Statement::from_sql_and_values(
+        backend,
+        sql,
+        [tenant.into()],
+    ))
+    .await?;
+    let error = provider
+        .read_changes(
+            context(tenant, "corrupt-journal"),
+            TranslationTargetChangesRequest {
+                after: None,
+                limit: 20,
+            },
+        )
+        .await
+        .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::InvariantViolation);
     assert_eq!(error.code, "channel.translation_storage_invalid");
     Ok(())

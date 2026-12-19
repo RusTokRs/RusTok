@@ -10,16 +10,28 @@ impl MigrationTrait for Migration {
             .create_table(
                 Table::create()
                     .table(Receipt::Table)
-                    .col(ColumnDef::new(Receipt::DeliveryId).uuid().not_null().primary_key())
+                    .col(
+                        ColumnDef::new(Receipt::DeliveryId)
+                            .uuid()
+                            .not_null()
+                            .primary_key(),
+                    )
                     .col(ColumnDef::new(Receipt::AttemptCount).integer().not_null())
                     .col(ColumnDef::new(Receipt::ActorId).uuid().not_null())
                     .col(ColumnDef::new(Receipt::EvidenceId).uuid().not_null())
                     .col(ColumnDef::new(Receipt::Decision).string_len(24).not_null())
-                    .col(ColumnDef::new(Receipt::ResolvedAt).timestamp_with_time_zone().not_null())
+                    .col(
+                        ColumnDef::new(Receipt::ResolvedAt)
+                            .timestamp_with_time_zone()
+                            .not_null(),
+                    )
                     .foreign_key(
                         ForeignKey::create()
                             .from(Receipt::Table, Receipt::DeliveryId)
-                            .to(Alias::new("notification_delivery_attempts"), Alias::new("id"))
+                            .to(
+                                Alias::new("notification_delivery_attempts"),
+                                Alias::new("id"),
+                            )
                             .on_delete(ForeignKeyAction::Cascade),
                     )
                     .check(Expr::col(Receipt::AttemptCount).gt(0))

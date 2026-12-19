@@ -374,13 +374,17 @@ mod tests {
     #[tokio::test]
     async fn explicit_memory_mode_ignores_even_an_explicit_redis_target() {
         let service = CacheService::from_mode(
-            crate::CacheDeploymentMode::Memory, Some("redis://unused:6379/0"),
+            crate::CacheDeploymentMode::Memory,
+            Some("redis://unused:6379/0"),
         );
         assert!(service.redis_url().is_none());
         assert!(!service.redis_configuration_present());
         assert!(!service.redis_client_initialized());
         assert!(service.redis_status().await.is_healthy());
-        assert_eq!(service.settings_projection().mode, crate::DEFAULT_CACHE_MODE);
+        assert_eq!(
+            service.settings_projection().mode,
+            crate::DEFAULT_CACHE_MODE
+        );
     }
 
     #[cfg(feature = "redis-cache")]

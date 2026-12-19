@@ -116,7 +116,9 @@ pub async fn get_page(
     // apply. A page author resolves the page on any channel.
     let security = page_security(&auth);
     let is_author = can_read_non_public_pages(&security);
-    if !is_author && !pages_module_enabled_for_channel(&runtime, tenant.id, &request_context).await? {
+    if !is_author
+        && !pages_module_enabled_for_channel(&runtime, tenant.id, &request_context).await?
+    {
         return Err(page_not_found());
     }
 

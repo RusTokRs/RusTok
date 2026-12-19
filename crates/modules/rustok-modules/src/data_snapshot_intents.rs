@@ -200,7 +200,8 @@ impl ArtifactDataSnapshotIntentService {
         }
         let request_digest = digest_json(&request).map_err(storage_error)?;
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
-            .await.map_err(storage_error)?;
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, request.scope.tenant_id)
             .await
             .map_err(storage_error)?;
@@ -340,27 +341,47 @@ impl ArtifactDataSnapshotIntentService {
         intent: &SnapshotCopyIntent,
     ) -> Result<Uuid, SnapshotIntentError> {
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
-            .await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, intent.tenant_id).await.map_err(storage_error)?;
-        let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
-        let row = crate::data_snapshot::lock_snapshot(&transaction, intent.tenant_id, intent.snapshot_id)
-            .await.map_err(storage_error)?;
+            .await
+            .map_err(storage_error)?;
+        configure_tenant_scope(&transaction, intent.tenant_id)
+            .await
+            .map_err(storage_error)?;
+        let backend =
+            SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+        let row =
+            crate::data_snapshot::lock_snapshot(&transaction, intent.tenant_id, intent.snapshot_id)
+                .await
+                .map_err(storage_error)?;
         let status: String = row.try_get("", "status").map_err(storage_error)?;
-        if status != match intent.operation_kind {
-            SnapshotCopyKind::Snapshot => "staging",
-            SnapshotCopyKind::Restore => "ready",
-        } {
+        if status
+            != match intent.operation_kind {
+                SnapshotCopyKind::Snapshot => "staging",
+                SnapshotCopyKind::Restore => "ready",
+            }
+        {
             return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
         }
         let id = Uuid::new_v4();
-        let inserted = transaction.execute_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!("INSERT INTO module_artifact_data_snapshot_put_effects
+        let inserted = transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "INSERT INTO module_artifact_data_snapshot_put_effects
                 (effect_id,tenant_id,intent_id,started_at,returned_at,outcome)
                 VALUES ({},{},{},{},NULL,NULL)",
-                backend.placeholder(1),backend.placeholder(2),backend.placeholder(3),backend.now_sql()),
-            vec![backend.uuid_value(id),backend.uuid_value(intent.tenant_id),backend.uuid_value(intent.intent_id)],
-        )).await.map_err(storage_error)?;
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                    backend.placeholder(3),
+                    backend.now_sql()
+                ),
+                vec![
+                    backend.uuid_value(id),
+                    backend.uuid_value(intent.tenant_id),
+                    backend.uuid_value(intent.intent_id),
+                ],
+            ))
+            .await
+            .map_err(storage_error)?;
         if inserted.rows_affected() != 1 {
             return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
         }
@@ -377,9 +398,13 @@ impl ArtifactDataSnapshotIntentService {
         outcome: &str,
     ) -> Result<(), SnapshotIntentError> {
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
-            .await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, intent.tenant_id).await.map_err(storage_error)?;
-        let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+            .await
+            .map_err(storage_error)?;
+        configure_tenant_scope(&transaction, intent.tenant_id)
+            .await
+            .map_err(storage_error)?;
+        let backend =
+            SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
         let updated = transaction.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!("UPDATE module_artifact_data_snapshot_put_effects SET returned_at={},outcome={}
@@ -400,20 +425,32 @@ impl ArtifactDataSnapshotIntentService {
         request: SnapshotPutReconciliation,
         authorizer: &dyn SnapshotPutReconciliationAuthorizer,
     ) -> Result<SnapshotPutReconciliationReceipt, SnapshotIntentError> {
-        if request.tenant_id.is_nil() || request.effect_id.is_nil()
-            || request.evidence_id.is_nil() || request.attestor_id.is_nil()
+        if request.tenant_id.is_nil()
+            || request.effect_id.is_nil()
+            || request.evidence_id.is_nil()
+            || request.attestor_id.is_nil()
             || !crate::installation::valid_digest(&request.evidence_digest)
         {
             return Err(SnapshotIntentError::InvalidCommand);
         }
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
-            .await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id).await.map_err(storage_error)?;
-        let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
-        let lock = if backend == SupportedBackend::Postgres { " FOR UPDATE OF effect" } else { "" };
-        let row = transaction.query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!("SELECT intent.*, effect.effect_id,effect.started_at,
+            .await
+            .map_err(storage_error)?;
+        configure_tenant_scope(&transaction, request.tenant_id)
+            .await
+            .map_err(storage_error)?;
+        let backend =
+            SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+        let lock = if backend == SupportedBackend::Postgres {
+            " FOR UPDATE OF effect"
+        } else {
+            ""
+        };
+        let row = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT intent.*, effect.effect_id,effect.started_at,
                 effect.returned_at IS NOT NULL AS returned,
                 effect.reconciled_at IS NOT NULL AS reconciled,
                 effect.reconciled_at,effect.evidence_id,effect.evidence_digest,
@@ -422,9 +459,17 @@ impl ArtifactDataSnapshotIntentService {
                 JOIN module_artifact_data_snapshot_copy_intents intent
                   ON intent.tenant_id=effect.tenant_id AND intent.intent_id=effect.intent_id
                 WHERE effect.tenant_id={} AND effect.effect_id={}{lock}",
-                backend.placeholder(1),backend.placeholder(2)),
-            vec![backend.uuid_value(request.tenant_id),backend.uuid_value(request.effect_id)],
-        )).await.map_err(storage_error)?.ok_or(SnapshotIntentError::InvalidCommand)?;
+                    backend.placeholder(1),
+                    backend.placeholder(2)
+                ),
+                vec![
+                    backend.uuid_value(request.tenant_id),
+                    backend.uuid_value(request.effect_id),
+                ],
+            ))
+            .await
+            .map_err(storage_error)?
+            .ok_or(SnapshotIntentError::InvalidCommand)?;
         let intent = intent_from_row(&row, backend)?;
         let identity = SnapshotPutEffectIdentity {
             effect_id: request.effect_id,
@@ -438,26 +483,46 @@ impl ArtifactDataSnapshotIntentService {
             operation_kind: intent.operation_kind,
             operation_request_digest: intent.operation_request_digest,
             target_storage_key: intent.target_storage_key,
-            source_storage_key: row.try_get("", "source_storage_key").map_err(storage_error)?,
+            source_storage_key: row
+                .try_get("", "source_storage_key")
+                .map_err(storage_error)?,
             digest_sha256: intent.digest_sha256,
             size_bytes: intent.size_bytes,
-            started_at: backend.datetime_from_row(&row, "started_at").map_err(storage_error)?,
+            started_at: backend
+                .datetime_from_row(&row, "started_at")
+                .map_err(storage_error)?,
         };
-        authorizer.authorize_reconciliation_on(&transaction, &request, &identity).await?;
+        authorizer
+            .authorize_reconciliation_on(&transaction, &request, &identity)
+            .await?;
         let returned: bool = row.try_get("", "returned").map_err(storage_error)?;
         let reconciled: bool = row.try_get("", "reconciled").map_err(storage_error)?;
         if returned {
             return Err(SnapshotIntentError::InvalidIntentState(identity.intent_id));
         }
         let recorded_at = if reconciled {
-            if backend.uuid_from_row(&row, "evidence_id").map_err(storage_error)? != request.evidence_id
-                || backend.uuid_from_row(&row, "attestor_id").map_err(storage_error)? != request.attestor_id
-                || row.try_get::<String>("", "evidence_digest").map_err(storage_error)? != request.evidence_digest
-                || row.try_get::<String>("", "disposition").map_err(storage_error)? != request.disposition.as_str()
+            if backend
+                .uuid_from_row(&row, "evidence_id")
+                .map_err(storage_error)?
+                != request.evidence_id
+                || backend
+                    .uuid_from_row(&row, "attestor_id")
+                    .map_err(storage_error)?
+                    != request.attestor_id
+                || row
+                    .try_get::<String>("", "evidence_digest")
+                    .map_err(storage_error)?
+                    != request.evidence_digest
+                || row
+                    .try_get::<String>("", "disposition")
+                    .map_err(storage_error)?
+                    != request.disposition.as_str()
             {
                 return Err(SnapshotIntentError::IdempotencyConflict);
             }
-            backend.datetime_from_row(&row, "reconciled_at").map_err(storage_error)?
+            backend
+                .datetime_from_row(&row, "reconciled_at")
+                .map_err(storage_error)?
         } else {
             let updated = transaction.execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -473,16 +538,32 @@ impl ArtifactDataSnapshotIntentService {
             if updated.rows_affected() != 1 {
                 return Err(SnapshotIntentError::InvalidIntentState(identity.intent_id));
             }
-            let receipt = transaction.query_one_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!("SELECT reconciled_at FROM module_artifact_data_snapshot_put_effects
-                    WHERE tenant_id={} AND effect_id={}",backend.placeholder(1),backend.placeholder(2)),
-                vec![backend.uuid_value(request.tenant_id),backend.uuid_value(request.effect_id)],
-            )).await.map_err(storage_error)?.ok_or(SnapshotIntentError::InvalidCommand)?;
-            backend.datetime_from_row(&receipt, "reconciled_at").map_err(storage_error)?
+            let receipt = transaction
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT reconciled_at FROM module_artifact_data_snapshot_put_effects
+                    WHERE tenant_id={} AND effect_id={}",
+                        backend.placeholder(1),
+                        backend.placeholder(2)
+                    ),
+                    vec![
+                        backend.uuid_value(request.tenant_id),
+                        backend.uuid_value(request.effect_id),
+                    ],
+                ))
+                .await
+                .map_err(storage_error)?
+                .ok_or(SnapshotIntentError::InvalidCommand)?;
+            backend
+                .datetime_from_row(&receipt, "reconciled_at")
+                .map_err(storage_error)?
         };
         transaction.commit().await.map_err(storage_error)?;
-        Ok(SnapshotPutReconciliationReceipt { attestation: request, recorded_at })
+        Ok(SnapshotPutReconciliationReceipt {
+            attestation: request,
+            recorded_at,
+        })
     }
 
     pub(crate) async fn record_staging_receipt(
@@ -528,8 +609,13 @@ impl ArtifactDataSnapshotIntentService {
         intent: &SnapshotCopyIntent,
     ) -> Result<(), SnapshotIntentError> {
         crate::data_snapshot::read_verified_snapshot_object(
-            &self.storage, &intent.target_storage_key, intent.size_bytes, &intent.digest_sha256,
-        ).await.map_err(storage_error)?;
+            &self.storage,
+            &intent.target_storage_key,
+            intent.size_bytes,
+            &intent.digest_sha256,
+        )
+        .await
+        .map_err(storage_error)?;
         Ok(())
     }
 
@@ -552,24 +638,34 @@ impl ArtifactDataSnapshotIntentService {
             .map_err(storage_error)?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
-        let checkpoint = load_scan_checkpoint_on(
-            &transaction, tenant_id, SnapshotScanKind::CopyIntent,
-        ).await.map_err(storage_error)?;
-        let mut values = vec![backend.uuid_value(tenant_id), backend.datetime_value(threshold)];
+        let checkpoint =
+            load_scan_checkpoint_on(&transaction, tenant_id, SnapshotScanKind::CopyIntent)
+                .await
+                .map_err(storage_error)?;
+        let mut values = vec![
+            backend.uuid_value(tenant_id),
+            backend.datetime_value(threshold),
+        ];
         let after = if let Some(position) = checkpoint.position {
             values.push(backend.uuid_value(position.id));
             format!("AND intent_id > {}", backend.placeholder(3))
         } else {
             String::new()
         };
-        let rows = transaction.query_all_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!("SELECT * FROM module_artifact_data_snapshot_copy_intents
+        let rows = transaction
+            .query_all_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT * FROM module_artifact_data_snapshot_copy_intents
                 WHERE tenant_id = {} AND status IN ('intent','staging') AND created_at < {}
                 {after} ORDER BY intent_id LIMIT 100",
-                backend.placeholder(1), backend.placeholder(2)),
-            values,
-        )).await.map_err(storage_error)?;
+                    backend.placeholder(1),
+                    backend.placeholder(2)
+                ),
+                values,
+            ))
+            .await
+            .map_err(storage_error)?;
         transaction.commit().await.map_err(storage_error)?;
         let page_len = rows.len();
         let mut receipt = ReconciledSnapshotIntentsReceipt {
@@ -602,17 +698,28 @@ impl ArtifactDataSnapshotIntentService {
         }
         let next = if page_len < 100 { None } else { last };
         advance_scan_checkpoint(
-            &self.db, tenant_id, SnapshotScanKind::CopyIntent, &checkpoint, next,
-        ).await.map_err(storage_error)?;
+            &self.db,
+            tenant_id,
+            SnapshotScanKind::CopyIntent,
+            &checkpoint,
+            next,
+        )
+        .await
+        .map_err(storage_error)?;
         if let Some(error) = first_error {
             return Err(error);
         }
         Ok(receipt)
     }
 
-    async fn reconcile_intent(&self, intent: &SnapshotCopyIntent) -> Result<bool, SnapshotIntentError> {
+    async fn reconcile_intent(
+        &self,
+        intent: &SnapshotCopyIntent,
+    ) -> Result<bool, SnapshotIntentError> {
         let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, intent.tenant_id).await.map_err(storage_error)?;
+        configure_tenant_scope(&transaction, intent.tenant_id)
+            .await
+            .map_err(storage_error)?;
         if !intent_metadata_committed(&transaction, intent).await? {
             transaction.commit().await.map_err(storage_error)?;
             return Ok(false);
@@ -622,7 +729,9 @@ impl ArtifactDataSnapshotIntentService {
         // committing helper independently rechecks the exact parent and key.
         self.verify_bytes(intent).await?;
         let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, intent.tenant_id).await.map_err(storage_error)?;
+        configure_tenant_scope(&transaction, intent.tenant_id)
+            .await
+            .map_err(storage_error)?;
         mark_copy_intent_committed_on(&transaction, intent).await?;
         transaction.commit().await.map_err(storage_error)?;
         Ok(true)
@@ -876,7 +985,6 @@ fn storage_error(error: impl std::fmt::Display) -> SnapshotIntentError {
     SnapshotIntentError::Storage(error.to_string())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -884,7 +992,9 @@ mod tests {
 
     #[tokio::test]
     async fn stale_intent_scan_advances_after_unresolved_and_failed_entries() {
-        let db = sea_orm::Database::connect("sqlite::memory:").await.expect("sqlite");
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("sqlite");
         let backend = SupportedBackend::Sqlite;
         for sql in [
             "CREATE TABLE module_artifact_data_snapshot_scan_cursors (
@@ -909,7 +1019,8 @@ mod tests {
             )",
         ] {
             db.execute_raw(Statement::from_string(backend.db_backend(), sql))
-                .await.expect("fixture schema");
+                .await
+                .expect("fixture schema");
         }
         let tenant_id = Uuid::new_v4();
         let other_tenant = Uuid::new_v4();
@@ -933,27 +1044,59 @@ mod tests {
                 ],
             )).await.expect("fixture intent");
         }
-        let service = ArtifactDataSnapshotIntentService::new(db.clone(), StorageRuntime::in_memory());
+        let service =
+            ArtifactDataSnapshotIntentService::new(db.clone(), StorageRuntime::in_memory());
         // The malformed first intent fails closed; the remaining 99 rows lack
         // parents and stay unresolved. The durable checkpoint still advances.
         assert!(matches!(
-            service.reconcile_stale_intents(tenant_id, Duration::ZERO).await,
+            service
+                .reconcile_stale_intents(tenant_id, Duration::ZERO)
+                .await,
             Err(SnapshotIntentError::InvalidCommand)
         ));
         let checkpoint = load_scan_checkpoint_on(&db, tenant_id, SnapshotScanKind::CopyIntent)
-            .await.expect("saved cursor");
-        assert_eq!(checkpoint.position, Some(ScanPosition { rank: 0, id: Uuid::from_u128(100) }));
-        assert!(load_scan_checkpoint_on(&db, other_tenant, SnapshotScanKind::CopyIntent)
-            .await.expect("foreign cursor").position.is_none());
-        assert!(load_scan_checkpoint_on(&db, tenant_id, SnapshotScanKind::Collection)
-            .await.expect("separate cursor").position.is_none());
-        let tail = service.reconcile_stale_intents(tenant_id, Duration::ZERO)
-            .await.expect("tail page");
+            .await
+            .expect("saved cursor");
+        assert_eq!(
+            checkpoint.position,
+            Some(ScanPosition {
+                rank: 0,
+                id: Uuid::from_u128(100)
+            })
+        );
+        assert!(
+            load_scan_checkpoint_on(&db, other_tenant, SnapshotScanKind::CopyIntent)
+                .await
+                .expect("foreign cursor")
+                .position
+                .is_none()
+        );
+        assert!(
+            load_scan_checkpoint_on(&db, tenant_id, SnapshotScanKind::Collection)
+                .await
+                .expect("separate cursor")
+                .position
+                .is_none()
+        );
+        let tail = service
+            .reconcile_stale_intents(tenant_id, Duration::ZERO)
+            .await
+            .expect("tail page");
         assert_eq!(tail.total_scanned, 1);
         assert_eq!(tail.retained_unresolved, 1);
         assert_eq!(tail.committed_resumed, 0);
-        assert!(load_scan_checkpoint_on(&db, tenant_id, SnapshotScanKind::CopyIntent)
-            .await.expect("wrapped cursor").position.is_none());
-        assert!(service.reconcile_stale_intents(tenant_id, Duration::ZERO).await.is_err());
+        assert!(
+            load_scan_checkpoint_on(&db, tenant_id, SnapshotScanKind::CopyIntent)
+                .await
+                .expect("wrapped cursor")
+                .position
+                .is_none()
+        );
+        assert!(
+            service
+                .reconcile_stale_intents(tenant_id, Duration::ZERO)
+                .await
+                .is_err()
+        );
     }
 }

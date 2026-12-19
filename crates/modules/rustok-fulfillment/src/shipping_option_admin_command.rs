@@ -7,13 +7,13 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::error::FulfillmentError;
+use crate::services::FulfillmentService;
 use rustok_fulfillment_ports::{
     CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
     ReactivateAdminShippingOptionRequest, ShippingOptionAdminCommandPort, ShippingOptionResponse,
     UpdateAdminShippingOptionRequest,
 };
-use crate::error::FulfillmentError;
-use crate::services::FulfillmentService;
 
 mod registered;
 

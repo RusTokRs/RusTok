@@ -5,8 +5,8 @@ use rustok_ui_core::{UiEnabledModules, UiRouteContext, encode_ui_query_pairs};
 use crate::checkout_details::{CheckoutDetails, CheckoutDetailsDraft};
 use crate::core::{
     OrderCheckoutActionLabels, OrderCheckoutResultData, OrderCheckoutResultLabels,
-    build_order_checkout_result_view_model_with_locale, observed_order_events,
-    localize_status, order_checkout_action_label, order_status_badge_style,
+    build_order_checkout_result_view_model_with_locale, localize_status, observed_order_events,
+    order_checkout_action_label, order_status_badge_style,
 };
 use crate::i18n::t;
 use crate::transport::{
@@ -28,9 +28,9 @@ pub fn OrderView() -> impl IntoView {
 
 fn order_scope_is_current(auth: StoredValue<AuthContext>, scope: ClientAuthScope) -> bool {
     scope.is_ready()
-        && auth.try_get_value().is_some_and(|auth| {
-            auth.client_scope_untracked() == scope && auth.is_authenticated()
-        })
+        && auth
+            .try_get_value()
+            .is_some_and(|auth| auth.client_scope_untracked() == scope && auth.is_authenticated())
 }
 
 #[component]
@@ -738,13 +738,17 @@ pub fn OrderCheckoutReceipt(
     let status = localize_status(locale, &order_status);
     let modules = use_context::<UiEnabledModules>();
     let auth = use_context::<AuthContext>();
-    let order_href = (modules.as_ref().is_some_and(|modules| modules.0.contains("order"))
+    let order_href = (modules
+        .as_ref()
+        .is_some_and(|modules| modules.0.contains("order"))
         && auth.is_some_and(|auth| auth.is_authenticated()))
-        .then(|| format!(
+    .then(|| {
+        format!(
             "{}?{}",
             route.module_route_base("orders"),
             encode_ui_query_pairs(&[("order_id", order_id.as_str())]),
-        ));
+        )
+    });
     let catalog_href = modules
         .is_some_and(|modules| modules.0.contains("product"))
         .then(|| route.module_route_base("products"));
@@ -876,7 +880,11 @@ pub fn OrderCheckoutCompleteButton(
     // checkout idempotency key instead of opening a second operation.
     let request = build_complete_checkout_request(cart_id);
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-    let retry_label = t(locale.as_deref(), "order-checkout-retry", "Retry the same submission");
+    let retry_label = t(
+        locale.as_deref(),
+        "order-checkout-retry",
+        "Retry the same submission",
+    );
     view! {
         <button
             type="button"

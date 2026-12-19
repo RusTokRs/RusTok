@@ -8,9 +8,13 @@ pub const BLOG_ARCHIVE_LABEL_MAX_LENGTH: usize = 80;
 pub fn read_blog_archive_label(value: Option<&str>) -> Option<&str> {
     let label = value?.trim();
     (!label.is_empty()
-        && label.encode_utf16().take(BLOG_ARCHIVE_LABEL_MAX_LENGTH + 1).count() <= BLOG_ARCHIVE_LABEL_MAX_LENGTH
+        && label
+            .encode_utf16()
+            .take(BLOG_ARCHIVE_LABEL_MAX_LENGTH + 1)
+            .count()
+            <= BLOG_ARCHIVE_LABEL_MAX_LENGTH
         && !label.chars().any(char::is_control))
-        .then_some(label)
+    .then_some(label)
 }
 
 pub const BLOG_EDITORIAL_ATTRIBUTE: &str = "data-rustok-blog-editorial";
@@ -84,7 +88,11 @@ impl BlogStoryExcerpt {
     }
 
     pub fn from_attribute(value: Option<&str>) -> Self {
-        if value == Some("hide") { Self::Hide } else { Self::Show }
+        if value == Some("hide") {
+            Self::Hide
+        } else {
+            Self::Show
+        }
     }
 
     pub const fn is_hidden(self) -> bool {
@@ -111,7 +119,11 @@ impl BlogFeaturedLayout {
     }
 
     pub fn from_attribute(value: Option<&str>) -> Self {
-        if value == Some("wide") { Self::Wide } else { Self::Split }
+        if value == Some("wide") {
+            Self::Wide
+        } else {
+            Self::Split
+        }
     }
 
     pub const fn is_wide(self) -> bool {
@@ -138,7 +150,11 @@ impl BlogLatestLayout {
     }
 
     pub fn from_attribute(value: Option<&str>) -> Self {
-        if value == Some("list") { Self::List } else { Self::Grid }
+        if value == Some("list") {
+            Self::List
+        } else {
+            Self::Grid
+        }
     }
 
     pub const fn is_list(self) -> bool {
@@ -229,7 +245,11 @@ impl BlogCategoryContent {
     pub const ALL: [Self; 2] = [Self::All, Self::Published];
 
     pub fn from_attribute(value: Option<&str>) -> Self {
-        if value == Some("published") { Self::Published } else { Self::All }
+        if value == Some("published") {
+            Self::Published
+        } else {
+            Self::All
+        }
     }
 
     pub const fn marker(self) -> &'static str {

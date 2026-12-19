@@ -168,14 +168,22 @@ async fn registered_factory_preserves_owner_profiles_and_enforces_tenant_permiss
         .with_shared_value(ProductCatalogCommandRuntime::external(owner));
     assert!((factory.0)(&external).unwrap().writer.is_some());
     let missing_authority = HostRuntimeContext::new(db.clone())
-        .with_shared_value(rustok_modules::DatabaseStaticModuleSettingsReader::shared(db.clone()))
-        .with_shared_value(rustok_modules::DatabaseActiveModuleCompositionReader::shared(db.clone()))
+        .with_shared_value(rustok_modules::DatabaseStaticModuleSettingsReader::shared(
+            db.clone(),
+        ))
+        .with_shared_value(
+            rustok_modules::DatabaseActiveModuleCompositionReader::shared(db.clone()),
+        )
         .with_shared_value(SharedModuleEffectivePolicyReader(policy.clone()))
         .with_shared_value(ProductCatalogReadRuntime::external(fixture.clone()));
     assert!((factory.0)(&missing_authority).is_none());
     let missing_composition = HostRuntimeContext::new(db.clone())
-        .with_shared_value(rustok_modules::DatabaseStaticModuleSettingsReader::shared(db.clone()))
-        .with_shared_value(rustok_rbac::DatabasePersistedUserAuthorityReader::shared(db.clone()))
+        .with_shared_value(rustok_modules::DatabaseStaticModuleSettingsReader::shared(
+            db.clone(),
+        ))
+        .with_shared_value(rustok_rbac::DatabasePersistedUserAuthorityReader::shared(
+            db.clone(),
+        ))
         .with_shared_value(SharedModuleEffectivePolicyReader(policy.clone()))
         .with_shared_value(ProductCatalogReadRuntime::external(fixture.clone()));
     assert!((factory.0)(&missing_composition).is_none());

@@ -68,7 +68,9 @@ pub fn RelatedProducts(
     }
     let (key, fallback) = match kind {
         RecommendationKind::Related => ("product-relations-storefront-heading", "Related products"),
-        RecommendationKind::Accessories => ("product-relations-storefront-accessories", "Accessories"),
+        RecommendationKind::Accessories => {
+            ("product-relations-storefront-accessories", "Accessories")
+        }
     };
     let heading = i18n::t(locale.as_deref(), key, fallback);
     let aria_label = heading.clone();

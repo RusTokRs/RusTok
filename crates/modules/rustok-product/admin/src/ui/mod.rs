@@ -4,11 +4,11 @@ use rustok_ui_core::UiRouteContext;
 use crate::core::route::ProductAdminRoute;
 
 mod attribute_lifecycle;
-mod category_image;
 pub mod attributes;
 pub mod catalog_admin;
 pub mod catalog_facets;
 pub mod categories;
+mod category_image;
 mod combinations;
 mod initial_variants;
 pub mod leptos;

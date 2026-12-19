@@ -423,12 +423,22 @@ async fn retain_recovery_email_intents(
         ),
         _ => return Err(DbErr::Custom("Unsupported Auth recovery email retention database".into())),
     };
-    report.recovery_email_cancelled = tx.execute_raw(Statement::from_sql_and_values(
-        backend, cancel, [now.into()],
-    )).await?.rows_affected();
-    report.recovery_email_intents = tx.execute_raw(Statement::from_sql_and_values(
-        backend, delete, [cutoff.into()],
-    )).await?.rows_affected();
+    report.recovery_email_cancelled = tx
+        .execute_raw(Statement::from_sql_and_values(
+            backend,
+            cancel,
+            [now.into()],
+        ))
+        .await?
+        .rows_affected();
+    report.recovery_email_intents = tx
+        .execute_raw(Statement::from_sql_and_values(
+            backend,
+            delete,
+            [cutoff.into()],
+        ))
+        .await?
+        .rows_affected();
     Ok(())
 }
 
@@ -583,7 +593,9 @@ mod tests {
     async fn recovery_email_retention_preserves_uncertainty_and_recent_operator_evidence() {
         use sea_orm_migration::SchemaManager;
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("PRAGMA foreign_keys = ON").await.unwrap();
+        db.execute_unprepared("PRAGMA foreign_keys = ON")
+            .await
+            .unwrap();
         db.execute_unprepared(
             "CREATE TABLE tenants (id UUID PRIMARY KEY);
              CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE);"
@@ -595,25 +607,45 @@ mod tests {
             "m20261213_000003_reconcile_auth_recovery_email_attempts",
             "m20261213_000004_fence_recovery_email_retention",
         ] {
-            crate::migrations::migrations().into_iter()
-                .find(|migration| migration.name() == name).unwrap()
-                .up(&manager).await.unwrap();
+            crate::migrations::migrations()
+                .into_iter()
+                .find(|migration| migration.name() == name)
+                .unwrap()
+                .up(&manager)
+                .await
+                .unwrap();
         }
         let tenant = Uuid::new_v4();
         let user = Uuid::new_v4();
         let other_tenant = Uuid::new_v4();
         let other_user = Uuid::new_v4();
         for (t, u) in [(tenant, user), (other_tenant, other_user)] {
-            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
-                "INSERT INTO tenants (id) VALUES (?1)", [t.into()])).await.unwrap();
-            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
-                "INSERT INTO users (id, tenant_id) VALUES (?1, ?2)", [u.into(), t.into()])).await.unwrap();
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO tenants (id) VALUES (?1)",
+                [t.into()],
+            ))
+            .await
+            .unwrap();
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO users (id, tenant_id) VALUES (?1, ?2)",
+                [u.into(), t.into()],
+            ))
+            .await
+            .unwrap();
         }
         let now = Utc::now() - Duration::seconds(5);
         let old = now.timestamp() - 40 * 86400;
         let recent = now.timestamp() - 86400;
-        let [old_accepted, old_reconciled, recent_reconciled, uncertain, pending, recent_accepted] =
-            std::array::from_fn::<_, 6, _>(|_| Uuid::new_v4());
+        let [
+            old_accepted,
+            old_reconciled,
+            recent_reconciled,
+            uncertain,
+            pending,
+            recent_accepted,
+        ] = std::array::from_fn::<_, 6, _>(|_| Uuid::new_v4());
         for (id, t, u, created) in [
             (old_accepted, other_tenant, other_user, old),
             (old_reconciled, other_tenant, other_user, old),
@@ -628,53 +660,119 @@ mod tests {
                  VALUES (?1, ?2, ?3, 'password_reset', 1, 'en', ?4, ?5)",
                 [id.into(), t.into(), u.into(), created.into(), (created + 900).into()]
             )).await.unwrap();
-            if id == pending { continue; }
-            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            if id == pending {
+                continue;
+            }
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
                 "UPDATE auth_recovery_email_intents SET status = 'admitted', attempt = 1,
                  attempt_started_at = ?1 WHERE id = ?2",
-                [(created + 1).into(), id.into()]
-            )).await.unwrap();
-            let status = if id == old_accepted || id == recent_accepted { "accepted" } else { "reconciliation_required" };
-            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+                [(created + 1).into(), id.into()],
+            ))
+            .await
+            .unwrap();
+            let status = if id == old_accepted || id == recent_accepted {
+                "accepted"
+            } else {
+                "reconciliation_required"
+            };
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
                 "UPDATE auth_recovery_email_intents SET status = ?1, settled_at = ?2 WHERE id = ?3",
-                [status.into(), (created + 2).into(), id.into()]
-            )).await.unwrap();
+                [status.into(), (created + 2).into(), id.into()],
+            ))
+            .await
+            .unwrap();
         }
         for (id, reconciled) in [(old_reconciled, old + 901), (recent_reconciled, recent)] {
-            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
                 "UPDATE auth_recovery_email_intents SET status = 'accepted', reconciled_at = ?1,
                  reconciliation_operator_id = ?2, reconciliation_evidence_id = ?3,
                  reconciliation_decision = 'smtp_accepted' WHERE id = ?4",
-                [reconciled.into(), Uuid::new_v4().into(), Uuid::new_v4().into(), id.into()]
-            )).await.unwrap();
+                [
+                    reconciled.into(),
+                    Uuid::new_v4().into(),
+                    Uuid::new_v4().into(),
+                    id.into(),
+                ],
+            ))
+            .await
+            .unwrap();
         }
         for id in [recent_reconciled, uncertain, pending, recent_accepted] {
-            assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
-                "DELETE FROM auth_recovery_email_intents WHERE id = ?1", [id.into()])).await.is_err());
+            assert!(
+                db.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "DELETE FROM auth_recovery_email_intents WHERE id = ?1",
+                    [id.into()]
+                ))
+                .await
+                .is_err()
+            );
         }
-        for (table, id) in [("users", user), ("tenants", tenant), ("users", other_user), ("tenants", other_tenant)] {
-            assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
-                format!("DELETE FROM {table} WHERE id = ?1"), [id.into()])).await.is_err());
+        for (table, id) in [
+            ("users", user),
+            ("tenants", tenant),
+            ("users", other_user),
+            ("tenants", other_tenant),
+        ] {
+            assert!(
+                db.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    format!("DELETE FROM {table} WHERE id = ?1"),
+                    [id.into()]
+                ))
+                .await
+                .is_err()
+            );
         }
         let tx = db.begin().await.unwrap();
         let mut report = AuthRetentionPurge::default();
-        retain_recovery_email_intents(&tx, now, cutoff(now, AUTH_ARTIFACT_RETENTION_DAYS).unwrap(), &mut report).await.unwrap();
+        retain_recovery_email_intents(
+            &tx,
+            now,
+            cutoff(now, AUTH_ARTIFACT_RETENTION_DAYS).unwrap(),
+            &mut report,
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(report.recovery_email_intents, 2);
         assert_eq!(report.recovery_email_cancelled, 1);
         for (id, status) in [
-            (recent_reconciled, "accepted"), (uncertain, "reconciliation_required"),
-            (pending, "cancelled"), (recent_accepted, "accepted")
+            (recent_reconciled, "accepted"),
+            (uncertain, "reconciliation_required"),
+            (pending, "cancelled"),
+            (recent_accepted, "accepted"),
         ] {
-            let row = db.query_one_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
-                "SELECT status FROM auth_recovery_email_intents WHERE id = ?1", [id.into()]
-            )).await.unwrap().unwrap();
+            let row = db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "SELECT status FROM auth_recovery_email_intents WHERE id = ?1",
+                    [id.into()],
+                ))
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(row.try_get::<String>("", "status").unwrap(), status);
         }
-        db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
-            "DELETE FROM tenants WHERE id = ?1", [other_tenant.into()])).await.unwrap();
-        assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
-            "DELETE FROM tenants WHERE id = ?1", [tenant.into()])).await.is_err());
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "DELETE FROM tenants WHERE id = ?1",
+            [other_tenant.into()],
+        ))
+        .await
+        .unwrap();
+        assert!(
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "DELETE FROM tenants WHERE id = ?1",
+                [tenant.into()]
+            ))
+            .await
+            .is_err()
+        );
     }
 
     #[test]

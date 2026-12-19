@@ -31,9 +31,10 @@ pub use native_readiness::{
     ManagedFirstInstall, ManagedFirstInstallTermination, ManagedNativeDrain, ManagedNativeExit,
     ManagedSuccessorBoot, NativeCandidatePreflight, NativeCandidateStatus,
     NativeDrainRecordContext, NativeDrainReporter, NativeIngressExchange, NativePlannedDrain,
-    NativeReadinessObserver, NativeRecoveryDrainClient, NativeRecoveryDrainPlan, NativeRecoveryExit, NativeServingHandoff,
-    NativeServingObservation, NativeServingStatus,
-    NativeRecoveryIngress, NativeSuccessorBootConfig, NativeSuccessorIngress, NativeSuccessorLaunch, PlannedDrainOutcome,
+    NativeReadinessObserver, NativeRecoveryDrainClient, NativeRecoveryDrainPlan,
+    NativeRecoveryExit, NativeRecoveryIngress, NativeServingHandoff, NativeServingObservation,
+    NativeServingStatus, NativeSuccessorBootConfig, NativeSuccessorIngress, NativeSuccessorLaunch,
+    PlannedDrainOutcome,
 };
 pub use slot_supervisor::{
     DeploymentSlot, FencedWorkerGenerationCoordinator, HttpSsrSwitchingCoordinator,

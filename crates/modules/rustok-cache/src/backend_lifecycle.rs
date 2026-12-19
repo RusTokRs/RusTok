@@ -8,9 +8,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rustok_cache_ports::{
-    CacheBackend, CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats, CacheWriteEpoch,
+    CacheBackend, CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats,
+    CacheWriteEpoch,
 };
-use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, watch};
+use tokio::sync::{
+    Mutex as AsyncMutex, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock,
+    watch,
+};
 use uuid::Uuid;
 
 pub(crate) const VALUE_BACKENDS_RETIRED: &str = "cache value backend lifecycle is retired";
@@ -60,9 +64,9 @@ impl ValueBackendAdmission {
 
     pub(crate) fn admit(&self) -> CacheResult<OwnedRwLockReadGuard<()>> {
         self.ensure_active()?;
-        let lease = Arc::clone(&self.operations)
-            .try_read_owned()
-            .map_err(|_| CacheBackendError("cache value backend admission is closed".to_string()))?;
+        let lease = Arc::clone(&self.operations).try_read_owned().map_err(|_| {
+            CacheBackendError("cache value backend admission is closed".to_string())
+        })?;
         self.ensure_active()?;
         Ok(lease)
     }
@@ -82,7 +86,10 @@ impl ValueBackendAdmission {
         Ok(lease)
     }
 
-    pub(crate) async fn quiesce(self: &Arc<Self>, timeout: Duration) -> CacheResult<ValueBackendQuiescence> {
+    pub(crate) async fn quiesce(
+        self: &Arc<Self>,
+        timeout: Duration,
+    ) -> CacheResult<ValueBackendQuiescence> {
         let mut retired = self.retired.subscribe();
         self.ensure_active()?;
         let transition = Arc::clone(&self.transition).try_lock_owned().map_err(|_| {
@@ -107,7 +114,9 @@ impl ValueBackendAdmission {
     /// Only terminally closed admission may be drained without an activation owner.
     pub(crate) async fn wait_retired(&self) -> CacheResult<()> {
         if !self.is_retired() {
-            return Err(CacheBackendError("cache value backend admission is still active".to_string()));
+            return Err(CacheBackendError(
+                "cache value backend admission is still active".to_string(),
+            ));
         }
         let _exclusive = self.operations.write().await;
         Ok(())
@@ -122,7 +131,10 @@ pub(crate) struct ValueBackendTarget {
 
 impl ValueBackendTarget {
     pub(crate) fn new(backend: Arc<dyn CacheBackend>) -> Self {
-        Self { backend, activation: Uuid::new_v4() }
+        Self {
+            backend,
+            activation: Uuid::new_v4(),
+        }
     }
 
     fn write_epoch(&self) -> Option<CacheWriteEpoch> {
@@ -178,7 +190,10 @@ impl ManagedValueBackend {
             .clone()
             .ok_or_else(|| CacheBackendError(VALUE_BACKENDS_RETIRED.to_string()))?;
         self.admission.ensure_active()?;
-        Ok(AdmittedTarget { target, _lease: lease })
+        Ok(AdmittedTarget {
+            target,
+            _lease: lease,
+        })
     }
 
     fn finish<T>(&self, result: CacheResult<T>) -> CacheResult<T> {
@@ -196,7 +211,8 @@ impl ManagedValueBackend {
     ) -> Option<Arc<dyn CacheBackend>> {
         debug_assert!(Arc::ptr_eq(&self.admission, &barrier.owner));
         debug_assert!(!self.admission.is_retired());
-        self.target.lock()
+        self.target
+            .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .replace(target)
             .map(|old| old.backend)
@@ -253,9 +269,17 @@ impl CacheBackend for ManagedValueBackend {
     ) -> CacheResult<()> {
         let admitted = self.target()?;
         let epoch = admitted.target.inner_epoch(epoch).ok_or_else(|| {
-            CacheBackendError("cache backend activation changed; reload the source value".to_string())
+            CacheBackendError(
+                "cache backend activation changed; reload the source value".to_string(),
+            )
         })?;
-        self.finish(admitted.target.backend.set_at_epoch(Some(epoch), key, value, ttl).await)
+        self.finish(
+            admitted
+                .target
+                .backend
+                .set_at_epoch(Some(epoch), key, value, ttl)
+                .await,
+        )
     }
 
     async fn compare_and_set(
@@ -266,7 +290,13 @@ impl CacheBackend for ManagedValueBackend {
         ttl: Option<Duration>,
     ) -> CacheResult<CacheCompareAndSetOutcome> {
         let admitted = self.target()?;
-        self.finish(admitted.target.backend.compare_and_set(key, expected, value, ttl).await)
+        self.finish(
+            admitted
+                .target
+                .backend
+                .compare_and_set(key, expected, value, ttl)
+                .await,
+        )
     }
 
     async fn compare_and_set_at_epoch(
@@ -282,7 +312,9 @@ impl CacheBackend for ManagedValueBackend {
             return self.finish(Ok(CacheCompareAndSetOutcome::Mismatch));
         };
         self.finish(
-            admitted.target.backend
+            admitted
+                .target
+                .backend
                 .compare_and_set_at_epoch(Some(epoch), key, expected, value, ttl)
                 .await,
         )
@@ -299,7 +331,10 @@ impl CacheBackend for ManagedValueBackend {
     }
 
     fn stats(&self) -> CacheStats {
-        self.target().map_or_else(|_| CacheStats::default(), |admitted| admitted.target.backend.stats())
+        self.target().map_or_else(
+            |_| CacheStats::default(),
+            |admitted| admitted.target.backend.stats(),
+        )
     }
 }
 
@@ -315,7 +350,9 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for BlockingRead {
-        async fn health(&self) -> CacheResult<()> { Ok(()) }
+        async fn health(&self) -> CacheResult<()> {
+            Ok(())
+        }
 
         async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             self.started.notify_one();
@@ -323,13 +360,26 @@ mod tests {
             Ok(Some(vec![1]))
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> { Ok(()) }
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
+            Ok(())
+        }
 
-        async fn set_with_ttl(&self, _key: String, _value: Vec<u8>, _ttl: Duration) -> CacheResult<()> { Ok(()) }
+        async fn set_with_ttl(
+            &self,
+            _key: String,
+            _value: Vec<u8>,
+            _ttl: Duration,
+        ) -> CacheResult<()> {
+            Ok(())
+        }
 
-        async fn invalidate(&self, _key: &str) -> CacheResult<()> { Ok(()) }
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
+            Ok(())
+        }
 
-        fn stats(&self) -> CacheStats { CacheStats::default() }
+        fn stats(&self) -> CacheStats {
+            CacheStats::default()
+        }
     }
 
     #[tokio::test]
@@ -338,7 +388,10 @@ mod tests {
         let started = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
         let handle = Arc::new(ManagedValueBackend::new(
-            Arc::new(BlockingRead { started: started.clone(), release: release.clone() }),
+            Arc::new(BlockingRead {
+                started: started.clone(),
+                release: release.clone(),
+            }),
             admission.clone(),
         ));
         let worker = handle.clone();
@@ -358,7 +411,13 @@ mod tests {
         let admission = Arc::new(ValueBackendAdmission::default());
         let admitted = admission.admit().unwrap();
         let mut pending = Box::pin(admission.quiesce(Duration::from_secs(5)));
-        assert!(std::future::Future::poll(pending.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+        assert!(
+            std::future::Future::poll(
+                pending.as_mut(),
+                &mut std::task::Context::from_waker(std::task::Waker::noop())
+            )
+            .is_pending()
+        );
         assert!(admission.admit().is_err());
         assert!(admission.quiesce(Duration::from_secs(5)).await.is_err());
         drop(pending);
@@ -366,12 +425,24 @@ mod tests {
         assert!(admission.quiesce(Duration::ZERO).await.is_err());
         assert!(admission.admit().is_ok());
         let mut pending = Box::pin(admission.quiesce(Duration::from_secs(5)));
-        assert!(std::future::Future::poll(pending.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+        assert!(
+            std::future::Future::poll(
+                pending.as_mut(),
+                &mut std::task::Context::from_waker(std::task::Waker::noop())
+            )
+            .is_pending()
+        );
         drop(admitted);
         let barrier = pending.await.unwrap();
         assert!(admission.admit().is_err());
         let mut construction = Box::pin(admission.admit_waiting());
-        assert!(std::future::Future::poll(construction.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+        assert!(
+            std::future::Future::poll(
+                construction.as_mut(),
+                &mut std::task::Context::from_waker(std::task::Waker::noop())
+            )
+            .is_pending()
+        );
         drop(barrier);
         assert!(construction.await.is_ok());
         assert!(admission.admit().is_ok());
@@ -382,7 +453,13 @@ mod tests {
         let admission = Arc::new(ValueBackendAdmission::default());
         let barrier = admission.quiesce(Duration::from_secs(5)).await.unwrap();
         let mut waiting = Box::pin(admission.admit_waiting());
-        assert!(std::future::Future::poll(waiting.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+        assert!(
+            std::future::Future::poll(
+                waiting.as_mut(),
+                &mut std::task::Context::from_waker(std::task::Waker::noop())
+            )
+            .is_pending()
+        );
         admission.retire();
         assert!(waiting.await.is_err());
         drop(barrier);
@@ -397,7 +474,10 @@ mod tests {
         let admission = Arc::new(ValueBackendAdmission::default());
         let started = Arc::new(Notify::new());
         let handle = Arc::new(ManagedValueBackend::new(
-            Arc::new(BlockingRead { started: started.clone(), release: Arc::new(Notify::new()) }),
+            Arc::new(BlockingRead {
+                started: started.clone(),
+                release: Arc::new(Notify::new()),
+            }),
             admission.clone(),
         ));
         let worker = handle.clone();

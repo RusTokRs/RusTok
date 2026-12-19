@@ -874,7 +874,11 @@ mod tests {
         )
         .await;
         let service = crate::ChannelService::new(db.clone());
-        let rule = service.list_active_resolution_rules(tenant_id).await.unwrap().remove(0);
+        let rule = service
+            .list_active_resolution_rules(tenant_id)
+            .await
+            .unwrap()
+            .remove(0);
         let replacement = service
             .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
                 tenant_id,
@@ -903,20 +907,27 @@ mod tests {
             Err(crate::ChannelError::Database(_))
         ));
         assert!(matches!(
-            service.create_resolution_rule(
-                rule.policy_set_id,
-                CreateChannelResolutionRuleInput {
-                    priority: 20,
-                    is_active: true,
-                    definition: rule.definition.clone(),
-                },
-            ).await,
+            service
+                .create_resolution_rule(
+                    rule.policy_set_id,
+                    CreateChannelResolutionRuleInput {
+                        priority: 20,
+                        is_active: true,
+                        definition: rule.definition.clone(),
+                    },
+                )
+                .await,
             Err(crate::ChannelError::InvalidPolicyOperation(_))
         ));
 
-        service.set_active_resolution_policy_set(replacement.id).await.unwrap();
+        service
+            .set_active_resolution_policy_set(replacement.id)
+            .await
+            .unwrap();
         assert!(matches!(
-            service.set_active_resolution_policy_set(rule.policy_set_id).await,
+            service
+                .set_active_resolution_policy_set(rule.policy_set_id)
+                .await,
             Err(crate::ChannelError::InvalidPolicyOperation(_))
         ));
         let decision = resolver.resolve(&facts).await.unwrap();
@@ -973,7 +984,11 @@ mod tests {
         }));
 
         let service = crate::ChannelService::new(db);
-        let rule = service.list_active_resolution_rules(tenant_id).await.unwrap().remove(0);
+        let rule = service
+            .list_active_resolution_rules(tenant_id)
+            .await
+            .unwrap()
+            .remove(0);
         assert_eq!(rule.action_channel_id, policy_channel_id);
         let mut patch = crate::UpdateChannelResolutionRuleInput {
             priority: None,
@@ -986,16 +1001,22 @@ mod tests {
             locale: Some(crate::ChannelRuleFieldEdit::new("en".into(), "fr".into())),
         };
         assert!(matches!(
-            service.update_resolution_rule(rule.policy_set_id, rule.id, patch.clone()).await,
+            service
+                .update_resolution_rule(rule.policy_set_id, rule.id, patch.clone())
+                .await,
             Err(crate::ChannelError::InvalidPolicyOperation(_))
         ));
         patch.locale = None;
         patch.is_active = Some(crate::ChannelRuleFieldEdit::new(true, false));
-        service.update_resolution_rule(rule.policy_set_id, rule.id, patch.clone())
-            .await.unwrap();
+        service
+            .update_resolution_rule(rule.policy_set_id, rule.id, patch.clone())
+            .await
+            .unwrap();
         patch.is_active = Some(crate::ChannelRuleFieldEdit::new(false, true));
         assert!(matches!(
-            service.update_resolution_rule(rule.policy_set_id, rule.id, patch.clone()).await,
+            service
+                .update_resolution_rule(rule.policy_set_id, rule.id, patch.clone())
+                .await,
             Err(crate::ChannelError::InvalidPolicyOperation(_))
         ));
         patch.action_channel_id = Some(crate::ChannelRuleFieldEdit::new(
@@ -1081,10 +1102,14 @@ mod tests {
             surface: None,
             locale: None,
         };
-        service.update_resolution_rule(rule.policy_set_id, rule.id, toggle(true, false))
-            .await.unwrap();
+        service
+            .update_resolution_rule(rule.policy_set_id, rule.id, toggle(true, false))
+            .await
+            .unwrap();
         assert!(matches!(
-            service.update_resolution_rule(rule.policy_set_id, rule.id, toggle(false, true)).await,
+            service
+                .update_resolution_rule(rule.policy_set_id, rule.id, toggle(false, true))
+                .await,
             Err(crate::ChannelError::InvalidPolicyDefinition(_))
         ));
         // Both REST and the native admin adapter use this DTO conversion.
@@ -1097,18 +1122,26 @@ mod tests {
                 host_suffix: None,
                 oauth_app_id: None,
                 surface: None,
-                locale: Some(crate::ChannelRuleFieldEdit::new(expected.into(), " EN ".into())),
+                locale: Some(crate::ChannelRuleFieldEdit::new(
+                    expected.into(),
+                    " EN ".into(),
+                )),
             })
         };
         assert!(matches!(
-            service.update_resolution_rule(rule.policy_set_id, rule.id, repair("und")).await,
+            service
+                .update_resolution_rule(rule.policy_set_id, rule.id, repair("und"))
+                .await,
             Err(crate::ChannelError::Conflict(_))
         ));
         service
             .update_resolution_rule(rule.policy_set_id, rule.id, repair(" UND "))
             .await
             .expect("the operator can repair the invalid predicate");
-        let decision = resolver.resolve(&facts).await.expect("repaired rule resolves");
+        let decision = resolver
+            .resolve(&facts)
+            .await
+            .expect("repaired rule resolves");
         assert_eq!(decision.source, Some(ChannelResolutionOrigin::Policy));
         assert_eq!(decision.detail.unwrap().channel.id, policy_channel_id);
     }

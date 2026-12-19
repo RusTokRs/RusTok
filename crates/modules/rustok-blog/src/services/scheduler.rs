@@ -35,11 +35,11 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::entities::{blog_post, blog_post_route, blog_preview_token};
+use crate::services::post::SharedScheduledPublishAdmission;
 use crate::services::preview_token::{MAX_PREVIEW_TOKEN_CLEANUP_BATCH, PreviewTokenService};
 use crate::services::{
     BLOG_POST_TARGET_TYPE, BlogPostRouteOwner, MAX_SCHEDULED_PUBLISH_BATCH, PostService,
 };
-use crate::services::post::SharedScheduledPublishAdmission;
 
 mod publish_cursor;
 use publish_cursor::{PublishCursorStore, due_posts};
@@ -179,7 +179,11 @@ impl BlogScheduledPublishWorkAdapter {
                     "Due Blog post has a nil tenant".into(),
                 ));
             }
-            if self.cursors.advance(&snapshot, None, Some(tenant_id)).await? {
+            if self
+                .cursors
+                .advance(&snapshot, None, Some(tenant_id))
+                .await?
+            {
                 return Ok(Some(tenant_id));
             }
         }
@@ -203,11 +207,13 @@ impl ModuleWorkRegistration for BlogScheduledPublishWorkRegistration {
                 "blog scheduled publishing requires the host transactional event bus".to_string(),
             )
         })?;
-        let admission = host.shared_get::<SharedScheduledPublishAdmission>().ok_or_else(|| {
-            ModuleWorkError::Handler(
-                "blog scheduled publishing requires transaction admission".to_string(),
-            )
-        })?;
+        let admission = host
+            .shared_get::<SharedScheduledPublishAdmission>()
+            .ok_or_else(|| {
+                ModuleWorkError::Handler(
+                    "blog scheduled publishing requires transaction admission".to_string(),
+                )
+            })?;
         BlogScheduledPublishWorkAdapter::new(host.db_clone(), events, admission)
             .register_with(scheduler)
             .await

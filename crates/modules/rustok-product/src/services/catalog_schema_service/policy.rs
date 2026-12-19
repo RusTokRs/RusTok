@@ -30,7 +30,11 @@ fn catalog_axis_eligible_categories(
     policies: &AxisPolicySnapshot,
     selection: &rustok_product_ports::ProductVariantAxisSelection,
 ) -> Vec<Uuid> {
-    let attributes = selection.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
+    let attributes = selection
+        .pairs()
+        .iter()
+        .map(|pair| pair.attribute_id)
+        .collect::<Vec<_>>();
     catalog_axis_categories_for_attributes(policies, &attributes)
 }
 
@@ -39,7 +43,9 @@ pub(crate) struct CatalogAxisCategoryAdmission(AxisPolicySnapshot);
 
 impl CatalogAxisCategoryAdmission {
     pub(crate) fn allows_attribute(&self, category_id: Uuid, attribute_id: Uuid) -> bool {
-        self.0.get(&category_id).and_then(|attributes| attributes.get(&attribute_id))
+        self.0
+            .get(&category_id)
+            .and_then(|attributes| attributes.get(&attribute_id))
             .is_some_and(|policy| *policy != VariantAxisPolicy::Forbidden)
     }
 
@@ -52,12 +58,13 @@ fn catalog_axis_categories_for_attributes(
     policies: &AxisPolicySnapshot,
     attribute_ids: &[Uuid],
 ) -> Vec<Uuid> {
-    let mut categories = policies.iter()
+    let mut categories = policies
+        .iter()
         .filter(|(_, attributes)| {
             attribute_ids.iter().all(|attribute_id| {
-                attributes.get(attribute_id).is_some_and(|policy| {
-                    *policy != VariantAxisPolicy::Forbidden
-                })
+                attributes
+                    .get(attribute_id)
+                    .is_some_and(|policy| *policy != VariantAxisPolicy::Forbidden)
             })
         })
         .map(|(category, _)| *category)
@@ -410,10 +417,13 @@ impl ProductCatalogSchemaService {
                 "Catalog axis category admission exceeds the category read budget".into(),
             ));
         }
-        let policies = Self::axis_policy_snapshot_with_visibility_in(
-            txn, taxonomy_port, tenant_id, true,
-        ).await?;
-        let candidate_ids = candidates.into_iter().map(|row| row.id).collect::<HashSet<_>>();
+        let policies =
+            Self::axis_policy_snapshot_with_visibility_in(txn, taxonomy_port, tenant_id, true)
+                .await?;
+        let candidate_ids = candidates
+            .into_iter()
+            .map(|row| row.id)
+            .collect::<HashSet<_>>();
         if policies.keys().any(|id| !candidate_ids.contains(id)) {
             return Err(super::taxonomy_projection_error(
                 "Product axis eligibility returned a category outside the read snapshot",
@@ -447,7 +457,8 @@ impl ProductCatalogSchemaService {
                 let policy = parse_stored_policy(&binding.variant_axis_policy)?;
                 validate_policy_hint(policy, binding.default_variant_axis)?;
                 if policy != VariantAxisPolicy::Forbidden
-                    && (!filterable_only || binding.visibility_overrides.is_filterable != Some(false))
+                    && (!filterable_only
+                        || binding.visibility_overrides.is_filterable != Some(false))
                 {
                     attributes.insert(binding.attribute_id, policy);
                 }
@@ -705,17 +716,48 @@ mod tests {
         use rustok_product_ports::{ProductVariantAxisSelection, VariantAxisValueInput};
         let id = Uuid::from_u128;
         let selection = ProductVariantAxisSelection::try_from(vec![
-            VariantAxisValueInput { attribute_id: id(10), option_id: id(11) },
-            VariantAxisValueInput { attribute_id: id(10), option_id: id(12) },
-            VariantAxisValueInput { attribute_id: id(20), option_id: id(21) },
-        ]).unwrap();
+            VariantAxisValueInput {
+                attribute_id: id(10),
+                option_id: id(11),
+            },
+            VariantAxisValueInput {
+                attribute_id: id(10),
+                option_id: id(12),
+            },
+            VariantAxisValueInput {
+                attribute_id: id(20),
+                option_id: id(21),
+            },
+        ])
+        .unwrap();
         let policies = HashMap::from([
-            (id(1), HashMap::from([(id(10), VariantAxisPolicy::Allowed), (id(20), VariantAxisPolicy::Required)])),
+            (
+                id(1),
+                HashMap::from([
+                    (id(10), VariantAxisPolicy::Allowed),
+                    (id(20), VariantAxisPolicy::Required),
+                ]),
+            ),
             (id(2), HashMap::from([(id(10), VariantAxisPolicy::Allowed)])),
-            (id(3), HashMap::from([(id(10), VariantAxisPolicy::Allowed), (id(20), VariantAxisPolicy::Forbidden)])),
-            (id(4), HashMap::from([(id(10), VariantAxisPolicy::Required), (id(20), VariantAxisPolicy::Allowed)])),
+            (
+                id(3),
+                HashMap::from([
+                    (id(10), VariantAxisPolicy::Allowed),
+                    (id(20), VariantAxisPolicy::Forbidden),
+                ]),
+            ),
+            (
+                id(4),
+                HashMap::from([
+                    (id(10), VariantAxisPolicy::Required),
+                    (id(20), VariantAxisPolicy::Allowed),
+                ]),
+            ),
         ]);
-        assert_eq!(catalog_axis_eligible_categories(&policies, &selection), vec![id(1), id(4)]);
+        assert_eq!(
+            catalog_axis_eligible_categories(&policies, &selection),
+            vec![id(1), id(4)]
+        );
     }
 
     #[test]

@@ -442,9 +442,9 @@ pub fn update_resolution_rule_input(
         surface: normalize_optional_patch_string(input.surface),
         // Preserve the exact catalog observation for stale-edit checks,
         // including invalid stored locale values awaiting repair.
-        locale: input.locale.map(|edit| {
-            ChannelRuleFieldEdit::new(edit.expected, edit.value.trim().to_lowercase())
-        }),
+        locale: input
+            .locale
+            .map(|edit| ChannelRuleFieldEdit::new(edit.expected, edit.value.trim().to_lowercase())),
     }
 }
 
@@ -588,21 +588,30 @@ mod tests {
 
     #[test]
     fn target_request_wire_accepts_legacy_and_observed_state() {
-        use super::{CreateChannelTargetRequest, TargetEditState, TargetWriteExpectation, UpdateChannelTargetRequest};
+        use super::{
+            CreateChannelTargetRequest, TargetEditState, TargetWriteExpectation,
+            UpdateChannelTargetRequest,
+        };
         use serde_json::json;
 
         let legacy: CreateChannelTargetRequest = serde_json::from_value(json!({
             "target_type": "web_domain", "value": "shop.example.test", "is_primary": true
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(legacy.expected.is_none());
 
         let create: CreateChannelTargetRequest = serde_json::from_value(json!({
             "target_type": "web_domain", "value": "shop.example.test", "is_primary": true,
             "expected": {"target": null, "primary_id": null}
-        })).unwrap();
-        assert_eq!(create.expected, Some(TargetWriteExpectation {
-            target: None, primary_id: None,
-        }));
+        }))
+        .unwrap();
+        assert_eq!(
+            create.expected,
+            Some(TargetWriteExpectation {
+                target: None,
+                primary_id: None,
+            })
+        );
         let id = Uuid::from_u128(1);
         let primary_id = Uuid::from_u128(2);
         let edit: UpdateChannelTargetRequest = serde_json::from_value(json!({
@@ -611,24 +620,35 @@ mod tests {
                 "id": id, "target_type": "web_domain", "value": "old.example.test",
                 "is_primary": false, "settings": {"key": "value"}
             }}
-        })).unwrap();
-        assert_eq!(edit.expected, Some(TargetWriteExpectation {
-            target: Some(TargetEditState {
-                id, target_type: "web_domain".into(), value: "old.example.test".into(),
-                is_primary: false, settings: json!({"key": "value"}),
-            }),
-            primary_id: Some(primary_id),
-        }));
+        }))
+        .unwrap();
+        assert_eq!(
+            edit.expected,
+            Some(TargetWriteExpectation {
+                target: Some(TargetEditState {
+                    id,
+                    target_type: "web_domain".into(),
+                    value: "old.example.test".into(),
+                    is_primary: false,
+                    settings: json!({"key": "value"}),
+                }),
+                primary_id: Some(primary_id),
+            })
+        );
     }
 
     #[test]
     fn binding_request_wire_accepts_legacy_and_observed_state() {
-        use super::{BindChannelModuleRequest, BindChannelOauthAppRequest, BindingExpectation, ModuleBindingState};
+        use super::{
+            BindChannelModuleRequest, BindChannelOauthAppRequest, BindingExpectation,
+            ModuleBindingState,
+        };
         use serde_json::json;
 
         let legacy: BindChannelModuleRequest = serde_json::from_value(json!({
             "module_slug": "pages", "is_enabled": true
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(legacy.expected.is_none());
         assert!(legacy.input.settings.is_none());
         let id = Uuid::from_u128(1);
@@ -637,21 +657,32 @@ mod tests {
             "expected": {"kind": "existing", "id": id, "value": {
                 "is_enabled": true, "settings": {"key": "value"}
             }}
-        })).unwrap();
-        assert_eq!(edit.expected, Some(BindingExpectation::Existing {
-            id, value: ModuleBindingState {
-                is_enabled: true, settings: json!({"key": "value"}),
-            },
-        }));
+        }))
+        .unwrap();
+        assert_eq!(
+            edit.expected,
+            Some(BindingExpectation::Existing {
+                id,
+                value: ModuleBindingState {
+                    is_enabled: true,
+                    settings: json!({"key": "value"}),
+                },
+            })
+        );
         let create: BindChannelOauthAppRequest = serde_json::from_value(json!({
             "oauth_app_id": id, "role": null, "expected": {"kind": "missing"}
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(create.expected, Some(BindingExpectation::Missing));
         let edit: BindChannelOauthAppRequest = serde_json::from_value(json!({
             "oauth_app_id": id, "role": "reader",
             "expected": {"kind": "existing", "id": id, "value": null}
-        })).unwrap();
-        assert_eq!(edit.expected, Some(BindingExpectation::Existing { id, value: None }));
+        }))
+        .unwrap();
+        assert_eq!(
+            edit.expected,
+            Some(BindingExpectation::Existing { id, value: None })
+        );
     }
 
     #[test]
@@ -731,7 +762,10 @@ mod tests {
         assert_eq!(payload.surface.unwrap().value, "http");
         assert_eq!(
             payload.locale,
-            Some(super::ChannelRuleFieldEdit::new(" UND ".into(), "en_us".into()))
+            Some(super::ChannelRuleFieldEdit::new(
+                " UND ".into(),
+                "en_us".into()
+            ))
         );
         assert!(
             serde_json::from_value::<UpdateResolutionRuleRequest>(

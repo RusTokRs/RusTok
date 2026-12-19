@@ -90,8 +90,9 @@ impl CommentSubmissionIdentity {
         parent_comment_id: Option<&str>,
         content: &rustok_api::RichTextDocument,
     ) -> Result<String, String> {
-        let fingerprint = serde_json::to_string(&(actor_scope, post_id, locale, parent_comment_id, content))
-            .map_err(|_| "Could not identify the comment submission payload".to_string())?;
+        let fingerprint =
+            serde_json::to_string(&(actor_scope, post_id, locale, parent_comment_id, content))
+                .map_err(|_| "Could not identify the comment submission payload".to_string())?;
         if let Some((_, command_id)) = self
             .attempts
             .iter()
@@ -341,7 +342,10 @@ mod availability_tests {
         comments.total = u64::MAX;
         let cap = super::super::comments_pagination::MAX_COMMENTS_PAGE;
         let view = comments_view(&comments, cap);
-        assert_eq!((view.page, view.total_pages, view.next_page), (cap, cap, cap));
+        assert_eq!(
+            (view.page, view.total_pages, view.next_page),
+            (cap, cap, cap)
+        );
         assert!(!view.can_next);
     }
 
@@ -352,43 +356,103 @@ mod availability_tests {
         let edited_content = rustok_api::RichTextDocument::single_paragraph("Edited reply");
 
         let first = identity
-            .command_id_for(("shop", "actor"), "post", "fr-CA", Some("parent"), &first_content)
+            .command_id_for(
+                ("shop", "actor"),
+                "post",
+                "fr-CA",
+                Some("parent"),
+                &first_content,
+            )
             .expect("the first command identity should be allocated");
         let retry = identity
-            .command_id_for(("shop", "actor"), "post", "fr-CA", Some("parent"), &first_content)
+            .command_id_for(
+                ("shop", "actor"),
+                "post",
+                "fr-CA",
+                Some("parent"),
+                &first_content,
+            )
             .expect("the retry should reuse its command identity");
         assert_eq!(retry, first);
 
         let edited = identity
-            .command_id_for(("shop", "actor"), "post", "fr-CA", Some("parent"), &edited_content)
+            .command_id_for(
+                ("shop", "actor"),
+                "post",
+                "fr-CA",
+                Some("parent"),
+                &edited_content,
+            )
             .expect("an edited payload gets a separate command identity");
         assert_ne!(edited, first);
 
         let restored = identity
-            .command_id_for(("shop", "actor"), "post", "fr-CA", Some("parent"), &first_content)
+            .command_id_for(
+                ("shop", "actor"),
+                "post",
+                "fr-CA",
+                Some("parent"),
+                &first_content,
+            )
             .expect("restoring a previous payload reuses its original identity");
         assert_eq!(restored, first);
 
         let other_parent = identity
-            .command_id_for(("shop", "actor"), "post", "fr-CA", Some("other-parent"), &first_content)
+            .command_id_for(
+                ("shop", "actor"),
+                "post",
+                "fr-CA",
+                Some("other-parent"),
+                &first_content,
+            )
             .expect("a different reply target gets a separate identity");
         assert_ne!(other_parent, first);
 
         identity.acknowledge(&first);
         assert_eq!(
-            identity.command_id_for(("shop", "actor"), "post", "fr-CA", Some("parent"), &edited_content).unwrap(),
+            identity
+                .command_id_for(
+                    ("shop", "actor"),
+                    "post",
+                    "fr-CA",
+                    Some("parent"),
+                    &edited_content
+                )
+                .unwrap(),
             edited
         );
         assert_eq!(
-            identity.command_id_for(("shop", "actor"), "post", "fr-CA", Some("other-parent"), &first_content).unwrap(),
+            identity
+                .command_id_for(
+                    ("shop", "actor"),
+                    "post",
+                    "fr-CA",
+                    Some("other-parent"),
+                    &first_content
+                )
+                .unwrap(),
             other_parent
         );
         assert_ne!(
-            identity.command_id_for(("shop", "other-actor"), "post", "fr-CA", Some("parent"), &first_content).unwrap(),
+            identity
+                .command_id_for(
+                    ("shop", "other-actor"),
+                    "post",
+                    "fr-CA",
+                    Some("parent"),
+                    &first_content
+                )
+                .unwrap(),
             first
         );
         let after_success = identity
-            .command_id_for(("shop", "actor"), "post", "fr-CA", Some("parent"), &first_content)
+            .command_id_for(
+                ("shop", "actor"),
+                "post",
+                "fr-CA",
+                Some("parent"),
+                &first_content,
+            )
             .expect("a later intentional submission gets a fresh identity");
         assert_ne!(after_success, first);
     }
@@ -398,17 +462,34 @@ mod availability_tests {
         let mut identity = CommentSubmissionIdentity::default();
         let scope = ("shop", "actor");
         let first_content = rustok_api::RichTextDocument::single_paragraph("First");
-        let first = identity.command_id_for(scope, "post", "en", None, &first_content).unwrap();
+        let first = identity
+            .command_id_for(scope, "post", "en", None, &first_content)
+            .unwrap();
         for index in 1..MAX_RETAINED_COMMENT_SUBMISSIONS {
             let text = format!("Reply {index}");
             let content = rustok_api::RichTextDocument::single_paragraph(text.as_str());
-            identity.command_id_for(scope, "post", "en", None, &content).unwrap();
+            identity
+                .command_id_for(scope, "post", "en", None, &content)
+                .unwrap();
         }
         let new_content = rustok_api::RichTextDocument::single_paragraph("New");
-        assert!(identity.command_id_for(scope, "post", "en", None, &new_content).is_err());
-        assert_eq!(identity.command_id_for(scope, "post", "en", None, &first_content).unwrap(), first);
+        assert!(
+            identity
+                .command_id_for(scope, "post", "en", None, &new_content)
+                .is_err()
+        );
+        assert_eq!(
+            identity
+                .command_id_for(scope, "post", "en", None, &first_content)
+                .unwrap(),
+            first
+        );
         identity.acknowledge(&first);
-        assert!(identity.command_id_for(scope, "post", "en", None, &new_content).is_ok());
+        assert!(
+            identity
+                .command_id_for(scope, "post", "en", None, &new_content)
+                .is_ok()
+        );
     }
 
     #[test]

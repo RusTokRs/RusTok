@@ -308,7 +308,9 @@ impl<'a> PublicLatestSelection<'a> {
             return Self::Omit;
         }
         let category = if let Some(raw) = category_id.map(str::trim).filter(|id| !id.is_empty()) {
-            let Ok(id) = Uuid::parse_str(raw) else { return Self::Omit };
+            let Ok(id) = Uuid::parse_str(raw) else {
+                return Self::Omit;
+            };
             // A damaged explicit setting must not widen the feed to all categories.
             if id.is_nil() || id.to_string() != raw {
                 return Self::Omit;
@@ -318,9 +320,9 @@ impl<'a> PublicLatestSelection<'a> {
             None
         };
         let tag = tag.map(str::trim).filter(|value| !value.is_empty());
-        if tag.is_some_and(|value| value.encode_utf16().take(121).count() > 120
-            || value.chars().any(char::is_control))
-        {
+        if tag.is_some_and(|value| {
+            value.encode_utf16().take(121).count() > 120 || value.chars().any(char::is_control)
+        }) {
             return Self::Omit;
         }
         match (category, tag) {

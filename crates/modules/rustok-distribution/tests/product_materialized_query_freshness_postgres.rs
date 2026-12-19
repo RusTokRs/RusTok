@@ -358,7 +358,11 @@ async fn verify_product_update_refreshes_all_locales(
     let locale_outbox_rows_before_relay =
         committed.try_get::<i64>("", "locale_outbox_rows_before_relay")?;
     assert_eq!(
-        (locale_refresh_rows, variant_refresh_rows, locale_outbox_rows_before_relay),
+        (
+            locale_refresh_rows,
+            variant_refresh_rows,
+            locale_outbox_rows_before_relay
+        ),
         (3, 0, 0),
         "vendor edit must record two live locales and one tombstone before relay"
     );

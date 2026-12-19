@@ -10,12 +10,12 @@ use serde_json::json;
 use uuid::Uuid;
 
 use rustok_api::PLATFORM_FALLBACK_LOCALE;
+use rustok_core::{Error, ModuleRuntimeExtensions, Result};
+use rustok_profiles_ports::{ProfileSummaryAudience, ProfileSummaryReader};
 use rustok_search_ports::embedded::{
     MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
     SearchProjectionSource, SearchProjectionSourceFactory,
 };
-use rustok_core::{Error, ModuleRuntimeExtensions, Result};
-use rustok_profiles_ports::{ProfileSummaryAudience, ProfileSummaryReader};
 
 use crate::domain::state_machine::BlogPostStatus;
 use crate::dto::PublishedPostCursor;
@@ -658,10 +658,11 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
 mod tests {
     use super::*;
 
-
     #[tokio::test]
     async fn search_projection_rejects_stale_comment_count_without_editorial_revision_change() {
-        use crate::tests::hardening::{admin, create_draft_post, post_service, setup_hardening_schema};
+        use crate::tests::hardening::{
+            admin, create_draft_post, post_service, setup_hardening_schema,
+        };
         use sea_orm::{ActiveModelTrait, Set};
 
         let (db, events) = setup_hardening_schema().await;
@@ -671,11 +672,8 @@ mod tests {
             .publish_post(tenant_id, post_id, admin())
             .await
             .unwrap();
-        let source = BlogSearchProjectionSource::new(
-            db.clone(),
-            None,
-            Arc::new(NoopBlogTaxonomyPort),
-        );
+        let source =
+            BlogSearchProjectionSource::new(db.clone(), None, Arc::new(NoopBlogTaxonomyPort));
         let snapshot = blog_post::Entity::find_by_id(post_id)
             .one(&db)
             .await

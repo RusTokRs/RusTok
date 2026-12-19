@@ -73,16 +73,26 @@ const SQLITE: &[&str] = &[
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         match manager.get_database_backend() {
-            DatabaseBackend::Postgres => { db.execute_unprepared(POSTGRES).await?; }
-            DatabaseBackend::Sqlite => {
-                for sql in SQLITE { db.execute_unprepared(sql).await?; }
+            DatabaseBackend::Postgres => {
+                db.execute_unprepared(POSTGRES).await?;
             }
-            _ => return Err(DbErr::Migration("unsupported Auth recovery email retention database".into())),
+            DatabaseBackend::Sqlite => {
+                for sql in SQLITE {
+                    db.execute_unprepared(sql).await?;
+                }
+            }
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported Auth recovery email retention database".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -90,10 +100,17 @@ impl MigrationTrait for Migration {
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         let backend = manager.get_database_backend();
-        if db.query_one_raw(Statement::from_string(
-            backend, "SELECT 1 FROM auth_recovery_email_intents LIMIT 1".to_owned(),
-        )).await?.is_some() {
-            return Err(DbErr::Migration("Auth recovery email retention rollback requires an empty ledger".into()));
+        if db
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT 1 FROM auth_recovery_email_intents LIMIT 1".to_owned(),
+            ))
+            .await?
+            .is_some()
+        {
+            return Err(DbErr::Migration(
+                "Auth recovery email retention rollback requires an empty ledger".into(),
+            ));
         }
         match backend {
             DatabaseBackend::Postgres => {
@@ -106,11 +123,20 @@ impl MigrationTrait for Migration {
                 ).await?;
             }
             DatabaseBackend::Sqlite => {
-                for trigger in ["auth_recovery_email_retention_delete_fence", "auth_recovery_email_user_delete_fence", "auth_recovery_email_tenant_delete_fence"] {
-                    db.execute_unprepared(&format!("DROP TRIGGER {trigger}")).await?;
+                for trigger in [
+                    "auth_recovery_email_retention_delete_fence",
+                    "auth_recovery_email_user_delete_fence",
+                    "auth_recovery_email_tenant_delete_fence",
+                ] {
+                    db.execute_unprepared(&format!("DROP TRIGGER {trigger}"))
+                        .await?;
                 }
             }
-            _ => return Err(DbErr::Migration("unsupported Auth recovery email retention database".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported Auth recovery email retention database".into(),
+                ));
+            }
         }
         Ok(())
     }

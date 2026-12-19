@@ -1,13 +1,21 @@
 //! Host projection updates for independently mounted client islands.
 
-#[cfg(any(test, feature = "ssr", all(target_arch = "wasm32", feature = "product-buyer-island")))]
+#[cfg(any(
+    test,
+    feature = "ssr",
+    all(target_arch = "wasm32", feature = "product-buyer-island")
+))]
 use std::collections::BTreeSet;
 use std::collections::HashSet;
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) const MODULES_CHANGED: &str = "rustok:storefront:enabled-modules";
 
-#[cfg(any(test, feature = "ssr", all(target_arch = "wasm32", feature = "product-buyer-island")))]
+#[cfg(any(
+    test,
+    feature = "ssr",
+    all(target_arch = "wasm32", feature = "product-buyer-island")
+))]
 fn parse_projection(content: &str) -> Option<BTreeSet<&str>> {
     if content.len() > 16 * 1024 {
         return None;
@@ -21,7 +29,11 @@ fn parse_projection(content: &str) -> Option<BTreeSet<&str>> {
     Some(modules)
 }
 
-#[cfg(any(test, feature = "ssr", all(target_arch = "wasm32", feature = "product-buyer-island")))]
+#[cfg(any(
+    test,
+    feature = "ssr",
+    all(target_arch = "wasm32", feature = "product-buyer-island")
+))]
 fn cart_owners_enabled(modules: &BTreeSet<&str>) -> bool {
     modules.contains("cart") && modules.contains("commerce")
 }
@@ -36,21 +48,20 @@ pub(crate) fn cart_available(content: &str) -> bool {
 /// alone is a composition anchor, not evidence that Commerce is enabled.
 /// Product quote selection still needs the buyer controller without Cart writes.
 #[cfg(any(test, feature = "ssr"))]
-pub(crate) fn required_islands(
-    enabled_modules: &[String],
-    app_html: &str,
-) -> (bool, bool) {
+pub(crate) fn required_islands(enabled_modules: &[String], app_html: &str) -> (bool, bool) {
     // Validate individual slugs before joining so a malformed element cannot
     // manufacture multiple enabled modules through an embedded comma.
-    if enabled_modules.iter().any(|slug| !rustok_api::is_valid_module_slug(slug)) {
+    if enabled_modules
+        .iter()
+        .any(|slug| !rustok_api::is_valid_module_slug(slug))
+    {
         return (false, false);
     }
     let projection = enabled_modules.join(",");
     let Some(modules) = parse_projection(&projection) else {
         return (false, false);
     };
-    let blog = modules.contains("blog")
-        && app_html.contains(r#"data-blog-comment-island="true""#);
+    let blog = modules.contains("blog") && app_html.contains(r#"data-blog-comment-island="true""#);
     let buyer = app_html.contains(r#"data-rustok-cart-host="true""#)
         && (cart_owners_enabled(&modules)
             || (modules.contains("product")
@@ -112,21 +123,51 @@ mod tests {
         let blog = r#"<section data-blog-comment-island="true"></section>"#;
         let product = r#"<section data-product-buyer-island="true"></section>"#;
         let check = |slugs: &[&str], html: &str| {
-            required_islands(&slugs.iter().map(|slug| slug.to_string()).collect::<Vec<_>>(), html)
+            required_islands(
+                &slugs
+                    .iter()
+                    .map(|slug| slug.to_string())
+                    .collect::<Vec<_>>(),
+                html,
+            )
         };
 
         assert_eq!(check(&["blog"], &format!("{shell}{blog}")), (true, false));
-        assert_eq!(check(&["blog", "cart"], &format!("{shell}{blog}")), (true, false));
-        assert_eq!(check(&["blog", "commerce"], &format!("{shell}{blog}")), (true, false));
-        assert_eq!(check(&["blog", "cart", "commerce"], &format!("{shell}{blog}")), (true, true));
+        assert_eq!(
+            check(&["blog", "cart"], &format!("{shell}{blog}")),
+            (true, false)
+        );
+        assert_eq!(
+            check(&["blog", "commerce"], &format!("{shell}{blog}")),
+            (true, false)
+        );
+        assert_eq!(
+            check(&["blog", "cart", "commerce"], &format!("{shell}{blog}")),
+            (true, true)
+        );
         assert_eq!(check(&["cart", "commerce"], shell), (false, true));
-        assert_eq!(check(&["product"], &format!("{shell}{product}")), (false, true));
+        assert_eq!(
+            check(&["product"], &format!("{shell}{product}")),
+            (false, true)
+        );
         assert_eq!(check(&["product"], shell), (false, false));
         assert_eq!(check(&["product"], product), (false, false));
         assert_eq!(check(&["cart", "commerce"], blog), (false, false));
-        assert_eq!(check(&["blog", "cart", "cart", "commerce"], &format!("{shell}{blog}")), (false, false));
-        assert_eq!(check(&["blog,cart,commerce"], &format!("{shell}{blog}")), (false, false));
-        assert_eq!(check(&[], &format!("{shell}{blog}{product}")), (false, false));
+        assert_eq!(
+            check(
+                &["blog", "cart", "cart", "commerce"],
+                &format!("{shell}{blog}")
+            ),
+            (false, false)
+        );
+        assert_eq!(
+            check(&["blog,cart,commerce"], &format!("{shell}{blog}")),
+            (false, false)
+        );
+        assert_eq!(
+            check(&[], &format!("{shell}{blog}{product}")),
+            (false, false)
+        );
     }
 
     #[test]

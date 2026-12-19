@@ -139,7 +139,10 @@ impl SearchIngestionHandler {
         self.additional_drivers.get("commerce")
     }
 
-    fn additional_module_toggle_driver(&self, module_slug: &str) -> Option<&SearchProjectionDriver> {
+    fn additional_module_toggle_driver(
+        &self,
+        module_slug: &str,
+    ) -> Option<&SearchProjectionDriver> {
         match module_slug {
             "product" => self.product_projection_driver(),
             // This is the Product storage-source key, not the owning module toggle.
@@ -148,11 +151,7 @@ impl SearchIngestionHandler {
         }
     }
 
-    async fn refresh_product_projection(
-        &self,
-        tenant_id: Uuid,
-        product_id: Uuid,
-    ) -> HandlerResult {
+    async fn refresh_product_projection(&self, tenant_id: Uuid, product_id: Uuid) -> HandlerResult {
         refresh_owner_entity(
             self.product_projection_driver(),
             tenant_id,
@@ -385,7 +384,9 @@ impl EventHandler for SearchIngestionHandler {
 
     fn handles_contract(&self, payload: &ContractEventPayload) -> bool {
         match payload {
-            ContractEventPayload::InventoryReservation(_) => self.product_projection_driver().is_some(),
+            ContractEventPayload::InventoryReservation(_) => {
+                self.product_projection_driver().is_some()
+            }
             ContractEventPayload::LocalizedIndexRefresh(event) => self
                 .additional_drivers
                 .get(event.module_slug.as_str())
@@ -678,7 +679,8 @@ impl EventHandler for SearchIngestionHandler {
                 | DomainEvent::CatalogCategoryDeleted { .. }
                 | DomainEvent::CatalogCategorySchemaModeChanged { .. }
                 | DomainEvent::CatalogCategoryAttributesChanged { .. } => {
-                    self.rebuild_product_projection_scope(envelope.tenant_id).await
+                    self.rebuild_product_projection_scope(envelope.tenant_id)
+                        .await
                 }
                 // Draft creation does not change the public corpus. A create-and-publish
                 // command emits BlogPostPublished in the same owner transaction, so
@@ -861,7 +863,8 @@ mod tests {
             _tenant_id: Uuid,
             _entity_type: &str,
             _entity_id: Uuid,
-        ) -> rustok_core::Result<Vec<rustok_search_ports::embedded::SearchProjectionDocument>> {
+        ) -> rustok_core::Result<Vec<rustok_search_ports::embedded::SearchProjectionDocument>>
+        {
             Ok(Vec::new())
         }
     }
@@ -1062,7 +1065,9 @@ fn projector_operation_for_event(event: &DomainEvent) -> &'static str {
         | DomainEvent::CatalogCategoryUpdated { .. }
         | DomainEvent::CatalogCategoryDeleted { .. }
         | DomainEvent::CatalogCategorySchemaModeChanged { .. }
-        | DomainEvent::CatalogCategoryAttributesChanged { .. } => "rebuild_product_projection_scope",
+        | DomainEvent::CatalogCategoryAttributesChanged { .. } => {
+            "rebuild_product_projection_scope"
+        }
         DomainEvent::BlogPostPublished { .. } | DomainEvent::BlogPostUpdated { .. } => {
             "upsert_blog_post"
         }
@@ -1183,12 +1188,7 @@ mod reservation_contract_tests {
             }),
             "rebuild_product_projection_scope",
         );
-        assert!(handler.handles(&DomainEvent::ProductCategoryAssignmentsChanged {
-            product_id,
-        }));
-        assert!(handler.handles(&DomainEvent::ProductAttributeValuesChanged {
-            product_id,
-        }));
+        assert!(handler.handles(&DomainEvent::ProductCategoryAssignmentsChanged { product_id }));
+        assert!(handler.handles(&DomainEvent::ProductAttributeValuesChanged { product_id }));
     }
-
 }

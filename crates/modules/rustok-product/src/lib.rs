@@ -30,11 +30,11 @@ mod catalog_schema_read_port;
 #[cfg(feature = "server")]
 mod catalog_schema_write_port;
 #[cfg(feature = "server")]
+pub mod category_image_admin;
+#[cfg(feature = "server")]
 pub mod dto;
 #[cfg(feature = "server")]
 pub mod entities;
-#[cfg(feature = "server")]
-pub mod category_image_admin;
 #[cfg(feature = "server")]
 pub mod error;
 #[cfg(feature = "server")]
@@ -215,7 +215,7 @@ mod search_consistency;
 #[cfg(feature = "server")]
 mod search_projection;
 #[cfg(feature = "server")]
-pub use search_projection::{ProductChannelSearchAdmission, ProductChannelSearchCopy};
+pub use module::{ProductModule, ProductRuntimeSelected};
 #[cfg(feature = "server")]
 pub use search_consistency::{
     ProductSearchAttributeValue, ProductSearchAxisFacts, ProductSearchBasePriceFacts,
@@ -223,7 +223,7 @@ pub use search_consistency::{
     ProductSearchVariantCommerceFacts,
 };
 #[cfg(feature = "server")]
-pub use module::{ProductModule, ProductRuntimeSelected};
+pub use search_projection::{ProductChannelSearchAdmission, ProductChannelSearchCopy};
 
 #[cfg(test)]
 #[cfg(feature = "server")]

@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::dto::{
-    CommentListItem, CommentRecord, CreateCommentInput, ListCommentsFilter,
-    CommentThreadSummary, SetCommentStatusRequest, SetThreadStatusRequest, UpdateCommentInput,
+    CommentListItem, CommentRecord, CommentThreadSummary, CreateCommentInput, ListCommentsFilter,
+    SetCommentStatusRequest, SetThreadStatusRequest, UpdateCommentInput,
 };
 use crate::ports::{CommentRecoveryCommand, CommentRecoveryOutcome, CommentsThreadPort};
 
@@ -276,9 +276,16 @@ impl CommentsThreadPort for RemoteCommentsThreadPort {
         command: CommentRecoveryCommand,
     ) -> Result<CommentRecoveryOutcome, PortError> {
         context.require_policy(PortCallPolicy::write())?;
-        match self.transport.execute(CommentsThreadRequest::RecoverCommentCommand {
-            context, comment_id, target_type, command,
-        }).await? {
+        match self
+            .transport
+            .execute(CommentsThreadRequest::RecoverCommentCommand {
+                context,
+                comment_id,
+                target_type,
+                command,
+            })
+            .await?
+        {
             CommentsThreadResponse::Recovered(outcome) => Ok(outcome),
             response => Err(response_mismatch("recover_comment_command", &response)),
         }
@@ -291,9 +298,15 @@ impl CommentsThreadPort for RemoteCommentsThreadPort {
         request: SetThreadStatusRequest,
     ) -> Result<CommentThreadSummary, PortError> {
         context.require_policy(PortCallPolicy::write())?;
-        match self.transport.execute(CommentsThreadRequest::SetThreadStatus {
-            context, thread_id, request,
-        }).await? {
+        match self
+            .transport
+            .execute(CommentsThreadRequest::SetThreadStatus {
+                context,
+                thread_id,
+                request,
+            })
+            .await?
+        {
             CommentsThreadResponse::Thread(thread) => Ok(*thread),
             response => Err(response_mismatch("set_thread_status", &response)),
         }

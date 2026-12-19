@@ -27,11 +27,13 @@ fn main() {
         Err(_) => {
             let (title, description) =
                 rustok_storefront::shared::local::invalid_query_strings(&locale);
-            mount_to_body(move || view! {
-                <main role="alert" class="container-app px-4 py-16">
-                    <h1 class="text-3xl font-bold">{title.clone()}</h1>
-                    <p class="mt-3 text-muted-foreground">{description.clone()}</p>
-                </main>
+            mount_to_body(move || {
+                view! {
+                    <main role="alert" class="container-app px-4 py-16">
+                        <h1 class="text-3xl font-bold">{title.clone()}</h1>
+                        <p class="mt-3 text-muted-foreground">{description.clone()}</p>
+                    </main>
+                }
             });
             return;
         }
@@ -96,7 +98,11 @@ fn browser_route_context() -> (
     let query_params = parse_query_params(search.as_str());
     let (locale, route) = parse_browser_route(
         &pathname,
-        query_params.as_ref().ok().and_then(|params| params.get("lang")).map(String::as_str),
+        query_params
+            .as_ref()
+            .ok()
+            .and_then(|params| params.get("lang"))
+            .map(String::as_str),
     );
 
     (locale, route, query_params)
@@ -187,7 +193,10 @@ mod csr_query_parity_tests {
     #[test]
     fn csr_routes_match_only_supported_host_shapes() {
         assert_eq!(parse_browser_route("/", None), ("en".into(), Ok(None)));
-        assert_eq!(parse_browser_route("/ru", Some("en")), ("ru".into(), Ok(None)));
+        assert_eq!(
+            parse_browser_route("/ru", Some("en")),
+            ("ru".into(), Ok(None))
+        );
         assert_eq!(
             parse_browser_route("/modules/products", Some("fr_CA")),
             ("fr-CA".into(), Ok(Some("products".into())))
@@ -196,9 +205,22 @@ mod csr_query_parity_tests {
             parse_browser_route("/zh-Hant/modules/blog", Some("ru")),
             ("zh-Hant".into(), Ok(Some("blog".into())))
         );
-        assert_eq!(parse_browser_route("/messages", None).1, Ok(Some("messages".into())));
-        assert_eq!(parse_browser_route("/ru/messages", None).1, Ok(Some("messages".into())));
-        for path in ["/ru/unknown", "/modules", "/modules/blog/extra", "/ru/modules//blog", "/ru/forum/t/123/title", "/messages/extra"] {
+        assert_eq!(
+            parse_browser_route("/messages", None).1,
+            Ok(Some("messages".into()))
+        );
+        assert_eq!(
+            parse_browser_route("/ru/messages", None).1,
+            Ok(Some("messages".into()))
+        );
+        for path in [
+            "/ru/unknown",
+            "/modules",
+            "/modules/blog/extra",
+            "/ru/modules//blog",
+            "/ru/forum/t/123/title",
+            "/messages/extra",
+        ] {
             assert!(parse_browser_route(path, None).1.is_err(), "{path}");
         }
     }

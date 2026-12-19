@@ -4,9 +4,9 @@
 
 pub(super) mod transfer;
 
-use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{bindings::BindingId, cfg::reaching::DefinitionId};
 
@@ -17,7 +17,10 @@ pub(super) const MAX_FACT_ENTRIES: usize = 131_072;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum OriginSet {
-    Tracked { ids: BTreeSet<DefinitionId>, unknown: bool },
+    Tracked {
+        ids: BTreeSet<DefinitionId>,
+        unknown: bool,
+    },
     // Absorbing top: once the alternatives overflow, later joins must not
     // accidentally recover a truncated set or depend on predecessor order.
     Widened,
@@ -30,11 +33,17 @@ pub(super) struct Origins(OriginSet);
 
 impl Origins {
     pub(super) fn unknown() -> Self {
-        Self(OriginSet::Tracked { ids: BTreeSet::new(), unknown: true })
+        Self(OriginSet::Tracked {
+            ids: BTreeSet::new(),
+            unknown: true,
+        })
     }
 
     pub(super) fn definition(id: DefinitionId) -> Self {
-        Self(OriginSet::Tracked { ids: BTreeSet::from([id]), unknown: false })
+        Self(OriginSet::Tracked {
+            ids: BTreeSet::from([id]),
+            unknown: false,
+        })
     }
 
     pub(super) fn from_definitions(
@@ -54,7 +63,10 @@ impl Origins {
 
     pub(super) fn known(&self) -> Option<DefinitionId> {
         match &self.0 {
-            OriginSet::Tracked { ids, unknown: false } if ids.len() == 1 => ids.first().copied(),
+            OriginSet::Tracked {
+                ids,
+                unknown: false,
+            } if ids.len() == 1 => ids.first().copied(),
             _ => None,
         }
     }
@@ -76,10 +88,16 @@ impl Origins {
 
     pub(super) fn join(&self, other: &Self) -> Self {
         match (&self.0, &other.0) {
-            (OriginSet::Tracked { ids: left, unknown: a },
-             OriginSet::Tracked { ids: right, unknown: b }) => {
-                Self::from_definitions(left.union(right).copied(), *a || *b)
-            }
+            (
+                OriginSet::Tracked {
+                    ids: left,
+                    unknown: a,
+                },
+                OriginSet::Tracked {
+                    ids: right,
+                    unknown: b,
+                },
+            ) => Self::from_definitions(left.union(right).copied(), *a || *b),
             _ => Self(OriginSet::Widened),
         }
     }
@@ -95,7 +113,11 @@ pub(super) enum Constant<T> {
 
 impl<T: Clone + Eq> Constant<T> {
     pub(super) fn join(&self, other: &Self) -> Self {
-        if self == other { self.clone() } else { Self::Unknown }
+        if self == other {
+            self.clone()
+        } else {
+            Self::Unknown
+        }
     }
 }
 
@@ -186,8 +208,13 @@ pub(super) struct BindingFacts<T, P> {
 
 impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
     pub(super) fn new(origins: Origins, constant: Constant<T>) -> Self {
-        Self { origins, constant, aliases: Aliases::Unknown,
-            possible_aliases: BTreeSet::new(), properties: BTreeMap::new() }
+        Self {
+            origins,
+            constant,
+            aliases: Aliases::Unknown,
+            possible_aliases: BTreeSet::new(),
+            properties: BTreeMap::new(),
+        }
     }
 
     pub(super) fn unknown() -> Self {
@@ -206,25 +233,44 @@ impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
 
     #[cfg(test)]
     pub(super) fn evidence(&self, definition: DefinitionId, property: P) -> Evidence {
-        self.properties.get(&(PropertyOrigin::Definition(definition), property)).copied().unwrap_or(Evidence::None)
+        self.properties
+            .get(&(PropertyOrigin::Definition(definition), property))
+            .copied()
+            .unwrap_or(Evidence::None)
     }
 
     /// Called only with rule-owned positive evidence. A must property may
     /// not be installed for an ambiguous or different reaching definition.
     pub(super) fn set_evidence(
-        &mut self, definition: DefinitionId, property: P, evidence: Evidence,
+        &mut self,
+        definition: DefinitionId,
+        property: P,
+        evidence: Evidence,
     ) -> Result<(), FactError> {
         self.set_evidence_bounded(definition, property, evidence, MAX_FACT_ENTRIES)
     }
 
     fn set_evidence_bounded(
-        &mut self, definition: DefinitionId, property: P, evidence: Evidence, limit: usize,
+        &mut self,
+        definition: DefinitionId,
+        property: P,
+        evidence: Evidence,
+        limit: usize,
     ) -> Result<(), FactError> {
-        self.set_property_bounded(PropertyOrigin::Definition(definition), property, evidence, limit)
+        self.set_property_bounded(
+            PropertyOrigin::Definition(definition),
+            property,
+            evidence,
+            limit,
+        )
     }
 
     fn set_property_bounded(
-        &mut self, origin: PropertyOrigin, property: P, evidence: Evidence, limit: usize,
+        &mut self,
+        origin: PropertyOrigin,
+        property: P,
+        evidence: Evidence,
+        limit: usize,
     ) -> Result<(), FactError> {
         if evidence == Evidence::Must
             && !matches!(origin, PropertyOrigin::Definition(id) if self.origins.known() == Some(id))
@@ -246,18 +292,25 @@ impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
     fn entries(&self) -> usize {
         // Count the binding slot, origin candidates, and property entries.
         // All individual collections have bounded sizes before addition.
-        1 + self.origins.candidates().map_or(0, BTreeSet::len) + self.aliases.entries()
-            + self.possible_aliases.len() + self.properties.len()
+        1 + self.origins.candidates().map_or(0, BTreeSet::len)
+            + self.aliases.entries()
+            + self.possible_aliases.len()
+            + self.properties.len()
     }
 
     fn is_default(&self) -> bool {
-        self.origins == Origins::unknown() && self.constant == Constant::Unknown
-            && self.aliases == Aliases::Unknown && self.possible_aliases.is_empty()
+        self.origins == Origins::unknown()
+            && self.constant == Constant::Unknown
+            && self.aliases == Aliases::Unknown
+            && self.possible_aliases.is_empty()
             && self.properties.is_empty()
     }
 
     fn join_bounded(&self, other: &Self, limit: usize) -> Result<Self, FactError> {
-        let mut result = Self::new(self.origins.join(&other.origins), self.constant.join(&other.constant));
+        let mut result = Self::new(
+            self.origins.join(&other.origins),
+            self.constant.join(&other.constant),
+        );
         result.aliases = self.aliases.join(&other.aliases);
         // Do not truncate positive reference alternatives or silently treat
         // overflow as an empty set. A failed root exposes no partial result.
@@ -273,7 +326,12 @@ impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
         }
         for (key, right) in &other.properties {
             if !self.properties.contains_key(key) {
-                result.set_property_bounded(key.0, key.1.clone(), Evidence::None.join(*right), limit)?;
+                result.set_property_bounded(
+                    key.0,
+                    key.1.clone(),
+                    Evidence::None.join(*right),
+                    limit,
+                )?;
             }
         }
         Ok(result)
@@ -290,11 +348,17 @@ pub(super) struct State<T, P> {
 
 impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
     pub(super) fn unreachable() -> Self {
-        Self { facts: None, entries: 0 }
+        Self {
+            facts: None,
+            entries: 0,
+        }
     }
 
     pub(super) fn entry() -> Self {
-        Self { facts: Some(BTreeMap::new()), entries: 0 }
+        Self {
+            facts: Some(BTreeMap::new()),
+            entries: 0,
+        }
     }
 
     pub(super) fn is_reachable(&self) -> bool {
@@ -304,24 +368,36 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
     /// None means unreachable; a reachable missing binding is unknown.
     pub(super) fn get(&self, binding: BindingId) -> Option<BindingFacts<T, P>> {
         self.facts.as_ref().map(|facts| {
-            facts.get(&binding).cloned().unwrap_or_else(BindingFacts::unknown)
+            facts
+                .get(&binding)
+                .cloned()
+                .unwrap_or_else(BindingFacts::unknown)
         })
     }
 
     /// Iterate positive rule-owned properties without cloning the state.
     /// Evidence is tied to its original definition, even after a transfer.
     pub(super) fn possible_properties(&self, binding: BindingId) -> impl Iterator<Item = &P> {
-        self.facts.as_ref().and_then(|facts| facts.get(&binding))
-            .into_iter().flat_map(|facts| facts.properties.iter()
-                .filter(|(_, evidence)| **evidence != Evidence::None)
-                .map(|((_, property), _)| property))
+        self.facts
+            .as_ref()
+            .and_then(|facts| facts.get(&binding))
+            .into_iter()
+            .flat_map(|facts| {
+                facts
+                    .properties
+                    .iter()
+                    .filter(|(_, evidence)| **evidence != Evidence::None)
+                    .map(|((_, property), _)| property)
+            })
     }
 
     /// Read origin metadata without cloning constants, alias sets or
     /// rule-owned property evidence. Missing reachable facts are unknown.
     pub(super) fn origins_for(&self, binding: BindingId) -> Option<Origins> {
         self.facts.as_ref().map(|facts| {
-            facts.get(&binding).map_or_else(Origins::unknown, |value| value.origins.clone())
+            facts
+                .get(&binding)
+                .map_or_else(Origins::unknown, |value| value.origins.clone())
         })
     }
 
@@ -334,7 +410,9 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
         let mut pending = VecDeque::from([binding]);
         while let Some(current) = pending.pop_front() {
             let value = facts.get(&current)?;
-            let Aliases::Local(targets) = &value.aliases else { return None; };
+            let Aliases::Local(targets) = &value.aliases else {
+                return None;
+            };
             for &target in targets {
                 if visited.insert(target) {
                     pending.push_back(target);
@@ -347,7 +425,9 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
     /// Positive local reference evidence only. A missing edge is not
     /// proof of disjoint objects. Include a shared directly observed target.
     pub(super) fn observed_reference_overlap(&self, left: BindingId, right: BindingId) -> bool {
-        let Some(entries) = &self.facts else { return false; };
+        let Some(entries) = &self.facts else {
+            return false;
+        };
         let a = entries.get(&left).map(|facts| &facts.possible_aliases);
         let b = entries.get(&right).map(|facts| &facts.possible_aliases);
         a.is_some_and(|targets| targets.contains(&right))
@@ -360,15 +440,25 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
     /// This is syntactic local-place evidence, not runtime object identity.
     #[cfg(test)]
     pub(super) fn observed_reference_disjoint(&self, left: BindingId, right: BindingId) -> bool {
-        if left == right { return false; }
-        let Some(entries) = &self.facts else { return false; };
-        let (Some(a), Some(b)) = (entries.get(&left), entries.get(&right)) else { return false; };
-        if a.possible_aliases.contains(&right) || b.possible_aliases.contains(&left)
-            || !a.possible_aliases.is_disjoint(&b.possible_aliases) {
+        if left == right {
+            return false;
+        }
+        let Some(entries) = &self.facts else {
+            return false;
+        };
+        let (Some(a), Some(b)) = (entries.get(&left), entries.get(&right)) else {
+            return false;
+        };
+        if a.possible_aliases.contains(&right)
+            || b.possible_aliases.contains(&left)
+            || !a.possible_aliases.is_disjoint(&b.possible_aliases)
+        {
             return false;
         }
         let (Some(a), Some(b)) = (self.referenced_places(left), self.referenced_places(right))
-            else { return false; };
+        else {
+            return false;
+        };
         a.iter().all(|binding| !b.contains(binding))
     }
 
@@ -379,18 +469,31 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
     /// Replace the full binding fact. A transfer to an unreachable state
     /// cannot make it reachable. A failed budget check leaves it untouched.
     pub(super) fn replace(
-        &mut self, binding: BindingId, value: BindingFacts<T, P>,
+        &mut self,
+        binding: BindingId,
+        value: BindingFacts<T, P>,
     ) -> Result<(), FactError> {
         self.replace_bounded(binding, value, MAX_FACT_ENTRIES)
     }
 
     fn replace_bounded(
-        &mut self, binding: BindingId, value: BindingFacts<T, P>, limit: usize,
+        &mut self,
+        binding: BindingId,
+        value: BindingFacts<T, P>,
+        limit: usize,
     ) -> Result<(), FactError> {
-        let Some(facts) = &mut self.facts else { return Ok(()); };
+        let Some(facts) = &mut self.facts else {
+            return Ok(());
+        };
         let old = facts.get(&binding).map_or(0, BindingFacts::entries);
-        let new = if value.is_default() { 0 } else { value.entries() };
-        let entries = self.entries.checked_sub(old)
+        let new = if value.is_default() {
+            0
+        } else {
+            value.entries()
+        };
+        let entries = self
+            .entries
+            .checked_sub(old)
             .and_then(|count| count.checked_add(new))
             .filter(|&count| count <= limit)
             .ok_or(FactError::Entries)?;
@@ -421,13 +524,17 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
         let mut result = Self::entry();
         let unknown = BindingFacts::unknown();
         for (&binding, value) in left {
-            let remaining = limit.checked_sub(result.entries()).ok_or(FactError::Entries)?;
+            let remaining = limit
+                .checked_sub(result.entries())
+                .ok_or(FactError::Entries)?;
             let joined = value.join_bounded(right.get(&binding).unwrap_or(&unknown), remaining)?;
             result.replace_bounded(binding, joined, limit)?;
         }
         for (&binding, value) in right {
             if !left.contains_key(&binding) {
-                let remaining = limit.checked_sub(result.entries()).ok_or(FactError::Entries)?;
+                let remaining = limit
+                    .checked_sub(result.entries())
+                    .ok_or(FactError::Entries)?;
                 result.replace_bounded(binding, unknown.join_bounded(value, remaining)?, limit)?;
             }
         }
@@ -446,10 +553,14 @@ mod tests {
         let mut table = Bindings::new(Limits::default());
         let name = syn::parse_str("x").unwrap();
         table.declare_ident(&name, false).unwrap();
-        let Resolution::Local(first) = table.resolve(&name) else { panic!("binding"); };
+        let Resolution::Local(first) = table.resolve(&name) else {
+            panic!("binding");
+        };
         table.enter().unwrap();
         table.declare_ident(&name, false).unwrap();
-        let Resolution::Local(second) = table.resolve(&name) else { panic!("binding"); };
+        let Resolution::Local(second) = table.resolve(&name) else {
+            panic!("binding");
+        };
         (first, second)
     }
 
@@ -469,24 +580,29 @@ mod tests {
         let unknown = BindingId(4);
         let other_target = BindingId(5);
         let mut flow = TestState::entry();
-        let mut first_target = BindingFacts::new(Origins::definition(DefinitionId(6)), Constant::Unknown);
+        let mut first_target =
+            BindingFacts::new(Origins::definition(DefinitionId(6)), Constant::Unknown);
         first_target.aliases = Aliases::none();
         flow.replace(first, first_target).unwrap();
-        let mut other_target_facts = BindingFacts::new(Origins::definition(DefinitionId(7)), Constant::Unknown);
+        let mut other_target_facts =
+            BindingFacts::new(Origins::definition(DefinitionId(7)), Constant::Unknown);
         other_target_facts.aliases = Aliases::none();
         flow.replace(other_target, other_target_facts).unwrap();
 
-        let mut first_ref = BindingFacts::new(Origins::definition(DefinitionId(0)), Constant::Unknown);
+        let mut first_ref =
+            BindingFacts::new(Origins::definition(DefinitionId(0)), Constant::Unknown);
         first_ref.aliases = Aliases::local(first);
         first_ref.possible_aliases.insert(first);
         flow.replace(second, first_ref).unwrap();
 
-        let mut same_ref = BindingFacts::new(Origins::definition(DefinitionId(1)), Constant::Unknown);
+        let mut same_ref =
+            BindingFacts::new(Origins::definition(DefinitionId(1)), Constant::Unknown);
         same_ref.aliases = Aliases::local(first);
         same_ref.possible_aliases.insert(first);
         flow.replace(third, same_ref).unwrap();
 
-        let mut other_ref = BindingFacts::new(Origins::definition(DefinitionId(2)), Constant::Unknown);
+        let mut other_ref =
+            BindingFacts::new(Origins::definition(DefinitionId(2)), Constant::Unknown);
         other_ref.aliases = Aliases::local(other_target);
         other_ref.possible_aliases.insert(other_target);
         flow.replace(fourth, other_ref).unwrap();
@@ -528,12 +644,19 @@ mod tests {
         let joined = left.join(&right).unwrap();
         let value = joined.get(x).unwrap();
         assert_eq!(value.constant(), &Constant::Unknown);
-        assert_eq!(value.origins().candidates().unwrap(), &BTreeSet::from([a, b]));
+        assert_eq!(
+            value.origins().candidates().unwrap(),
+            &BTreeSet::from([a, b])
+        );
         assert!(!value.origins().has_unknown());
         assert_eq!(value.evidence(a, "validated"), Evidence::May);
         assert_eq!(value.evidence(b, "validated"), Evidence::May);
         // Equal literal values do not by themselves establish equivalent proof.
-        let same_literal = left.join(&state(x, b, 3, Evidence::Must)).unwrap().get(x).unwrap();
+        let same_literal = left
+            .join(&state(x, b, 3, Evidence::Must))
+            .unwrap()
+            .get(x)
+            .unwrap();
         assert_eq!(same_literal.constant(), &Constant::Known(3));
         assert_eq!(same_literal.evidence(a, "validated"), Evidence::May);
     }
@@ -542,7 +665,8 @@ mod tests {
     fn joins_are_commutative_associative_and_idempotent() {
         let (x, y) = bindings();
         let states = [
-            TestState::unreachable(), TestState::entry(),
+            TestState::unreachable(),
+            TestState::entry(),
             state(x, DefinitionId(0), 3, Evidence::Must),
             state(x, DefinitionId(1), 4, Evidence::May),
             state(y, DefinitionId(2), 3, Evidence::Must),
@@ -552,7 +676,10 @@ mod tests {
             for b in &states {
                 assert_eq!(a.join(b).unwrap(), b.join(a).unwrap());
                 for c in &states {
-                    assert_eq!(a.join(b).unwrap().join(c).unwrap(), a.join(&b.join(c).unwrap()).unwrap());
+                    assert_eq!(
+                        a.join(b).unwrap().join(c).unwrap(),
+                        a.join(&b.join(c).unwrap()).unwrap()
+                    );
                 }
             }
         }
@@ -561,8 +688,13 @@ mod tests {
     #[test]
     fn alias_joins_are_commutative_associative_and_idempotent() {
         let (x, y) = bindings();
-        let values = [Aliases::Unknown, Aliases::none(), Aliases::local(x), Aliases::local(y),
-            Aliases::Local(BTreeSet::from([x, y]))];
+        let values = [
+            Aliases::Unknown,
+            Aliases::none(),
+            Aliases::local(x),
+            Aliases::local(y),
+            Aliases::Local(BTreeSet::from([x, y])),
+        ];
         for a in &values {
             assert_eq!(a.join(a), *a);
             for b in &values {
@@ -585,7 +717,10 @@ mod tests {
         assert_eq!(left, before);
         // A reachable default result requires no retained entry.
         left.replace(x, BindingFacts::unknown()).unwrap();
-        assert_eq!(left.join_bounded(&TestState::entry(), 0).unwrap(), TestState::entry());
+        assert_eq!(
+            left.join_bounded(&TestState::entry(), 0).unwrap(),
+            TestState::entry()
+        );
     }
 
     #[test]
@@ -597,7 +732,10 @@ mod tests {
         assert!(widened.has_unknown());
         assert!(widened.candidates().is_none());
         assert_eq!(widened.join(&next), widened);
-        assert_eq!(full.join(&next.join(&Origins::unknown())), widened.join(&Origins::unknown()));
+        assert_eq!(
+            full.join(&next.join(&Origins::unknown())),
+            widened.join(&Origins::unknown())
+        );
         assert_eq!(Origins::from_definitions([], false), Origins::unknown());
     }
 
@@ -607,12 +745,23 @@ mod tests {
         let a = DefinitionId(0);
         let b = DefinitionId(1);
         let mut facts = BindingFacts::<u8, &str>::unknown();
-        assert_eq!(facts.set_evidence(a, "validated", Evidence::Must), Err(FactError::UnprovenIdentity));
+        assert_eq!(
+            facts.set_evidence(a, "validated", Evidence::Must),
+            Err(FactError::UnprovenIdentity)
+        );
         facts.set_evidence(a, "hazard", Evidence::May).unwrap();
         let mut result = state(x, a, 3, Evidence::Must);
         assert_eq!(result.get(y).unwrap(), BindingFacts::unknown());
-        result.replace(x, BindingFacts::new(Origins::definition(b), Constant::Known(3))).unwrap();
-        assert_eq!(result.get(x).unwrap().evidence(a, "validated"), Evidence::None);
+        result
+            .replace(
+                x,
+                BindingFacts::new(Origins::definition(b), Constant::Known(3)),
+            )
+            .unwrap();
+        assert_eq!(
+            result.get(x).unwrap().evidence(a, "validated"),
+            Evidence::None
+        );
         result.replace(x, BindingFacts::unknown()).unwrap();
         assert_eq!(result.entries(), 0);
         let mut dead = TestState::unreachable();
@@ -627,13 +776,25 @@ mod tests {
         let mut facts = BindingFacts::<u8, usize>::new(Origins::definition(id), Constant::Unknown);
         let limit = 5;
         for property in 0..limit - 2 {
-            facts.set_evidence_bounded(id, property, Evidence::May, limit).unwrap();
+            facts
+                .set_evidence_bounded(id, property, Evidence::May, limit)
+                .unwrap();
         }
-        assert_eq!(facts.set_evidence_bounded(id, limit, Evidence::May, limit), Err(FactError::Entries));
+        assert_eq!(
+            facts.set_evidence_bounded(id, limit, Evidence::May, limit),
+            Err(FactError::Entries)
+        );
         let mut result = State::entry();
         result.replace_bounded(x, facts, limit).unwrap();
         assert_eq!(result.entries(), limit);
-        assert_eq!(result.replace_bounded(y, BindingFacts::new(Origins::definition(id), Constant::Known(1)), limit), Err(FactError::Entries));
+        assert_eq!(
+            result.replace_bounded(
+                y,
+                BindingFacts::new(Origins::definition(id), Constant::Known(1)),
+                limit
+            ),
+            Err(FactError::Entries)
+        );
         assert_eq!(result.entries(), limit);
         assert_eq!(result.get(y).unwrap(), BindingFacts::unknown());
     }

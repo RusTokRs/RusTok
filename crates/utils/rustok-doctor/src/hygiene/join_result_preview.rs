@@ -9,21 +9,33 @@ use crate::{
     dataflow::{self, SourceMap},
 };
 
-use super::{ast, parity_preview::{Observed, Witness}};
+use super::{
+    ast,
+    parity_preview::{Observed, Witness},
+};
 
 fn observe(path: &Path, original: &str) -> (Vec<Witness>, bool) {
-    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
-    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let Ok(file) = syn::parse_file(original) else {
+        return (Vec::new(), true);
+    };
+    let Some(map) = SourceMap::new(original, &file) else {
+        return (Vec::new(), true);
+    };
     let observed = Observed::scan(path, original);
     let starts: Vec<_> = std::iter::once(0)
-        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1))
+        .collect();
     let mut incomplete = observed.parse_failed;
     let mut witnesses = Vec::new();
     let flow_incomplete = dataflow::visit_discarded_await_origins(
-        &file, ast::singly_joined_handle, ast::result_spawn,
+        &file,
+        ast::singly_joined_handle,
+        ast::result_spawn,
         |origin, join, anchor, conditional| {
             let (Some(source), Some(sink), Some(anchor)) = (
-                map.range(origin.span()), map.range(join.span()), map.range(anchor),
+                map.range(origin.span()),
+                map.range(join.span()),
+                map.range(anchor),
             ) else {
                 incomplete = true;
                 return;
@@ -40,7 +52,14 @@ fn observe(path: &Path, original: &str) -> (Vec<Witness>, bool) {
             });
         },
     );
-    witnesses.sort_by_key(|witness| (witness.key, witness.anchor, witness.source.start, witness.sink.end));
+    witnesses.sort_by_key(|witness| {
+        (
+            witness.key,
+            witness.anchor,
+            witness.source.start,
+            witness.sink.end,
+        )
+    });
     witnesses.dedup();
     (witnesses, incomplete || flow_incomplete)
 }
@@ -66,12 +85,17 @@ async fn separated() -> Result<(), E> {
         vec![3, 9],
         "{witnesses:?}",
     );
-    assert_eq!(&source[witnesses[1].source.clone()], "tokio::task::spawn(async move { Err(failure) })");
+    assert_eq!(
+        &source[witnesses[1].source.clone()],
+        "tokio::task::spawn(async move { Err(failure) })"
+    );
     assert_eq!(&source[witnesses[1].sink.clone()], "task.await?");
     assert!(source[witnesses[1].anchor..].starts_with("let _ ="));
-    let legacy: Vec<_> = super::scan_source(path, source).iter()
+    let legacy: Vec<_> = super::scan_source(path, source)
+        .iter()
         .filter(|f| f.pattern_id == RUST_JOIN_INNER_RESULT_DISCARDED.id())
-        .map(|f| f.line).collect();
+        .map(|f| f.line)
+        .collect();
     assert_eq!(legacy, vec![3]);
 }
 
@@ -153,27 +177,51 @@ async fn f() -> Result<(), E> {
 fn join_result_retains_the_live_materializer_and_shutdown_controls() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     for (relative, method) in [
-        ("crates/workers/rustok-module-build-worker/src/materializer.rs", "collect_materializer_output"),
-        ("apps/server/src/services/event_transport_factory.rs", "settle_for_shutdown"),
+        (
+            "crates/workers/rustok-module-build-worker/src/materializer.rs",
+            "collect_materializer_output",
+        ),
+        (
+            "apps/server/src/services/event_transport_factory.rs",
+            "settle_for_shutdown",
+        ),
     ] {
         let path = Path::new(relative);
-        let source = std::fs::read_to_string(workspace.join(path)).expect("read join owner control");
+        let source =
+            std::fs::read_to_string(workspace.join(path)).expect("read join owner control");
         let syntax = syn::parse_file(&source).expect("parse join owner control");
         let map = SourceMap::new(&source, &syntax).expect("map owner source");
-        let declaration = syntax.items.iter().find_map(|item| match item {
-            syn::Item::Fn(function) if function.sig.ident == method => Some(function.span()),
-            syn::Item::Impl(item) => item.items.iter().find_map(|item| match item {
-                syn::ImplItem::Fn(function) if function.sig.ident == method => Some(function.span()),
+        let declaration = syntax
+            .items
+            .iter()
+            .find_map(|item| match item {
+                syn::Item::Fn(function) if function.sig.ident == method => Some(function.span()),
+                syn::Item::Impl(item) => item.items.iter().find_map(|item| match item {
+                    syn::ImplItem::Fn(function) if function.sig.ident == method => {
+                        Some(function.span())
+                    }
+                    _ => None,
+                }),
                 _ => None,
-            }),
-            _ => None,
-        }).expect("owner method exists");
+            })
+            .expect("owner method exists");
         let range = map.range(declaration).expect("owner method source");
         let (witnesses, _) = observe(path, &source);
-        assert!(witnesses.iter().all(|w| !range.contains(&w.anchor)), "{relative}: {witnesses:?}");
-        let start = source[..range.start].bytes().filter(|byte| *byte == b'\n').count() + 1;
+        assert!(
+            witnesses.iter().all(|w| !range.contains(&w.anchor)),
+            "{relative}: {witnesses:?}"
+        );
+        let start = source[..range.start]
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count()
+            + 1;
         let end = start + source[range].bytes().filter(|byte| *byte == b'\n').count();
-        assert!(super::scan_source(path, &source).iter().all(|f|
-            f.pattern_id != RUST_JOIN_INNER_RESULT_DISCARDED.id() || !(start..=end).contains(&f.line)));
+        assert!(
+            super::scan_source(path, &source)
+                .iter()
+                .all(|f| f.pattern_id != RUST_JOIN_INNER_RESULT_DISCARDED.id()
+                    || !(start..=end).contains(&f.line))
+        );
     }
 }

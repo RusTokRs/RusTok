@@ -36,18 +36,23 @@ pub async fn read_section_routes(
         (blog_enabled || forum_enabled)
             && matches!(channel.target_type.as_deref(), None | Some("web_domain"))
     }) else {
-        return Ok(locales.iter().map(|locale| StorefrontSectionLocaleRoute {
-            locale: locale.clone(),
-            blog_segment: None,
-            forum_segment: None,
-        }).collect());
+        return Ok(locales
+            .iter()
+            .map(|locale| StorefrontSectionLocaleRoute {
+                locale: locale.clone(),
+                blog_segment: None,
+                forum_segment: None,
+            })
+            .collect());
     };
     let port = host
         .and_then(|host| host.shared_get::<Arc<dyn ChannelSectionRoutesReadPort>>())
-        .ok_or_else(|| PortError::unavailable(
-            "pages.section_routes_unavailable",
-            "Channel section routes are unavailable",
-        ))?;
+        .ok_or_else(|| {
+            PortError::unavailable(
+                "pages.section_routes_unavailable",
+                "Channel section routes are unavailable",
+            )
+        })?;
     let context = PortContext::new(
         tenant_id.to_string(),
         PortActor::service("pages.section-routes"),
@@ -58,16 +63,26 @@ pub async fn read_section_routes(
     .with_deadline(Duration::from_secs(2));
     let aliases = port.read_section_aliases(context, channel, locales).await?;
     if aliases.len() != locales.len()
-        || aliases.iter().zip(locales).any(|(row, locale)| row.locale != *locale)
+        || aliases
+            .iter()
+            .zip(locales)
+            .any(|(row, locale)| row.locale != *locale)
     {
         return Err(PortError::invariant_violation(
             "pages.section_routes_locale_mismatch",
             "Channel returned section routes outside the requested locale list",
         ));
     }
-    Ok(aliases.into_iter().map(|row| StorefrontSectionLocaleRoute {
-        locale: row.locale,
-        blog_segment: if blog_enabled { row.blog_segment } else { None },
-        forum_segment: if forum_enabled { row.forum_segment } else { None },
-    }).collect())
+    Ok(aliases
+        .into_iter()
+        .map(|row| StorefrontSectionLocaleRoute {
+            locale: row.locale,
+            blog_segment: if blog_enabled { row.blog_segment } else { None },
+            forum_segment: if forum_enabled {
+                row.forum_segment
+            } else {
+                None
+            },
+        })
+        .collect())
 }

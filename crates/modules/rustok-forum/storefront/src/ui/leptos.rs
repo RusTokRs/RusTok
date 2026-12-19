@@ -1,8 +1,8 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
 use leptos_ui_routing::read_route_query_value;
 use rustok_api::normalize_locale_tag;
+use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::RichTextHtml;
 
@@ -104,7 +104,11 @@ pub fn ForumView() -> impl IntoView {
 }
 
 #[component]
-fn ScopedForumView(auth: AuthContext, scope: ClientAuthScope, authenticated: bool) -> impl IntoView {
+fn ScopedForumView(
+    auth: AuthContext,
+    scope: ClientAuthScope,
+    authenticated: bool,
+) -> impl IntoView {
     let scope = ForumAuth::new(auth, scope, authenticated);
     provide_context(scope);
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
@@ -165,7 +169,14 @@ fn ScopedForumView(auth: AuthContext, scope: ClientAuthScope, authenticated: boo
             if !scope.current() {
                 return Err(transport::scope_unavailable());
             }
-            let result = transport::fetch_storefront_forum_scoped(scope, category_id, topic_id, locale, selection).await;
+            let result = transport::fetch_storefront_forum_scoped(
+                scope,
+                category_id,
+                topic_id,
+                locale,
+                selection,
+            )
+            .await;
             if !scope.current() {
                 return Err(transport::scope_unavailable());
             }
@@ -184,7 +195,8 @@ fn ScopedForumView(auth: AuthContext, scope: ClientAuthScope, authenticated: boo
             if !scope.can_write() || mutation_busy.try_get_untracked().is_none() {
                 return;
             }
-            let result = transport::mark_storefront_topic_read_scoped(scope, topic_id, locale).await;
+            let result =
+                transport::mark_storefront_topic_read_scoped(scope, topic_id, locale).await;
             if !scope.can_write() || mutation_busy.try_get_untracked().is_none() {
                 return;
             }
@@ -201,12 +213,11 @@ fn ScopedForumView(auth: AuthContext, scope: ClientAuthScope, authenticated: boo
             set_refresh_nonce.update(|value| *value = value.saturating_add(1));
         }
     });
-    let on_select_category =
-        Callback::new(move |category_id: String| {
-            if scope.current() {
-                set_category_override.set(Some(category_id));
-            }
-        });
+    let on_select_category = Callback::new(move |category_id: String| {
+        if scope.current() {
+            set_category_override.set(Some(category_id));
+        }
+    });
 
     view! {
         <section class="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-8 shadow-sm">
@@ -339,7 +350,10 @@ fn ForumShowcase(
     let topic_page_key = page_key;
     let reply_page_key = topic_page_key.clone();
     let load_more_topics = Callback::new(move |_: ()| {
-        if !scope.current() || topics_busy.get() || !forum_page_is_current(resource_key, &topic_page_key) {
+        if !scope.current()
+            || topics_busy.get()
+            || !forum_page_is_current(resource_key, &topic_page_key)
+        {
             return;
         }
         let Some(cursor) = topics_page.get().next_cursor else {
@@ -353,7 +367,9 @@ fn ForumShowcase(
         set_topics_error.set(None);
         spawn_local(async move {
             if !scope.current() || !forum_page_is_current(resource_key, &requested_key) {
-                if scope.current() { let _ = set_topics_busy.try_update(|value| *value = false); }
+                if scope.current() {
+                    let _ = set_topics_busy.try_update(|value| *value = false);
+                }
                 return;
             }
             let result = transport::fetch_storefront_forum_topic_page(
@@ -381,7 +397,10 @@ fn ForumShowcase(
         });
     });
     let load_more_replies = Callback::new(move |_: ()| {
-        if !scope.current() || replies_busy.get() || !forum_page_is_current(resource_key, &reply_page_key) {
+        if !scope.current()
+            || replies_busy.get()
+            || !forum_page_is_current(resource_key, &reply_page_key)
+        {
             return;
         }
         let Some(topic_id) = thread_topic_id.clone() else {
@@ -396,7 +415,9 @@ fn ForumShowcase(
         set_replies_error.set(None);
         spawn_local(async move {
             if !scope.current() || !forum_page_is_current(resource_key, &requested_key) {
-                if scope.current() { let _ = set_replies_busy.try_update(|value| *value = false); }
+                if scope.current() {
+                    let _ = set_replies_busy.try_update(|value| *value = false);
+                }
                 return;
             }
             let result =

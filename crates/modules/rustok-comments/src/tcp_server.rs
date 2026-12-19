@@ -437,7 +437,9 @@ async fn dispatch_request(
             .await
             .map(|comment| CommentsThreadResponse::Comment(Box::new(comment))),
         CommentsThreadRequest::SetThreadStatus {
-            context, thread_id, request,
+            context,
+            thread_id,
+            request,
         } => provider
             .set_thread_status(context, thread_id, request)
             .await
@@ -450,7 +452,12 @@ async fn dispatch_request(
             .delete_comment(context, comment_id, expected_revision)
             .await
             .map(|()| CommentsThreadResponse::Deleted),
-        CommentsThreadRequest::RecoverCommentCommand { context, comment_id, target_type, command } => provider
+        CommentsThreadRequest::RecoverCommentCommand {
+            context,
+            comment_id,
+            target_type,
+            command,
+        } => provider
             .recover_comment_command(context, comment_id, target_type, command)
             .await
             .map(CommentsThreadResponse::Recovered),

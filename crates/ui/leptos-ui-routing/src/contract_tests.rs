@@ -153,11 +153,21 @@ fn query_href_preserves_mount_and_fragment_when_replacing_or_clearing_query() {
         route_query_href(path, &query, "#details%20section"),
         "/admin/modules/product?filter=a%23b%26c&page=2#details%20section"
     );
-    assert_eq!(route_query_href(path, &BTreeMap::new(), "#details"), "/admin/modules/product#details");
-    assert_eq!(route_query_href(path, &BTreeMap::new(), "details"), "/admin/modules/product#details");
+    assert_eq!(
+        route_query_href(path, &BTreeMap::new(), "#details"),
+        "/admin/modules/product#details"
+    );
+    assert_eq!(
+        route_query_href(path, &BTreeMap::new(), "details"),
+        "/admin/modules/product#details"
+    );
     assert_eq!(route_query_href(path, &BTreeMap::new(), ""), path);
     assert_eq!(
-        route_query_href(path, &BTreeMap::from([("quantity".into(), "".into())]), "#details"),
+        route_query_href(
+            path,
+            &BTreeMap::from([("quantity".into(), "".into())]),
+            "#details"
+        ),
         "/admin/modules/product?quantity=#details"
     );
 }

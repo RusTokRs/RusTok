@@ -47,9 +47,11 @@ impl MigrationTrait for Migration {
                     }
                 }
             }
-            backend => return Err(DbErr::Custom(format!(
-                "channel resolution generation guard does not support {backend:?}"
-            ))),
+            backend => {
+                return Err(DbErr::Custom(format!(
+                    "channel resolution generation guard does not support {backend:?}"
+                )));
+            }
         }
         // Never synthesize a replacement generation for a broken authority.
         // A repair must be explicit, not an accidental migration side effect.
@@ -57,7 +59,9 @@ impl MigrationTrait for Migration {
             .await
             .map_err(|error| DbErr::Custom(error.to_string()))?;
         if generation >= i64::MAX as u64 {
-            return Err(DbErr::Custom("Channel resolution generation exhausted".into()));
+            return Err(DbErr::Custom(
+                "Channel resolution generation exhausted".into(),
+            ));
         }
         txn.commit().await
     }
@@ -68,9 +72,11 @@ impl MigrationTrait for Migration {
         match manager.get_database_backend() {
             DbBackend::Postgres => install_postgres_triggers(&manager).await?,
             DbBackend::Sqlite => install_sqlite_triggers(&manager).await?,
-            backend => return Err(DbErr::Custom(format!(
-                "channel resolution generation guard does not support {backend:?}"
-            ))),
+            backend => {
+                return Err(DbErr::Custom(format!(
+                    "channel resolution generation guard does not support {backend:?}"
+                )));
+            }
         }
         txn.commit().await
     }
@@ -103,7 +109,11 @@ mod tests {
             DbBackend::Sqlite,
             format!("SELECT COUNT(*) AS count FROM {table}"),
         ))
-        .await.unwrap().unwrap().try_get("", "count").unwrap()
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap()
     }
 
     #[tokio::test]
@@ -112,24 +122,38 @@ mod tests {
         for table in CHANNEL_RESOLUTION_TABLES {
             db.execute_unprepared(&format!(
                 "CREATE TABLE {table} (id INTEGER PRIMARY KEY, value TEXT)"
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
         }
         let manager = SchemaManager::new(&db);
         super::super::m20260716_000009_create_channel_resolution_invalidation_state::Migration
-            .up(&manager).await.unwrap();
+            .up(&manager)
+            .await
+            .unwrap();
         Migration.up(&manager).await.unwrap();
 
         // A valid write still advances exactly once and rollback restores both rows.
         for table in CHANNEL_RESOLUTION_TABLES {
             db.execute_unprepared(&format!("INSERT INTO {table} VALUES (1, 'original')"))
-                .await.unwrap();
+                .await
+                .unwrap();
         }
-        let baseline = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        let baseline = crate::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap();
         assert_eq!(baseline, CHANNEL_RESOLUTION_TABLES.len() as u64);
         let txn = db.begin().await.unwrap();
-        txn.execute_unprepared("UPDATE channels SET value = 'rolled back'").await.unwrap();
+        txn.execute_unprepared("UPDATE channels SET value = 'rolled back'")
+            .await
+            .unwrap();
         txn.rollback().await.unwrap();
-        assert_eq!(crate::read_resolution_invalidation_generation(&db).await.unwrap(), baseline);
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            baseline
+        );
 
         for damage in [
             "DELETE FROM channel_resolution_invalidation_state",
@@ -145,11 +169,22 @@ mod tests {
                     format!("DELETE FROM {table}"),
                 ] {
                     let error = db.execute_unprepared(&sql).await.unwrap_err();
-                    assert!(error.to_string().contains("Channel resolution generation unavailable"));
+                    assert!(
+                        error
+                            .to_string()
+                            .contains("Channel resolution generation unavailable")
+                    );
                     assert_eq!(row_count(&db, table).await, 1);
-                    let value: String = db.query_one_raw(Statement::from_string(
-                        DbBackend::Sqlite, format!("SELECT value FROM {table} WHERE id = 1"),
-                    )).await.unwrap().unwrap().try_get("", "value").unwrap();
+                    let value: String = db
+                        .query_one_raw(Statement::from_string(
+                            DbBackend::Sqlite,
+                            format!("SELECT value FROM {table} WHERE id = 1"),
+                        ))
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .try_get("", "value")
+                        .unwrap();
                     assert_eq!(value, "original");
                 }
             }
@@ -157,12 +192,23 @@ mod tests {
                 "INSERT INTO channel_resolution_invalidation_state(scope, generation)
                  VALUES ('resolution', {baseline})
                  ON CONFLICT(scope) DO UPDATE SET generation = excluded.generation"
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
         }
-        db.execute_unprepared("UPDATE channels SET value = 'repaired'").await.unwrap();
-        assert_eq!(crate::read_resolution_invalidation_generation(&db).await.unwrap(), baseline + 1);
+        db.execute_unprepared("UPDATE channels SET value = 'repaired'")
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            baseline + 1
+        );
         Migration.down(&manager).await.unwrap();
-        db.execute_unprepared("DELETE FROM channel_resolution_invalidation_state").await.unwrap();
+        db.execute_unprepared("DELETE FROM channel_resolution_invalidation_state")
+            .await
+            .unwrap();
         db.execute_unprepared("DELETE FROM channels").await.unwrap();
         assert_eq!(row_count(&db, "channels").await, 0);
     }

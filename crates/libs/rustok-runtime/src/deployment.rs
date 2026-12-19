@@ -376,7 +376,9 @@ pub fn verify_open_native_artifact(
 ) -> Result<(), RoleMaterializationError> {
     let metadata = file.metadata().map_err(|source| io_error(path, source))?;
     if !metadata.is_file() {
-        return Err(RoleMaterializationError::UnsafeStagedArtifact(path.display().to_string()));
+        return Err(RoleMaterializationError::UnsafeStagedArtifact(
+            path.display().to_string(),
+        ));
     }
     if metadata.len() > MAX_DEPLOYMENT_ARTIFACT_BYTES {
         return Err(RoleMaterializationError::ArtifactTooLarge);
@@ -494,8 +496,7 @@ mod tests {
     #[test]
     fn materialization_budget_rejects_growth_after_the_limit() {
         let mut budget = super::MAX_DEPLOYMENT_ARTIFACT_BYTES;
-        super::consume_artifact_budget(&mut budget, super::MAX_DEPLOYMENT_ARTIFACT_BYTES)
-            .unwrap();
+        super::consume_artifact_budget(&mut budget, super::MAX_DEPLOYMENT_ARTIFACT_BYTES).unwrap();
         assert!(matches!(
             super::consume_artifact_budget(&mut budget, 1),
             Err(RoleMaterializationError::ArtifactTooLarge)
@@ -549,11 +550,13 @@ mod tests {
         assert_eq!(second.operation_id, next.operation_id);
         assert_eq!(second.materialization_path, first.materialization_path);
         for operation in [request.operation_id, next.operation_id] {
-            assert!(layout
-                .deployment_operation_journal(&operation.to_string())
-                .unwrap()
-                .join("api.json")
-                .is_file());
+            assert!(
+                layout
+                    .deployment_operation_journal(&operation.to_string())
+                    .unwrap()
+                    .join("api.json")
+                    .is_file()
+            );
         }
         std::fs::remove_dir_all(parent).unwrap();
     }

@@ -487,9 +487,7 @@ impl ModuleTransitionCoordinator {
             ModuleTransitionState::Observing { .. }
             | ModuleTransitionState::PointOfNoReturn { .. } => {
                 self.checkpoint.revision += 1;
-                self.checkpoint.state = ModuleTransitionState::Converged {
-                    finalized_at: now,
-                };
+                self.checkpoint.state = ModuleTransitionState::Converged { finalized_at: now };
                 self.checkpoint.updated_at = now;
                 Ok(())
             }

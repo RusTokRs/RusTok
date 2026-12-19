@@ -819,7 +819,8 @@ async fn mounted_checkout_cancellation(completed: bool) {
         events.clone(),
         rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
         rustok_order::in_process_order_read_port(db.clone(), events.clone()),
-    ).command_port();
+    )
+    .command_port();
     let payments = rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::in_process(
         db.clone(),
         rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),

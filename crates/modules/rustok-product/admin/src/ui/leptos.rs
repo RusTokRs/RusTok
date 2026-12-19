@@ -26,16 +26,15 @@ use crate::core::{
     build_product_attribute_form_copy, build_product_attribute_values_section_copy,
     build_product_detached_attribute_value_view_models, build_product_image_view_models,
     build_product_media_panel_copy, build_product_variants_panel_copy, build_save_command,
-    exact_product_image_alt_text,
     build_selected_product_summary_view_model, build_status_command,
     build_status_result_view_model, build_variant_row_update_draft_with_price_clear,
     build_variant_row_view_models, empty_product_admin_editor_form_state,
-    parse_product_admin_quantity_input, parse_product_media_asset_id, pricing_preview_request_from_product,
-    pricing_preview_state_from_result, product_admin_clear_product_query_intent,
-    product_admin_list_actions_disabled, product_admin_open_product_query_intent,
-    product_admin_products_load_view_from_result, product_admin_saved_product_query_intent,
-    product_admin_selected_product_query_state, shipping_profiles_load_view_from_result,
-    text_or_none, validate_editor_variant_draft,
+    exact_product_image_alt_text, parse_product_admin_quantity_input, parse_product_media_asset_id,
+    pricing_preview_request_from_product, pricing_preview_state_from_result,
+    product_admin_clear_product_query_intent, product_admin_list_actions_disabled,
+    product_admin_open_product_query_intent, product_admin_products_load_view_from_result,
+    product_admin_saved_product_query_intent, product_admin_selected_product_query_state,
+    shipping_profiles_load_view_from_result, text_or_none, validate_editor_variant_draft,
 };
 use crate::model::{
     BindCategoryAttributeDraft, BindSchemaAttributeDraft, CatalogCategorySummary,
@@ -2203,7 +2202,12 @@ pub(super) fn ProductMediaPanel(
             return;
         };
         match write_journal::load::<MediaWritePhase>(&scope) {
-            Ok(live) if journal.get_untracked().as_ref().is_none_or(|saved| saved.can_restore(&live)) => {
+            Ok(live)
+                if journal
+                    .get_untracked()
+                    .as_ref()
+                    .is_none_or(|saved| saved.can_restore(&live)) =>
+            {
                 journal.set(Some(live));
                 storage_error.set(false);
             }
@@ -2214,7 +2218,9 @@ pub(super) fn ProductMediaPanel(
     let new_media_blocked = move || {
         storage_error.get()
             || blocked.get()
-            || product.get().is_none_or(|product| product.id != target.get_value())
+            || product
+                .get()
+                .is_none_or(|product| product.id != target.get_value())
             || media_scope.get().is_none_or(|scope| {
                 journal.get().is_none_or(|saved| {
                     !saved.scope.same_identity(&scope) || saved.state.is_pending()
@@ -2223,10 +2229,14 @@ pub(super) fn ProductMediaPanel(
     };
     let picker_disabled = Signal::derive(move || busy.get() || new_media_blocked());
     let recovery_copy = StoredValue::new(crate::i18n::t(
-        locale.as_deref(), "product-media-recoveryUnavailable", "Media recovery is unavailable. Reload the page without clearing browser storage.",
+        locale.as_deref(),
+        "product-media-recoveryUnavailable",
+        "Media recovery is unavailable. Reload the page without clearing browser storage.",
     ));
     let invalid_copy = StoredValue::new(crate::i18n::t(
-        locale.as_deref(), "product-media-invalidRequest", "Invalid image request: check the UUID, position, and alt text (up to 255 characters, no NUL).",
+        locale.as_deref(),
+        "product-media-invalidRequest",
+        "Invalid image request: check the UUID, position, and alt text (up to 255 characters, no NUL).",
     ));
 
     let submit_media = Callback::new(move |request: Option<MediaRequest>| {
@@ -2234,14 +2244,25 @@ pub(super) fn ProductMediaPanel(
             return;
         }
         let stamp = auth_scope.get_untracked();
-        if !stamp.is_ready() { return; }
-        let Some(scope) = media_scope.get_untracked() else { return; };
-        let Some(saved) = journal.get_untracked() else { return; };
-        if !saved.scope.same_identity(&scope) { return; }
+        if !stamp.is_ready() {
+            return;
+        }
+        let Some(scope) = media_scope.get_untracked() else {
+            return;
+        };
+        let Some(saved) = journal.get_untracked() else {
+            return;
+        };
+        if !saved.scope.same_identity(&scope) {
+            return;
+        }
 
         let pending = match request {
             Some(request) => {
-                if saved.state.is_pending() || picker_disabled.get_untracked() || !before_begin.run(()) {
+                if saved.state.is_pending()
+                    || picker_disabled.get_untracked()
+                    || !before_begin.run(())
+                {
                     return;
                 }
                 if !request.valid() {
@@ -2275,7 +2296,9 @@ pub(super) fn ProductMediaPanel(
                 || auth_scope.try_get_untracked() != Some(stamp)
                 || token.try_get_untracked() != Some(tok)
                 || tenant.try_get_untracked() != Some(ten)
-                || media_scope.get_untracked().is_none_or(|scope| !pending.scope.same_identity(&scope))
+                || media_scope
+                    .get_untracked()
+                    .is_none_or(|scope| !pending.scope.same_identity(&scope))
             {
                 set_busy.set(false);
                 return;
@@ -2361,10 +2384,21 @@ pub(super) fn ProductMediaPanel(
     let make_cover_copy = StoredValue::new(copy.make_cover.clone());
     let attach_as_cover_copy = StoredValue::new(copy.attach_as_cover.clone());
     let empty_copy = StoredValue::new(copy.empty.clone());
-    let unavailable_copy = StoredValue::new(crate::i18n::t(locale.as_deref(),
-        "product-media-projectionUnavailable", "Product images are unavailable. Saved Media operations can still be retried."));
-    let pending_copy = StoredValue::new(crate::i18n::t(locale.as_deref(), "product-media-pending", "An image operation is unresolved. Retry the saved request before making another image change."));
-    let retry_copy = StoredValue::new(crate::i18n::t(locale.as_deref(), "product-media-retry", "Retry saved image operation"));
+    let unavailable_copy = StoredValue::new(crate::i18n::t(
+        locale.as_deref(),
+        "product-media-projectionUnavailable",
+        "Product images are unavailable. Saved Media operations can still be retried.",
+    ));
+    let pending_copy = StoredValue::new(crate::i18n::t(
+        locale.as_deref(),
+        "product-media-pending",
+        "An image operation is unresolved. Retry the saved request before making another image change.",
+    ));
+    let retry_copy = StoredValue::new(crate::i18n::t(
+        locale.as_deref(),
+        "product-media-retry",
+        "Retry saved image operation",
+    ));
 
     view! {
         <section class="rounded-3xl border border-border bg-card p-6 shadow-sm">

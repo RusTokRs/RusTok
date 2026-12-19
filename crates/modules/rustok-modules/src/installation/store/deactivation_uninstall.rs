@@ -12,9 +12,8 @@ use super::super::commands::{
 use super::super::error::ModuleInstallationError;
 use super::super::helpers::{
     configure_rls_scope, ensure_no_active_dependents, installation_scope_predicate,
-    load_scoped_installation_slug,
-    required_uuid_from_row, scope_kind_and_optional_tenant, validate_lifecycle_command,
-    work_generation_retire_sql,
+    load_scoped_installation_slug, required_uuid_from_row, scope_kind_and_optional_tenant,
+    validate_lifecycle_command, work_generation_retire_sql,
 };
 use super::super::locks::{
     acquire_artifact_serving_locks, advance_artifact_selection_generation,

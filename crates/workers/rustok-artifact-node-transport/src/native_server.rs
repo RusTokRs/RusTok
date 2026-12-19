@@ -24,10 +24,9 @@ use crate::proto::{
     ClaimSuccessorLaunchRequest, ClaimSuccessorLaunchResponse, HeartbeatAssignmentRequest,
     HeartbeatAssignmentResponse, NoAssignment, ReadSuccessorServingRequest,
     RecordPredecessorDrainRequest, RecordPredecessorDrainResponse, RecordRecoveryDrainRequest,
-    RecordSuccessorIngressRequest,
-    RecordSuccessorIngressResponse, RenewSuccessorServingRequest, ReportAssignmentRequest,
-    ReportAssignmentResponse, SuccessorServingResponse, claim_assignment_response,
-    claim_predecessor_drain_response, claim_successor_ingress_response,
+    RecordSuccessorIngressRequest, RecordSuccessorIngressResponse, RenewSuccessorServingRequest,
+    ReportAssignmentRequest, ReportAssignmentResponse, SuccessorServingResponse,
+    claim_assignment_response, claim_predecessor_drain_response, claim_successor_ingress_response,
     claim_successor_launch_response,
 };
 use crate::{
@@ -347,7 +346,8 @@ impl<P: ModuleStaticDistributionAgentPort, A: ModuleArtifactNodeAgentAuthenticat
             self.port.claim_native_recovery_launch(command).await
         } else {
             self.port.claim_native_launch(command).await
-        }.map_err(native_owner_status)?;
+        }
+        .map_err(native_owner_status)?;
         let result = match work {
             Some(work) => claim_successor_launch_response::Result::WorkItemJson(
                 serde_json::to_vec(&work)
@@ -360,7 +360,6 @@ impl<P: ModuleStaticDistributionAgentPort, A: ModuleArtifactNodeAgentAuthenticat
             result: Some(result),
         }))
     }
-
 }
 
 #[async_trait]
@@ -434,13 +433,15 @@ where
         }))
     }
     async fn claim_successor_launch(
-        &self, request: Request<ClaimSuccessorLaunchRequest>,
+        &self,
+        request: Request<ClaimSuccessorLaunchRequest>,
     ) -> Result<Response<ClaimSuccessorLaunchResponse>, Status> {
         self.claim_native_launch_for(request, false).await
     }
 
     async fn claim_recovery_launch(
-        &self, request: Request<ClaimSuccessorLaunchRequest>,
+        &self,
+        request: Request<ClaimSuccessorLaunchRequest>,
     ) -> Result<Response<ClaimSuccessorLaunchResponse>, Status> {
         self.claim_native_launch_for(request, true).await
     }
@@ -539,7 +540,11 @@ where
         }
         let command = native_drain_claim(request, principal)?;
         let _permit = self.admission.acquire().await?;
-        let work = self.port.claim_native_drain(command).await.map_err(native_owner_status)?;
+        let work = self
+            .port
+            .claim_native_drain(command)
+            .await
+            .map_err(native_owner_status)?;
         encode_native_drain_claim(work.as_ref().map(serde_json::to_vec).transpose())
     }
 
@@ -552,7 +557,11 @@ where
         require_serving_executor(&principal)?;
         let command = native_drain_claim(request.into_inner(), principal)?;
         let _permit = self.admission.acquire().await?;
-        let work = self.port.claim_native_recovery_drain(command).await.map_err(native_owner_status)?;
+        let work = self
+            .port
+            .claim_native_recovery_drain(command)
+            .await
+            .map_err(native_owner_status)?;
         encode_native_drain_claim(work.as_ref().map(serde_json::to_vec).transpose())
     }
 
@@ -565,14 +574,18 @@ where
         validate_protocol_revision(request.protocol_revision)?;
         require_serving_executor(&principal)?;
         if request.exit_json.len() > 8192 {
-            return Err(Status::invalid_argument("Recovery exit evidence exceeds its bound"));
+            return Err(Status::invalid_argument(
+                "Recovery exit evidence exceeds its bound",
+            ));
         }
         let exit = serde_json::from_slice(&request.exit_json)
             .map_err(|_| Status::invalid_argument("invalid native Recovery exit evidence"))?;
         let _permit = self.admission.acquire().await?;
-        let receipt = self.port.record_attested_native_recovery_drain(
-            exit, principal.node_id, principal.actor_id,
-        ).await.map_err(native_owner_status)?;
+        let receipt = self
+            .port
+            .record_attested_native_recovery_drain(exit, principal.node_id, principal.actor_id)
+            .await
+            .map_err(native_owner_status)?;
         Ok(Response::new(RecordPredecessorDrainResponse {
             protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
             receipt_json: serde_json::to_vec(&receipt)

@@ -163,7 +163,9 @@ impl RbacCacheInvalidationListenerHandle {
 }
 
 #[derive(Clone, Default)]
-struct RbacCacheInvalidationListenerStartLock(Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>);
+struct RbacCacheInvalidationListenerStartLock(
+    Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RbacInvalidationTarget {
@@ -643,7 +645,8 @@ pub async fn start_rbac_cache_invalidation_listener(
         .shared_get::<RbacCacheInvalidationListenerStartLock>()
         .ok_or_else(|| Error::Cache("RBAC invalidation start lock is unavailable".to_string()))?;
     let stop = StopHandle::ensure(ctx);
-    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
+    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await
+    else {
         return Ok(());
     };
 
@@ -740,18 +743,18 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
     ctx: &ServerRuntimeContext,
 ) -> Vec<JoinHandle<()>> {
     let start_lock = ctx.shared_get_or_insert_with(RbacCacheInvalidationListenerStartLock::default);
-    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
-    {
-        Ok(guard) => guard,
-        Err(_) => {
-            tracing::warn!("Timed out waiting for RBAC invalidation startup during shutdown");
-            crate::services::app_lifecycle::record_runtime_shutdown_failure(
-                ctx,
-                "RBAC cache startup barrier",
-            );
-            return Vec::new();
-        }
-    };
+    let mut start_guard =
+        match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await {
+            Ok(guard) => guard,
+            Err(_) => {
+                tracing::warn!("Timed out waiting for RBAC invalidation startup during shutdown");
+                crate::services::app_lifecycle::record_runtime_shutdown_failure(
+                    ctx,
+                    "RBAC cache startup barrier",
+                );
+                return Vec::new();
+            }
+        };
     let mut tasks = std::mem::take(&mut *start_guard);
     if let Some(listener) = ctx.shared_take::<RbacCacheInvalidationListenerHandle>() {
         tasks.extend(listener.take_tasks());

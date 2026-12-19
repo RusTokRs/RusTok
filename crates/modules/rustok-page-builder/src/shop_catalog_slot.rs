@@ -40,10 +40,17 @@ pub enum ShopCatalogSlot {
 
 impl ShopCatalogSlot {
     pub const PALETTE: [Self; 3] = [Self::Overview, Self::Categories, Self::NewProducts];
-    pub const ARRIVALS: [Self; 3] = [Self::NewProductsCompact, Self::NewProducts, Self::NewProductsExtended];
+    pub const ARRIVALS: [Self; 3] = [
+        Self::NewProductsCompact,
+        Self::NewProducts,
+        Self::NewProductsExtended,
+    ];
     pub const ALL: [Self; 5] = [
-        Self::Overview, Self::Categories, Self::NewProductsCompact,
-        Self::NewProducts, Self::NewProductsExtended,
+        Self::Overview,
+        Self::Categories,
+        Self::NewProductsCompact,
+        Self::NewProducts,
+        Self::NewProductsExtended,
     ];
 
     pub const fn product_count(self) -> Option<u64> {
@@ -73,7 +80,10 @@ impl ShopCatalogSlot {
     /// Cheap SSR guard, not HTML parsing or admission. The browser renderer
     /// still matches an actual empty div within its own published artifact.
     pub fn may_occur_in(self, html: &str) -> bool {
-        html.contains(&format!(r#"{SHOP_CATALOG_SLOT_ATTRIBUTE}="{}""#, self.marker()))
+        html.contains(&format!(
+            r#"{SHOP_CATALOG_SLOT_ATTRIBUTE}="{}""#,
+            self.marker()
+        ))
     }
 
     /// Single authored node used by the Pages editor palette and the starter.
@@ -118,8 +128,14 @@ mod tests {
 
     #[test]
     fn arrival_options_keep_the_legacy_eight_and_reject_unrecognized_counts() {
-        assert_eq!(ShopCatalogSlot::ARRIVALS.map(ShopCatalogSlot::product_count), [Some(4), Some(8), Some(12)]);
-        assert_eq!(ShopCatalogSlot::from_marker("new-products-v1"), Some(ShopCatalogSlot::NewProducts));
+        assert_eq!(
+            ShopCatalogSlot::ARRIVALS.map(ShopCatalogSlot::product_count),
+            [Some(4), Some(8), Some(12)]
+        );
+        assert_eq!(
+            ShopCatalogSlot::from_marker("new-products-v1"),
+            Some(ShopCatalogSlot::NewProducts)
+        );
         assert_eq!(ShopCatalogSlot::from_marker("new-products-50-v1"), None);
         assert_eq!(ShopCatalogSlot::Overview.product_count(), None);
     }
@@ -129,21 +145,41 @@ mod tests {
         let category = "deadbeef-0000-4000-8000-000000000001";
         assert_eq!(parse_shop_catalog_category(None), Ok(None));
         assert_eq!(parse_shop_catalog_category(Some("")), Ok(None));
-        assert_eq!(parse_shop_catalog_category(Some(category)), Ok(uuid::Uuid::parse_str(category).ok()));
-        for invalid in [" ", "DEADBEEF-0000-4000-8000-000000000001", "00000000-0000-0000-0000-000000000000", "/catalog"] {
-            assert_eq!(parse_shop_catalog_category(Some(invalid)), Err(InvalidShopCatalogCategory));
+        assert_eq!(
+            parse_shop_catalog_category(Some(category)),
+            Ok(uuid::Uuid::parse_str(category).ok())
+        );
+        for invalid in [
+            " ",
+            "DEADBEEF-0000-4000-8000-000000000001",
+            "00000000-0000-0000-0000-000000000000",
+            "/catalog",
+        ] {
+            assert_eq!(
+                parse_shop_catalog_category(Some(invalid)),
+                Err(InvalidShopCatalogCategory)
+            );
         }
     }
 
     #[test]
     fn slot_prefilters_are_versioned_and_distinct() {
         for slot in ShopCatalogSlot::ALL {
-            let html = format!(r#"<div id="catalog" {SHOP_CATALOG_SLOT_ATTRIBUTE}="{}"></div>"#, slot.marker());
+            let html = format!(
+                r#"<div id="catalog" {SHOP_CATALOG_SLOT_ATTRIBUTE}="{}"></div>"#,
+                slot.marker()
+            );
             assert!(slot.may_occur_in(&html), "{html}");
-            assert!(ShopCatalogSlot::ALL.into_iter()
-                .all(|candidate| candidate == slot || !candidate.may_occur_in(&html)));
+            assert!(
+                ShopCatalogSlot::ALL
+                    .into_iter()
+                    .all(|candidate| candidate == slot || !candidate.may_occur_in(&html))
+            );
         }
-        assert!(!ShopCatalogSlot::ALL.into_iter()
-            .any(|slot| slot.may_occur_in(r#"<div data-rustok-shop-catalog="v2"></div>"#)));
+        assert!(
+            !ShopCatalogSlot::ALL
+                .into_iter()
+                .any(|slot| slot.may_occur_in(r#"<div data-rustok-shop-catalog="v2"></div>"#))
+        );
     }
 }

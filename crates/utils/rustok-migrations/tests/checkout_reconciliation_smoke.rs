@@ -1,7 +1,7 @@
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext};
-use rustok_cart::dto::CreateCartInput;
 use rustok_cart::CartService;
+use rustok_cart::dto::CreateCartInput;
 use rustok_commerce::{
     BeginCheckoutOperation, CheckoutCompensationSweepService, CheckoutOperationCheckpoint,
     CheckoutOperationJournal, CheckoutOperationStage, checkout_execution_admission_port,
@@ -270,7 +270,10 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
     let sweep = CheckoutCompensationSweepService::new(
         db.clone(),
         event_bus.clone(),
-        rustok_inventory::in_process_inventory_reservation_identity_port(db.clone(), event_bus.clone()),
+        rustok_inventory::in_process_inventory_reservation_identity_port(
+            db.clone(),
+            event_bus.clone(),
+        ),
         rustok_order::in_process_checkout_order_compensation_port(db.clone(), event_bus),
         rustok_payment::in_process_checkout_payment_compensation_port(db),
     )

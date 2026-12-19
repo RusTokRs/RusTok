@@ -1,13 +1,12 @@
-use rustok_api::module_composition::{ModuleDeploymentSurfaceView, ModuleDeploymentView};
 use rustok_api::manifest_hash::{canonical_manifest_snapshot_json, hash_manifest_snapshot};
+use rustok_api::module_composition::{ModuleDeploymentSurfaceView, ModuleDeploymentView};
 use sea_orm::{ActiveEnum, DatabaseConnection, DatabaseTransaction, DbErr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::modules::{
-    DeploymentSurfaceContract, InstalledManifestModule, ManifestDiff, ManifestError, ManifestManager,
-    ModulesManifest,
-    NativePresetPreview, NativePresetPreviewError,
+    DeploymentSurfaceContract, InstalledManifestModule, ManifestDiff, ManifestError,
+    ManifestManager, ModulesManifest, NativePresetPreview, NativePresetPreviewError,
 };
 use rustok_api::{ModuleCompositionSnapshotView, PortError, StaticInstalledModuleView};
 use rustok_build::build::Model as Build;
@@ -629,7 +628,7 @@ fn deployment_surface(
             && url.host().is_some()
             && url.username().is_empty()
             && url.password().is_none())
-            .then(|| url.origin().ascii_serialization())
+        .then(|| url.origin().ascii_serialization())
     });
     ModuleDeploymentSurfaceView {
         id,
@@ -1062,7 +1061,8 @@ mod tests {
         manifest.build.server.embed_admin = true;
         manifest.build.server.embed_storefront = true;
         manifest.build.admin.stack = "next".to_owned();
-        manifest.build.admin.public_url = "https://admin.example.test/private?secret=value".to_owned();
+        manifest.build.admin.public_url =
+            "https://admin.example.test/private?secret=value".to_owned();
         manifest.build.storefront = vec![
             StorefrontBuildConfig {
                 id: "retail".to_owned(),
@@ -1096,7 +1096,10 @@ mod tests {
         assert_eq!(view.embedded_admin, Some(false));
         assert_eq!(view.embedded_storefront, Some(false));
         assert_eq!(view.admin.stack.as_deref(), Some("Next.js"));
-        assert_eq!(view.admin.public_origin.as_deref(), Some("https://admin.example.test"));
+        assert_eq!(
+            view.admin.public_origin.as_deref(),
+            Some("https://admin.example.test")
+        );
         assert_eq!(view.storefronts.len(), 2);
         assert_eq!(view.storefronts[0].id, "retail");
         assert_eq!(view.storefronts[1].id, "wholesale");
@@ -1113,7 +1116,10 @@ mod tests {
         assert_eq!(unknown.configured_profile, "headless-api");
         assert!(unknown.admin.configured_standalone);
         assert!(
-            unknown.storefronts.iter().all(|surface| surface.configured_standalone)
+            unknown
+                .storefronts
+                .iter()
+                .all(|surface| surface.configured_standalone)
         );
         assert!(unknown.host_mode.is_none() && unknown.host_profile.is_none());
         assert!(unknown.embedded_admin.is_none() && unknown.embedded_storefront.is_none());

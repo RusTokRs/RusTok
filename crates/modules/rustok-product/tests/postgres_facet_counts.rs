@@ -20,9 +20,9 @@ use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError};
 use rustok_product::{
     AdminProductListQuery, AdminProductListQueryExt, CatalogService, CommerceError,
-    ProductCatalogReadPort, ProductTaxonomyCategorySnapshot, ProductTaxonomyCategoryTranslationInput,
-    ProductTaxonomyPort, StorefrontCatalogFacet, StorefrontCatalogFacetsRequest,
-    StorefrontProductListQuery, StorefrontProductListQueryExt,
+    ProductCatalogReadPort, ProductTaxonomyCategorySnapshot,
+    ProductTaxonomyCategoryTranslationInput, ProductTaxonomyPort, StorefrontCatalogFacet,
+    StorefrontCatalogFacetsRequest, StorefrontProductListQuery, StorefrontProductListQueryExt,
     TaxonomyConnection,
 };
 use rustok_taxonomy_ports::{ReadTaxonomyTermNamesRequest, TaxonomyTermNamesReadPort};

@@ -76,7 +76,5 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
             "m20261214_000023_bind_legacy_shop_routes_to_default_channel",
             vec!["m20261214_000022_bind_legacy_homepages_to_default_channel"],
         ),
-
-
     ]
 }

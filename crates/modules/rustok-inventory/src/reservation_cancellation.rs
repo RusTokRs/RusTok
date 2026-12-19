@@ -258,7 +258,10 @@ pub async fn verify_checkout_adoptions_in_tx(
     ) {
         return Err(binding_unverified());
     }
-    let budget = Duration::from_millis(std::cmp::min(context.deadline_ms.unwrap_or_default(), 30_000));
+    let budget = Duration::from_millis(std::cmp::min(
+        context.deadline_ms.unwrap_or_default(),
+        30_000,
+    ));
     let check_budget = || {
         if started.elapsed() >= budget {
             Err(PortError::timeout(

@@ -10,7 +10,11 @@ impl MigrationTrait for Migration {
         let timestamp = match manager.get_database_backend() {
             DatabaseBackend::Postgres => "TIMESTAMPTZ",
             DatabaseBackend::Sqlite => "TEXT",
-            backend => return Err(DbErr::Custom(format!("unsupported namespace transition backend {backend:?}"))),
+            backend => {
+                return Err(DbErr::Custom(format!(
+                    "unsupported namespace transition backend {backend:?}"
+                )));
+            }
         };
         let txn = manager.get_connection().begin().await?;
         txn.execute_unprepared(
@@ -44,14 +48,23 @@ impl MigrationTrait for Migration {
             ).await?,
             other => return Err(DbErr::Custom(format!("unsupported namespace transition backend {other:?}"))),
         };
-        if txn.query_one_raw(Statement::from_string(
-            backend, "SELECT 1 FROM social_graph_index_source_transitions LIMIT 1".to_owned(),
-        )).await?.is_some() {
+        if txn
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT 1 FROM social_graph_index_source_transitions LIMIT 1".to_owned(),
+            ))
+            .await?
+            .is_some()
+        {
             txn.rollback().await?;
-            return Err(DbErr::Custom("cannot drop retained namespace transitions".into()));
+            return Err(DbErr::Custom(
+                "cannot drop retained namespace transitions".into(),
+            ));
         }
-        txn.execute_unprepared("DROP TABLE social_graph_index_source_transitions").await?;
-        txn.execute_unprepared("DROP INDEX uq_sg_index_successor_transition").await?;
+        txn.execute_unprepared("DROP TABLE social_graph_index_source_transitions")
+            .await?;
+        txn.execute_unprepared("DROP INDEX uq_sg_index_successor_transition")
+            .await?;
         txn.commit().await
     }
 }

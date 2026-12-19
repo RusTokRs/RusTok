@@ -9,8 +9,8 @@ use futures_util::FutureExt;
 use rustok_installer::{
     DEFAULT_INSTALL_LOCK_TTL_SECS, DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE,
     DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE, InstallApplyOptions, InstallApplyOutput,
-    InstallComposition, InstallDeploymentPort, InstallDistributionBinding, InstallExecutor, InstallPlan,
-    MAX_INSTALL_LOCK_TTL_SECS, bind_instance_placement, build_install_lock_owner,
+    InstallComposition, InstallDeploymentPort, InstallDistributionBinding, InstallExecutor,
+    InstallPlan, MAX_INSTALL_LOCK_TTL_SECS, bind_instance_placement, build_install_lock_owner,
     evaluate_preflight_with_host_capabilities, is_valid_install_lock_ttl_secs,
     load_base_distribution_receipt, redact_install_plan,
 };

@@ -8,12 +8,12 @@ use rustok_api::{AuthContext, PortActor, RequestContext, graphql::GraphqlRuntime
 use rustok_cart::CartStorefrontPort;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{
-    ShippingOptionAdminCommandRuntime,
-    in_process_fulfillment_read_port,
-    in_process_shipping_option_admin_read_port,
-    in_process_shipping_option_read_port,
+    ShippingOptionAdminCommandRuntime, in_process_fulfillment_read_port,
+    in_process_shipping_option_admin_read_port, in_process_shipping_option_read_port,
 };
-use rustok_fulfillment_ports::{FulfillmentReadPort, ShippingOptionAdminReadPort, ShippingOptionReadPort};
+use rustok_fulfillment_ports::{
+    FulfillmentReadPort, ShippingOptionAdminReadPort, ShippingOptionReadPort,
+};
 use rustok_order::OrderPostOrderCommandRuntime;
 use rustok_order::{OrderAdminCommandRuntime, OrderReadPort, in_process_order_read_port};
 use rustok_payment::providers::PaymentProviderRegistry;
@@ -497,11 +497,9 @@ pub fn attach_schema_data(
     let payment_command_runtime = inputs.shared_get::<CommercePaymentCommandRuntime>().ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("CommercePaymentCommandRuntime"),
     )?;
-    let cart_storefront_port = inputs
-        .shared_get::<Arc<dyn CartStorefrontPort>>()
-        .ok_or(CommerceGraphqlRuntimeError::MissingHostDependency(
-            "CartStorefrontPort",
-        ))?;
+    let cart_storefront_port = inputs.shared_get::<Arc<dyn CartStorefrontPort>>().ok_or(
+        CommerceGraphqlRuntimeError::MissingHostDependency("CartStorefrontPort"),
+    )?;
     let order_read_runtime = inputs.shared_get::<CommerceOrderReadRuntime>().ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("CommerceOrderReadRuntime"),
     )?;
@@ -642,9 +640,9 @@ pub(crate) fn selected_customer_read_port(
 ) -> Option<Arc<dyn rustok_customer_ports::CustomerReadPort>> {
     match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => runtime.customer_read_port.clone(),
-        None => ctx
-            .data_opt::<GraphqlRuntimeInputs>()
-            .and_then(|inputs| inputs.shared_get::<Arc<dyn rustok_customer_ports::CustomerReadPort>>()),
+        None => ctx.data_opt::<GraphqlRuntimeInputs>().and_then(|inputs| {
+            inputs.shared_get::<Arc<dyn rustok_customer_ports::CustomerReadPort>>()
+        }),
     }
 }
 
@@ -777,7 +775,8 @@ pub(crate) fn order_admin_command_runtime_from_context(
     let reads = shipment_projection_fulfillment_read_port(ctx, &db);
     let commands =
         fulfillment_command_runtime_from_context(ctx, db.clone()).lifecycle_command_port();
-    let payment_reads = ctx.data_opt::<CommerceGraphqlRuntimeData>()
+    let payment_reads = ctx
+        .data_opt::<CommerceGraphqlRuntimeData>()
         .map(CommerceGraphqlRuntimeData::payment_read_runtime)
         .unwrap_or_else(|| CommercePaymentReadRuntime::in_process(db.clone()));
     let payment_commands = payment_command_runtime_from_context(ctx, db.clone());
@@ -848,7 +847,9 @@ pub(crate) fn return_decision_owner_orchestration_from_context(
             runtime.order_post_order_command_runtime().command_port(),
             runtime.payment_read_runtime().admin_read_port(),
             runtime.payment_command_runtime().refund_command_port(),
-            runtime.fulfillment_lifecycle_read_runtime().fulfillment_read_port(),
+            runtime
+                .fulfillment_lifecycle_read_runtime()
+                .fulfillment_read_port(),
         )
         .with_order_read_port(runtime.order_read_runtime().order_read_port()),
         None => {

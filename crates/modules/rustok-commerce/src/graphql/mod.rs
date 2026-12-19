@@ -221,7 +221,8 @@ pub(crate) async fn require_storefront_cart_enabled(ctx: &Context<'_>) -> Result
     let db = ctx.data::<DatabaseConnection>()?;
     let tenant = ctx.data::<TenantContext>()?;
     let request = ctx.data::<RequestContext>()?;
-    let host = ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+    let host = ctx
+        .data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
         .map(|inputs| inputs.host());
     crate::admit_storefront_cart_request(db, host, tenant.id, request)
         .await
@@ -248,27 +249,28 @@ pub(crate) async fn require_storefront_channel_enabled(ctx: &Context<'_>) -> Res
     let tenant_id = ctx
         .data_opt::<TenantContext>()
         .map_or(request_context.tenant_id, |tenant| tenant.id);
-    let enabled = public_channel_modules_available(host, tenant_id, request_context, &[MODULE_SLUG])
-        .await
-        .map_err(|_error| {
-            let error = CommerceGraphqlChannelDiagnosticError;
-            tracing::error!(
-                error = ?error,
-                owner = COMMERCE_GRAPHQL_CHANNEL_OWNER,
-                tenant_id_shape = diagnostic_context.tenant_id_shape,
-                channel_id_shape = diagnostic_context.channel_id_shape,
-                channel_slug_shape = diagnostic_context.channel_slug_shape,
-                operation = COMMERCE_GRAPHQL_CHANNEL_OPERATION,
-                error_kind = "storage",
-                public_code = "COMMERCE_AVAILABILITY_UNAVAILABLE",
-                retryable = true,
-                boundary = COMMERCE_GRAPHQL_CHANNEL_BOUNDARY,
-                "commerce GraphQL channel module check failed"
-            );
-            <FieldError as GraphQLError>::internal_error(
-                "Commerce availability could not be verified",
-            )
-        })?;
+    let enabled =
+        public_channel_modules_available(host, tenant_id, request_context, &[MODULE_SLUG])
+            .await
+            .map_err(|_error| {
+                let error = CommerceGraphqlChannelDiagnosticError;
+                tracing::error!(
+                    error = ?error,
+                    owner = COMMERCE_GRAPHQL_CHANNEL_OWNER,
+                    tenant_id_shape = diagnostic_context.tenant_id_shape,
+                    channel_id_shape = diagnostic_context.channel_id_shape,
+                    channel_slug_shape = diagnostic_context.channel_slug_shape,
+                    operation = COMMERCE_GRAPHQL_CHANNEL_OPERATION,
+                    error_kind = "storage",
+                    public_code = "COMMERCE_AVAILABILITY_UNAVAILABLE",
+                    retryable = true,
+                    boundary = COMMERCE_GRAPHQL_CHANNEL_BOUNDARY,
+                    "commerce GraphQL channel module check failed"
+                );
+                <FieldError as GraphQLError>::internal_error(
+                    "Commerce availability could not be verified",
+                )
+            })?;
 
     if !enabled {
         tracing::warn!(
@@ -371,7 +373,12 @@ mod tests {
             let response = schema
                 .execute(async_graphql::Request::new("{ storefrontChannel }").data(request))
                 .await;
-            assert_eq!(response.errors.is_empty(), expected, "{:?}", response.errors);
+            assert_eq!(
+                response.errors.is_empty(),
+                expected,
+                "{:?}",
+                response.errors
+            );
             if !expected {
                 assert_eq!(
                     response.errors[0].extensions.as_ref().unwrap().get("code"),

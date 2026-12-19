@@ -248,14 +248,17 @@ where
     T: for<'de> Deserialize<'de>,
 {
     if let Some(scope) = scope {
-        let (token, tenant) = scope.credentials().map_err(|_| GraphqlHttpError::Unauthorized)?;
+        let (token, tenant) = scope
+            .credentials()
+            .map_err(|_| GraphqlHttpError::Unauthorized)?;
         let response = rustok_graphql::execute_without_redirects_metadata(
             &graphql_url(),
             GraphqlRequest::new(query, Some(variables)),
             token,
             tenant.or_else(configured_tenant_slug),
             None,
-        ).await;
+        )
+        .await;
         if !scope.current() {
             return Err(GraphqlHttpError::Unauthorized);
         }
@@ -487,7 +490,8 @@ pub async fn fetch_storefront_forum_graphql(
     };
 
     let member_cards =
-        load_storefront_member_cards(scope, &topics, selected_topic.as_ref(), &replies, locale).await?;
+        load_storefront_member_cards(scope, &topics, selected_topic.as_ref(), &replies, locale)
+            .await?;
 
     Ok(StorefrontForumData {
         topic_selection: selection,

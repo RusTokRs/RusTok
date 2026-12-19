@@ -27,8 +27,7 @@ use crate::{
     ModuleBindingIdempotency, ModuleCommandContext, ModuleInstallationScope,
     ModuleRuntimeBindingKind, ModuleTransitionCheckpoint, ModuleTransitionCoordinator,
     ModuleTransitionFinalizeCommand, ModuleTransitionState, ModuleTransitionWatchdogCursor,
-    OwnerPlacementPolicy,
-    ReleaseReadinessTarget, RetentionHoldReapReport, RetentionHoldStore,
+    OwnerPlacementPolicy, ReleaseReadinessTarget, RetentionHoldReapReport, RetentionHoldStore,
     SeaOrmArtifactInstallationStore, SeaOrmSecurityEpochStore, StartTransitionInput,
     TransitionCheckpointStore, TransitionCoordinatorError, TransitionStoreError, UpdateMode,
     data::uuid_from_row, evaluate_migration_preflight,
@@ -942,7 +941,10 @@ impl SeaOrmModuleTransitionService {
                 }
             };
             if observed.state.is_terminal()
-                || matches!(&observed.state, ModuleTransitionState::PointOfNoReturn { .. })
+                || matches!(
+                    &observed.state,
+                    ModuleTransitionState::PointOfNoReturn { .. }
+                )
             {
                 continue;
             }
@@ -968,7 +970,10 @@ impl SeaOrmModuleTransitionService {
                 continue;
             };
 
-            match self.require_watchdog_intervention(&observed, failure_reason).await {
+            match self
+                .require_watchdog_intervention(&observed, failure_reason)
+                .await
+            {
                 Ok(Some(checkpoint)) => page.updated.push(checkpoint),
                 Ok(None) => {}
                 Err(error) => {
@@ -998,10 +1003,13 @@ impl SeaOrmModuleTransitionService {
             None => crate::backend::set_platform_scope(&transaction).await,
         }
         .map_err(database_error)?;
-        let current = TransitionCheckpointStore::load_checkpoint(&transaction, observed.operation_id)
-            .await
-            .map_err(store_error)?
-            .ok_or(ModuleTransitionServiceError::NotFound(observed.operation_id))?;
+        let current =
+            TransitionCheckpointStore::load_checkpoint(&transaction, observed.operation_id)
+                .await
+                .map_err(store_error)?
+                .ok_or(ModuleTransitionServiceError::NotFound(
+                    observed.operation_id,
+                ))?;
         if current.revision != observed.revision || current.state.is_terminal() {
             return Ok(None);
         }

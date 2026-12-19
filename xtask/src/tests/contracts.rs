@@ -1949,7 +1949,11 @@ fn validate_host_ui_inventory_contract_rejects_orphan_feature_entry_for_declared
     .unwrap();
     let error = validate_host_ui_inventory_contract(&manifest_path, &manifest)
         .expect_err("weak forwarding requires the declared dependency too");
-    assert!(error.to_string().contains("feature 'csr' references 'rustok-demo-admin?/csr'"));
+    assert!(
+        error
+            .to_string()
+            .contains("feature 'csr' references 'rustok-demo-admin?/csr'")
+    );
 
     let _ = std::fs::remove_file(admin_dir.join("Cargo.toml"));
     let _ = std::fs::remove_file(storefront_dir.join("Cargo.toml"));

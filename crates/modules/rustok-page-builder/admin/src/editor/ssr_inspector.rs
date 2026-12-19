@@ -1,6 +1,6 @@
-use crate::editor::AdminEditorRuntime;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::AdminCanvasController;
+use crate::editor::AdminEditorRuntime;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::i18n::t;
@@ -250,11 +250,12 @@ pub fn SsrInspectorPanel(runtime: AdminEditorRuntime) -> impl IntoView {
             let pages = controller.editor().document().project().pages.clone();
             (components, pages, controller.active_page_index())
         });
-        let consumer_property_section = use_context::<SsrInspectorPropertySection>().map(|section| {
-            runtime.controller.with(|controller| {
-                (section.0)(controller, property_kind_enabled, locale.as_deref())
-            })
-        });
+        let consumer_property_section =
+            use_context::<SsrInspectorPropertySection>().map(|section| {
+                runtime.controller.with(|controller| {
+                    (section.0)(controller, property_kind_enabled, locale.as_deref())
+                })
+            });
         let page_count = pages.len();
         let default_component = components.first().map(|component| component.id.clone());
         let runtime_context_json =

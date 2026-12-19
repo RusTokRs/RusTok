@@ -130,10 +130,18 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     migrations.push(Box::new(
         m20261204_000001_enforce_public_mobile_oauth_clients::Migration,
     ));
-    migrations.push(Box::new(m20261213_000001_create_auth_recovery_email_intents::Migration));
-    migrations.push(Box::new(m20261213_000002_guard_auth_recovery_email_attempts::Migration));
-    migrations.push(Box::new(m20261213_000003_reconcile_auth_recovery_email_attempts::Migration));
-    migrations.push(Box::new(m20261213_000004_fence_recovery_email_retention::Migration));
+    migrations.push(Box::new(
+        m20261213_000001_create_auth_recovery_email_intents::Migration,
+    ));
+    migrations.push(Box::new(
+        m20261213_000002_guard_auth_recovery_email_attempts::Migration,
+    ));
+    migrations.push(Box::new(
+        m20261213_000003_reconcile_auth_recovery_email_attempts::Migration,
+    ));
+    migrations.push(Box::new(
+        m20261213_000004_fence_recovery_email_retention::Migration,
+    ));
     migrations
 }
 

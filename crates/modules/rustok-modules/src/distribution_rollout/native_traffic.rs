@@ -264,7 +264,10 @@ pub(super) async fn load_live_recovery_traffic_window(
     tx: &DatabaseTransaction,
     command: &ModuleStaticNativeTrafficCommand,
 ) -> Result<
-    (ModuleStaticNativeTrafficWindow, ModuleStaticNativeTrafficPlan),
+    (
+        ModuleStaticNativeTrafficWindow,
+        ModuleStaticNativeTrafficPlan,
+    ),
     ModuleStaticDistributionRolloutError,
 > {
     load_traffic_window(tx, command, false, true).await
@@ -276,7 +279,10 @@ async fn load_traffic_window(
     consume: bool,
     recovery: bool,
 ) -> Result<
-    (ModuleStaticNativeTrafficWindow, ModuleStaticNativeTrafficPlan),
+    (
+        ModuleStaticNativeTrafficWindow,
+        ModuleStaticNativeTrafficPlan,
+    ),
     ModuleStaticDistributionRolloutError,
 > {
     if command.decision_key.is_nil()
@@ -386,9 +392,13 @@ async fn current_traffic_plan(
             "native Recovery traffic requires an OK observation".into(),
         ));
     }
-    let (workers, launch_expiry, consumed_at) =
-        load_consumed_native_worker(tx, &observation.boot, observation.worker_admission_key, recovery)
-            .await?;
+    let (workers, launch_expiry, consumed_at) = load_consumed_native_worker(
+        tx,
+        &observation.boot,
+        observation.worker_admission_key,
+        recovery,
+    )
+    .await?;
     let now = rollout_lease_database_now(tx).await?;
     if observation.checked_at < consumed_at
         || observation.checked_at > now

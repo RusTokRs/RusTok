@@ -30,10 +30,26 @@ fn every_channel_admin_permission_check_is_bound_to_the_resolved_tenant() {
     let endpoints = SOURCE.split("#[server").skip(1).collect::<Vec<_>>();
     assert_eq!(endpoints.len(), scoped_calls);
     for endpoint in endpoints {
-        assert_eq!(endpoint.matches("ensure_manage_permission(&auth, tenant.id)?;").count(), 1,
-            "each endpoint must apply its own scoped guard: {}", endpoint.lines().next().unwrap_or_default());
-        assert_eq!(endpoint.matches("leptos_axum::extract::<AuthContext>()").count(), 1);
-        assert_eq!(endpoint.matches("leptos_axum::extract::<TenantContext>()").count(), 1);
+        assert_eq!(
+            endpoint
+                .matches("ensure_manage_permission(&auth, tenant.id)?;")
+                .count(),
+            1,
+            "each endpoint must apply its own scoped guard: {}",
+            endpoint.lines().next().unwrap_or_default()
+        );
+        assert_eq!(
+            endpoint
+                .matches("leptos_axum::extract::<AuthContext>()")
+                .count(),
+            1
+        );
+        assert_eq!(
+            endpoint
+                .matches("leptos_axum::extract::<TenantContext>()")
+                .count(),
+            1
+        );
     }
 }
 

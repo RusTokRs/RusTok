@@ -480,8 +480,15 @@ async fn collect_readiness(
     }
 
     finish_readiness_checks(
-        &ctx, profile, checks, module_checks, pending, &host_backed_modules, deadline,
-    ).await
+        &ctx,
+        profile,
+        checks,
+        module_checks,
+        pending,
+        &host_backed_modules,
+        deadline,
+    )
+    .await
 }
 
 async fn finish_readiness_checks(
@@ -519,7 +526,8 @@ async fn finish_readiness_checks(
                 "worker:event_forwarder",
                 forwarder.required,
                 forwarder.finished,
-                ctx.shared_map::<StopHandle, _>(StopHandle::is_stopping).unwrap_or(false),
+                ctx.shared_map::<StopHandle, _>(StopHandle::is_stopping)
+                    .unwrap_or(false),
             ));
         }
     }
@@ -535,9 +543,11 @@ async fn finish_readiness_checks(
 
     checks.push(runtime_shutdown_check(ctx));
 
-    module_checks.extend(host_backed_modules.iter().map(|slug| {
-        project_host_backed_module(slug, ctx.settings(), &checks)
-    }));
+    module_checks.extend(
+        host_backed_modules
+            .iter()
+            .map(|slug| project_host_backed_module(slug, ctx.settings(), &checks)),
+    );
 
     // Stable output is useful to operators and avoids completion-order churn.
     checks.sort_by(|left, right| left.name.cmp(&right.name));
@@ -578,18 +588,29 @@ fn project_host_backed_module(
             required.push("search_index_lag");
         }
     }
-    let failure = required.iter().find_map(|name| {
-        match checks.iter().find(|check| check.name == *name) {
-            Some(check) if check.status == ReadinessStatus::Ok => None,
-            Some(_) => Some(format!("host readiness check {name} is not ok")),
-            None => Some(format!("host readiness check {name} is missing")),
-        }
-    }).or_else(|| required.is_empty().then(|| "module has no host readiness contract".into()));
+    let failure = required
+        .iter()
+        .find_map(
+            |name| match checks.iter().find(|check| check.name == *name) {
+                Some(check) if check.status == ReadinessStatus::Ok => None,
+                Some(_) => Some(format!("host readiness check {name} is not ok")),
+                None => Some(format!("host readiness check {name} is missing")),
+            },
+        )
+        .or_else(|| {
+            required
+                .is_empty()
+                .then(|| "module has no host readiness contract".into())
+        });
     ReadinessCheck {
         name: format!("module:{slug}"),
         kind: "module",
         criticality: DependencyCriticality::NonCritical,
-        status: if failure.is_some() { ReadinessStatus::Degraded } else { ReadinessStatus::Ok },
+        status: if failure.is_some() {
+            ReadinessStatus::Degraded
+        } else {
+            ReadinessStatus::Ok
+        },
         latency_ms: 0,
         reason: failure,
     }
@@ -1232,7 +1253,9 @@ fn runtime_worker_check(
 fn email_backend_disabled_check(settings: &RustokSettings) -> Option<ReadinessCheck> {
     let reason = match settings.email.provider {
         EmailProvider::None => "email provider disabled by configuration",
-        EmailProvider::Smtp if !settings.email.enabled => "smtp email provider disabled by configuration",
+        EmailProvider::Smtp if !settings.email.enabled => {
+            "smtp email provider disabled by configuration"
+        }
         EmailProvider::Smtp => return None,
     };
 
@@ -1686,14 +1709,22 @@ mod tests {
             settings.runtime.host_mode = host_mode;
             let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
             let profile = ReadinessProfile::from_settings(ctx.settings());
-            ctx.shared_insert(crate::services::event_bus::SharedEventBus(
-                Arc::new(rustok_core::EventBus::new()),
-            ));
+            ctx.shared_insert(crate::services::event_bus::SharedEventBus(Arc::new(
+                rustok_core::EventBus::new(),
+            )));
             let readiness = finish_readiness_checks(
-                &ctx, profile, vec![], vec![], vec![], &[],
+                &ctx,
+                profile,
+                vec![],
+                vec![],
+                vec![],
+                &[],
                 tokio::time::Instant::now() + Duration::from_secs(1),
-            ).await;
-            let checks: Vec<_> = readiness.checks.iter()
+            )
+            .await;
+            let checks: Vec<_> = readiness
+                .checks
+                .iter()
                 .filter(|check| check.name == "worker:event_forwarder")
                 .collect();
             assert_eq!(checks.len(), 1, "{host_mode:?}");
@@ -1923,7 +1954,10 @@ mod tests {
                 assert_eq!(storage.status, ReadinessStatus::Ok);
                 assert_eq!(storage.criticality, DependencyCriticality::NonCritical);
             } else {
-                assert!(storage.is_none(), "registry-only host does not initialize storage");
+                assert!(
+                    storage.is_none(),
+                    "registry-only host does not initialize storage"
+                );
             }
         }
     }
@@ -2992,18 +3026,37 @@ mod tests {
     fn delegated_outbox_requires_its_own_live_queue_evidence() {
         let settings = RustokSettings::default();
         let evidence = |name: &str, status| ReadinessCheck {
-            name: name.into(), kind: "dependency", criticality: DependencyCriticality::NonCritical,
-            status, latency_ms: 0, reason: None,
+            name: name.into(),
+            kind: "dependency",
+            criticality: DependencyCriticality::NonCritical,
+            status,
+            latency_ms: 0,
+            reason: None,
         };
         let mut checks = vec![evidence("event_transport", ReadinessStatus::Ok)];
-        assert_eq!(project_host_backed_module("events", &settings, &checks).status, ReadinessStatus::Ok);
-        assert_eq!(project_host_backed_module("outbox", &settings, &checks).status, ReadinessStatus::Degraded);
+        assert_eq!(
+            project_host_backed_module("events", &settings, &checks).status,
+            ReadinessStatus::Ok
+        );
+        assert_eq!(
+            project_host_backed_module("outbox", &settings, &checks).status,
+            ReadinessStatus::Degraded
+        );
         checks.push(evidence("outbox_pending_lag", ReadinessStatus::Degraded));
-        assert_eq!(project_host_backed_module("outbox", &settings, &checks).status, ReadinessStatus::Degraded);
+        assert_eq!(
+            project_host_backed_module("outbox", &settings, &checks).status,
+            ReadinessStatus::Degraded
+        );
         checks[1].status = ReadinessStatus::Ok;
-        assert_eq!(project_host_backed_module("outbox", &settings, &checks).status, ReadinessStatus::Ok);
+        assert_eq!(
+            project_host_backed_module("outbox", &settings, &checks).status,
+            ReadinessStatus::Ok
+        );
         checks.push(evidence("email_backend", ReadinessStatus::Degraded));
-        assert_eq!(project_host_backed_module("email", &settings, &checks).status, ReadinessStatus::Degraded);
+        assert_eq!(
+            project_host_backed_module("email", &settings, &checks).status,
+            ReadinessStatus::Degraded
+        );
     }
 
     #[test]

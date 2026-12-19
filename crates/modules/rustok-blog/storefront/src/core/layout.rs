@@ -139,7 +139,11 @@ mod tests {
     fn archive_links_keep_the_archive_when_clearing_the_last_filter_or_cursor() {
         let cleared = BlogLayoutQuery::default();
         assert_eq!(cleared.archive_href(BlogLayout::Grid), "?view=archive");
-        let state = BlogLayoutQuery { search: Some("Rust & web"), search_page: Some("2"), ..cleared };
+        let state = BlogLayoutQuery {
+            search: Some("Rust & web"),
+            search_page: Some("2"),
+            ..cleared
+        };
         assert_eq!(
             state.archive_href(BlogLayout::Compact),
             "?view=archive&q=Rust%20%26%20web&layout=compact&page=2"

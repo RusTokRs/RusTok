@@ -41,7 +41,12 @@ pub(crate) struct CatalogStamp {
 
 impl CatalogStamp {
     pub(crate) fn same_scope(&self, generation: Option<u64>, tenant: Option<&str>) -> bool {
-        catalog_scope_matches(Some(self.generation), self.tenant.as_deref(), generation, tenant)
+        catalog_scope_matches(
+            Some(self.generation),
+            self.tenant.as_deref(),
+            generation,
+            tenant,
+        )
     }
 }
 
@@ -287,11 +292,13 @@ pub(crate) fn binding_form_options(
         if !bound.iter().any(|value| value == key) {
             return Vec::new();
         }
-        return vec![available
-            .iter()
-            .find(|(value, _)| value == key)
-            .cloned()
-            .unwrap_or_else(|| (key.to_owned(), key.to_owned()))];
+        return vec![
+            available
+                .iter()
+                .find(|(value, _)| value == key)
+                .cloned()
+                .unwrap_or_else(|| (key.to_owned(), key.to_owned())),
+        ];
     }
     available
         .iter()
@@ -361,7 +368,9 @@ pub(crate) fn binding_form_key(
         .then(|| key.to_owned())
 }
 
-pub(crate) fn target_edit_state(row: &crate::model::ChannelTargetRecord) -> Option<crate::model::TargetEditState> {
+pub(crate) fn target_edit_state(
+    row: &crate::model::ChannelTargetRecord,
+) -> Option<crate::model::TargetEditState> {
     Some(crate::model::TargetEditState {
         id: uuid::Uuid::parse_str(&row.id).ok()?,
         target_type: row.target_type.clone(),
@@ -676,10 +685,7 @@ mod tests {
 
     #[test]
     fn binding_creation_and_editing_have_distinct_choices() {
-        let available = vec![
-            ("a".into(), "Alpha".into()),
-            ("b".into(), "Beta".into()),
-        ];
+        let available = vec![("a".into(), "Alpha".into()), ("b".into(), "Beta".into())];
         let bound = vec!["a".into(), "retired".into()];
         let create = binding_form_options(&available, &bound, None);
         assert_eq!(create, vec![("b".into(), "Beta".into())]);
@@ -688,16 +694,16 @@ mod tests {
         assert_eq!(binding_form_key(&create, None, "b").as_deref(), Some("b"));
         let edit = binding_form_options(&available, &bound, Some("a"));
         assert_eq!(edit, vec![("a".into(), "Alpha".into())]);
-        assert_eq!(binding_form_key(&edit, Some("a"), "b").as_deref(), Some("a"));
+        assert_eq!(
+            binding_form_key(&edit, Some("a"), "b").as_deref(),
+            Some("a")
+        );
         let retired = binding_form_options(&available, &bound, Some("retired"));
         assert_eq!(retired, vec![("retired".into(), "retired".into())]);
         assert!(binding_form_options(&available, &bound, Some("missing")).is_empty());
         let all_bound = vec!["a".into(), "b".into()];
         assert!(binding_form_options(&available, &all_bound, None).is_empty());
-        assert_eq!(
-            binding_form_options(&available, &[], None),
-            available
-        );
+        assert_eq!(binding_form_options(&available, &[], None), available);
     }
 
     #[test]
@@ -717,23 +723,34 @@ mod tests {
             updated_at: String::new(),
         };
         let targets = vec![row(id, false), row(primary, true)];
-        assert_eq!(target_write_expectation(None, &targets), Some(TargetWriteExpectation {
-            target: None, primary_id: Some(primary),
-        }));
+        assert_eq!(
+            target_write_expectation(None, &targets),
+            Some(TargetWriteExpectation {
+                target: None,
+                primary_id: Some(primary),
+            })
+        );
         assert_eq!(
             target_write_expectation(Some(&id.to_string()), &targets),
             Some(TargetWriteExpectation {
                 target: Some(TargetEditState {
-                    id, target_type: "mobile_app".into(), value: "App.Example".into(),
-                    is_primary: false, settings: json!({"owner": "value"}),
+                    id,
+                    target_type: "mobile_app".into(),
+                    value: "App.Example".into(),
+                    is_primary: false,
+                    settings: json!({"owner": "value"}),
                 }),
                 primary_id: Some(primary),
             })
         );
         assert!(target_write_expectation(Some("missing"), &targets).is_none());
-        assert_eq!(target_write_expectation(None, &[]), Some(TargetWriteExpectation {
-            target: None, primary_id: None,
-        }));
+        assert_eq!(
+            target_write_expectation(None, &[]),
+            Some(TargetWriteExpectation {
+                target: None,
+                primary_id: None,
+            })
+        );
     }
 
     #[test]
@@ -1090,7 +1107,10 @@ mod tests {
             refresh: 0,
             request: admin_bootstrap_request(1, 1, None, None),
         };
-        let refreshed = CatalogStamp { refresh: 1, ..stamp.clone() };
+        let refreshed = CatalogStamp {
+            refresh: 1,
+            ..stamp.clone()
+        };
         let other_page = CatalogStamp {
             request: admin_bootstrap_request(2, 1, None, None),
             ..stamp.clone()
@@ -1105,10 +1125,30 @@ mod tests {
 
     #[test]
     fn retained_catalog_never_crosses_auth_generation_or_tenant() {
-        assert!(catalog_scope_matches(Some(1), Some("one"), Some(1), Some("one")));
-        assert!(!catalog_scope_matches(Some(1), Some("one"), Some(2), Some("one")));
-        assert!(!catalog_scope_matches(Some(1), Some("one"), Some(1), Some("two")));
-        assert!(!catalog_scope_matches(Some(1), Some("one"), None, Some("one")));
+        assert!(catalog_scope_matches(
+            Some(1),
+            Some("one"),
+            Some(1),
+            Some("one")
+        ));
+        assert!(!catalog_scope_matches(
+            Some(1),
+            Some("one"),
+            Some(2),
+            Some("one")
+        ));
+        assert!(!catalog_scope_matches(
+            Some(1),
+            Some("one"),
+            Some(1),
+            Some("two")
+        ));
+        assert!(!catalog_scope_matches(
+            Some(1),
+            Some("one"),
+            None,
+            Some("one")
+        ));
         assert!(!catalog_scope_matches(None, None, None, None));
         assert!(catalog_scope_matches(Some(1), None, Some(1), None));
     }
@@ -1120,7 +1160,10 @@ mod tests {
             tenant: Some("site".into()),
             locale: "en".into(),
         };
-        let changed = CreateNameScope { auth_generation: 2, ..original.clone() };
+        let changed = CreateNameScope {
+            auth_generation: 2,
+            ..original.clone()
+        };
         let mut draft = CreateNameDraft::default();
         draft.observe("Name", Some(original.clone()));
         draft.observe("Edited", Some(changed.clone()));

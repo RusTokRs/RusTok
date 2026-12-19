@@ -134,7 +134,10 @@ impl ModuleStaticDistributionAgentPort for RecordingPort {
     async fn claim_native_ingress(
         &self,
         command: ModuleStaticNativeIngressClaimCommand,
-    ) -> Result<Option<rustok_modules::ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
+    ) -> Result<
+        Option<rustok_modules::ModuleStaticNativeIngressWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    > {
         self.ingress_claims.lock().unwrap().push(command);
         Ok(None)
     }
@@ -142,10 +145,14 @@ impl ModuleStaticDistributionAgentPort for RecordingPort {
     async fn record_native_ingress(
         &self,
         command: ModuleStaticNativeIngressObservationCommand,
-    ) -> Result<rustok_modules::ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
+    ) -> Result<
+        rustok_modules::ModuleStaticNativeIngressObservationReceipt,
+        ModuleStaticDistributionRolloutError,
+    > {
         let obs = &command.observation;
         let receipt = rustok_modules::ModuleStaticNativeIngressObservationReceipt {
-            rollout_id: obs.rollout_id, publication_key: obs.publication_key,
+            rollout_id: obs.rollout_id,
+            publication_key: obs.publication_key,
             dispatch_key: obs.dispatch_key,
             evidence_digest: format!("sha256:{}", "b".repeat(64)),
             recorded_at: chrono::Utc::now(),
@@ -158,7 +165,10 @@ impl ModuleStaticDistributionAgentPort for RecordingPort {
     async fn claim_native_recovery_ingress(
         &self,
         command: ModuleStaticNativeIngressClaimCommand,
-    ) -> Result<Option<rustok_modules::ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
+    ) -> Result<
+        Option<rustok_modules::ModuleStaticNativeIngressWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    > {
         self.recovery_ingress_claims.lock().unwrap().push(command);
         Ok(None)
     }
@@ -166,27 +176,38 @@ impl ModuleStaticDistributionAgentPort for RecordingPort {
     async fn record_native_recovery_ingress(
         &self,
         command: ModuleStaticNativeIngressObservationCommand,
-    ) -> Result<rustok_modules::ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
+    ) -> Result<
+        rustok_modules::ModuleStaticNativeIngressObservationReceipt,
+        ModuleStaticDistributionRolloutError,
+    > {
         let obs = &command.observation;
         let receipt = rustok_modules::ModuleStaticNativeIngressObservationReceipt {
-            rollout_id: obs.rollout_id, publication_key: obs.publication_key,
+            rollout_id: obs.rollout_id,
+            publication_key: obs.publication_key,
             dispatch_key: obs.dispatch_key,
             evidence_digest: format!("sha256:{}", "d".repeat(64)),
             recorded_at: chrono::Utc::now(),
             valid_until: chrono::Utc::now() + chrono::Duration::seconds(2),
         };
-        self.recovery_ingress_observations.lock().unwrap().push(command);
+        self.recovery_ingress_observations
+            .lock()
+            .unwrap()
+            .push(command);
         Ok(receipt)
     }
 
-    async fn read_native_serving(&self, command: ModuleStaticNativeServingReadCommand)
-        -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+    async fn read_native_serving(
+        &self,
+        command: ModuleStaticNativeServingReadCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
         self.serving_reads.lock().unwrap().push(command);
         Err(ModuleStaticDistributionRolloutError::ClaimConflict)
     }
 
-    async fn renew_native_serving(&self, command: ModuleStaticNativeServingRenewCommand)
-        -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+    async fn renew_native_serving(
+        &self,
+        command: ModuleStaticNativeServingRenewCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
         self.serving_renewals.lock().unwrap().push(command);
         Err(ModuleStaticDistributionRolloutError::ClaimConflict)
     }
@@ -205,7 +226,10 @@ impl ModuleStaticDistributionAgentPort for RecordingPort {
     async fn claim_native_recovery_drain(
         &self,
         command: ModuleStaticNativeDrainClaimCommand,
-    ) -> Result<Option<rustok_modules::ModuleStaticNativeRecoveryDrainWorkItem>, ModuleStaticDistributionRolloutError> {
+    ) -> Result<
+        Option<rustok_modules::ModuleStaticNativeRecoveryDrainWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    > {
         self.recovery_drain_claims.lock().unwrap().push(command);
         Ok(None)
     }
@@ -215,8 +239,14 @@ impl ModuleStaticDistributionAgentPort for RecordingPort {
         exit: rustok_modules::ModuleStaticNativeRecoveryExit,
         node_id: String,
         actor_id: Uuid,
-    ) -> Result<rustok_modules::ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError> {
-        self.recovery_exits.lock().unwrap().push((exit, node_id, actor_id));
+    ) -> Result<
+        rustok_modules::ModuleStaticNativePredecessorDrainReceipt,
+        ModuleStaticDistributionRolloutError,
+    > {
+        self.recovery_exits
+            .lock()
+            .unwrap()
+            .push((exit, node_id, actor_id));
         Err(ModuleStaticDistributionRolloutError::ClaimConflict)
     }
 
@@ -580,18 +610,34 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         dispatch_key: Uuid::new_v4().to_string(),
     };
     for client in [&mut unlisted, &mut allowed, &mut drainer] {
-        assert_eq!(client.claim_successor_ingress(ingress.clone()).await.unwrap_err().code(),
-            tonic::Code::PermissionDenied);
+        assert_eq!(
+            client
+                .claim_successor_ingress(ingress.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
     }
     assert!(port.ingress_claims.lock().unwrap().is_empty());
-    assert!(matches!(executor.claim_successor_ingress(ingress.clone()).await.unwrap().into_inner().result,
-        Some(claim_successor_ingress_response::Result::NoAssignment(_))));
+    assert!(matches!(
+        executor
+            .claim_successor_ingress(ingress.clone())
+            .await
+            .unwrap()
+            .into_inner()
+            .result,
+        Some(claim_successor_ingress_response::Result::NoAssignment(_))
+    ));
     {
         let calls = port.ingress_claims.lock().unwrap();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].actor_id, execution_principal.actor_id);
         assert_eq!(calls[0].node_id, execution_principal.node_id);
-        assert_eq!(calls[0].publication_key.to_string(), ingress.publication_key);
+        assert_eq!(
+            calls[0].publication_key.to_string(),
+            ingress.publication_key
+        );
         assert_eq!(calls[0].dispatch_key.to_string(), ingress.dispatch_key);
     }
 
@@ -599,7 +645,9 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         rollout_id: ingress.rollout_id.parse().unwrap(),
         publication_key: ingress.publication_key.parse().unwrap(),
         dispatch_key: ingress.dispatch_key.parse().unwrap(),
-        process_id: 42, ingress_port: 5160, backend_port: 5150,
+        process_id: 42,
+        ingress_port: 5160,
+        backend_port: 5150,
         checked_at: chrono::Utc::now(),
         serving_body_digest: format!("sha256:{}", "a".repeat(64)),
         readiness_body_digest: format!("sha256:{}", "c".repeat(64)),
@@ -610,12 +658,22 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         observation_json: serde_json::to_vec(&observation).unwrap(),
     };
     for client in [&mut unlisted, &mut allowed, &mut drainer] {
-        assert_eq!(client.record_successor_ingress(proof.clone()).await.unwrap_err().code(),
-            tonic::Code::PermissionDenied);
+        assert_eq!(
+            client
+                .record_successor_ingress(proof.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
     }
     assert!(port.ingress_observations.lock().unwrap().is_empty());
     let recovery_proof = proof.clone();
-    let receipt = executor.record_successor_ingress(proof).await.unwrap().into_inner();
+    let receipt = executor
+        .record_successor_ingress(proof)
+        .await
+        .unwrap()
+        .into_inner();
     let receipt: rustok_modules::ModuleStaticNativeIngressObservationReceipt =
         serde_json::from_slice(&receipt.receipt_json).unwrap();
     assert_eq!(receipt.dispatch_key, observation.dispatch_key);
@@ -628,26 +686,60 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
     }
 
     for client in [&mut unlisted, &mut allowed, &mut drainer] {
-        assert_eq!(client.claim_recovery_ingress(ingress.clone()).await.unwrap_err().code(),
-            tonic::Code::PermissionDenied);
-        assert_eq!(client.record_recovery_ingress(recovery_proof.clone()).await.unwrap_err().code(),
-            tonic::Code::PermissionDenied);
+        assert_eq!(
+            client
+                .claim_recovery_ingress(ingress.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
+        assert_eq!(
+            client
+                .record_recovery_ingress(recovery_proof.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
     }
     assert!(port.recovery_ingress_claims.lock().unwrap().is_empty());
-    assert!(port.recovery_ingress_observations.lock().unwrap().is_empty());
-    let claimed = executor.claim_recovery_ingress(ingress.clone()).await.unwrap().into_inner();
-    assert!(matches!(claimed.result, Some(claim_successor_ingress_response::Result::NoAssignment(_))));
-    let recorded = executor.record_recovery_ingress(recovery_proof).await.unwrap().into_inner();
+    assert!(
+        port.recovery_ingress_observations
+            .lock()
+            .unwrap()
+            .is_empty()
+    );
+    let claimed = executor
+        .claim_recovery_ingress(ingress.clone())
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(matches!(
+        claimed.result,
+        Some(claim_successor_ingress_response::Result::NoAssignment(_))
+    ));
+    let recorded = executor
+        .record_recovery_ingress(recovery_proof)
+        .await
+        .unwrap()
+        .into_inner();
     let receipt: rustok_modules::ModuleStaticNativeIngressObservationReceipt =
         serde_json::from_slice(&recorded.receipt_json).unwrap();
-    assert_eq!(receipt.evidence_digest, format!("sha256:{}", "d".repeat(64)));
+    assert_eq!(
+        receipt.evidence_digest,
+        format!("sha256:{}", "d".repeat(64))
+    );
     {
         let claims = port.recovery_ingress_claims.lock().unwrap();
         let observations = port.recovery_ingress_observations.lock().unwrap();
         assert_eq!(claims.len(), 1);
         assert_eq!(claims[0].actor_id, execution_principal.actor_id);
         assert_eq!(claims[0].node_id, execution_principal.node_id);
-        assert_eq!(claims[0].publication_key.to_string(), ingress.publication_key);
+        assert_eq!(
+            claims[0].publication_key.to_string(),
+            ingress.publication_key
+        );
         assert_eq!(observations.len(), 1);
         assert_eq!(observations[0].actor_id, execution_principal.actor_id);
         assert_eq!(observations[0].node_id, execution_principal.node_id);
@@ -658,23 +750,50 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
 
     let serving_key = Uuid::new_v4();
     let read_request = ReadSuccessorServingRequest {
-        protocol_revision: revision, rollout_id: ingress.rollout_id,
+        protocol_revision: revision,
+        rollout_id: ingress.rollout_id,
         lease_key: serving_key.to_string(),
     };
     let renewal = RenewSuccessorServingRequest {
-        protocol_revision: revision, lease_key: serving_key.to_string(), expected_generation: 1,
+        protocol_revision: revision,
+        lease_key: serving_key.to_string(),
+        expected_generation: 1,
         observation_json: serde_json::to_vec(&observation).unwrap(),
     };
     for client in [&mut unlisted, &mut allowed, &mut drainer] {
-        assert_eq!(client.read_successor_serving(read_request.clone()).await.unwrap_err().code(),
-            tonic::Code::PermissionDenied);
-        assert_eq!(client.renew_successor_serving(renewal.clone()).await.unwrap_err().code(),
-            tonic::Code::PermissionDenied);
+        assert_eq!(
+            client
+                .read_successor_serving(read_request.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
+        assert_eq!(
+            client
+                .renew_successor_serving(renewal.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
     }
-    assert_eq!(executor.read_successor_serving(read_request).await.unwrap_err().code(),
-        tonic::Code::Aborted);
-    assert_eq!(executor.renew_successor_serving(renewal).await.unwrap_err().code(),
-        tonic::Code::Aborted);
+    assert_eq!(
+        executor
+            .read_successor_serving(read_request)
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::Aborted
+    );
+    assert_eq!(
+        executor
+            .renew_successor_serving(renewal)
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::Aborted
+    );
     {
         let reads = port.serving_reads.lock().unwrap();
         let renewals = port.serving_renewals.lock().unwrap();
@@ -729,24 +848,60 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         exit_json: serde_json::to_vec(&exit).unwrap(),
     };
     for client in [&mut unlisted, &mut allowed, &mut drainer] {
-        assert_eq!(client.record_recovery_drain(request.clone()).await.unwrap_err().code(),
-            tonic::Code::PermissionDenied);
+        assert_eq!(
+            client
+                .record_recovery_drain(request.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
     }
     assert!(port.recovery_exits.lock().unwrap().is_empty());
-    assert_eq!(executor.record_recovery_drain(request).await.unwrap_err().code(), tonic::Code::Aborted);
-    assert_eq!(*port.recovery_exits.lock().unwrap(),
-        [(exit, execution_principal.node_id.clone(), execution_principal.actor_id)]);
+    assert_eq!(
+        executor
+            .record_recovery_drain(request)
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::Aborted
+    );
+    assert_eq!(
+        *port.recovery_exits.lock().unwrap(),
+        [(
+            exit,
+            execution_principal.node_id.clone(),
+            execution_principal.actor_id
+        )]
+    );
     for client in [&mut unlisted, &mut allowed, &mut drainer] {
-        assert_eq!(client.claim_recovery_drain(drain_claim.clone()).await.unwrap_err().code(),
-            tonic::Code::PermissionDenied);
+        assert_eq!(
+            client
+                .claim_recovery_drain(drain_claim.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
     }
     assert!(port.recovery_drain_claims.lock().unwrap().is_empty());
     let mut invalid_recovery = drain_claim.clone();
     invalid_recovery.dispatch_key = "invalid".into();
-    assert_eq!(executor.claim_recovery_drain(invalid_recovery).await.unwrap_err().code(),
-        tonic::Code::InvalidArgument);
+    assert_eq!(
+        executor
+            .claim_recovery_drain(invalid_recovery)
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::InvalidArgument
+    );
     assert!(matches!(
-        executor.claim_recovery_drain(drain_claim.clone()).await.unwrap().into_inner().result,
+        executor
+            .claim_recovery_drain(drain_claim.clone())
+            .await
+            .unwrap()
+            .into_inner()
+            .result,
         Some(claim_predecessor_drain_response::Result::NoAssignment(_))
     ));
     {
@@ -754,7 +909,10 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].actor_id, execution_principal.actor_id);
         assert_eq!(calls[0].node_id, execution_principal.node_id);
-        assert_eq!(calls[0].predecessor_rollout_id.to_string(), drain_claim.predecessor_rollout_id);
+        assert_eq!(
+            calls[0].predecessor_rollout_id.to_string(),
+            drain_claim.predecessor_rollout_id
+        );
         assert_eq!(calls[0].dispatch_key.to_string(), drain_claim.dispatch_key);
     }
 

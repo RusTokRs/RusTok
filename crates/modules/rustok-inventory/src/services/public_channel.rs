@@ -608,15 +608,27 @@ mod tests {
             serde_json::json!({"channel_visibility": {"allowed_channel_slugs": []}}),
         ] {
             assert!(is_metadata_visible_for_public_channel(&metadata, None));
-            assert!(is_metadata_visible_for_public_channel(&metadata, Some("web")));
+            assert!(is_metadata_visible_for_public_channel(
+                &metadata,
+                Some("web")
+            ));
         }
         let restricted = serde_json::json!({
             "channel_visibility": {"allowed_channel_slugs": ["web", "mobile"]}
         });
-        assert!(is_metadata_visible_for_public_channel(&restricted, Some(" WEB ")));
-        assert!(is_metadata_visible_for_public_channel(&restricted, Some("mobile")));
+        assert!(is_metadata_visible_for_public_channel(
+            &restricted,
+            Some(" WEB ")
+        ));
+        assert!(is_metadata_visible_for_public_channel(
+            &restricted,
+            Some("mobile")
+        ));
         assert!(!is_metadata_visible_for_public_channel(&restricted, None));
-        assert!(!is_metadata_visible_for_public_channel(&restricted, Some("other")));
+        assert!(!is_metadata_visible_for_public_channel(
+            &restricted,
+            Some("other")
+        ));
     }
 
     #[tokio::test]

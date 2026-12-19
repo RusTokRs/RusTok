@@ -304,8 +304,12 @@ fn ResolvedPageBuilderContributionScope(
     children: ChildrenFn,
 ) -> impl IntoView {
     #[cfg(not(target_arch = "wasm32"))]
-    if rustok_pages_admin::pages_shop_catalog_modules_enabled(enabled_modules.iter().map(String::as_str)) {
-        provide_context(rustok_pages_admin::ShopCategoryDirectory(load_shop_category_options));
+    if rustok_pages_admin::pages_shop_catalog_modules_enabled(
+        enabled_modules.iter().map(String::as_str),
+    ) {
+        provide_context(rustok_pages_admin::ShopCategoryDirectory(
+            load_shop_category_options,
+        ));
     }
 
     let extensions = Vec::new();
@@ -328,8 +332,12 @@ fn ResolvedPageBuilderContributionScope(
     if enabled_modules.contains("blog") {
         #[cfg(all(feature = "ssr", feature = "ui-blog", not(target_arch = "wasm32")))]
         {
-            provide_context(rustok_pages_admin::BlogArticleDirectory(load_blog_article_options));
-            provide_context(rustok_pages_admin::BlogCategoryDirectory(load_blog_category_options));
+            provide_context(rustok_pages_admin::BlogArticleDirectory(
+                load_blog_article_options,
+            ));
+            provide_context(rustok_pages_admin::BlogCategoryDirectory(
+                load_blog_category_options,
+            ));
             provide_context(rustok_pages_admin::BlogTagDirectory(load_blog_tag_options));
         }
         #[cfg(feature = "ui-blog")]
@@ -355,14 +363,22 @@ fn ResolvedPageBuilderContributionScope(
 }
 
 #[cfg(all(feature = "ssr", feature = "ui-blog", not(target_arch = "wasm32")))]
-fn load_blog_article_options(locale: String, title: Option<String>) -> rustok_pages_admin::BlogArticleDirectoryFuture {
+fn load_blog_article_options(
+    locale: String,
+    title: Option<String>,
+) -> rustok_pages_admin::BlogArticleDirectoryFuture {
     Box::pin(async move {
         rustok_blog_admin::load_page_builder_published_articles(locale, title)
             .await
-            .map(|items| items.into_iter().map(|item| rustok_pages_admin::BlogArticleOption {
-                slug: item.slug,
-                title: item.title,
-            }).collect())
+            .map(|items| {
+                items
+                    .into_iter()
+                    .map(|item| rustok_pages_admin::BlogArticleOption {
+                        slug: item.slug,
+                        title: item.title,
+                    })
+                    .collect()
+            })
             .map_err(|error| error.to_string())
     })
 }
@@ -373,10 +389,13 @@ fn load_blog_category_options(locale: String) -> rustok_pages_admin::BlogCategor
         rustok_blog_admin::load_page_builder_category_options(locale)
             .await
             .map(|items| {
-                items.into_iter().map(|item| rustok_pages_admin::BlogCategoryOption {
-                    id: item.id,
-                    name: item.name,
-                }).collect()
+                items
+                    .into_iter()
+                    .map(|item| rustok_pages_admin::BlogCategoryOption {
+                        id: item.id,
+                        name: item.name,
+                    })
+                    .collect()
             })
             .map_err(|error| error.to_string())
     })
@@ -388,10 +407,13 @@ fn load_blog_tag_options(locale: String) -> rustok_pages_admin::BlogTagDirectory
         rustok_blog_admin::load_page_builder_tag_options(locale)
             .await
             .map(|items| {
-                items.into_iter().map(|item| rustok_pages_admin::BlogTagOption {
-                    slug: item.slug,
-                    name: item.name,
-                }).collect()
+                items
+                    .into_iter()
+                    .map(|item| rustok_pages_admin::BlogTagOption {
+                        slug: item.slug,
+                        name: item.name,
+                    })
+                    .collect()
             })
             .map_err(|error| error.to_string())
     })
@@ -406,11 +428,15 @@ fn load_shop_category_options(
     Box::pin(async move {
         rustok_product_admin::fetch_catalog_search_options(token, tenant_slug, locale)
             .await
-            .map(|options| options.category_options.into_iter().map(|category| {
-                rustok_pages_admin::ShopCategoryOption {
-                    id: category.value,
-                    label: category.label,
-                }
-            }).collect())
+            .map(|options| {
+                options
+                    .category_options
+                    .into_iter()
+                    .map(|category| rustok_pages_admin::ShopCategoryOption {
+                        id: category.value,
+                        label: category.label,
+                    })
+                    .collect()
+            })
     })
 }

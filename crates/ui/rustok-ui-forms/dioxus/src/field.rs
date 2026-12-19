@@ -48,7 +48,9 @@ pub fn FormField(
     provide_context(FieldContext::new(name, field_id, form_ctx));
 
     let custom_class = class.unwrap_or_default();
-    let merged_class = format!("grid min-w-0 gap-2 {custom_class}").trim().to_string();
+    let merged_class = format!("grid min-w-0 gap-2 {custom_class}")
+        .trim()
+        .to_string();
 
     rsx! {
         div {
@@ -74,7 +76,9 @@ pub fn FormItem(
     children: Element,
 ) -> Element {
     let custom_class = class.unwrap_or_default();
-    let merged_class = format!("grid min-w-0 gap-2 {custom_class}").trim().to_string();
+    let merged_class = format!("grid min-w-0 gap-2 {custom_class}")
+        .trim()
+        .to_string();
 
     rsx! {
         div {
@@ -205,9 +209,10 @@ pub fn FormMessage(
     }
 
     let custom_class = class.unwrap_or_default();
-    let text_class = format!("text-destructive text-sm font-medium [overflow-wrap:anywhere] {custom_class}")
-        .trim()
-        .to_string();
+    let text_class =
+        format!("text-destructive text-sm font-medium [overflow-wrap:anywhere] {custom_class}")
+            .trim()
+            .to_string();
 
     rsx! {
         div {
@@ -240,9 +245,10 @@ pub fn FormDescription(
     let desc_id = field_ctx.map(|f| format!("{}-description", f.id));
 
     let custom_class = class.unwrap_or_default();
-    let merged_class = format!("text-muted-foreground text-sm [overflow-wrap:anywhere] {custom_class}")
-        .trim()
-        .to_string();
+    let merged_class =
+        format!("text-muted-foreground text-sm [overflow-wrap:anywhere] {custom_class}")
+            .trim()
+            .to_string();
 
     rsx! {
         p {

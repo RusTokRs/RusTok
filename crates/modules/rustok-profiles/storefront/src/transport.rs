@@ -93,11 +93,9 @@ pub async fn set_profiles_storefront_follow(
     execute_selected_transport(
         "profiles.storefront.follow.set",
         context.path(),
-        move || native_server_adapter::set_follow(
-            native_command,
-            native_user_id,
-            native_tenant_slug,
-        ),
+        move || {
+            native_server_adapter::set_follow(native_command, native_user_id, native_tenant_slug)
+        },
         move || graphql_adapter::set_follow(token, tenant, command),
     )
     .await
@@ -116,11 +114,9 @@ pub async fn set_profiles_storefront_locale(
     execute_selected_transport(
         "profiles.storefront.locale.set",
         context.path(),
-        move || native_server_adapter::set_locale(
-            native_user_id,
-            expected_tenant_slug,
-            native_locale,
-        ),
+        move || {
+            native_server_adapter::set_locale(native_user_id, expected_tenant_slug, native_locale)
+        },
         move || graphql_adapter::set_locale(token, tenant, user_id, locale),
     )
     .await
@@ -153,11 +149,13 @@ pub async fn set_profile_avatar(
     execute_selected_transport(
         "profiles.storefront.avatar.set",
         path,
-        move || native_server_adapter::set_avatar(
-            native_user_id,
-            expected_tenant_slug,
-            native_avatar_id,
-        ),
+        move || {
+            native_server_adapter::set_avatar(
+                native_user_id,
+                expected_tenant_slug,
+                native_avatar_id,
+            )
+        },
         move || {
             graphql_adapter::set_avatar(
                 context.access_token,

@@ -12,7 +12,9 @@ fn has_permission(permissions: &[String], resource: &str, action: &str) -> bool 
         matches!(permission, "*" | "*:*")
             || permission.split_once(':').is_some_and(|(name, grant)| {
                 name.eq_ignore_ascii_case(resource)
-                    && (grant.eq_ignore_ascii_case(action) || grant.eq_ignore_ascii_case("manage") || grant == "*")
+                    && (grant.eq_ignore_ascii_case(action)
+                        || grant.eq_ignore_ascii_case("manage")
+                        || grant == "*")
             })
     })
 }
@@ -23,7 +25,9 @@ pub(super) fn category_image_access() -> Signal<bool> {
     Signal::derive(move || {
         auth.client_scope().is_ready()
             && modules.as_ref().is_some_and(|modules| {
-                ["product", "taxonomy", "media"].iter().all(|module| modules.0.contains(*module))
+                ["product", "taxonomy", "media"]
+                    .iter()
+                    .all(|module| modules.0.contains(*module))
             })
             && auth.user().get().is_some_and(|user| {
                 has_permission(&user.permissions, "products", "manage")
@@ -49,9 +53,18 @@ pub(super) fn CategoryImageEditor(
     let save = StoredValue::new(t("product-category-image-save", "Save image"));
     let clear = StoredValue::new(t("product-category-image-clear", "Select no image"));
     let reload = StoredValue::new(t("product-category-image-reload", "Reload image"));
-    let loading = StoredValue::new(t("product-category-image-loading", "Loading category image…"));
-    let load_error = StoredValue::new(t("product-category-image-load-error", "Could not load the category image."));
-    let save_error = StoredValue::new(t("product-category-image-save-error", "Could not confirm the change. Reload the image before editing again."));
+    let loading = StoredValue::new(t(
+        "product-category-image-loading",
+        "Loading category image…",
+    ));
+    let load_error = StoredValue::new(t(
+        "product-category-image-load-error",
+        "Could not load the category image.",
+    ));
+    let save_error = StoredValue::new(t(
+        "product-category-image-save-error",
+        "Could not confirm the change. Reload the image before editing again.",
+    ));
     let saved_text = StoredValue::new(t("product-category-image-saved", "Category image saved."));
     let auth = use_auth();
     let access = category_image_access();
@@ -59,9 +72,12 @@ pub(super) fn CategoryImageEditor(
     let tenant = use_tenant();
     let preview_auth = auth.clone();
     let preview_allowed = Signal::derive(move || {
-        access.get() && preview_auth.client_scope().is_ready() && preview_auth.user().get().is_some_and(|user| {
-            has_permission(&user.permissions, "media", "read")
-        })
+        access.get()
+            && preview_auth.client_scope().is_ready()
+            && preview_auth
+                .user()
+                .get()
+                .is_some_and(|user| has_permission(&user.permissions, "media", "read"))
     });
     let picker_auth = auth.clone();
     let picker_allowed = Signal::derive(move || {
@@ -80,17 +96,29 @@ pub(super) fn CategoryImageEditor(
     // One request per editor instance at a time. Removing the selected category
     // disposes the signals; replies then cannot update a new editor instance.
     let run = Callback::new(move |is_write: bool| {
-        if busy.get_untracked() || !access.get_untracked() { return; }
+        if busy.get_untracked() || !access.get_untracked() {
+            return;
+        }
         let stamp = auth.client_scope_untracked();
-        let Some(actor) = auth.user().get_untracked().map(|user| user.id) else { return; };
+        let Some(actor) = auth.user().get_untracked().map(|user| user.id) else {
+            return;
+        };
         let tenant_slug = tenant.get_untracked();
         let tok = token.get_untracked();
         let (category, locale) = args.get_value();
         let baseline_at_dispatch = baseline.get_untracked();
         let change = if is_write {
-            let Some((_, snapshot)) = baseline_at_dispatch.as_ref() else { return; };
-            let Some(next) = draft.get_untracked() else { return; };
-            if next == snapshot.image_media_id || (next.is_some() && !picker_allowed.get_untracked()) { return; }
+            let Some((_, snapshot)) = baseline_at_dispatch.as_ref() else {
+                return;
+            };
+            let Some(next) = draft.get_untracked() else {
+                return;
+            };
+            if next == snapshot.image_media_id
+                || (next.is_some() && !picker_allowed.get_untracked())
+            {
+                return;
+            }
             Some((snapshot.revision.clone(), next))
         } else {
             baseline.set(None);
@@ -106,32 +134,58 @@ pub(super) fn CategoryImageEditor(
             let still_current = || {
                 busy.try_get_untracked() == Some(true)
                     && auth.client_scope_untracked() == stamp
-                    && auth.user().get_untracked().is_some_and(|user| user.id == actor)
+                    && auth
+                        .user()
+                        .get_untracked()
+                        .is_some_and(|user| user.id == actor)
                     && tenant.try_get_untracked() == Some(tenant_slug.clone())
                     && access.get_untracked()
             };
             let tenant_id = if is_write {
                 baseline_at_dispatch.map(|(tenant_id, _)| tenant_id)
             } else {
-                catalog_transport::fetch_bootstrap(tok.clone(), tenant_slug.clone()).await.ok()
-                    .filter(|bootstrap| bootstrap.me.id == actor
-                        && tenant_slug.as_ref().is_none_or(|slug| bootstrap.current_tenant.slug == *slug))
+                catalog_transport::fetch_bootstrap(tok.clone(), tenant_slug.clone())
+                    .await
+                    .ok()
+                    .filter(|bootstrap| {
+                        bootstrap.me.id == actor
+                            && tenant_slug
+                                .as_ref()
+                                .is_none_or(|slug| bootstrap.current_tenant.slug == *slug)
+                    })
                     .map(|bootstrap| bootstrap.current_tenant.id)
             };
-            if !still_current() { return; }
+            if !still_current() {
+                return;
+            }
             let result = if let Some(tenant_id) = tenant_id {
-                catalog_transport::request_category_image(tok, tenant_slug.clone(), tenant_id.clone(), actor.clone(), locale, category.clone(), change)
-                    .await.map(|snapshot| (tenant_id, snapshot))
+                catalog_transport::request_category_image(
+                    tok,
+                    tenant_slug.clone(),
+                    tenant_id.clone(),
+                    actor.clone(),
+                    locale,
+                    category.clone(),
+                    change,
+                )
+                .await
+                .map(|snapshot| (tenant_id, snapshot))
             } else {
                 Err(())
             };
-            if !still_current() { return; }
+            if !still_current() {
+                return;
+            }
             busy.set(false);
             match result {
-                Ok((tenant_id, snapshot)) if snapshot.category_id == category
-                    && snapshot.revision.bytes().all(|byte| byte.is_ascii_digit())
-                    && snapshot.revision.parse::<i64>().is_ok()
-                    && expected_media_id.as_ref().is_none_or(|expected| expected == &snapshot.image_media_id) => {
+                Ok((tenant_id, snapshot))
+                    if snapshot.category_id == category
+                        && snapshot.revision.bytes().all(|byte| byte.is_ascii_digit())
+                        && snapshot.revision.parse::<i64>().is_ok()
+                        && expected_media_id
+                            .as_ref()
+                            .is_none_or(|expected| expected == &snapshot.image_media_id) =>
+                {
                     baseline.set(Some((tenant_id, snapshot)));
                     draft.set(None);
                     saved.set(is_write);
@@ -147,10 +201,16 @@ pub(super) fn CategoryImageEditor(
         });
     });
     Effect::new(move |_| run.run(false));
-    let picker_disabled = Signal::derive(move || busy.get() || !picker_allowed.get() || baseline.get().is_none());
-    let save_disabled = Signal::derive(move || busy.get() || baseline.get().is_none_or(|(_, snapshot)| {
-        draft.get().is_none_or(|next| next == snapshot.image_media_id || (next.is_some() && !picker_allowed.get()))
-    }));
+    let picker_disabled =
+        Signal::derive(move || busy.get() || !picker_allowed.get() || baseline.get().is_none());
+    let save_disabled = Signal::derive(move || {
+        busy.get()
+            || baseline.get().is_none_or(|(_, snapshot)| {
+                draft.get().is_none_or(|next| {
+                    next == snapshot.image_media_id || (next.is_some() && !picker_allowed.get())
+                })
+            })
+    });
     let no_image = StoredValue::new(none);
     view! {
         <Card>
@@ -221,19 +281,29 @@ pub(super) fn CategoryImageEditor(
 /// One preview, owned by the current confirmed or draft selection. A response
 /// never crosses a disposed preview, an auth generation, or an expected tenant.
 #[component]
-fn CategoryMediaPreview(tenant_id: String, media_id: String, allowed: Signal<bool>) -> impl IntoView {
+fn CategoryMediaPreview(
+    tenant_id: String,
+    media_id: String,
+    allowed: Signal<bool>,
+) -> impl IntoView {
     let auth = use_auth();
     let token = use_token();
     let tenant = use_tenant();
     let locale = use_context::<UiRouteContext>().and_then(|context| context.locale);
     let loading = StoredValue::new(crate::i18n::t(
-        locale.as_deref(), "product-category-image-preview-loading", "Loading image preview…",
+        locale.as_deref(),
+        "product-category-image-preview-loading",
+        "Loading image preview…",
     ));
     let unavailable = StoredValue::new(crate::i18n::t(
-        locale.as_deref(), "product-category-image-preview-unavailable", "Image preview unavailable",
+        locale.as_deref(),
+        "product-category-image-preview-unavailable",
+        "Image preview unavailable",
     ));
     let image_label = StoredValue::new(crate::i18n::t(
-        locale.as_deref(), "product-category-image-title", "Category image",
+        locale.as_deref(),
+        "product-category-image-title",
+        "Category image",
     ));
     let ids = StoredValue::new((tenant_id, media_id));
     let generation = RwSignal::new(0_u64);
@@ -246,22 +316,37 @@ fn CategoryMediaPreview(tenant_id: String, media_id: String, allowed: Signal<boo
         let tenant_slug = tenant.get();
         let actor = auth.user().get().map(|user| user.id);
         let enabled = allowed.get();
-        let Some(next) = generation.get_untracked().checked_add(1) else { return; };
+        let Some(next) = generation.get_untracked().checked_add(1) else {
+            return;
+        };
         generation.set(next);
         loaded.set(None);
         image_failed.set(false);
         // No request for an unsigned actor or someone without Media read.
-        if !enabled || !stamp.is_ready() || actor.is_none() { return; }
+        if !enabled || !stamp.is_ready() || actor.is_none() {
+            return;
+        }
         let (tenant_id, media_id) = ids.get_value();
         let token = token.get_untracked();
         let auth = auth.clone();
         spawn_local(async move {
             let preview = rustok_media_admin::fetch_media_image_preview(
-                media_id, tenant_id, token, tenant_slug.clone(),
-            ).await.ok().flatten();
+                media_id,
+                tenant_id,
+                token,
+                tenant_slug.clone(),
+            )
+            .await
+            .ok()
+            .flatten();
             if generation.try_get_untracked() == Some(next)
                 && auth.client_scope_untracked() == stamp
-                && auth.user().try_get_untracked().flatten().map(|user| user.id) == actor
+                && auth
+                    .user()
+                    .try_get_untracked()
+                    .flatten()
+                    .map(|user| user.id)
+                    == actor
                 && tenant.try_get_untracked() == Some(tenant_slug.clone())
                 && allowed.try_get_untracked() == Some(true)
             {
@@ -271,21 +356,32 @@ fn CategoryMediaPreview(tenant_id: String, media_id: String, allowed: Signal<boo
     });
 
     move || {
-        let unavailable_view = || view! {
-            <p role="status" class="text-sm text-muted-foreground">{unavailable.get_value()}</p>
-        }.into_any();
+        let unavailable_view = || {
+            view! {
+                <p role="status" class="text-sm text-muted-foreground">{unavailable.get_value()}</p>
+            }
+            .into_any()
+        };
         let current_stamp = auth_for_view.client_scope();
-        if !allowed.get() || !current_stamp.is_ready() { return unavailable_view(); }
+        if !allowed.get() || !current_stamp.is_ready() {
+            return unavailable_view();
+        }
         match loaded.get() {
             Some((stamp, actor, tenant_slug, preview))
                 if stamp == current_stamp
                     && actor == auth_for_view.user().get().map(|user| user.id)
                     && tenant_slug == tenant.get() =>
             {
-                let Some(preview) = preview else { return unavailable_view(); };
+                let Some(preview) = preview else {
+                    return unavailable_view();
+                };
                 let has_filename = !preview.filename.is_empty();
                 let rendered_generation = generation.get_untracked();
-                let alt = if has_filename { String::new() } else { image_label.get_value() };
+                let alt = if has_filename {
+                    String::new()
+                } else {
+                    image_label.get_value()
+                };
                 view! {
                     <div class="flex items-center gap-3 min-w-0">
                         {if image_failed.get() { unavailable_view() } else { view! {
@@ -305,7 +401,8 @@ fn CategoryMediaPreview(tenant_id: String, media_id: String, allowed: Signal<boo
             }
             _ => view! {
                 <p role="status" class="text-sm text-muted-foreground">{loading.get_value()}</p>
-            }.into_any(),
+            }
+            .into_any(),
         }
     }
 }

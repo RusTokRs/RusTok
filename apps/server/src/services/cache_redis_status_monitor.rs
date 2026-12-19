@@ -106,7 +106,8 @@ pub async fn start_cache_redis_status_monitor(ctx: &ServerRuntimeContext, cache:
         return;
     };
     let stop = StopHandle::ensure(ctx);
-    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
+    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await
+    else {
         return;
     };
 
@@ -169,20 +170,20 @@ pub async fn start_cache_redis_status_monitor(ctx: &ServerRuntimeContext, cache:
 
 pub(crate) async fn take_tasks_for_shutdown(ctx: &ServerRuntimeContext) -> Vec<JoinHandle<()>> {
     let start_lock = ctx.shared_get_or_insert_with(CacheRedisStatusMonitorStartLock::default);
-    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
-    {
-        Ok(guard) => guard,
-        Err(_) => {
-            tracing::warn!(
-                "Timed out waiting for Cache Redis status monitor startup during shutdown"
-            );
-            crate::services::app_lifecycle::record_runtime_shutdown_failure(
-                ctx,
-                "Redis status startup barrier",
-            );
-            return Vec::new();
-        }
-    };
+    let mut start_guard =
+        match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await {
+            Ok(guard) => guard,
+            Err(_) => {
+                tracing::warn!(
+                    "Timed out waiting for Cache Redis status monitor startup during shutdown"
+                );
+                crate::services::app_lifecycle::record_runtime_shutdown_failure(
+                    ctx,
+                    "Redis status startup barrier",
+                );
+                return Vec::new();
+            }
+        };
     let mut tasks = std::mem::take(&mut *start_guard);
     if let Some(worker) = ctx.shared_take::<CacheRedisStatusMonitorHandle>() {
         tasks.extend(worker.take_task());
