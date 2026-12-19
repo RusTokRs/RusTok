@@ -267,8 +267,11 @@ For changes to a real cross-owner boundary, contributors MUST:
    contract first. Never turn a guest declaration into an ambient grant.
 4. Verify preset intent, the running build and actual binding, deployment
    readiness, tenant enablement, settings and caller authority separately.
-   Use an optional binding for a pair with no independent responsibility.
-   Test absence, revocation, incompatibility, failure and safe recovery.
+   Classify [dependencies by operation](docs/architecture/overview.md#optional-capabilities-by-operation)
+   before adding a lifecycle edge. Use an optional binding for a pair with
+   no independent responsibility. Test absence, revocation, incompatibility,
+   failure and safe recovery. For tenant-scoped withdrawal, verify that
+   unrelated operations and a second authorized tenant keep working.
 5. Record the [evidence for each claimed profile](docs/backend/module-backend-verification.md#external-contract-evidence)
    in the owner docs. A static `boundary_ready` rating alone cannot establish
    execution. The [unified plan](docs/research/fluid-backend-architecture-unified-plan.md#contract-first-delivery)

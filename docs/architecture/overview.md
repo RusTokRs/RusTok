@@ -161,6 +161,51 @@ should determine runtime size. The external package catalog is separate
 from the commerce marketplace for offers. See [Modules](./modules.md)
 for lifecycle and the [manifest guide](../modules/manifest.md) for build inputs.
 
+### Optional capabilities by operation
+
+Start with the smallest business operation that would lose a guarantee.
+Use the [dependency classification](./settings.md#dependency-and-capability-classification)
+before adding a manifest edge. If the owner has a valid operating mode
+without the provider, describe which operations still work. Independence
+from one provider says nothing about the owner's other prerequisites.
+
+| Consumer and operation | What remains available | What needs a separate decision |
+| --- | --- | --- |
+| [Digital Keys and Accounting](../../crates/modules/rustok-digital-key/docs/README.md#accounting-workspace) | Inventory, receipt and issue work without Accounting. Acquisition cost remains a stock fact. | Journal reads and posting have distinct grants. Flex adds annotations. Losing Flex alone leaves authorized journal access intact. |
+| [AI and Media](../../DECISIONS/2026-12-12-ai-owner-bindings.md) | Media accepts ordinary uploads without AI. | Generating and saving an image requires both owners, effective `media_images` intent and current permissions. Check before inference and again before import. A refusal at the second check prevents the Media write even if inference already ran. |
+| [Index selection](../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md) | Unrelated roots can keep serving. | A missing visibility check cannot be skipped to fill a page. Refuse the affected query if authorized selection, count and pagination cannot be guaranteed. |
+
+Both admin clients expose the Accounting section in Digital Keys conditionally.
+The [image task](../../crates/modules/rustok-ai/docs/README.md#integration-settings-for-blog-product-and-media)
+runs from AI admin. Adding that action inside Media is
+[planned editor work](../modules/module-presets-plan.md#810-optional-integrations-in-owner-editors).
+An editor action that starts an AI task which calls a Media import port
+does not require either module to depend on the other at startup. Check
+cycles in the required dependency graph separately from calls and event
+subscriptions. A handler that republishes its own trigger still needs a
+termination rule.
+
+For a tenant-scoped change, test the following sequence through the
+[normal consumer](../backend/module-backend-verification.md#external-contract-evidence).
+
+1. Enable the contribution for two tenants. Start work for the first,
+   then revoke its grant or disable its integration. Keep the shared
+   provider available to the second tenant. For example, changing
+   `media_images` for one tenant must leave the [shared AI workers](../../crates/modules/rustok-ai/README.md#purpose)
+   available to others.
+2. Refuse new protected calls in the revoked scope, including direct
+   requests and newly submitted jobs. Discard stale UI responses. Check
+   that cached data cannot cross tenant or permission boundaries. Preserve
+   unrelated work.
+3. Apply the owner's [in-flight and disable rules](./settings.md#tenant-integrations-and-contextual-capabilities).
+   Block unsafe withdrawal or drain pending work under those rules.
+   Preserve committed effects, receipts and outstanding delivery obligations.
+   Resolve an uncertain command by its original identity.
+4. Re-enable with fresh policy checks. Verify retained data, an unchanged
+   second tenant and zero duplicate effects. Exercise provider failure
+   separately. A timeout alone cannot establish absence or authorize a
+   fallback.
+
 ## UI and Transport Policy
 
 The [Rust UI package model](../UI/module-package-architecture.md#independent-packages-and-deployment)

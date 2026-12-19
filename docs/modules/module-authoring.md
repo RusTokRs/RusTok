@@ -15,7 +15,8 @@ If you need a short answer to the question "where to start", the order is:
 1. Identify the owner, real consumer, required operation and extension profile.
 2. Specify [the public contract](../backend/module-backend-architecture.md#publishing-a-contract)
    and expected behavior. Reuse an existing operation where possible.
-3. Bind the implementation, then compose any module-owned UI.
+3. Identify [what still works without each provider](../architecture/overview.md#optional-capabilities-by-operation).
+   Bind the implementation, then compose any module-owned UI.
 4. Exercise the supported paths and publish the evidence with the owner docs.
 
 ## Select an extension profile

@@ -1970,6 +1970,55 @@ no known unresolved in-scope defects, all inventory entries accounted for, and
 the maintainer can make a production-readiness decision based on evidence.
 Do not keep adding rules indefinitely after the agreed scope is complete.
 
+## Proposed module boundary diagnostics
+
+This proposal sits outside D00–D09. It adds no active rule, scan mode or
+CI requirement. The question for each finding is which published operation
+the consumer bypassed and what evidence supports that conclusion.
+
+Start with the [SEO and Media import case](../../../../docs/standards/logic-hygiene-patterns.md#p-optional-owner-port-edge--keep-optional-provider-implementations-out-of-consumers).
+Keep a fixture where SEO depends on `rustok-media-ports` alone. Pair it
+with the former re-export through `rustok-media` that forced the runtime
+into a build intended to omit Media. A text match on `media` flags both.
+
+Use the existing [dependency guard](../../../../scripts/architecture_dependency_guard.py)
+and its `--fba-inventory` output to locate candidates. Compare the selected
+normal/build Cargo tree with the owner's contract and a build omitting the
+provider. The inventory includes optional and target-specific declarations.
+It cannot establish what ran. Reuse manifest validation for dependency
+closure and cycles. Keep ownership and dependency policy with their
+existing authorities.
+
+Include a fixture with incomplete profile coverage. For example,
+[Marketplace Listing](../../../../crates/modules/rustok-marketplace-listing/rustok-module.toml)
+declares its admin UI in a package selected by the
+[Marketplace composition](../../../../modules.marketplace.toml). An inventory
+that omits that profile cannot conclude that the package lacks a declaration.
+Report which manifests were examined. Check whether a particular build
+should link that UI separately.
+
+| Review question | Evidence to investigate | Valid case to protect |
+| --- | --- | --- |
+| Did a consumer reach into another owner? | Trace a private repository, entity, SQL statement or object key to its owner and caller. | A published port or [owner-supplied SQL in an authorized Index snapshot](../../../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md). |
+| Is a requirement hidden or cyclic? | Show the missing mandatory declaration or the closed path of required activation edges in the selected manifest. | A typed contract dependency, event subscription or callback can exist without a lifecycle edge. |
+| Does a contribution break its extension point? | Compare the actual binding with declared versions, cardinality, selection and behavior when absent. Check for supplier-specific dispatch in a shared host. | Generated composition, a named owner adapter or multiple contributors where the owner allows them. |
+| Can a disabled or unauthorized caller still act? | Trace the protected effect and the enforcement point. Check stale grants, cross-tenant cache reuse and queued work with [consumer tests](../../../../docs/architecture/overview.md#optional-capabilities-by-operation). | Enforcement may happen in an owner port. Recovery of a committed receipt can be legitimate under current authority. |
+
+Report the consumer, owner, operation, profile, source location, evidence,
+confidence and remaining verification. Unresolved macros, indirect calls
+and unknown configuration leave the relevant question open. A missing
+local guard alone cannot prove an authorization bypass. Keep the existing
+incomplete-scan exit rules. Default to reporting. A reviewer decides on
+remediation after inspecting the owner contract. Never rewrite business
+logic, grants or lifecycle dependencies automatically.
+
+Before proposing enforcement, run a confirmed violation, a permitted
+counterexample and an unresolved case for each supported check. Record
+detected and missed violations, false positives and unresolved cases
+separately. Require detection of every confirmed fixture, zero false
+positives on permitted fixtures and zero definitive verdicts on unresolved
+fixtures. Report gaps in runtime coverage independently of static results.
+
 ## Verification contract
 
 Use the workspace toolchain and root directory. At minimum for affected code:
