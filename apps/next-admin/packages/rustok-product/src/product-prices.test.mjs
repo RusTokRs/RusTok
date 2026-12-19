@@ -44,6 +44,7 @@ function loadSave(rows, overrides = {}) {
     formSku: 'SKU',
     formBarcode: '',
     formShippingProfile: '',
+    formImageId: null,
     formPolicy: 'deny',
     editingVariant: {
       id: 'variant',
@@ -94,6 +95,31 @@ test('existing variant edit round-trips exact major-unit prices and explicit com
   ]);
   assert.equal(state.open, false);
   assert.equal(state.busy, false);
+});
+
+test('an unchanged variant image is omitted from a price patch', async () => {
+  const imageId = '00000000-0000-0000-0000-000000000001';
+  const { state, save } = loadSave(
+    [{ currencyCode: 'USD', amount: '12.50', compareAtAmount: '' }],
+    {
+      formImageId: imageId,
+      editingVariant: {
+        id: 'variant',
+        sku: 'SKU',
+        imageId,
+        inventoryQuantity: 2,
+        inventoryPolicy: 'deny',
+        prices: []
+      }
+    }
+  );
+  await save();
+  assert.deepEqual(state.writes, [
+    ['variant', {
+      prices: [{ currencyCode: 'USD', amount: '12.5', compareAtAmount: null }]
+    }]
+  ]);
+  assert.equal(state.open, false);
 });
 
 test('invalid amounts cannot turn into a zero-price write or close the editor', async () => {

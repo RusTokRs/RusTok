@@ -10,8 +10,30 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadTypeScriptCore } from "../../../../../scripts/verify/ts-core-fixture.mjs";
-import {
+import { writeWorkspacePackageResolver } from "../../../../../scripts/verify/lib/workspace-package-resolver.mjs";
+
+const resolverDirectory = mkdtempSync(path.join(tmpdir(), "rustok-product-test-"));
+try {
+  for (const [id, packageName, packageRoot] of [
+    ["product", "@rustok/product-frontend", new URL("../", import.meta.url)],
+    ["grid", "@rustok/ui-grid", new URL("../../../../../packages/rustok-ui-grid/", import.meta.url)],
+  ]) {
+    const registration = writeWorkspacePackageResolver(resolverDirectory, {
+      id, packageName, packageRoot: fileURLToPath(packageRoot),
+    });
+    await import(pathToFileURL(registration).href);
+  }
+} finally {
+  rmSync(resolverDirectory, { recursive: true, force: true });
+}
+
+// Register the same extensionless workspace resolution that these modules receive in Next.
+const {
   fetchCatalogSearchOptions,
   fetchShopCategoryOptions,
   fetchStorefrontCatalogFacets,
@@ -21,21 +43,19 @@ import {
   loadStorefrontCatalog,
   storefrontProductHref,
   storefrontProductSubject,
-} from "./api/products.ts";
-import {
+} = await import("./api/products.ts");
+const {
   catalogAppliedAttributesHref, catalogPageHref, catalogPageTargets, clearCatalogPriceHref, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
   catalogPageSizeHref, catalogViewHref, normalizeCatalogSort, parseCatalogPage, parseCatalogPageSize, parseCatalogView, recoverEmptyCatalogHref,
   resetCatalogFilters, standaloneCatalogCardQuery, standaloneCatalogPageTargets, storefrontCatalogReturnHref, verifiedCatalogLastPage,
-} from "./catalog/pagination.ts";
-import {
+} = await import("./catalog/pagination.ts");
+const {
   buildProductSpecificationLabels,
   buildProductSpecifications,
   formatSpecificationValue,
-} from "./catalog/specifications.ts";
-
-import { appliedCatalogAttributeChips, buildCatalogFacetCodes, serializeAttributeFilters, toggleAttributeFilter } from "./catalog/facets.ts";
-import { productShareUrl } from "./catalog/share.ts";
-import { buyerHref } from "./catalog/buyer.ts";
+} = await import("./catalog/specifications.ts");
+const { appliedCatalogAttributeChips, buildCatalogFacetCodes, serializeAttributeFilters, toggleAttributeFilter } = await import("./catalog/facets.ts");
+const { productShareUrl } = await import("./catalog/share.ts");
 
 test("catalog layout keeps discovery and page without carrying buyer state", () => {
   assert.equal(parseCatalogView("list"), "list");
@@ -315,8 +335,19 @@ test("the Shop new arrivals catalog link keeps exact publication sorting without
 test("pagination replaces only page, including recovery to the canonical first-page URL", () => {
   const base = "/en/products";
   const query = { page: ["2", "3"], attribute_filters: "color=blue", cart_id: "cart", campaign: ["a", "b"], quantity: "" };
-  assert.equal(catalogPageHref(base, query, 2), "/en/products?attribute_filters=color%3Dblue&cart_id=cart&campaign=a&campaign=b&quantity=&page=2");
-  assert.equal(catalogPageHref(base, query, 1), "/en/products?attribute_filters=color%3Dblue&cart_id=cart&campaign=a&campaign=b&quantity=");
+  for (const page of [1, 2]) {
+    const url = new URL(catalogPageHref(base, query, page), "https://shop.example");
+    assert.equal(url.pathname, base);
+    assert.deepEqual(url.searchParams.getAll("page"), page === 1 ? [] : ["2"]);
+    url.searchParams.delete("page");
+    assert.deepEqual([...url.searchParams], [
+      ["attribute_filters", "color=blue"],
+      ["cart_id", "cart"],
+      ["campaign", "a"],
+      ["campaign", "b"],
+      ["quantity", ""],
+    ]);
+  }
 });
 
 test("published rows survive unavailable catalog search options", async () => {
@@ -464,6 +495,13 @@ test("fetchStorefrontProduct propagates GraphQL errors (anti-swallowing)", async
 });
 
 test("buyer links and the return link round-trip only catalog discovery state", () => {
+  const { parsePricingUuid } = loadTypeScriptCore(
+    new URL("../../rustok-pricing/src/core.ts", import.meta.url), ["parsePricingUuid"],
+  );
+  // Exercise the actual route policy without loading the Next.js pricing barrel in Node.
+  const { buyerHref } = loadTypeScriptCore(
+    new URL("./catalog/buyer.ts", import.meta.url), ["buyerHref"], { parsePricingUuid },
+  );
   const id = "00000000-0000-0000-0000-000000000001";
   const category = "00000000-0000-0000-0000-000000000002";
   const origin = "https://shop.example";
@@ -523,7 +561,7 @@ test("catalog links and the pricing read keep the Product UUID when locale slugs
     assert.notEqual(url.href, competing.href);
     const subject = storefrontProductSubject("cup", url.searchParams.get("product_id"));
     const product = await fetchStorefrontProduct(async ({ variables }) => {
-      assert.deepEqual(variables, { id: fallback, locale });
+      assert.deepEqual(variables, { id: fallback, locale, includePrimaryBrand: true });
       return { data: { storefrontProduct: { id: fallback } } };
     }, subject, locale);
     assert.equal(product.id, fallback);

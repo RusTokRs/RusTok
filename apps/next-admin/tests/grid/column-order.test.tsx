@@ -101,10 +101,11 @@ test('static and paginated admin grids move their own columns and reset only ord
     });
     assert.equal(document.activeElement, element);
   };
-  const reset = () =>
-    [...document.querySelectorAll('button')].find(
+  const resetButtons = () =>
+    [...document.querySelectorAll('button')].filter(
       (element) => element.textContent === 'Вернуть исходный порядок столбцов'
     );
+  const reset = () => resetButtons()[0];
   const original = ['Ada', 'Editor', 'Active', 'Edit'];
   try {
     await render(true, false);
@@ -215,10 +216,15 @@ test('static and paginated admin grids move their own columns and reset only ord
     });
     assert.equal(hit.hasAttribute('data-drop-target'), true);
     await render(false);
-    assert.deepEqual(cells(0), ['Ada', 'Active', 'Edit']);
+    // The static layout reconciles its saved order; the unkeyed server table
+    // returns to declaration order. Neither may keep the removed column.
+    assert.deepEqual(cells(0), ['Active', 'Ada', 'Edit']);
     assert.deepEqual(cells(1), ['Ada', 'Active', 'Edit']);
-    assert.equal(reset(), undefined);
+    for (const index of [0, 1]) assert.equal(grip(index, 'role'), null);
     assert.equal(hit.hasAttribute('data-drop-target'), false);
+    assert.equal(resetButtons().length, 1);
+    await act(async () => reset()!.click());
+    assert.deepEqual(cells(0), ['Ada', 'Active', 'Edit']);
     const replacement = grip(0, 'name');
     replacement.setPointerCapture = () => {};
     replacement.hasPointerCapture = () => true;

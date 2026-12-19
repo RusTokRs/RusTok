@@ -52,6 +52,7 @@ function loadHandler(overrides = {}) {
   const context = {
     Error,
     recoveryReady: true,
+    peerWriteConflict: false,
     variantRecoveryReady: true,
     variantRecoveryError: null,
     pendingVariantOperation: null,
@@ -190,6 +191,7 @@ test('status stays unchanged until the owner response arrives', async () => {
 
 for (const [name, overrides] of [
   ['busy', { isSaving: true }],
+  ['peer write conflict', { peerWriteConflict: true }],
   ['new', { isNew: true }],
   ['missing owner callback', { onChangeStatus: undefined }],
   ['loading variant recovery', { variantRecoveryReady: false }],
