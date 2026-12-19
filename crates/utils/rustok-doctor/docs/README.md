@@ -99,6 +99,8 @@ also checks otherwise unchanged Rust files governed by the affected manifest.
 A nested crate with the same manifest dependency context in both snapshots
 is not pulled in by its parent's change. Changes to its own development-only
 dependency set or source files still trigger a scan in their own right.
+Paths from the base tree whose directory was replaced by a file count as
+deleted, not as scan errors.
 
 The scanner compares the two versions of each file in the same worker,
 rather than retaining every baseline finding until the current scan completes.

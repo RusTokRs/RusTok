@@ -759,6 +759,32 @@ participated. The manifest edit was a selection probe, not an application
 change. No rule IDs, gate thresholds or CI workflow changed; broader D09
 acceptance remains open.
 
+#### Production rollout: handle removed directories replaced by files
+
+Input main: `08b8333b73c4fcd7f61c932bc17baac5f81c1565`. A directory
+present in the base but replaced by a regular file made metadata
+lookups for its old Cargo manifest or Rust files fail with
+`NotADirectory`. A manifest-only `--only-new` scan stopped before
+reporting still-relevant source findings. Treat that lookup result as
+an absent path, as with `NotFound`. Other I/O errors and malformed
+manifests still stop the scan.
+
+The regression checks an old nested manifest and a manifest-less
+subdirectory in the same change. The surviving file still triggers
+`P-DEV-DEP-PROD-LEAK` (exit 1, previously exit 2). It checks
+`--changed` and `--diff HEAD` before and after staging, and
+`--diff HEAD^` after commit. Five targeted CLI tests passed.
+
+In an isolated snapshot of the real Product sources, add
+`pretty_assertions = "1"` to the outer `[dev-dependencies]` and
+replace `admin/` and `examples/` with plain files. Under
+`--diff HEAD --only-new --strict --json`, the prior binary stopped on
+the retired admin manifest (exit 2). The new report covers 212 Rust
+files, omits 60 baseline matches and reports no new findings or
+incomplete parses (exit 0). JSON matches across one and four workers
+and against the ordinary directory deletion control. No product
+files, rules, gate thresholds or CI workflow changed.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

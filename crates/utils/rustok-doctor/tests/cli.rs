@@ -2033,6 +2033,67 @@ fn manifest_only_baseline_stops_at_unchanged_nested_crates() {
 }
 
 #[test]
+fn manifest_only_baseline_skips_removed_directories_replaced_with_files() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let regular = "[dependencies]\nhelper = '1'\n";
+    for path in ["owner/src", "owner/retired/src", "owner/folded"] {
+        fs::create_dir_all(root.join(path)).unwrap();
+        fs::write(root.join(path).join("lib.rs"), "use helper::Thing;\n").unwrap();
+    }
+    for path in ["owner", "owner/retired"] {
+        fs::write(root.join(path).join("Cargo.toml"), regular).unwrap();
+    }
+
+    let commit = |message| {
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Doctor Test",
+                "-c",
+                "user.email=doctor@example.invalid",
+                "commit",
+                "-qm",
+                message,
+            ],
+        );
+    };
+    git(root, &["add", "--", "owner"]);
+    commit("baseline");
+
+    for path in ["owner/retired", "owner/folded"] {
+        fs::remove_dir_all(root.join(path)).unwrap();
+        fs::write(root.join(path), "retired scope\n").unwrap();
+    }
+    fs::write(
+        root.join("owner/Cargo.toml"),
+        "[dev-dependencies]\nhelper = '1'\n",
+    )
+    .unwrap();
+
+    let assert_report = |selector: &[&str]| {
+        let args = [selector, &["--only-new", "--strict", "--json"]].concat();
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["scanned_files"], 1);
+        assert_eq!(report["ast_parse_failures"], json!([]));
+        assert_eq!(report["total_findings"], 1);
+        assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+        assert_eq!(report["findings"][0]["file"], "owner/src/lib.rs");
+    };
+    assert_report(&["--changed"]);
+    assert_report(&["--diff", "HEAD"]);
+    git(root, &["add", "--all", "--", "owner"]);
+    assert_report(&["--changed"]);
+    assert_report(&["--diff", "HEAD"]);
+    commit("replace retired directories with plain files");
+    assert_report(&["--diff", "HEAD^"]);
+}
+
+#[test]
 fn only_new_preserves_distinct_dependency_causes_on_unchanged_or_renamed_lines() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
@@ -418,7 +418,11 @@ fn is_working_file(root: &Path, path: &Path) -> Result<bool, String> {
     let file = root.join(path);
     match file.symlink_metadata() {
         Ok(metadata) => Ok(metadata.is_file()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        // An old tree path may now sit below a regular file that replaced
+        // its directory. In the working snapshot that path no longer exists.
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(false)
+        }
         Err(error) => Err(format!("{}: {error}", file.display())),
     }
 }
