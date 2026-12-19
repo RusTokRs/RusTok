@@ -50,10 +50,21 @@ Apply the following checks within gates 2–4 as affected contracts change.
 | Profile | Observed output at `42a339ee15` | Work and acceptance |
 | --- | --- | --- |
 | Identity and `--local-records` | Neither preview creates a ports package or a service. | Keep these controls minimal. No fictitious consumer, permission, endpoint or empty contract. |
-| Embedded owner publishing a typed operation | The [renderer](../src/scaffold/fba.rs) currently emits the record contract together with the service when `--fba-resource` is present. | Support a real embedded consumer of `RecordPort` without requiring a network profile. Share DTOs, errors, checks and owner logic with the service profile. No duplicate module identity. |
+| Embedded owner publishing a typed operation | At this baseline, the [renderer](../src/scaffold/fba.rs) emitted the record contract together with the service. | P1 localized records: `--local-records --fba-resource <Variant> --fba-embedded` emits only the portable contract and embedded adapter. DTOs, errors, checks and owner logic are shared with the service profile. No duplicate module identity. |
 | Embedded publication | The [manifest renderer](../src/scaffold/backend.rs) links Cache and Search implementation packages. Storefront wiring also declares optional Index. | Migrate the [public reader](../src/scaffold/persistence/public_list.rs.in) to selected owner contracts. Verify exact authorized browse pages, ranked Search and cache isolation. Record missing operations with their owners. |
 | Transactional publication | The [template](../src/scaffold/persistence/publication.rs.in) calls `OutboxEventWriter` directly. | Use the [selected Events writer](../../docs/architecture/event-flow-contract.md) in the owner transaction. Check rollback, duplicate delivery and distinct Index and Search refresh effects where selected. Verify Outbox and PostgreSQL Iggy separately, including zero new `sys_events` rows for Iggy. Keep operation receipts distinct. |
 | Existing `--fba-resource` profiles | Local records and publication both generate `ports/`, opt-in gRPC adapters and `src/bin/service.rs`. | Retain service coverage. Compare the same embedded and remote cases, including actor and tenant denial, revision conflicts, timeout after commit and replay. No silent local retry on remote failure. |
+
+**P1 scope.** The affected fixtures are private local records (control),
+embedded `RecordPort` and the existing record service (regression).
+Run `cargo xtask module verify-scaffold --record-ports-only` to verify
+alias previews, validated apply, the localized record service scenarios
+and a distinct consumer that resolves only the portable contract. The
+private profile does not publish ports. The service and embedded profiles
+use the same actor, tenant, deadline, revision and retry checks. The
+fixture is not independent package release or publication evidence.
+Cache, Search, Index and Events consumer migration and selected lifecycle
+composition remain open.
 
 **Acceptance for newly generated modules**
 

@@ -309,8 +309,18 @@ impl ProductCatalogReadRuntime {
         let started = std::time::Instant::now();
         tokio::time::timeout(budget, async {
             context.deadline_ms = Some(budget.as_millis() as u64);
-            let Some(mut product) = self.read_port
-                .read_storefront_product_projection(context.clone(), request).await? else {
+            let projection_started = tracing::enabled!(
+                target: "rustok_product::storefront_detail_profile", tracing::Level::DEBUG
+            ).then(std::time::Instant::now);
+            let projected = self.read_port
+                .read_storefront_product_projection(context.clone(), request).await?;
+            if let Some(projection_started) = projection_started {
+                tracing::debug!(target: "rustok_product::storefront_detail_profile",
+                    phase = "product_projection",
+                    elapsed_us = projection_started.elapsed().as_micros() as u64,
+                    "Storefront detail phase");
+            }
+            let Some(mut product) = projected else {
                 return Ok(None);
             };
             if product.id.is_nil() || expected.is_some_and(|expected| expected != product.id)

@@ -10,7 +10,8 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline]";
+pub(crate) const USAGE: &str =
+    "cargo xtask module verify-scaffold [--offline] [--record-ports-only]";
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -20,17 +21,24 @@ const MODES: [(&str, &str, &[&str]); 4] = [
 ];
 
 pub(crate) fn command(args: &[String]) -> Result<()> {
-    let offline = match args {
-        [] => false,
-        [option] if option == "--offline" => true,
-        [option] if option == "--help" => {
-            println!("{USAGE}");
-            return Ok(());
+    if args == ["--help"] {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let mut offline = false;
+    let mut record_ports_only = false;
+    for arg in args {
+        match arg.as_str() {
+            "--offline" if !offline => offline = true,
+            "--record-ports-only" if !record_ports_only => record_ports_only = true,
+            _ => anyhow::bail!("Usage: {USAGE}"),
         }
-        _ => anyhow::bail!("Usage: {USAGE}"),
-    };
+    }
     let root = workspace_root();
-    let target = root.join("target/scaffold-matrix");
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || root.join("target/scaffold-matrix"),
+        |path| root.join(path),
+    );
     fs::create_dir_all(&target)?;
     let lock = fs::OpenOptions::new()
         .create(true)
@@ -52,10 +60,17 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         cargo: std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
         offline,
     };
-    matrix.run(&scratch.root)?;
-    println!(
-        "Scaffold matrix passed for all four modes, localized storage, admin and storefront packages, and the module-local CLI."
-    );
+    println!("Building the scaffold CLI from the source snapshot");
+    matrix.cargo("build", &["-p", "xtask", "--locked"])?;
+    if record_ports_only {
+        matrix.record_ports(&scratch.root)?;
+        println!("Scaffold record ports matrix passed: private, embedded, and service (3/3).");
+    } else {
+        matrix.run(&scratch.root)?;
+        println!(
+            "Scaffold matrix passed for all four modes, localized storage, record ports, admin and storefront packages, and the module-local CLI."
+        );
+    }
     Ok(())
 }
 
@@ -68,9 +83,6 @@ struct Matrix {
 
 impl Matrix {
     fn run(&self, scratch: &Path) -> Result<()> {
-        println!("Building the scaffold CLI from the source snapshot");
-        self.cargo("build", &["-p", "xtask", "--locked"])?;
-
         let rejected = ["scaffold", "scaffold_matrix_with_db", "--with-db"];
         self.unchanged(
             &rejected,
@@ -170,24 +182,7 @@ impl Matrix {
             "The composed migration must retain its generated module owner"
         );
 
-        self.xtask(&[
-            "scaffold",
-            "scaffold_matrix_local_records",
-            "--with-db",
-            "--entity",
-            "record",
-            "--local-records",
-        ])?;
-        self.xtask(&[
-            "scaffold",
-            "scaffold_matrix_fba",
-            "--with-db",
-            "--entity",
-            "record",
-            "--local-records",
-            "--fba-resource",
-            "Posts",
-        ])?;
+        self.record_ports(scratch)?;
         self.xtask(&[
             "scaffold",
             "scaffold_matrix_publication_service",
@@ -203,11 +198,9 @@ impl Matrix {
             "test",
             &[
                 "-p",
-                "rustok-scaffold-matrix-fba",
-                "-p",
                 "rustok-scaffold-matrix-publication-service",
                 "--features",
-                "service,grpc-client,rustok-scaffold-matrix-publication-service/graphql",
+                "service,grpc-client,graphql",
                 "--test",
                 "fba",
             ],
@@ -226,7 +219,6 @@ impl Matrix {
             "rustok-scaffold-matrix-dual",
             "rustok-scaffold-matrix-localized",
             "rustok-scaffold-matrix-localized-cli",
-            "rustok-scaffold-matrix-local-records",
         ];
         let ui_packages = [
             "rustok-scaffold-matrix-admin-admin",
@@ -288,6 +280,154 @@ impl Matrix {
             )?;
         }
         self.check_distribution()?;
+        Ok(())
+    }
+
+    fn record_ports(&self, scratch: &Path) -> Result<()> {
+        const PRIVATE: &str = "rustok-scaffold-matrix-local-records";
+        const EMBEDDED: &str = "rustok-scaffold-matrix-embedded-records";
+        const SERVICE: &str = "rustok-scaffold-matrix-fba";
+        const PORTS: &str = "rustok-scaffold-matrix-embedded-records-ports";
+        let flags = ["--with-db", "--entity", "record", "--local-records"];
+        for (slug, options) in [
+            ("scaffold_matrix_local_records", [].as_slice()),
+            (
+                "scaffold_matrix_embedded_records",
+                ["--fba-resource", "Posts", "--fba-embedded"].as_slice(),
+            ),
+            (
+                "scaffold_matrix_fba",
+                ["--fba-resource", "Posts"].as_slice(),
+            ),
+        ] {
+            let args = [&[slug], flags.as_slice(), options].concat();
+            let preview = [&["scaffold"], args.as_slice(), &["--dry-run"]].concat();
+            let alias = [&["module", "new"], args.as_slice(), &["--dry-run"]].concat();
+            let first = self.xtask_process(&preview).output()?;
+            let second = self.xtask_process(&alias).output()?;
+            ensure!(
+                first.status.success() && second.status.success() && first.stdout == second.stdout,
+                "Record scaffold aliases did not produce the same preview for {slug}: {} / {}",
+                String::from_utf8_lossy(&first.stderr),
+                String::from_utf8_lossy(&second.stderr),
+            );
+            self.xtask(&[&["module", "new"], args.as_slice()].concat())?;
+        }
+        let modules = self.source.join("crates/modules");
+        let private = modules.join(PRIVATE);
+        let embedded = modules.join(EMBEDDED);
+        ensure!(
+            !private.join("ports").exists(),
+            "Private records published a ports package"
+        );
+        for relative in [
+            "src/bin/service.rs",
+            "ports/build.rs",
+            "ports/proto",
+            "ports/src/grpc",
+        ] {
+            ensure!(
+                !embedded.join(relative).exists(),
+                "Embedded scaffold emitted {relative}"
+            );
+        }
+        self.cargo("test", &["-p", PRIVATE, "-p", EMBEDDED])?;
+        self.cargo(
+            "test",
+            &[
+                "--locked",
+                "-p",
+                SERVICE,
+                "--features",
+                "service,grpc-client",
+                "--test",
+                "fba",
+            ],
+        )?;
+
+        let consumer = scratch.join("portable-consumer");
+        fs::create_dir(&consumer)?;
+        fs::create_dir(consumer.join("src"))?;
+        fs::copy(self.source.join("Cargo.lock"), consumer.join("Cargo.lock"))?;
+        let mut consumer_manifest = format!(
+            "[workspace]\n[package]\nname = \"scaffold-port-consumer\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[dependencies]\n{PORTS} = {{ path = \"../ws/crates/modules/{EMBEDDED}/ports\" }}\n"
+        );
+        // Cargo ignores patches declared by a path dependency's workspace.
+        // Keep the host's pinned Fluent implementations, without adding any
+        // new direct dependency to the independent consumer.
+        let workspace: toml::Value =
+            toml::from_str(&fs::read_to_string(self.source.join("Cargo.toml"))?)?;
+        if let Some(patches) = workspace
+            .get("patch")
+            .and_then(|patch| patch.get("crates-io"))
+        {
+            for name in ["fluent-bundle", "fluent-syntax"] {
+                if let Some(path) = patches
+                    .get(name)
+                    .and_then(|entry| entry.get("path"))
+                    .and_then(toml::Value::as_str)
+                {
+                    if !consumer_manifest.contains("[patch.crates-io]") {
+                        consumer_manifest.push_str("\n[patch.crates-io]\n");
+                    }
+                    let path = toml::Value::String(format!("../ws/{path}"));
+                    consumer_manifest.push_str(&format!("{name} = {{ path = {path} }}\n"));
+                }
+            }
+        }
+        fs::write(consumer.join("Cargo.toml"), consumer_manifest)?;
+        fs::write(
+            consumer.join("src/lib.rs"),
+            r#"use rustok_scaffold_matrix_embedded_records_ports::{RecordOperation, RecordPort, SaveTitle};
+
+pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
+    RecordOperation::Create(SaveTitle { locale: "en".into(), title: "Consumer".into() })
+}
+"#,
+        )?;
+        let manifest = consumer.join("Cargo.toml");
+        let manifest = manifest
+            .to_str()
+            .context("Consumer manifest path is not UTF-8")?;
+        self.cargo("check", &["--manifest-path", manifest])?;
+        let tree = self
+            .cargo_process("tree")
+            .args([
+                "--locked",
+                "--manifest-path",
+                manifest,
+                "--edges",
+                "normal,build",
+                "--prefix",
+                "none",
+                "--format",
+                "{p}",
+            ])
+            .output()?;
+        ensure!(
+            tree.status.success(),
+            "Cannot resolve consumer dependencies: {}",
+            String::from_utf8_lossy(&tree.stderr)
+        );
+        let packages = String::from_utf8(tree.stdout)?;
+        for forbidden in [
+            EMBEDDED,
+            "sea-orm",
+            "sqlx",
+            "sqlx-core",
+            "tonic",
+            "prost",
+            "rustok-core",
+            "rustok-runtime",
+            "rustok-outbox-storage",
+        ] {
+            ensure!(
+                !packages
+                    .lines()
+                    .any(|line| line.split_whitespace().next() == Some(forbidden)),
+                "Portable consumer resolved forbidden dependency {forbidden}"
+            );
+        }
         Ok(())
     }
 
@@ -392,19 +532,23 @@ impl Matrix {
         Ok(())
     }
 
-    fn cargo(&self, command: &str, args: &[&str]) -> Result<()> {
+    fn cargo_process(&self, command: &str) -> Command {
         let mut process = Command::new(&self.cargo);
         process
             .current_dir(&self.source)
             .env("SQLX_OFFLINE", "true")
-            .arg(command)
-            .arg("--target-dir")
-            .arg(&self.target);
+            .env("CARGO_TARGET_DIR", &self.target)
+            .arg(command);
         if self.offline {
             process.arg("--offline");
         }
-        process.args(args);
-        let status = process
+        process
+    }
+
+    fn cargo(&self, command: &str, args: &[&str]) -> Result<()> {
+        let status = self
+            .cargo_process(command)
+            .args(args)
             .status()
             .context("Cannot invoke Cargo for the scaffold matrix")?;
         ensure!(

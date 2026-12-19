@@ -9,17 +9,13 @@ description = "Published record contract for __PACKAGE__"
 [lints]
 workspace = true
 
-[features]
-default = []
-grpc-client = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "dep:tokio"]
-grpc-server = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "dep:sha2", "dep:subtle"]
-
 [dependencies]
 async-trait.workspace = true
 rustok-api.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+# @grpc
 tonic = { workspace = true, optional = true, features = ["tls-ring", "tls-webpki-roots"] }
 tokio = { workspace = true, optional = true }
 tonic-prost = { workspace = true, optional = true }
@@ -30,3 +26,8 @@ subtle = { version = "2", optional = true }
 [build-dependencies]
 protoc-bin-vendored = { workspace = true, optional = true }
 tonic-prost-build = { workspace = true, optional = true }
+
+[features]
+default = []
+grpc-client = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "dep:tokio"]
+grpc-server = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "dep:sha2", "dep:subtle"]

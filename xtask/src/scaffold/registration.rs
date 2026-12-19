@@ -413,6 +413,7 @@ mod scaffold_registration_tests {
             entity: None,
             local_records: false,
             fba_resource: None,
+            fba_embedded: false,
             admin_resource: None,
             with_public_cache: false,
             ui: ScaffoldUi::None,

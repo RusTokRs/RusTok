@@ -66,8 +66,9 @@ does not translate local Cargo execution into that evidence.
 The [native scaffolding plan](./docs/implementation-plan.md) records the current
 review, remaining production blockers, owners and ordered acceptance gates.
 See [public contract migration](./docs/implementation-plan.md#public-contract-migration)
-for the current embedded dependency gaps. Today `--fba-resource` emits both
-the record contract and service sources. The service is feature-gated.
+for the current embedded dependency gaps. A private record has no ports package.
+A headless record owner with a consumer can publish only the portable port;
+the service profile adds opt-in gRPC adapters to the same contract.
 
 `cargo xtask scaffold <slug>` (or `cargo xtask module new <slug>`) **improves the existing native module scaffolding**. The default creates a draft native runtime identity, not a production-ready FBA/FFA implementation. The target contract is in [Backend Module Implementation Guide](../docs/backend/module-backend-implementation.md#scaffold-profiles-and-generation-contract).
 
@@ -146,7 +147,25 @@ checks and the platform locale fallback. The profile omits publication,
 Outbox, public Search and Index, Cache, GraphQL and UI packages. Connect a
 capability when the owner has a consumer for it.
 
-Add `--fba-resource Posts` to generate the separate-process record capability.
+For one real embedded consumer, add `--fba-resource Posts --fba-embedded`:
+
+```sh
+cargo xtask module new warehouse_notes --with-db --entity note --local-records --fba-resource Posts --fba-embedded
+cargo test -p rustok-warehouse-notes --test embedded_record_port
+```
+
+The host binds `EmbeddedRecords` to a dedicated service actor and tenant
+allowlist. The consumer imports only `rustok-warehouse-notes-ports`; the
+owner alone owns persistence and durable operation receipts. The generated
+package has no gRPC, protobuf build or service target. The two scaffold
+aliases accept the same flags.
+
+Use `cargo xtask module verify-scaffold --record-ports-only` for the
+disposable private, embedded and service fixtures plus the separate Cargo
+consumer. This verifies the localized record fixture, not publication
+owner migration or tenant lifecycle composition.
+
+Use `--fba-resource Posts` without `--fba-embedded` to generate the separate-process record capability.
 The selected resource grants the configured service actor read, create and
 update operations in the explicitly configured tenants. The ports package
 offers a contract-only and a `grpc-client` build. An embedding consumer binds

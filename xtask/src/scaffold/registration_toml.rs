@@ -20,7 +20,7 @@ pub(super) fn module_feature_edges(opts: &ScaffoldOptions, relative: &str) -> Ve
         if opts.has_graphql() {
             edges.push(format!("{name}/graphql"));
         }
-        if opts.has_publication() && opts.fba_resource.is_some() {
+        if opts.has_publication() && opts.has_fba_service() {
             edges.push(format!("{name}/grpc-client"));
         }
     }

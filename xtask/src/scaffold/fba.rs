@@ -14,18 +14,24 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
     );
     let package = options.crate_name();
     let port_path = format!("ports/proto/rustok/{}/record.proto", options.slug);
-    let sources = [
+    let common = [
         ("ports/Cargo.toml", include_str!("fba/ports.toml.in")),
-        ("ports/build.rs", include_str!("fba/build.rs.in")),
         ("ports/src/lib.rs", include_str!("fba/contract.rs.in")),
-        ("ports/src/grpc/mod.rs", include_str!("fba/grpc.rs.in")),
-        ("ports/src/grpc/client.rs", include_str!("fba/client.rs.in")),
-        ("ports/src/grpc/server.rs", include_str!("fba/server.rs.in")),
-        (port_path.as_str(), include_str!("fba/record.proto.in")),
         (
             "src/services/record/port.rs",
             include_str!("fba/owner.rs.in"),
         ),
+        (
+            "tests/record/port_fixture.rs",
+            include_str!("fba/record_port_fixture.rs.in"),
+        ),
+    ];
+    let grpc = [
+        ("ports/build.rs", include_str!("fba/build.rs.in")),
+        ("ports/src/grpc/mod.rs", include_str!("fba/grpc.rs.in")),
+        ("ports/src/grpc/client.rs", include_str!("fba/client.rs.in")),
+        ("ports/src/grpc/server.rs", include_str!("fba/server.rs.in")),
+        (port_path.as_str(), include_str!("fba/record.proto.in")),
         (
             "src/services/record/deployment.rs",
             include_str!("fba/deployment.rs.in"),
@@ -33,8 +39,13 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
         ("src/bin/service.rs", include_str!("fba/service.rs.in")),
         ("tests/fba.rs", include_str!("fba/scenario.rs.in")),
     ];
-    sources
+    common
         .into_iter()
+        .chain(options.has_fba_service().then_some(grpc).into_iter().flatten())
+        .chain(options.fba_embedded.then_some((
+            "tests/embedded_record_port.rs",
+            include_str!("fba/embedded_scenario.rs.in"),
+        )))
         .chain(
             options
                 .has_publication()
@@ -83,7 +94,19 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
             ("src/services/record/admin_gateway.rs", include_str!("fba/admin_gateway.rs.in")),
         ]).into_iter().flatten())
         .map(|(path, source)| {
-            let code = super::persistence::select_profile(source, options.has_publication(), false)
+            let source = if let Some((portable, transport)) = source.split_once("# @grpc\n") {
+                if options.has_fba_service() {
+                    format!("{portable}{transport}")
+                } else {
+                    portable.to_owned()
+                }
+            } else {
+                source.to_owned()
+            };
+            let code = super::persistence::select_profile(&source, options.has_publication(), false)
+                .replace("__GRPC_MODULE__", if options.has_fba_service() {
+                    "#[cfg(any(feature = \"grpc-client\", feature = \"grpc-server\"))]\npub mod grpc;"
+                } else { "" })
                 .replace("__PACKAGE__", &package)
                 .replace("__OWNER__", &package.replace('-', "_"))
                 .replace("__SLUG__", &options.slug)

@@ -295,6 +295,11 @@ fn scaffold_in_workspace(
         options.ui,
         options.admin_resource.is_some(),
     )?;
+    options::validate_fba_embedded(
+        options.fba_embedded,
+        options.local_records,
+        options.fba_resource.is_some(),
+    )?;
     options::validate_fba(
         options.with_db && options.entity.is_some(),
         options.ui,
@@ -394,6 +399,9 @@ fn scaffold_in_workspace(
                     ""
                 };
                 println!("    cargo test -p {crate_name}{graphql} --lib --test record");
+                if options.fba_embedded {
+                    println!("    cargo test -p {crate_name} --test embedded_record_port");
+                }
             } else {
                 println!("    cargo check -p {crate_name}");
             }
@@ -410,7 +418,12 @@ fn scaffold_in_workspace(
             println!(
                 "\n  REGISTERED BUT UNVERIFIED: validation was explicitly skipped for '{slug}'."
             );
-            println!("  Run: cargo xtask module lint {slug}");
+            let fba = if options.fba_resource.is_some() {
+                " --fba"
+            } else {
+                ""
+            };
+            println!("  Run: cargo xtask module lint {slug}{fba}");
             println!("  Run: cargo xtask module validate {slug}");
         }
     }
@@ -452,6 +465,7 @@ mod tests {
             entity: None,
             local_records: false,
             fba_resource: None,
+            fba_embedded: false,
             admin_resource: None,
             with_public_cache: false,
             ui: ScaffoldUi::None,

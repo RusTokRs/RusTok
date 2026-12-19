@@ -61,6 +61,7 @@ pub struct ScaffoldOptions {
     pub entity: Option<String>,
     pub local_records: bool,
     pub fba_resource: Option<String>,
+    pub fba_embedded: bool,
     pub admin_resource: Option<String>,
     pub with_public_cache: bool,
     pub ui: ScaffoldUi,
@@ -97,6 +98,7 @@ fn validate_scaffold_arguments(args: &[String]) -> Result<()> {
                 | "--no-db"
                 | "--with-db"
                 | "--local-records"
+                | "--fba-embedded"
                 | "--with-public-cache"
                 | "--no-ui"
                 | "--with-ui"
@@ -292,6 +294,8 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
     )?;
 
     let fba_resource = cli_option_value(args, "--fba-resource");
+    let fba_embedded = args.iter().any(|arg| arg == "--fba-embedded");
+    validate_fba_embedded(fba_embedded, local_records, fba_resource.is_some())?;
     validate_fba(
         with_db && entity.is_some(),
         ui,
@@ -310,6 +314,7 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
         entity,
         local_records,
         fba_resource,
+        fba_embedded,
         admin_resource,
         with_public_cache,
         ui,
@@ -329,6 +334,14 @@ pub(super) fn validate_local_records(
     anyhow::ensure!(
         !local || (persisted && ui == ScaffoldUi::None && !admin_resource),
         "--local-records requires --with-db --entity <name> and generates a headless owner without --admin-resource"
+    );
+    Ok(())
+}
+
+pub(super) fn validate_fba_embedded(embedded: bool, local: bool, has_resource: bool) -> Result<()> {
+    anyhow::ensure!(
+        !embedded || (local && has_resource),
+        "--fba-embedded requires --local-records and --fba-resource <Variant>"
     );
     Ok(())
 }
@@ -379,6 +392,10 @@ impl ScaffoldOptions {
 
     pub(super) fn has_publication(&self) -> bool {
         self.entity.is_some() && !self.local_records
+    }
+
+    pub(super) fn has_fba_service(&self) -> bool {
+        self.fba_resource.is_some() && !self.fba_embedded
     }
 
     pub(super) fn has_embedded_projections(&self) -> bool {
@@ -435,7 +452,10 @@ pub fn print_scaffold_usage() {
     println!("  --with-db --entity <name>  Generate a tenant-owned record with localized titles");
     println!("  --local-records          Generate the embedded localized record owner");
     println!(
-        "  --fba-resource <Variant> Add the standalone FBA record service for that permission resource"
+        "  --fba-resource <Variant> Publish a record port and generate a feature-gated service"
+    );
+    println!(
+        "  --fba-embedded   Publish only the embedded record port (requires --local-records and --fba-resource)"
     );
     println!(
         "  --with-public-cache      Enable the platform cache for generated storefront details"
@@ -550,6 +570,40 @@ mod tests {
         assert_eq!(request.profile, ScaffoldProfile::NativeModule);
         assert!(!request.with_db);
         assert_eq!(request.ui, ScaffoldUi::None);
+    }
+
+    #[test]
+    fn embedded_fba_is_an_explicit_port_for_headless_local_records() {
+        let local = [
+            "example",
+            "--with-db",
+            "--entity",
+            "record",
+            "--local-records",
+        ];
+        let valid = [&local[..], &["--fba-resource", "Posts", "--fba-embedded"]].concat();
+        let opts = parse(&valid).unwrap();
+        assert_eq!(opts.fba_resource.as_deref(), Some("Posts"));
+        assert!(!opts.has_fba_service());
+        let service = [&local[..], &["--fba-resource", "Posts"]].concat();
+        assert!(parse(&service).unwrap().has_fba_service());
+        for args in [
+            vec!["example", "--fba-embedded"],
+            [&local[..], &["--fba-embedded"]].concat(),
+            vec![
+                "example",
+                "--with-db",
+                "--entity",
+                "record",
+                "--fba-resource",
+                "Posts",
+                "--fba-embedded",
+            ],
+            [&valid[..], &["--ui", "storefront"]].concat(),
+            [&valid[..], &["--fba-embedded"]].concat(),
+        ] {
+            assert!(parse(&args).is_err(), "{args:?}");
+        }
     }
 
     #[test]

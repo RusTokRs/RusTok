@@ -45,7 +45,7 @@ pub(super) async fn seed_tenants(db: &DatabaseConnection) -> (Uuid, Uuid) {
     (tenant, foreign_tenant)
 }
 
-pub(super) fn title(locale: &str, title: &str) -> Save__ENTITY__Title {
+pub(crate) fn title(locale: &str, title: &str) -> Save__ENTITY__Title {
     Save__ENTITY__Title {
         locale: locale.to_owned(),
         title: title.to_owned(),

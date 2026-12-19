@@ -124,14 +124,18 @@ pub(super) fn render(
     let render = |source: &str| {
         select_profile(source, publication, embedded_projections)
             .replace("// __RECORD_PORT_MODULE__", if options.fba_resource.is_some() {
-                if publication {
+                if options.fba_embedded {
+                    "mod port;\npub use port::EmbeddedRecords;"
+                } else if publication {
                     "mod port;\nmod index;\npub(crate) use index::register as register_index;\nmod visibility;\npub use port::EmbeddedRecords;\n#[cfg(feature = \"grpc-client\")]\nmod deployment;\n#[cfg(feature = \"grpc-client\")]\npub use deployment::RecordDeployment;"
                 } else {
                     "mod port;\npub use port::EmbeddedRecords;\n#[cfg(feature = \"grpc-client\")]\nmod deployment;\n#[cfg(feature = \"grpc-client\")]\npub use deployment::RecordDeployment;"
                 }
             } else { "" })
             .replace("// __RECORD_PORT_EXPORT__", if options.fba_resource.is_some() {
-                if publication {
+                if options.fba_embedded {
+                    "pub use record::EmbeddedRecords;"
+                } else if publication {
                     "pub(crate) use record::register_index;\npub use record::EmbeddedRecords;\n#[cfg(feature = \"grpc-client\")]\npub use record::RecordDeployment;"
                 } else {
                     "pub use record::EmbeddedRecords;\n#[cfg(feature = \"grpc-client\")]\npub use record::RecordDeployment;"
@@ -527,7 +531,12 @@ pub(super) fn local_documentation(
     } else {
         ""
     };
-    let (fba_status, fba_evidence) = if options.fba_resource.is_some() {
+    let (fba_status, fba_evidence) = if options.fba_embedded {
+        (
+            "in_progress",
+            "Embedded RecordPort generated without network adapters. Run the generated `--test embedded_record_port` fixture.",
+        )
+    } else if options.has_fba_service() {
         (
             "in_progress",
             "Embedded and gRPC bindings generated. Run the fixture with `--features service,grpc-client --test fba`.",
@@ -558,6 +567,13 @@ pub(super) fn local_documentation(
         String::new()
     };
 
+    let embedded_port = if options.fba_embedded {
+        format!(
+            "\n## Published RecordPort\nConsumers depend on `{package}-ports` and receive `RecordPort` from host composition. Only the host constructs `EmbeddedRecords`, with a dedicated service actor and tenant allowlist. Writes require an idempotency key and use the shared operation receipts. No gRPC or service is generated.\n"
+        )
+    } else {
+        String::new()
+    };
     let readme = format!(
         r#"# {package}
 
@@ -569,7 +585,7 @@ Own tenant-scoped {entity} records with localized titles.
 ## Entry points
 - `{module}` registers the schema migration.
 - `{name}Service` creates records, reads localized titles and saves explicit locale copies.
-
+{embedded_port}
 ## Documentation
 - [Owner contract](./CRATE_API.md)
 - [Architecture](./docs/README.md)
@@ -638,7 +654,7 @@ The embedded localized record service and its schema are implemented.
 
 ## Embedded owner service
 `{name}Service` requires a typed platform permission resource. Operations accept a trusted tenant and security context.
-
+{embedded_port}
 ## Platform Capability Bindings
 The service uses the platform's typed permissions, locale policy and migration composition.
 

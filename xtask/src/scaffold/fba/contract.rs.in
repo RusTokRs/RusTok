@@ -2,8 +2,7 @@ use rustok_api::{PortActor, PortCallPolicy, PortContext, PortError};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[cfg(any(feature = "grpc-client", feature = "grpc-server"))]
-pub mod grpc;
+__GRPC_MODULE__
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveTitle {

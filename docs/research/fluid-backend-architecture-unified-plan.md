@@ -93,6 +93,9 @@ check the templates that consume it in the same migration. Otherwise the
 next generated module can restore a dependency just removed from a migrated
 owner. Track implementation and fixture results in the
 [scaffolding plan](../../xtask/docs/implementation-plan.md#public-contract-migration).
+The first P1 slice is the headless localized `RecordPort`: the embedded
+profile is selected explicitly, without transport, while private records
+and the existing service profile remain separate controls.
 
 | When | Required result | How to verify |
 | --- | --- | --- |

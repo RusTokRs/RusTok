@@ -1,0 +1,15 @@
+#[path = "record/port_fixture.rs"]
+mod port_fixture;
+
+use __OWNER__::EmbeddedRecords;
+use sea_orm::Database;
+use uuid::Uuid;
+
+#[tokio::test]
+async fn embedded_record_port_preserves_authority_revision_and_replay() {
+    let actor = Uuid::new_v4();
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    let tenant = port_fixture::prepare(&db).await;
+    let provider = EmbeddedRecords::new(db, actor, vec![tenant]).unwrap();
+    port_fixture::scenario(&provider, actor, tenant).await;
+}

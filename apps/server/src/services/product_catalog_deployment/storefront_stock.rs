@@ -55,6 +55,10 @@ impl ProductStorefrontStockHydrator for InventoryStorefrontHydrator {
             .resolve(product.tenant_id)
             .await
             .map_err(|_| unavailable())?;
+        tracing::debug!(target: "rustok_server::storefront_stock_profile",
+            phase = "inventory_policy",
+            elapsed_us = started.elapsed().as_micros() as u64,
+            "Storefront detail phase");
         if !policy
             .decisions
             .iter()

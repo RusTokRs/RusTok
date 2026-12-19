@@ -23,15 +23,25 @@ pub(crate) fn render_backend(
     let embedded_projections = opts.has_embedded_projections();
     let fba_dependency = opts.fba_resource.as_ref().map_or_else(String::new, |_| {
         let events = if opts.local_records { "" } else { "rustok-events.workspace = true\n" };
-        format!("{crate_name}-ports = {{ path = \"ports\" }}\n{events}serde_json.workspace = true\ntokio.workspace = true\nrustok-outbox-storage.workspace = true\ntonic = {{ workspace = true, optional = true, features = [\"tls-ring\"] }}\n")
+        let transport = if opts.has_fba_service() {
+            "tonic = { workspace = true, optional = true, features = [\"tls-ring\"] }\n"
+        } else {
+            ""
+        };
+        format!("{crate_name}-ports = {{ path = \"ports\" }}\n{events}serde_json.workspace = true\ntokio.workspace = true\nrustok-outbox-storage.workspace = true\n{transport}")
     });
-    let fba_metadata = opts
-        .fba_resource
-        .as_ref()
-        .map_or("", |_| "autobins = false\n");
-    let fba_service = opts.fba_resource.as_ref().map_or_else(String::new, |_| format!(
-        "\nservice = [\"dep:tonic\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n"
-    ));
+    let fba_metadata = if opts.has_fba_service() {
+        "autobins = false\n"
+    } else {
+        ""
+    };
+    let fba_service = if opts.has_fba_service() {
+        format!(
+            "\nservice = [\"dep:tonic\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n"
+        )
+    } else {
+        String::new()
+    };
     let storage_dependencies = if entity.is_some() && !embedded_projections {
         let api = if opts.has_publication() {
             "rustok-api = { workspace = true, features = [\"runtime\"] }\ntracing.workspace = true"
@@ -491,8 +501,10 @@ Native runtime owner identity for {title}. No business API is published yet.
             "assert!(module.migrations().is_empty());",
         ),
     };
-    let port_export = if opts.fba_resource.is_some() {
+    let port_export = if opts.has_fba_service() {
         "pub use services::EmbeddedRecords;\n#[cfg(feature = \"grpc-client\")]\npub use services::RecordDeployment;\n"
+    } else if opts.fba_embedded {
+        "pub use services::EmbeddedRecords;\n"
     } else {
         ""
     };
@@ -949,6 +961,7 @@ mod tests {
             entity: None,
             local_records: false,
             fba_resource: None,
+            fba_embedded: false,
             admin_resource: None,
             with_public_cache: false,
             ui: ScaffoldUi::None,

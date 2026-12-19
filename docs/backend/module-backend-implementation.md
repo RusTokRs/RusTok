@@ -99,12 +99,15 @@ use [Distribution bindings](../../DECISIONS/2026-12-08-module-presets.md#automat
 and verify tenant policy and grants at invocation. An external protocol
 with its own lifecycle can have an owner of its own.
 
-The [record renderer](../../xtask/src/scaffold/fba.rs) currently generates
-`ports/`, optional gRPC adapters and a feature-gated service together for
-`--fba-resource`. Publishing an embedded contract without the service
-templates is [planned generator work](../../xtask/docs/implementation-plan.md#public-contract-migration).
-Until then, use the [owner layout](#remote-fba-module-layout) when adding
-a real embedded contract. Keep private operations inside the owner.
+The [record renderer](../../xtask/src/scaffold/fba.rs) keeps private
+`--local-records` operations in the owner. For a real embedded consumer,
+combine `--local-records --fba-resource <Variant> --fba-embedded` to
+publish the nested `ports/` package and generate the embedded adapter.
+The host supplies the owner binding; the consumer depends only on the port.
+The embedded profile emits no gRPC, protobuf build or service target.
+`--fba-resource` without `--fba-embedded` retains the feature-gated
+service and optional gRPC adapters using the same port.
+Use the [owner layout](#remote-fba-module-layout) for package boundaries.
 
 For a newly generated native module, only `src/lib.rs` (facade) and
 `src/module.rs` (metadata, migrations and runtime composition) are required

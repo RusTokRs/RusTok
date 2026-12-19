@@ -93,6 +93,10 @@ impl StorefrontStockReadPort for InventoryStorefrontStockReader {
         let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(30_000));
         context.deadline_ms = Some(budget.as_millis() as u64);
         tokio::time::timeout(budget, async {
+            let profiling = tracing::enabled!(
+                target: "rustok_inventory::storefront_stock_profile", tracing::Level::DEBUG
+            );
+            let identity_started = profiling.then(std::time::Instant::now);
             let identities = self
                 .product
                 .read_variant_identities(
@@ -103,6 +107,12 @@ impl StorefrontStockReadPort for InventoryStorefrontStockReader {
                     },
                 )
                 .await?;
+            if let Some(identity_started) = identity_started {
+                tracing::debug!(target: "rustok_inventory::storefront_stock_profile",
+                    phase = "variant_identity",
+                    elapsed_us = identity_started.elapsed().as_micros() as u64,
+                    "Storefront detail phase");
+            }
             let actual = identities
                 .iter()
                 .map(|row| row.variant_id)
@@ -118,6 +128,7 @@ impl StorefrontStockReadPort for InventoryStorefrontStockReader {
 
             // Hold one Inventory snapshot for item, level and location reads.
             // Product identity was proven by its selected owner, never by a table join.
+            let stock_started = profiling.then(std::time::Instant::now);
             let txn = if self.db.get_database_backend() == DbBackend::Postgres {
                 self.db
                     .begin_with_config(
@@ -143,6 +154,12 @@ impl StorefrontStockReadPort for InventoryStorefrontStockReader {
                 })
                 .collect();
             txn.commit().await.map_err(storage_error)?;
+            if let Some(stock_started) = stock_started {
+                tracing::debug!(target: "rustok_inventory::storefront_stock_profile",
+                    phase = "inventory_transaction",
+                    elapsed_us = stock_started.elapsed().as_micros() as u64,
+                    "Storefront detail phase");
+            }
             Ok(StorefrontStockSnapshot {
                 product_id: request.product_id,
                 items,

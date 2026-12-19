@@ -2000,6 +2000,35 @@ These were direct loopback RPC measurements, not end-to-end catalog
 latency. Next isolate Product projection, SKU identity, and Inventory SQL
 time on the same storefront request before changing their sequencing.
 
+#### Mounted storefront detail stage profile
+
+The local debug host at `966a2cfae3` plus opt-in instrumentation used the
+optimized Product gRPC listener and a disposable two-SKU fixture. Four
+128-request GraphQL runs checked both stock quantities on every response.
+With profiling enabled, each timed request was matched to exactly four
+sequential phase events via the existing HTTP trace span. Times are ms.
+
+| Stage | 1 client p50 / p95 | 8 clients p50 / p95 |
+| --- | ---: | ---: |
+| Product projection through gRPC | 3.95 / 9.79 | 16.30 / 23.43 |
+| Inventory module policy at the host | 13.92 / 18.43 | 27.70 / 44.48 |
+| SKU identity through gRPC | 1.38 / 2.25 | 3.26 / 7.25 |
+| Inventory stock transaction | 1.35 / 2.02 | 2.67 / 8.71 |
+| Other HTTP/request work (per-request residual) | 17.67 / 22.89 | 35.30 / 52.25 |
+| Complete HTTP request, profiling on | 40.23 / 49.47 | 83.53 / 122.00 |
+| Complete HTTP request, profiling off | 38.69 / 48.15 | 86.19 / 120.77 |
+
+Phase p95 values are not additive. The residual is not attributed to a
+single component. The Inventory policy authority read, not the SKU identity
+proof or Inventory transaction, was the largest measured phase in both
+runs. It verifies active composition and tenant authority before and after
+policy evaluation. Profile the repeated authority observations and the
+unattributed HTTP/access work before changing that design; do not substitute
+the presentation cache or drop an authority check to reduce this number.
+The profile event fields contain only stage and elapsed time. The native
+logs remain off by default. This is debug/loopback evidence, not release
+capacity or an isolated estimate of network latency.
+
 ## Open results
 
 1. Run the source guard before separate-process execution:
