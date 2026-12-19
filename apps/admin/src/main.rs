@@ -159,27 +159,27 @@ async fn main() {
         }
         // Palette admission mirrors the editor's effective module projection.
         // A caller cannot self-report module availability or reuse a stale draft to enable it.
-        let section_blocks =
-            if editor_capabilities.edit
-                && (pages_intent_uses_shop_catalog(&envelope) || pages_intent_uses_blog_editorial(&envelope))
-            {
-                let modules =
-                    rustok_admin::features::modules::transport::fetch_module_navigation_slugs(
-                        Some(token.clone()),
-                        Some(tenant_slug.clone()),
-                        Some(rustok_ui_transport::UiTransportPath::Graphql),
+        let section_blocks = if editor_capabilities.edit
+            && (pages_intent_uses_shop_catalog(&envelope)
+                || pages_intent_uses_blog_editorial(&envelope))
+        {
+            let modules =
+                rustok_admin::features::modules::transport::fetch_module_navigation_slugs(
+                    Some(token.clone()),
+                    Some(tenant_slug.clone()),
+                    Some(rustok_ui_transport::UiTransportPath::Graphql),
+                )
+                .await
+                .map_err(|_| {
+                    auth_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "Published section block availability could not be verified",
                     )
-                    .await
-                    .map_err(|_| {
-                        auth_error(
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            "Published section block availability could not be verified",
-                        )
-                    })?;
-                PagesSectionBlockAdmission::from_enabled_modules(modules.iter().map(String::as_str))
-            } else {
-                PagesSectionBlockAdmission::default()
-            };
+                })?;
+            PagesSectionBlockAdmission::from_enabled_modules(modules.iter().map(String::as_str))
+        } else {
+            PagesSectionBlockAdmission::default()
+        };
         let snapshot = PagesBuilderSaveSnapshot {
             token: Some(token),
             tenant_slug: Some(tenant_slug.clone()),
