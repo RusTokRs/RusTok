@@ -7,6 +7,8 @@ mod cache_generation_preview;
 mod chrono_expiry_preview;
 #[cfg(test)]
 mod join_result_preview;
+#[cfg(test)]
+mod media_page_preview;
 pub(crate) mod pagination_preview;
 mod sql;
 mod validation_preview;

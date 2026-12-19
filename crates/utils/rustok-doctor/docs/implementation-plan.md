@@ -702,6 +702,40 @@ admission from a method name. Do not add a blanket limit-then-filter
 warning or repeat the same shortlist. No new rule, workflow or scanned
 source changed, and no database test or local test suite was run.
 
+#### Candidate replay: Media count/page eligibility
+
+Input main: `545249998a000777b0ae5ae14c8d5654bca3a338`. The test-only Media
+comparison reports three source ranges for the known gap: the count, the
+bounded fetch, and the mapping that can discard a row. It requires the same
+local query at both read boundaries and checks whether active-blob eligibility
+is attached before either read. It recognizes the reviewed owner predicate
+body, including the active reference and asset/tenant correlation; a helper
+name alone is not sufficient. Historical ready-only admission is conditional
+and does not cover the general list. An unchanged `filter_map` behind the
+fixed owner query is not a warning. A replaced query, an unreviewed predicate,
+or unsupported mapping is unassessed rather than a finding or a proof.
+
+Regular CI covers both historical owner excerpts, whole current Media files
+and adverse changes to the query and guard. The optional whole-blob test can
+be used when the historical objects are present:
+
+```text
+cargo test --locked -p rustok-doctor media_page_replay_exact_historical_blobs -- --ignored
+```
+
+In a direct read-only replay of the same candidate on whole source blobs,
+parent `6d34632c` produced two witnesses: count/page/drop at
+`2201/2202/2210` for the general list and `2273/2274/2282` for the module
+list. Only the general-list case had a conditional ready-only predicate.
+Both methods were prequalified in `90debeb1` and the current input main;
+the mapping that can discard a missing association remains in both. No
+database or local test suite was executed.
+
+The proof is deliberately owner-selected. It does not resolve SeaORM types,
+prove SQL equivalence or snapshot consistency, classify Brand as a defect,
+or model Forum's admitted cursor/lookahead. No default rule, workflow or
+application source changed.
+
 ### Continuation protocol
 
 For every new conversation about continuing Doctor, read root
