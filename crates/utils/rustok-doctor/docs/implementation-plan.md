@@ -1733,6 +1733,12 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   The locked Doctor test-target compile check, scoped remediation gate
   (all-targets Clippy), and diff check passed. Tests were left to CI.
   Input main: `4c140947a702a377f19b4cf75fc32a0f5f4c4ced`.
+  Integration `8a6c1cce` was verified on descendant `f29ee988`, with no
+  intervening Doctor or locale source changes. CI run `50475533600`
+  (Doctor job `155746117536`) passed 495 tests (three ignored), including
+  all three locale regressions, and the separate selected-corpus run.
+  The live owner test confirmed the original capture, awaited lookup
+  and equality-check ranges. The new-hygiene gate was skipped.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
