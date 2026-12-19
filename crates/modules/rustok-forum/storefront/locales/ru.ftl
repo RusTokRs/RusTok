@@ -139,4 +139,7 @@ forum-categories-subcategories = Подкатегории
 forum-thread-contents = В этом обсуждении
 forum-thread-inReplyToPost = Ответ на сообщение №{ $number }
 forum-thread-jumpIncomplete = Есть ещё ответы. Нажмите «Перейти в конец» ещё раз, чтобы продолжить.
+forum-thread-linkedReplyUnavailable = Ответ по этой ссылке недоступен.
+forum-thread-continueToReply = Продолжить поиск ответа
+forum-thread-replyPermalink = Ссылка на ответ
 forum-thread-cursorStalled = Не удалось перейти к следующей странице ответов.

@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from '@/shared/locale/shopper-navigation';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
-import { forumCategoryContext, forumCategoryLink } from './category-route';
+import { forumCategoryContext, forumCategoryLink, forumReplyHref } from './category-route';
 import { forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
 import {
   ArrowLeft,
@@ -40,7 +40,6 @@ import { useForumAuth } from './use-forum-auth';
 import {
   focusForumReplyPost,
   isForumReplyId,
-  MAX_ANCHOR_REPLY_PAGES,
 } from './reply-anchor';
 import { useTranslations } from '@rustok/next-fluent';
 import { loadThreadReplyPages, threadJumpResult, threadPostTotal, type ThreadPostTarget } from './thread-navigation';
@@ -108,8 +107,10 @@ function TopicDetailContent({
   const [cardsError, setCardsError] = useState<string | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const loadError = contentError ?? categoriesError ?? cardsError ?? readError;
-  const [anchorMissing, setAnchorMissing] = useState(false);
-  const anchorAppliedRef = useRef(false);
+  const anchorId = isForumReplyId(focusReplyId) ? focusReplyId.toLowerCase() : undefined;
+  const anchorMissing = Boolean(anchorId && content?.key === contentKey &&
+    !replies.some((reply) => reply.id === anchorId));
+  const anchorAppliedRef = useRef<string | null>(null);
   const readAttemptRef = useRef<{ key: string; status: 'pending' | 'succeeded' | 'failed' } | null>(null);
   const categoryRequest = useRef(0);
   const contentRequest = useRef(0);
@@ -148,23 +149,15 @@ function TopicDetailContent({
       }
       const first = await fetchStorefrontReplies(options);
       if (request !== contentRequest.current || contentKeyRef.current !== contentKey) return;
-      let items = first.items;
-      let cursor = first.nextCursor;
-      const anchorId = isForumReplyId(focusReplyId) ? focusReplyId : null;
-      if (anchorId) {
-        let pages = 1;
-        while (cursor && pages < MAX_ANCHOR_REPLY_PAGES &&
-               !items.some((reply) => reply.id === anchorId)) {
-          const next = await fetchStorefrontReplies({ ...options, after: cursor });
-          items = items.concat(next.items);
-          cursor = next.nextCursor;
-          pages += 1;
-        }
-        if (request !== contentRequest.current || contentKeyRef.current !== contentKey) return;
-        const anchoredIndex = items.findIndex((reply) => reply.id === anchorId);
-        setAnchorMissing(anchoredIndex < 0);
-      }
-      setContent({ key: contentKey, topic: topicData, replies: items, nextCursor: cursor });
+      const isCurrent = () => request === contentRequest.current && contentKeyRef.current === contentKey;
+      const page = anchorId ? await loadThreadReplyPages({
+        ...first, replyId: anchorId, isCurrent,
+        loadPage: (after) => fetchStorefrontReplies({ ...options, after }),
+        onError: () => setContentError(forum('errorLoad')),
+      }) : first;
+      if (!page || !isCurrent()) return;
+      const { items, nextCursor } = page;
+      setContent({ key: contentKey, topic: topicData, replies: items, nextCursor });
       const userIds = Array.from(new Set(
         [topicData.authorId, ...items.map((reply) => reply.authorId)].filter(
           (id): id is string => Boolean(id)
@@ -196,7 +189,7 @@ function TopicDetailContent({
     } finally {
       if (request === contentRequest.current && contentKeyRef.current === contentKey) setLoading(false);
     }
-  }, [auth, tenantId, tenantSlug, token, topicId, locale, contentKey, focusReplyId, forum]);
+  }, [auth, tenantId, tenantSlug, token, topicId, locale, contentKey, anchorId, forum]);
 
   const loadCategories = useCallback(async () => {
     if (!auth) return;
@@ -221,30 +214,32 @@ function TopicDetailContent({
     return () => { ++categoryRequest.current; };
   }, [loadCategories]);
 
-  const loadMoreReplies = useCallback(async (target?: ThreadPostTarget) => {
+  const loadMoreReplies = useCallback(async (target?: ThreadPostTarget, replyId?: string) => {
     if (!auth || !repliesCursor || repliesPendingRef.current) return null;
     const request = ++replyRequest.current;
     const isCurrent = () => request === replyRequest.current && contentKeyRef.current === contentKey;
     repliesPendingRef.current = true;
     setLoadingReplies(true);
+    let pageFailed = false;
     try {
       const next = await loadThreadReplyPages({
-        items: replies, nextCursor: repliesCursor, target, isCurrent,
+        items: replies, nextCursor: repliesCursor, target, replyId, isCurrent,
+        onError: replyId ? () => {
+          pageFailed = true;
+          setContentError(forum('errorLoad'));
+        } : undefined,
         loadPage: (after) => fetchStorefrontReplies({
           tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
           token: token || undefined, topicId, locale, after,
         }),
       });
       if (!next || !isCurrent()) return null;
+      if (!pageFailed) setContentError(null);
       setContent((previous) => {
         if (previous?.key !== contentKey) return previous;
         const items = new Map([...previous.replies, ...next.items].map((reply) => [reply.id, reply]));
         return { ...previous, replies: Array.from(items.values()), nextCursor: next.nextCursor };
       });
-      if (isForumReplyId(focusReplyId) && next.items.some((reply) => reply.id === focusReplyId)) {
-        setAnchorMissing(false);
-      }
-      setContentError(null);
       if (token) {
         const known = new Set(memberCards.map((card) => card.userId));
         const userIds = Array.from(new Set(next.items.map((reply) => reply.authorId).filter(
@@ -278,25 +273,7 @@ function TopicDetailContent({
         setLoadingReplies(false);
       }
     }
-  }, [auth, replies, repliesCursor, tenantId, tenantSlug, token, topicId, locale, contentKey, focusReplyId, memberCards, forum]);
-
-  useEffect(() => {
-    anchorAppliedRef.current = false;
-    setAnchorMissing(false);
-  }, [focusReplyId, contentKey]);
-
-  // Scroll to the linked post once, after it exists in the document.
-  useEffect(() => {
-    if (anchorAppliedRef.current || !isForumReplyId(focusReplyId)) {
-      return undefined;
-    }
-    const clearHighlight = focusForumReplyPost(focusReplyId);
-    if (!clearHighlight) {
-      return undefined;
-    }
-    anchorAppliedRef.current = true;
-    return clearHighlight;
-  }, [focusReplyId, replies]);
+  }, [auth, replies, repliesCursor, tenantId, tenantSlug, token, topicId, locale, contentKey, memberCards, forum]);
 
   useEffect(() => {
     setCardsError(null);
@@ -308,6 +285,7 @@ function TopicDetailContent({
 
   useEffect(() => {
     if (auth) void loadData();
+    return () => { ++contentRequest.current; };
   }, [auth, loadData]);
 
   // Automatic opening marks once. Only an explicit retry may repeat a failed
@@ -347,6 +325,13 @@ function TopicDetailContent({
     scopeKey: contentKey, replies,
     hasMore: Boolean(repliesCursor), loadReplies: loadMoreReplies,
   });
+
+  useEffect(() => {
+    if (!anchorId || content?.key !== contentKey || !replies.some((reply) => reply.id === anchorId)) return;
+    const key = `${contentKey}:${anchorId}`;
+    if (anchorAppliedRef.current === key) return;
+    if (focusForumReplyPost(anchorId, navigation.postsRef.current)) anchorAppliedRef.current = key;
+  }, [anchorId, content?.key, contentKey, navigation.postsRef, replies]);
 
   const getAuthorHandle = (authorId: string | null | undefined): string | undefined => {
     if (!authorId) return undefined;
@@ -582,11 +567,17 @@ function TopicDetailContent({
             </article>
 
             {/* Replies List */}
-            {anchorMissing && (
-              <p className="rounded-xl border border-dashed border-border px-4 py-2 text-center text-[11px] text-muted-foreground">
+            {anchorMissing && (repliesCursor ? (
+              <button type="button" disabled={loadingReplies}
+                onClick={() => void loadMoreReplies(undefined, anchorId)}
+                className="rounded-xl border border-border px-4 py-2 text-sm disabled:opacity-60">
+                {forum('continueToLinkedPost')}
+              </button>
+            ) : (
+              <p role="status" className="rounded-xl border border-dashed border-border px-4 py-2 text-center text-xs text-muted-foreground">
                 {forum('linkedPostUnavailable')}
               </p>
-            )}
+            ))}
             {replies.length > 0 && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -597,6 +588,7 @@ function TopicDetailContent({
 
                 {replies.map((reply, idx) => {
                   const parentNumber = reply.parentReplyId ? postNumbers.get(reply.parentReplyId) : undefined;
+                  const permalink = forumReplyHref(topic, reply.id);
                   return (
                   <article
                     key={reply.id}
@@ -619,9 +611,12 @@ function TopicDetailContent({
                           {new Date(reply.createdAt).toLocaleDateString()}
                         </span>
                       </div>
-                      <span className="rounded-full bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                        #{idx + 2}
-                      </span>
+                      {permalink ? (
+                        <a href={permalink} title={forum('replyPermalink')}
+                          className="rounded-full bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:underline">
+                          #{idx + 2}
+                        </a>
+                      ) : <span className="text-xs text-muted-foreground">#{idx + 2}</span>}
                     </div>
 
                     {reply.parentReplyId && parentNumber !== undefined && (

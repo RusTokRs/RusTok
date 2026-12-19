@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { forumCategoryHref, forumCategoryContext } from './category-route.ts';
+import { forumCategoryHref, forumCategoryContext, forumReplyHref } from './category-route.ts';
+import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadOutline, threadReplyAnchor } from './thread-outline.ts';
 
 test('category links use the owner route and reject non-canonical segments', () => {
@@ -35,4 +36,15 @@ test('outline adds only loaded replies and keeps post links stable as pages appe
   assert.equal(next.postNumbers.get('a'), 2);
   assert.equal(next.postNumbers.get('hidden'), undefined);
   assert.equal(forumThreadOutline([], 'Design', 'Replies').items.length, 1);
+});
+
+test('reply permalinks use the owner route and normalize validated UUID anchors', () => {
+  const topic = { id: '550e8400-e29b-41d4-a716-446655440000', effectiveLocale: 'ru', slug: 'updates' };
+  const id = '11111111-2222-7333-8444-555555555555';
+  assert.equal(forumReplyHref(topic, id), `/ru/forum/t/550e8400e29b41d4/updates?reply=${id}`);
+  assert.equal(forumReplyHref({ ...topic, slug: '../other' }, id), undefined);
+  assert.equal(isForumReplyId(id), true);
+  assert.equal(isForumReplyId('00000000-0000-0000-0000-000000000000'), false);
+  assert.equal(focusForumReplyPost(id, null), false);
+  assert.equal(focusForumReplyPost(id + ']", *', { querySelector: () => assert.fail('invalid selectors must not be evaluated') }), false);
 });

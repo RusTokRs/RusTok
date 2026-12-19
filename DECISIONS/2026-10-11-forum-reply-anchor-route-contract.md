@@ -3,7 +3,7 @@
 - Date: 2026-10-11
 - Decision status: Accepted
 - Implementation status: In progress
-- Owners: `rustok-forum` (link authoring in `src/notification_source.rs` and `src/search_projection.rs`, canonical topic route in `src/services/topic_route.rs`, route reading in `src/seo_targets.rs`); `apps/next-frontend` (the surfaces that consume the anchor: `src/app/[locale]/forum/t/[...slug]`, `src/app/[locale]/modules/forum`, `packages/rustok-forum`)
+- Owners: `rustok-forum` (link authoring in `src/notification_source.rs` and `src/search_projection.rs`, canonical topic route in `src/services/topic_route.rs`, route reading in `src/seo_targets.rs`); `rustok-forum-storefront` and `apps/next-frontend/packages/rustok-forum` (render and resolve the anchor through their existing mounts)
 - Extends: `DECISIONS/2026-10-08-owner-routes-and-batched-conversion.md`
 - Supersedes: None
 - Superseded by: None
@@ -29,7 +29,7 @@ first page, and the owner exposes no "page containing this reply" read.
 ## Decision
 
 1. `reply` is a reserved query parameter of a forum topic route. Its value is the reply UUID. Producers are the
-   notification fan-out and the search projection; consumers are the Next.js forum surfaces.
+   notification fan-out and the search projection; both web storefronts consume it and author the same canonical permalink on rendered replies.
 2. The anchor is a presentation concern. It selects which post to scroll to and mark; it never changes which topic a
    route resolves to. `parse_forum_route`, route canonicalization and stored canonical paths keep reading `category`
    and `topic` only, and no anchor is persisted in a route row, a search document or a notification target.
@@ -40,9 +40,9 @@ first page, and the owner exposes no "page containing this reply" read.
 4. A canonical redirect on the topic route preserves `reply` verbatim; dropping the query during normalization would
    silently lose the reader's position.
 5. Consumers resolve the anchor against the posts they already have, then page forward through the existing owner read
-   (`forumStorefrontReplies` with `after`) for at most 20 pages. A post outside that bound or not readable by this
-   reader is reported as absent from the loaded part of the thread; the surface does not claim the link is broken and
-   does not keep fetching.
+   (native or GraphQL by the host profile) for at most 20 additional pages. If the bound is reached and a cursor
+   remains, the reader can resume from that cursor with another gesture. Only exhaustion without a match reports
+   the reply unavailable; the UI does not distinguish hidden, deleted, or foreign replies.
 6. The parameter value is untrusted URL input: a consumer validates it as a UUID before using it in a DOM selector or
    before paging, and an invalid value is ignored without any extra request.
 7. No owner read-model change and no new transport parameter. The anchor rides on the cursor pagination the owner
@@ -61,7 +61,7 @@ first page, and the owner exposes no "page containing this reply" read.
   stored route row.
 - Anchor resolution uses the same tenant, channel, locale and audience-scoped reply reads as the thread view; it adds
   no second authorization path.
-- Opening one link cannot page unboundedly: at most 20 reply pages, and the walk stops as soon as the post is found.
+- Opening one link cannot page unboundedly: at most 20 additional pages per gesture, and the walk stops as soon as the post is found.
 - The two host storefronts keep the same canonical topic path prefix, so an owner-authored link resolves on both.
 
 ## Non-goals
@@ -70,8 +70,6 @@ first page, and the owner exposes no "page containing this reply" read.
   is not independently indexable content here.
 - No owner-side "page containing this reply" read. If the 20-page bound proves too small in practice, that read is the
   next step and needs its own decision.
-- The Leptos module storefront widget is not a link target for `reply` — both producers emit Next.js-shaped routes — so
-  it keeps no anchor handling. Its one-page feed limit stays recorded in its own README.
 
 ## Data, transaction, and concurrency boundary
 
@@ -95,8 +93,8 @@ consumption of `reply` changes.
 ## Failure semantics
 
 - Malformed or non-UUID `reply`: ignored, the topic opens normally, no extra request is made.
-- The linked reply is hidden, deleted, or beyond the 20-page bound: the thread renders and states that the post is not
-  in the loaded part of the thread. The topic is not reported as missing and the link is not called broken.
+- A remaining cursor offers continuation; exhausted without a match, the thread renders and says the reply is unavailable.
+  The topic is not reported as missing.
 - A page fetch failing during the walk surfaces through the load-error path (localized banner with a retry action),
   never as a silently short thread.
 - A host route that does not serve the canonical prefix fails closed to a 404 for that host only; the owner keeps

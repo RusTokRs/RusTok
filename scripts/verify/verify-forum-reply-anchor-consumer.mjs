@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // Guards the reply-anchor route contract: the forum module authors `?reply=<uuid>` links, the Next.js
-// storefront consumes them, and both hosts serve the owner's canonical topic route prefix. See
+// and both web storefronts consume them and serve the owner's canonical topic route prefix. See
 // DECISIONS/2026-10-11-forum-reply-anchor-route-contract.md.
 
 import { existsSync, readFileSync } from "node:fs";
@@ -19,12 +19,14 @@ const paths = {
   notificationSource: "crates/modules/rustok-forum/src/notification_source.rs",
   searchProjection: "crates/modules/rustok-forum/src/search_projection.rs",
   routeReader: "crates/modules/rustok-forum/src/seo_targets.rs",
+  native: "crates/modules/rustok-forum/storefront/src/ui/leptos.rs",
+  paging: "apps/next-frontend/packages/rustok-forum/src/components/thread-navigation.ts",
   anchor: "apps/next-frontend/packages/rustok-forum/src/components/reply-anchor.ts",
   section: "apps/next-frontend/packages/rustok-forum/src/components/forum-section.tsx",
   threadPanel: "apps/next-frontend/packages/rustok-forum/src/components/thread-panel.tsx",
   detail: "apps/next-frontend/packages/rustok-forum/src/components/topic-detail-view.tsx",
   feed: "apps/next-frontend/packages/rustok-forum/src/components/topic-feed.tsx",
-  sectionPage: "apps/next-frontend/src/app/[locale]/modules/forum/page.tsx",
+  sectionPage: "apps/next-frontend/src/features/section-home/forum-index.tsx",
   topicPage: "apps/next-frontend/src/app/[locale]/forum/t/[...slug]/page.tsx",
   staleTopicPage: "apps/next-frontend/src/app/[locale]/modules/forum/t/[...slug]/page.tsx",
   decision: "DECISIONS/2026-10-11-forum-reply-anchor-route-contract.md",
@@ -73,11 +75,15 @@ forbidText(routeReader, '"reply" =>', "canonical route reader must not resolve a
 const anchor = read(paths.anchor);
 requireText(anchor, "FORUM_REPLY_ID_PATTERN", "anchor helper validates the reply id");
 requireText(anchor, '[data-forum-post][data-target-kind="REPLY"]', "anchor helper resolves rendered posts");
-requireText(anchor, "MAX_ANCHOR_REPLY_PAGES", "anchor paging is bounded");
+requireText(read(paths.paging), "MAX_THREAD_NAVIGATION_PAGES", "anchor paging is bounded");
+const native = read(paths.native);
+requireText(native, 'read_route_query_value(&route_context, "reply")', "native thread consumes the reply anchor");
+requireText(native, "ForumReplyNavigation::Reply", "native thread uses its existing cursor navigation");
+requireText(native, "continueToReply", "native thread can resume the reply walk");
 
 const section = read(paths.section);
 requireText(section, "initialReplyId", "forum section consumes the reply anchor");
-requireText(section, "MAX_ANCHOR_REPLY_PAGES", "forum section bounds the anchor walk");
+requireText(section, "loadThreadReplyPages", "forum section uses the shared bounded reply walk");
 
 const threadPanel = read(paths.threadPanel);
 requireText(threadPanel, "focusForumReplyPost", "thread panel scrolls to the linked post");
@@ -85,7 +91,8 @@ requireText(threadPanel, "focusReplyMissing", "thread panel reports an unreachab
 
 const detail = read(paths.detail);
 requireText(detail, "focusForumReplyPost", "topic view scrolls to the linked post");
-requireText(detail, "setAnchorMissing(anchoredIndex < 0)", "topic view reports an unreachable linked post");
+requireText(detail, "linkedPostUnavailable", "topic view reports an unreachable linked post after exhaustion");
+requireText(detail, "continueToLinkedPost", "topic view can resume the reply walk");
 
 const feed = read(paths.feed);
 requireText(feed, "/forum/t/${topic.id}", "topic feed links use the canonical route prefix");

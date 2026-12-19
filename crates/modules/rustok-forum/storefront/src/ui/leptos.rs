@@ -23,8 +23,8 @@ use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels, category_context,
     category_href, forum_storefront_category_card_view_model, forum_storefront_quote_revision,
     forum_storefront_status_badge_class, forum_storefront_topic_accepts_reply, saved_quote_request,
-    thread_post_numbers, thread_reply_anchor, topic_status_class, verified_reply_quote_revision,
-    verified_saved_quote_view,
+    thread_post_numbers, thread_reply_anchor, thread_reply_id, topic_href, topic_status_class,
+    verified_reply_quote_revision, verified_saved_quote_view,
 };
 use crate::i18n::{count_message, reply_parent_label, slug_message, t};
 use crate::model::{
@@ -366,6 +366,12 @@ fn ForumShowcase(
     let (replies_busy, set_replies_busy) = signal(false);
     let (replies_error, set_replies_error) = signal(Option::<String>::None);
     let (jump_incomplete, set_jump_incomplete) = signal(false);
+    let linked_reply = selected_topic.as_ref().and_then(|_| {
+        read_route_query_value(&route_context, "reply")
+            .as_deref()
+            .and_then(thread_reply_id)
+    });
+    let focus_reply = RwSignal::new(Option::<uuid::Uuid>::None);
     let thread_end = NodeRef::<leptos::html::Div>::new();
     let feed_category_id = selected_category_id.clone();
     let feed_locale = showcase_locale.clone();
@@ -424,7 +430,7 @@ fn ForumShowcase(
     });
     let load_more_replies = Callback::new(move |target: ForumReplyNavigation| {
         if !scope.current()
-            || replies_busy.get()
+            || replies_busy.get_untracked()
             || !forum_page_is_current(resource_key, &reply_page_key)
         {
             return;
@@ -432,16 +438,34 @@ fn ForumShowcase(
         let Some(topic_id) = thread_topic_id.clone() else {
             return;
         };
-        let Some(cursor) = replies_page.with_untracked(|page| page.next_cursor.clone()) else {
+        let reply_target = match target {
+            ForumReplyNavigation::Reply(id) => Some(id),
+            ForumReplyNavigation::NextPage => linked_reply,
+            ForumReplyNavigation::End => None,
+        }
+        .map(|id| (id, id.to_string()));
+        let (cursor, already_loaded) = replies_page.with_untracked(|page| {
+            let found = reply_target
+                .as_ref()
+                .is_some_and(|(_, id)| page.items.iter().any(|reply| reply.id == *id));
+            (page.next_cursor.clone(), found)
+        });
+        if already_loaded && matches!(target, ForumReplyNavigation::Reply(_)) {
+            focus_reply.set(reply_target.map(|(id, _)| id));
             return;
-        };
+        }
+        let reply_target = reply_target.filter(|_| !already_loaded);
+        if cursor.is_none() {
+            return;
+        }
         let locale = thread_locale.clone();
         let requested_key = reply_page_key.clone();
         set_replies_busy.set(true);
         set_replies_error.set(None);
         set_jump_incomplete.set(false);
         spawn_local(async move {
-            let mut cursor = Some(cursor);
+            let mut cursor = cursor;
+            let mut found = false;
             let mut walk = ForumReplyCursorWalk::new(target);
             let mut accepted_pages = Vec::new();
             let mut error_message = None;
@@ -470,7 +494,13 @@ fn ForumShowcase(
                 match result {
                     Ok(page) if walk.accepts_next(page.next_cursor.as_deref()) => {
                         cursor = page.next_cursor.clone();
+                        found = reply_target
+                            .as_ref()
+                            .is_some_and(|(_, id)| page.items.iter().any(|reply| reply.id == *id));
                         accepted_pages.push(page);
+                        if found {
+                            break;
+                        }
                     }
                     Ok(_) => {
                         error_message = Some(t(
@@ -498,7 +528,9 @@ fn ForumShowcase(
             let succeeded = error_message.is_none();
             set_replies_error.set(error_message);
             set_replies_busy.set(false);
-            if succeeded && target == ForumReplyNavigation::End {
+            if found {
+                focus_reply.set(reply_target.map(|(id, _)| id));
+            } else if succeeded && target == ForumReplyNavigation::End {
                 set_jump_incomplete.set(cursor.is_some());
                 request_animation_frame(move || {
                     if scope.current()
@@ -515,6 +547,9 @@ fn ForumShowcase(
             }
         });
     });
+    if let Some(id) = linked_reply {
+        Effect::new(move |_| load_more_replies.run(ForumReplyNavigation::Reply(id)));
+    }
 
     view! {
         <div class="space-y-6">
@@ -595,6 +630,8 @@ fn ForumShowcase(
                                 paging_busy=replies_busy
                                 paging_error=replies_error
                                 jump_incomplete
+                                linked_reply=linked_reply
+                                focus_reply
                                 thread_end
                                 on_load_more=load_more_replies
                                 replies_total=selected_topic
@@ -819,6 +856,8 @@ fn ForumThreadPanel(
     paging_busy: ReadSignal<bool>,
     paging_error: ReadSignal<Option<String>>,
     jump_incomplete: ReadSignal<bool>,
+    linked_reply: Option<uuid::Uuid>,
+    focus_reply: RwSignal<Option<uuid::Uuid>>,
     thread_end: NodeRef<leptos::html::Div>,
     on_load_more: Callback<ForumReplyNavigation>,
 ) -> impl IntoView {
@@ -912,6 +951,22 @@ fn ForumThreadPanel(
         "Could not load the next replies page",
     );
     let paging_locale = locale.clone();
+    let permalink_base = topic_href(&topic.id, &topic.effective_locale, &topic.slug);
+    let linked_reply_unavailable = t(
+        locale.as_deref(),
+        "forum.thread.linkedReplyUnavailable",
+        "The linked reply is unavailable.",
+    );
+    let continue_to_reply = t(
+        locale.as_deref(),
+        "forum.thread.continueToReply",
+        "Continue to linked reply",
+    );
+    let permalink_label = t(
+        locale.as_deref(),
+        "forum.thread.replyPermalink",
+        "Link to reply",
+    );
     let resume_jump_label = t(locale.as_deref(), "forum.timeline.toEnd", "Jump to end");
     let incomplete_label = t(
         locale.as_deref(),
@@ -1047,6 +1102,10 @@ fn ForumThreadPanel(
                     let page = replies.get();
                     // Read the cursor and the loaded count before `items` moves into the list.
                     let has_more = page.has_more();
+                    let missing_link = linked_reply.filter(|id| {
+                        let id = id.to_string();
+                        !page.items.iter().any(|reply| reply.id == id)
+                    });
                     let loaded = count_message(
                         paging_locale.as_deref(),
                         "forum.thread.loaded",
@@ -1072,6 +1131,9 @@ fn ForumThreadPanel(
                                             topic_id=topic_id.clone()
                                             topic_title=topic_title.clone()
                                             can_reply
+                                            focus_reply
+                                            permalink_base=permalink_base.clone()
+                                            permalink_label=permalink_label.clone()
                                         />
                             }
                         }).collect_view();
@@ -1124,6 +1186,20 @@ fn ForumThreadPanel(
                         <>
                             {body}
                             {footer}
+                            {missing_link.map(|id| {
+                                let unavailable = linked_reply_unavailable.clone();
+                                let resume = continue_to_reply.clone();
+                                if has_more {
+                                    view! {
+                                        <Button variant=ButtonVariant::Outline size=Size::Sm loading=paging_busy
+                                            on_click=Box::new(move || on_load_more.run(ForumReplyNavigation::Reply(id)))>
+                                            {resume}
+                                        </Button>
+                                    }.into_any()
+                                } else {
+                                    view! { <p role="status" class="mt-2 text-sm text-muted-foreground">{unavailable}</p> }.into_any()
+                                }
+                            })}
                         </>
                     }
                     .into_any()
@@ -1190,6 +1266,9 @@ fn ReplyCard(
     topic_id: String,
     topic_title: String,
     can_reply: bool,
+    focus_reply: RwSignal<Option<uuid::Uuid>>,
+    permalink_base: Option<String>,
+    permalink_label: String,
 ) -> impl IntoView {
     let scope = expect_context::<ForumAuth>();
     let composer = use_context::<ComposerSignal>();
@@ -1207,6 +1286,27 @@ fn ReplyCard(
     let reply_id = reply.id.clone();
     let quoted_text = reply.content_plain_text.clone();
     let rendered_document = content.document.clone();
+    let node = NodeRef::<leptos::html::Article>::new();
+    let permalink = permalink_base
+        .and_then(|path| thread_reply_id(&reply_id).map(|id| format!("{path}?reply={id}")));
+    let anchor_id = thread_reply_id(&reply_id);
+    Effect::new(move |_| {
+        if anchor_id.is_some() && focus_reply.get() == anchor_id {
+            request_animation_frame(move || {
+                if scope.current()
+                    && focus_reply.try_get_untracked() == Some(anchor_id)
+                    && let Some(Some(article)) = node.try_get_untracked()
+                    && article.is_connected()
+                {
+                    if article.focus().is_err() {
+                        leptos::logging::warn!("Could not focus the linked forum reply");
+                    }
+                    article.scroll_into_view();
+                    focus_reply.set(None);
+                }
+            });
+        }
+    });
     let quote_source_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     let source_cleanup = quote_source_active.clone();
     on_cleanup(move || source_cleanup.store(false, std::sync::atomic::Ordering::Release));
@@ -1238,8 +1338,8 @@ fn ReplyCard(
     );
 
     view! {
-        <article id=thread_reply_anchor(&reply_id) tabindex="-1"
-            class="scroll-mt-24 rounded-[1.15rem] border border-border bg-card p-4 target:ring-2 target:ring-primary/40">
+        <article id=thread_reply_anchor(&reply_id) node_ref=node tabindex="-1"
+            class="scroll-mt-24 rounded-[1.15rem] border border-border bg-card p-4 target:ring-2 target:ring-primary/40 focus:ring-2 focus:ring-primary/40">
             <div class="flex items-center justify-between gap-3">
                 <span class=forum_storefront_status_badge_class(status_class)>
                 {crate::i18n::status_label(
@@ -1251,7 +1351,14 @@ fn ReplyCard(
                     <span dir="ltr" class="text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
                         {reply.effective_locale}
                     </span>
-                    <span class="text-xs text-muted-foreground">{format!("#{post_number}")}</span>
+                    {match permalink {
+                        Some(href) => view! {
+                            <a href=href title=permalink_label class="text-xs text-muted-foreground hover:underline">
+                                {format!("#{post_number}")}
+                            </a>
+                        }.into_any(),
+                        None => view! { <span class="text-xs text-muted-foreground">{format!("#{post_number}")}</span> }.into_any(),
+                    }}
                     <ReportControl is_topic=false target_id=reply_id.clone() />
                     {(can_reply && scope.can_write()).then(|| {
                         let (reply_id, topic_id, topic_title) = (reply_id.clone(), topic_id.clone(), topic_title.clone());

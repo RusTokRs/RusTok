@@ -708,6 +708,10 @@ export type AppMessageKey =
   | 'Forum.latestDiscussions'
   | 'Forum-linkedPostUnavailable'
   | 'Forum.linkedPostUnavailable'
+  | 'Forum-continueToLinkedPost'
+  | 'Forum.continueToLinkedPost'
+  | 'Forum-replyPermalink'
+  | 'Forum.replyPermalink'
   | 'Forum-livePreview'
   | 'Forum.livePreview'
   | 'Forum-loadedThreads'
@@ -2012,6 +2016,10 @@ export interface AppMessageArgs {
   'Forum.latestDiscussions'?: Record<string, never>;
   'Forum-linkedPostUnavailable'?: Record<string, never>;
   'Forum.linkedPostUnavailable'?: Record<string, never>;
+  'Forum-continueToLinkedPost'?: Record<string, never>;
+  'Forum.continueToLinkedPost'?: Record<string, never>;
+  'Forum-replyPermalink'?: Record<string, never>;
+  'Forum.replyPermalink'?: Record<string, never>;
   'Forum-livePreview'?: Record<string, never>;
   'Forum.livePreview'?: Record<string, never>;
   'Forum-loadedThreads': { 'count': string | number | Date };
@@ -3317,6 +3325,10 @@ export interface AppMessages {
   'Forum.latestDiscussions': Record<string, never>;
   'Forum-linkedPostUnavailable': Record<string, never>;
   'Forum.linkedPostUnavailable': Record<string, never>;
+  'Forum-continueToLinkedPost': Record<string, never>;
+  'Forum.continueToLinkedPost': Record<string, never>;
+  'Forum-replyPermalink': Record<string, never>;
+  'Forum.replyPermalink': Record<string, never>;
   'Forum-livePreview': Record<string, never>;
   'Forum.livePreview': Record<string, never>;
   'Forum-loadedThreads': { 'count': string | number | Date };

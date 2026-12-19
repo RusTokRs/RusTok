@@ -7,12 +7,16 @@ on:
       - "arena/**"
     paths:
       - "crates/modules/rustok-forum/**"
+      - "apps/next-frontend/packages/rustok-forum/**"
+      - "scripts/verify/verify-forum-reply-anchor-consumer.mjs"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/forum-posting-policy.yml"
   pull_request:
     paths:
       - "crates/modules/rustok-forum/**"
+      - "apps/next-frontend/packages/rustok-forum/**"
+      - "scripts/verify/verify-forum-reply-anchor-consumer.mjs"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/forum-posting-policy.yml"
@@ -45,6 +49,23 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  reply-navigation-next:
+    name: Forum Next.js reply navigation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+      - name: Test forum reply links and cursor navigation
+        run: |
+          node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/components/{storefront-navigation,thread-navigation,thread-paging}.test.mjs
+          node scripts/verify/verify-forum-reply-anchor-consumer.mjs
+
   posting-policy:
     name: Forum scoped Rust verification
     runs-on: ubuntu-latest

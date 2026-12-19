@@ -130,4 +130,7 @@ forum-categories-subcategories = Subcategories
 forum-thread-contents = In this discussion
 forum-thread-inReplyToPost = In reply to post #{ $number }
 forum-thread-jumpIncomplete = More replies remain. Use Jump to end again to keep going.
+forum-thread-linkedReplyUnavailable = The linked reply is unavailable.
+forum-thread-continueToReply = Continue to linked reply
+forum-thread-replyPermalink = Link to reply
 forum-thread-cursorStalled = The replies cursor did not advance.

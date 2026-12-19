@@ -9,39 +9,32 @@
  * `data-forum-post data-target-kind="REPLY" data-target-id`.
  */
 const FORUM_REPLY_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 const FOCUS_HIGHLIGHT_MS = 2600;
 
-/**
- * Thread replies are cursor-paged, so a linked post can sit past the page the surface loaded.
- * Forward pages are walked through the same owner read, bounded so one view cannot turn into an
- * unbounded fetch loop; a post outside the bound is reported instead of guessed.
- */
-export const MAX_ANCHOR_REPLY_PAGES = 20;
-
 export function isForumReplyId(value: string | null | undefined): value is string {
-  return typeof value === 'string' && FORUM_REPLY_ID_PATTERN.test(value);
+  return typeof value === 'string' && value.length === 36 && value !== NIL_UUID && FORUM_REPLY_ID_PATTERN.test(value);
 }
 
 /**
- * Scrolls the linked post into view and marks it for a moment. Returns a cleanup callback when the
- * post is rendered, or `null` when the id is unusable or the post is not in the document.
+ * Focuses and highlights a rendered reply in this thread only.
  */
-export function focusForumReplyPost(replyId: string): (() => void) | null {
+export function focusForumReplyPost(replyId: string, root: HTMLElement | null): boolean {
   if (!isForumReplyId(replyId)) {
-    return null;
+    return false;
   }
-  const target = document.querySelector<HTMLElement>(
+  const target = root?.querySelector<HTMLElement>(
     `[data-forum-post][data-target-kind="REPLY"][data-target-id="${replyId}"]`
   );
   if (!target) {
-    return null;
+    return false;
   }
+  target.focus({ preventScroll: true });
   target.scrollIntoView({ behavior: 'smooth', block: 'center' });
   target.dataset.focused = 'true';
-  const timer = window.setTimeout(() => {
+  window.setTimeout(() => {
     delete target.dataset.focused;
   }, FOCUS_HIGHLIGHT_MS);
-  return () => window.clearTimeout(timer);
+  return true;
 }

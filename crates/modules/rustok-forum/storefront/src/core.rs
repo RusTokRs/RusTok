@@ -212,6 +212,7 @@ const MAX_THREAD_NAVIGATION_PAGES: usize = 20;
 pub(crate) enum ForumReplyNavigation {
     NextPage,
     End,
+    Reply(Uuid),
 }
 
 /// One user gesture may follow a bounded number of opaque owner cursors.
@@ -225,7 +226,9 @@ impl ForumReplyCursorWalk {
         Self {
             remaining: match target {
                 ForumReplyNavigation::NextPage => 1,
-                ForumReplyNavigation::End => MAX_THREAD_NAVIGATION_PAGES,
+                ForumReplyNavigation::End | ForumReplyNavigation::Reply(_) => {
+                    MAX_THREAD_NAVIGATION_PAGES
+                }
             },
             requested: Default::default(),
         }
@@ -242,6 +245,11 @@ impl ForumReplyCursorWalk {
     pub(crate) fn accepts_next(&self, cursor: Option<&str>) -> bool {
         cursor.is_none_or(|cursor| !self.requested.contains(cursor))
     }
+}
+
+pub(crate) fn thread_reply_id(value: &str) -> Option<Uuid> {
+    let id = Uuid::parse_str(value).ok()?;
+    (!id.is_nil() && id.to_string().eq_ignore_ascii_case(value)).then_some(id)
 }
 
 pub(crate) fn thread_reply_anchor(id: &str) -> String {
@@ -455,6 +463,22 @@ mod tests {
         assert_eq!(forum_storefront_quote_revision(None), None);
         assert!(forum_storefront_composer_has_text(" a "));
         assert!(!forum_storefront_composer_has_text("   \n "));
+    }
+
+    #[test]
+    fn reply_cursor_walk_accepts_canonical_reply_links_only() {
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        assert_eq!(thread_reply_id(id).unwrap().to_string(), id);
+        assert!(thread_reply_id(&id.to_uppercase()).is_some());
+        assert!(thread_reply_id("00000000-0000-0000-0000-000000000000").is_none());
+        assert!(thread_reply_id(&id.replace('-', "")).is_none());
+        assert!(thread_reply_id(&format!("{id}&extra=1")).is_none());
+        let mut walk =
+            ForumReplyCursorWalk::new(ForumReplyNavigation::Reply(thread_reply_id(id).unwrap()));
+        for index in 0..MAX_THREAD_NAVIGATION_PAGES {
+            assert!(walk.request(&index.to_string()));
+        }
+        assert!(!walk.request("continuation"));
     }
 
     #[test]

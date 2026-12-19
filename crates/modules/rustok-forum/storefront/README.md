@@ -22,6 +22,13 @@ can resume from the loaded page without starting again. Once the cursor is
 exhausted, the native storefront uses a plain in-page anchor. The separate
 next-page control still fetches only one page.
 
+The number on each reply links to the canonical topic with `?reply=<uuid>`.
+Both web storefronts focus only a reply admitted by the thread's current
+audience. They automatically search up to 20 additional pages, then offer to
+continue from the retained cursor. If the owner cursor is exhausted without
+a match, the linked reply is unavailable; the topic still renders. No reply
+lookup or change to the owner transport is needed.
+
 ## Responsibilities
 
 - Exposes the forum storefront root view used by `apps/storefront`.
