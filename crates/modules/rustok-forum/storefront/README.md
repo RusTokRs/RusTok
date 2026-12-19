@@ -39,6 +39,11 @@ tag relation before pagination and still applies the current audience policy.
 The displayed label comes from Taxonomy and can change without breaking the link.
 The clear-tag link returns to the section home.
 
+The new-topic composer accepts optional comma-separated tag names. Tag text
+follows the same category-scoped draft as the title and body, and a rejected
+write retains it. Native and GraphQL send tag names to Forum's existing create
+command; Forum and Taxonomy still own validation and persistence.
+
 ## Responsibilities
 
 - Exposes the forum storefront root view used by `apps/storefront`.

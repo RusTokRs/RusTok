@@ -492,6 +492,7 @@ Forum-topicContent = Topic content
 Forum-topicFeed = Topic feed
 Forum-topicNotFound = Topic not found
 Forum-topicNotFoundHint = This discussion thread does not exist or may have been deleted.
+Forum-composerTagsLabel = Tags (optional, separated by commas)
 Forum-topicTitlePlaceholder = Topic title...
 Forum-total = total
 Forum-write = Write

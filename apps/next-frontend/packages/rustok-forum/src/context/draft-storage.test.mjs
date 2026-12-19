@@ -21,7 +21,7 @@ const getRichTextProfile = compileFunction(
   ['RICH_TEXT_PROFILES'],
 )(RICH_TEXT_PROFILES);
 const draftStorage = compileFunction(
-  `${executableModule('./draft-storage.ts')}\nreturn {getDraftIdentity, getDraftStorageKey, isCurrentDraftSession, switchTopicDraft, parseTopicDraft, parseReplyDraft};`,
+  `${executableModule('./draft-storage.ts')}\nreturn {getDraftIdentity, getDraftStorageKey, isCurrentDraftSession, switchTopicDraft, parseTopicDraft, parseReplyDraft, parseComposerTags};`,
   ['getRichTextProfile', 'validateRichTextDocument'],
 )(getRichTextProfile, validateRichTextDocument);
 const {
@@ -113,6 +113,29 @@ test('draft storage keys have unambiguous route, token tenant, user, mode, and t
   assert.notEqual(current, 'rustok_forum_draft_reply_general');
 });
 
+test('topic tag text survives reload and only topics carry tags', async () => {
+  const { parseComposerTags, parseTopicDraft, parseReplyDraft } = draftStorage;
+  const tagText = ' Rust, , release notes ، مراجعة ';
+  const base = { title: 'Topic title', document: { type: 'doc', content: [] }, quotes: [] };
+  const draft = { ...base, tagText };
+  const scope = { tenant: 'tenant-a', tenantId: tenantA, userId: alice };
+  const entries = new Map();
+  const localStorage = { setItem: (key, value) => entries.set(key, value) };
+  const persist = await contextCallback('persistDraft', '\n\n  // Autosave', {
+    ...draft, scope, mode: 'topic', topicId: null, categoryId: 'releases', parentReplyId: null,
+    isCurrentViewer: () => true, localStorage, getDraftStorageKey,
+    pendingDraftCleanupRef: { current: new Set() }, setDraftStorageStatus: () => {},
+  });
+  assert.equal(persist(), true);
+  const stored = entries.get(getDraftStorageKey(scope, 'topic', null, 'releases'));
+  assert.deepEqual(parseTopicDraft(stored), draft);
+  assert.deepEqual(parseComposerTags(parseTopicDraft(stored).tagText), ['Rust', 'release notes', 'مراجعة']);
+  assert.deepEqual(parseComposerTags(' , ، '), []);
+  assert.deepEqual(parseTopicDraft(JSON.stringify(base)), base);
+  assert.throws(() => parseTopicDraft(JSON.stringify({ ...base, tagText: ['wrong shape'] })));
+  assert.throws(() => parseReplyDraft(JSON.stringify({ ...draft, parentReplyId: null }), null));
+});
+
 test('the topic composer submits its displayed selection and updates the draft scope', () => {
   const composer = readFileSync(
     new URL('../components/composer.tsx', import.meta.url),
@@ -128,6 +151,7 @@ test('the topic composer submits its displayed selection and updates the draft s
   );
   assert.match(composer, /const result = selectCategory\(nextCategoryId\)/);
   assert.match(composer, /const cId = selectedCategoryId;/);
+  assert.match(composer, /tags: parseComposerTags\(state.tagText\)/);
   assert.doesNotMatch(composer, /const cId = state\.categoryId \|\|/);
   assert.doesNotMatch(composer, /: categories\[0\]\?\.id/);
   assert.match(
@@ -153,6 +177,7 @@ test("changing posting category moves only the current viewer's draft before sub
   };
   const draft = {
     title: 'New topic',
+    tagText: ' Rust , reviews',
     document: { type: 'doc', content: [] },
     quotes: [],
   };
@@ -171,11 +196,13 @@ test('switching to an occupied category restores its draft and retains the outgo
   const newKey = getDraftStorageKey(scope, 'topic', null, 'category-b');
   const outgoing = {
     title: 'Current edits',
+    tagText: 'releases',
     document: { type: 'doc', content: [] },
     quotes: [],
   };
   const destination = {
     title: 'Saved earlier',
+    tagText: 'feedback',
     document: { type: 'doc', content: [] },
     quotes: [],
   };
@@ -453,6 +480,8 @@ async function contextCallback(name, end, bindings) {
   bindings = {
     submissionPendingRef: { current: false },
     editorSessionRef: { current: 0 },
+    setTagText: () => {},
+    tagText: '',
     ...bindings,
   };
   if (name !== 'advanceEditorSession' && !bindings.advanceEditorSession) {
@@ -953,15 +982,17 @@ for (const [method, end, setter, value] of [
   ['updateTitle', '\n\n  const updateDocument', 'setTitle', 'New title'],
   [
     'updateDocument',
-    '\n\n  const clearDraft',
+    '\n\n  const updateTagText',
     'setDocument',
     { type: 'doc', content: [] },
   ],
+  ['updateTagText', '\n\n  const clearDraft', 'setTagText', 'releases'],
 ]) {
   test(`${method}: controlled edits require an active, current, non-submitting editor`, async () => {
     for (const blocked of [null, 'pending', 'closed', 'viewer']) {
       const updates = [];
       const callback = await contextCallback(method, end, {
+        mode: 'topic',
         activeDraftRef: { current: blocked !== 'closed' },
         submissionPendingRef: { current: blocked === 'pending' },
         isCurrentViewer: () => blocked !== 'viewer',

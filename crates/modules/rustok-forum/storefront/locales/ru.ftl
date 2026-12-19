@@ -28,6 +28,7 @@ forum-composer-submitTopic = Создать тему
 forum-composer-submitting = Публикация…
 forum-composer-tabPreview = Предпросмотр
 forum-composer-tabWrite = Текст
+forum-composer-tagsLabel = Теги (необязательно, через запятую)
 forum-composer-topicTitlePlaceholder = Заголовок темы…
 forum-error-loadStorefront = Не удалось загрузить storefront-данные форума
 forum-error-updateReadState = Не удалось обновить состояние прочтения форума

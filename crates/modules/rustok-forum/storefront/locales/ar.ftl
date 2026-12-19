@@ -30,6 +30,7 @@ forum-composer-submitTopic = إنشاء الموضوع
 forum-composer-submitting = جارٍ النشر…
 forum-composer-tabPreview = معاينة
 forum-composer-tabWrite = كتابة
+forum-composer-tagsLabel = الوسوم (اختيارية، افصل بينها بفواصل)
 forum-composer-topicTitlePlaceholder = عنوان الموضوع…
 forum-error-loadStorefront = تعذر تحميل بيانات واجهة المنتدى
 forum-error-updateReadState = تعذر تحديث حالة القراءة في المنتدى

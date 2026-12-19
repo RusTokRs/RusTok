@@ -403,6 +403,7 @@ pub struct CreateStorefrontForumTopicDraft {
     #[serde(rename = "categoryId")]
     pub category_id: String,
     pub title: String,
+    pub tags: Vec<String>,
     #[serde(rename = "bodyText")]
     pub body_text: String,
     pub locale: String,
@@ -549,6 +550,7 @@ mod tests {
         let draft = CreateStorefrontForumTopicDraft {
             category_id: "0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a".to_string(),
             title: "Release notes".to_string(),
+            tags: vec!["release notes".to_string(), "feedback".to_string()],
             body_text: "What changed".to_string(),
             locale: "en-US".to_string(),
             quotes: vec![StorefrontForumComposerQuote {
@@ -560,6 +562,10 @@ mod tests {
         let encoded = serde_json::to_value(&draft).expect("topic draft");
         assert_eq!(encoded["categoryId"], serde_json::json!(draft.category_id));
         assert_eq!(encoded["bodyText"], serde_json::json!("What changed"));
+        assert_eq!(
+            encoded["tags"],
+            serde_json::json!(["release notes", "feedback"])
+        );
         assert_eq!(
             encoded["quotes"][0]["targetKind"],
             serde_json::json!("REPLY")
@@ -575,6 +581,7 @@ mod tests {
         };
         let encoded = serde_json::to_value(&reply).expect("reply draft");
         assert_eq!(encoded["topicId"], serde_json::json!(reply.topic_id));
+        assert!(encoded.get("tags").is_none());
         assert_eq!(encoded["quotes"], serde_json::json!([]));
     }
 

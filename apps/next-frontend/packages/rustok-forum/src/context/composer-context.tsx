@@ -30,6 +30,7 @@ export interface ComposerState {
   categoryId: string | null;
   parentReplyId: string | null;
   title: string;
+  tagText: string;
   document: RichTextDocument;
   quotes: ForumQuoteReference[];
   isSubmitting: boolean;
@@ -49,6 +50,7 @@ export interface ComposerContextValue {
   minimize: () => void;
   expand: () => void;
   setTitle: (title: string) => void;
+  setTagText: (tagText: string) => void;
   setDocument: (document: RichTextDocument) => void;
   appendQuote: (quote: ForumQuoteReference | null, quoteText: string, authorHandle?: string) => void;
   removeQuote: (index: number) => void;
@@ -109,6 +111,7 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [parentReplyId, setParentReplyId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
+  const [tagText, setTagText] = useState('');
   const [document, setDocument] = useState<RichTextDocument>(emptyRichTextDocument());
   const [quotes, setQuotes] = useState<ForumQuoteReference[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -156,7 +159,7 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
     try {
       const key = getDraftStorageKey(scope, mode, topicId, categoryId, parentReplyId);
       localStorage.setItem(key, JSON.stringify(mode === 'reply'
-        ? { title, document, quotes, parentReplyId } : { title, document, quotes }));
+        ? { title, document, quotes, parentReplyId } : { title, document, quotes, tagText }));
       pendingDraftCleanupRef.current.delete(key);
       setDraftStorageStatus('saved');
       return true;
@@ -165,7 +168,7 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
       // The in-memory editor remains usable when storage is unavailable.
       return false;
     }
-  }, [scope, isCurrentViewer, mode, topicId, categoryId, parentReplyId, title, document, quotes]);
+  }, [scope, isCurrentViewer, mode, topicId, categoryId, parentReplyId, title, document, quotes, tagText]);
 
   // Autosave while editing. Closing flushes synchronously below, before this
   // timer is cancelled by the `isOpen` transition.
@@ -209,6 +212,11 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
     setDocument(value);
   }, [isCurrentViewer]);
 
+  const updateTagText = useCallback((value: string) => {
+    if (mode !== 'topic' || !activeDraftRef.current || submissionPendingRef.current || !isCurrentViewer()) return;
+    setTagText(value);
+  }, [mode, isCurrentViewer]);
+
   const clearDraft = useCallback((draftMode: 'reply' | 'topic', tId: string | null, cId: string | null, pId: string | null): boolean => {
     if (!scope) return true;
     if (!isCurrentViewer()) return false;
@@ -243,6 +251,7 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
     setParentReplyId(pId);
     setCategoryId(null);
     setTitle(draft?.title ?? '');
+    setTagText('');
     setQuotes(draft?.quotes ?? []);
     setError(null);
     setDocument(draft?.document ?? emptyRichTextDocument());
@@ -270,6 +279,7 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
     setCategoryId(cId);
     setParentReplyId(null);
     setTitle(draft?.title ?? '');
+    setTagText(draft?.tagText ?? '');
     setQuotes(draft?.quotes ?? []);
     setError(null);
     setDocument(draft?.document ?? emptyRichTextDocument());
@@ -289,10 +299,11 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
       try {
         retryDraftCleanup(getDraftStorageKey(scope, 'topic', null, nextCategoryId));
         const existing = switchTopicDraft(localStorage, scope, categoryId, nextCategoryId, {
-          title, document, quotes,
+          title, document, quotes, tagText,
         });
         if (existing) {
           setTitle(existing.title);
+          setTagText(existing.tagText ?? '');
           setDocument(existing.document);
           setQuotes(existing.quotes);
           restored = true;
@@ -309,7 +320,7 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
     setCategoryId(nextCategoryId);
     setError(null);
     return restored ? 'restored' : 'moved';
-  }, [mode, categoryId, isSubmitting, scope, isCurrentViewer, title, document, quotes, retryDraftCleanup, advanceEditorSession]);
+  }, [mode, categoryId, isSubmitting, scope, isCurrentViewer, title, document, quotes, tagText, retryDraftCleanup, advanceEditorSession]);
 
   const close = useCallback(() => {
     // Closing cancels the debounced autosave. Persist the latest in-memory
@@ -334,6 +345,7 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
     clearDraft(mode, topicId, categoryId, parentReplyId);
     advanceEditorSession();
     setTitle('');
+    setTagText('');
     setDocument(emptyRichTextDocument());
     setQuotes([]);
     setError(null);
@@ -400,6 +412,7 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
     categoryId,
     parentReplyId,
     title,
+    tagText,
     document,
     quotes,
     isSubmitting,
@@ -415,6 +428,7 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
     categoryId,
     parentReplyId,
     title,
+    tagText,
     document,
     quotes,
     isSubmitting,
@@ -432,6 +446,7 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
     minimize,
     expand,
     setTitle: updateTitle,
+    setTagText: updateTagText,
     setDocument: updateDocument,
     appendQuote,
     removeQuote,
@@ -443,6 +458,7 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
   }), [
     state,
     updateTitle,
+    updateTagText,
     updateDocument,
     setSubmitting,
     captureEditorSession,

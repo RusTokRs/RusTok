@@ -26,6 +26,7 @@ forum-composer-submitTopic = Create topic
 forum-composer-submitting = Posting...
 forum-composer-tabPreview = Preview
 forum-composer-tabWrite = Write
+forum-composer-tagsLabel = Tags (optional, separated by commas)
 forum-composer-topicTitlePlaceholder = Topic title...
 forum-error-loadStorefront = Failed to load forum storefront data
 forum-error-updateReadState = Failed to update forum read state
