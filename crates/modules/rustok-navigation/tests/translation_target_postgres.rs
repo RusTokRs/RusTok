@@ -125,7 +125,12 @@ async fn run_menu_read_snapshot_contract(database: &TestDatabase) -> TestResult<
     let service = MenuService::new(reader.clone());
     let tenant_id = Uuid::new_v4();
     let menu = service
-        .create(tenant_id, SecurityContext::system(), "en", source_menu_input())
+        .create(
+            tenant_id,
+            SecurityContext::system(),
+            "en",
+            source_menu_input(),
+        )
         .await?;
     let menu_id = menu.id;
     let writer_db = database.connection().await?;
