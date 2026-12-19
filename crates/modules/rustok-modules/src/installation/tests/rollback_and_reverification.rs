@@ -1057,6 +1057,7 @@ async fn test_transition_rollback_operation_resolves_and_recovers_predecessor() 
         .unwrap();
     let stale = TransitionRollbackRequest {
         operation_id: activation_result.operation_id,
+        expected_checkpoint_revision: None,
         scope: ModuleInstallationScope::Platform,
         context: lifecycle_context(None),
         reason: "rollback stale transition".into(),
@@ -1066,10 +1067,43 @@ async fn test_transition_rollback_operation_resolves_and_recovers_predecessor() 
         Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
             if reason == "rollback activation operation is stale"
     ));
+    let now = Utc::now();
+    TransitionCheckpointStore::save_checkpoint(
+        &database,
+        &crate::ModuleTransitionCheckpoint {
+            operation_id: latest.operation_id,
+            revision: 1,
+            module_slug: successor_package.descriptor.slug.clone(),
+            tenant_id: None,
+            predecessor_digest: Some(initial_package.descriptor.artifact_digest.clone()),
+            candidate_digest: successor_package.descriptor.artifact_digest.clone(),
+            state: crate::ModuleTransitionState::Observing {
+                timeout_at: now + chrono::Duration::minutes(5),
+            },
+            security_epoch: crate::GlobalSecurityEpoch::INITIAL,
+            fences: crate::ConflictFenceSet::new(vec![]),
+            recovery_attempt_count: 0,
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .await
+    .unwrap();
     let request = TransitionRollbackRequest {
         operation_id: latest.operation_id,
+        expected_checkpoint_revision: Some(1),
         ..stale
     };
+    for expected in [None, Some(2)] {
+        assert!(matches!(
+            store.rollback_transition_operation(TransitionRollbackRequest {
+                expected_checkpoint_revision: expected,
+                ..request.clone()
+            }).await,
+            Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+                if reason.contains("rollback checkpoint changed")
+        ));
+    }
     let wrong_tenant = Uuid::new_v4();
     assert!(matches!(
         store
@@ -1103,6 +1137,14 @@ async fn test_transition_rollback_operation_resolves_and_recovers_predecessor() 
             .expect("replay after rollback changed source status"),
         rollback_result
     );
+    assert!(matches!(
+        store.rollback_transition_operation(TransitionRollbackRequest {
+            expected_checkpoint_revision: Some(2),
+            ..request.clone()
+        }).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+            if reason.contains("reviewed rollback checkpoint revision")
+    ));
     assert!(matches!(
         store
             .rollback_transition_operation(TransitionRollbackRequest {

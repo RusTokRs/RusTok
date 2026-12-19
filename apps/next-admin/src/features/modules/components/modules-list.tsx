@@ -873,7 +873,8 @@ export function ModulesList({
     const signature = JSON.stringify([
       item.operationId,
       action.kind,
-      action.kind === 'finalize' ? item.revision : action.reason
+      item.revision,
+      action.kind === 'rollback' ? action.reason : null
     ]);
     const key = transitionKeys.current.get(signature) ?? crypto.randomUUID();
     transitionKeys.current.set(signature, key);
@@ -899,6 +900,7 @@ export function ModulesList({
       } else {
         await rollbackModuleTransition(
           item.operationId,
+          item.revision,
           action.reason,
           key,
           apiOpts

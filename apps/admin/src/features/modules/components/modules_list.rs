@@ -316,14 +316,12 @@ fn retained_command_key<K: Eq + std::hash::Hash>(
         .clone()
 }
 
-// Rollback's owner contract is operation + reason, not the UI observation revision.
 fn transition_command_identity(
     operation_id: String,
     observed_revision: i64,
     action: TransitionAction,
-) -> (String, TransitionAction, Option<i64>) {
-    let revision = matches!(action, TransitionAction::Finalize).then_some(observed_revision);
-    (operation_id, action, revision)
+) -> (String, TransitionAction, i64) {
+    (operation_id, action, observed_revision)
 }
 
 fn admits_workspace_mutation(scope_current: bool, writing: bool, reconciling: bool) -> bool {
@@ -646,8 +644,7 @@ pub fn ModulesList(
     let transition_command_busy = RwSignal::new(false);
     let transition_read_pending = RwSignal::new(false);
     let transition_action_error = RwSignal::new(None::<String>);
-    let transition_keys =
-        RwSignal::new(HashMap::<(String, TransitionAction, Option<i64>), String>::new());
+    let transition_keys = RwSignal::new(HashMap::<(String, TransitionAction, i64), String>::new());
     let selected_transition = Signal::derive(move || {
         let values = query.get();
         values.get("op_id").or_else(|| values.get("operation_id"))
@@ -1147,6 +1144,7 @@ pub fn ModulesList(
                         token_value.clone(),
                         tenant_value.clone(),
                         operation_id,
+                        revision,
                         reason,
                         key,
                     )
@@ -3177,7 +3175,7 @@ mod tests {
             transition_command_identity(op.clone(), 7, TransitionAction::Finalize),
             transition_command_identity(op.clone(), 8, TransitionAction::Finalize)
         );
-        assert_eq!(
+        assert_ne!(
             transition_command_identity(op.clone(), 7, TransitionAction::Rollback("reason".into())),
             transition_command_identity(op.clone(), 8, TransitionAction::Rollback("reason".into()))
         );

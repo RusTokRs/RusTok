@@ -4,7 +4,10 @@ use uuid::Uuid;
 use rustok_events::DomainEvent;
 
 use crate::backend::SupportedBackend;
-use crate::{ModuleTransitionCoordinator, RetentionHoldStore, TransitionCheckpointStore};
+use crate::{
+    ModuleTransitionCoordinator, ModuleTransitionState, RetentionHoldStore,
+    TransitionCheckpointStore,
+};
 
 use super::super::commands::{
     ArtifactMigrationRollbackMode, ArtifactRollbackRequest, ArtifactRollbackResult,
@@ -28,6 +31,12 @@ struct RollbackSourceFacts {
     slug: String,
     target_installation_id: Uuid,
     migration_rollback_mode: ArtifactMigrationRollbackMode,
+}
+
+#[derive(Clone, Copy)]
+struct TransitionRollbackSelector {
+    operation_id: Uuid,
+    expected_checkpoint_revision: Option<u64>,
 }
 
 struct RollbackTargetFacts {
@@ -108,7 +117,7 @@ impl SeaOrmArtifactInstallationStore {
         backend: SupportedBackend,
         request: ArtifactRollbackRequest,
         source_slug: String,
-        requested_activation_operation_id: Option<Uuid>,
+        transition_selector: Option<TransitionRollbackSelector>,
     ) -> Result<ArtifactRollbackResult, ModuleInstallationError> {
         validate_lifecycle_command(
             request.installation_id,
@@ -154,7 +163,7 @@ impl SeaOrmArtifactInstallationStore {
             backend,
             &request,
             &source_facts,
-            requested_activation_operation_id,
+            transition_selector,
         )
         .await?;
         let operation_id = self.infrastructure.new_id();
@@ -170,7 +179,7 @@ impl SeaOrmArtifactInstallationStore {
             source_revision,
             target_revision,
             transition_operation_id,
-            requested_activation_operation_id,
+            transition_selector.map(|selector| selector.operation_id),
             transition.as_ref(),
         )
         .await?;
@@ -213,7 +222,7 @@ impl SeaOrmArtifactInstallationStore {
         validate_lifecycle_command(
             request.operation_id,
             &request.scope,
-            1,
+            request.expected_checkpoint_revision.unwrap_or(1),
             &request.context,
             &request.reason,
         )?;
@@ -330,7 +339,10 @@ impl SeaOrmArtifactInstallationStore {
                 target_capability_grant_revision,
             },
             slug,
-            Some(operation_id),
+            Some(TransitionRollbackSelector {
+                operation_id,
+                expected_checkpoint_revision: request.expected_checkpoint_revision,
+            }),
         )
         .await
     }
@@ -395,6 +407,30 @@ async fn find_transition_rollback_replay(
     {
         return Err(ModuleInstallationError::AdmissionRevisionConflict(
             "idempotency key was already used for a different rollback command".into(),
+        ));
+    }
+    // The rollback and terminal checkpoint commit together. The retained,
+    // immutable terminal checkpoint is the exact successor of the revision
+    // this operation reviewed. Do not compare against current serving state.
+    let checkpoint = TransitionCheckpointStore::load_checkpoint(transaction, request.operation_id)
+        .await
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    let (_, tenant_id) = scope_kind_and_optional_tenant(&request.scope);
+    let matches_checkpoint = match (request.expected_checkpoint_revision, checkpoint) {
+        (None, None) => true,
+        (Some(expected), Some(checkpoint)) => {
+            checkpoint.tenant_id == tenant_id
+                && matches!(
+                    checkpoint.state,
+                    ModuleTransitionState::RecoveredToPredecessor { .. }
+                )
+                && expected.checked_add(1) == Some(checkpoint.revision)
+        }
+        _ => false,
+    };
+    if !matches_checkpoint {
+        return Err(ModuleInstallationError::AdmissionRevisionConflict(
+            "idempotency key does not match the reviewed rollback checkpoint revision".into(),
         ));
     }
     decode_rollback_receipt(&existing, backend).map(Some)
@@ -680,7 +716,7 @@ async fn prepare_rollback_transition(
     backend: SupportedBackend,
     request: &ArtifactRollbackRequest,
     source_facts: &RollbackSourceFacts,
-    requested_activation_operation_id: Option<Uuid>,
+    transition_selector: Option<TransitionRollbackSelector>,
 ) -> Result<(Uuid, Option<ModuleTransitionCoordinator>), ModuleInstallationError> {
     let (_, tenant_id) = scope_kind_and_optional_tenant(&request.scope);
     let transition_row = transaction
@@ -702,8 +738,8 @@ async fn prepare_rollback_transition(
             )
         })?;
     let transition_operation_id = required_uuid_from_row(&transition_row, "operation_id", backend)?;
-    if let Some(requested) = requested_activation_operation_id {
-        if requested != transition_operation_id {
+    if let Some(selector) = transition_selector {
+        if selector.operation_id != transition_operation_id {
             return Err(ModuleInstallationError::AdmissionRevisionConflict(
                 "rollback activation operation is stale".into(),
             ));
@@ -755,6 +791,28 @@ async fn prepare_rollback_transition(
         TransitionCheckpointStore::load_checkpoint(transaction, transition_operation_id)
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    if let Some(selector) = transition_selector {
+        if selector.expected_checkpoint_revision
+            != transition_checkpoint
+                .as_ref()
+                .map(|checkpoint| checkpoint.revision)
+        {
+            return Err(ModuleInstallationError::AdmissionRevisionConflict(
+                "rollback checkpoint changed; refresh and review its current revision".into(),
+            ));
+        }
+        if transition_checkpoint.as_ref().is_some_and(|checkpoint| {
+            !matches!(
+                checkpoint.state,
+                ModuleTransitionState::Observing { .. }
+                    | ModuleTransitionState::InterventionRequired { .. }
+            )
+        }) {
+            return Err(ModuleInstallationError::AdmissionRevisionConflict(
+                "rollback checkpoint is not awaiting observation or intervention".into(),
+            ));
+        }
+    }
     let transition = match transition_checkpoint {
         Some(transition_checkpoint) => {
             if transition_checkpoint.module_slug != source_facts.slug

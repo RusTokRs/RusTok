@@ -575,6 +575,7 @@ pub async fn rollback_tenant_artifact_native(
 #[server(prefix = "/api/fn", endpoint = "admin/rollback-module-transition")]
 pub async fn rollback_module_transition_native(
     operation_id: String,
+    expected_revision: i64,
     reason: String,
     idempotency_key: String,
 ) -> Result<rustok_api::ArtifactRollbackView, ServerFnError> {
@@ -586,6 +587,12 @@ pub async fn rollback_module_transition_native(
             .map_err(|_| server_error("BAD_USER_INPUT: operation_id must be a UUID"))?;
         let idempotency_key_uuid = uuid::Uuid::parse_str(&idempotency_key)
             .map_err(|_| server_error("BAD_USER_INPUT: idempotency_key must be a UUID"))?;
+        let expected_checkpoint_revision = u64::try_from(expected_revision)
+            .ok()
+            .filter(|revision| *revision > 0)
+            .ok_or_else(|| {
+                server_error("BAD_USER_INPUT: rollback requires a positive checkpoint revision")
+            })?;
         let trimmed_reason = reason.trim().to_string();
         if operation_id_uuid.is_nil() || idempotency_key_uuid.is_nil() || trimmed_reason.is_empty()
         {
@@ -605,6 +612,7 @@ pub async fn rollback_module_transition_native(
             .installation()
             .rollback_transition_operation(rustok_modules::TransitionRollbackRequest {
                 operation_id: operation_id_uuid,
+                expected_checkpoint_revision: Some(expected_checkpoint_revision),
                 scope: rustok_modules::ModuleInstallationScope::Tenant {
                     tenant_id: tenant.id,
                 },
@@ -632,7 +640,7 @@ pub async fn rollback_module_transition_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (operation_id, reason, idempotency_key);
+        let _ = (operation_id, expected_revision, reason, idempotency_key);
         Err(ServerFnError::new(
             "admin/rollback-module-transition requires the `ssr` feature",
         ))

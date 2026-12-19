@@ -663,8 +663,8 @@ mutation RollbackTenantArtifact(
 `;
 
 const ROLLBACK_MODULE_TRANSITION_MUTATION = `
-mutation RollbackModuleTransition($operationId: UUID!, $reason: String!, $idempotencyKey: UUID!) {
-  rollbackModuleTransition(operationId: $operationId, reason: $reason, idempotencyKey: $idempotencyKey) {
+mutation RollbackModuleTransition($operationId: UUID!, $expectedRevision: Int!, $reason: String!, $idempotencyKey: UUID!) {
+  rollbackModuleTransition(operationId: $operationId, expectedRevision: $expectedRevision, reason: $reason, idempotencyKey: $idempotencyKey) {
     operationId sourceInstallationId targetInstallationId sourceRevision targetRevision
   }
 }
@@ -1515,16 +1515,22 @@ export async function rollbackTenantArtifact(
 
 export async function rollbackModuleTransition(
   operationId: string,
+  expectedRevision: number,
   reason: string,
   idempotencyKey: string,
   opts: GqlOpts = {}
 ): Promise<ArtifactRollback> {
   const data = await graphqlRequest<
-    { operationId: string; reason: string; idempotencyKey: string },
+    {
+      operationId: string;
+      expectedRevision: number;
+      reason: string;
+      idempotencyKey: string;
+    },
     RollbackModuleTransitionResponse
   >(
     ROLLBACK_MODULE_TRANSITION_MUTATION,
-    { operationId, reason, idempotencyKey },
+    { operationId, expectedRevision, reason, idempotencyKey },
     opts.token,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }

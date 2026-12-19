@@ -57,9 +57,10 @@ async fn transition_transport_requires_authentication_and_exposes_only_real_comm
     assert!(!schema.execute(mutation).await.errors.is_empty());
 
     let rollback_transition_mutation = Request::new(
-        r#"mutation RollbackTransition($operationId: UUID!, $reason: String!, $idempotencyKey: UUID!) {
+        r#"mutation RollbackTransition($operationId: UUID!, $expectedRevision: Int!, $reason: String!, $idempotencyKey: UUID!) {
             rollbackModuleTransition(
                 operationId: $operationId,
+                expectedRevision: $expectedRevision,
                 reason: $reason,
                 idempotencyKey: $idempotencyKey
             ) {
@@ -73,6 +74,7 @@ async fn transition_transport_requires_authentication_and_exposes_only_real_comm
     )
     .variables(Variables::from_json(serde_json::json!({
         "operationId": operation_id,
+        "expectedRevision": 1,
         "reason": "incident mitigation",
         "idempotencyKey": Uuid::new_v4(),
     })));
@@ -124,7 +126,9 @@ async fn transition_transport_requires_authentication_and_exposes_only_real_comm
 
     let contract = schema.sdl();
     assert!(contract.contains("finalizeModuleTransition"));
-    assert!(contract.contains("rollbackModuleTransition"));
+    assert!(
+        contract.contains("rollbackModuleTransition(operationId: UUID!, expectedRevision: Int!")
+    );
     assert!(contract.contains("rollbackTenantArtifact"));
     assert!(contract.contains("expectedRevision: Int!"));
     assert!(contract.contains("idempotencyKey: UUID!"));

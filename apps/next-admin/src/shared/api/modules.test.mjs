@@ -289,9 +289,9 @@ test('registry status and decisions preserve the request identity and replay key
   });
 });
 
-test('transition rollback sends the owner operation and the supplied replay key', async () => {
+test('transition rollback sends the reviewed revision and the supplied replay key', async () => {
   const { api, graphqlCalls } = client();
-  await api.rollbackModuleTransition('operation', 'reason', 'replay-key', {
+  await api.rollbackModuleTransition('operation', 4, 'reason', 'replay-key', {
     token: 'token',
     tenantSlug: 'tenant'
   });
@@ -301,6 +301,7 @@ test('transition rollback sends the owner operation and the supplied replay key'
   );
   assert.deepEqual(graphqlCalls[0][1], {
     operationId: 'operation',
+    expectedRevision: 4,
     reason: 'reason',
     idempotencyKey: 'replay-key'
   });

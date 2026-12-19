@@ -620,6 +620,18 @@ predecessor recovery. The owner also rejects a second point-of-no-return
 commit or generic intervention on that checkpoint. This does not bypass a
 stale epoch for finalization or repair previously rewritten checkpoints.
 
+### Reviewed transition rollback revision
+
+The transition rollback command rechecks the reviewed checkpoint revision
+under the installation serving fence before selecting the retained predecessor.
+A governed checkpoint must be observing or awaiting intervention. Its rollback
+receipt and immutable recovered checkpoint are written in one transaction;
+the recovered revision is exactly the reviewed revision plus one, and same-key
+replay checks this identity without consulting current serving selection.
+Ungoverned activation receipts have no checkpoint and are only accepted by the
+owner with an absent expected checkpoint revision; operator transports always
+require a positive revision.
+
 ### Direct rollback predecessor uninstall fence
 
 Uninstall cannot retire an inactive installation while an active release in
