@@ -634,6 +634,17 @@ test("only the first admitted search marker configures its category scope", () =
   assert.equal(readBlogEditorialPlan('<div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category=""></div>').searchCategoryId, "");
 });
 
+test("only the first admitted latest slot supplies its tag filter", () => {
+  const plan = readBlogEditorialPlan(`
+    <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-latest-tag="Wrong slot"></div>
+    <template><div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-tag="Nested"></div></template>
+    <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-tag=" Rust Core "></div>
+    <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-tag="Duplicate"></div>
+  `);
+  assert.equal(plan.latestTag, "Rust Core");
+  assert.equal(readBlogEditorialPlan('<div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-tag=" "></div>').latestTag, undefined);
+});
+
 test("the archive link is an independent editorial slot", () => {
   const plan = readBlogEditorialPlan(`
     <template><div data-rustok-blog-editorial="archive-v1"></div></template>

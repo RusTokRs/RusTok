@@ -18,7 +18,7 @@ pub(crate) async fn fetch_tag_directory(
 pub(crate) async fn fetch_editorial_feed(
     locale: &str,
     featured_selection: rustok_blog::PublicFeaturedSelection<'_>,
-    latest_selection: rustok_blog::PublicLatestSelection,
+    latest_selection: rustok_blog::PublicLatestSelection<'_>,
 ) -> Result<crate::core::editorial::EditorialPage, leptos::prelude::ServerFnError> {
     native_server_adapter::read_editorial_feed(locale, featured_selection, latest_selection).await
 }

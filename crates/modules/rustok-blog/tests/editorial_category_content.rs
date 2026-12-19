@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rustok_blog::{
     BlogChannelAvailability, BlogModule, CategoryService, CreateCategoryInput, CreatePostInput,
-    PostService,
+    PostService, PublicFeaturedSelection, PublicLatestSelection,
 };
 use rustok_channel::{BindChannelModuleInput, ChannelService, CreateChannelInput};
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
@@ -14,7 +14,7 @@ use uuid::Uuid;
 mod schema;
 
 #[tokio::test]
-async fn populated_editorial_categories_follow_the_public_archive_corpus() {
+async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
     let db = rustok_test_utils::setup_test_db().await;
     schema::apply_blog_schema(&db, BlogModule.migrations())
         .await
@@ -90,12 +90,15 @@ async fn populated_editorial_categories_follow_the_public_archive_corpus() {
     let mobile_only = create_category("mobile-only", None, 2).await.unwrap();
     let global = create_category("global", None, 3).await.unwrap();
 
-    for (slug, category_id, channel, published) in [
-        ("web-story", web_child, Some("web"), true),
-        ("draft-story", draft_only, Some("web"), false),
-        ("mobile-story", mobile_only, Some("mobile"), true),
-        ("global-story", global, None, true),
-    ] {
+    let mut stories = vec![
+        ("web-story".to_owned(), web_child, Some("web"), true, true),
+        ("draft-story".to_owned(), draft_only, Some("web"), false, true),
+        ("mobile-story".to_owned(), mobile_only, Some("mobile"), true, true),
+        ("global-story".to_owned(), global, None, true, true),
+    ];
+    // Newer untagged posts must not crowd the older matches before the limit.
+    stories.extend((1..=7).map(|i| (format!("other-{i}"), global, None, true, false)));
+    for (slug, category_id, channel, published, tagged) in stories {
         posts
             .create_post(
                 tenant_id,
@@ -103,12 +106,12 @@ async fn populated_editorial_categories_follow_the_public_archive_corpus() {
                 CreatePostInput {
                     command_id: Uuid::new_v4(),
                     locale: "en".into(),
-                    title: slug.into(),
+                    title: slug.clone(),
                     content: rustok_blog::richtext::article_document_from_plain_text("Body"),
                     excerpt: None,
-                    slug: Some(slug.into()),
+                    slug: Some(slug),
                     publish: published,
-                    tags: Vec::new(),
+                    tags: if tagged { vec!["Rust Core".into()] } else { Vec::new() },
                     category_id: Some(category_id),
                     featured_image_url: None,
                     seo_title: None,
@@ -166,4 +169,27 @@ async fn populated_editorial_categories_follow_the_public_archive_corpus() {
             .collect::<Vec<_>>(),
         [global]
     );
+
+    let latest_for_tag = posts.public_editorial_feed(
+        tenant_id, "en", Some("en"), Some("web"), PublicFeaturedSelection::Omit,
+        PublicLatestSelection::from_filters(true, None, Some("rust-core")),
+    ).await.unwrap();
+    let mut slugs = latest_for_tag.latest.into_iter().map(|post| post.slug).collect::<Vec<_>>();
+    slugs.sort_unstable();
+    assert_eq!(slugs, ["global-story", "web-story"]);
+
+    let combined = posts.public_editorial_feed(
+        tenant_id, "en", Some("en"), Some("web"), PublicFeaturedSelection::ArticleSlug("other-1"),
+        PublicLatestSelection::from_filters(true, Some(&web_child.to_string()), Some("Rust Core")),
+    ).await.unwrap();
+    assert_eq!(combined.featured.unwrap().slug, "other-1");
+    assert_eq!(combined.latest.into_iter().map(|post| post.slug).collect::<Vec<_>>(), ["web-story"]);
+
+    let unknown = posts.public_editorial_feed(
+        tenant_id, "en", Some("en"), Some("web"), PublicFeaturedSelection::ArticleSlug("other-1"),
+        PublicLatestSelection::from_filters(true, None, Some("no-such-tag")),
+    ).await.unwrap();
+    assert_eq!(unknown.featured.unwrap().slug, "other-1");
+    assert!(unknown.latest.is_empty());
+
 }

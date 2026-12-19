@@ -284,27 +284,65 @@ impl<'a> PublicFeaturedSelection<'a> {
     }
 }
 
-/// The recent-story slot may be absent or restricted to an exact Blog category.
+/// The recent-story slot may be absent or restricted to an exact Blog category and/or a tag.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PublicLatestSelection {
+pub enum PublicLatestSelection<'a> {
     Omit,
     All,
     Category(Uuid),
+    Tag(&'a str),
+    CategoryAndTag(Uuid, &'a str),
 }
 
-impl PublicLatestSelection {
+impl<'a> PublicLatestSelection<'a> {
     pub fn from_settings(include_latest: bool, category_id: Option<&str>) -> Self {
+        Self::from_filters(include_latest, category_id, None)
+    }
+
+    pub fn from_filters(
+        include_latest: bool,
+        category_id: Option<&str>,
+        tag: Option<&'a str>,
+    ) -> Self {
         if !include_latest {
             return Self::Omit;
         }
-        let Some(raw) = category_id.map(str::trim).filter(|id| !id.is_empty()) else {
-            return Self::All;
+        let category = if let Some(raw) = category_id.map(str::trim).filter(|id| !id.is_empty()) {
+            let Ok(id) = Uuid::parse_str(raw) else { return Self::Omit };
+            // A damaged explicit setting must not widen the feed to all categories.
+            if id.is_nil() || id.to_string() != raw {
+                return Self::Omit;
+            }
+            Some(id)
+        } else {
+            None
         };
-        // A damaged explicit setting must not widen the feed to all categories.
-        Uuid::parse_str(raw)
-            .ok()
-            .filter(|id| !id.is_nil() && id.to_string() == raw)
-            .map_or(Self::Omit, Self::Category)
+        let tag = tag.map(str::trim).filter(|value| !value.is_empty());
+        if tag.is_some_and(|value| value.encode_utf16().take(121).count() > 120
+            || value.chars().any(char::is_control))
+        {
+            return Self::Omit;
+        }
+        match (category, tag) {
+            (Some(id), Some(tag)) => Self::CategoryAndTag(id, tag),
+            (Some(id), None) => Self::Category(id),
+            (None, Some(tag)) => Self::Tag(tag),
+            (None, None) => Self::All,
+        }
+    }
+
+    pub fn category_id(self) -> Option<Uuid> {
+        match self {
+            Self::Category(id) | Self::CategoryAndTag(id, _) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn tag(self) -> Option<&'a str> {
+        match self {
+            Self::Tag(tag) | Self::CategoryAndTag(_, tag) => Some(tag),
+            _ => None,
+        }
     }
 }
 

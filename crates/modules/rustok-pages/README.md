@@ -469,7 +469,11 @@ Set the size of **Latest articles** in the inspector: Automatic or a maximum of
 1–5 articles. Automatic keeps the existing six-post feed behavior, with one
 article reserved when a featured story is shown. To show articles assigned to
 one category (not its subcategories), choose a category and apply it in the
-same inspector. Clearing the filter restores all categories. The saved category
+same inspector. You can also enter a tag name or slug to filter across categories.
+With both filters set, articles must match both. The tag uses the same lookup as
+the public archive; an unknown tag yields no recent cards, not unfiltered posts.
+Clear only the tag field to remove that filter. Clearing the category filter
+restores all categories. The saved category
 does not change **Editor’s pick** or the archive, and an unavailable reference
 does not fall back to all posts. When the public feed confirms the selected
 category has an article on the current channel, **All articles in this category**

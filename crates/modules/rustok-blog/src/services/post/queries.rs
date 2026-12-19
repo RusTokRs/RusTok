@@ -475,7 +475,7 @@ impl PostService {
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
         featured_selection: crate::PublicFeaturedSelection<'_>,
-        latest_selection: crate::PublicLatestSelection,
+        latest_selection: crate::PublicLatestSelection<'_>,
     ) -> BlogResult<crate::PublicEditorialFeed> {
         if tenant_id.is_nil() {
             return Err(BlogError::validation("Tenant ID must not be nil"));
@@ -512,14 +512,23 @@ impl PostService {
         } else {
             None
         };
-        use crate::PublicLatestSelection;
-        let latest_query = match latest_selection {
-            PublicLatestSelection::Omit => None,
-            PublicLatestSelection::All => Some(base),
-            PublicLatestSelection::Category(id) => {
-                Some(base.filter(blog_post::Column::CategoryId.eq(id)))
-            }
-        };
+        // Resolve through the same tenant-owned tag filter as the public archive,
+        // but before the editorial LIMIT and independently of the featured story.
+        let mut latest_query = (latest_selection != crate::PublicLatestSelection::Omit).then_some(base);
+        if let Some(select) = latest_query.take() {
+            let select = match latest_selection.category_id() {
+                Some(id) => select.filter(blog_post::Column::CategoryId.eq(id)),
+                None => select,
+            };
+            latest_query = match latest_selection.tag() {
+                Some(tag) => resolve_tag_id_for_posts(
+                    &*self.taxonomy_port, &self.db, tenant_id, tag, &locale, fallback_locale.as_deref(),
+                )
+                .await?
+                .map(|tag_id| apply_tag_filter(select, tenant_id, tag_id)),
+                None => Some(select),
+            };
+        }
         let latest = if let Some(latest_query) = latest_query {
             let (select, limit) = match featured.as_ref() {
                 Some(post) => (latest_query.filter(blog_post::Column::Id.ne(post.id)), 5),

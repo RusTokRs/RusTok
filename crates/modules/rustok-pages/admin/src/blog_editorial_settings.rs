@@ -4,7 +4,7 @@ use leptos::prelude::*;
 use rustok_page_builder::blog_editorial_slot::{
     BLOG_ARCHIVE_LABEL_ATTRIBUTE, BLOG_ARCHIVE_LABEL_MAX_LENGTH, BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
     BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE,
-    BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_SEARCH_CATEGORY_ATTRIBUTE,
+    BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_LATEST_TAG_ATTRIBUTE, BLOG_SEARCH_CATEGORY_ATTRIBUTE,
     BLOG_STORY_BYLINE_ATTRIBUTE,
     BLOG_STORY_EXCERPT_ATTRIBUTE, BLOG_TAG_LIMIT_ATTRIBUTE, BlogCategoryContent, BlogCategoryDepth, BlogCategoryLimit, BlogEditorialSlot, BlogFeaturedLayout,
     BlogFeaturedSource, BlogLatestLayout, BlogLatestLimit, BlogStoryByline, BlogStoryExcerpt, BlogTagLimit,
@@ -112,6 +112,7 @@ struct EditorialSettingsBlock {
     locked: bool,
     manual_slug: Option<String>,
     archive_label: Option<String>,
+    latest_tag: Option<String>,
     category: Option<(&'static str, Option<String>)>,
     category_limit: Option<BlogCategoryLimit>,
     category_content: Option<BlogCategoryContent>,
@@ -189,6 +190,9 @@ fn blog_slot_settings(
             let archive_label = (slot == BlogEditorialSlot::Archive).then(|| {
                 read_attribute(BLOG_ARCHIVE_LABEL_ATTRIBUTE).unwrap_or_default().to_owned()
             });
+            let latest_tag = (slot == BlogEditorialSlot::Latest).then(|| {
+                read_attribute(BLOG_LATEST_TAG_ATTRIBUTE).unwrap_or_default().to_owned()
+            });
             let category = match slot {
                 BlogEditorialSlot::Latest | BlogEditorialSlot::Search => {
                     let attribute = if slot == BlogEditorialSlot::Search {
@@ -231,6 +235,7 @@ fn blog_slot_settings(
                 locked: item.is_locked,
                 manual_slug,
                 archive_label,
+                latest_tag,
                 category,
                 category_limit,
                 category_content,
@@ -414,7 +419,7 @@ fn blog_slot_settings(
             {article_search}
             {blocks.into_iter().enumerate().map(|(index, block)| {
                 let EditorialSettingsBlock {
-                    id, selected, locked, manual_slug, archive_label, category, category_limit, category_content, layout, byline, excerpt,
+                    id, selected, locked, manual_slug, archive_label, latest_tag, category, category_limit, category_content, layout, byline, excerpt,
                 } = block;
                 let label = format!("{} ({})", label, index + 1);
                 let apply_label = apply.clone();
@@ -444,6 +449,7 @@ fn blog_slot_settings(
                     appearance_picker(id.clone(), EditorialPresentation::Excerpt(selected), disabled, locale)
                 });
                 let archive_button = archive_label.map(|value| archive_label_editor(id.clone(), value, disabled, locale));
+                let tag_filter = latest_tag.map(|value| latest_tag_editor(id.clone(), value, disabled, locale));
                 let manual = manual_slug.map(|value| {
                     let slug_label = slug_label.clone();
                     let slug_help = slug_help.clone();
@@ -485,6 +491,7 @@ fn blog_slot_settings(
                     {manual}
                     {archive_button}
                     {category}
+                    {tag_filter}
                     {category_content_control}
                     {category_limit_control}
                     {layout_control}
@@ -689,6 +696,31 @@ fn category_picker(
                 </form>
             })}
         </div>
+    }.into_any()
+}
+
+fn latest_tag_editor(component_id: String, value: String, disabled: bool, locale: Option<&str>) -> AnyView {
+    let label = t(locale, "pages-builder-blog-latest-tag", "Tag (name or slug)");
+    let help = t(
+        locale,
+        "pages-builder-blog-latest-tag-help",
+        "If a category is set, articles must match both filters. Leave empty to remove the tag filter.",
+    );
+    let apply = t(locale, "pages-builder-blog-latest-tag-apply", "Save tag filter");
+    view! {
+        <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property">
+            <input type="hidden" name="component_id" value=component_id />
+            <input type="hidden" name="kind" value="attribute" />
+            <input type="hidden" name="name" value=BLOG_LATEST_TAG_ATTRIBUTE />
+            <label class="grid gap-1 text-xs">
+                <span>{label}</span>
+                <Input name="value" default_value=value render_value=true size=Size::Sm
+                    disabled=disabled attr:maxlength="120" />
+                <span class="text-muted-foreground">{help}</span>
+            </label>
+            <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit"
+                class="w-fit" disabled=disabled>{apply}</Button>
+        </form>
     }.into_any()
 }
 

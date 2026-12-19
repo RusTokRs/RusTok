@@ -22,6 +22,7 @@ pub fn BlogEditorialContent(
     latest_limit: Option<usize>,
     latest_list: bool,
     latest_category_id: Option<String>,
+    latest_tag: Option<String>,
     root_categories_only: bool,
     category_limit: Option<usize>,
     #[prop(optional)] published_categories_only: bool,
@@ -89,10 +90,12 @@ pub fn BlogEditorialContent(
                 let index_href = index_href.clone();
                 let article_base = article_base.clone();
                 let featured_slug = featured_slug.clone();
-                let latest_selection = rustok_blog::PublicLatestSelection::from_settings(
-                    latest.is_some(), latest_category_id.as_deref(),
-                );
+                let latest_category_id = latest_category_id.clone();
+                let latest_tag = latest_tag.clone();
                 Suspend::new(async move {
+                    let latest_selection = rustok_blog::PublicLatestSelection::from_filters(
+                        latest.is_some(), latest_category_id.as_deref(), latest_tag.as_deref(),
+                    );
                     let (mut page, unavailable) = if featured.is_some() || latest.is_some() {
                         match transport::fetch_editorial_feed(
                             &locale,
@@ -107,12 +110,8 @@ pub fn BlogEditorialContent(
                     } else {
                         (EditorialPage::default(), false)
                     };
-                    let category_archive = match latest_selection {
-                        rustok_blog::PublicLatestSelection::Category(id) => {
-                            page.category_archive_href(&index_href, &id.to_string())
-                        }
-                        _ => None,
-                    };
+                    let category_archive = latest_selection.category_id()
+                        .and_then(|id| page.category_archive_href(&index_href, &id.to_string()));
                     page.limit_latest(latest_limit);
                     let message = if unavailable {
                         t(Some(&locale), "blog.editorial.unavailable", "Blog articles are temporarily unavailable.")

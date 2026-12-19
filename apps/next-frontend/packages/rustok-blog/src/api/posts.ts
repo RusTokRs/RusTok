@@ -429,13 +429,15 @@ export async function fetchBlogEditorialFeed(
   featuredSlug: string | null,
   includeLatest: boolean,
   latestCategoryId: string | null = null,
+  latestTag?: string,
 ): Promise<BlogEditorialFeed> {
+  const hasTag = includeLatest && latestTag !== undefined;
   const response = await graphql<{
     storefrontBlogEditorialFeed: BlogEditorialFeed;
-  }, { locale: string; featuredPinnedOnly: boolean | null; featuredSlug: string | null; includeLatest: boolean; latestCategoryId: string | null }>({
+  }, { locale: string; featuredPinnedOnly: boolean | null; featuredSlug: string | null; includeLatest: boolean; latestCategoryId: string | null; latestTag?: string }>({
     query: `
-      query BlogStorefrontEditorialFeed($locale: String!, $featuredPinnedOnly: Boolean, $featuredSlug: String, $includeLatest: Boolean!, $latestCategoryId: String) {
-        storefrontBlogEditorialFeed(locale: $locale, featuredPinnedOnly: $featuredPinnedOnly, featuredSlug: $featuredSlug, includeLatest: $includeLatest, latestCategoryId: $latestCategoryId) {
+      query BlogStorefrontEditorialFeed($locale: String!, $featuredPinnedOnly: Boolean, $featuredSlug: String, $includeLatest: Boolean!, $latestCategoryId: String${hasTag ? ", $latestTag: String" : ""}) {
+        storefrontBlogEditorialFeed(locale: $locale, featuredPinnedOnly: $featuredPinnedOnly, featuredSlug: $featuredSlug, includeLatest: $includeLatest, latestCategoryId: $latestCategoryId${hasTag ? ", latestTag: $latestTag" : ""}) {
           featured { ...EditorialPost }
           latest { ...EditorialPost }
         }
@@ -445,7 +447,8 @@ export async function fetchBlogEditorialFeed(
         authorProfile { displayName }
       }
     `,
-    variables: { locale, featuredPinnedOnly, featuredSlug, includeLatest, latestCategoryId },
+    variables: { locale, featuredPinnedOnly, featuredSlug, includeLatest, latestCategoryId,
+      ...(hasTag && latestTag !== undefined ? { latestTag } : {}) },
     tenant: tenantSlug,
   });
   const feed = response.data?.storefrontBlogEditorialFeed;
