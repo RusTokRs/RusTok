@@ -31,7 +31,8 @@ For detailed architecture and implementation notes, see [`docs/`](docs/).
 
 The Product detail embeds this module’s storefront presentation on Next.js and
 Leptos. It shows the directed **Accessory** and **Related** groups authored in Product Relations,
-each in its own saved order. Only Product-authorized public records for the current
+each in its own saved order. Both candidate groups are selected from one Relations
+snapshot. Only Product-authorized public records for the current
 tenant, locale and channel qualify. The block does not depend on Cart and is
 hidden when the module is disabled or there are no visible links.
 

@@ -117,7 +117,9 @@ the deployment-selected Product read port. The compatibility query only reads Re
 `storefront::read_product_recommendations` reads Related and Accessory in a single
 two-second budget, with at most 12 candidates and eight public cards per group and
 up to four concurrent target reads shared by both groups. Each group keeps its
-own order. A target authored in both groups is read once. Product admits the source
+own order. Candidate edges for both groups come from one Relations statement snapshot;
+Product admission is a separate owner read. A target authored in both groups is
+read once. Product admits the source
 and each target; relation metadata, costs and unpublished records never enter
 this projection. A failed owner call propagates a typed error, not a fabricated
 or unscoped fallback. Commerce GraphQL exposes the projection as
