@@ -300,21 +300,68 @@ pub async fn load_variant_axis_values<C: ConnectionTrait>(
     } else {
         String::new()
     };
-    let query = format!(
-        r#"
-        SELECT pvav.variant_id, pvav.attribute_id, pvao.option_id, a.code as attribute_code,
+    let query = if backend == DbBackend::Postgres {
+        // Apply the option lookup to one attached value at a time before the
+        // dictionary joins. OFFSET 0 keeps this correlated lookup from being
+        // flattened into the wide join that timed out on the storefront.
+        // Match the canonical Index relation's congruence checks below.
+        format!(r#"
+        WITH chosen AS MATERIALIZED (
+            SELECT pv.id AS variant_id, pv.tenant_id, pv.product_id, pvav.attribute_id,
+                   axis.id AS axis_id, selected.option_id
+            FROM product_variants pv
+            JOIN product_variant_attribute_values pvav
+              ON pvav.variant_id = pv.id AND pvav.tenant_id = pv.tenant_id AND pvav.detached_at IS NULL
+            JOIN product_variant_axes axis
+              ON axis.tenant_id = pv.tenant_id AND axis.product_id = pv.product_id
+             AND axis.attribute_id = pvav.attribute_id
+            JOIN LATERAL (
+                SELECT pvao.option_id
+                FROM product_variant_attribute_value_options pvao
+                WHERE pvao.tenant_id = pvav.tenant_id AND pvao.value_id = pvav.id
+                  AND NOT EXISTS (
+                      SELECT 1 FROM product_variant_attribute_value_options other
+                      WHERE other.tenant_id = pvao.tenant_id AND other.value_id = pvao.value_id
+                        AND other.option_id <> pvao.option_id
+                  )
+                OFFSET 0
+            ) selected ON TRUE
+            WHERE pv.tenant_id = $1 AND pv.id IN ({placeholders})
+        )
+        SELECT c.variant_id, c.attribute_id, c.option_id, a.code AS attribute_code,
                COALESCE(paot.label, fallback_paot.label, pao.code) AS label
-        {assignment_from}
-        LEFT JOIN product_attribute_option_translations paot ON paot.option_id = pao.id AND paot.locale = {locale_ph}
-        LEFT JOIN product_attribute_option_translations fallback_paot ON fallback_paot.option_id = pao.id AND fallback_paot.locale = {fallback_ph}
-        WHERE pvav.tenant_id = {tenant_ph} AND pvav.variant_id IN ({placeholders})
-        ORDER BY pvav.variant_id ASC, pvav.attribute_id ASC, pvao.option_id ASC{assignment_limit}
-        "#,
-        assignment_from = crate::index_projection::PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM,
-        locale_ph = sql_placeholder(backend, 2),
-        fallback_ph = sql_placeholder(backend, 3),
-        tenant_ph = sql_placeholder(backend, 1),
-    );
+        FROM chosen c
+        JOIN product_variant_axis_values allowed
+          ON allowed.tenant_id = c.tenant_id AND allowed.axis_id = c.axis_id AND allowed.option_id = c.option_id
+        JOIN product_attributes a
+          ON a.id = c.attribute_id AND a.tenant_id = c.tenant_id
+         AND a.archived_at IS NULL AND a.value_type = 'select' AND a.scope IN ('variant', 'both')
+        JOIN product_attribute_options pao
+          ON pao.id = c.option_id AND pao.tenant_id = c.tenant_id
+         AND pao.attribute_id = c.attribute_id AND pao.archived_at IS NULL
+        LEFT JOIN product_attribute_option_translations paot
+          ON paot.option_id = pao.id AND paot.locale = $2
+        LEFT JOIN product_attribute_option_translations fallback_paot
+          ON fallback_paot.option_id = pao.id AND fallback_paot.locale = $3
+        ORDER BY c.variant_id ASC, c.attribute_id ASC, c.option_id ASC{assignment_limit}
+        "#)
+    } else {
+        format!(
+            r#"
+            SELECT pvav.variant_id, pvav.attribute_id, pvao.option_id, a.code as attribute_code,
+                   COALESCE(paot.label, fallback_paot.label, pao.code) AS label
+            {assignment_from}
+            LEFT JOIN product_attribute_option_translations paot ON paot.option_id = pao.id AND paot.locale = {locale_ph}
+            LEFT JOIN product_attribute_option_translations fallback_paot ON fallback_paot.option_id = pao.id AND fallback_paot.locale = {fallback_ph}
+            WHERE pvav.tenant_id = {tenant_ph} AND pvav.variant_id IN ({placeholders})
+            ORDER BY pvav.variant_id ASC, pvav.attribute_id ASC, pvao.option_id ASC{assignment_limit}
+            "#,
+            assignment_from = crate::index_projection::PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM,
+            locale_ph = sql_placeholder(backend, 2),
+            fallback_ph = sql_placeholder(backend, 3),
+            tenant_ph = sql_placeholder(backend, 1),
+        )
+    };
 
     // SQLite binds anonymous `?` markers in textual order and the locale joins appear
     // before the tenant predicate; PostgreSQL binds its numbered placeholders instead.

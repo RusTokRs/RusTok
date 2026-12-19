@@ -1,12 +1,29 @@
 //! Framework bindings only: Product owns selection/quotes, Cart owns its buyer lifecycle.
 
-use crate::core::buyer::{self, BuyerInput, BuyerQuoteCycle, ProductBuyerSnapshot, QuantityStep};
+use crate::core::buyer::{self, BuyerInput, BuyerQuoteCycle, BuyerQuoteObservation, ProductBuyerSnapshot, QuantityStep};
 use leptos::prelude::*;
 use rustok_ui::{BadgeVariant, ButtonVariant, SelectOption, Size, button_classes};
 use rustok_ui_leptos::{Alert, Badge, Button, Input, Label, Select};
 
+#[cfg(feature = "ssr")]
+pub(super) async fn read_initial_quote(
+    product: &crate::model::ProductDetail,
+    route: &rustok_ui_core::UiRouteContext,
+) -> Option<BuyerQuoteObservation> {
+    let route_input = buyer::route_input(route).ok()?;
+    let input = buyer::build_input(product, route, &route_input).ok()?;
+    let request = buyer::quote_request(product, &input).ok()??;
+    let result = crate::transport::fetch_buyer_quote(request.clone())
+        .await
+        .map_err(|error| error.to_string());
+    Some(buyer::observe_quote(product, request, BuyerQuoteCycle::default(), result))
+}
+
 #[component]
-pub(super) fn ProductBuyerIsland(snapshot: ProductBuyerSnapshot) -> impl IntoView {
+pub(super) fn ProductBuyerIsland(
+    snapshot: ProductBuyerSnapshot,
+    initial_quote: Option<BuyerQuoteObservation>,
+) -> impl IntoView {
     let locale = snapshot.route.locale.clone();
     let encoded = match buyer::encode_snapshot(&snapshot) {
         Ok(encoded) => encoded,
@@ -26,7 +43,7 @@ pub(super) fn ProductBuyerIsland(snapshot: ProductBuyerSnapshot) -> impl IntoVie
     let tenant_slug = snapshot.tenant_slug.clone();
     view! {
         <div data-product-buyer-island="true" data-product-buyer-snapshot=encoded data-product-buyer-client-error-label=buyer::labels(locale.as_deref()).javascript>
-            <rustok_auth_ui::ui::leptos::AuthProvider tenant_slug=tenant_slug.clone()><ProductBuyerInteraction snapshot /></rustok_auth_ui::ui::leptos::AuthProvider>
+            <rustok_auth_ui::ui::leptos::AuthProvider tenant_slug=tenant_slug.clone()><ProductBuyerInteraction snapshot initial_quote /></rustok_auth_ui::ui::leptos::AuthProvider>
         </div>
     }.into_any()
 }
@@ -38,7 +55,10 @@ fn change_input(input: RwSignal<BuyerInput>, generation: RwSignal<u64>, next: Bu
 }
 
 #[component]
-pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl IntoView {
+pub(super) fn ProductBuyerInteraction(
+    snapshot: ProductBuyerSnapshot,
+    #[prop(default = None)] initial_quote: Option<BuyerQuoteObservation>,
+) -> impl IntoView {
     let initial = match buyer::build_input(&snapshot.product, &snapshot.route, &snapshot.input) {
         Ok(input) => input,
         Err(error) => return view! { <Alert>{buyer::error_message(error, snapshot.route.locale.as_deref())}</Alert> }.into_any(),
@@ -172,9 +192,9 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
     let quote = Resource::new(
         move || {
             (
-                if generation.get() < u64::MAX
-                    && ((!cfg!(target_arch = "wasm32") && cfg!(feature = "ssr"))
-                        || cart.quote_context_ready())
+                if cfg!(target_arch = "wasm32")
+                    && generation.get() < u64::MAX
+                    && cart.quote_context_ready()
                 {
                     snapshot.with_value(|snapshot| {
                         buyer::quote_request(&snapshot.product, &input.get())
@@ -213,8 +233,14 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
             }
         },
     );
+    let initial_quote = StoredValue::new(initial_quote);
     let view_model = Signal::derive(move || {
-        let observation = if !cfg!(target_arch = "wasm32") || cart.quote_context_ready() {
+        let observation = if cfg!(feature = "ssr") && !cfg!(target_arch = "wasm32") {
+            initial_quote.get_value().map(|mut observation| {
+                observation.cycle = cycle.get();
+                observation
+            })
+        } else if cart.quote_context_ready() {
             quote.get().flatten()
         } else {
             None
@@ -380,10 +406,12 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
     };
     view! {
         <section node_ref=buyer_section class="min-w-0 space-y-4" data-product-buyer="true">
-            <div aria-busy=move || quote.get().is_none()>
+            <div aria-busy=move || cfg!(target_arch = "wasm32") && quote.get().is_none()>
                 <Suspense fallback=|| view! { <p id="product-buyer-status" aria-live="polite">"…"</p> }>
                     {move || Suspend::new(async move {
-                        quote.await;
+                        if cfg!(target_arch = "wasm32") {
+                            quote.await;
+                        }
                         view! {
                             <div aria-live="polite" aria-atomic="true" class="space-y-2">
                                 {move || view_model.get().price.map(|price| view! {

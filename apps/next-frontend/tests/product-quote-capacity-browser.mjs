@@ -87,6 +87,18 @@ try {
       await expect(page.getByText(initial.sku, { exact: true })).toBeVisible({ timeout: 30_000 });
       await expect(price(37)).toBeVisible({ timeout: 30_000 });
       if (native) {
+        const document = await browser.newPage({ locale: 'en-US', javaScriptEnabled: false });
+        try {
+          const response = await document.goto(`${origin}${path}?${params}`, { timeout: 35_000 });
+          assert.equal(response?.status(), 200, 'Leptos document without JavaScript');
+          const buyer = document.locator('[data-product-buyer="true"]');
+          await expect(buyer.getByText(initial.sku, { exact: true })).toBeVisible();
+          await expect(buyer.getByText(/^(?:USD\s*|\$)?37(?:\.0+)?(?:\s*USD)?$/)).toBeVisible();
+        } finally {
+          await document.close();
+        }
+      }
+      if (native) {
         const option = page.locator(`[id="product-axis-${color}"]`).getByRole('button', { name: colorLabel, exact: true });
         await expect(option).toBeEnabled({ timeout: 30_000 });
         await option.click();

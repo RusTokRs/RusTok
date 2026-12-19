@@ -342,6 +342,19 @@ pub fn ProductView() -> impl IntoView {
                         } else {
                             None
                         };
+                        // Resolve the initial observation in the document's own
+                        // async read, before creating the buyer island. A nested
+                        // buyer resource must not hold the in-order HTML stream open.
+                        #[cfg(feature = "ssr")]
+                        let initial_quote = match data.selected_product.as_ref() {
+                            Ok(Some(product)) => {
+                                let route = breadcrumb_route.get_value();
+                                super::buyer::read_initial_quote(product, &route).await
+                            }
+                            _ => None,
+                        };
+                        #[cfg(not(feature = "ssr"))]
+                        let initial_quote = None;
                         view! {
                             <div id="product-details" class="mt-6 scroll-mt-24 space-y-3">
                                 {catalog_return_href.get_value().filter(|_| has_product).map(|href| view! {
@@ -350,7 +363,7 @@ pub fn ProductView() -> impl IntoView {
                                     </a>
                                 })}
                                 {match data.selected_product {
-                                    Ok(product) => view! { <SelectedProductCard product category /> }.into_any(),
+                                    Ok(product) => view! { <SelectedProductCard product category initial_quote /> }.into_any(),
                                     Err(error) => view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
                                 }}
                             </div>
@@ -865,7 +878,11 @@ fn ProductTransportErrorMessage(
 }
 
 #[component]
-fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadcrumb>) -> impl IntoView {
+fn SelectedProductCard(
+    product: Option<ProductDetail>,
+    category: Option<UiBreadcrumb>,
+    initial_quote: Option<crate::core::buyer::BuyerQuoteObservation>,
+) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let Some(mut product) = product else {
@@ -1013,7 +1030,7 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
                     <div class="min-w-0 space-y-3 self-start border-t border-border pt-4 lg:col-start-2 lg:row-start-2">
                         <h4 class="sr-only">{purchase_label}</h4>
                         {match buyer {
-                            Some(snapshot) => view! { <super::buyer::ProductBuyerIsland snapshot /> }.into_any(),
+                            Some(snapshot) => view! { <super::buyer::ProductBuyerIsland snapshot initial_quote /> }.into_any(),
                             None => {
                                 let loc = locale.as_deref();
                                 let msg = crate::core::buyer::error_message(crate::core::buyer::BuyerError::Projection, loc);
