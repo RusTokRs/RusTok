@@ -30,7 +30,8 @@ fn shipping_option_command_context(
     if auth.tenant_id != tenant_id || request.is_some_and(|request| request.tenant_id != tenant_id) {
         return Err(async_graphql::Error::new(
             "Shipping option command must use the authenticated tenant",
-        ));
+        )
+        .into());
     }
     // The resolver has already checked the effective permission for the operation.
     let permission = if shipping_option_id.is_some() {

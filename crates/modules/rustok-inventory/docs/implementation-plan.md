@@ -538,6 +538,18 @@ No readiness promotion or Product step-8 completion follows from source guards/f
       consumer restart/lag recovery;
       unpaid-return admission and partial inspection top-ups remain separate policy/work items.
 
+The Commerce fixture `return_outbox_refusal_rolls_back_and_lost_reply_replays_once`
+refuses the late outbox write, then retries the same return item after rollback. It
+discards the committed reply and checks that a new adapter reports the item as
+already restocked without changing the receipt, stock or stock events. This
+exercises the Inventory transaction on SQLite, not a process restart or atomicity
+across Order.
+
+```sh
+cargo test --locked -p rustok-commerce --features server --test order_inventory_reservation_test \
+  return_outbox_refusal_rolls_back_and_lost_reply_replays_once
+```
+
 See the [native API](../CRATE_API.md#native-stock-outbox-2026-11-01-source-only),
 [source evidence](../contracts/evidence/native-stock-outbox-source.json) and
 [owning amendment](../../../../DECISIONS/2026-10-21-shipment-stock-port-and-return-restock.md#native-stock-outbox-continuation-2026-11-01).
