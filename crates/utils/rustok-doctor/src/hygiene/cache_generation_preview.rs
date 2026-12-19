@@ -267,24 +267,47 @@ fn locale_filter_site<'a>(stmts: &'a [syn::Stmt], tenant: &Ident) -> Option<Loca
     Some(LocaleFilterSite { capture, read, filter, check })
 }
 
-fn observe_locale_filter(path: &Path, original: &str) -> (Vec<RecheckedRead>, bool) {
-    if path != Path::new(LOCALE_CACHE_OWNER) { return (Vec::new(), false); }
-    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
-    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
-    let Some(owner) = locale_get(&file) else { return (Vec::new(), false); };
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum LocaleReturnOrigin {
+    Filtered,
+    BeforeFilter,
+    Unassessed,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct LocaleReturned {
+    filter: Range<usize>,
+    exit: Range<usize>,
+    origin: LocaleReturnOrigin,
+    uncertain: bool,
+    conditional: bool,
+}
+
+#[derive(Debug, Default)]
+struct LocaleObservation {
+    reads: Vec<RecheckedRead>,
+    returns: Vec<LocaleReturned>,
+    incomplete: bool,
+}
+
+fn observe_locale_filter(path: &Path, original: &str) -> LocaleObservation {
+    if path != Path::new(LOCALE_CACHE_OWNER) { return LocaleObservation::default(); }
+    let Ok(file) = syn::parse_file(original) else { return LocaleObservation { incomplete: true, ..LocaleObservation::default() }; };
+    let Some(map) = SourceMap::new(original, &file) else { return LocaleObservation { incomplete: true, ..LocaleObservation::default() }; };
+    let Some(owner) = locale_get(&file) else { return LocaleObservation::default(); };
     let mut args = owner.sig.inputs.iter();
     let (Some(syn::FnArg::Receiver(receiver)), Some(syn::FnArg::Typed(tenant)), None) =
         (args.next(), args.next(), args.next())
-    else { return (Vec::new(), false); };
+    else { return LocaleObservation::default(); };
     if !receiver.attrs.is_empty() || !matches!(&receiver.kind, syn::ReceiverKind::Reference(_, _, None))
         || !tenant.attrs.is_empty()
     {
-        return (Vec::new(), false);
+        return LocaleObservation::default();
     }
-    let Some(tenant) = direct_binding(&tenant.pat) else { return (Vec::new(), false); };
+    let Some(tenant) = direct_binding(&tenant.pat) else { return LocaleObservation::default(); };
     let sites: Vec<_> = owner.block.stmts.windows(3)
         .filter_map(|stmts| locale_filter_site(stmts, tenant)).collect();
-    if sites.is_empty() { return (Vec::new(), false); }
+    if sites.is_empty() { return LocaleObservation::default(); }
     let filters: std::collections::BTreeSet<_> = sites.iter()
         .map(|site| std::ptr::from_ref(site.filter)).collect();
     let readings: std::collections::BTreeMap<_, _> = sites.iter().enumerate()
@@ -294,6 +317,7 @@ fn observe_locale_filter(path: &Path, original: &str) -> (Vec<RecheckedRead>, bo
         .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
     let mut incomplete = observed.parse_failed;
     let mut reads = Vec::new();
+    let mut attached = Vec::new();
     let flow_incomplete = dataflow::visit_named_call_origins(
         &file,
         |expr| {
@@ -314,12 +338,46 @@ fn observe_locale_filter(path: &Path, original: &str) -> (Vec<RecheckedRead>, bo
             let line = starts.partition_point(|start| *start <= anchor.start);
             if observed.ast.contains(&line) {
                 reads.push(RecheckedRead { capture, read, check, conditional });
+                attached.push((index, conditional));
             }
         },
     );
     reads.sort_by_key(|read| (read.read.start, read.capture.start, read.check.start, read.conditional));
     reads.dedup();
-    (reads, incomplete || flow_incomplete)
+    let mut returns = Vec::new();
+    if !attached.is_empty() {
+        let calls: Vec<_> = attached.iter().map(|(index, _)| sites[*index].filter).collect();
+        let return_incomplete = dataflow::visit_returns_after_calls(&file, &calls, |index, returned| {
+            let (site_index, filter_conditional) = attached[index];
+            let site = &sites[site_index];
+            let origin = match returned.initializer.and_then(peel) {
+                Some(initializer) if std::ptr::eq(initializer, site.filter) => LocaleReturnOrigin::Filtered,
+                Some(initializer) if std::ptr::eq(initializer, site.read) => LocaleReturnOrigin::BeforeFilter,
+                _ => LocaleReturnOrigin::Unassessed,
+            };
+            let (Some(filter), Some(exit)) = (
+                map.range(site.filter.span()), map.range(returned.exit.span()),
+            ) else {
+                incomplete = true;
+                return;
+            };
+            let line = starts.partition_point(|start| *start <= exit.start);
+            if observed.ast.contains(&line) {
+                incomplete |= origin == LocaleReturnOrigin::Unassessed;
+                returns.push(LocaleReturned {
+                    filter,
+                    exit,
+                    origin,
+                    uncertain: returned.uncertain || origin == LocaleReturnOrigin::Unassessed,
+                    conditional: filter_conditional || returned.conditional,
+                });
+            }
+        });
+        incomplete |= return_incomplete;
+    }
+    returns.sort_by_key(|item| (item.exit.start, item.filter.start, item.origin, item.uncertain, item.conditional));
+    returns.dedup();
+    LocaleObservation { reads, returns, incomplete: incomplete || flow_incomplete }
 }
 
 #[test]
@@ -327,12 +385,18 @@ fn locale_filter_observes_the_real_immediate_option_filter() {
     let path = Path::new(LOCALE_CACHE_OWNER);
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let source = std::fs::read_to_string(workspace.join(path)).expect("read locale cache owner");
-    let (reads, _) = observe_locale_filter(path, &source);
-    let [read] = reads.as_slice() else { panic!("expected one locale read: {reads:?}"); };
+    let observed = observe_locale_filter(path, &source);
+    let [read] = observed.reads.as_slice() else { panic!("expected one locale read: {observed:?}"); };
     assert!(source[read.capture.clone()].starts_with("let Some(version) = self.tenant_version(tenant_id)"));
     assert_eq!(&source[read.read.clone()], "self.cache.get(&self.cache_key(tenant_id, version)).await");
     assert_eq!(&source[read.check.clone()], "self.tenant_version(tenant_id) == Some(version)");
     assert!(!read.conditional);
+    let [returned] = observed.returns.as_slice() else { panic!("expected one returned value: {observed:?}"); };
+    assert_eq!(returned.origin, LocaleReturnOrigin::Filtered);
+    assert_eq!(&source[returned.exit.clone()], "cached");
+    // Report the static filter origin but retain unknown effects from the
+    // intervening calls rather than certifying value preservation.
+    assert!(returned.uncertain && !returned.conditional);
 }
 
 fn locale_fixture(recheck: &str) -> String {
@@ -361,8 +425,8 @@ fn locale_filter_keeps_deferred_and_shadowed_checks_outside_the_owner_observatio
         "let cached = replacement; let cached = cached.filter(|_| self.tenant_version(tenant) == Some(version));",
         "let cached = cached.filter(|_| async { self.tenant_version(tenant) == Some(version) });",
     ] {
-        let (reads, _) = observe_locale_filter(path, &locale_fixture(recheck));
-        assert!(reads.is_empty(), "{recheck}: {reads:?}");
+        let observed = observe_locale_filter(path, &locale_fixture(recheck));
+        assert!(observed.reads.is_empty() && observed.returns.is_empty(), "{recheck}: {observed:?}");
     }
 }
 
@@ -370,17 +434,66 @@ fn locale_filter_keeps_deferred_and_shadowed_checks_outside_the_owner_observatio
 fn locale_filter_requires_the_local_cache_owner_and_marks_optional_methods() {
     let path = Path::new(LOCALE_CACHE_OWNER);
     let fixture = locale_fixture("let cached = cached.filter(|_| Some(version) == self.tenant_version(tenant));");
-    assert_eq!(observe_locale_filter(path, &fixture).0.len(), 1);
+    assert_eq!(observe_locale_filter(path, &fixture).reads.len(), 1);
     let optional = fixture.replace("async fn get", "#[cfg(feature = \"locale\")] async fn get");
-    let (reads, _) = observe_locale_filter(path, &optional);
-    assert_eq!(reads.len(), 1, "{reads:?}");
-    assert!(reads[0].conditional);
-    assert!(observe_locale_filter(Path::new("src/unrelated.rs"), &fixture).0.is_empty());
+    let observed = observe_locale_filter(path, &optional);
+    assert_eq!(observed.reads.len(), 1, "{observed:?}");
+    assert_eq!(observed.returns.len(), 1, "{observed:?}");
+    assert!(observed.reads[0].conditional && observed.returns[0].conditional);
+    assert!(observe_locale_filter(Path::new("src/unrelated.rs"), &fixture).reads.is_empty());
     let custom = fixture.replace("use rustok_cache::LocalCache", "use other::LocalCache");
-    assert!(observe_locale_filter(path, &custom).0.is_empty());
+    assert!(observe_locale_filter(path, &custom).reads.is_empty());
     let unrelated = fixture.replace("cache_key(tenant, version)", "cache_key(other, version)");
-    assert!(observe_locale_filter(path, &unrelated).0.is_empty());
-    assert!(observe_locale_filter(path, "fn broken(").1);
+    assert!(observe_locale_filter(path, &unrelated).reads.is_empty());
+    assert!(observe_locale_filter(path, "fn broken(").incomplete);
+}
+
+#[test]
+fn locale_filter_distinguishes_filtered_and_raw_returns_on_separate_paths() {
+    let path = Path::new(LOCALE_CACHE_OWNER);
+    // Option<u64> is Copy so both branches are legal value shapes; this
+    // does not change the live owner Option<Arc<_>> check above.
+    let fixture = locale_fixture(
+        "let filtered = cached.filter(|_| self.tenant_version(tenant) == Some(version));
+        if self.choose_filtered() { return filtered; }",
+    ).replace("LocalCache<Key, Value>", "LocalCache<Key, u64>").replace("Option<Value>", "Option<u64>");
+    let observed = observe_locale_filter(path, &fixture);
+    let [filtered, raw] = observed.returns.as_slice() else { panic!("expected both return paths: {observed:?}"); };
+    assert_eq!(filtered.origin, LocaleReturnOrigin::Filtered);
+    assert_eq!(&fixture[filtered.exit.clone()], "return filtered");
+    assert_eq!(raw.origin, LocaleReturnOrigin::BeforeFilter);
+    assert_eq!(&fixture[raw.exit.clone()], "cached");
+}
+
+#[test]
+fn locale_filter_keeps_replaced_and_indirect_returns_unassessed() {
+    let path = Path::new(LOCALE_CACHE_OWNER);
+    for after in [
+        "let filtered = replacement; return filtered;",
+        "filtered = replacement; return filtered;",
+        "let copied = filtered; return copied;",
+        "return transform(filtered);",
+    ] {
+        let fixture = locale_fixture(&format!(
+            "let mut filtered = cached.filter(|_| self.tenant_version(tenant) == Some(version)); {after}"
+        ));
+        let observed = observe_locale_filter(path, &fixture);
+        let [returned] = observed.returns.as_slice() else { panic!("{after}: {observed:?}"); };
+        assert_eq!(returned.origin, LocaleReturnOrigin::Unassessed, "{after}");
+        assert!(returned.uncertain, "{after}");
+    }
+}
+
+#[test]
+fn locale_filter_does_not_import_returns_from_a_deferred_root() {
+    let path = Path::new(LOCALE_CACHE_OWNER);
+    let fixture = locale_fixture(
+        "let filtered = cached.filter(|_| self.tenant_version(tenant) == Some(version)); let later = || { return cached; }; return filtered;",
+    ).replace("LocalCache<Key, Value>", "LocalCache<Key, u64>").replace("Option<Value>", "Option<u64>");
+    let observed = observe_locale_filter(path, &fixture);
+    let [returned] = observed.returns.as_slice() else { panic!("unexpected deferred return: {observed:?}"); };
+    assert_eq!(returned.origin, LocaleReturnOrigin::Filtered);
+    assert_eq!(&fixture[returned.exit.clone()], "return filtered");
 }
 
 #[test]

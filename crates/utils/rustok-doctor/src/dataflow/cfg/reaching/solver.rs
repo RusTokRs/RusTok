@@ -1877,6 +1877,121 @@ fn value_operand(
     local_operand(analysis, paths, expr, Access::Value, work)
 }
 
+#[cfg(test)]
+pub(crate) struct ReturnDeclaration<'ast> {
+    pub(crate) exit: &'ast syn::Expr,
+    pub(crate) initializer: Option<&'ast syn::Expr>,
+    pub(crate) uncertain: bool,
+    pub(crate) conditional: bool,
+}
+
+/// Observe the direct local declaration of a return reached after an
+/// exact selected call. A singleton reaching definition is not proof
+/// that unknown effects preserved its runtime value.
+#[cfg(test)]
+pub(crate) fn visit_returns_after_calls<'ast>(
+    file: &'ast syn::File,
+    calls: &[&'ast syn::Expr],
+    mut visit: impl FnMut(usize, ReturnDeclaration<'ast>),
+) -> bool {
+    use super::{DefinitionKind, NodeKind};
+
+    let call_indices: BTreeMap<_, _> = calls.iter().enumerate()
+        .map(|(index, call)| (std::ptr::from_ref(*call), index)).collect();
+    if call_indices.len() != calls.len() { return true; }
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    let mut seen = BTreeSet::new();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        let report = (|| -> Result<bool, super::GraphError> {
+            let mut selected = Vec::new();
+            for (index, node) in analysis.graph.nodes.iter().enumerate() {
+                work.charge(1)?;
+                let NodeKind::Call(expr) = &node.kind else { continue; };
+                let Some(&call) = call_indices.get(&std::ptr::from_ref(*expr)) else { continue; };
+                if solution.at(NodeId(index)).is_some_and(State::is_reachable) {
+                    seen.insert(call);
+                    selected.push((NodeId(index), call));
+                }
+            }
+            if selected.is_empty() { return Ok(false); }
+            work.charge(analysis.root.uses.len() + 128)?;
+            let paths: LocalPaths = analysis.root.uses.iter().enumerate()
+                .map(|(index, usage)| (usage.path, index)).collect();
+            let tail = root_tail(root.body).map(|(expr, _)| expr);
+            let mut modeled_tail = tail.is_none();
+            let mut exits = Vec::new();
+            for (index, node) in analysis.graph.nodes.iter().enumerate() {
+                work.charge(1)?;
+                let id = NodeId(index);
+                let (exit, value) = match &node.kind {
+                    NodeKind::Return(exit) => {
+                        let syn::Expr::Return(value) = *exit else { continue; };
+                        (*exit, value.expr.as_deref())
+                    }
+                    NodeKind::Evaluate(exit) | NodeKind::Call(exit) | NodeKind::Await(exit)
+                        if tail.is_some_and(|tail| std::ptr::eq(tail, *exit)) => (*exit, Some(*exit)),
+                    _ => continue,
+                };
+                modeled_tail |= tail.is_some_and(|tail| std::ptr::eq(tail, exit));
+                if solution.at(id).is_some_and(State::is_reachable) {
+                    exits.push((id, exit, value));
+                }
+            }
+            let mut partial = !modeled_tail;
+            for (anchor, index) in selected {
+                let reached = analysis.graph.reachable(anchor, None, &mut work)?;
+                for &(exit_node, exit, value) in &exits {
+                    work.charge(1)?;
+                    if !reached[exit_node.0] { continue; }
+                    let mut observation = ReturnDeclaration {
+                        exit,
+                        initializer: None,
+                        uncertain: true,
+                        conditional: root.optional
+                            || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit))
+                            || analysis.root.optional_expressions.contains(&std::ptr::from_ref(calls[index])),
+                    };
+                    work.charge(128)?;
+                    if let Some(syn::Expr::Path(path)) = value.and_then(|expr| transparent(expr, 128))
+                        && let Some(&use_index) = paths.get(&std::ptr::from_ref(path))
+                        && analysis.root.uses[use_index].access == Access::Value
+                        && let Some(use_node) = analysis.use_nodes[use_index]
+                        && let UseLink::Reached { definitions, unknown } = &analysis.uses[use_index]
+                        && let [definition] = definitions.as_slice()
+                        && analysis.graph.dominates(anchor, use_node, &mut work)?
+                    {
+                        let definition = &analysis.definitions[definition.0];
+                        if definition.kind == DefinitionKind::Declaration
+                            && analysis.graph.dominates(definition.node, use_node, &mut work)?
+                            && (!analysis.graph.dominates(definition.node, anchor, &mut work)?
+                                || !analysis.graph.definition_may_repeat(
+                                    anchor, definition.node, use_node, &mut work,
+                                )?)
+                        {
+                            let node = analysis.graph.node(definition.node)
+                                .ok_or(super::GraphError::InvalidNode)?;
+                            observation.initializer = rhs(&node.kind, definition.kind);
+                            observation.uncertain = *unknown;
+                        }
+                    }
+                    partial |= observation.initializer.is_none();
+                    visit(index, observation);
+                }
+            }
+            Ok(partial)
+        })();
+        match report {
+            Ok(partial) => incomplete |= partial,
+            Err(_) => return true,
+        }
+    }
+    incomplete || seen.len() != calls.len()
+}
+
 /// Project an awaited read and a direct if-check of two outputs of the
 /// same local declaration. The consumer owns the expected tuple slots and
 /// operation shapes. This yields syntactic provenance, not a proof that a

@@ -413,11 +413,11 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 test-only observation for the
-  immediate locale-cache filter (see D05.2). Next: distinguish returns of
-  the filtered binding from returns of the pre-filter value in the owner
-  flow before proposing any advisory finding. D04 and D05.2 acceptance
-  remain pending; Doctor reports for review and does not apply fixes.
+- Latest implementation slice: D05.2 test-only return provenance after
+  the immediate locale-cache filter (see D05.2). Next: review the evidence
+  required to distinguish a reportable pre-filter return from an unassessed
+  path with opaque effects. D04 and D05.2 acceptance remain pending;
+  Doctor reports for review and does not apply fixes.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1739,6 +1739,23 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   all three locale regressions, and the separate selected-corpus run.
   The live owner test confirmed the original capture, awaited lookup
   and equality-check ranges. The new-hygiene gate was skipped.
+  Locale-return slice: a test-only query traces direct tail expressions
+  and explicit returns reached after the verified filter invocation.
+  The selected call must dominate the returned local use and the local
+  must have a single reaching declaration; the two original AST
+  initializer identities distinguish the filtered result from the raw
+  awaited read. Replacements, aliases, merged or indirect returns and
+  bypassed paths are unassessed; deferred roots remain separate.
+  Unknown CFG effects are retained as uncertainty even when the static
+  declaration is identified. In particular, the live locale method's
+  counter calls are not assumed pure. This records the declaration that
+  reaches a return, not proof of cache freshness, runtime value
+  preservation, or a defect. The live owner test and three fixture
+  regressions cover both return forms, opaque effects, replaced values
+  and closure boundaries. No new public finding or automatic fix.
+  The locked Doctor test-target compile check, scoped remediation gate
+  (all-targets Clippy), and diff check passed. Tests were left to CI.
+  Input main: `75e074209379e6b5fffff69d2de06173120edf68`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
