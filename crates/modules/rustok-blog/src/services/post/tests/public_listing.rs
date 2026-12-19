@@ -541,7 +541,7 @@ async fn customer_list_hides_a_published_post_without_a_publication_timestamp() 
 /// The public cursor must be calculated over renderable posts, not a page
 /// containing posts whose translations have been lost.
 #[tokio::test]
-async fn public_keyset_skips_untranslated_pinned_post_before_limit() {
+async fn reader_lists_skip_untranslated_posts_before_limit() {
     let db = setup_test_db().await;
     ensure_blog_schema(&db).await;
     let transport = OutboxTransport::new(db.clone());
@@ -596,6 +596,46 @@ async fn public_keyset_skips_untranslated_pinned_post_before_limit() {
         page.next_cursor.is_none(),
         "the sole renderable post must not produce a phantom next page"
     );
+
+    // The alternate Blog list has its own sort keys. Put the damaged post
+    // first by publication time as well, so it would consume the first slot.
+    for (id, seconds) in [(broken, 1_700_000_000), (healthy, 1_700_000_100)] {
+        let published_at = chrono::DateTime::from_timestamp(seconds, 0)
+            .expect("fixture timestamp is representable")
+            .fixed_offset();
+        blog_post::Entity::update_many()
+            .col_expr(
+                blog_post::Column::PublishedAt,
+                sea_orm::sea_query::Expr::value(published_at),
+            )
+            .filter(blog_post::Column::Id.eq(id))
+            .exec(&db)
+            .await
+            .expect("set deterministic list order");
+    }
+    for status in [None, Some(crate::BlogPostStatus::Published)] {
+        let page = post_service
+            .list_posts_with_locale_fallback_on_channel(
+                tenant_id,
+                SecurityContext::public_read(),
+                PostListQuery {
+                    status,
+                    per_page: Some(1),
+                    sort_by: Some(crate::dto::PostSortField::PublishedAt),
+                    sort_order: Some(crate::dto::PostSortOrder::Asc),
+                    ..Default::default()
+                },
+                Some("en"),
+                None,
+            )
+            .await
+            .expect("reader list should succeed");
+        assert_eq!(
+            page.items.iter().map(|post| post.id).collect::<Vec<_>>(),
+            vec![healthy],
+        );
+        assert!(page.next_cursor.is_none());
+    }
 }
 
 /// The authenticated post endpoints used to expose channel-restricted posts to

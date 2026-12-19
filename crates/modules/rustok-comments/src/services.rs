@@ -20,6 +20,7 @@ use crate::dto::{
 };
 use crate::entities::{comment, comment_body, comment_thread};
 use crate::error::{CommentsError, CommentsResult};
+use crate::public_read::checked_page_index;
 use crate::richtext::{project_comment_body, serialize_comment_body};
 
 pub struct CommentsService {
@@ -711,6 +712,7 @@ impl CommentsService {
             let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
             let requested_limit = Some(filter.per_page);
             let effective_limit = filter.per_page.max(1);
+            let page_index = checked_page_index(filter.page, effective_limit)?;
 
             let txn = crate::public_read::begin_comment_read_snapshot(&self.db).await?;
             let thread_lookup_started = Instant::now();
@@ -749,7 +751,7 @@ impl CommentsService {
 
             let page_query_started = Instant::now();
             let total = paginator.num_items().await?;
-            let comments = paginator.fetch_page(filter.page.saturating_sub(1)).await?;
+            let comments = paginator.fetch_page(page_index).await?;
             metrics::record_read_path_query(
                 LIBRARY_PATH,
                 "comments.list_comments_for_target",
@@ -907,6 +909,8 @@ impl CommentsService {
             // generic read/list grant cannot authorize this owner projection.
             self.enforce_moderation_scope(&security)?;
 
+            let per_page = filter.per_page.max(1);
+            let page_index = checked_page_index(filter.page, per_page)?;
             let mut query = comment_thread::Entity::find()
                 .filter(comment_thread::Column::TenantId.eq(tenant_id))
                 .order_by_desc(comment_thread::Column::LastCommentedAt)
@@ -936,9 +940,9 @@ impl CommentsService {
                     .distinct();
             }
 
-            let paginator = query.paginate(&self.db, filter.per_page.max(1));
+            let paginator = query.paginate(&self.db, per_page);
             let total = paginator.num_items().await?;
-            let threads = paginator.fetch_page(filter.page.saturating_sub(1)).await?;
+            let threads = paginator.fetch_page(page_index).await?;
 
             Ok((
                 threads
@@ -982,6 +986,8 @@ impl CommentsService {
                 .as_deref()
                 .map(normalize_locale)
                 .transpose()?;
+            let per_page = filter.per_page.max(1);
+            let page_index = checked_page_index(filter.page, per_page)?;
             let txn = crate::public_read::begin_comment_read_snapshot(&self.db).await?;
             let thread = comment_thread::Entity::find_by_id(filter.thread_id)
                 .filter(comment_thread::Column::TenantId.eq(tenant_id))
@@ -997,9 +1003,9 @@ impl CommentsService {
                 .filter(comment::Column::ThreadId.eq(thread.id))
                 .filter(comment::Column::DeletedAt.is_null())
                 .order_by_asc(comment::Column::Position)
-                .paginate(&txn, filter.per_page.max(1));
+                .paginate(&txn, per_page);
             let total_comments = paginator.num_items().await?;
-            let comments = paginator.fetch_page(filter.page.saturating_sub(1)).await?;
+            let comments = paginator.fetch_page(page_index).await?;
 
             let comment_ids = comments.iter().map(|item| item.id).collect::<Vec<_>>();
             let mut bodies_map: HashMap<Uuid, Vec<comment_body::Model>> = HashMap::new();
@@ -2452,6 +2458,9 @@ mod richtext_validation_tests {
     #[tokio::test]
     async fn public_comment_pages_use_owner_state_without_event_delivery() {
         use crate::dto::CommentStatus;
+        use rustok_api::{PortActor, PortContext, PortErrorKind};
+        use rustok_outbox::OutboxTransport;
+        use std::{sync::Arc, time::Duration};
 
         let service = setup_comments_service().await;
         let tenant_id = Uuid::new_v4();
@@ -2484,13 +2493,21 @@ mod richtext_validation_tests {
             }
         }
 
-        // No event bus or Blog projection is configured. The owner read still
-        // returns the exact approved-only page and total.
+        // No event delivery or Blog projection runs. The selected owner port
+        // still returns the exact approved-only page and total.
+        let event_bus =
+            TransactionalEventBus::new(Arc::new(OutboxTransport::new(service.db.clone())));
+        let port = crate::ports::in_process_comments_thread_port(service.db.clone(), event_bus);
         let read = |page, per_page| {
-            crate::public_read::list_public_comments_for_target(
-                &service.db,
-                tenant_id,
-                "blog_post",
+            port.list_public_comments_for_target(
+                PortContext::new(
+                    tenant_id.to_string(),
+                    PortActor::service("comment-reader"),
+                    "en",
+                    "public-comments-page",
+                )
+                .with_deadline(Duration::from_secs(10)),
+                "blog_post".into(),
                 target_id,
                 ListCommentsFilter {
                     locale: "en".into(),
@@ -2500,6 +2517,9 @@ mod richtext_validation_tests {
                 None,
             )
         };
+        let (items, total) = read(0, 0).await.expect("normalized first page");
+        assert_eq!(total, 2);
+        assert_eq!(items[0].id, approved_ids[0]);
         let (items, total) = read(1, 10).await.expect("short first page");
         assert_eq!(total, 2);
         assert_eq!(
@@ -2515,6 +2535,11 @@ mod richtext_validation_tests {
         let (items, total) = read(3, 1).await.expect("empty later page");
         assert!(items.is_empty());
         assert_eq!(total, 2);
+
+        let error = read(u64::MAX, 2).await.expect_err("invalid page");
+        assert_eq!(error.kind, PortErrorKind::Validation);
+        assert_eq!(error.code, "comments.validation");
+        assert!(!error.retryable);
 
         service
             .set_comment_status(
@@ -2538,6 +2563,60 @@ mod richtext_validation_tests {
         let (items, total) = read(1, 10).await.expect("empty first page");
         assert!(items.is_empty());
         assert_eq!(total, 0);
+    }
+
+    #[tokio::test]
+    async fn moderation_readers_reject_unrepresentable_sql_pages() {
+        let service = setup_comments_service().await;
+        let tenant = Uuid::new_v4();
+        let target = Uuid::new_v4();
+        let moderator = SecurityContext::system();
+
+        // Validate before looking up a thread: an invalid page must not be
+        // reported as a missing thread or as a successful empty result.
+        for (page, per_page) in [(1, u64::MAX), (u64::MAX, 2), (1 << 63, 2)] {
+            let list = service
+                .list_comments_for_target(
+                    tenant,
+                    moderator.clone(),
+                    "blog_post",
+                    target,
+                    ListCommentsFilter {
+                        locale: "en".into(),
+                        page,
+                        per_page,
+                    },
+                    None,
+                )
+                .await;
+            let threads = service
+                .list_threads(
+                    tenant,
+                    moderator.clone(),
+                    crate::dto::ListThreadsFilter {
+                        page,
+                        per_page,
+                        ..Default::default()
+                    },
+                )
+                .await;
+            let detail = service
+                .get_thread_detail(
+                    tenant,
+                    moderator.clone(),
+                    crate::dto::GetThreadDetailFilter {
+                        thread_id: Uuid::new_v4(),
+                        locale: "en".into(),
+                        fallback_locale: None,
+                        page,
+                        per_page,
+                    },
+                )
+                .await;
+            assert!(matches!(list, Err(CommentsError::Validation(_))));
+            assert!(matches!(threads, Err(CommentsError::Validation(_))));
+            assert!(matches!(detail, Err(CommentsError::Validation(_))));
+        }
     }
 
     #[tokio::test]

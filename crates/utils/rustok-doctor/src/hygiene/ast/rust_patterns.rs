@@ -2,6 +2,8 @@ use super::{AstFinding, Severity, is_test_item};
 
 mod logic;
 #[cfg(test)]
+pub(in crate::hygiene) use logic::{result_spawn, singly_joined_handle};
+#[cfg(test)]
 pub(in crate::hygiene) use logic::{ordered_state_effect_rule, select_ordered_state_effect};
 #[cfg(test)]
 pub(in crate::hygiene) use logic::is_state_effect_source;

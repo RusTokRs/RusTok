@@ -77,7 +77,8 @@ for (const [value, label] of [
   ['runtime.order_post_order_command_runtime().command_port()', 'host-selected Order command port'],
   ['runtime.payment_read_runtime().admin_read_port()', 'host-selected Payment admin-read port'],
   ['ReturnDecisionOwnerOrchestrationService::new(', 'owner orchestration construction'],
-  ['with_payment_provider_registry(payment_provider_registry_from_context(ctx))', 'host-selected Payment provider registry'],
+  ['runtime.payment_command_runtime().refund_command_port()', 'host-selected Payment refund command port'],
+  ['payment_command_runtime_from_context(ctx, db.clone()).refund_command_port()', 'embedded-schema Payment command fallback'],
   ['OrderPostOrderCommandRuntime::in_process(', 'embedded-schema Order compatibility fallback'],
   ['CommercePaymentReadRuntime::in_process(', 'embedded-schema Payment compatibility fallback'],
 ]) requireText(runtimeHelper, value, label);
@@ -107,7 +108,9 @@ for (const [value, label] of [
 for (const [value, label] of [
   ['Arc<dyn OrderPostOrderCommandPort>', 'Order owner dependency'],
   ['Arc<dyn PaymentAdminReadPort>', 'Payment owner read dependency'],
-  ['PaymentOrchestrationService::new(self.db.clone())', 'preserved Payment execution orchestration'],
+  ['Arc<dyn PaymentAdminRefundCommandPort>', 'typed Payment refund command dependency'],
+  ['.refund_commands', 'selected Payment refund owner'],
+  ['.create_refund(', 'typed Payment refund command'],
 ]) requireText(ownerDecision, value, label);
 
 requireText(

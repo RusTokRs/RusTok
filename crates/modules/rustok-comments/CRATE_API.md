@@ -31,11 +31,12 @@ Deliberate public modules and exports:
 
 ### Input DTOs/Commands
 - `CreateCommentInput`: requires valid target type, non-nil target ID, optional parent comment ID, and valid rich text document conforming to the comment profile.
-- `UpdateCommentInput`: specifies comment ID and updated rich text document.
-- `SetCommentStatusRequest`: changes status between `Published`, `PendingModeration`, `Spam`, `Trash`.
-- `ListCommentsFilter`: pagination and filtering by thread ID, status, author ID, parent ID.
-- `ListThreadsFilter`: filtering threads by tenant, target type, target ID.
-- `GetThreadDetailFilter`: query thread summary and comments.
+- `UpdateCommentInput`: observed revision, locale, and optional updated rich text for the separately selected comment.
+- `SetCommentStatusRequest`: observed revision, optional fallback locale, and one of `Pending`, `Approved`, `Spam`, or `Trash`.
+- `ListCommentsFilter`: requested locale and page for a target selected separately by type and ID.
+- `ListThreadsFilter`: pagination and optional target type, thread status, and comment status filters within the supplied tenant.
+- `GetThreadDetailFilter`: selected thread ID, locale and optional fallback locale, and comment page.
+- Read pages are one-based; zero selects the first page and zero page size becomes one. Public pages clamp page size to 100. If the resulting SQL limit or offset exceeds the signed 64-bit range, the owner returns validation rather than issuing the query (port code `comments.validation`).
 
 ### Domain Invariants
 - Comments owns a positive `comments.revision` BIGINT: creation starts at 1; body changes, moderation transitions and soft deletion advance it under the owner mutation lock. Identical body/status requests are no-ops only after revision admission. Live reads expose the owner revision. Status and update commands require the exact positive expected revision, and reviewed deletion requires it too. Only a trusted system compensation may omit the delete revision; a user cannot bypass CAS. All three operations use thread-before-comment locking with a SQLite write fence, and exact terminal replay bypasses new CAS.

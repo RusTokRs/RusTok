@@ -2,8 +2,8 @@ use chrono::Utc;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_taxonomy::{
     CreateTaxonomyTermInput, ListTaxonomyTermsFilter, ModuleTermCreateInput,
-    ResolveTaxonomyTermInput, TaxonomyModule, TaxonomyScopeType, TaxonomyService, TaxonomyTermKind,
-    entities::taxonomy_term_alias,
+    ResolveTaxonomyTermInput, TaxonomyError, TaxonomyModule, TaxonomyScopeType, TaxonomyService,
+    TaxonomyTermKind, entities::taxonomy_term_alias,
 };
 use rustok_test_utils::db::setup_test_db;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, TransactionTrait};
@@ -140,6 +140,46 @@ async fn inject_unregistered_legacy_alias(
     .insert(db)
     .await
     .expect("legacy alias fixture should bypass route-registry admission");
+}
+
+#[tokio::test]
+async fn module_route_lookup_validates_normalized_key_before_storage() {
+    let disconnected = DatabaseConnection::default();
+    let tenant = Uuid::new_v4();
+    for route in ["a".repeat(121), "北".repeat(100)] {
+        let id = TaxonomyService::resolve_term_id_for_module_in(
+            &disconnected,
+            tenant,
+            TaxonomyTermKind::Tag,
+            "blog",
+            "en",
+            None,
+            &route,
+        )
+        .await;
+        let matched_route = TaxonomyService::resolve_term_route_for_module_in(
+            &disconnected,
+            tenant,
+            TaxonomyTermKind::Tag,
+            "blog",
+            "en",
+            None,
+            &route,
+        )
+        .await;
+        assert!(matches!(id, Err(TaxonomyError::Validation(_))));
+        assert!(matches!(matched_route, Err(TaxonomyError::Validation(_))));
+    }
+
+    let (_, service) = setup().await;
+    let key = "a".repeat(120);
+    let expected = create_module_term(&service, tenant, "Valid route", &key).await;
+    let matched = service
+        .resolve_term_route_for_module(tenant, TaxonomyTermKind::Tag, "blog", "en", None, &key)
+        .await
+        .expect("max-length route should reach storage")
+        .expect("stored route should match");
+    assert_eq!(matched.term_id, expected);
 }
 
 #[tokio::test]

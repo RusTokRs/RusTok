@@ -185,6 +185,9 @@ async fn setup() -> (DatabaseConnection, TransactionalEventBus, Uuid) {
     .await
     .expect("tenant modules table fixture should apply");
     let module = ForumModule;
+    flex::cache_generation::create_field_definition_cache_generation_table(&schema)
+        .await
+        .expect("Flex cache generation migration prerequisite");
     for migration in module.migrations() {
         migration
             .up(&schema)

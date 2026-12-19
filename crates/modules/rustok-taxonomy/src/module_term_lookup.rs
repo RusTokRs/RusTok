@@ -9,7 +9,7 @@ use crate::{
     entities::{taxonomy_term_alias, taxonomy_term_route_key, taxonomy_term_translation},
     error::{TaxonomyError, TaxonomyResult},
     normalization::TAXONOMY_SCOPE_VALUE_MAX_CHARS,
-    services::TaxonomyService,
+    services::{TaxonomyService, validate_route_key_length},
 };
 
 /// Storage-encapsulated route match for a module consumer.
@@ -166,6 +166,7 @@ impl TaxonomyService {
         if route_key.is_empty() {
             return Ok(None);
         }
+        validate_route_key_length(&route_key, "Taxonomy route key")?;
 
         let locales = resolve_locale_candidates(&locale, fallback_locale.as_deref());
         for (scope_type, scope_value) in [

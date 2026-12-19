@@ -2,6 +2,8 @@ use crate::catalog::{Rule, rule::*};
 
 mod rust_patterns;
 #[cfg(test)]
+pub(super) use rust_patterns::{result_spawn, singly_joined_handle};
+#[cfg(test)]
 pub(super) use rust_patterns::{ordered_state_effect_rule, select_ordered_state_effect};
 #[cfg(test)]
 pub(super) use rust_patterns::is_state_effect_source;

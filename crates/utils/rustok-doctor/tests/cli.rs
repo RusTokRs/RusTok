@@ -2034,3 +2034,141 @@ fn migrated_rule_baseline_preserves_shifted_identity_and_added_occurrences() {
     assert_eq!(repeated.status.code(), Some(0));
     assert_eq!(repeated.stdout, added.stdout);
 }
+
+#[test]
+fn pagination_review_reports_owner_evidence_without_changing_hygiene() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let path = "crates/modules/rustok-payment/src/services/payment.rs";
+    let dto = "crates/modules/rustok-payment/ports/src/dto.rs";
+    let request = [
+        "pagination-review",
+        "--path",
+        path,
+        "--owner",
+        "PaymentService::list_collections",
+        "--input",
+        "input:ListPaymentCollectionsInput",
+        "--dto",
+        dto,
+        "--json",
+    ];
+    let output = doctor(&repo, &request);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "review-candidate");
+    assert_eq!(report["source"], path);
+    assert_eq!(report["dto_source"], dto);
+    assert_eq!(report["input_type"], "ListPaymentCollectionsInput");
+    let candidate = &report["candidate"];
+    assert_eq!(candidate["page_factor"]["max"], (u64::MAX - 1).to_string());
+    assert_eq!(candidate["page_size_factor"]["max"], "100");
+    let start = candidate["start_byte"].as_u64().unwrap() as usize;
+    let end = candidate["end_byte"].as_u64().unwrap() as usize;
+    let source = fs::read_to_string(repo.join(path)).unwrap();
+    assert_eq!(&source[start..end], "(page.saturating_sub(1)) * per_page");
+    let legacy = doctor(&repo, &["hygiene", "--path", path, "--json"]);
+    assert_eq!(legacy.status.code(), Some(0), "{legacy:?}");
+    let legacy: Value = serde_json::from_slice(&legacy.stdout).unwrap();
+    assert!(legacy["candidate"].is_null());
+    assert!(
+        legacy["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| finding["line"] != candidate["line"])
+    );
+}
+
+#[test]
+fn pagination_review_keeps_bounded_and_unaudited_sources_distinct() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = r#"
+struct Page { page: u64, per_page: u64 }
+impl Page {
+    fn offset(&self) -> u64 { self.page.min(10_000).saturating_sub(1) * self.per_page.min(100) }
+}
+"#;
+    let path = root.join("page.rs");
+    fs::write(&path, source).unwrap();
+    let request = [
+        "pagination-review",
+        "--path",
+        "page.rs",
+        "--owner",
+        "Page::offset",
+        "--json",
+    ];
+    let output = doctor(root, &request);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "no-candidate");
+    assert!(report["candidate"].is_null());
+    assert!(
+        report["scope"]
+            .as_str()
+            .unwrap()
+            .contains("not Rust type resolution")
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+
+    fs::write(&path, source.replace("page: u64", "page: Custom")).unwrap();
+    let output = doctor(root, &request);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unavailable primitive DTO fields"));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn pagination_review_rejects_writes_and_out_of_scope_source_paths() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("huge.rs"), vec![b' '; 512 * 1024 + 1]).unwrap();
+    for args in [
+        &[
+            "pagination-review",
+            "--path",
+            "../outside.rs",
+            "--owner",
+            "Page::offset",
+        ][..],
+        &[
+            "pagination-review",
+            "--path",
+            "huge.rs",
+            "--owner",
+            "Page::offset",
+        ],
+        &[
+            "pagination-review",
+            "--path",
+            "page.rs",
+            "--owner",
+            "Page::offset",
+            "--input",
+            "input:Page",
+        ],
+        &[
+            "pagination-review",
+            "--path",
+            "page.rs",
+            "--owner",
+            "Page::offset",
+            "--strict",
+        ],
+        &[
+            "pagination-review",
+            "--path",
+            "page.rs",
+            "--owner",
+            "Page::offset",
+            "--patch",
+            "unwanted.patch",
+        ],
+    ] {
+        let output = doctor(root, args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+    assert!(!root.join("unwanted.patch").exists());
+}

@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { maskRustNonCode } from './native-module-layout.mjs';
 
 const configuredRoot = process.env.RUSTOK_VERIFY_REPO_ROOT?.trim();
 const root = configuredRoot
@@ -109,7 +110,7 @@ const statusWriters = [
   'pub async fn request_compensation_retry(',
   'pub async fn resolve_reconciliation_required(',
   'async fn release_lease_with_error(',
-  'async fn mark_terminal(',
+  'async fn mark_terminal_in_tx(',
 ];
 for (const writer of statusWriters) {
   const start = journal.indexOf(writer);
@@ -173,19 +174,25 @@ requireText(
   'admission event written inside the writer transaction',
 );
 
+const journalCode = maskRustNonCode(journal);
+const writerBody = (signature) => {
+  const start = journalCode.indexOf(signature);
+  if (start < 0) return '';
+  const after = journalCode.slice(start + signature.length);
+  const end = after.search(/^    (?:pub(?:\(crate\))? )?(?:async )?fn /m);
+  return end < 0 ? after : after.slice(0, end);
+};
 const writers = [
   'pub async fn begin(',
   'async fn release_lease_with_error(',
-  'async fn mark_terminal(',
   'pub async fn resolve_reconciliation_required(',
 ];
 for (const writer of writers) {
-  const start = journal.indexOf(writer);
-  if (start < 0) {
+  const body = writerBody(writer);
+  if (!body) {
     failures.push(`writer ${writer} not found`);
     continue;
   }
-  const body = journal.slice(start, start + 9000);
   const publish = body.indexOf('self.publish_admission_changed(');
   const commit = body.indexOf('txn.commit().await?');
   if (publish < 0) {
@@ -193,6 +200,28 @@ for (const writer of writers) {
   } else if (commit >= 0 && publish > commit) {
     failures.push(`${writer} publishes the admission change after the commit`);
   }
+}
+
+// Terminal writes are shared by the standalone wrapper and compensation's
+// caller-owned transaction. Follow the actual transaction across that seam.
+const terminal = writerBody('async fn mark_terminal(');
+const terminalWrite = terminal.search(/\.mark_terminal_in_tx\(&txn, tenant_id, id, transition\)\s*\.await\?/);
+const terminalCommit = terminal.indexOf('txn.commit().await?');
+if (terminalWrite < 0 || terminalCommit <= terminalWrite) {
+  failures.push('mark_terminal must await the terminal write in its own transaction before committing');
+}
+
+const terminalInTx = writerBody('async fn mark_terminal_in_tx(');
+const terminalUpdate = terminalInTx.indexOf('update.exec(txn).await?');
+const terminalPublish = terminalInTx.search(
+  /if admission\.changes_the_level\(\)\s*\{\s*self\.publish_admission_changed\(txn, &operation, Some\(admission\.previous\)\)\s*\.await\?/,
+);
+if (terminalUpdate < 0 || terminalPublish <= terminalUpdate || terminalInTx.includes('txn.commit(')) {
+  failures.push('mark_terminal_in_tx must update and publish on the borrowed transaction without committing it');
+}
+const compensatedInTx = writerBody('pub(crate) async fn mark_compensated_in_tx(');
+if (!/self\.mark_terminal_in_tx\(\s*txn,\s*tenant_id,\s*id,/.test(compensatedInTx)) {
+  failures.push('mark_compensated_in_tx must forward the caller transaction');
 }
 
 // --- payment half: the claim gate that replaced the trigger ------------------

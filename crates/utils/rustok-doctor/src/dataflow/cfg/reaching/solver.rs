@@ -1877,6 +1877,103 @@ fn value_operand(
     local_operand(analysis, paths, expr, Access::Value, work)
 }
 
+/// Match a discarded, singly propagated await to its local origin.
+/// The rule selects the await and initializer shapes; this does not
+/// resolve types, model cancellation, or merge deferred execution roots.
+#[cfg(test)]
+pub(crate) fn visit_discarded_await_origins(
+    file: &syn::File,
+    mut select_handle: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut select_origin: impl FnMut(&syn::Expr) -> bool,
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, proc_macro2::Span, bool),
+) -> bool {
+    use super::{DefinitionKind, NodeKind};
+
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        let report = (|| -> Result<bool, super::GraphError> {
+            work.charge(analysis.root.uses.len())?;
+            let paths: LocalPaths = analysis.root.uses.iter().enumerate()
+                .map(|(index, usage)| (usage.path, index)).collect();
+            let mut wildcard_discards = BTreeMap::new();
+            for node in &analysis.graph.nodes {
+                work.charge(1)?;
+                let NodeKind::Bind(local) = &node.kind else { continue; };
+                if !local.attrs.is_empty()
+                    || !matches!(&local.pat, syn::Pat::Wild(wildcard) if wildcard.attrs.is_empty())
+                {
+                    continue;
+                }
+                let Some(init) = local.init.as_ref().filter(|init| init.diverge.is_none()) else { continue; };
+                work.charge(128)?;
+                if let Some(expr @ syn::Expr::Try(_)) = transparent(&init.expr, 128) {
+                    wildcard_discards.insert(std::ptr::from_ref(expr), local.span());
+                }
+            }
+
+            let mut partial = false;
+            for (index, node) in analysis.graph.nodes.iter().enumerate() {
+                work.charge(1)?;
+                let NodeKind::Try(join) = &node.kind else { continue; };
+                if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
+                let pointer = std::ptr::from_ref(*join);
+                let Some(&anchor) = analysis.root.discarded_expressions.get(&pointer)
+                    .or_else(|| wildcard_discards.get(&pointer))
+                else { continue; };
+                work.charge(128)?;
+                let Some(syn::Expr::Path(handle)) =
+                    select_handle(join).and_then(|expr| transparent(expr, 128))
+                else { continue; };
+                let Some(&usage) = paths.get(&std::ptr::from_ref(handle)) else {
+                    partial = true;
+                    continue;
+                };
+                if analysis.root.uses[usage].access != Access::Value { continue; }
+                let (Some(use_node), UseLink::Reached { definitions, unknown }) =
+                    (analysis.use_nodes[usage], &analysis.uses[usage])
+                else {
+                    partial = true;
+                    continue;
+                };
+                let [definition] = definitions.as_slice() else {
+                    partial = true;
+                    continue;
+                };
+                let definition = &analysis.definitions[definition.0];
+                if definition.kind != DefinitionKind::Declaration { continue; }
+                let Some(defining_node) = analysis.graph.node(definition.node) else {
+                    return Err(super::GraphError::InvalidNode);
+                };
+                work.charge(256)?;
+                let Some(origin) = rhs(&defining_node.kind, definition.kind)
+                    .and_then(|expr| transparent(expr, 128))
+                    .filter(|origin| select_origin(origin))
+                else { continue; };
+                if *unknown
+                    || !analysis.graph.dominates(definition.node, use_node, &mut work)?
+                    || !analysis.graph.dominates(use_node, NodeId(index), &mut work)?
+                {
+                    partial = true;
+                    continue;
+                }
+                let conditional = root.optional || [origin, *join].iter()
+                    .any(|expr| analysis.root.optional_expressions.contains(&std::ptr::from_ref(*expr)));
+                visit(origin, join, anchor, conditional);
+            }
+            Ok(partial)
+        })();
+        match report {
+            Ok(partial) => incomplete |= partial,
+            Err(_) => return true,
+        }
+    }
+    incomplete
+}
+
 #[cfg(test)]
 pub(crate) struct ReturnDeclaration<'ast> {
     pub(crate) exit: &'ast syn::Expr,

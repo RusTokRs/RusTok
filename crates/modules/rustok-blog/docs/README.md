@@ -25,6 +25,9 @@ Changing presentation preserves the current filter/page within the same
 list or discussion. Changing a list filter clears its old page selector.
 The sidebar shows up to four entries from the unfiltered public Blog
 feed (which honors pinned articles), independent of Search result order.
+The public archive and the reader-facing REST/GraphQL post lists exclude
+published rows missing their translations before applying limits and cursors.
+Editorial lists retain their own visibility and sorting rules.
 A sidebar read failure has its own unavailable state and does not make the
 article or listing unavailable. Plain Blog pagination remains owner-keyset
 based; Search pagination still uses bounded offsets.

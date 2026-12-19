@@ -71,8 +71,21 @@ impl PostService {
         // receives an already-trimmed, length-capped needle (or none at all).
         let text_filters =
             prepare_post_list_text_filters(&query, locale.as_str(), fallback_locale.as_deref())?;
-        let mut select =
-            blog_post::Entity::find().filter(blog_post::Column::TenantId.eq(tenant_id));
+        let can_read_non_public = can_read_non_public_posts(&security);
+        // An author with Own scope may list their own posts regardless of
+        // publication status. Only reader-facing lists use the public corpus.
+        let own_author_id = (matches!(
+            security.get_scope(Resource::BlogPosts, Action::Read),
+            PermissionScope::Own
+        ))
+        .then_some(security.user_id)
+        .flatten();
+        let public_only = !can_read_non_public && own_author_id.is_none();
+        let mut select = if public_only {
+            public_feed::published_listing(tenant_id)
+        } else {
+            blog_post::Entity::find().filter(blog_post::Column::TenantId.eq(tenant_id))
+        };
 
         if let Some(ref tag) = tag_filter {
             let Some(tag_id) = resolve_tag_id_for_posts(
@@ -89,45 +102,18 @@ impl PostService {
             };
             select = apply_tag_filter(select, tenant_id, tag_id);
         }
-
-        // One definition of the public corpus, shared with the public keyset list,
-        // the comment target gate, the SEO scan and the Search projection: a post
-        // is public when it is `Published` **and** carries its publication
-        // timestamp. `published_at` is stamped by every path that enters the
-        // published state, so a published row without it is damaged state, and a
-        // caller without the authority to read non-public posts must not see it —
-        // otherwise the customer-facing list would show a post that the public
-        // list, the sitemap and the comments gate all refuse.
-        let can_read_non_public = can_read_non_public_posts(&security);
-        // An author with Own scope may list their own posts regardless of
-        // publication status. Channel visibility still applies to public reads.
-        let own_author_id = (matches!(
-            security.get_scope(Resource::BlogPosts, Action::Read),
-            PermissionScope::Own
-        ))
-        .then_some(security.user_id)
-        .flatten();
-        let can_read_own = own_author_id.is_some();
         if let Some(author_id) = own_author_id {
             select = select.filter(blog_post::Column::AuthorId.eq(author_id));
         }
         if let Some(status) = query.status {
-            select = select.filter(blog_post::Column::Status.eq(status_to_storage(status)));
-            if status == BlogPostStatus::Published && !can_read_non_public && !can_read_own {
-                select = select.filter(blog_post::Column::PublishedAt.is_not_null());
+            if public_only && status != BlogPostStatus::Published {
+                return Ok(PostListResponse::new(Vec::new(), None, query.per_page()));
             }
-        } else if !can_read_non_public && !can_read_own {
-            select = select
-                .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
-                .filter(blog_post::Column::PublishedAt.is_not_null());
+            if !public_only {
+                select = select.filter(blog_post::Column::Status.eq(status_to_storage(status)));
+            }
         }
-        if !can_read_non_public
-            && !can_read_own
-            && matches!(query.status, Some(status) if status != BlogPostStatus::Published)
-        {
-            return Ok(PostListResponse::new(Vec::new(), None, query.per_page()));
-        }
-        if !can_read_non_public && !can_read_own {
+        if public_only {
             if !self
                 .channel_is_public_visible(tenant_id, channel_slug)
                 .await?
@@ -191,7 +177,7 @@ impl PostService {
                 posts,
                 locale,
                 fallback_locale,
-                !can_read_non_public && !can_read_own,
+                public_only,
                 channel_slug,
             )
             .await?;

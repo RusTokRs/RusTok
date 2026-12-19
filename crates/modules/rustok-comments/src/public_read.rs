@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use rustok_content::{normalize_locale_code, resolve_by_locale_with_fallback};
 use sea_orm::{
-    AccessMode, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait, IsolationLevel,
-    PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
+    AccessMode, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
+    IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -14,8 +14,26 @@ use crate::richtext::project_comment_body;
 
 const MAX_PUBLIC_COMMENTS_PER_PAGE: u64 = 100;
 
+/// SeaORM multiplies page index by page size before sending the SQL OFFSET.
+pub(crate) fn checked_page_index(page: u64, per_page: u64) -> CommentsResult<u64> {
+    let page_index = page.saturating_sub(1);
+    let max_sql_integer = i64::MAX as u64;
+    if per_page > max_sql_integer
+        || page_index
+            .checked_mul(per_page)
+            .is_none_or(|offset| offset > max_sql_integer)
+    {
+        return Err(CommentsError::Validation(
+            "Comment pagination exceeds the supported range".to_string(),
+        ));
+    }
+    Ok(page_index)
+}
+
 /// All comment page readers use one owner-local snapshot for rows and bodies.
-pub(crate) async fn begin_comment_read_snapshot(db: &DatabaseConnection) -> CommentsResult<DatabaseTransaction> {
+pub(crate) async fn begin_comment_read_snapshot(
+    db: &DatabaseConnection,
+) -> CommentsResult<DatabaseTransaction> {
     let txn = match db.get_database_backend() {
         DbBackend::Postgres => {
             db.begin_with_config(
@@ -65,6 +83,9 @@ pub(crate) async fn list_public_comments_for_target(
     let requested_locale = normalize_locale(&filter.locale)?;
     let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
 
+    let per_page = filter.per_page.clamp(1, MAX_PUBLIC_COMMENTS_PER_PAGE);
+    let page_index = checked_page_index(filter.page, per_page)?;
+
     // A public page is an owner-local read, not an event projection. Read
     // membership, count and bodies at one database snapshot. PostgreSQL's
     // default READ COMMITTED would otherwise take a new snapshot per query;
@@ -82,7 +103,6 @@ pub(crate) async fn list_public_comments_for_target(
         return Ok((Vec::new(), 0));
     };
 
-    let per_page = filter.per_page.clamp(1, MAX_PUBLIC_COMMENTS_PER_PAGE);
     let paginator = comment::Entity::find()
         .filter(comment::Column::TenantId.eq(tenant_id))
         .filter(comment::Column::ThreadId.eq(thread.id))
@@ -91,7 +111,6 @@ pub(crate) async fn list_public_comments_for_target(
         .order_by_asc(comment::Column::Position)
         .paginate(&txn, per_page);
 
-    let page_index = filter.page.saturating_sub(1);
     let comments = paginator.fetch_page(page_index).await?;
     // A short first page is already the complete result. Avoid a separate
     // COUNT for small or empty discussions. An empty later page is not proof

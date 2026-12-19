@@ -84,7 +84,10 @@
 - `TaxonomyService::resolve_term_route_for_module_in<C: ConnectionTrait>` resolves
   the route registry and alias identity on the same supplied connection/transaction.
   The existing pool-based method delegates to it; locale/module/global precedence
-  and alias provenance are unchanged. Consumers still authorize their own binding.
+  and alias provenance are unchanged. Both route and ID readers validate the
+  120-character maximum after normalization, before querying the registry.
+  Empty normalized keys and valid unmatched keys still return no match.
+  Consumers still authorize their own binding.
 - `TaxonomyOwnerCategoryReader::load_module_category_parents_in_strict` verifies
   every selected ID is a tenant-local Category in the exact module scope and has
   an explicit hierarchy placement. Duplicate IDs return Validation; missing or
