@@ -247,6 +247,13 @@ compiler-declared UUID/JSONB/bigint aliases, and delegates semantic validation a
 cursor construction to `decode_postgres_query_page`. Authentication and transport
 policy remain caller responsibilities.
 
+On 2026-12-19 the maintainer ran [`page_and_exact_count_share_snapshot_across_concurrent_insert`](tests/query_snapshot_postgres.rs)
+on an isolated PostgreSQL 16.13 database at [tested `main` (`eb5f65df87`)](https://github.com/RusTokRs/RusTok/commit/eb5f65df87fcd10a9f0ceccc3d5b374766c6b375); it
+exited 0. The fixture paused the query at admission while another session committed an insert.
+The in-flight query retained its original page and exact total. A new snapshot
+returned the new first row, updated total and continuation. This is evidence for
+one local PostgreSQL snapshot, not for reads split across stores or RPCs.
+
 `IndexSchemaSourceCatalog` collects owner-published generic contracts during module
 registration and fixes one owner for each complete schema identity across versions.
 `rustok-distribution` materializes all entries through one atomic batch and publishes

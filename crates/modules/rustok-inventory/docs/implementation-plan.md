@@ -538,6 +538,13 @@ No readiness promotion or Product step-8 completion follows from source guards/f
       consumer restart/lag recovery;
       unpaid-return admission and partial inspection top-ups remain separate policy/work items.
 
+**Focused execution evidence (2026-12-19).** The maintainer ran the three
+scenarios below at [tested `main` (`eb5f65df87`)](https://github.com/RusTokRs/RusTok/commit/eb5f65df87fcd10a9f0ceccc3d5b374766c6b375).
+All exited 0: the Commerce pre-commit outbox refusal on SQLite, the Commerce
+commit-time refusal on an isolated PostgreSQL 16.13 database, and the named
+Product Search scenario on the same PostgreSQL version. Only these cases were
+confirmed; the broader checklists above remain open.
+
 The Commerce fixture `return_outbox_refusal_rolls_back_and_lost_reply_replays_once`
 refuses the late outbox write, then retries the same return item after rollback. It
 discards the committed reply and checks that a new adapter reports the item as
@@ -582,8 +589,9 @@ local Search listener. It refuses the French Search write after the English copy
 has committed and checks that the original event remains pending. With a fresh
 relay and listener, it checks that the same event is acknowledged after both
 copies converge. After restock, two late copies of the old stockout notification
-must not undo the current owner stock. This scenario is authored, not executed.
-It does not cover Iggy, a process crash, or atomic replacement across locales.
+must not undo the current owner stock. The passing run covers the local SQL Outbox
+and a restarted listener and relay in the fixture, not Iggy, a process crash, or
+atomic replacement across locales.
 
 ```sh
 RUSTOK_INDEX_TEST_DATABASE_URL='<disposable PostgreSQL URL>' \
