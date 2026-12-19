@@ -487,6 +487,18 @@ already owned string. Both scans had complete AST coverage. The new focused
 regression and existing lifecycle/fallback test passed. The rule remains
 heuristic guidance; no application code, fallback policy, or gate changed.
 
+#### Code quality: eager canonical-path fallback
+
+Input main: `75af7a5adc6c237dd0a52b45d50b47dca8e0f40a`. Extend the same
+allocation rule to a direct standard `canonicalize(&local)` result when
+`unwrap_or` clones that exact local. The default CLI gains one occurrence at
+`xtask/src/ui_wiring_contracts.rs:32`. The two sibling inventory validators,
+which move an already owned fallback path, stay clean for this rule. The
+existing Fly finding is retained. The comparison used the same files before
+and after with no AST parse failures. The new path and existing JSON
+regressions passed. The rule does not infer a clone cost for unrelated types
+or prescribe how to handle a filesystem error.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.

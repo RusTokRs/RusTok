@@ -1447,6 +1447,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             && item.args.first().is_some_and(|fallback| {
                 eager_allocating_fallback(fallback)
                     || eager_json_string_fallback(&item.receiver, fallback)
+                    || eager_canonicalize_fallback(&item.receiver, fallback)
             })
         {
             self.add(
@@ -2902,6 +2903,39 @@ fn eager_json_string_fallback(receiver: &Expr, fallback: &Expr) -> bool {
                     if literal.attrs.is_empty()
                         && matches!(&literal.lit, Lit::Str(value) if !value.value().is_empty()))
     )
+}
+
+fn eager_canonicalize_fallback(receiver: &Expr, fallback: &Expr) -> bool {
+    if conditional_expression(fallback)
+        || !single_argument_call(receiver, &["std::fs::canonicalize", "fs::canonicalize"])
+    {
+        return false;
+    }
+    let Expr::Call(call) = strip_parens(receiver) else {
+        return false;
+    };
+    let Some(argument) = call
+        .args
+        .first()
+        .filter(|argument| !conditional_expression(argument))
+    else {
+        return false;
+    };
+    let Expr::Reference(borrow) = strip_parens(argument) else {
+        return false;
+    };
+    if !borrow.attrs.is_empty() || borrow.mutability.is_some() {
+        return false;
+    }
+    let Some(path) = local_path_name(&borrow.expr) else {
+        return false;
+    };
+    matches!(strip_parens(fallback), Expr::MethodCall(clone)
+        if clone.attrs.is_empty()
+            && clone.method == "clone"
+            && clone.args.is_empty()
+            && clone.turbofish.is_none()
+            && local_path_name(&clone.receiver) == Some(path))
 }
 
 fn direct_poison_extractor(expression: &Expr) -> bool {
