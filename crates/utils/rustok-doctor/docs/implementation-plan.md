@@ -551,6 +551,23 @@ passed. A standalone output comparison checked seven cases including
 empty text, CRLF and Unicode whitespace. No scanned application code was
 modified.
 
+#### Code quality: redundant whitespace-token adapters
+
+Input main: `7cb35ace816dc2dffea5bde617ff9f3637c63a8d`. The heuristic
+`P-RUST-REDUNDANT-WHITESPACE-ADAPTER` only matches an exact nonempty
+predicate immediately after a standard Unicode or ASCII whitespace split,
+or a direct `map(str::trim)` after the Unicode split. It does not infer a
+custom method's types, follow mapped tokens, or treat ASCII-only splitting
+as equivalent to Unicode trimming.
+
+The default report adds three findings in Search
+(`analytics.rs:366`, `dictionaries.rs:881`, `suggestions.rs:492`).
+The delimiter splits in Translation, Page Builder and xtask stayed clear;
+other findings in the six files were identical, with complete AST coverage.
+The focused detector and catalog coverage tests passed. A standalone Rust
+comparison checked Unicode and ASCII input, including a non-breaking space
+that the ASCII split leaves in a token. No application source was changed.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.
@@ -1335,6 +1352,7 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-RUST-CONSTANT-DEDUP-KEY` | `F::check_logic_method` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts`; +1 named references |
 | `P-RUST-GRPC-ERROR-STATUS-MISMATCH` | `F::check_error_mapping` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts` |
 | `P-RUST-COUNT-FOR-EXISTENCE` | `R::visit_expr_binary` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-WHITESPACE-ADAPTER` | `R::visit_expr_method_call` | `examples::whitespace_adapters_only_match_locally_redundant_operations`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-CHAR-COUNT-FOR-LIMIT` | `R::visit_expr_binary` | `examples::char_count_for_limit_only_reports_unbounded_strict_maximum_checks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-DURATION-UNIT-MISMATCH` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-EAGER-FALLBACK-ALLOCATION` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |

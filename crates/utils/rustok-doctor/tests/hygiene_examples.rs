@@ -2633,6 +2633,50 @@ fn checks(text: &str, limit: usize) {
 }
 
 #[test]
+fn whitespace_adapters_only_match_locally_redundant_operations() {
+    let source = r#"
+fn run(value: &str, other: &str) {
+    let report_empty = value.split_whitespace().filter(|token| !token.is_empty());
+    let report_ascii = value.split_ascii_whitespace().filter(|token| (!token.is_empty()));
+    let report_trim = value.split_whitespace().map(str::trim).filter(|token| !token.is_empty());
+    let report_qualified = value.split_whitespace()
+        .map(core::primitive::str::trim); // report adapter
+    let delimiter = value.split(',').filter(|token| !token.is_empty());
+    let delimiter_trim = value.split(',').map(str::trim);
+    let ascii_trim = value.split_ascii_whitespace().map(str::trim);
+    let transformed = value.split_whitespace().map(custom_trim).filter(|token| !token.is_empty());
+    let captured = value.split_whitespace().filter(|_| !other.is_empty());
+    let length = value.split_whitespace().filter(|token| token.len() > 2);
+    let keep_empty = value.split_whitespace().filter(|token| token.is_empty());
+    let effects = value.split_whitespace().filter(|token| { record(token); !token.is_empty() });
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/whitespace.rs"), source);
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            (line.contains("let report_empty")
+                || line.contains("let report_ascii")
+                || line.contains("let report_trim")
+                || line.contains("// report adapter"))
+            .then_some(index + 1)
+        })
+        .collect();
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-REDUNDANT-WHITESPACE-ADAPTER")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn ast_rust_engineering_reviews_iterator_and_conversion_candidates() {
     let source = r#"
 fn iterators() {

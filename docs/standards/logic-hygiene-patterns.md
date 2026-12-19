@@ -4895,6 +4895,12 @@ runtime behavior. These patterns are not blanket bans.
 - **Canonical review:** preserve the scalar limit. A byte length at most `N` fits; more than `4 * N` bytes cannot fit. Use overflow-safe bounds and check ambiguous lengths with scalar counting or bounded traversal. Measure near-limit inputs before assuming a bounded traversal is faster.
 - **Evidence:** [Rust str::chars](https://doc.rust-lang.org/std/primitive.str.html#method.chars) and [char::len_utf8](https://doc.rust-lang.org/std/primitive.char.html#method.len_utf8).
 
+### P-RUST-REDUNDANT-WHITESPACE-ADAPTER — Do not re-normalize whitespace tokens
+
+- **Category:** Iterator transformations. **Failure:** a nonempty filter after a standard whitespace split cannot remove any tokens; trimming a token of the Unicode split cannot alter it.
+- **Canonical review:** keep the existing split method and remove only adapters made redundant by that standard iterator. Arbitrary delimiter splits can yield empty or padded tokens; ASCII splitting does not imply Unicode trimming is redundant.
+- **Evidence:** [Rust Unicode whitespace splitting](https://doc.rust-lang.org/stable/std/primitive.str.html#method.split_whitespace) and [ASCII whitespace splitting](https://doc.rust-lang.org/stable/std/primitive.str.html#method.split_ascii_whitespace).
+
 ### P-RUST-REPEATED-SORT — Avoid repeated sorting without an intervening need
 
 - **Category:** Collection processing. **Failure:** consecutive sorts can repeat comparisons and reorder equal elements unnecessarily.
@@ -5694,6 +5700,7 @@ borrow-checker facts, or interprocedural data flow.
 
 - P-RUST-CLONE-BEFORE-FILTER: detects direct iter().cloned().filter(...) chains. Does not flag copied() or infer Clone cost.
 - P-RUST-COUNT-FOR-EXISTENCE: detects iter().count() or iter().filter(...).count() in == 0, != 0, > 0 or reversed equivalent comparisons. Does not infer iterator purity or complexity.
+- P-RUST-REDUNDANT-WHITESPACE-ADAPTER: detects a direct filter whose sole predicate is negated is_empty() on the bound token after split_whitespace()/split_ascii_whitespace(), or a direct map(str::trim) after the Unicode split only. It does not follow transformed tokens or resolve custom method types.
 - P-RUST-CHAR-COUNT-FOR-LIMIT: detects direct chars().count() > N or N < chars().count() for positive unsuffixed or usize literals. It does not report already-bounded iterators, named limits, exact counts, or byte counts, and does not infer a runtime speedup.
 - P-RUST-REPEATED-SORT: detects adjacent same-name local receiver calls to the same argument-free sort/sort_unstable method. Does not resolve receiver types or comparator effects.
 - P-RUST-SORT-FOR-EXTREMUM: detects the last three block statements forming a mutable explicitly typed Vec binding, its direct sort, and a tail into_iter().next()/next_back() expression. Does not infer tie or drop behavior.

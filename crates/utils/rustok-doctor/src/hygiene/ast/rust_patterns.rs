@@ -1383,6 +1383,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         {
             self.report_immediate_assume_init(item.span().start().line);
         }
+        if let Some(reason) = redundant_whitespace_adapter(item) {
+            self.add(
+                item.method.span().start().line,
+                RUST_REDUNDANT_WHITESPACE_ADAPTER,
+                "Redundant Adapter After Whitespace Split",
+                Severity::Medium,
+                reason,
+                "When the receiver is the standard str iterator, remove this adapter and retain the same split method. Do not remove trimming or empty checks after arbitrary delimiter splits or token transformations.",
+            );
+        }
         if method == "filter"
             && item.args.len() == 1
             && item.turbofish.is_none()
@@ -4347,6 +4357,72 @@ fn packed_repr_line(attributes: &[syn::Attribute]) -> Option<usize> {
             })
             .then(|| attribute.span().start().line)
     })
+}
+
+fn redundant_whitespace_adapter(call: &ExprMethodCall) -> Option<&'static str> {
+    if (call.method != "filter" && call.method != "map")
+        || !call.attrs.is_empty()
+        || call.args.len() != 1
+        || call.turbofish.is_some()
+        || conditional_expression(&call.receiver)
+    {
+        return None;
+    }
+    let Expr::MethodCall(split) = strip_parens(&call.receiver) else {
+        return None;
+    };
+    if !split.attrs.is_empty() || !split.args.is_empty() || split.turbofish.is_some() {
+        return None;
+    }
+    let argument = call
+        .args
+        .first()
+        .filter(|arg| !conditional_expression(arg))?;
+    if call.method == "filter"
+        && (split.method == "split_whitespace" || split.method == "split_ascii_whitespace")
+        && nonempty_token_predicate(argument)
+    {
+        Some(
+            "The standard whitespace split produces no empty tokens, so this exact nonempty predicate cannot remove any.",
+        )
+    } else if call.method == "map"
+        && split.method == "split_whitespace"
+        && matches!(strip_parens(argument), Expr::Path(path)
+            if path.attrs.is_empty() && path.qself.is_none()
+                && path_matches(&path.path, &["str::trim", "std::primitive::str::trim", "core::primitive::str::trim"]))
+    {
+        Some(
+            "The standard Unicode whitespace split already excludes whitespace at each token boundary, so str::trim leaves each token unchanged.",
+        )
+    } else {
+        None
+    }
+}
+
+fn nonempty_token_predicate(expression: &Expr) -> bool {
+    let Expr::Closure(closure) = strip_parens(expression) else {
+        return false;
+    };
+    if !closure.attrs.is_empty()
+        || closure.inputs.len() != 1
+        || closure.asyncness.is_some()
+        || conditional_expression(&closure.body)
+    {
+        return false;
+    }
+    let Some(binding) = closure.inputs.first().and_then(plain_binding) else {
+        return false;
+    };
+    let Expr::Unary(negated) = strip_parens(&closure.body) else {
+        return false;
+    };
+    negated.attrs.is_empty()
+        && matches!(&negated.op, UnOp::Not(_))
+        && !conditional_expression(&negated.expr)
+        && matches!(strip_parens(&negated.expr), Expr::MethodCall(check)
+            if check.attrs.is_empty() && check.method == "is_empty"
+                && check.args.is_empty() && check.turbofish.is_none()
+                && local_path_name(&check.receiver) == Some(binding))
 }
 
 fn joins_temporary_whitespace_tokens(join: &ExprMethodCall, collect: &ExprMethodCall) -> bool {

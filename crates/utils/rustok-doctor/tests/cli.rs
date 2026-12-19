@@ -148,6 +148,7 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         "P-RUST-SORT-FOR-EXTREMUM",
         "P-RUST-COUNT-FOR-EXISTENCE",
         "P-RUST-CHAR-COUNT-FOR-LIMIT",
+        "P-RUST-REDUNDANT-WHITESPACE-ADAPTER",
         "P-RUST-JSON-ROUND-TRIP",
         "P-RUST-STRING-REBUILD-IN-LOOP",
     ] {
