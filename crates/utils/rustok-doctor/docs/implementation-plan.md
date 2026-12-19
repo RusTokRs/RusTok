@@ -573,6 +573,44 @@ the command is now available to reviewers. Any default rule or automated
 DTO ownership inference is a separate change, requiring independent
 evidence of justified scope and precision.
 
+#### Second replay: Chrono expiry and lease arithmetic
+
+Input main: `1faced49fd676b1de43c7047adc019ade1c702b2`. Built Doctor with
+`cargo build --locked -p rustok-doctor` and ran the default
+`hygiene --path <path> --json` on ten whole-file blobs in disposable
+directories, retaining the original paths. No compiler diagnostics were
+imported. All ten blobs parsed. No finding was reported on or within two lines of any checked anchor. Both pre-fix operations were silent; fixed versions and current controls were silent at their anchors as well.
+
+| Historical repair | Before | After | Current checked control |
+| --- | --- | --- | --- |
+| [Installer lock expiry](https://github.com/RusTokRs/RusTok/commit/d72a5cde8ab2bdf217eefff086d8569c371996cc) | `dacf2eea:383`: unchecked addition of a Chrono TTL with a lower bound but no upper bound at the old entry point | `d72a5cde:381`: checked addition returns a typed error before the write | [persistence.rs:650](../../../../crates/utils/rustok-installer-persistence/src/persistence.rs#L650) |
+| [Session expiry cap](https://github.com/RusTokRs/RusTok/commit/8f7bcd774030faa531a25344271f7a0710820dcf) | `bca48931:1348`: a checked proposed expiry still evaluated an unchecked cap from a supplied date | `8f7bcd77:1349`: choose the bounded duration before checked addition | [sessions.rs:840](../../../../apps/server/src/services/auth_lifecycle/sessions.rs#L840) |
+
+These are different from literal integer overflow and from Tokio's
+monotonic timeout contract. [Pinned Chrono 0.4.45](https://docs.rs/chrono/0.4.45/src/chrono/datetime/mod.rs.html#1525-1537)
+makes plain `DateTime + TimeDelta` panic when the result is out of range;
+a small duration by itself does not prove safe addition to an arbitrary
+supplied date. Do not flag the operator indiscriminately:
+
+- **Contrast controls:** Payment claims cap the duration at 300 seconds;
+  Moderation normalizes lease and retry delays to explicit maxima; and
+  Commerce return completion validates the lease range. In these exact
+  branches the base comes from the local clock, not a general caller
+  timestamp. The unchecked spelling alone did not establish a defect.
+- **One current API review candidate:** [Alloy's exported lease helper](../../../../crates/modules/alloy/src/model/test_run.rs#L152-L154)
+  accepts a caller-supplied `DateTime<Utc>` and adds a fixed lease duration
+  without a range check. The four in-repository calls in memory and SeaORM
+  storage pass a current clock reading, so this is a boundary contract
+  finding, not an observed production failure. Confirm whether external
+  callers may supply arbitrary timestamps before broadening the detector
+  or changing the helper's contract.
+
+Retain the two historical positive pairs and the owner controls. A future
+report-only check must distinguish a supplied timestamp or insufficiently
+bounded duration from a local clock plus an owner-bounded duration.
+Do not blanket-warn on dates or rerun the same source review for more hits.
+No new rule or scanner/runtime change; no local test suite or endpoint run.
+
 ### Continuation protocol
 
 For every new conversation about continuing Doctor, read root
