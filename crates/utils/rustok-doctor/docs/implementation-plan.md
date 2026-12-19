@@ -644,6 +644,15 @@ source observations, not an execution of expiry behavior. Locked test-target
 compilation, the staged remediation gate including Clippy, and diff check
 passed; local test suites were not run.
 
+Integration `9298054cd134`: [Doctor CI](https://github.com/RusTokRs/RusTok/actions/runs/50483858137/job/155771616146)
+passed 513 tests (five ignored) and the separate selected-corpus observation.
+All three Chrono regressions passed. The optional exact Git-history test
+was not run in CI; the separate read-only full-blob replay above supplies
+that evidence. Leave the rule test-only while the only current candidate
+is a public API boundary and its repository callers are controlled. Do
+not repeat this replay unless the owner contract, candidate semantics, or
+inputs materially change.
+
 Keep the Alloy result scoped to API review: the known repository callers
 supply their clock reading, not an arbitrary timestamp. No default Doctor
 rule, application source, or workflow changed.
