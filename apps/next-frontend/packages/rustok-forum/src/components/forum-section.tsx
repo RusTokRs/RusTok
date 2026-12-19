@@ -85,6 +85,9 @@ export function ForumSection({
   const categories = categoryPage?.key === viewerKey ? categoryPage.items : [];
   const { current: category, ancestors, children } = forumCategoryContext(categories, selectedCategoryId);
   const categoryHref = category ? forumCategoryLink(category, indexHref) : indexHref;
+  const clearTagHref = tagId
+    ? forumFeedTabHref(forumSearchHref(categoryHref, normalizedSearchQuery), activeTab)
+    : undefined;
   const searchHref = (!selectedCategoryId || category) && normalizeForumSearch(normalizedSearchQuery)
     ? forumFeedTabHref(forumSearchHref(forumTagHref(categoryHref, tagId), normalizedSearchQuery), activeTab)
     : undefined;
@@ -462,10 +465,10 @@ export function ForumSection({
             </section>
           )}
 
-          {tagId && (
+          {clearTagHref && (
             <p className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
               <span>{forum('tagFilter')}</span>
-              <Link href={forumFeedTabHref(forumSearchHref(categoryHref, normalizedSearchQuery), activeTab)} className="text-primary underline">{forum('clearTag')}</Link>
+              <Link href={clearTagHref} className="text-primary underline">{forum('clearTag')}</Link>
             </p>
           )}
 
@@ -517,6 +520,7 @@ export function ForumSection({
                 searchQuery={searchQuery}
                 searchHref={searchHref}
                 clearSearchHref={clearSearchHref}
+                clearTagHref={clearTagHref}
                 resetFiltersHref={resetFiltersHref}
                 tagId={tagId}
                 onSearchChange={setSearchQuery}

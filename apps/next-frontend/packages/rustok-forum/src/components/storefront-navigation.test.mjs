@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
 import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadOutline, threadReplyAnchor } from './thread-outline.ts';
@@ -123,6 +124,17 @@ test('clearing URL-backed search keeps the current category and tag', () => {
   const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
   assert.match(feed, /href=\{clearSearchHref\} replace=\{true\}/);
   assert.match(feed, /href=\{resetFiltersHref\} replace=\{true\}/);
+});
+
+test('an empty tag selection is not an empty forum and has its own recovery link', () => {
+  const tag = '550e8400-e29b-41d4-a716-446655440000';
+  assert.equal(hasTopicFeedNarrowing('latest', '', tag), true);
+  assert.equal(hasTopicFeedNarrowing('latest', ''), false);
+  assert.equal(hasTopicFeedNarrowing('top', ' '), false);
+  assert.equal(hasTopicFeedNarrowing('solved', ''), true);
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /topics\.length === 0 && hasSpecificMatchFilter/);
+  assert.match(feed, /href=\{clearTagHref\}/);
 });
 
 test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {

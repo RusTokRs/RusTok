@@ -436,7 +436,13 @@ fn ForumShowcase(
                 }
             })
     };
-    let tag_filter = tag_id.map(|_| {
+    let clear_tag_href = tag_id.map(|_| {
+        forum_storefront_feed_tab_href(
+            &forum_storefront_search_href(feed_href, topic_selection.search.as_deref()),
+            feed_tab,
+        )
+    });
+    let tag_filter = clear_tag_href.clone().map(|href| {
         let title = t(
             showcase_locale.as_deref(),
             "forum.feed.tagFilter",
@@ -446,10 +452,6 @@ fn ForumShowcase(
             showcase_locale.as_deref(),
             "forum.feed.clearTag",
             "Clear tag",
-        );
-        let href = forum_storefront_feed_tab_href(
-            &forum_storefront_search_href(feed_href, topic_selection.search.as_deref()),
-            feed_tab,
         );
         view! {
             <p class="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
@@ -811,6 +813,7 @@ fn ForumShowcase(
                                 topics=topics_page
                                 selection
                                 applied_selection=topic_selection.clone()
+                                clear_tag_href=clear_tag_href.clone()
                                 reset_filters_href
                                 total=selected_category_topic_count(&categories.items, selected_category_id.as_deref())
                                 selected_category_id=selected_category_id.clone()

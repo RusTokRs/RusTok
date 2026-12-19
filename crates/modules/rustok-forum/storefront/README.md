@@ -46,7 +46,8 @@ and search query. It returns to the section home when neither is selected.
 tag, and feed tab, if selected. The URL does not carry the reader's personal read state or
 a page cursor. Results are filtered for the viewer who opens the link.
 Clearing the link’s search filters removes them from the address and keeps
-the selected category and tag.
+the selected category and tag. A filtered list with no matches offers to
+clear the tag separately, leaving the other filters in place.
 
 A topic opened from a filtered list carries the category, tag, search, and
 selected feed tab needed by “Back to discussions”. Unread state is resolved

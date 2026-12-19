@@ -25,6 +25,7 @@ pub fn ForumTopicFeed(
     on_load_more: Callback<()>,
     selection: RwSignal<ForumTopicSelection>,
     applied_selection: ForumTopicSelection,
+    clear_tag_href: Option<String>,
     reset_filters_href: Memo<Option<String>>,
 ) -> impl IntoView {
     let scope = use_context::<ForumAuth>();
@@ -39,7 +40,14 @@ pub fn ForumTopicFeed(
     let module_route_base = route_context.module_route_base(route_segment.as_str());
 
     let feed_tag = applied_selection.tag_id.map(|id| id.to_string());
-    let feed_tab = applied_selection.mode().query_value();
+    let mode = applied_selection.mode();
+    let can_reset_local_filters =
+        matches!(mode, ForumTopicFeedMode::Solved | ForumTopicFeedMode::Unread)
+            || applied_selection
+                .search
+                .as_deref()
+                .is_some_and(|query| !query.trim().is_empty());
+    let feed_tab = mode.query_value();
     let feed_search = applied_selection.search;
     let feed_label = t(locale.as_deref(), "forum.feed.label", "Topic feed");
     let feed_title = t(locale.as_deref(), "forum.feed.title", "Discussions");
@@ -54,6 +62,7 @@ pub fn ForumTopicFeed(
         "No topics match the selected feed or search.",
     );
     let clear_label = t(locale.as_deref(), "forum.feed.clear", "Clear filters");
+    let clear_tag_label = t(locale.as_deref(), "forum.feed.clearTag", "Clear tag");
     let new_topic_label = t(locale.as_deref(), "forum.feed.newTopic", "New topic");
     let pinned_label = t(locale.as_deref(), "forum.topic.pinned", "Pinned");
     let locked_label = t(locale.as_deref(), "forum.topic.locked", "Locked");
@@ -129,12 +138,22 @@ pub fn ForumTopicFeed(
                                 <p class="mt-2 text-sm text-muted-foreground">
                                     {empty_body.clone()}
                                 </p>
-                                <ForumFilterReset
-                                    href=reset_filters_href
-                                    label=clear_label.clone()
-                                    class="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
-                                    on_reset=Callback::new(move |_| reset_local_filters(selection))
-                                />
+                                <div class="mt-4 flex flex-wrap justify-center gap-3">
+                                    {clear_tag_href.clone().map(|href| view! {
+                                        <a
+                                            href=href
+                                            class="inline-flex items-center rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
+                                        >{clear_tag_label.clone()}</a>
+                                    })}
+                                    {can_reset_local_filters.then(|| view! {
+                                        <ForumFilterReset
+                                            href=reset_filters_href
+                                            label=clear_label.clone()
+                                            class="inline-flex items-center rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
+                                            on_reset=Callback::new(move |_| reset_local_filters(selection))
+                                        />
+                                    })}
+                                </div>
                             </div>
                         }.into_any();
                     }

@@ -19,7 +19,7 @@ import { useComposer } from '../context/composer-context';
 import { TopicStatusLabel } from './topic-status-label';
 import { useTranslations } from '@rustok/next-fluent';
 
-import type { TopicFilterTab } from './topic-feed-selection';
+import { hasTopicFeedNarrowing, type TopicFilterTab } from './topic-feed-selection';
 import { forumTopicFeedHref } from './category-route';
 
 interface TopicFeedProps {
@@ -34,6 +34,7 @@ interface TopicFeedProps {
   searchQuery: string;
   searchHref?: string;
   clearSearchHref?: string;
+  clearTagHref?: string;
   resetFiltersHref?: string;
   tagId?: string;
   onSearchChange: (query: string) => void;
@@ -56,6 +57,7 @@ export function TopicFeed({
   searchQuery,
   searchHref,
   clearSearchHref,
+  clearTagHref,
   resetFiltersHref,
   tagId,
   onSearchChange,
@@ -73,6 +75,12 @@ export function TopicFeed({
   // Order, search, solution and unread selection are already resolved by the owner page.
   const unreadCountTotal = activeTab === 'unread' ? topics.length : 0;
   const solvedCountTotal = activeTab === 'solved' ? topics.length : 0;
+
+  const hasSearch = Boolean(searchQuery.trim());
+  const canResetLocalFilters = hasTopicFeedNarrowing(activeTab, searchQuery);
+  const hasSpecificMatchFilter = activeTab === 'unread'
+    ? Boolean(hasSearch || tagId)
+    : hasTopicFeedNarrowing(activeTab, searchQuery, tagId);
 
   const handleResetFilters = () => {
     onTabChange('latest');
@@ -224,7 +232,7 @@ export function TopicFeed({
         <div className="rounded-[1.5rem] border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
           {forum('errorLoad')}
         </div>
-      ) : topics.length === 0 && (Boolean(searchQuery.trim()) || activeTab === 'solved') ? (
+      ) : topics.length === 0 && hasSpecificMatchFilter ? (
         <div className="rounded-[1.5rem] border border-dashed border-border p-8 text-center">
           <h4 className="text-base font-semibold text-card-foreground">
             {forum('noMatchingDiscussions')}
@@ -232,13 +240,16 @@ export function TopicFeed({
           <p className="mt-2 text-sm text-muted-foreground">
             {forum('noMatchingDiscussionsHint')}
           </p>
-          {resetFiltersHref ? (
-            <Link href={resetFiltersHref} replace={true} className={resetClass}>{forum('clearFilters')}</Link>
-          ) : (
-            <button type="button" onClick={handleResetFilters} className={resetClass}>
-              {forum('clearFilters')}
-            </button>
-          )}
+          <div className="flex flex-wrap justify-center gap-x-3">
+            {clearTagHref && <Link href={clearTagHref} className={resetClass}>{forum('clearTag')}</Link>}
+            {canResetLocalFilters && (resetFiltersHref ? (
+              <Link href={resetFiltersHref} replace={true} className={resetClass}>{forum('clearFilters')}</Link>
+            ) : (
+              <button type="button" onClick={handleResetFilters} className={resetClass}>
+                {forum('clearFilters')}
+              </button>
+            ))}
+          </div>
         </div>
       ) : activeTab === 'unread' && topics.length === 0 ? (
         <div className="rounded-[1.5rem] border border-dashed border-border p-8 text-center">
