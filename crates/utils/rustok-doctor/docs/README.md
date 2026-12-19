@@ -413,6 +413,13 @@ cargo xtask doctor hygiene --staged --strict
 cargo xtask doctor hotspots --all --top 20 --json
 ```
 
+To verify Git snapshots and report parity without scanning any application
+sources, run the focused integration fixture:
+
+```sh
+cargo test --locked -p rustok-doctor --test cli git_snapshot_reports_keep_rule_batches_and_baselines_in_sync -- --exact
+```
+
 ## Manual performance check
 
 From the repository root, run the ignored release-mode integration benchmark:

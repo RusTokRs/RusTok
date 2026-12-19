@@ -1544,6 +1544,167 @@ fn changed_and_diff_select_complete_working_tree_files() {
 }
 
 #[test]
+fn git_snapshot_reports_keep_rule_batches_and_baselines_in_sync() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::create_dir(root.join("reports")).unwrap();
+    let existing = "include!(\"existing.rs\");\n";
+    let clean = "fn sample() {}\n";
+    let notice = "#[allow(clippy::too_many_arguments)]\nfn sample() {}\n";
+    let include = |name| format!("include!(\"{name}.rs\");\n");
+    fs::write(root.join("fixture.rs"), existing).unwrap();
+    fs::write(root.join("notice.rs"), clean).unwrap();
+    fs::write(root.join("third.rs"), clean).unwrap();
+    git(root, &["add", "--", "*.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    let staged = format!("{existing}{}", include("index"));
+    fs::write(root.join("fixture.rs"), staged).unwrap();
+    fs::write(root.join("notice.rs"), notice).unwrap();
+    fs::write(root.join("third.rs"), include("third")).unwrap();
+    git(root, &["add", "--", "*.rs"]);
+
+    let working = format!("\n{existing}{}", include("working"));
+    fs::write(root.join("fixture.rs"), &working).unwrap();
+    fs::write(root.join("untracked.rs"), include("untracked")).unwrap();
+    let index = || command(root, "git", &["diff", "--cached", "--raw"]).stdout;
+    let original_index = index();
+
+    for (selector, staged, working_untracked, only_new) in [
+        (&["--staged"][..], true, false, false),
+        (&["--diff", "HEAD"][..], false, false, false),
+        (&["--changed"][..], false, true, false),
+        (&["--diff", "HEAD", "--only-new"][..], false, false, true),
+        (&["--changed", "--only-new"][..], false, true, true),
+    ] {
+        let run = |threads| {
+            let args = [
+                selector,
+                &[
+                    "--strict",
+                    "--threads",
+                    threads,
+                    "--json",
+                    "--csv",
+                    "reports/out.csv",
+                    "--markdown-report",
+                    "reports/out.md",
+                    "--patch",
+                    "reports/out.patch",
+                ],
+            ]
+            .concat();
+            let output = doctor(root, &args);
+            assert_eq!(output.status.code(), Some(1), "{selector:?}: {output:?}");
+            let reports = ["csv", "md", "patch"]
+                .map(|ext| fs::read(root.join(format!("reports/out.{ext}"))).unwrap());
+            (output.stdout, reports)
+        };
+
+        let (json, [csv, markdown, patch]) = run("1");
+        let (parallel_json, parallel_reports) = run("4");
+        assert_eq!(json, parallel_json);
+        assert_eq!([&csv, &markdown, &patch], parallel_reports.each_ref());
+        let report: Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(report["scanned_files"], 3 + usize::from(working_untracked));
+        assert_eq!(report["ast_parse_failures"], json!([]));
+        assert_eq!(report["scope"], "code_quality");
+        if only_new {
+            assert_eq!(report["baseline"]["existing_findings"], 1);
+        } else {
+            assert!(report["baseline"].is_null());
+        }
+
+        let include_id = "P-ZERO-INCLUDE";
+        let notice_id = "P-LINT-SUPPRESSION";
+        let index_or_working_line = if staged { 2 } else { 3 };
+        let mut expected = vec![
+            ("fixture.rs", index_or_working_line, include_id),
+            ("notice.rs", 1, notice_id),
+            ("third.rs", 1, include_id),
+        ];
+        if !only_new {
+            expected.push(("fixture.rs", index_or_working_line - 1, include_id));
+        }
+        if working_untracked {
+            expected.push(("untracked.rs", 1, include_id));
+        }
+        expected.sort_unstable();
+        let findings = report["findings"].as_array().unwrap();
+        assert_eq!(report["total_findings"], expected.len());
+        let mut json_locations = findings
+            .iter()
+            .map(|item| {
+                (
+                    item["file"].as_str().unwrap(),
+                    item["line"].as_u64().unwrap(),
+                    item["pattern_id"].as_str().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        json_locations.sort_unstable();
+        assert_eq!(json_locations, expected);
+        let text = if staged { "index.rs" } else { "working.rs" };
+        assert!(findings.iter().any(|item| {
+            item["file"] == "fixture.rs" && item["content"] == format!("include!(\"{text}\");")
+        }));
+
+        let mut reader = csv::Reader::from_reader(csv.as_slice());
+        let records = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        let mut csv_locations = records
+            .iter()
+            .map(|item| (&item[3], item[4].parse::<u64>().unwrap(), &item[0]))
+            .collect::<Vec<_>>();
+        csv_locations.sort_unstable();
+        assert_eq!(csv_locations, expected);
+        let patch = std::str::from_utf8(&patch).unwrap();
+        let markdown = std::str::from_utf8(&markdown).unwrap();
+        assert_eq!(
+            markdown
+                .lines()
+                .filter(|line| line.starts_with("| `") && line.contains(".rs:"))
+                .count(),
+            expected.len()
+        );
+        assert_eq!(
+            patch
+                .lines()
+                .filter(|line| line.starts_with("+// REMEDIATION"))
+                .count(),
+            findings
+                .iter()
+                .filter(|item| item["suggested_fix"].is_string())
+                .count()
+        );
+        for &(file, line, _) in &expected {
+            assert!(markdown.contains(&format!("| `{file}:{line}` |")));
+        }
+        if staged {
+            git(root, &["apply", "--cached", "--check", "reports/out.patch"]);
+        } else {
+            git(root, &["apply", "--check", "reports/out.patch"]);
+        }
+    }
+
+    assert_eq!(index(), original_index);
+    assert_eq!(
+        fs::read_to_string(root.join("fixture.rs")).unwrap(),
+        working
+    );
+}
+
+#[test]
 fn git_selectors_reject_unmerged_rust_and_manifests_even_with_clean_working_content() {
     for (name, base, ours, theirs) in [
         (

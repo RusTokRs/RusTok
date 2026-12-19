@@ -785,6 +785,27 @@ incomplete parses (exit 0). JSON matches across one and four workers
 and against the ordinary directory deletion control. No product
 files, rules, gate thresholds or CI workflow changed.
 
+#### Production rollout: verify report parity across Git snapshots
+
+Input main: `0e6583916c5fc290d3873a43ed3a92e3a0af36a8`. A temporary
+repository puts different findings at the same path in the index and
+working tree, retains one old finding with a shifted line, and adds an
+untracked finding. The fixture runs `--staged`, `--diff HEAD`, and
+`--changed`, including `--only-new` for both working-tree selectors.
+A blocking include and an advisory lint suppression exercise both
+severity paths in the same report. The test checks exact findings in
+JSON and CSV, Markdown row locations, one advisory patch note per
+suggestion, and byte equality of all four outputs with one and four
+workers. Patches are checked against the selected snapshots with
+`git apply --check` (and `--cached` for the index) without applying them.
+
+In a separate isolated fixture, the standalone binary and `xtask doctor`
+returned identical exit status, stdout, stderr and output files for all
+five selections, both in structured-report mode and with GitHub
+annotations. The new fixture and three related CLI regressions passed.
+No application source was scanned or changed. Rules, gates and CI
+configuration are unchanged; broader D09 acceptance remains open.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working
