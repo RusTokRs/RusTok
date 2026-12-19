@@ -1040,9 +1040,12 @@ fn staged_scan_uses_index_blobs_and_patches_them() {
     git(root, &["init", "-q", "--template="]);
     let bad = b"mod other;\ninclude!(\"handwritten.rs\");\n";
     let clean = b"fn run() {}\n";
+    let unicode = "const LABEL: &str = \"данные\";\r\ninclude!(\"local.rs\");";
     fs::write(root.join("staged bad.rs"), bad).unwrap();
     fs::write(root.join("staged clean.rs"), clean).unwrap();
     fs::write(root.join("missing.rs"), bad).unwrap();
+    fs::write(root.join("a empty.rs"), "").unwrap();
+    fs::write(root.join("b unicode.rs"), unicode).unwrap();
     git(
         root,
         &[
@@ -1051,6 +1054,8 @@ fn staged_scan_uses_index_blobs_and_patches_them() {
             "staged bad.rs",
             "staged clean.rs",
             "missing.rs",
+            "a empty.rs",
+            "b unicode.rs",
         ],
     );
     fs::write(root.join("staged bad.rs"), clean).unwrap();
@@ -1065,10 +1070,12 @@ fn staged_scan_uses_index_blobs_and_patches_them() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["scanned_files"], 3);
-    assert_eq!(report["findings"].as_array().unwrap().len(), 2);
-    assert_eq!(report["findings"][0]["file"], "missing.rs");
-    assert_eq!(report["findings"][1]["file"], "staged bad.rs");
+    assert_eq!(report["scanned_files"], 5);
+    assert_eq!(report["findings"].as_array().unwrap().len(), 3);
+    assert_eq!(report["findings"][0]["file"], "b unicode.rs");
+    assert_eq!(report["findings"][0]["line"], 2);
+    assert_eq!(report["findings"][1]["file"], "missing.rs");
+    assert_eq!(report["findings"][2]["file"], "staged bad.rs");
 
     let output = doctor(root, &["--staged", "--patch", "staged.patch"]);
     assert!(
@@ -1077,6 +1084,22 @@ fn staged_scan_uses_index_blobs_and_patches_them() {
         String::from_utf8_lossy(&output.stderr)
     );
     git(root, &["apply", "--cached", "--check", "staged.patch"]);
+}
+
+#[test]
+fn staged_batch_invalid_utf8_fails_without_a_partial_report() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::write(root.join("a.rs"), "include!(\"local.rs\");\n").unwrap();
+    fs::write(root.join("b.rs"), [0xff]).unwrap();
+    fs::write(root.join("c.rs"), "fn still_valid() {}").unwrap();
+    git(root, &["add", "--", "a.rs", "b.rs", "c.rs"]);
+
+    let output = doctor(root, &["--staged", "--strict", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("b.rs: invalid utf-8"));
 }
 
 #[test]

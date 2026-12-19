@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, ChildStdout, Command, Stdio};
 
 use crate::parse_dev_only_crates;
 
@@ -579,4 +580,132 @@ pub(crate) fn read(root: &Path, target: &Target) -> Result<String, String> {
             .map_err(|error| format!("{}: {error}", target.path.display()))?
     };
     String::from_utf8(bytes).map_err(|error| format!("{}: {error}", target.path.display()))
+}
+
+/// One lazy batch per scan worker. Working-tree reads never start Git.
+pub(crate) struct SourceReader<'a> {
+    root: &'a Path,
+    batch: Option<GitBlobBatch>,
+}
+
+impl<'a> SourceReader<'a> {
+    pub(crate) fn new(root: &'a Path) -> Self {
+        Self { root, batch: None }
+    }
+
+    pub(crate) fn read(&mut self, target: &Target) -> Result<String, String> {
+        let Some(blob) = &target.blob else {
+            return read(self.root, target);
+        };
+        let result = (|| {
+            if self.batch.is_none() {
+                self.batch = Some(GitBlobBatch::start(self.root)?);
+            }
+            let bytes = self
+                .batch
+                .as_mut()
+                .ok_or("missing Git batch reader")?
+                .read(blob)?;
+            String::from_utf8(bytes).map_err(|error| error.to_string())
+        })();
+        result.map_err(|error| format!("{}: {error}", target.path.display()))
+    }
+
+    pub(crate) fn finish(self) -> Result<(), String> {
+        self.batch.map_or(Ok(()), GitBlobBatch::finish)
+    }
+}
+
+struct GitBlobBatch {
+    child: Child,
+    output: BufReader<ChildStdout>,
+}
+
+impl GitBlobBatch {
+    fn start(root: &Path) -> Result<Self, String> {
+        let mut child = Command::new("git")
+            .current_dir(root)
+            .args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("cannot start git cat-file --batch: {error}"))?;
+        let Some(output) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("missing git cat-file --batch stdout".to_owned());
+        };
+        Ok(Self {
+            child,
+            output: BufReader::new(output),
+        })
+    }
+
+    fn read(&mut self, oid: &str) -> Result<Vec<u8>, String> {
+        // Only full object IDs from the index/tree go on the batch request stream.
+        if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("invalid Git blob object ID".to_owned());
+        }
+        let io_error = |error| format!("git cat-file --batch: {error}");
+        let input = self.child.stdin.as_mut().ok_or("missing Git batch stdin")?;
+        writeln!(input, "{oid}").map_err(io_error)?;
+        let mut header = String::new();
+        (&mut self.output)
+            .take(128)
+            .read_line(&mut header)
+            .map_err(io_error)?;
+        let mut fields = header
+            .strip_suffix('\n')
+            .ok_or("incomplete Git batch header")?
+            .split_ascii_whitespace();
+        let size = match (fields.next(), fields.next(), fields.next(), fields.next()) {
+            (Some(id), Some("blob"), Some(size), None) if id == oid => size
+                .parse::<u64>()
+                .map_err(|error| format!("invalid Git blob size: {error}"))?,
+            (Some(id), Some("missing"), None, None) if id == oid => {
+                return Err(format!("missing Git blob {oid}"));
+            }
+            _ => return Err(format!("unexpected Git batch header for blob {oid}")),
+        };
+        // Size, rather than a line separator, frames the content. Do not
+        // reserve from the header; grow the buffer only as bytes arrive.
+        let mut bytes = Vec::new();
+        let len = (&mut self.output)
+            .take(size)
+            .read_to_end(&mut bytes)
+            .map_err(io_error)?;
+        let mut separator = [0];
+        if len as u64 != size {
+            return Err(format!("incomplete Git blob {oid}"));
+        }
+        self.output.read_exact(&mut separator).map_err(io_error)?;
+        if separator != [b'\n'] {
+            return Err(format!("invalid Git batch separator for blob {oid}"));
+        }
+        Ok(bytes)
+    }
+
+    fn finish(mut self) -> Result<(), String> {
+        drop(self.child.stdin.take());
+        let status = self
+            .child
+            .wait()
+            .map_err(|error| format!("cannot wait for Git batch reader: {error}"))?;
+        if !status.success() {
+            return Err(format!("git cat-file --batch failed: {status}"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for GitBlobBatch {
+    fn drop(&mut self) {
+        // A failed read can leave unread data in the pipe. Stop the helper
+        // before waiting, rather than blocking on a full pipe.
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
 }

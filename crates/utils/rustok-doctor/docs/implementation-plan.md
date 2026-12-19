@@ -611,6 +611,39 @@ established hygiene examples and the PR gate exit-status regression.
 Full CI, the wider D09 stress corpus and an agreed performance budget
 remain open.
 
+#### Production rollout: stream Git snapshot reads per worker
+
+Input main: `86881041a96c87649d8c68282eff56028fc5c312`. The D09 hot-path review found that
+`hygiene --only-new` and `hygiene --staged` started a new Git process for
+each source blob. Reuse one lazy [batch reader](https://git-scm.com/docs/git-cat-file#_batch_output)
+per active scan worker. It reads one object at a time by exact ID and byte
+length; it does not cache a batch of source files or substitute working
+tree contents for staged or baseline bytes. Missing, truncated or non-UTF-8
+input fails the scan. Normal working-tree reads, manifest discovery and
+`hotspots` keep their previous paths.
+
+Compared pinned Rust 1.100.1 release binaries on the same host. The
+real replay used `hygiene --diff 4be80a6d92050dabd6adec01b1ad084b149f6b09 --only-new --json` on
+the input main checkout. The staged control used 160 one-line files
+with eight local `include!` findings. JSON matched byte-for-byte before
+and after and across worker counts. The real replay kept 4 new and
+36 matching baseline findings; neither workload had incomplete AST
+coverage. Counts include manifest-only `cat-file` calls (which still
+run individually). Timings are local medians of three untraced runs.
+
+| Workload | Files | Workers | Git cat-file processes | Seconds before → after |
+| --- | ---: | ---: | ---: | ---: |
+| RusToK baseline | 98 | 1 | 112 → 18 (1 batched) | 4.508 → 3.786 |
+| RusToK baseline | 98 | 4 | 112 → 21 (4 batched) | 4.234 → 4.233 |
+| Staged fixture | 160 | 1 | 160 → 1 (1 batched) | 1.227 → 0.194 |
+| Staged fixture | 160 | 4 | 160 → 4 (4 batched) | 1.073 → 0.308 |
+
+The staged fixture covers an empty blob, CRLF, UTF-8, no final newline,
+duplicate blob IDs and an index-only path. Invalid UTF-8 returns exit 2
+without a partial report. Both CLI regressions, the parallel baseline
+and patch-bytes regression, and the incomplete-baseline gate regression
+passed. Full CI and broader D09 acceptance remain open.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working
