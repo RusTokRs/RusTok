@@ -155,6 +155,7 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         "P-RUST-JSON-CLONE-FOR-STATUS",
         "P-RUST-JSON-ROUND-TRIP",
         "P-RUST-STRING-REBUILD-IN-LOOP",
+        "P-RUST-REPEATED-LINEAR-LOOKUP",
         "P-RUST-REPEATED-FILTER-NORMALIZATION",
         "P-RUST-LITERAL-REPLACE-CHAIN",
     ] {

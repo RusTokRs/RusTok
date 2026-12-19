@@ -5006,6 +5006,12 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Collection processing. **Failure:** filtering one sequence with a linear membership test over another can require work proportional to their length product.
 - **Canonical review:** consider a set or other suitable index if ordering, duplicates, equality and update semantics allow it.
 
+### P-RUST-REPEATED-LINEAR-LOOKUP — Review per-item searches of the same captured collection
+
+- **Category:** Algorithmic cost. **Failure:** a mapping or filter-mapping closure runs `iter().find()` over a captured collection for each outer key. With standard slice or Vec iterators this can compare every pair when keys fail to match.
+- **Canonical review:** measure the actual cardinality before adding an index. Preserve the first match for duplicate keys, missing-key semantics and outer output order. Linear search is often simpler and cheaper for a small input.
+- **Evidence:** [Iterator::find](https://doc.rust-lang.org/stable/std/iter/trait.Iterator.html#method.find) short-circuits on the first match; Clippy's [manual_find](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#manual_find) lint rewrites a loop into a find, not repeated searches into indexed lookups.
+
 ### P-RUST-CLONE-BEFORE-SEARCH — Avoid cloning an entire collection before a short-circuiting search
 
 - **Category:** Ownership and iteration. **Failure:** cloning an owned collection before searching may allocate and copy elements that will never be examined.
@@ -5722,6 +5728,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-REDUNDANT-WHITESPACE-ADAPTER: detects a direct filter whose sole predicate is negated is_empty() on the bound token after split_whitespace()/split_ascii_whitespace(), or a direct map(str::trim) after the Unicode split only. It does not follow transformed tokens or resolve custom method types.
 - P-RUST-CHAR-COUNT-FOR-LIMIT: detects direct chars().count() > N or N < chars().count() for positive unsuffixed or usize literals. It does not report already-bounded iterators, named limits, exact counts, or byte counts, and does not infer a runtime speedup.
 - P-RUST-JSON-CLONE-FOR-STATUS: reports a direct zero-argument clone of a local, one dereference of a local, or one field feeding qualified serde_json::from_value followed directly by is_ok() or is_err(). It excludes cases that consume the decoded value or use a computed clone receiver.
+- P-RUST-REPEATED-LINEAR-LOOKUP: reports a leading local binding in a direct iterator map/filter_map closure when it searches a captured local via iter().find() and compares keys rooted in the inner and outer parameters. The shape permits a short chain consuming the search result and excludes method calls inside the equality and index lookups.
 - P-RUST-REPEATED-FILTER-NORMALIZATION: reports the leading `captured_text.trim().to_lowercase()` or ASCII equivalent inside the leading `if let Some(..) = captured_option` of a direct `local.iter().filter(|row| { ... })` predicate. The capture must be a plain local distinct from the row parameter. AST evidence does not establish receiver types or invariance across iterations.
 - P-RUST-LITERAL-REPLACE-CHAIN: reports one candidate for a qualifying chain of four or more adjacent replace calls using distinct nonempty string patterns and distinct literal string replacements. The source check does not resolve receiver types or replay replacement order.
 - P-RUST-REPEATED-SORT: detects adjacent same-name local receiver calls to the same argument-free sort/sort_unstable method. Does not resolve receiver types or comparator effects.

@@ -2806,6 +2806,69 @@ fn inspect(entry: &serde_json::Value, job: &Job) {
 }
 
 #[test]
+fn repeated_linear_lookup_reports_inner_search_by_outer_key() {
+    let source = r#"
+fn sample(rows: &[Row], keys: &[Item], owned: Vec<Item>, fixed: &str) {
+    let _ = keys.iter().map(|key| {
+        let selected = rows.iter().find(|row| row.id == key.id); // report here
+        selected
+    });
+    let _ = owned.into_iter().filter_map(|key| {
+        let selected = rows.iter()
+            .find(|row| key.id == row.id) // report here
+            .cloned()?;
+        Some(selected)
+    });
+    let _ = keys.iter().map(|key| {
+        let selected = rows.iter().find(|row| &row.id == key); // report here
+        selected.ok_or_else(failure)
+    });
+    let _ = keys.iter().map(|key| {
+        let selected = rows.iter().find(|row| row.id == fixed);
+        selected
+    });
+    let _ = keys.iter().map(|key| {
+        let selected = key.rows.iter().find(|row| row.id == key.id);
+        selected
+    });
+    let _ = keys.iter().map(|key| {
+        let selected = index.get(&key.id);
+        selected
+    });
+    let _ = keys.iter().map(|key| {
+        let selected = rows.iter().find(|row| row.id == key.id && row.active);
+        selected
+    });
+    let _ = keys.iter().map(|key| {
+        let rows = key.rows();
+        let selected = rows.iter().find(|row| row.id == key.id);
+        selected
+    });
+    let _ = maybe_key.map(|key| {
+        let selected = rows.iter().find(|row| row.id == key.id);
+        selected
+    });
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report here").then_some(index + 1))
+        .collect();
+    let actual: Vec<_> = rustok_doctor::scan_source(Path::new("src/lookup.rs"), source)
+        .into_iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-REPEATED-LINEAR-LOOKUP")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn ast_rust_engineering_reviews_iterator_and_conversion_candidates() {
     let source = r#"
 fn iterators() {

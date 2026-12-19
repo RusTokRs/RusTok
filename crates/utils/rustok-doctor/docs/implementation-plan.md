@@ -762,6 +762,54 @@ were unchanged. Run `hygiene --path <file> --rule
 P-RUST-INTERMEDIATE-COLLECT --json` to reproduce. Both the new matcher
 test and existing whitespace-join regression passed.
 
+#### Code quality: a captured collection searched for each mapped key
+
+At `ff4785566b95f4dd7168268d2940c6bc204b13ba`, Product's axis
+label helpers in `crates/modules/rustok-product/admin/src/core/variant_axes.rs:247`
+and `combinations.rs:143` search a slice for each mapped value.
+The same cost shape appears in Pages' required-locale lookup
+(`crates/modules/rustok-pages/src/services/page/artifact_set.rs:393`),
+Storefront section links (`apps/storefront/src/section_routes.rs:88`)
+and Admin's installed-module lookup
+(`apps/admin/src/features/modules/components/modules_list.rs:2495`).
+Indexed overrides in Product's
+`crates/modules/rustok-product/src/services/catalog/storefront_attributes.rs:154`
+and indexed summaries in Forum's
+`crates/modules/rustok-forum/src/services/read_model_owner.rs:346`
+are negative controls.
+
+The isolated compiler probe preserved the expressions and used typed
+string keys, standard slice/Vec iterators and small row structs.
+With Rust 1.100.1, run `clippy-driver --edition=2024 --crate-type=lib
+--emit=metadata --error-format=json` at defaults and then with
+`-W clippy::all -W clippy::pedantic -W clippy::nursery -W clippy::manual_find
+-W clippy::manual_contains -W clippy::search_is_some -W clippy::filter_next`.
+Both profiles report `manual_contains` for the
+`items.iter().any(|item| *item == key)` control. Neither reports the
+repeated linear search; some report unrelated projection style in
+the reduced fixture.
+
+A synthetic two-sided scaling probe used the Product key-comparison
+pattern with 2,000 rows and 2,000 misses. It counted 4,000,000 equality
+calls; a first-match BTreeMap replay took 89,360 ordering comparisons
+including index construction. It also checked repeated keys, misses
+and output order. Comparison counts are not end-to-end timings; the
+result does not imply a benefit for small input or changing the code
+automatically.
+
+`P-RUST-REPEATED-LINEAR-LOOKUP` currently admits only direct
+iter/into_iter mapping or filter-mapping, with a leading local
+initializer searching a captured local through iter().find() and
+a simple equality of the two items or their fields. Short chains
+consuming the found item may wrap the initializer. The rule does not
+resolve custom iterators, infer cardinality or change app logic.
+
+The scoped CLI comparison gained exactly five findings across the
+seven witness/control files above. All previous diagnostics were
+unchanged and every file parsed. Reproduce with `hygiene --path <file>
+--rule P-RUST-REPEATED-LINEAR-LOOKUP --json`. Matcher and catalog
+regressions passed.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.

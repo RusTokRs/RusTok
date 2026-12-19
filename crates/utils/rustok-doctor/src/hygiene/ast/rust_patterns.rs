@@ -1316,6 +1316,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Review whether searching by reference and cloning only the selected value preserves ownership, predicate behavior and drop timing. Keep an independent snapshot if required.",
             );
         }
+        if matches!(method.as_str(), "map" | "filter_map")
+            && let Some(line) = repeated_linear_lookup(item)
+        {
+            self.add(
+                line,
+                RUST_REPEATED_LINEAR_LOOKUP,
+                "Repeated Linear Key Lookup in an Iterator Mapping",
+                Severity::Medium,
+                "A mapping closure searches a captured collection from its beginning for each item it maps, comparing the inner and outer keys. A standard slice or Vec can require one full pass per item.",
+                "Measure both collections. A reusable index can help for large inputs, but preserve the first matching value when keys repeat, missing-key behavior, and the outer iteration order.",
+            );
+        }
         if matches!(method.as_str(), "is_ok" | "is_err")
             && let Some(line) = json_clone_for_status(item)
         {
@@ -4461,6 +4473,115 @@ fn slice_filter_predicate(expression: &Expr) -> bool {
                 && local_path_name(&deref.expr) == Some(binding))
         && matches!(strip_parens(&call.receiver), Expr::MethodCall(view)
             if local_path_name(&view.receiver) != Some(binding))
+}
+
+fn repeated_linear_lookup(mapping: &ExprMethodCall) -> Option<usize> {
+    fn unary_closure(expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
+        let Expr::Closure(closure) = strip_parens(expr) else {
+            return None;
+        };
+        if !closure.attrs.is_empty() || closure.asyncness.is_some() || closure.inputs.len() != 1 {
+            return None;
+        }
+        let binding = plain_binding(closure.inputs.first()?)?;
+        Some((binding, &closure.body))
+    }
+
+    fn key_root(expr: &Expr) -> Option<&syn::Ident> {
+        // Accept a single explicit borrow or dereference and one named field;
+        // calls, indexing, arithmetic and arbitrary deref chains are opaque.
+        let expr = match strip_parens(expr) {
+            Expr::Reference(reference)
+                if reference.attrs.is_empty() && reference.mutability.is_none() =>
+            {
+                &reference.expr
+            }
+            Expr::Unary(unary) if unary.attrs.is_empty() && matches!(unary.op, UnOp::Deref(_)) => {
+                &unary.expr
+            }
+            expr => expr,
+        };
+        match strip_parens(expr) {
+            Expr::Field(field)
+                if field.attrs.is_empty() && matches!(field.member, Member::Named(_)) =>
+            {
+                local_path_name(&field.base)
+            }
+            expr => local_path_name(expr),
+        }
+    }
+
+    if !mapping.attrs.is_empty()
+        || mapping.turbofish.is_some()
+        || mapping.args.len() != 1
+        || !matches!(strip_parens(&mapping.receiver), Expr::MethodCall(iter)
+            if (iter.method == "iter" || iter.method == "into_iter")
+                && iter.attrs.is_empty() && iter.args.is_empty() && iter.turbofish.is_none())
+    {
+        return None;
+    }
+    let (outer, body) = unary_closure(mapping.args.first()?)?;
+    let Expr::Block(body) = strip_parens(body) else {
+        return None;
+    };
+    if !body.attrs.is_empty() || body.label.is_some() {
+        return None;
+    }
+    let syn::Stmt::Local(first) = body.block.stmts.first()? else {
+        return None;
+    };
+    let init = first.init.as_ref()?;
+    if !first.attrs.is_empty() || init.diverge.is_some() || conditional_expression(&init.expr) {
+        return None;
+    }
+    let mut expr = &*init.expr;
+    // Allow only a short chain that consumes the result after the search.
+    for _ in 0..5 {
+        match strip_parens(expr) {
+            Expr::Try(tried) if tried.attrs.is_empty() => expr = &tried.expr,
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none() => {
+                match (call.method.to_string().as_str(), call.args.len()) {
+                    ("cloned" | "copied", 0) | ("and_then" | "map" | "ok_or_else", 1) => {
+                        expr = &call.receiver;
+                    }
+                    ("find", 1) => {
+                        let Expr::MethodCall(iter) = strip_parens(&call.receiver) else {
+                            return None;
+                        };
+                        if iter.method != "iter"
+                            || !iter.attrs.is_empty()
+                            || !iter.args.is_empty()
+                            || iter.turbofish.is_some()
+                            || local_path_name(&iter.receiver).is_none_or(|name| name == outer)
+                        {
+                            return None;
+                        }
+                        let (inner, predicate) = unary_closure(call.args.first()?)?;
+                        let Expr::Binary(equal) = strip_parens(predicate) else {
+                            return None;
+                        };
+                        if inner == outer
+                            || !equal.attrs.is_empty()
+                            || !matches!(equal.op, BinOp::Eq(_))
+                        {
+                            return None;
+                        }
+                        return match (key_root(&equal.left), key_root(&equal.right)) {
+                            (Some(a), Some(b))
+                                if (a == inner && b == outer) || (a == outer && b == inner) =>
+                            {
+                                Some(call.method.span().start().line)
+                            }
+                            _ => None,
+                        };
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn cloned_into_iter(expression: &Expr) -> bool {
