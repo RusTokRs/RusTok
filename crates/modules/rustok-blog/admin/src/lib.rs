@@ -31,21 +31,9 @@ pub use transport::{
     load_page_builder_category_options, load_page_builder_published_articles,
     load_page_builder_tag_options,
 };
+#[cfg(feature = "ssr")]
+pub use model::{BlogPublishedArticleOption, BlogTagOption};
 pub use ui::BlogAdmin;
-
-/// A minimal published article choice for the Page Builder host.
-#[cfg(feature = "ssr")]
-pub struct BlogPublishedArticleOption {
-    pub slug: String,
-    pub title: String,
-}
-
-/// A minimal, routable tag choice for the Page Builder host.
-#[cfg(feature = "ssr")]
-pub struct BlogTagOption {
-    pub slug: String,
-    pub name: String,
-}
 
 #[cfg(test)]
 mod tests;

@@ -115,7 +115,7 @@ const coreFiles = listFiles("crates", (filePath) => {
   const normalized = relativePath(filePath);
   return normalized.endsWith(".rs") && (normalized.endsWith("/core.rs") || normalized.includes("/core/"));
 });
-const leptosPattern = /use .*leptos|leptos::|leptos_router|leptos_ui_routing|#\[component|#\[server|IntoView|ReadSignal|WriteSignal|Resource</;
+const leptosPattern = /use .*leptos|leptos::|leptos_router|leptos_ui_routing|#\[component|#\[server|IntoView|ReadSignal|WriteSignal|(?<!::)\bResource\s*</;
 const coreHits = findMatches(coreFiles, leptosPattern);
 if (coreHits.length > 0) {
   fail(`Found Leptos dependencies inside the core layer:\n${coreHits.join("\n")}`);

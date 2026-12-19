@@ -30,10 +30,8 @@ pub use ui::leptos::BlogEditorialContent;
 #[cfg(feature = "ssr")]
 pub use core::editorial::EditorialByline;
 
-/// Host-resolved Blog index for links in a detail view. Does not move article URLs.
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
-#[derive(Clone)]
-pub struct BlogIndexHref(pub String);
+pub use model::BlogIndexHref;
 
 #[cfg(test)]
 mod tests;

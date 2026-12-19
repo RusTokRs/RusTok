@@ -3,6 +3,7 @@
 ## Current state
 
 - Runtime kind: Optional native, embedded.
+- Structural shape: `no_ui_boundary`.
 - FFA status: `not_started`. Operator HTTP API.
 - FBA status: `boundary_ready`. Embedded journal, balance and document posting
   ports. The published [document posting contract](../ports/README.md) is used by

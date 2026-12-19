@@ -3,6 +3,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseFfaReadinessRows } from "./lib/ffa-readiness-board.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -691,28 +692,10 @@ function collectStructuralShapeErrors(registry) {
 
   return errors;
 }
-function parseRegistryModuleRows(registry) {
-  return registry
-    .split("\n")
-    .filter((line) => line.startsWith("| `") && line.includes("docs/implementation-plan.md"))
-    .map((line) => {
-      const columns = line.split("|").map((column) => column.trim());
-      const sourcePlanCell = columns[6] ?? "";
-      const sourcePlanMatch = sourcePlanCell.match(/(crates\/[^`) ]+\/docs\/implementation-plan\.md)/);
-
-      return {
-        moduleSlug: columns[1]?.replace(/`/g, "") ?? "<unknown>",
-        uiSurfaces: columns[2]?.replace(/`/g, "") ?? "",
-        structuralShape: columns[5]?.replace(/`/g, ""),
-        sourcePlanPath: sourcePlanMatch?.[1],
-      };
-    });
-}
-
 function collectRegistryLocalShapeErrors(registry) {
   const errors = [];
 
-  parseRegistryModuleRows(registry).forEach(({ moduleSlug, structuralShape, sourcePlanPath }) => {
+  parseFfaReadinessRows(registry).forEach(({ moduleSlug, structuralShape, sourcePlanPath }) => {
     if (!requiredStructuralShapes.includes(structuralShape)) {
       errors.push(`FFA/FBA board contains unknown Structural shape for ${moduleSlug}: ${structuralShape}`);
       return;
@@ -743,7 +726,7 @@ function hasAnyPath(paths) {
 function collectStructuralShapeFilesystemErrors(registry) {
   const errors = [];
 
-  parseRegistryModuleRows(registry).forEach(({ moduleSlug, structuralShape, sourcePlanPath, uiSurfaces }) => {
+  parseFfaReadinessRows(registry).forEach(({ moduleSlug, structuralShape, sourcePlanPath, uiSurfaces }) => {
     if (!sourcePlanPath || ["none", "docs_boundary", "no_ui_boundary"].includes(structuralShape)) {
       return;
     }

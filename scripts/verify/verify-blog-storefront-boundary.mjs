@@ -191,7 +191,8 @@ assertContains(uiCombined, "use_route_query_writer()", `${files.ui}: UI must wri
 assertContains(ui, "core::prepare_blog_page_request(", `${files.ui}: UI must prepare the page request through pure core`);
 assertContains(ui, "transport::fetch_blog_page", `${files.ui}: UI must use the page transport facade`);
 assertContains(search, "comments_page", `${files.search}: prepared page request must retain the comments page`);
-assertContains(transport, "fetch_blog(request.feed.clone(), request.comments_page)", `${files.transport}: page facade must forward the prepared comments page`);
+assertContains(transport, "let mut feed = request.feed.clone();", `${files.transport}: layout must prepare a copy of the requested feed`);
+assertContains(transport, "fetch_blog(feed, request.comments_page)", `${files.transport}: page facade must forward the prepared comments page`);
 assertContains(selectedPostUi, "<crate::ui::comment::BlogDiscussion props=discussion", `${files.selectedPostUi}: selected post must compose the discussion owner root`);
 assertContains(selectedPostUi, "comments_page,", `${files.selectedPostUi}: discussion props must retain the selected comments page`);
 assertContains(discussionUi, "<super::comments_list::PublicCommentsList comments=props.comments comments_page=props.comments_page", `${files.discussionUi}: discussion root must render paginated public comments`);

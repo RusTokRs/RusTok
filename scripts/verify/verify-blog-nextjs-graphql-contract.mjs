@@ -227,17 +227,13 @@ function extractDocuments(path, source) {
   return documents;
 }
 
-/** Splits a selection set body into `{ name, alias, arguments, hasSelection }` entries. */
+/** Splits a selection set into field names and their optional child selections. */
 function parseSelections(body) {
   const selections = [];
   let index = 0;
   while (index < body.length) {
-    const char = body[index];
-    if (/\s|,/.test(char)) {
-      index += 1;
-      continue;
-    }
-    if (char === '}') {
+    index = skipIgnored(body, index);
+    if (index === body.length || body[index] === '}') {
       break;
     }
     let name = '';
@@ -249,42 +245,25 @@ function parseSelections(body) {
       index += 1;
       continue;
     }
-    while (index < body.length && /\s/.test(body[index])) {
-      index += 1;
-    }
+    index = skipIgnored(body, index);
     if (body[index] === ':') {
-      index += 1;
-      while (index < body.length && /\s/.test(body[index])) {
-        index += 1;
-      }
+      index = skipIgnored(body, index + 1);
       let realName = '';
       while (index < body.length && /[A-Za-z0-9_]/.test(body[index])) {
         realName += body[index];
         index += 1;
       }
       name = realName;
-      while (index < body.length && /\s/.test(body[index])) {
-        index += 1;
-      }
     }
-    // Arguments.
-    if (body[index] === '(') {
-      let depth = 0;
-      while (index < body.length) {
-        if (body[index] === '(') {
-          depth += 1;
-        } else if (body[index] === ')') {
-          depth -= 1;
-          if (depth === 0) {
-            index += 1;
-            break;
-          }
-        }
-        index += 1;
-      }
-      while (index < body.length && /\s/.test(body[index])) {
-        index += 1;
-      }
+    index = skipArguments(body, skipIgnored(body, index));
+    // Directives are attached to the field, not part of the selection set.
+    // Leave any following child selection on the original field.
+    while (body[index] === '@') {
+      index = skipIgnored(body, index + 1);
+      const directiveName = /[_A-Za-z][_0-9A-Za-z]*/y;
+      directiveName.lastIndex = index;
+      if (!directiveName.test(body)) break;
+      index = skipArguments(body, skipIgnored(body, directiveName.lastIndex));
     }
     // Nested selection set.
     let nested = null;
@@ -296,6 +275,40 @@ function parseSelections(body) {
     selections.push({ name, nested });
   }
   return selections;
+}
+
+function skipIgnored(text, index) {
+  while (index < text.length) {
+    if (/[\s,]/.test(text[index])) {
+      index += 1;
+    } else if (text[index] === '#') {
+      while (index < text.length && !/[\r\n]/.test(text[index])) index += 1;
+    } else {
+      break;
+    }
+  }
+  return index;
+}
+
+function skipArguments(text, index) {
+  if (text[index] !== '(') return skipIgnored(text, index);
+  let depth = 0;
+  let inString = false;
+  for (; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString && char === '\\') {
+      index += 1;
+    } else if (char === '"') {
+      inString = !inString;
+    } else if (!inString && char === '#') {
+      index = skipIgnored(text, index) - 1;
+    } else if (!inString && char === '(') {
+      depth += 1;
+    } else if (!inString && char === ')' && --depth === 0) {
+      return skipIgnored(text, index + 1);
+    }
+  }
+  return index;
 }
 
 function matchBrace(text, start) {

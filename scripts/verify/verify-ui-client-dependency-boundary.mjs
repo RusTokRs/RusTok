@@ -24,9 +24,11 @@ const uiManifests = walk(path.join(root, 'crates')).filter((manifest) =>
 for (const manifest of uiManifests) {
   const relative = path.relative(root, manifest).replace(/\\/g, '/');
   const source = fs.readFileSync(manifest, 'utf8');
-  const hydrate = source.match(/^hydrate\s*=\s*\[([^\]]*)\]/m)?.[1] ?? '';
-  if (/rustok-core|rustok-blog|rustok-pages/.test(hydrate)) {
-    failures.push(`${relative}: hydrate feature enables a backend runtime crate`);
+  for (const clientFeature of ['default', 'hydrate', 'csr']) {
+    const features = source.match(new RegExp(`^${clientFeature}\\s*=\\s*\\[([^\\]]*)\\]`, 'm'))?.[1] ?? '';
+    if (/"(?:dep:)?(?:rustok-core|rustok-blog|rustok-pages)(?:\/[^"]+)?"\s*(?:,|$)/m.test(features)) {
+      failures.push(`${relative}: ${clientFeature} feature enables a backend runtime crate`);
+    }
   }
 
   for (const dependency of ['rustok-core', 'rustok-blog', 'rustok-pages']) {
@@ -37,13 +39,24 @@ for (const manifest of uiManifests) {
   }
 }
 
-for (const relative of [
-  'crates/modules/rustok-product/storefront/Cargo.toml',
-  'crates/modules/rustok-pricing/storefront/Cargo.toml',
-]) {
-  const source = fs.readFileSync(path.join(root, relative), 'utf8');
-  if (/^rustok-core\s*=/m.test(source)) {
-    failures.push(`${relative}: locale matching must not depend on rustok-core`);
+// An optional server event bus is allowed in native adapters. Locale matching
+// in the framework-neutral storefront core must not import the backend crate.
+for (const module of ['product', 'pricing']) {
+  const src = path.join(root, 'crates', 'modules', `rustok-${module}`, 'storefront', 'src');
+  const core = path.join(src, 'core');
+  const coreSources = [path.join(src, 'core.rs')].filter((file) => fs.existsSync(file));
+  function addCoreSources(directory) {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const fullPath = path.join(directory, entry.name);
+      if (entry.isDirectory()) addCoreSources(fullPath);
+      else if (entry.isFile() && entry.name.endsWith('.rs')) coreSources.push(fullPath);
+    }
+  }
+  if (fs.existsSync(core)) addCoreSources(core);
+  for (const file of coreSources) {
+    if (/\brustok_core\s*::/.test(fs.readFileSync(file, 'utf8'))) {
+      failures.push(`${path.relative(root, file)}: storefront core must not use rustok-core`);
+    }
   }
 }
 

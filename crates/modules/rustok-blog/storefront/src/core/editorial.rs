@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn archive_link_bypasses_the_editorial_home_on_a_localized_route() {
         assert_eq!(archive_href("/ru/stati"), "/ru/stati?view=archive");
-        assert_eq!(archive_href("/stati"), "/stati?view=archive");
+        assert_eq!(archive_href("/articles"), "/articles?view=archive");
     }
 
     #[test]

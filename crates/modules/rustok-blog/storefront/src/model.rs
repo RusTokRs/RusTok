@@ -174,3 +174,8 @@ pub struct BlogDiscussionProps {
     pub comments: BlogCommentList,
     pub comments_page: u64,
 }
+
+/// Host-resolved Blog index for links in a detail view. Does not move article URLs.
+#[cfg(any(feature = "ssr", not(feature = "comment-island")))]
+#[derive(Clone)]
+pub struct BlogIndexHref(pub String);
