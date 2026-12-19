@@ -1,9 +1,11 @@
 use rustok_api::{AuthContext, PortContext, PortError, PortErrorKind, RequestContext};
 use rustok_cart::CartStorefrontPort;
 use rustok_channel_ports::StoredChannelAdmissionPort;
-use rustok_fulfillment::{
-    ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
-    ShippingOptionReadPort, dto::ShippingOptionResponse,
+use rustok_fulfillment_ports::{
+    ListShippingOptionProjectionsRequest,
+    ReadShippingOptionProjectionRequest,
+    ShippingOptionReadPort,
+    ShippingOptionResponse,
 };
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;

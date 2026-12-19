@@ -776,16 +776,16 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         assert_eq!(rows[0]["id"], json!(option.id));
     }
     struct FailingOptionList {
-        owner: Arc<dyn rustok_fulfillment::ShippingOptionReadPort>,
+        owner: Arc<dyn rustok_fulfillment_ports::ShippingOptionReadPort>,
     }
 
     #[async_trait::async_trait]
-    impl rustok_fulfillment::ShippingOptionReadPort for FailingOptionList {
+    impl rustok_fulfillment_ports::ShippingOptionReadPort for FailingOptionList {
         async fn list_shipping_option_projections(
             &self,
             context: rustok_api::PortContext,
-            _: rustok_fulfillment::ListShippingOptionProjectionsRequest,
-        ) -> Result<Vec<rustok_fulfillment::dto::ShippingOptionResponse>, rustok_api::PortError>
+            _: rustok_fulfillment_ports::ListShippingOptionProjectionsRequest,
+        ) -> Result<Vec<rustok_fulfillment_ports::ShippingOptionResponse>, rustok_api::PortError>
         {
             assert_eq!(context.channel.as_deref(), Some("saved-cart"));
             Err(rustok_api::PortError::unavailable(
@@ -797,8 +797,8 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         async fn read_shipping_option_projection(
             &self,
             context: rustok_api::PortContext,
-            request: rustok_fulfillment::ReadShippingOptionProjectionRequest,
-        ) -> Result<rustok_fulfillment::dto::ShippingOptionResponse, rustok_api::PortError>
+            request: rustok_fulfillment_ports::ReadShippingOptionProjectionRequest,
+        ) -> Result<rustok_fulfillment_ports::ShippingOptionResponse, rustok_api::PortError>
         {
             self.owner
                 .read_shipping_option_projection(context, request)

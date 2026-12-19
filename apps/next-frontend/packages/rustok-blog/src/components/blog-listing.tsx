@@ -17,7 +17,7 @@ import { PostCard } from './post-card';
 import { BlogPagination } from './blog-pagination';
 import { blogFeedHref } from '../utils/feed';
 import { canAdvanceSearchPage } from '../utils/search';
-import { BLOG_LISTING_LAYOUTS, blogLayoutHref, type BlogListingLayout } from '../utils/layout';
+import { BLOG_LISTING_LAYOUTS, blogArchiveHref, type BlogListingLayout } from '../utils/layout';
 import { LayoutNavigation } from './layout-navigation';
 import { RecentPosts } from './recent-posts';
 
@@ -67,8 +67,8 @@ export async function BlogListingView({
   const hasSidebar = layout !== 'grid';
   const filters = { tag: selectedTag, category: selectedCategory, q: searchQuery };
   const filterHref = (patch: Partial<typeof filters>) =>
-    blogLayoutHref(indexHref, { ...filters, ...patch, layout: layoutParam });
-  const cleanHref = blogLayoutHref(indexHref, { layout: layoutParam });
+    blogArchiveHref(indexHref, { ...filters, ...patch, layout: layoutParam });
+  const cleanHref = blogArchiveHref(indexHref, { layout: layoutParam });
 
   return (
     <main className="min-h-screen bg-background">
@@ -107,7 +107,7 @@ export async function BlogListingView({
         <LayoutNavigation
           options={BLOG_LISTING_LAYOUTS}
           current={layout}
-          href={(next) => blogLayoutHref(indexHref, {
+          href={(next) => blogArchiveHref(indexHref, {
             ...filters,
             after: searchQuery ? undefined : currentCursor,
             page: searchQuery && searchPage > 1 ? searchPage : undefined,
@@ -123,6 +123,7 @@ export async function BlogListingView({
               action={indexHref}
               className="relative max-w-md w-full"
             >
+              <input type="hidden" name="view" value="archive" />
               {layoutParam && <input type="hidden" name="layout" value={layoutParam} />}
               {selectedCategory && (
                 <input type="hidden" name="category" value={selectedCategory} />

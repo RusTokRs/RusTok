@@ -70,6 +70,8 @@ pub use graphql::{BlogMutation, BlogQuery};
 #[cfg(feature = "server")]
 pub use integrations::channel_availability::BlogChannelAvailability;
 #[cfg(feature = "server")]
+pub use integrations::editorial_authors::read_public_editorial_authors;
+#[cfg(feature = "server")]
 pub use integrations::public_comments_snapshot;
 #[cfg(feature = "server")]
 pub use integrations::public_comments_snapshot::{

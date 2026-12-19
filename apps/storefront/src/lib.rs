@@ -783,6 +783,10 @@ async fn render_module_page_with_modules(
     let head_links = section_links.clone();
     let app_html = owner
         .with(|| {
+            #[cfg(feature = "ui-blog")]
+            if route_segment == "blog" && let Some(href) = section_shortcuts.href_for("blog") {
+                provide_context(rustok_blog_storefront::BlogIndexHref(href.to_owned()));
+            }
             provide_context(section_shortcuts);
             if let Some(nonce) = surface_nonce {
                 provide_context(nonce);

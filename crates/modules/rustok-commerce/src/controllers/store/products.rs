@@ -8,7 +8,7 @@ use rustok_api::{
     TenantContext,
 };
 use rustok_cart::CartStorefrontReadRequest;
-use rustok_fulfillment::ListShippingOptionProjectionsRequest;
+use rustok_fulfillment_ports::ListShippingOptionProjectionsRequest;
 use rustok_product::{
     LegacyStorefrontHttpProductsRequest, StorefrontProductProjectionRequest,
     StorefrontProductProjectionSubject,

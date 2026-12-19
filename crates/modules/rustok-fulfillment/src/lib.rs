@@ -76,8 +76,8 @@ pub use dto::{
     CancelFulfillmentInput, CreateFulfillmentInput, CreateFulfillmentItemInput,
     CreateShippingOptionInput, DeliverFulfillmentInput, FulfillmentItemQuantityInput,
     FulfillmentItemResponse, FulfillmentResponse, ListFulfillmentsInput, ReopenFulfillmentInput,
-    ReshipFulfillmentInput, ShipFulfillmentInput, ShippingOptionResponse,
-    ShippingOptionTranslationInput, ShippingOptionTranslationResponse, UpdateShippingOptionInput,
+    ReshipFulfillmentInput, ShipFulfillmentInput,
+    ShippingOptionTranslationInput, UpdateShippingOptionInput,
 };
 #[cfg(feature = "server")]
 pub use entities::fulfillment as fulfillment_entity;
@@ -86,11 +86,13 @@ pub use entities::fulfillment_item as fulfillment_item_entity;
 #[cfg(feature = "server")]
 pub use entities::shipping_option as shipping_option_entity;
 #[cfg(feature = "server")]
-pub use fulfillment_read::{
-    FindLatestFulfillmentByOrderProjectionRequest, FulfillmentProjectionPage, FulfillmentReadPort,
-    FulfillmentReconciliationOperation, InProcessFulfillmentReadPort, ListFulfillmentProjectionsRequest,
-    ListFulfillmentReconciliationRequest,
-    ReadFulfillmentProjectionRequest, in_process_fulfillment_read_port,
+pub use fulfillment_read::{InProcessFulfillmentReadPort, in_process_fulfillment_read_port};
+#[cfg(feature = "server")]
+pub use rustok_fulfillment_ports::{
+    FindLatestFulfillmentByOrderProjectionRequest, FulfillmentLifecycleReadBinding,
+    FulfillmentProjectionPage, FulfillmentReadPort, FulfillmentReconciliationOperation,
+    ListFulfillmentProjectionsRequest, ListFulfillmentReconciliationRequest,
+    ReadFulfillmentProjectionRequest,
 };
 #[cfg(feature = "server")]
 pub use module::FulfillmentModule;
@@ -124,8 +126,6 @@ pub use shipping_option_admin_command::{
 #[cfg(feature = "server")]
 pub use shipping_option_read::{
     InProcessShippingOptionAdminReadPort, InProcessShippingOptionReadPort,
-    ListAllShippingOptionProjectionsRequest, ListShippingOptionProjectionsRequest,
-    ReadShippingOptionProjectionRequest, ShippingOptionAdminReadPort, ShippingOptionReadPort,
     in_process_shipping_option_admin_read_port, in_process_shipping_option_read_port,
 };
 #[cfg(feature = "server")]

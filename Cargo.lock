@@ -13659,6 +13659,7 @@ dependencies = [
  "rustok-cart-ports",
  "rustok-core",
  "rustok-fulfillment",
+ "rustok-fulfillment-ports",
  "rustok-region",
  "rustok-tax",
  "rustok-tenant",
@@ -13949,6 +13950,7 @@ dependencies = [
  "rustok-distribution",
  "rustok-events",
  "rustok-fulfillment",
+ "rustok-fulfillment-ports",
  "rustok-inventory",
  "rustok-inventory-ports",
  "rustok-marketplace",
@@ -14855,6 +14857,7 @@ dependencies = [
  "rust_decimal",
  "rustok-api",
  "rustok-core",
+ "rustok-fulfillment-ports",
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-test-utils",
@@ -14885,6 +14888,20 @@ dependencies = [
  "rustok-ui-i18n",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rustok-fulfillment-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rust_decimal",
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "utoipa",
+ "uuid",
 ]
 
 [[package]]
@@ -17563,6 +17580,7 @@ dependencies = [
  "rustok-forms",
  "rustok-forum",
  "rustok-fulfillment",
+ "rustok-fulfillment-ports",
  "rustok-groups",
  "rustok-iggy",
  "rustok-iggy-connector",

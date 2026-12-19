@@ -434,18 +434,31 @@ the tenant. Both insertion and drag-and-drop create complete editable sections.
 Add **Search the blog** to position the search form and archive link independently.
 If this block is present, the other editorial sections do not repeat the form.
 Pages without it keep the existing embedded form. Search results stay on the
-standard Blog archive, and a search-only page does not request articles or categories.
+standard Blog archive, and a search-only page does not request articles or categories
+on load. In **Blog search settings**, choose a category to send both the search
+form and the archive link to that exact category. Clear the filter to restore
+whole-blog search. This setting takes effect on publication and does not affect
+site search or the embedded form. An invalid saved category ID does not render
+an unfiltered form. Add **All articles** to place a standalone link to the
+localized, unfiltered archive. It works without a search or article block and
+replaces the duplicate whole-blog link beside search; category links remain.
+Set **Button text** to change the label without changing the destination. Clear
+the field and publish to use the storefront language’s default text again.
 Add **Subscribe via RSS** to link the locale’s public Blog feed from any position
 on the homepage. It neither requests articles on page load nor requires an account.
-Add **Blog tags** for up to 12 tags ranked by the number of public articles in the
-current channel. Selecting a tag opens the local Blog archive filtered by that tag.
+Add **Blog tags** for tags ranked by the number of public articles in the current
+channel. **Number of tags** shows up to 4, 8, or 12 (the default) after publishing.
+Selecting a tag opens the local Blog archive filtered by that tag.
 The block reads its own directory, independent of the article and category sections.
 Set **Editor’s pick** to **Automatic** or **Pinned only**. Automatic uses the
 first published article in the Blog feed; pinned only shows it only if Blog
 marks it as pinned. To choose a specific published article, save its slug (the
 last segment of its article URL) in the same panel, or choose by title from the
-24 latest published articles your Blog read scope permits. The suggestions are
-authoring aids; the storefront still checks the chosen article against its own
+24 latest published articles your Blog read scope permits. Use the title search
+for older articles. It matches the displayed translation before taking up to 24
+published results; submitting an empty title returns to the latest suggestions.
+Searching keeps the current Fly draft and does not change the selection until
+you choose an article and apply it. The suggestions are authoring aids; the storefront still checks the chosen article against its own
 public tenant and channel. The manual selection
 overrides both modes without changing pin state or the archive. Clear the
 field and save to restore the chosen mode. If the selected article is not
@@ -460,11 +473,35 @@ same inspector. Clearing the filter restores all categories. The saved category
 does not change **Editor’s pick** or the archive, and an unavailable reference
 does not fall back to all posts. When the public feed confirms the selected
 category has an article on the current channel, **All articles in this category**
-opens its standard archive. The embedded and standalone search forms still
-search the whole Blog. In **Blog categories
+opens its standard archive. The category labels on editorial cards also open
+the matching archive for each article. The cards show the first publication
+date in the page language, using the UTC calendar day, and author names from
+public profiles. Private or unavailable profiles do not hide the article.
+Each **Editor’s pick** or **Latest articles** block can independently show
+both fields (the default), just the author, just the date, or neither. Publish
+the page to apply the setting; it does not change the archive or article pages.
+In **Latest articles**, **Card layout** switches between a responsive grid
+(the default) and a one-column list. It does not affect article order or filters.
+In **Editor’s pick**, **Cover placement** can put the same article cover above
+the text instead of beside it. In both story blocks, the cover and title open
+the same article; the category still opens its archive. A story without a cover
+still renders as text.
+In either story block, **Article excerpt** can hide the existing summary from
+its cards after publishing. It does not edit the article or affect its archive.
+The embedded search form still searches the whole Blog. From an article,
+**Back to all articles** opens the
+archive on the locale's configured Blog index. Article URLs stay unchanged.
+Archive links retain the archive when readers clear filters, return to the
+first page, or select the default layout again.
+In **Blog categories
 settings**, choose **All levels** (the default for existing pages) or
-**Top-level only**. Publish the page to apply the inspector settings. The
-category depth does not affect the archive or its filters.
+**Top-level only**. **Number of categories** can show all eligible categories
+(the default) or the first 3, 6, or 9 in taxonomy order after the depth setting.
+**Which categories to show** can include all categories (the default) or only
+those with an article directly assigned to them and publicly visible in the
+current channel. Child articles do not count toward the parent. The article
+filter runs before the display limit. Publish the page to apply these settings;
+they do not change the archive or its filters.
 
 The starter stores no Blog posts or category snapshots. **Editor’s pick** uses
 the public Blog ranking. **Latest articles** is ordered by first publication date

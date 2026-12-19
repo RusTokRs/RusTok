@@ -3,10 +3,19 @@ use std::sync::Arc;
 
 use rustok_api::{PortContext, PortError};
 use rustok_fulfillment::{
-    CreateAdminFulfillmentRequest, CreateFulfillmentInput, CreateFulfillmentItemInput,
-    FulfillmentAdminCreateCommandPort, FulfillmentReadPort, FulfillmentResponse,
-    ListFulfillmentProjectionsRequest, MANUAL_FULFILLMENT_PROVIDER_ID,
-    ReadShippingOptionProjectionRequest, ShippingOptionReadPort, ShippingOptionResponse,
+    CreateAdminFulfillmentRequest,
+    CreateFulfillmentInput,
+    CreateFulfillmentItemInput,
+    FulfillmentAdminCreateCommandPort,
+    FulfillmentReadPort,
+    FulfillmentResponse,
+    ListFulfillmentProjectionsRequest,
+    MANUAL_FULFILLMENT_PROVIDER_ID,
+};
+use rustok_fulfillment_ports::{
+    ReadShippingOptionProjectionRequest,
+    ShippingOptionReadPort,
+    ShippingOptionResponse,
 };
 use rustok_order::{OrderLineItemResponse, OrderReadPort, ReadOrderProjectionRequest};
 use serde_json::Value;

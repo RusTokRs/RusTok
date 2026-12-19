@@ -412,9 +412,13 @@ export async function fetchBlogRssPosts(
   return posts;
 }
 
+export interface BlogEditorialPost extends Omit<BlogPostSummary, "authorProfile"> {
+  authorProfile?: Pick<BlogPostAuthorProfile, "displayName"> | null;
+}
+
 export interface BlogEditorialFeed {
-  featured: BlogPostSummary | null;
-  latest: BlogPostSummary[];
+  featured: BlogEditorialPost | null;
+  latest: BlogEditorialPost[];
 }
 
 export async function fetchBlogEditorialFeed(
@@ -438,6 +442,7 @@ export async function fetchBlogEditorialFeed(
       }
       fragment EditorialPost on GqlPostListItem {
         id title slug excerpt featuredImageUrl authorId categoryId categoryName tags publishedAt effectiveLocale
+        authorProfile { displayName }
       }
     `,
     variables: { locale, featuredPinnedOnly, featuredSlug, includeLatest, latestCategoryId },
@@ -462,18 +467,17 @@ export async function fetchBlogCategoryDirectory(
   tenantSlug: string,
   locale: string,
   rootOnly = false,
+  publishedOnly = false,
 ): Promise<BlogCategoryDirectoryEntry[]> {
   const response = await graphql<{
     storefrontBlogCategoryDirectory: BlogCategoryDirectoryEntry[];
   }, { locale: string }>({
-    // The default request remains compatible with deployments predating the optional filter.
-    query: rootOnly ? `
-      query BlogStorefrontRootCategories($locale: String!) {
-        storefrontBlogCategoryDirectory(locale: $locale, rootOnly: true) { id name effectiveLocale }
-      }
-    ` : `
-      query BlogStorefrontCategoryDirectory($locale: String!) {
-        storefrontBlogCategoryDirectory(locale: $locale) { id name effectiveLocale }
+    // Omit unused filters so existing pages remain compatible with older servers.
+    query: `
+      query ${rootOnly ? "BlogStorefrontRootCategories" : "BlogStorefrontCategoryDirectory"}($locale: String!) {
+        storefrontBlogCategoryDirectory(
+          locale: $locale${rootOnly ? ", rootOnly: true" : ""}${publishedOnly ? ", publishedOnly: true" : ""}
+        ) { id name effectiveLocale }
       }
     `,
     variables: { locale },

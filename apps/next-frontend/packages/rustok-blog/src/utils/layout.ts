@@ -42,6 +42,25 @@ export function blogLayoutHref(
   return query ? base + '?' + query : base;
 }
 
+export function blogArchiveHref(
+  base: string,
+  state: Record<string, string | number | null | undefined> & { view?: never } = {},
+): string {
+  return blogLayoutHref(base, { view: "archive", ...state });
+}
+
+export function blogCategoryArchiveHref(base: string, categoryId: string): string {
+  return blogArchiveHref(base, { category: categoryId });
+}
+
+/** undefined is unscoped; null means a present but invalid saved category. */
+export function blogSearchCategoryScope(value: string | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+  return value.length === 36 && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
+    ? value.toLowerCase()
+    : null;
+}
+
 /** An archive link must match the marker and an article admitted by the public feed. */
 export function blogEditorialCategoryHref(
   base: string,
@@ -51,5 +70,5 @@ export function blogEditorialCategoryHref(
   if (!categoryId || !feed) return null;
   const matches = feed.featured?.categoryId === categoryId
     || feed.latest.some((post) => post.categoryId === categoryId);
-  return matches ? blogLayoutHref(base, { view: "archive", category: categoryId }) : null;
+  return matches ? blogCategoryArchiveHref(base, categoryId) : null;
 }

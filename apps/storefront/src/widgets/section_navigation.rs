@@ -2,6 +2,7 @@ use leptos::prelude::*;
 
 #[derive(Clone)]
 pub(crate) struct SectionShortcut {
+    pub(crate) section: &'static str,
     pub(crate) title: String,
     pub(crate) href: String,
 }
@@ -11,6 +12,10 @@ pub(crate) struct SectionShortcuts(pub(crate) Vec<SectionShortcut>);
 
 #[cfg(feature = "ssr")]
 impl SectionShortcuts {
+    pub(crate) fn href_for(&self, section: &str) -> Option<&str> {
+        self.0.iter().find(|link| link.section == section).map(|link| link.href.as_str())
+    }
+
     pub(crate) async fn for_document(locale: &str, modules: &[String]) -> Self {
         Self(crate::section_routes::navigation_paths(locale, modules).await.into_iter()
             .filter_map(|(section, href)| {
@@ -20,7 +25,7 @@ impl SectionShortcuts {
                     "forum" => "nav.forum",
                     _ => return None,
                 };
-                Some(SectionShortcut { title: crate::shared::local::message(locale, message), href })
+                Some(SectionShortcut { section, title: crate::shared::local::message(locale, message), href })
             }).collect())
     }
 }

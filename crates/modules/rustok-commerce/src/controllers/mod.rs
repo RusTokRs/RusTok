@@ -277,14 +277,14 @@ impl CommerceHttpRuntime {
 
     fn shipping_option_read_port(
         &self,
-    ) -> std::sync::Arc<dyn rustok_fulfillment::ShippingOptionReadPort> {
+    ) -> std::sync::Arc<dyn rustok_fulfillment_ports::ShippingOptionReadPort> {
         self.shipping_option_read_runtime
             .shipping_option_read_port()
     }
 
     fn shipping_option_admin_read_port(
         &self,
-    ) -> std::sync::Arc<dyn rustok_fulfillment::ShippingOptionAdminReadPort> {
+    ) -> std::sync::Arc<dyn rustok_fulfillment_ports::ShippingOptionAdminReadPort> {
         self.shipping_option_read_runtime
             .shipping_option_admin_read_port()
     }

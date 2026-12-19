@@ -2,112 +2,20 @@ use std::{future::Future, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
-use serde::{Deserialize, Serialize};
+use rustok_fulfillment_ports::{
+    FindLatestFulfillmentByOrderProjectionRequest, FulfillmentProjectionPage, FulfillmentReadPort,
+    FulfillmentReconciliationOperation, FulfillmentResponse, ListFulfillmentProjectionsRequest,
+    ListFulfillmentReconciliationRequest, ReadFulfillmentProjectionRequest,
+};
 use uuid::Uuid;
 
 use crate::{
-    FulfillmentError, FulfillmentProviderOperationRecovery, FulfillmentResponse, FulfillmentResult,
+    FulfillmentError, FulfillmentProviderOperationRecovery, FulfillmentResult,
     FulfillmentService, ListFulfillmentsInput, ProviderOperationSnapshot,
 };
 
 const FULFILLMENT_OWNER: &str = "rustok_fulfillment";
 const FULFILLMENT_LIFECYCLE_READ_BOUNDARY: &str = "fulfillment_lifecycle_read_port";
-
-/// Transport-neutral owner boundary for fulfillment lifecycle projection reads.
-#[async_trait]
-pub trait FulfillmentReadPort: Send + Sync {
-    async fn read_fulfillment_projection(
-        &self,
-        context: PortContext,
-        request: ReadFulfillmentProjectionRequest,
-    ) -> Result<FulfillmentResponse, PortError>;
-
-    /// Return complete child projections (at most MAX_SHIPMENT_STOCK_ITEMS), never truncated
-    /// items. Native pagination accepts 1..=100 parents per page with a stable created-at/ID
-    /// order. Selected readers must honor that bounded page size, not silently shorten pages.
-    /// Totals are owner read facts, not a snapshot lease across requests; consumers may refuse
-    /// changing totals, incomplete pages or repeated identities before any effect.
-    async fn list_fulfillment_projections(
-        &self,
-        context: PortContext,
-        request: ListFulfillmentProjectionsRequest,
-    ) -> Result<FulfillmentProjectionPage, PortError>;
-
-    async fn find_latest_fulfillment_by_order_projection(
-        &self,
-        context: PortContext,
-        request: FindLatestFulfillmentByOrderProjectionRequest,
-    ) -> Result<Option<FulfillmentResponse>, PortError>;
-
-    /// Oldest unresolved provider operations for the context tenant, without journal payloads.
-    async fn list_reconciliation_operations(
-        &self,
-        context: PortContext,
-        _request: ListFulfillmentReconciliationRequest,
-    ) -> Result<Vec<FulfillmentReconciliationOperation>, PortError> {
-        context.require_policy(PortCallPolicy::read())?;
-        Err(PortError::unavailable(
-            "fulfillment.reconciliation_read_unavailable",
-            "selected Fulfillment owner does not expose the recovery queue",
-        ))
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ReadFulfillmentProjectionRequest {
-    pub fulfillment_id: Uuid,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ListFulfillmentProjectionsRequest {
-    pub page: u64,
-    pub per_page: u64,
-    pub status: Option<String>,
-    pub order_id: Option<Uuid>,
-    pub customer_id: Option<Uuid>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FulfillmentProjectionPage {
-    pub items: Vec<FulfillmentResponse>,
-    pub total: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct FindLatestFulfillmentByOrderProjectionRequest {
-    pub order_id: Uuid,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ListFulfillmentReconciliationRequest {
-    pub limit: u64,
-}
-
-impl ListFulfillmentReconciliationRequest {
-    pub fn new(limit: u64) -> Self {
-        Self {
-            limit: limit.clamp(1, 500),
-        }
-    }
-}
-
-/// Admin list projection. Provider request/result, raw errors and replay keys are private.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FulfillmentReconciliationOperation {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub fulfillment_id: Uuid,
-    pub operation: String,
-    pub provider_id: String,
-    pub status: String,
-    pub provider_reference: Option<String>,
-    pub provider_result_present: bool,
-    pub error_present: bool,
-    pub created_at: chrono::DateTime<chrono::FixedOffset>,
-    pub updated_at: chrono::DateTime<chrono::FixedOffset>,
-    pub provider_completed_at: Option<chrono::DateTime<chrono::FixedOffset>>,
-    pub committed_at: Option<chrono::DateTime<chrono::FixedOffset>>,
-}
 
 impl From<ProviderOperationSnapshot> for FulfillmentReconciliationOperation {
     fn from(operation: ProviderOperationSnapshot) -> Self {

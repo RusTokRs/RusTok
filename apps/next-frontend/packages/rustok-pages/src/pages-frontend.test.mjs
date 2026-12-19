@@ -547,40 +547,64 @@ test("editorial Blog plans admit only unique empty slots in this landing", () =>
     <div data-rustok-blog-editorial="categories-v1"></div>
     <div data-rustok-blog-editorial="featured-v1"></div>
     <div data-rustok-blog-editorial="categories-v1"></div>
-  `), { slots: ["categories-v1", "featured-v1"], latestLimit: null, latestCategoryId: null, rootCategoriesOnly: false, featuredPinnedOnly: false, featuredSlug: null });
+  `), { slots: ["categories-v1", "featured-v1"], latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: false, featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
 });
 
 
-test("only the first live latest articles slot selects the count and category", () => {
+test("only the first live latest articles slot selects the count, category and layout", () => {
   assert.deepEqual(readBlogEditorialPlan(`
     <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="1">not a live slot</div>
-    <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="3" data-rustok-blog-latest-category=" 00000000-0000-4000-8000-000000000003 "></div>
+    <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="3" data-rustok-blog-latest-layout="list" data-rustok-blog-latest-category=" 00000000-0000-4000-8000-000000000003 "></div>
     <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="5"></div>
-  `), { slots: ["latest-v1"], latestLimit: 3, latestCategoryId: "00000000-0000-4000-8000-000000000003", rootCategoriesOnly: false, featuredPinnedOnly: false, featuredSlug: null });
+  `), { slots: ["latest-v1"], latestLimit: 3, latestList: true, latestCategoryId: "00000000-0000-4000-8000-000000000003", storyBylines: {}, rootCategoriesOnly: false, featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
   for (const value of ["", "auto", "0", "50", "2x", " 5", "5\n"]) {
     assert.deepEqual(readBlogEditorialPlan(
       `<div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="${value}"></div>`,
-    ), { slots: ["latest-v1"], latestLimit: null, latestCategoryId: null, rootCategoriesOnly: false, featuredPinnedOnly: false, featuredSlug: null });
+    ), { slots: ["latest-v1"], latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: false, featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
   }
 });
 
-test("only the first live category slot selects the directory depth", () => {
+test("only the first live category slot sets depth, limit and published mode", () => {
   assert.deepEqual(readBlogEditorialPlan(`
     <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="all">not a live slot</div>
-    <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="roots"></div>
+    <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="roots" data-rustok-blog-category-limit="6" data-rustok-blog-category-content="published"></div>
     <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="all"></div>
-  `), { slots: ["categories-v1"], latestLimit: null, latestCategoryId: null, rootCategoriesOnly: true, featuredPinnedOnly: false, featuredSlug: null });
+  `), { slots: ["categories-v1"], latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: true, categoryLimit: 6, publishedCategoriesOnly: true, featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
   assert.deepEqual(readBlogEditorialPlan(
     '<div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="invalid"></div>',
-  ), { slots: ["categories-v1"], latestLimit: null, latestCategoryId: null, rootCategoriesOnly: false, featuredPinnedOnly: false, featuredSlug: null });
+  ), { slots: ["categories-v1"], latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: false, featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
 });
 
-test("only the first live featured slot selects the pinned-only mode", () => {
+test("only the first live featured slot selects its source and cover layout", () => {
   assert.deepEqual(readBlogEditorialPlan(`
     <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="auto">not a live slot</div>
-    <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="pinned" data-rustok-blog-featured-slug=" chosen-article "></div>
+    <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="pinned" data-rustok-blog-featured-layout="wide" data-rustok-blog-featured-slug=" chosen-article "></div>
     <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="auto" data-rustok-blog-featured-slug="ignored"></div>
-  `), { slots: ["featured-v1"], latestLimit: null, latestCategoryId: null, rootCategoriesOnly: false, featuredPinnedOnly: true, featuredSlug: "chosen-article" });
+  `), { slots: ["featured-v1"], latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: false, featuredPinnedOnly: true, featuredWide: true, featuredSlug: "chosen-article" });
+});
+
+test("only the admitted story markers can configure independent card bylines", () => {
+  const plan = readBlogEditorialPlan(`
+    <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-byline="hidden">static content</div>
+    <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-byline="author"></div>
+    <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-byline="hidden"></div>
+    <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-story-byline="hidden"></div>
+    <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-story-byline="date"></div>
+  `);
+  assert.deepEqual(plan.storyBylines, { "featured-v1": "author", "latest-v1": "date" });
+  assert.deepEqual(readBlogEditorialPlan(
+    '<div data-rustok-blog-editorial="latest-v1" data-rustok-blog-story-byline="unknown"></div>',
+  ).storyBylines, {});
+});
+
+test("only the first live story of each kind can hide its excerpt", () => {
+  const plan = readBlogEditorialPlan(`
+    <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-story-excerpt="hide">static text</div>
+    <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-excerpt="hide"></div>
+    <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-excerpt="show"></div>
+    <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-story-excerpt="unknown"></div>
+  `);
+  assert.deepEqual(plan.hiddenExcerpts, ["featured-v1"]);
 });
 
 test("the editorial search block is admitted on its own and only once", () => {
@@ -592,8 +616,48 @@ test("the editorial search block is admitted on its own and only once", () => {
     <div data-rustok-blog-editorial="search-v1">static content</div>
     <div data-rustok-blog-editorial="search-v1"></div>
     <div data-rustok-blog-editorial="search-v1"></div>
-  `), { slots: ["search-v1"], latestLimit: null, latestCategoryId: null, rootCategoriesOnly: false,
-    featuredPinnedOnly: false, featuredSlug: null });
+  `), { slots: ["search-v1"], latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: false,
+    featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
+});
+
+test("only the first admitted search marker configures its category scope", () => {
+  const id = "00000000-0000-4000-8000-000000000003";
+  const plan = readBlogEditorialPlan(`
+    <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-search-category="wrong-slot"></div>
+    <section data-fly-page-body><div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category="nested"></div></section>
+    <div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category="static">Text</div>
+    <div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category=" ${id} "></div>
+    <div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category="duplicate"></div>
+  `);
+  assert.equal(plan.searchCategoryId, id);
+  assert.equal(plan.latestCategoryId, null);
+  assert.equal(readBlogEditorialPlan('<div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category=""></div>').searchCategoryId, "");
+});
+
+test("the archive link is an independent editorial slot", () => {
+  const plan = readBlogEditorialPlan(`
+    <template><div data-rustok-blog-editorial="archive-v1"></div></template>
+    <section data-fly-page-body><div data-rustok-blog-editorial="archive-v1"></div></section>
+    <div data-rustok-blog-editorial="archive-v1">Authored content</div>
+    <div data-rustok-blog-editorial="archive-v1"></div>
+    <div data-rustok-blog-editorial="archive-v1"></div>
+  `);
+  assert.deepEqual(plan.slots, ["archive-v1"]);
+});
+
+test("custom archive copy comes from the first admitted marker and stays bounded", () => {
+  const plan = readBlogEditorialPlan(`
+    <div data-rustok-blog-editorial="rss-v1" data-rustok-blog-archive-label="Wrong slot"></div>
+    <div data-rustok-blog-editorial="archive-v1" data-rustok-blog-archive-label="Text">Not empty</div>
+    <div data-rustok-blog-editorial="archive-v1" data-rustok-blog-archive-label=" Читать &amp; выбрать "></div>
+    <div data-rustok-blog-editorial="archive-v1" data-rustok-blog-archive-label="Duplicate"></div>
+  `);
+  assert.equal(plan.archiveLabel, "Читать & выбрать");
+  for (const invalid of [" ", "Line&#10;two", "X".repeat(81), "🚀".repeat(41)]) {
+    const plan = readBlogEditorialPlan(`<div data-rustok-blog-editorial="archive-v1" data-rustok-blog-archive-label="${invalid}"></div>`);
+    assert.deepEqual(plan.slots, ["archive-v1"]);
+    assert.equal(plan.archiveLabel, undefined);
+  }
 });
 
 test("editorial RSS does not depend on a feed or directory slot", () => {
@@ -602,16 +666,16 @@ test("editorial RSS does not depend on a feed or directory slot", () => {
     <div data-rustok-blog-editorial="rss-v1">not an empty slot</div>
     <div data-rustok-blog-editorial="rss-v1"></div>
     <div data-rustok-blog-editorial="rss-v1"></div>
-  `), { slots: ["rss-v1"], latestLimit: null, latestCategoryId: null, rootCategoriesOnly: false,
-    featuredPinnedOnly: false, featuredSlug: null });
+  `), { slots: ["rss-v1"], latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: false,
+    featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
 });
 
-test("editorial tags are admitted as a standalone empty slot", () => {
+test("the first empty editorial tags slot owns its display limit", () => {
   assert.deepEqual(readBlogEditorialPlan(`
     <template><div data-rustok-blog-editorial="tags-v1"></div></template>
-    <div data-rustok-blog-editorial="tags-v1">authored text</div>
-    <div data-rustok-blog-editorial="tags-v1"></div>
-    <div data-rustok-blog-editorial="tags-v1"></div>
-  `), { slots: ["tags-v1"], latestLimit: null, latestCategoryId: null, rootCategoriesOnly: false,
-    featuredPinnedOnly: false, featuredSlug: null });
+    <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="4">authored text</div>
+    <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="8"></div>
+    <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="4"></div>
+  `), { slots: ["tags-v1"], tagLimit: 8, latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: false,
+    featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
 });

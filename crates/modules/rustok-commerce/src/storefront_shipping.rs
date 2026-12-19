@@ -12,8 +12,9 @@ use crate::{
 use rustok_api::{HostRuntimeContext, PortContext, PortError};
 use rustok_channel_ports::StoredChannelAdmissionPort;
 use std::sync::Arc;
-use rustok_fulfillment::{
-    FulfillmentError, FulfillmentResult, FulfillmentService, ListShippingOptionProjectionsRequest,
+use rustok_fulfillment::{FulfillmentError, FulfillmentResult, FulfillmentService};
+use rustok_fulfillment_ports::{
+    ListShippingOptionProjectionsRequest,
     ReadShippingOptionProjectionRequest,
     ShippingOptionReadPort,
 };
@@ -544,7 +545,7 @@ mod tests {
             effective_locale: Some("en".to_string()),
             available_locales: vec!["en".to_string()],
             translation_revision: "rev-1".to_string(),
-            translations: vec![crate::dto::ShippingOptionTranslationResponse {
+            translations: vec![rustok_fulfillment_ports::ShippingOptionTranslationResponse {
                 locale: "en".to_string(),
                 name: "Bulky Freight".to_string(),
             }],
@@ -577,7 +578,7 @@ mod tests {
             effective_locale: Some("en".to_string()),
             available_locales: vec!["en".to_string()],
             translation_revision: "rev-1".to_string(),
-            translations: vec![crate::dto::ShippingOptionTranslationResponse {
+            translations: vec![rustok_fulfillment_ports::ShippingOptionTranslationResponse {
                 locale: "en".to_string(),
                 name: "Standard".to_string(),
             }],
@@ -612,7 +613,7 @@ mod tests {
             effective_locale: Some("en".to_string()),
             available_locales: vec!["en".to_string()],
             translation_revision: "rev-1".to_string(),
-            translations: vec![crate::dto::ShippingOptionTranslationResponse {
+            translations: vec![rustok_fulfillment_ports::ShippingOptionTranslationResponse {
                 locale: "en".to_string(),
                 name: "Standard".to_string(),
             }],

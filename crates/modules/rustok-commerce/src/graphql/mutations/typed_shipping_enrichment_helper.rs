@@ -1,6 +1,6 @@
 use async_graphql::{Context, ErrorExtensions, Result};
 use rustok_api::{PortContext, PortError, PortErrorKind};
-use rustok_fulfillment::{ListShippingOptionProjectionsRequest, dto::ShippingOptionResponse};
+use rustok_fulfillment_ports::{ListShippingOptionProjectionsRequest, ShippingOptionResponse};
 use uuid::Uuid;
 
 use crate::dto::CartResponse;

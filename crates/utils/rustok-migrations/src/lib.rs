@@ -1901,6 +1901,42 @@ mod composition {
             }
         }
 
+        #[cfg(feature = "checkout-schema")]
+        #[test]
+        fn historical_checkout_plan_cannot_omit_customer_schema() {
+            const CUSTOMER: &str = "m20260325_000103_create_customers_table";
+            const LEGACY_GUARD: &str = "m20260713_000109_enforce_fulfillment_integrity";
+            const ORDER_GUARD: &str = "m20261218_000123_bind_fulfillment_buyer_to_order";
+
+            let inventory = Migrator::inventory().expect("valid checkout migration plan");
+            let position = |name| {
+                inventory
+                    .migrations()
+                    .iter()
+                    .position(|entry| entry == name)
+                    .unwrap_or_else(|| panic!("missing migration {name}"))
+            };
+            assert!(position(CUSTOMER) < position(LEGACY_GUARD));
+            assert!(position(LEGACY_GUARD) < position(ORDER_GUARD));
+
+            let schema = super::InstallationSchema::Standard;
+            let mut sources = super::module_migration_sources(schema);
+            sources.retain(|source| source.slug() != "customer");
+            let result =
+                crate::MigrationInventory::compose(super::platform_migrations(schema), &sources);
+            match result {
+                Err(crate::MigrationInventoryError::MissingDependency {
+                    migration,
+                    dependency,
+                }) => {
+                    assert_eq!(migration, LEGACY_GUARD);
+                    assert_eq!(dependency, CUSTOMER);
+                }
+                Err(error) => panic!("unexpected checkout composition error: {error}"),
+                Ok(_) => panic!("checkout history cannot omit the Customer prerequisite"),
+            }
+        }
+
         #[test]
         fn dependency_sort_rejects_missing_dependency() {
             let mut migrations: Vec<Box<dyn sea_orm_migration::MigrationTrait>> = vec![
@@ -2233,6 +2269,8 @@ mod composition {
 
         #[tokio::test]
         async fn mcp_journal_marker_cannot_be_reinterpreted_as_another_standard_plan() {
+            use sea_orm_migration::prelude::ConnectionTrait;
+
             let db = sea_orm_migration::sea_orm::Database::connect("sqlite::memory:")
                 .await
                 .unwrap();

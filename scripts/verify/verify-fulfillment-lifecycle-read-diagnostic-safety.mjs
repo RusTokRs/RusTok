@@ -66,8 +66,10 @@ function functionBodyAfter(source, anchor, functionName) {
   return functionBody(source.slice(anchorIndex), functionName);
 }
 
+const contractPath = 'crates/modules/rustok-fulfillment/ports/src/lifecycle_read.rs';
+requireText(read(contractPath), 'pub trait FulfillmentReadPort: Send + Sync', `${contractPath}: public trait`);
+
 for (const marker of [
-  'pub trait FulfillmentReadPort: Send + Sync',
   'ReadFulfillmentProjectionRequest',
   'ListFulfillmentProjectionsRequest',
   'FulfillmentProjectionPage',

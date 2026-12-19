@@ -7,10 +7,8 @@ use rustok_cart::{
     MarketplaceCartSnapshotReadPort, PreparedCartCheckoutSnapshot,
     in_process_marketplace_cart_snapshot_read_port,
 };
-use rustok_fulfillment::{
-    ReadShippingOptionProjectionRequest, ShippingOptionReadPort,
-    in_process_shipping_option_read_port,
-};
+use rustok_fulfillment::in_process_shipping_option_read_port;
+use rustok_fulfillment_ports::{ReadShippingOptionProjectionRequest, ShippingOptionReadPort};
 use rustok_inventory_ports::{InventoryAvailabilityRequest, InventoryReservationPort};
 use rustok_product::{
     ProductCatalogReadPort, ProductProjectionRequest, VariantProductProjectionRequest,

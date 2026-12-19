@@ -3,7 +3,8 @@ use std::sync::Arc;
 use chrono::Utc;
 use rust_decimal::Decimal;
 use rustok_core::{generate_id, money};
-use rustok_fulfillment::{ShippingOptionReadPort, in_process_shipping_option_read_port};
+use rustok_fulfillment::in_process_shipping_option_read_port;
+use rustok_fulfillment_ports::ShippingOptionReadPort;
 use rustok_tax::{TaxCalculationPort, in_process_tax_calculation_port};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set,

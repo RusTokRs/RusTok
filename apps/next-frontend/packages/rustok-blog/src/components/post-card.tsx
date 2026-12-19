@@ -14,7 +14,7 @@ import Image from 'next/image';
 import Link from '@/shared/locale/shopper-navigation';
 import { Calendar } from 'lucide-react';
 import type { BlogPostSummary } from '../api/posts';
-import { blogLayoutHref } from '../utils/layout';
+import { blogArchiveHref } from '../utils/layout';
 
 interface BlogCardFilters {
   tag?: string;
@@ -90,7 +90,7 @@ export async function PostCard({
         <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
           {post.categoryName && post.categoryId && (
             <Link
-              href={blogLayoutHref(indexHref, { ...filters, category: post.categoryId ?? undefined })}
+              href={blogArchiveHref(indexHref, { ...filters, category: post.categoryId ?? undefined })}
               className="rounded-full bg-secondary px-2.5 py-0.5 font-medium text-secondary-foreground text-[11px] hover:bg-secondary/80 transition-colors"
             >
               {post.categoryName}
@@ -143,7 +143,7 @@ export async function PostCard({
             {post.tags.slice(0, 3).map((tag) => (
               <Link
                 key={tag}
-                href={blogLayoutHref(indexHref, { ...filters, tag })}
+                href={blogArchiveHref(indexHref, { ...filters, tag })}
                 className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/20 transition-colors"
               >
                 #{tag}

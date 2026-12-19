@@ -1434,8 +1434,67 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     }
 }
 
+#[derive(Clone)]
+struct CheckoutCustomerReader {
+    buyer: rustok_customer_ports::CustomerResponse,
+    current_id: Arc<std::sync::Mutex<Option<Uuid>>>,
+}
+
+#[async_trait::async_trait]
+impl rustok_customer_ports::CustomerReadPort for CheckoutCustomerReader {
+    async fn read_customer_projection(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_customer_ports::CustomerProjectionRequest,
+    ) -> Result<rustok_customer_ports::CustomerResponse, rustok_api::PortError> {
+        panic!("checkout resolves the buyer by authenticated user")
+    }
+
+    async fn read_customer_projection_by_user(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_customer_ports::CustomerUserProjectionRequest,
+    ) -> Result<rustok_customer_ports::CustomerResponse, rustok_api::PortError> {
+        assert_eq!(context.tenant_id, self.buyer.tenant_id.to_string());
+        assert_eq!(context.actor.id, request.user_id.to_string());
+        assert_eq!(Some(request.user_id), self.buyer.user_id);
+        let id = (*self.current_id.lock().unwrap()).ok_or_else(|| {
+            rustok_api::PortError::unavailable("customer.owner_unavailable", "Reader offline")
+        })?;
+        Ok(rustok_customer_ports::CustomerResponse {
+            id,
+            ..self.buyer.clone()
+        })
+    }
+
+    async fn list_customer_projections(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_customer_ports::CustomerListProjectionRequest,
+    ) -> Result<rustok_customer_ports::CustomerListProjectionResponse, rustok_api::PortError> {
+        panic!("checkout does not list buyers")
+    }
+
+    async fn list_profile_enrichment(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_customer_ports::CustomerProfileEnrichmentRequest,
+    ) -> Result<Vec<rustok_customer_ports::CustomerProfileEnrichment>, rustok_api::PortError> {
+        panic!("checkout does not fetch profile enrichment")
+    }
+}
+
 #[tokio::test]
 async fn store_order_transport_returns_customer_owned_order_after_checkout() {
+    assert_store_order_customer_after_checkout(false).await;
+}
+
+#[tokio::test]
+async fn store_checkout_revalidates_external_customer_on_replay() {
+    assert_store_order_customer_after_checkout(true).await;
+}
+
+async fn assert_store_order_customer_after_checkout(external: bool) {
     let db = setup_test_db().await;
     support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
@@ -1459,8 +1518,34 @@ async fn store_order_transport_returns_customer_owned_order_after_checkout() {
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let customer_id =
-        create_customer_for_user(&db, tenant_id, actor_id, "customer@example.com").await;
+    let reader = external.then(|| {
+        let now = chrono::Utc::now();
+        let id = Uuid::new_v4();
+        CheckoutCustomerReader {
+            buyer: rustok_customer_ports::CustomerResponse {
+                id,
+                tenant_id,
+                user_id: Some(actor_id),
+                email: "customer@example.com".into(),
+                first_name: None,
+                last_name: None,
+                phone: None,
+                locale: None,
+                metadata: json!({}),
+                created_at: now,
+                updated_at: now,
+            },
+            current_id: Arc::new(std::sync::Mutex::new(Some(id))),
+        }
+    });
+    let customer_id = if let Some(reader) = &reader {
+        // Only in this disposable fixture: remove the embedded table so any
+        // implicit Customer read would make the regression fail.
+        db.execute_unprepared("DROP TABLE customers").await.unwrap();
+        reader.buyer.id
+    } else {
+        create_customer_for_user(&db, tenant_id, actor_id, "customer@example.com").await
+    };
     let mut product_input = storefront_product_input();
     product_input.variants[0].inventory_quantity = 5;
     let catalog = test_catalog_service(db.clone());
@@ -1476,7 +1561,11 @@ async fn store_order_transport_returns_customer_owned_order_after_checkout() {
         .variants
         .first()
         .expect("published product must include variant");
-    let app = commerce_transport_router_with_auth(test_app_context(db.clone()), tenant, Some(auth));
+    let mut runtime = test_app_context(db.clone());
+    if let Some(reader) = &reader {
+        runtime.customer_read_port = Some(Arc::new(reader.clone()));
+    }
+    let app = commerce_transport_router_with_auth(runtime, tenant, Some(auth));
 
     let create_cart_response = app
         .clone()
@@ -1589,32 +1678,96 @@ async fn store_order_transport_returns_customer_owned_order_after_checkout() {
         .expect("create payment collection request should succeed");
     assert_eq!(payment_collection_response.status(), StatusCode::CREATED);
 
-    let complete_checkout_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/store/carts/{cart_id}/complete"))
-                .header("content-type", "application/json")
-                .header("idempotency-key", "transport-order-test-complete")
-                .header("X-Tenant-ID", tenant_id.to_string())
-                .body(Body::from(
-                    json!({
-                        "create_fulfillment": false,
-                        "metadata": { "source": "transport-order-test-complete" }
-                    })
-                    .to_string(),
-                ))
-                .expect("request"),
-        )
-        .await
-        .expect("complete checkout request should succeed");
-    assert_eq!(complete_checkout_response.status(), StatusCode::OK);
+    let complete_request = || {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/store/carts/{cart_id}/complete"))
+            .header("content-type", "application/json")
+            .header("idempotency-key", "transport-order-test-complete")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .body(Body::from(
+                json!({
+                    "create_fulfillment": false,
+                    "metadata": { "source": "transport-order-test-complete" }
+                })
+                .to_string(),
+            ))
+            .expect("request")
+    };
+    let complete_checkout_response = app.clone().oneshot(complete_request()).await.unwrap();
+    let complete_status = complete_checkout_response.status();
     let complete_checkout_body = to_bytes(complete_checkout_response.into_body(), usize::MAX)
         .await
         .expect("complete checkout body should read");
     let completed: serde_json::Value = serde_json::from_slice(&complete_checkout_body)
         .expect("complete checkout response should be JSON");
+    assert_eq!(complete_status, StatusCode::OK, "{completed}");
+    assert_eq!(completed["order"]["customer_id"], json!(customer_id));
+    assert_eq!(
+        completed["payment_collection"]["customer_id"],
+        json!(customer_id),
+    );
+    if let Some(reader) = &reader {
+        use crate::entities::checkout_operation;
+        use rustok_order::entities::order;
+        use rustok_payment::entities::payment_collection;
+        use sea_orm::EntityTrait;
+
+        let orders = order::Entity::find().all(&db).await.unwrap();
+        let payments = payment_collection::Entity::find().all(&db).await.unwrap();
+        let operations = checkout_operation::Entity::find().all(&db).await.unwrap();
+        assert_eq!(orders.len(), 1);
+        assert_eq!(payments.len(), 1);
+        assert_eq!(operations.len(), 1);
+
+        for (current_id, expected) in [
+            (Some(Uuid::new_v4()), StatusCode::NOT_FOUND),
+            (None, StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            *reader.current_id.lock().unwrap() = current_id;
+            let denied = app.clone().oneshot(complete_request()).await.unwrap();
+            let status = denied.status();
+            let body = to_bytes(denied.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(status, expected, "{}", String::from_utf8_lossy(&body));
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert!(body.get("order").is_none());
+            assert!(body.get("payment_collection").is_none());
+            assert!(
+                !body
+                    .to_string()
+                    .contains(completed["order"]["id"].as_str().unwrap())
+            );
+            assert!(
+                !body
+                    .to_string()
+                    .contains(completed["payment_collection"]["id"].as_str().unwrap())
+            );
+        }
+
+        *reader.current_id.lock().unwrap() = Some(customer_id);
+        let replay = app.clone().oneshot(complete_request()).await.unwrap();
+        let replay_status = replay.status();
+        let replay: serde_json::Value =
+            serde_json::from_slice(&to_bytes(replay.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(replay_status, StatusCode::OK, "{replay}");
+        assert_eq!(replay["order"]["id"], completed["order"]["id"]);
+        assert_eq!(replay["order"]["customer_id"], json!(customer_id));
+        assert_eq!(
+            replay["payment_collection"]["id"],
+            completed["payment_collection"]["id"],
+        );
+        assert_eq!(order::Entity::find().all(&db).await.unwrap(), orders);
+        assert_eq!(
+            payment_collection::Entity::find().all(&db).await.unwrap(),
+            payments
+        );
+        assert_eq!(
+            checkout_operation::Entity::find().all(&db).await.unwrap(),
+            operations
+        );
+    }
+
     let order_id = completed["order"]["id"]
         .as_str()
         .expect("order id should be returned");

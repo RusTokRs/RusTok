@@ -99,6 +99,7 @@ pub(crate) fn starter_blueprint_json(document: &fly::ProjectDocument) -> fly::Fl
 pub const DOCUMENT_LOCALE_QUERY_KEY: &str = "pages_document_locale";
 
 pub const FLY_DRAFT_QUERY_KEY: &str = "fly_draft";
+pub(crate) const BLOG_ARTICLE_TITLE_QUERY_KEY: &str = "pages_blog_article_title";
 
 pub fn page_selection_query_update(page_id: Option<String>) -> Vec<(String, Option<String>)> {
     page_document_selection_query_update(page_id, None)
@@ -113,6 +114,7 @@ pub(crate) fn page_document_selection_query_update(
         (AdminQueryKey::PageId.as_str().to_string(), page_id),
         (DOCUMENT_LOCALE_QUERY_KEY.to_string(), locale),
         (FLY_DRAFT_QUERY_KEY.to_string(), None),
+        (BLOG_ARTICLE_TITLE_QUERY_KEY.to_string(), None),
     ]
 }
 

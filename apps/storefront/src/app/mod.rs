@@ -265,13 +265,31 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                     categories=marker(BlogEditorialSlot::Categories)
                     latest=marker(BlogEditorialSlot::Latest)
                     search=marker(BlogEditorialSlot::Search)
+                    search_category_id=plan.search_category_id
                     rss=marker(BlogEditorialSlot::Rss)
                     tags=marker(BlogEditorialSlot::Tags)
+                    archive=marker(BlogEditorialSlot::Archive)
+                    archive_label=plan.archive_label
+                    tag_limit=plan.tag_limit.count()
                     latest_limit=plan.latest_limit.count()
+                    latest_list=plan.latest_layout.is_list()
                     latest_category_id=plan.latest_category_id
                     root_categories_only=plan.category_depth.root_only()
+                    category_limit=plan.category_limit.count()
+                    published_categories_only=plan.category_content.published_only()
                     featured_pinned_only=plan.featured_source.pinned_only()
                     featured_slug=plan.featured_slug
+                    featured_wide=plan.featured_layout.is_wide()
+                    featured_hide_excerpt=plan.featured_hide_excerpt
+                    latest_hide_excerpt=plan.latest_hide_excerpt
+                    featured_byline=rustok_blog_storefront::EditorialByline {
+                        show_author: plan.featured_byline.show_author(),
+                        show_date: plan.featured_byline.show_date(),
+                    }
+                    latest_byline=rustok_blog_storefront::EditorialByline {
+                        show_author: plan.latest_byline.show_author(),
+                        show_date: plan.latest_byline.show_date(),
+                    }
                 />
             }.into_any()
         });

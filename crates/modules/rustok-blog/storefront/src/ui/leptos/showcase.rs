@@ -3,7 +3,7 @@ use super::published_posts_list::PublishedPostsList;
 use super::selected_post_card::SelectedPostCard;
 use super::*;
 use leptos::prelude::*;
-use rustok_ui_leptos::{Button, ButtonVariant, Input, Size};
+use rustok_ui_leptos::Input;
 
 #[component]
 pub(super) fn BlogShowcase(
@@ -12,15 +12,11 @@ pub(super) fn BlogShowcase(
     search_total: Option<u64>,
     search_page: usize,
     recent_posts: Option<Result<Vec<BlogPostListItem>, String>>,
+    related_posts: Vec<BlogPostListItem>,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-    let posts_query_writer = use_route_query_writer();
-    let canonical_slug_writer = posts_query_writer.clone();
+    let canonical_slug_writer = use_route_query_writer();
     let selected_slug_query = use_route_query_value(core::SELECTED_POST_QUERY_KEY);
-    let first_page_writer = posts_query_writer.clone();
-    let next_page_writer = posts_query_writer.clone();
-    let search_previous_writer = posts_query_writer.clone();
-    let search_next_writer = posts_query_writer;
     let posts_next_cursor = data.posts.next_cursor.clone();
     let posts_cursor_query = use_route_query_value(core::POSTS_CURSOR_QUERY_KEY);
     let first_page_label = t(
@@ -35,12 +31,15 @@ pub(super) fn BlogShowcase(
     let layout_query = use_route_query_value(core::LAYOUT_QUERY_KEY).get();
     let layout = core::BlogLayout::from_query(layout_query.as_deref(), is_post_requested);
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
-    let index_href = route_context.module_route_base(
+    let article_base = route_context.module_route_base(
         route_context
             .route_segment
             .as_deref()
             .unwrap_or(core::DEFAULT_ROUTE_SEGMENT),
     );
+    let index_href = use_context::<crate::BlogIndexHref>()
+        .map(|index| index.0)
+        .unwrap_or_else(|| article_base.clone());
     let compact = layout == core::BlogLayout::Compact;
     let listing_sidebar = layout.listing_sidebar();
     let detail_sidebar = is_post_selected && layout == core::BlogLayout::Sidebar;
@@ -75,7 +74,6 @@ pub(super) fn BlogShowcase(
         }
     });
 
-    let related_title = t(locale.as_deref(), "blog.related.title", "Related articles");
     let next_page_label = t(locale.as_deref(), "blog.posts.nextPage", "Next page");
     let previous_page_label = t(locale.as_deref(), "blog.posts.previousPage", "Previous");
 
@@ -94,32 +92,54 @@ pub(super) fn BlogShowcase(
     } else {
         layout
     };
-    let remove_category_href = core::BlogLayoutQuery {
+    let navigation_href = |state: core::BlogLayoutQuery<'_>| {
+        if is_post_requested { state.href(layout) } else { state.archive_href(layout) }
+    };
+    let remove_category_href = navigation_href(core::BlogLayoutQuery {
         slug: selected_slug,
         tag: active_tag.as_deref(),
         search: active_search.as_deref(),
         ..Default::default()
-    }
-    .href(layout);
-    let remove_tag_href = core::BlogLayoutQuery {
+    });
+    let remove_tag_href = navigation_href(core::BlogLayoutQuery {
         slug: selected_slug,
         category: active_category.as_deref(),
         search: active_search.as_deref(),
         ..Default::default()
-    }
-    .href(layout);
-    let remove_search_href = core::BlogLayoutQuery {
+    });
+    let remove_search_href = navigation_href(core::BlogLayoutQuery {
         slug: selected_slug,
         tag: active_tag.as_deref(),
         category: active_category.as_deref(),
         ..Default::default()
-    }
-    .href(layout);
-    let clear_filters_href = core::BlogLayoutQuery {
+    });
+    let clear_filters_href = navigation_href(core::BlogLayoutQuery {
         slug: selected_slug,
         ..Default::default()
-    }
-    .href(layout);
+    });
+    let page_href = |cursor: Option<&str>, page: Option<usize>| {
+        let page = page.filter(|page| *page > 1).map(|page| page.to_string());
+        core::BlogLayoutQuery {
+            tag: active_tag.as_deref(),
+            category: active_category.as_deref(),
+            search: active_search.as_deref(),
+            posts_cursor: cursor,
+            search_page: page.as_deref(),
+            ..Default::default()
+        }.archive_href(listing_layout)
+    };
+    let feed_pagination = (!is_post_requested && search_total.is_none()).then(|| {
+        let first = posts_cursor_query.get().filter(|cursor| !cursor.trim().is_empty())
+            .map(|_| page_href(None, None));
+        let next = posts_next_cursor.as_deref().map(|cursor| page_href(Some(cursor), None));
+        (first, next)
+    }).filter(|(first, next)| first.is_some() || next.is_some());
+    let search_pagination = search_total.filter(|_| !is_post_requested).map(|total| {
+        let pages = core::search_page_view(search_page, total);
+        let previous = pages.previous.map(|page| page_href(None, Some(page)));
+        let next = pages.next.map(|page| page_href(None, Some(page)));
+        (total, previous, next)
+    });
     let remove_category_label = t(
         locale.as_deref(),
         "blog.filter.removeCategory",
@@ -132,18 +152,19 @@ pub(super) fn BlogShowcase(
     );
     let clear_search_label = t(locale.as_deref(), "blog.filter.clearSearch", "Clear search");
     let category_href = |id: Option<&str>| {
-        let href = core::BlogLayoutQuery {
+        let state = core::BlogLayoutQuery {
             slug: if detail_sidebar { None } else { selected_slug },
             tag: active_tag.as_deref(),
             category: id,
             search: active_search.as_deref(),
             ..Default::default()
-        }
-        .href(listing_layout);
+        };
         if detail_sidebar {
-            format!("{index_href}{href}")
+            format!("{index_href}{}", state.archive_href(listing_layout))
+        } else if is_post_requested {
+            state.href(listing_layout)
         } else {
-            href
+            state.archive_href(listing_layout)
         }
     };
     let all_categories_href = category_href(None);
@@ -244,7 +265,7 @@ pub(super) fn BlogShowcase(
                     {posts.into_iter().map(|post| {
                         match post.slug {
                             Some(slug) => view! {
-                                <li><a href=core::module_href(&index_href, &slug) class="hover:underline">{post.title}</a></li>
+                                <li><a href=core::module_href(&article_base, &slug) class="hover:underline">{post.title}</a></li>
                             }.into_any(),
                             None => view! { <li>{post.title}</li> }.into_any(),
                         }
@@ -268,6 +289,7 @@ pub(super) fn BlogShowcase(
         <div class=sidebar_class>
             <div class="flex flex-col items-start gap-3">
                 <form method="GET" action=index_href class="relative max-w-md w-full">
+                    <input type="hidden" name="view" value="archive" />
                     {listing_layout.query_value().map(|value| view! { <input type="hidden" name="layout" value=value /> })}
                     {tag_for_form.map(|tag| view! { <input type="hidden" name="tag" value=tag /> })}
                     {category_for_form.map(|category| view! { <input type="hidden" name="category" value=category /> })}
@@ -300,7 +322,7 @@ pub(super) fn BlogShowcase(
                 {filter_controls}
                 <div class=if has_sidebar { "min-w-0 space-y-6 lg:col-span-3" } else { "min-w-0 space-y-6" }>
                     {is_post_requested.then(|| view! {
-                        <SelectedPostCard post=data.selected_post comments_page layout />
+                        <SelectedPostCard post=data.selected_post comments_page layout related_posts />
                     })}
                     {if is_post_selected {
                         view! {
@@ -317,99 +339,36 @@ pub(super) fn BlogShowcase(
                         ().into_any()
                     }}
 
-                    {if is_post_selected {
-                        if !other_posts.is_empty() {
-                            view! {
-                                <div class="mt-8 border-t border-border pt-6">
-                                    <PublishedPostsList
-                                        items=other_posts
-                                        list_title=related_title
-                                    />
-                                </div>
-                            }
-                            .into_any()
-                        } else {
-                            ().into_any()
-                        }
-                    } else {
-                        view! {
-                            <PublishedPostsList items=other_posts compact=compact />
-                        }
-                        .into_any()
-                    }}
-                    {move || (!is_post_requested && search_total.is_none()).then_some(())
-                        .and_then(|_| posts_cursor_query.get().filter(|value| !value.trim().is_empty())).map(|_| {
-                        let writer = first_page_writer.clone();
-                        let first_page_label = first_page_label.clone();
-                        view! {
-                            <div class="mt-6 flex justify-center">
-                                <Button
-                                    size=Size::Sm variant=ButtonVariant::Outline
-                                    class="rounded-full border border-border bg-background px-4 py-2 text-sm font-medium text-foreground hover:border-primary/50"
-                                    on:click=move |_| {
-                                        writer.apply_query_intent(UiRouteQueryIntent::clear(
-                                            core::POSTS_CURSOR_QUERY_KEY,
-                                        ));
-                                    }
-                                >
-                                    {first_page_label.clone()}
-                                </Button>
-                            </div>
-                        }
+                    {(!is_post_selected).then(|| view! {
+                        <PublishedPostsList items=other_posts compact=compact />
                     })}
-                    {posts_next_cursor.filter(|_| !is_post_requested && search_total.is_none()).map(|cursor| {
-                        let writer = next_page_writer.clone();
-                        let next_page_label = next_page_label.clone();
-                        view! {
-                            <div class="mt-6 flex justify-center">
-                                <Button
-                                    size=Size::Sm variant=ButtonVariant::Outline
-                                    class="rounded-full border border-border bg-background px-4 py-2 text-sm font-medium text-foreground hover:border-primary/50"
-                                    on:click=move |_| {
-                                        writer.apply_query_intent(UiRouteQueryIntent::replace(
-                                            core::POSTS_CURSOR_QUERY_KEY,
-                                            cursor.clone(),
-                                        ));
-                                    }
-                                >
-                                    {next_page_label}
-                                </Button>
-                            </div>
-                        }
+                    {feed_pagination.map(|(first, next)| view! {
+                        <nav aria-label=t(locale.as_deref(), "blog.posts.pages", "Archive pages")
+                            class="mt-6 flex justify-center gap-4">
+                            {first.map(|href| view! {
+                                <a href=href class="rounded-full border px-4 py-2 text-sm font-medium hover:border-primary/50">
+                                    {first_page_label}
+                                </a>
+                            })}
+                            {next.map(|href| view! {
+                                <a href=href class="rounded-full border px-4 py-2 text-sm font-medium hover:border-primary/50">
+                                    {next_page_label.clone()}
+                                </a>
+                            })}
+                        </nav>
                     })}
-                    {search_total.filter(|_| !is_post_requested).map(|total| {
-                        let page_view = core::search_page_view(search_page, total);
-                        let previous_writer = search_previous_writer.clone();
-                        let next_writer = search_next_writer.clone();
-                        view! {
-                            <nav aria-label=t(locale.as_deref(), "blog.search.pages", "Search pages") class="mt-6 flex items-center justify-center gap-4">
-                                {page_view.previous.map(|intent| {
-                                    let writer = previous_writer.clone();
-                                    view! {
-                                        <Button size=Size::Sm variant=ButtonVariant::Outline class="rounded-full border px-4 py-2 text-sm"
-                                            on:click=move |_| {
-                                                writer.apply_query_intent(intent.clone());
-                                            }>
-                                            {previous_page_label}
-                                        </Button>
-                                    }
-                                })}
-                                <span class="text-sm text-muted-foreground">
-                                    {crate::i18n::search_results_message(locale.as_deref(), search_page, total)}
-                                </span>
-                                {page_view.next.map(|intent| {
-                                    let writer = next_writer.clone();
-                                    view! {
-                                        <Button size=Size::Sm variant=ButtonVariant::Outline class="rounded-full border px-4 py-2 text-sm"
-                                            on:click=move |_| {
-                                                writer.apply_query_intent(intent.clone());
-                                            }>
-                                            {next_page_label}
-                                        </Button>
-                                    }
-                                })}
-                            </nav>
-                        }
+                    {search_pagination.map(|(total, previous, next)| view! {
+                        <nav aria-label=t(locale.as_deref(), "blog.search.pages", "Search pages") class="mt-6 flex items-center justify-center gap-4">
+                            {previous.map(|href| view! {
+                                <a href=href class="rounded-full border px-4 py-2 text-sm">{previous_page_label}</a>
+                            })}
+                            <span class="text-sm text-muted-foreground">
+                                {crate::i18n::search_results_message(locale.as_deref(), search_page, total)}
+                            </span>
+                            {next.map(|href| view! {
+                                <a href=href class="rounded-full border px-4 py-2 text-sm">{next_page_label}</a>
+                            })}
+                        </nav>
                     })}
                 </div>
             </div>

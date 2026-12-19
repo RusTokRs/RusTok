@@ -286,6 +286,33 @@ Projection reads and writes the Order through the selected Order ports, using
 the raw command port to avoid re-entering the manual shipment guard. It does
 not substitute an embedded Order if the selected owner refuses.
 
+## Shipping option read projections
+
+The owner publishes the read traits, requests, and response types through
+`rustok-fulfillment-ports`. Provider implementations need not link the
+Fulfillment engine, its storage, or its migrations. Fulfillment and Commerce
+both use these same types; the server owns selection and wrapping.
+
+A module extension registers a `ShippingOptionReadBinding` with the two owner
+ports and does not depend on the Commerce wrapper. The server selects that
+pair ahead of any precomposed host or server runtime and applies Commerce's
+validation to both readers. Without the public binding, the server retains
+the configured host or server runtime, or uses the built-in readers when
+neither is configured. The selected runtime is shared by the transports.
+Shipment lifecycle reads use a separate runtime.
+
+Commerce admission checks the tenant and identity of projections returned by
+the host-selected shipping option reader. A single read must return the exact
+requested option for the admitted tenant. Storefront and administrative lists
+reject the entire reply if any option belongs to a different tenant or has a
+nil identifier. There is no embedded retry after an owner reply fails these
+checks.
+
+The server regression mounts `GET /store/shipping-options` with only Tenant
+storage and a reader registered by a module extension. It verifies that a
+successful reply keeps currency filtering, a mixed-tenant reply fails as a
+whole, and a provider outage is not masked by an embedded lookup.
+
 ## Fulfillment carrier-label recovery
 
 The REST label retry delegates to the host-selected Fulfillment create command

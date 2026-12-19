@@ -208,7 +208,8 @@ async fn admin_shipping_profiles_transport_supports_create_update_and_list() {
 #[tokio::test]
 async fn admin_shipping_options_transport_supports_create_update_and_list() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    // The idempotent Fulfillment commands use the durable Outbox clock.
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;

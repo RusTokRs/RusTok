@@ -17,6 +17,7 @@ const httpRuntime = read('crates/modules/rustok-commerce/src/controllers/mod.rs'
 const apiPorts = read('crates/libs/rustok-api/src/ports.rs');
 const webErrors = read('crates/libs/rustok-web/src/lib.rs');
 const commerceErrors = read('crates/modules/rustok-commerce-foundation/src/error.rs');
+const shippingContract = read('crates/modules/rustok-fulfillment/ports/src/lib.rs');
 const shippingOwnerPort = read('crates/modules/rustok-fulfillment/src/shipping_option_read.rs');
 const fulfillmentService = read('crates/modules/rustok-fulfillment/src/services/fulfillment.rs');
 const storefrontShipping = read('crates/modules/rustok-commerce/src/storefront_shipping.rs');
@@ -75,7 +76,7 @@ const auxiliaryBoundary = controller.slice(controller.indexOf('/// List availabl
 
 for (const [value, label] of [
   ['OptionalAuthContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext', 'typed port imports'],
-  ['use rustok_fulfillment::ListShippingOptionProjectionsRequest;', 'typed shipping request'],
+  ['use rustok_fulfillment_ports::ListShippingOptionProjectionsRequest;', 'typed shipping request'],
   ['fn map_storefront_auxiliary_port_error(', 'auxiliary port mapper'],
   ['fn map_storefront_shipping_context_error(', 'shipping context mapper'],
   ['fn storefront_shipping_option_port_context(', 'shipping read context'],
@@ -198,7 +199,7 @@ for (const [content, value, label] of [
   [apiPorts, 'pub enum PortErrorKind {', 'port error kinds'],
   [webErrors, 'pub fn port_error_to_http_error(error: PortError)', 'shared port HTTP mapper'],
   [commerceErrors, 'Validation(String)', 'commerce validation variant'],
-  [shippingOwnerPort, 'pub trait ShippingOptionReadPort: Send + Sync', 'owner read port'],
+  [shippingContract, 'pub trait ShippingOptionReadPort: Send + Sync', 'owner read port'],
   [shippingOwnerPort, 'context.require_policy(PortCallPolicy::read())?', 'owner read policy'],
   [shippingOwnerPort, '.list_shipping_options(', 'owner adapter active-list delegation'],
   [fulfillmentService, 'shipping_option::Column::Active.eq(true)', 'owner service active-only filter'],

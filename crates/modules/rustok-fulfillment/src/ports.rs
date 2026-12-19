@@ -198,7 +198,7 @@ impl ShippingSelectionPort for crate::FulfillmentService {
 }
 
 impl ShippingOptionProjection {
-    pub fn from_response(response: crate::ShippingOptionResponse) -> Self {
+    pub fn from_response(response: rustok_fulfillment_ports::ShippingOptionResponse) -> Self {
         Self {
             id: response.id,
             provider_id: response.provider_id,

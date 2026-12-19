@@ -12,7 +12,7 @@ import { getTranslations } from '@rustok/next-fluent/server';
 import React from 'react';
 import Link from '@/shared/locale/shopper-navigation';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { blogLayoutHref } from '../utils/layout';
+import { blogArchiveHref } from '../utils/layout';
 
 /**
  * Cursor pagination for the public blog list. The backend is keyset-based, so
@@ -43,7 +43,7 @@ export async function BlogPagination({
     return null;
   }
 
-  const makeUrl = (after: string | null) => blogLayoutHref(baseUrl, {
+  const makeUrl = (after: string | null) => blogArchiveHref(baseUrl, {
     tag: selectedTag, category: selectedCategory, q: searchQuery, layout, after,
   });
 

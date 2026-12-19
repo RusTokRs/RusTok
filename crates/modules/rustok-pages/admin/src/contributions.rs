@@ -166,6 +166,7 @@ pub(crate) fn install_pages_blog_editorial_blocks(
                 BlogEditorialSlot::Search => "pages-builder-blog-editorial-search",
                 BlogEditorialSlot::Rss => "pages-builder-blog-editorial-rss",
                 BlogEditorialSlot::Tags => "pages-builder-blog-editorial-tags",
+                BlogEditorialSlot::Archive => "pages-builder-blog-editorial-archive",
             };
             let label = crate::i18n::t(locale, message, slot.default_title());
             let block = fly::BlockDefinition {

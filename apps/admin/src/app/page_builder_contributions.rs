@@ -354,9 +354,9 @@ fn ResolvedPageBuilderContributionScope(
 }
 
 #[cfg(all(feature = "ssr", feature = "ui-blog", not(target_arch = "wasm32")))]
-fn load_blog_article_options(locale: String) -> rustok_pages_admin::BlogArticleDirectoryFuture {
+fn load_blog_article_options(locale: String, title: Option<String>) -> rustok_pages_admin::BlogArticleDirectoryFuture {
     Box::pin(async move {
-        rustok_blog_admin::load_page_builder_published_articles(locale)
+        rustok_blog_admin::load_page_builder_published_articles(locale, title)
             .await
             .map(|items| items.into_iter().map(|item| rustok_pages_admin::BlogArticleOption {
                 slug: item.slug,

@@ -23,7 +23,8 @@ use uuid::Uuid;
 use validator::Validate;
 
 use rustok_core::{generate_id, money};
-use rustok_fulfillment::{ShippingOptionReadPort, in_process_shipping_option_read_port};
+use rustok_fulfillment::in_process_shipping_option_read_port;
+use rustok_fulfillment_ports::ShippingOptionReadPort;
 use rustok_tax::{TaxCalculationPort, in_process_tax_calculation_port};
 
 use crate::dto::{AddCartLineItemInput, CartResponse, CreateCartInput, SetCartAdjustmentInput};

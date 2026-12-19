@@ -304,12 +304,22 @@ async fn editorial_scope() -> Result<
 pub(super) async fn read_category_directory(
     locale: &str,
     root_only: bool,
+    published_only: bool,
 ) -> Result<Vec<rustok_blog::BlogCategoryDirectoryEntry>, ServerFnError> {
-    let (host, tenant, _) = editorial_scope().await?;
+    let (host, tenant, request) = editorial_scope().await?;
     let event_bus = host.shared_get::<rustok_core::events::TransactionalEventBus>().ok_or_else(public_internal_error)?;
-    rustok_blog::CategoryService::new(host.db_clone(), event_bus)
+    let rows = rustok_blog::CategoryService::new(host.db_clone(), event_bus.clone())
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
         .public_directory(tenant.id, locale, root_only)
+        .await
+        .map_err(public_blog_error)?;
+    if !published_only || rows.is_empty() {
+        return Ok(rows);
+    }
+    let channel = normalize_channel_slug(request.channel_slug.as_deref());
+    rustok_blog::PostService::new(host.db_clone(), event_bus)
+        .with_channel_availability(rustok_blog::BlogChannelAvailability::from_runtime(&host))
+        .filter_public_directory_by_articles(tenant.id, channel.as_deref(), rows)
         .await
         .map_err(public_blog_error)
 }
@@ -353,9 +363,22 @@ pub(super) async fn read_editorial_feed(
         )
         .await
         .map_err(public_blog_error)?;
+    let reader = host.shared_get::<Arc<dyn rustok_profiles_ports::ProfileSummaryReader>>();
+    let authors = rustok_blog::read_public_editorial_authors(
+        reader.as_deref(),
+        tenant.id,
+        feed.featured.iter().chain(&feed.latest).map(|post| post.author_id),
+        locale,
+        &tenant.default_locale,
+    )
+    .await;
+    let map_card = |post: rustok_blog::PostSummary| {
+        let profile = authors.get(&post.author_id).cloned().map(map_author_profile);
+        map_editorial_post(post, profile)
+    };
     Ok(crate::core::editorial::EditorialPage {
-        featured: feed.featured.map(|post| map_post_list_item(post, None)),
-        latest: feed.latest.into_iter().map(|post| map_post_list_item(post, None)).collect(),
+        featured: feed.featured.map(&map_card),
+        latest: feed.latest.into_iter().map(map_card).collect(),
     })
 }
 
@@ -478,16 +501,21 @@ async fn storefront_blog_native(
         let context =
             published_post_read_context(tenant_id, &requested_locale, request_context.as_ref())
                 .map_err(public_read_error)?;
-        let selected_post = service
-            .read_published_post(
-                context,
-                ReadBlogPublishedPost {
-                    slug: post_slug,
-                    fallback_locale: Some(fallback_locale.clone()),
-                },
-            )
-            .await
-            .map_err(public_read_error)?;
+        // Listing-only reads do not resolve an article, load its comments or read its author.
+        let selected_post = if post_slug.trim().is_empty() {
+            None
+        } else {
+            service
+                .read_published_post(
+                    context,
+                    ReadBlogPublishedPost {
+                        slug: post_slug,
+                        fallback_locale: Some(fallback_locale.clone()),
+                    },
+                )
+                .await
+                .map_err(public_read_error)?
+        };
 
         let selected_post = if let Some(post) = selected_post {
             let comments = comment_service(&runtime_ctx);
@@ -663,19 +691,19 @@ async fn load_author_profiles(
 
     summaries
         .into_iter()
-        .map(|(id, profile)| {
-            (
-                id,
-                BlogPostAuthorProfile {
-                    user_id: profile.user_id.to_string(),
-                    handle: profile.handle,
-                    display_name: profile.display_name,
-                    tags: profile.tags,
-                    avatar_media_id: profile.avatar_media_id.map(|id| id.to_string()),
-                },
-            )
-        })
+        .map(|(id, profile)| (id, map_author_profile(profile)))
         .collect()
+}
+
+#[cfg(feature = "ssr")]
+fn map_author_profile(profile: rustok_profiles_ports::ProfileSummary) -> BlogPostAuthorProfile {
+    BlogPostAuthorProfile {
+        user_id: profile.user_id.to_string(),
+        handle: profile.handle,
+        display_name: profile.display_name,
+        tags: profile.tags,
+        avatar_media_id: profile.avatar_media_id.map(|id| id.to_string()),
+    }
 }
 
 #[cfg(feature = "ssr")]
@@ -853,6 +881,17 @@ fn map_comment_list_item(comment: rustok_blog::CommentListItem) -> BlogCommentLi
         parent_comment_id: comment.parent_comment_id.map(|value| value.to_string()),
         created_at: comment.created_at,
     }
+}
+
+#[cfg(feature = "ssr")]
+fn map_editorial_post(
+    post: rustok_blog::PostSummary,
+    author_profile: Option<BlogPostAuthorProfile>,
+) -> BlogPostListItem {
+    let published_at = post.published_at.as_ref().map(|instant| instant.to_rfc3339());
+    let mut item = map_post_list_item(post, author_profile);
+    item.published_at = published_at;
+    item
 }
 
 #[cfg(feature = "ssr")]

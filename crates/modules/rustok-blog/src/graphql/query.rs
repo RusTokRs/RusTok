@@ -560,9 +560,21 @@ impl BlogQuery {
             )
             .await
             .map_err(crate::error::public::to_graphql_error)?;
+        let authors = crate::read_public_editorial_authors(
+            runtime.profile_summary_reader().map(|reader| reader.as_ref()),
+            tenant_id,
+            feed.featured.iter().chain(&feed.latest).map(|post| post.author_id),
+            &locale,
+            &tenant.default_locale,
+        )
+        .await;
+        let map_card = |post: crate::PostSummary| {
+            let profile = authors.get(&post.author_id).cloned().map(Into::into);
+            map_post_list_item(post, profile)
+        };
         Ok(GqlPublicEditorialFeed {
-            featured: feed.featured.map(Into::into),
-            latest: feed.latest.into_iter().map(Into::into).collect(),
+            featured: feed.featured.map(&map_card),
+            latest: feed.latest.into_iter().map(map_card).collect(),
         })
     }
 
@@ -572,6 +584,7 @@ impl BlogQuery {
         ctx: &Context<'_>,
         locale: Option<String>,
         root_only: Option<bool>,
+        published_only: Option<bool>,
     ) -> Result<Vec<GqlBlogCategoryDirectoryEntry>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let tenant = ctx.data::<TenantContext>()?;
@@ -586,9 +599,21 @@ impl BlogQuery {
             ctx.data::<TransactionalEventBus>()?.clone(),
         );
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
-        service.public_directory(tenant_id, &locale, root_only.unwrap_or(false)).await
-            .map(|rows| rows.into_iter().map(Into::into).collect())
-            .map_err(crate::error::public::to_graphql_error)
+        let mut rows = service
+            .public_directory(tenant_id, &locale, root_only.unwrap_or(false))
+            .await
+            .map_err(crate::error::public::to_graphql_error)?;
+        if published_only.unwrap_or(false) && !rows.is_empty() {
+            let posts = runtime.post_service(
+                ctx.data::<DatabaseConnection>()?.clone(),
+                ctx.data::<TransactionalEventBus>()?.clone(),
+            );
+            rows = posts
+                .filter_public_directory_by_articles(tenant_id, public_channel_slug(ctx).as_deref(), rows)
+                .await
+                .map_err(crate::error::public::to_graphql_error)?;
+        }
+        Ok(rows.into_iter().map(Into::into).collect())
     }
 
     /// A bounded public navigation projection for the current storefront channel.

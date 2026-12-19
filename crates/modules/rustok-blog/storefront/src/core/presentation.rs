@@ -1,5 +1,6 @@
 use super::routing::post_link_typed_view;
 use crate::i18n::t;
+use crate::model::{BlogPostDetail, BlogPostListItem};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PostStatusTone {
@@ -471,7 +472,29 @@ pub fn build_draft_preview_copy(locale: Option<&str>) -> DraftPreviewCopy {
     }
 }
 
-/// Compute category choices and related items once, outside render bindings.
+/// Append in the owner's listing order, keeping same-category candidates first.
+pub fn add_related_posts(
+    selected: &BlogPostDetail,
+    related: &mut Vec<BlogPostListItem>,
+    candidates: impl IntoIterator<Item = BlogPostListItem>,
+) {
+    for candidate in candidates {
+        if related.len() >= 3 {
+            break;
+        }
+        let Some(slug) = candidate.slug.as_deref().filter(|slug| !slug.trim().is_empty()) else {
+            continue;
+        };
+        if candidate.id == selected.id || Some(slug) == selected.slug.as_deref()
+            || related.iter().any(|post| post.id == candidate.id || post.slug.as_deref() == Some(slug))
+        {
+            continue;
+        }
+        related.push(candidate);
+    }
+}
+
+/// Compute archive category choices and listing items outside render bindings.
 pub fn showcase_posts(
     data: &crate::model::StorefrontBlogData,
     searching: bool,

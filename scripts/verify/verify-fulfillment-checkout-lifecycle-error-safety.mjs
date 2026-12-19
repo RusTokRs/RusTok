@@ -11,7 +11,7 @@ const root = configuredRoot
 const read = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8');
 
 const source = read('crates/modules/rustok-fulfillment/src/checkout_execution_typed.rs');
-const statusContract = read('crates/modules/rustok-fulfillment/src/status.rs');
+const statusContract = read('crates/modules/rustok-fulfillment/ports/src/lifecycle_status.rs');
 const portContract = read('crates/libs/rustok-api/src/ports.rs');
 const failures = [];
 

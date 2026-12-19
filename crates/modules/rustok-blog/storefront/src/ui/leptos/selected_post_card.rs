@@ -6,6 +6,7 @@ pub(super) fn SelectedPostCard(
     post: Option<BlogPostDetail>,
     comments_page: u64,
     layout: core::BlogLayout,
+    related_posts: Vec<BlogPostListItem>,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let Some(post) = post else {
@@ -107,12 +108,32 @@ pub(super) fn SelectedPostCard(
     };
     let share_slug = slug.clone();
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
-    let index_href = route_context.module_route_base(
-        route_context
-            .route_segment
-            .as_deref()
-            .unwrap_or(core::DEFAULT_ROUTE_SEGMENT),
+    let index_href = use_context::<crate::BlogIndexHref>().map(|index| index.0).unwrap_or_else(|| {
+        route_context.module_route_base(
+            route_context
+                .route_segment
+                .as_deref()
+                .unwrap_or(core::DEFAULT_ROUTE_SEGMENT),
+        )
+    });
+    let archive_href = core::editorial::archive_href(&index_href);
+    let article_base = route_context.module_route_base(
+        route_context.route_segment.as_deref().unwrap_or(core::DEFAULT_ROUTE_SEGMENT),
     );
+    let related_cards = related_posts.into_iter().filter_map(|related| {
+        let href = core::module_href(&article_base, &core::percent_encode(related.slug.as_deref()?));
+        Some(view! {
+            <li lang=related.effective_locale class="overflow-hidden rounded-2xl border border-border bg-card">
+                <a href=href class="block focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary">
+                    {related.featured_image_url.map(|url| view! {
+                        <img src=url alt="" loading="lazy" class="aspect-video w-full object-cover" />
+                    })}
+                    <h4 class="p-4 text-sm font-semibold hover:underline">{related.title}</h4>
+                </a>
+            </li>
+        })
+    }).collect::<Vec<_>>();
+    let related_title = t(locale.as_deref(), "blog.related.title", "Related articles");
     let category_index_href = index_href.clone();
     let tag_index_href = index_href.clone();
     let index_layout = if with_toc {
@@ -145,7 +166,7 @@ pub(super) fn SelectedPostCard(
 
     view! {
         <article class="rounded-2xl border border-border bg-background p-6">
-            <a class="text-xs font-medium text-muted-foreground hover:underline" href=index_href>
+            <a class="text-xs font-medium text-muted-foreground hover:underline" href=archive_href>
                 {t(locale.as_deref(), "blog.layout.back", "Back to all articles")}
             </a>
             {cover_image}
@@ -293,6 +314,12 @@ pub(super) fn SelectedPostCard(
             } else {
                 ().into_any()
             }}
+            {(!related_cards.is_empty()).then(|| view! {
+                <section class="my-8 border-t border-border pt-6" aria-labelledby="blog-related-title">
+                    <h3 id="blog-related-title" class="mb-4 text-lg font-semibold">{related_title}</h3>
+                    <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{related_cards}</ul>
+                </section>
+            })}
             <div data-blog-comment-island="true" data-discussion=serialized_discussion>
                 {discussion_view}
             </div>

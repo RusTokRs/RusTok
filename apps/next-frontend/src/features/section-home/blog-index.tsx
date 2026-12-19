@@ -27,6 +27,7 @@ import {
   fetchBlogTags,
   BlogListingView,
   BlogEditorialSearch,
+  BlogEditorialArchive,
   BlogEditorialRss,
   BlogEditorialTags,
   fetchBlogTagDirectory,
@@ -35,7 +36,7 @@ import {
   type BlogPostSummary,
   parseSearchPage,
   parseBlogListingLayout,
-  blogLayoutHref,
+  blogArchiveHref,
 } from "@rustok/blog-frontend";
 
 import { sectionIndexHref, type SectionQuery } from "./routes";
@@ -80,31 +81,32 @@ const loadEditorialFeed = cache(async (
     .catch(() => null);
 });
 
-const loadEditorialDirectory = cache(async (tenantSlug: string | null, locale: string, rootOnly: boolean) => {
+const loadEditorialDirectory = cache(async (tenantSlug: string | null, locale: string, rootOnly: boolean, publishedOnly: boolean) => {
   if (!tenantSlug) return null;
-  return fetchBlogCategoryDirectory(storefrontGraphql, tenantSlug, locale, rootOnly).catch(() => null);
+  return fetchBlogCategoryDirectory(storefrontGraphql, tenantSlug, locale, rootOnly, publishedOnly).catch(() => null);
 });
 
-async function BlogEditorialTagData({ tenantSlug, locale, indexHref }: {
-  tenantSlug: string | null; locale: string; indexHref: string;
+async function BlogEditorialTagData({ tenantSlug, locale, indexHref, limit }: {
+  tenantSlug: string | null; locale: string; indexHref: string; limit: 4 | 8 | 12;
 }) {
   const tags = tenantSlug
     ? await fetchBlogTagDirectory(storefrontGraphql, tenantSlug, locale).catch(() => null)
     : null;
-  return <BlogEditorialTags tags={tags} indexHref={indexHref} />;
+  return <BlogEditorialTags tags={tags} indexHref={indexHref} limit={limit} />;
 }
 
 async function BlogEditorialSlotData({
-  tenantSlug, rootCategoriesOnly, showFeatured, showLatest, latestCategoryId, ...input
+  tenantSlug, rootCategoriesOnly, publishedCategoriesOnly, showFeatured, showLatest, latestCategoryId, ...input
 }: Omit<React.ComponentProps<typeof BlogEditorialSection>, "feed" | "directory"> & {
   tenantSlug: string | null;
   rootCategoriesOnly: boolean;
+  publishedCategoriesOnly: boolean;
   showFeatured: boolean;
   showLatest: boolean;
 }) {
   // Both story slots share the owner selection; the directory remains independent.
   if (input.section === "categories") {
-    const directory = await loadEditorialDirectory(tenantSlug, input.locale, rootCategoriesOnly);
+    const directory = await loadEditorialDirectory(tenantSlug, input.locale, rootCategoriesOnly, publishedCategoriesOnly);
     return <BlogEditorialSection {...input} feed={null} directory={directory} latestCategoryId={null} />;
   }
   const feed = await loadEditorialFeed(
@@ -185,7 +187,7 @@ async function BlogArchive({
           .then(({ items }) => items, () => null);
 
   const searchPageHref = (page: number) => {
-    return blogLayoutHref(indexHref, {
+    return blogArchiveHref(indexHref, {
       q: searchQuery,
       category: selectedCategory,
       tag: selectedTag,
@@ -269,27 +271,39 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       <Suspense fallback={null}>
         <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
           fallback={archive} unavailable={archive}
-          blogEditorial={({ slots, latestLimit, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredSlug }) => {
+          blogEditorial={({ slots, latestLimit, latestList, latestCategoryId, rootCategoriesOnly, categoryLimit, publishedCategoriesOnly, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines, hiddenExcerpts, tagLimit, searchCategoryId, archiveLabel }) => {
             const showFeatured = slots.includes("featured-v1");
             const showCategories = slots.includes("categories-v1");
             const showLatest = slots.includes("latest-v1");
             const showSearch = slots.includes("search-v1");
+            const showArchive = slots.includes("archive-v1");
+            const bylineProps = (slot: "featured-v1" | "latest-v1") => {
+              const mode = storyBylines[slot] ?? "both";
+              return {
+                showAuthor: mode === "both" || mode === "author",
+                showPublicationDate: mode === "both" || mode === "date",
+              };
+            };
             // Keep the embedded search on existing pages unless a dedicated slot was placed.
             const shared = {
               tenantSlug, locale, indexHref, latestLimit, rootCategoriesOnly, featuredPinnedOnly, featuredSlug,
-              showFeatured, showLatest, latestCategoryId,
+              showFeatured, showLatest, latestCategoryId, hideUnfilteredArchive: showArchive,
+              publishedCategoriesOnly: publishedCategoriesOnly === true,
             };
             return {
               ...(showFeatured && { "featured-v1": <BlogEditorialSlotData {...shared}
-                section="featured" showEmbeddedSearch={!showSearch && !showLatest && !showCategories} /> }),
+                section="featured" featuredWide={featuredWide}
+                showExcerpt={!hiddenExcerpts?.includes("featured-v1")} {...bylineProps("featured-v1")} showEmbeddedSearch={!showSearch && !showLatest && !showCategories} /> }),
               ...(showCategories && { "categories-v1": <BlogEditorialSlotData {...shared}
-                section="categories" showEmbeddedSearch={!showSearch && !showLatest} /> }),
+                section="categories" categoryLimit={categoryLimit} showEmbeddedSearch={!showSearch && !showLatest} /> }),
               ...(showLatest && { "latest-v1": <BlogEditorialSlotData {...shared}
-                section="latest" showEmbeddedSearch={!showSearch} /> }),
-              ...(showSearch && { "search-v1": <BlogEditorialSearch indexHref={indexHref} locale={locale} /> }),
+                section="latest" latestList={latestList}
+                showExcerpt={!hiddenExcerpts?.includes("latest-v1")} {...bylineProps("latest-v1")} showEmbeddedSearch={!showSearch} /> }),
+              ...(showSearch && { "search-v1": <BlogEditorialSearch indexHref={indexHref} locale={locale} searchCategoryId={searchCategoryId} hideUnfilteredArchive={showArchive} /> }),
+              ...(showArchive && { "archive-v1": <BlogEditorialArchive locale={locale} indexHref={indexHref} label={archiveLabel} /> }),
               ...(slots.includes("rss-v1") && { "rss-v1": <BlogEditorialRss locale={locale} /> }),
               ...(slots.includes("tags-v1") && {
-                "tags-v1": <BlogEditorialTagData tenantSlug={tenantSlug} locale={locale} indexHref={indexHref} />,
+                "tags-v1": <BlogEditorialTagData tenantSlug={tenantSlug} locale={locale} indexHref={indexHref} limit={tagLimit ?? 12} />,
               }),
             };
           }}

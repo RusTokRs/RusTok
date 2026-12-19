@@ -1,5 +1,12 @@
 # rustok-fulfillment / CRATE_API
 
+Shipment lifecycle projections (detail, filtered pages, latest by order, and
+optional administrative reconciliation) are published through
+[`rustok-fulfillment-ports`](ports/README.md#shipment-lifecycle-reads).
+An admitted native module can register a reader there without importing
+the Fulfillment engine or Commerce. This crate provides the embedded reader
+and re-exports the existing Rust projection types.
+
 ## Public Modules
 - `checkout_execution`: Checkout fulfillment execution port, command inputs, and requests.
 - `dto`: Input and response transfer objects for fulfillment operations and shipping options.

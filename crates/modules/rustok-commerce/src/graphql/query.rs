@@ -15,9 +15,11 @@ use rustok_channel_ports::{
     CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort, StoredChannelAdmissionPort,
 };
 use rustok_customer::read_customer_projection_by_user;
-use rustok_fulfillment::{
-    FulfillmentService, ListAllShippingOptionProjectionsRequest,
-    ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
+use rustok_fulfillment::FulfillmentService;
+use rustok_fulfillment_ports::{
+    ListAllShippingOptionProjectionsRequest,
+    ListShippingOptionProjectionsRequest,
+    ReadShippingOptionProjectionRequest,
 };
 use rustok_order::OrderService;
 use rustok_core::events::TransactionalEventBus;

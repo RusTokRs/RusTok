@@ -1,6 +1,20 @@
 //! Presentation options and links for the owner-selected public Blog feed.
 
 use crate::model::BlogPostListItem;
+use rustok_ui_i18n::{UiDateStyle, UiDateTimeFormatter};
+
+pub fn format_publication_date(value: &str, locale: &str) -> Option<String> {
+    UiDateTimeFormatter::new(locale, Some(UiDateStyle::Medium), None)
+        .ok()?
+        .format(value)
+        .ok()
+}
+
+#[derive(Clone, Copy)]
+pub struct EditorialByline {
+    pub show_author: bool,
+    pub show_date: bool,
+}
 
 #[derive(Default)]
 pub struct EditorialPage {
@@ -23,6 +37,19 @@ impl EditorialPage {
             self.latest.truncate(limit);
         }
     }
+}
+
+/// A removed attribute is an unscoped form; malformed saved settings must not broaden it.
+pub fn search_category_scope(value: Option<&str>) -> Result<Option<String>, &'static str> {
+    let Some(value) = value else { return Ok(None) };
+    let category = uuid::Uuid::try_parse(value)
+        .map_err(|_| "Invalid search category")?
+        .hyphenated()
+        .to_string();
+    if !category.eq_ignore_ascii_case(value) {
+        return Err("Invalid search category");
+    }
+    Ok(Some(category))
 }
 
 pub fn archive_href(index: &str) -> String {
@@ -51,6 +78,40 @@ mod tests {
             "/ru/stati?view=archive&tag=rust-2026",
         );
         assert_eq!(tag_href("/blog", "a&b"), "/blog?view=archive&tag=a%26b");
+    }
+
+    #[test]
+    fn archive_link_bypasses_the_editorial_home_on_a_localized_route() {
+        assert_eq!(archive_href("/ru/stati"), "/ru/stati?view=archive");
+        assert_eq!(archive_href("/stati"), "/stati?view=archive");
+    }
+
+    #[test]
+    fn publication_date_uses_the_locale_and_the_utc_day() {
+        let instant = "2026-12-18T00:10:00+03:00";
+        assert_eq!(format_publication_date(instant, "en-US").as_deref(), Some("Dec 17, 2026"));
+        assert_eq!(format_publication_date(instant, "de-DE").as_deref(), Some("17.12.2026"));
+        assert!(format_publication_date("unknown", "en-US").is_none());
+    }
+
+    #[test]
+    fn search_category_only_accepts_hyphenated_uuids() {
+        assert_eq!(search_category_scope(None), Ok(None));
+        assert_eq!(
+            search_category_scope(Some("00000000-0000-4000-8000-0000000000AB")),
+            Ok(Some("00000000-0000-4000-8000-0000000000ab".into())),
+        );
+        for value in ["", "not-a-category", "000000000000400080000000000000ab"] {
+            assert!(search_category_scope(Some(value)).is_err());
+        }
+    }
+
+    #[test]
+    fn category_link_preserves_the_localized_archive() {
+        assert_eq!(
+            category_href("/ru/stati", "00000000-0000-4000-8000-000000000003"),
+            "/ru/stati?view=archive&category=00000000-0000-4000-8000-000000000003",
+        );
     }
 
     #[test]

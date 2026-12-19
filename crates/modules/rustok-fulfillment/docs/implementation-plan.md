@@ -292,7 +292,14 @@ disable/reconciliation matrix in
 ## Fulfillment lifecycle read source checklist
 
 - [x] Publish one owner `FulfillmentReadPort` for single projection, filtered list,
-  and latest-by-order reads.
+  and latest-by-order reads. A trusted native module registers its reader through
+  [`FulfillmentLifecycleReadBinding`](../ports/README.md#shipment-lifecycle-reads)
+  without linking the Fulfillment engine or Commerce.
+- [x] Prefer the module binding to cached or embedded readers. Validate the
+  deadline and returned projection scope at the Commerce boundary, without
+  falling back to embedded storage after a selected reader fails.
+- [x] Add a mounted admin REST test for the module binding with no Fulfillment
+  tables, including wrong-tenant results and typed unavailability.
 - [x] Preserve the existing `FulfillmentResponse`, list filters, pagination total,
   latest-created ordering, and optional latest-by-order result.
 - [x] Batch-load fulfillment items for multi-row lifecycle reads while preserving fulfillment row ordering and item ordering.

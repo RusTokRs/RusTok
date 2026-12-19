@@ -111,7 +111,7 @@
     if (bodies.length !== 1 || stagingNodes.length !== 1) return;
     var body = bodies[0];
     var staging = stagingNodes[0];
-    ["featured-v1", "categories-v1", "latest-v1", "search-v1", "rss-v1", "tags-v1"].forEach(function (kind) {
+    ["featured-v1", "categories-v1", "latest-v1", "search-v1", "rss-v1", "tags-v1", "archive-v1"].forEach(function (kind) {
       var sources = staging.querySelectorAll(":scope > div[data-rustok-blog-editorial-source='" + kind + "']");
       if (sources.length !== 1) return;
       var slots = body.querySelectorAll("div[data-rustok-blog-editorial='" + kind + "']");

@@ -8,10 +8,12 @@ use rustok_api::{AuthContext, PortActor, RequestContext, graphql::GraphqlRuntime
 use rustok_cart::CartStorefrontPort;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{
-    FulfillmentReadPort, ShippingOptionAdminCommandRuntime, ShippingOptionAdminReadPort,
-    ShippingOptionReadPort, in_process_fulfillment_read_port,
-    in_process_shipping_option_admin_read_port, in_process_shipping_option_read_port,
+    ShippingOptionAdminCommandRuntime,
+    in_process_fulfillment_read_port,
+    in_process_shipping_option_admin_read_port,
+    in_process_shipping_option_read_port,
 };
+use rustok_fulfillment_ports::{FulfillmentReadPort, ShippingOptionAdminReadPort, ShippingOptionReadPort};
 use rustok_order::OrderPostOrderCommandRuntime;
 use rustok_order::{OrderAdminCommandRuntime, OrderReadPort, in_process_order_read_port};
 use rustok_payment::providers::PaymentProviderRegistry;
@@ -21,8 +23,10 @@ use rustok_product::{
 use sea_orm::DatabaseConnection;
 
 mod fulfillment_commands;
+mod fulfillment_lifecycle_reads;
 mod payment_commands;
 mod payment_reads;
+mod shipping_option_reads;
 pub use fulfillment_commands::CommerceFulfillmentCommandRuntime;
 pub use payment_commands::CommercePaymentCommandRuntime;
 pub use payment_reads::CommercePaymentReadRuntime;
@@ -43,9 +47,13 @@ impl CommerceShippingOptionReadRuntime {
         shipping_option_reads: Arc<dyn ShippingOptionReadPort>,
         shipping_option_admin_reads: Arc<dyn ShippingOptionAdminReadPort>,
     ) -> Self {
+        let scoped = Arc::new(shipping_option_reads::ScopedShippingOptionReads {
+            storefront: shipping_option_reads,
+            admin: shipping_option_admin_reads,
+        });
         Self {
-            shipping_option_reads,
-            shipping_option_admin_reads,
+            shipping_option_reads: scoped.clone(),
+            shipping_option_admin_reads: scoped,
         }
     }
 
@@ -78,6 +86,12 @@ pub struct CommerceFulfillmentLifecycleReadRuntime {
 impl CommerceFulfillmentLifecycleReadRuntime {
     pub fn new(fulfillment_reads: Arc<dyn FulfillmentReadPort>) -> Self {
         Self { fulfillment_reads }
+    }
+
+    pub fn from_module_reader(reader: Arc<dyn FulfillmentReadPort>) -> Self {
+        Self::new(Arc::new(
+            fulfillment_lifecycle_reads::ScopedFulfillmentReader(reader),
+        ))
     }
 
     pub fn in_process(db: DatabaseConnection) -> Self {
