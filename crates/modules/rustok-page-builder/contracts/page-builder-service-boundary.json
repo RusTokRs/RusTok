@@ -51,8 +51,9 @@
       "invocation_order": "after Fly decode, structural validation and canonical DTO runtime validation",
       "runtime_order": [
         "self.inspect(&input.project_data)?",
-        ".runtime\n            .validate()",
-        "render_preview(context, &input)",
+        "input.runtime.validate()",
+        "if let Err(error) = validation",
+        "self.renderer.render_preview(context, &input)",
         "runtime_scenario_id: input.runtime.scenario_id"
       ]
     },
@@ -96,7 +97,7 @@
       ],
       "capability_dispatch_helper": "dispatch_pages_page_builder_capability",
       "capability_client_entrypoint_marker": "#[cfg(not(feature = \"ssr\"))]\nasync fn dispatch_pages_page_builder_capability",
-      "capability_client_end_marker": "fn page_locale(",
+      "capability_client_end_marker": "fn ensure_publish_receipt_is_current(",
       "capability_required_server_order": [
         "pages_request_page_id(&request)?",
         "ensure_requested_page(&snapshot",
@@ -113,9 +114,15 @@
       "capability_dispatch_marker": ".handle(&context, &auth, request)",
       "capability_forbidden_before_dispatch": [
         "transport::fetch_page(",
+        "transport::fetch_page_for_document(",
         "transport::save_page_document("
       ],
-      "capability_client_transport_marker": "let response = pages_page_builder_capability(",
+      "capability_client_transport_markers": [
+        "let response = pages_page_builder_capability(",
+        "transport::fetch_page_for_document(",
+        "ensure_publish_receipt_is_current(&result.revision_id, &current_revision)?",
+        "on_saved(PageMutationResult::from(&saved_page), project_data)"
+      ],
       "capability_client_forbidden_symbols": [
         "transport::save_page_document(",
         "ensure_page_is_editable(",
@@ -148,7 +155,7 @@
         "context.tenant_id.as_str()",
         "context.actor.id.as_str()",
         "self.ensure_context(context)?",
-        "transport::fetch_page(\n            Some(self.token.clone()),\n            Some(self.tenant_slug.clone()),\n            self.page_id.clone(),"
+        "transport::fetch_page_for_document( Some(self.token.clone()), Some(self.tenant_slug.clone()), page_id.to_string(), self.document_locale.as_deref(),"
       ],
       "persisted_result_marker": "PageBuilderProjectSaveResult",
       "forbidden_symbols": [
@@ -169,7 +176,7 @@
           "let runtime_context = if self.runtime_context_configured",
           "let runtime_scenario_id = self.active_runtime_scenario",
           "let active_page_index = controller.active_page_index()",
-          "document.project.pages = document",
+          ".active_page_project()",
           "runtime_context.clone()",
           "runtime_scenario_id.clone()",
           "PageBuilderCapabilityResponse::Preview(response)",
@@ -179,6 +186,14 @@
           "server_preview_html.set(Some(response.html))",
           "preview_in_progress.set(true)",
           "UiIntent::ActivatePage { .. }"
+        ],
+        "active_page_projection_markers": [
+          "pub fn active_page_project(&self)",
+          "let index = self.active_page_index()",
+          "document.project().pages.get(index)",
+          "fly::FlyError::InvalidPageIndex",
+          "document.project_mut().pages = vec![page]",
+          "GrapesJsCodec::encode_value(&document)"
         ],
         "surface_markers": [
           "request_server_preview()",

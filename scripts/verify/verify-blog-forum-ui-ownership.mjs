@@ -22,7 +22,8 @@ function requireAbsent(path) {
 
 function hasAll(text, markers, label) {
   for (const marker of markers) {
-    if (!text.includes(marker)) fail(`${label} missing ${marker}`);
+    const found = marker instanceof RegExp ? marker.test(text) : text.includes(marker);
+    if (!found) fail(`${label} missing ${marker}`);
   }
 }
 
@@ -107,11 +108,13 @@ hasAll(
     "profile='article'",
     'initialData?.requestedLocale',
     'targetPostCopy(initialData)',
-    'contentLocale={contentLocale}',
-    'form.formState.isSubmitting || writeAcknowledged'
+    'contentLocale={contentLocale}'
   ],
   'Blog post form'
 );
+if (!/<Button\s+type=['"]submit['"]\s+disabled=\{\s*form\.formState\.isSubmitting\s*\|\|\s*writeAcknowledged\s*\|\|\s*journalBlocked\s*\}/.test(blogPostForm)) {
+  fail('Blog post submit must stay disabled while submitting, after acknowledgement, or when the edit journal is blocked');
+}
 hasNone(blogPostForm, ["./rich-text-editor"], 'Blog post form');
 hasAll(
   blogApi,
@@ -181,12 +184,12 @@ hasAll(
     "profile='discussion'",
     "from '../api/forum'",
     'initialData?.requestedLocale',
-    'topicEditorSeed(initialData, initialData?.requestedLocale ?? hostLocale,',
+    /topicEditorSeed\(\s*initialData,\s*initialData\?\.requestedLocale\s*\?\?\s*hostLocale\s*,/,
     "from '../core/topic-editor'",
     'validateRichTextDocument',
     'richTextDocumentHasText',
     'contentLocale={contentLocale}',
-    'const editorBusy = switchingLocale || moderationBusy || form.formState.isSubmitting;',
+    /const editorBusy\s*=\s*switchingLocale\s*\|\|\s*moderationBusy\s*\|\|\s*form\.formState\.isSubmitting\s*;/,
     'disabled={editorBusy}',
     'createForumTopic',
     'updateForumTopic',

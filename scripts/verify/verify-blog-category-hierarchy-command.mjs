@@ -140,10 +140,17 @@ rejectMarkers("crates/modules/rustok-blog/src/services/category/commands/delete.
   "blog_category_translation::",
 ]);
 
-requireMarkers("crates/modules/rustok-blog/src/services/category/owner.rs", [
-  ".delete_module_category_with_cleanup(",
-  "BlogCategoryDeleteCleanup::new(",
-  "Blog Category delete requires host-composed Taxonomy capability cleanup",
+const categoryOwnerPath = "crates/modules/rustok-blog/src/services/category/owner.rs";
+const deleteCategory = segment(read(categoryOwnerPath), "pub async fn delete(", "pub async fn list(");
+const cleanupAdmission = /let\s+capability_cleanup\s*=\s*self\s*\.category_delete_cleanup\s*\.clone\(\)\s*\.ok_or\(BlogError::CategoryCleanupUnavailable\)\?;/.exec(deleteCategory);
+const cleanupConstruction = deleteCategory.indexOf("BlogCategoryDeleteCleanup::new(");
+const ownerDelete = deleteCategory.indexOf(".delete_module_category_with_cleanup(");
+if (!cleanupAdmission || cleanupConstruction < cleanupAdmission.index || ownerDelete < cleanupConstruction) {
+  failures.push(`${categoryOwnerPath}: delete must require host-composed cleanup before invoking Taxonomy`);
+}
+requireMarkers("crates/modules/rustok-blog/src/error/mod.rs", [
+  "BlogError::CategoryCleanupUnavailable => RichError::new(",
+  '.with_error_code("BLOG_CATEGORY_CLEANUP_UNAVAILABLE")',
 ]);
 
 requireMarkers("crates/modules/rustok-content-orchestration/src/blog_taxonomy.rs", [

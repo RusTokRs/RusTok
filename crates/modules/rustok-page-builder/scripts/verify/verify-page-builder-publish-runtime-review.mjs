@@ -161,9 +161,6 @@ for (const marker of [
   "ComponentNode",
   "validate_component_node(",
   "validate_opaque_node(",
-  "validate_style_rules(document, &policy, &mut diagnostics)",
-  "validate_assets(document, &policy, &mut diagnostics)",
-  "validate_page_metadata(document, &policy, &mut diagnostics)",
   "UrlKind::for_attribute(attribute).is_none()",
   "landing_event_handler_forbidden",
   "landing_false_boolean_attribute_omitted",
@@ -182,6 +179,23 @@ for (const marker of [
 ]) {
   requireMarker(publishPolicy, marker, "static publish policy");
 }
+const policyValidation = sliceBetween(
+  publishPolicy,
+  "pub fn validate_static_publish_document(",
+  "fn validate_component_node(",
+  "materialized static publish policy",
+);
+requireOrderedMarkers(
+  policyValidation,
+  [
+    "let materialized = match fly::resolve_symbol_instances(document)",
+    "validate_style_rules(&materialized, &policy, &mut diagnostics)",
+    "validate_assets(&materialized, &policy, &mut diagnostics)",
+    "validate_page_metadata(&materialized, &policy, &mut diagnostics)",
+    "if !diagnostics.is_empty()",
+  ],
+  "static publish must validate the symbol-expanded document before returning evidence",
+);
 const dangerousTypes = sliceBetween(
   publishPolicy,
   "const DANGEROUS_COMPONENT_TYPES",
