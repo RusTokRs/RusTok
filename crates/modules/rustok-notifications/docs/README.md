@@ -222,6 +222,12 @@ source calls. For an owned row, recipient privacy runs before source target
 authorization. The service returns only a fresh route or `Unavailable`; it does not
 expose the stored row, mutate inbox state, or enqueue delivery attempts.
 
+The storefront port bounds database and owner reads by the shorter of the
+request deadline and five seconds. Expiration while opening returns the
+retryable `notifications.storefront.open_deadline` error, not a denied target.
+The mention email consent read returns
+`notifications.storefront.consent_deadline` on expiration, not absent consent.
+
 ### Bounded authorized inbox listing
 
 `NotificationInboxListService` scans one exact tenant/recipient page in

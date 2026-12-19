@@ -634,6 +634,10 @@ export type AppMessageKey =
   | 'Forum.clear'
   | 'Forum-clearFilters'
   | 'Forum.clearFilters'
+  | 'Forum-tagFilter'
+  | 'Forum.tagFilter'
+  | 'Forum-clearTag'
+  | 'Forum.clearTag'
   | 'Forum-clearSearch'
   | 'Forum.clearSearch'
   | 'Forum-close'
@@ -734,6 +738,14 @@ export type AppMessageKey =
   | 'Forum.minimize'
   | 'Forum-morePostsToEnd'
   | 'Forum.morePostsToEnd'
+  | 'Forum-postNumber'
+  | 'Forum.postNumber'
+  | 'Forum-jumpToPost'
+  | 'Forum.jumpToPost'
+  | 'Forum-continueToPost'
+  | 'Forum.continueToPost'
+  | 'Forum-postUnavailable'
+  | 'Forum.postUnavailable'
   | 'Forum-newReply'
   | 'Forum.newReply'
   | 'Forum-newTopic'
@@ -1942,6 +1954,10 @@ export interface AppMessageArgs {
   'Forum.clear'?: Record<string, never>;
   'Forum-clearFilters'?: Record<string, never>;
   'Forum.clearFilters'?: Record<string, never>;
+  'Forum-tagFilter'?: Record<string, never>;
+  'Forum.tagFilter'?: Record<string, never>;
+  'Forum-clearTag'?: Record<string, never>;
+  'Forum.clearTag'?: Record<string, never>;
   'Forum-clearSearch'?: Record<string, never>;
   'Forum.clearSearch'?: Record<string, never>;
   'Forum-close'?: Record<string, never>;
@@ -2042,6 +2058,14 @@ export interface AppMessageArgs {
   'Forum.minimize'?: Record<string, never>;
   'Forum-morePostsToEnd'?: Record<string, never>;
   'Forum.morePostsToEnd'?: Record<string, never>;
+  'Forum-postNumber'?: Record<string, never>;
+  'Forum.postNumber'?: Record<string, never>;
+  'Forum-jumpToPost'?: Record<string, never>;
+  'Forum.jumpToPost'?: Record<string, never>;
+  'Forum-continueToPost'?: Record<string, never>;
+  'Forum.continueToPost'?: Record<string, never>;
+  'Forum-postUnavailable'?: Record<string, never>;
+  'Forum.postUnavailable'?: Record<string, never>;
   'Forum-newReply'?: Record<string, never>;
   'Forum.newReply'?: Record<string, never>;
   'Forum-newTopic'?: Record<string, never>;
@@ -3251,6 +3275,10 @@ export interface AppMessages {
   'Forum.clear': Record<string, never>;
   'Forum-clearFilters': Record<string, never>;
   'Forum.clearFilters': Record<string, never>;
+  'Forum-tagFilter': Record<string, never>;
+  'Forum.tagFilter': Record<string, never>;
+  'Forum-clearTag': Record<string, never>;
+  'Forum.clearTag': Record<string, never>;
   'Forum-clearSearch': Record<string, never>;
   'Forum.clearSearch': Record<string, never>;
   'Forum-close': Record<string, never>;
@@ -3351,6 +3379,14 @@ export interface AppMessages {
   'Forum.minimize': Record<string, never>;
   'Forum-morePostsToEnd': Record<string, never>;
   'Forum.morePostsToEnd': Record<string, never>;
+  'Forum-postNumber': Record<string, never>;
+  'Forum.postNumber': Record<string, never>;
+  'Forum-jumpToPost': Record<string, never>;
+  'Forum.jumpToPost': Record<string, never>;
+  'Forum-continueToPost': Record<string, never>;
+  'Forum.continueToPost': Record<string, never>;
+  'Forum-postUnavailable': Record<string, never>;
+  'Forum.postUnavailable': Record<string, never>;
   'Forum-newReply': Record<string, never>;
   'Forum.newReply': Record<string, never>;
   'Forum-newTopic': Record<string, never>;

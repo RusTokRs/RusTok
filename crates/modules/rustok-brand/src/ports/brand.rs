@@ -107,7 +107,8 @@ pub trait BrandReadPort: Send + Sync {
         locale: Option<&str>,
     ) -> BrandResult<Vec<BrandDto>>;
 
-    /// Lists active brands scoped to a specific category.
+    /// Lists active brands scoped to a specific tenant and category.
+    /// Featured memberships come first, followed by slug and id ordering.
     async fn list_brands_for_category(
         &self,
         tenant_id: Uuid,

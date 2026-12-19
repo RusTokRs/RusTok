@@ -86,11 +86,13 @@ Native type-system review also detects exact repeated simple generic bounds (inc
 
 Native concurrency review also detects qualified unbounded channel constructors, immediate PoisonError::into_inner recovery on qualified standard lock acquisitions, runtime and OS thread construction in repeated loop regions, empty or spin-only async loop bodies, and a narrow immediate Result retry loop. These candidates do not prove absent backpressure, invalid protected state, unbounded concurrency, or lack of an operation-internal retry budget.
 
-Native lifecycle and failure review also recognizes qualified blocking calls and explicit panic/assertion sites in Drop bodies, direct abort or by-value timeout of a qualified spawn_blocking handle, and direct ok() conversion of qualified standard filesystem results. Eager fallback evaluation is imported from Clippy when requested, not scanned natively. These are local review candidates; deferred bodies, general cancellation ownership, external deadlines and error recovery require more context.
+Native lifecycle and failure review also recognizes qualified blocking calls and explicit panic/assertion sites in Drop bodies, direct abort or by-value timeout of a qualified spawn_blocking handle, and direct ok() conversion of qualified standard filesystem results. Eager fallback evaluation is imported from Clippy when requested, not scanned natively. Incompatible String-taking `map_err` functions are likewise imported only when confirmed by rustc. These are local review candidates; deferred bodies, general cancellation ownership, external deadlines and error recovery require more context.
 
 Native iterator and transformation review also recognizes cloning before filtering, count comparisons used only for existence or for a literal
 Unicode scalar maximum, adjacent same-receiver sorts, local typed Vec sorting immediately before endpoint consumption, direct serde_json round trips, and formatted string-prefix rebuilding in loops. Intermediate Vec collection review includes direct chain/zip arguments and
-direct single-space joins of Unicode whitespace tokens. The adapter rule
+direct single-space joins of Unicode whitespace tokens. It also covers a
+named delimiter split immediately checked for a small fixed number of
+parts when the checked branch or predicate then reads the parts. The adapter rule
 also detects exact empty-token filters or standard trimming that a
 whitespace split already makes redundant. These are local
 candidates; iterator effects, tie ordering, conversion validation and actual
@@ -99,7 +101,10 @@ literal replacements with distinct outputs, without suggesting that their
 order or cascading behavior can be changed. The filter-normalization rule reports
 captured option text trimmed and lowercased anew for each row in a direct
 `iter().filter` closure. Row-derived terms and already-normalized captures
-are not reported by that rule.
+are not reported by that rule. JSON clone-for-status review is limited to
+qualified deserialization of an explicit clone where the result is
+immediately reduced to `is_ok()` or `is_err()`. It does not assume that
+borrowing is always cheaper or that custom visitors behave identically.
 
 Native memory review also recognizes directly discarded Box/Rc/Arc into_raw results, immediately forgotten fresh owners, immediate raw ownership and ManuallyDrop round trips, repeated literal byte-array zero fills, and empty or literal-only unsafe blocks. The MaybeUninit proof rule distinguishes immediate uninit/assume_init from other initialization audit candidates. These checks do not resolve allocator contracts, pointer provenance, aliasing, type validity or arbitrary ownership flow.
 
@@ -111,7 +116,7 @@ Native abstraction review also recognizes attribute-free private argument-free c
 
 Native I/O review additionally recognizes adjacent literal-URL reqwest GET requests awaited into distinct bindings, fixed-path file reads or opens in loops, qualified file durability sync calls in loops, and direct full-buffer reads on freshly opened files or connected TCP streams. The client-reuse check also covers repeated reqwest convenience get calls. These candidates do not establish request independence, file immutability, actual byte budgets or the required durability contract.
 
-Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures, and a narrow contains-before-push deduplication loop. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
+Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures, and a narrow contains-before-push deduplication loop. A repeated lookup rule flags first-statement key searches that revisit a captured collection for each mapped item. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
 
 Native contract review additionally recognizes constant boolean validation/admission predicates with explicitly ignored inputs, unconditional empty lookup results, private direct forwarding functions, and constant map_err replacements that discard the source. Ignored-input unit success review also covers narrow operation-shaped implementation methods. Intentional no-op providers, redaction, adapter boundaries and owner contracts still require review.
 

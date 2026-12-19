@@ -160,6 +160,102 @@ impl NotificationSourceProvider for AllowSource {
 }
 
 #[tokio::test]
+async fn storefront_read_deadline_bounds_open_policy_wait() {
+    struct PendingPolicy(Arc<AtomicBool>);
+
+    #[async_trait]
+    impl NotificationRecipientPolicy for PendingPolicy {
+        async fn evaluate(
+            &self,
+            _request: NotificationRecipientPolicyRequest,
+        ) -> Result<NotificationRecipientPolicyDecision, NotificationRecipientPolicyError> {
+            self.0.store(true, Ordering::SeqCst);
+            std::future::pending().await
+        }
+    }
+
+    let db = setup().await;
+    let tenant = Uuid::from_u128(1);
+    let user = Uuid::from_u128(2);
+    let notification_id = Uuid::from_u128(3);
+    insert_tenant(&db, tenant).await;
+    insert_user(&db, tenant, user).await;
+    seed_notification(
+        &db,
+        notification_id,
+        tenant,
+        user,
+        GROUP_A,
+        Uuid::from_u128(4),
+        NotificationState::Unread,
+        fixed_time(),
+    )
+    .await;
+
+    let policy_started = Arc::new(AtomicBool::new(false));
+    let mut registry = NotificationSourceRegistry::default();
+    registry.register(AllowSource).unwrap();
+    let port = NotificationInboxStorefrontService::new(
+        db.clone(),
+        Arc::new(registry),
+        Arc::new(PendingPolicy(Arc::clone(&policy_started))),
+    );
+    let error = tokio::time::timeout(
+        Duration::from_secs(2),
+        port.authorize_open(
+            read_context(tenant, user).with_deadline(Duration::from_millis(100)),
+            NotificationInboxStorefrontOpenRequest { notification_id },
+        ),
+    )
+    .await
+    .expect("the port itself must enforce the shorter open deadline")
+    .expect_err("open must not return a route while the owner is pending");
+    assert!(policy_started.load(Ordering::SeqCst));
+    assert_eq!(error.kind, PortErrorKind::Timeout);
+    assert_eq!(error.code, "notifications.storefront.open_deadline");
+    assert!(error.retryable);
+    assert_eq!(
+        load_notification(&db, notification_id).await.state,
+        NotificationState::Unread
+    );
+    assert_eq!(delivery_count(&db, tenant).await, 0);
+}
+
+#[tokio::test]
+async fn storefront_read_deadline_bounds_consent_pool_wait() {
+    use sea_orm::TransactionTrait as _;
+
+    let db = setup().await;
+    let tenant = Uuid::from_u128(1);
+    let user = Uuid::from_u128(2);
+    insert_tenant(&db, tenant).await;
+    insert_user(&db, tenant, user).await;
+    let port = service(db.clone());
+    let held = db.begin().await.expect("reserve the only connection");
+
+    let error = tokio::time::timeout(
+        Duration::from_secs(2),
+        port.mention_email_consent(
+            read_context(tenant, user).with_deadline(Duration::from_millis(30)),
+        ),
+    )
+    .await
+    .expect("the port itself must enforce the shorter consent deadline")
+    .expect_err("waiting for storage must not look like absent consent");
+    assert_eq!(error.kind, PortErrorKind::Timeout);
+    assert_eq!(error.code, "notifications.storefront.consent_deadline");
+    assert!(error.retryable);
+
+    held.rollback().await.expect("release the connection");
+    assert_eq!(
+        port.mention_email_consent(read_context(tenant, user))
+            .await
+            .unwrap(),
+        MentionEmailConsent::default(),
+    );
+}
+
+#[tokio::test]
 async fn mention_email_consent_is_explicit_scoped_and_revision_bound() {
     let db = setup().await;
     let tenant = Uuid::from_u128(1);

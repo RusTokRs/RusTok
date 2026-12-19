@@ -23,7 +23,8 @@ export async function renderForumIndex(locale: string, resolvedSearchParams: Sec
       ? resolvedSearchParams.reply
       : null;
 
-  const isBaseView = !['category', 'topic', 'reply', 'view', 'search', 'tab', 'page']
+  const tagId = typeof resolvedSearchParams.tag === 'string' ? resolvedSearchParams.tag : null;
+  const isBaseView = !['category', 'topic', 'reply', 'tag', 'view', 'search', 'tab', 'page']
     .some((key) => Object.hasOwn(resolvedSearchParams, key));
 
   return (
@@ -31,7 +32,7 @@ export async function renderForumIndex(locale: string, resolvedSearchParams: Sec
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
         {languageLinks}
         <ForumSection
-          key={JSON.stringify([locale, category, topic, reply, view])}
+          key={JSON.stringify([locale, category, topic, reply, tagId, view])}
           tenantId={tenantId}
           tenantSlug={tenantSlug}
           locale={locale}
@@ -39,6 +40,7 @@ export async function renderForumIndex(locale: string, resolvedSearchParams: Sec
           initialCategoryId={category}
           initialTopicId={topic}
           initialReplyId={reply}
+          initialTagId={tagId}
           initialView={view}
           sectionHome={isBaseView ? (
             <Suspense fallback={null}>

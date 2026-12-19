@@ -119,6 +119,7 @@ impl ForumContentQuery {
         search: Option<String>,
         order: Option<crate::ForumTopicListOrder>,
         #[graphql(default)] solved_only: bool,
+        tag_id: Option<Uuid>,
     ) -> Result<ForumTopicPage> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -148,6 +149,7 @@ impl ForumContentQuery {
             search,
             order,
             solved_only,
+            tag_id,
             category_id,
             status: None,
             locale: Some(locale.clone()),
@@ -808,6 +810,7 @@ fn map_topic_response(
         status: topic.status,
         is_deleted: topic.is_deleted,
         tags: topic.tags,
+        tag_terms: topic.tag_terms.into_iter().map(Into::into).collect(),
         channel_slugs: topic.channel_slugs,
         vote_score: topic.vote_score,
         current_user_vote: topic.current_user_vote,

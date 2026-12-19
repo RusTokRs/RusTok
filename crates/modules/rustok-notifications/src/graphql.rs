@@ -653,6 +653,23 @@ mod tests {
     }
 
     #[test]
+    fn open_deadline_is_a_retryable_graphql_error() {
+        let error = map_port_error(PortError::timeout(
+            "notifications.storefront.open_deadline",
+            "internal deadline diagnostic",
+        ));
+        assert_eq!(error.message, PUBLIC_UNAVAILABLE_MESSAGE);
+        assert_eq!(
+            extension_json(&error, "code"),
+            Some(serde_json::json!("NOTIFICATION_INBOX_UNAVAILABLE")),
+        );
+        assert_eq!(
+            extension_json(&error, "retryable"),
+            Some(serde_json::json!(true)),
+        );
+    }
+
+    #[test]
     fn unavailable_open_decision_never_exposes_a_route() {
         let decision = map_open_decision(NotificationInboxStorefrontOpenDecision::Unavailable);
         assert_eq!(

@@ -667,6 +667,183 @@ Search 7 and Translation 4. Replay with `hygiene --path <admin-source>
 parse, and Brand/Billing have no candidates. The preceding default
 diagnostics are unchanged. The focused matcher and catalog tests pass.
 
+#### Code quality: a cloned JSON tree used only for parse status
+
+At `42a339ee15365ae4f06cbb649e6089d68b059144`, Fly checks whether
+runtime catalog entries decode successfully after cloning their JSON in
+`crates/ui/fly/src/fragment.rs:509,512,515,564,567,570` and
+`crates/ui/fly/src/id_reference.rs:371,374,377`. The current value stays
+available to the caller. SEO tests the same shape on a borrowed job's
+`input_payload` at `crates/modules/rustok-seo/src/services/bulk.rs:4261`.
+Fly's `binding.rs:84` consumes the actual decoded value, not just its
+status; similarly, the conversions at `fragment.rs:596,609,620` retain
+their decoded values. None are candidates for this check.
+
+Reproduce the compiler comparison by copying the three Fly runtime
+types and their Serde derives from `binding.rs` and `dynamic.rs` into an
+isolated edition-2024 package. Wrap the exact calls with
+`entry: &mut Value` or `entry: &&Value` as in the repository. For SEO,
+retain the borrowed struct field of type `serde_json::Value` and use the
+same Serde-derived payload shape (`SeoTargetSlug` stubbed as a string).
+Seed the probe's lockfile from the workspace to retain Serde 1.0.229
+and serde_json 1.0.157. Run `cargo clippy --lib --message-format=json`
+with Rust 1.100.1, then repeat with `-W clippy::all -W clippy::pedantic
+-W clippy::nursery -W clippy::redundant_clone -W clippy::clone_on_copy
+-W clippy::unnecessary_to_owned`. Neither profile diagnosed the JSON
+clones. A direct `filter().next()` control establishes that Clippy ran;
+`value.clone().len()` on an owned string emits `redundant_clone` in the
+expanded profile.
+
+A release-mode allocator probe used the copied `RuntimeBinding` type
+and a valid fixture containing an extension with 1,000 strings. Both
+paths accepted it; clone + owned deserialization made 3,039 allocation
+calls, and deserializing the borrowed value made 1,023. Both rejected
+the missing-required-field case and a large scalar string. JSON null
+had the same cost on both paths. This is not a performance result for
+all valid payloads, nor evidence that all custom visitors are equivalent.
+
+`P-RUST-JSON-CLONE-FOR-STATUS` retains only this direct AST shape:
+the qualified call consumes a clone of a local, a dereferenced local,
+or a direct local field; the result is immediately reduced to
+`is_ok()` or `is_err()`. The finding points to the clone method.
+It does not replace decoding with weaker shape validation or edit
+application code.
+
+The default CLI gained exactly ten findings across the selected files:
+six in Fly's fragment handling, three in its ID remapping, and one in
+SEO bulk import. The existing diagnostics and AST coverage did not
+change. Repeat with `hygiene --path <file> --rule
+P-RUST-JSON-CLONE-FOR-STATUS --json`. The two focused matcher and
+catalog regressions passed.
+
+#### Code quality: unbounded split work before a fixed part count
+
+At `e34e8cd836c16f17b124d0d1e7872bca8981c698` the Forms validators
+in `crates/ui/rustok-ui-forms/src/validation.rs:421,449,477,506`
+collect all delimiter-separated parts before testing an exact small
+count. Forum admin's `looks_like_uuid` helper uses the same pattern
+in the slug rename, merge, split, fork and reply-range models. This
+is a collection cost check, not an opinion about what values these
+validators should accept.
+
+An isolated Rust 1.100.1 edition-2024 probe copied the four Forms
+functions and the Forum slug helper verbatim, stubbing only
+`FieldError::new`. Run `clippy-driver --edition=2024 --crate-type=lib
+--emit=metadata --error-format=json` with defaults, then with
+`-W clippy::all -W clippy::pedantic -W clippy::nursery
+-W clippy::needless_collect -W clippy::manual_split_once
+-W clippy::iter_count`. No diagnostic addressed the split
+materialization; several addressed unrelated nested if statements.
+The direct length-only `value.split('-').collect::<Vec<_>>().len()`
+control emitted `needless_collect` in the expanded profile.
+
+On a synthetic input of 100,000 separators, an optimized replay of
+the Forms date parser made 16 allocation calls requesting 4,194,240
+bytes cumulatively (not peak live memory), then rejected the string.
+A scratch bounded parser that read at most four parts rejected it
+with no allocation. Both versions agreed on the sampled valid and
+invalid values, including leading/trailing whitespace, extra and
+empty segments and non-ASCII input. The scratch parser is not an
+application change or a general validation equivalence proof.
+
+Existing `P-RUST-INTERMEDIATE-COLLECT` now recognizes an adjacent
+explicit Vec binding created by a direct literal-delimiter split,
+followed by a leading exact count (1–16, or two accepted counts)
+and a separate indexing or iteration use of those parts in the
+checked expression or branch. Bounded `splitn`, dynamic counts,
+length-only users and shadowed bindings are excluded from the new
+shape. The application code is untouched.
+
+The scoped CLI comparison across eight files found nine new findings:
+four in Forms and five in the Forum admin models. Fly's variable-arity
+locale parser stayed quiet and Pages retained its existing whitespace
+join finding unchanged. All eight parsed, and the previous findings
+were unchanged. Run `hygiene --path <file> --rule
+P-RUST-INTERMEDIATE-COLLECT --json` to reproduce. Both the new matcher
+test and existing whitespace-join regression passed.
+
+#### Code quality: a captured collection searched for each mapped key
+
+At `ff4785566b95f4dd7168268d2940c6bc204b13ba`, Product's axis
+label helpers in `crates/modules/rustok-product/admin/src/core/variant_axes.rs:247`
+and `combinations.rs:143` search a slice for each mapped value.
+The same cost shape appears in Pages' required-locale lookup
+(`crates/modules/rustok-pages/src/services/page/artifact_set.rs:393`),
+Storefront section links (`apps/storefront/src/section_routes.rs:88`)
+and Admin's installed-module lookup
+(`apps/admin/src/features/modules/components/modules_list.rs:2495`).
+Indexed overrides in Product's
+`crates/modules/rustok-product/src/services/catalog/storefront_attributes.rs:154`
+and indexed summaries in Forum's
+`crates/modules/rustok-forum/src/services/read_model_owner.rs:346`
+are negative controls.
+
+The isolated compiler probe preserved the expressions and used typed
+string keys, standard slice/Vec iterators and small row structs.
+With Rust 1.100.1, run `clippy-driver --edition=2024 --crate-type=lib
+--emit=metadata --error-format=json` at defaults and then with
+`-W clippy::all -W clippy::pedantic -W clippy::nursery -W clippy::manual_find
+-W clippy::manual_contains -W clippy::search_is_some -W clippy::filter_next`.
+Both profiles report `manual_contains` for the
+`items.iter().any(|item| *item == key)` control. Neither reports the
+repeated linear search; some report unrelated projection style in
+the reduced fixture.
+
+A synthetic two-sided scaling probe used the Product key-comparison
+pattern with 2,000 rows and 2,000 misses. It counted 4,000,000 equality
+calls; a first-match BTreeMap replay took 89,360 ordering comparisons
+including index construction. It also checked repeated keys, misses
+and output order. Comparison counts are not end-to-end timings; the
+result does not imply a benefit for small input or changing the code
+automatically.
+
+`P-RUST-REPEATED-LINEAR-LOOKUP` currently admits only direct
+iter/into_iter mapping or filter-mapping, with a leading local
+initializer searching a captured local through iter().find() and
+a simple equality of the two items or their fields. Short chains
+consuming the found item may wrap the initializer. The rule does not
+resolve custom iterators, infer cardinality or change app logic.
+
+The scoped CLI comparison gained exactly five findings across the
+seven witness/control files above. All previous diagnostics were
+unchanged and every file parsed. Reproduce with `hygiene --path <file>
+--rule P-RUST-REPEATED-LINEAR-LOOKUP --json`. Matcher and catalog
+regressions passed.
+
+#### Code quality: remove name-only warnings for error mapping
+
+At input `7e5f2c785214bcfb57c7a4910233a446b4d4e7b0` the lexical
+matcher reported `.map_err(Constructor)` based on a handful of names.
+The four live matches examined were all well typed: Events
+`event_dlq_duplicate_alert_observer.rs:422,460` maps parsers returning
+`Result<_, String>` into `Error::Validation(String)`; Server
+`module_lifecycle.rs:461` and `app_runtime.rs:886` also map producers
+whose declared error is `String`. The match is not a type error
+merely because the call occurs behind a feature. The copied Events
+parsers and mappings compiled in an isolated edition-2024 package.
+Pinned Clippy reported nothing on those mappings at defaults or
+with `clippy::all`, `pedantic`, `nursery` and `redundant_closure`.
+
+Keep the existing `P-MAP-ERR-STRING-CONVERSION-MISMATCH` ID, but
+only import typed Rust diagnostics. Rust 1.100.1 JSON uses E0631
+with child notes naming the bound in `Result::<T, E>::map_err`
+and the found function signature. Require both the bound and a
+single by-value `String` parameter in that signature. Other E0631
+sites, non-String mapper parameters and missing detail are not
+classified. Other compiler errors, including conversion-bound
+failures, stay with Cargo; the adapter does not invent a finding
+if they do not carry the specific evidence. No compiler invocation,
+lint-level change, CI change or application edit was added to Doctor.
+
+The default CLI loses exactly four findings in the three witness
+files, with other diagnostics and AST coverage unchanged. A real
+`cargo check --message-format=json` capture with five E0631 errors
+produces exactly two Doctor findings: single-line and multiline
+`map_err` calls with incompatible String constructors. The unrelated
+`Result::map`, an `Option::map` on the same line as a valid
+`map_err`, and the numeric constructor are not classified. The
+focused import and catalog regressions passed; no full CI was run.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.
@@ -1426,7 +1603,7 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-JSON-DECODE-DEFAULT` | `L::check_rules` | `examples::detects_direct_json_decode_defaults_without_flagging_handled_errors` |
 | `P-LINT-SUPPRESSION` | `S::check_lint_level` | `examples::detects_lint_suppressions_by_scope_and_reason`; `examples::reports_test_skips_that_exit_successfully`; +2 named references |
 | `P-LOSSY-JSON-NUMBER` | `L::check_rules` | No direct ID match; review fixtures |
-| `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Cargo diagnostic adapter: rustc E0631 with map_err/String notes | `cli::string_map_err_reports_only_compiler_confirmed_mismatches` |
 | `P-MIGRATION-PANIC` | `L::add`, `L::scan_crate_source_with_status` | No direct ID match; review fixtures |
 | `P-RUST-ALLOCATING-SORT-KEY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-BOOLEAN-PARAMETER-TRAP` | `R::check_boolean_arguments` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |

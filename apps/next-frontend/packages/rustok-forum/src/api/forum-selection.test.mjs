@@ -57,6 +57,7 @@ for (const [name, constant, resultKey] of [
       search: 'запрос',
       order: 'TOP',
       solvedOnly: true,
+      tagId: '550e8400-e29b-41d4-a716-446655440000',
     };
     const first = await load(options);
     const second = await load({ ...options, after: first.nextCursor });
@@ -67,7 +68,7 @@ for (const [name, constant, resultKey] of [
     );
     for (const { query, tenant, token, variables } of calls) {
       assert.match(query, /\$order: ForumTopicListOrder/);
-      for (const field of ['search', 'order', 'solvedOnly'])
+      for (const field of ['search', 'order', 'solvedOnly', 'tagId'])
         assert.ok(query.includes(`${field}: $${field}`));
       assert.equal(tenant, 'shop');
       assert.equal(token, 'signed');
@@ -81,6 +82,7 @@ for (const [name, constant, resultKey] of [
           search: 'запрос',
           order: 'TOP',
           solvedOnly: true,
+          tagId: '550e8400-e29b-41d4-a716-446655440000',
           [name.includes('Unread') ? 'limit' : 'perPage']: undefined,
         },
       );

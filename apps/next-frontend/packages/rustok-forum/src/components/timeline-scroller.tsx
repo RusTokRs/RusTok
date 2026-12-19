@@ -1,9 +1,9 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { ChevronUp, ChevronDown } from 'lucide-react';
 import { useTranslations } from '@rustok/next-fluent';
-import type { ThreadPostTarget } from './thread-navigation';
+import { parseThreadPostNumber, type ThreadPostTarget } from './thread-navigation';
 
 interface TimelineScrollerProps {
   currentPost: number;
@@ -11,6 +11,8 @@ interface TimelineScrollerProps {
   onJumpToPost?: (postNumber: ThreadPostTarget) => void;
   isNavigating?: boolean;
   compact?: boolean;
+  pendingPost?: number;
+  postUnavailable?: boolean;
 }
 
 export function TimelineScroller({
@@ -19,9 +21,14 @@ export function TimelineScroller({
   onJumpToPost,
   isNavigating = false,
   compact = false,
+  pendingPost,
+  postUnavailable = false,
 }: TimelineScrollerProps) {
   const forum = useTranslations('Forum');
-  if (totalPosts <= 1) return null;
+  const [input, setInput] = useState('');
+  const target = parseThreadPostNumber(input);
+  const disabled = isNavigating || !onJumpToPost;
+  if (totalPosts <= 1 && !postUnavailable && pendingPost === undefined) return null;
 
   const percentage = Math.min(
     100,
@@ -73,6 +80,27 @@ export function TimelineScroller({
       >
         <ChevronDown className="h-4 w-4" />
       </button>
+      <form className="flex w-full max-w-36 flex-col gap-1" onSubmit={(event) => {
+        event.preventDefault();
+        if (!disabled && target !== undefined) onJumpToPost?.(target);
+      }}>
+        <input type="text" inputMode="numeric" pattern="[0-9]+" required
+          aria-label={forum('postNumber')} placeholder={forum('postNumber')}
+          value={input} onChange={(event) => setInput(event.currentTarget.value)}
+          disabled={disabled}
+          className="w-full min-w-0 rounded-lg border border-border bg-background px-2 py-1 text-xs disabled:opacity-60" />
+        <button type="submit" disabled={disabled || target === undefined}
+          className="rounded-lg border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-60">
+          {forum('jumpToPost')}
+        </button>
+        {pendingPost !== undefined && (
+          <button type="button" disabled={disabled} onClick={() => onJumpToPost?.(pendingPost)}
+            className="rounded-lg px-2 text-xs text-primary hover:underline disabled:opacity-60">
+            {forum('continueToPost')}
+          </button>
+        )}
+        {postUnavailable && <p role="status" className="text-center text-xs text-muted-foreground">{forum('postUnavailable')}</p>}
+      </form>
     </aside>
   );
 }

@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 use crate::model::{
     CreateStorefrontForumReplyDraft, CreateStorefrontForumTopicDraft, StorefrontForumComposerQuote,
     StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind,
@@ -213,6 +215,7 @@ pub(crate) enum ForumReplyNavigation {
     NextPage,
     End,
     Reply(Uuid),
+    Post(NonZeroUsize),
 }
 
 /// One user gesture may follow a bounded number of opaque owner cursors.
@@ -226,9 +229,9 @@ impl ForumReplyCursorWalk {
         Self {
             remaining: match target {
                 ForumReplyNavigation::NextPage => 1,
-                ForumReplyNavigation::End | ForumReplyNavigation::Reply(_) => {
-                    MAX_THREAD_NAVIGATION_PAGES
-                }
+                ForumReplyNavigation::End
+                | ForumReplyNavigation::Reply(_)
+                | ForumReplyNavigation::Post(_) => MAX_THREAD_NAVIGATION_PAGES,
             },
             requested: Default::default(),
         }
@@ -247,7 +250,22 @@ impl ForumReplyCursorWalk {
     }
 }
 
-pub(crate) fn thread_reply_id(value: &str) -> Option<Uuid> {
+pub(crate) fn thread_post_number(value: &str) -> Option<NonZeroUsize> {
+    let value = value.trim();
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value
+        .parse::<u32>()
+        .ok()
+        .and_then(|number| NonZeroUsize::new(number as usize))
+}
+
+pub(crate) fn thread_reply_index(post: NonZeroUsize) -> Option<usize> {
+    post.get().checked_sub(2)
+}
+
+pub(crate) fn forum_query_uuid(value: &str) -> Option<Uuid> {
     let id = Uuid::parse_str(value).ok()?;
     (!id.is_nil() && id.to_string().eq_ignore_ascii_case(value)).then_some(id)
 }
@@ -466,15 +484,44 @@ mod tests {
     }
 
     #[test]
+    fn reply_cursor_walk_validates_one_based_post_numbers_and_budget() {
+        for invalid in [
+            "",
+            "0",
+            "-1",
+            "+2",
+            "1.5",
+            "2e3",
+            "2 3",
+            "4294967296",
+            "999999999999999999999999",
+        ] {
+            assert_eq!(thread_post_number(invalid), None);
+        }
+        let opening = thread_post_number("1").unwrap();
+        assert_eq!(thread_reply_index(opening), None);
+        let second = thread_post_number("02").unwrap();
+        assert_eq!(thread_reply_index(second), Some(0));
+        let target = thread_post_number(" 32 ").unwrap();
+        assert_eq!(thread_reply_index(target), Some(30));
+
+        let mut walk = ForumReplyCursorWalk::new(ForumReplyNavigation::Post(target));
+        for index in 0..MAX_THREAD_NAVIGATION_PAGES {
+            assert!(walk.request(&index.to_string()));
+        }
+        assert!(!walk.request("continuation"));
+    }
+
+    #[test]
     fn reply_cursor_walk_accepts_canonical_reply_links_only() {
         let id = "550e8400-e29b-41d4-a716-446655440000";
-        assert_eq!(thread_reply_id(id).unwrap().to_string(), id);
-        assert!(thread_reply_id(&id.to_uppercase()).is_some());
-        assert!(thread_reply_id("00000000-0000-0000-0000-000000000000").is_none());
-        assert!(thread_reply_id(&id.replace('-', "")).is_none());
-        assert!(thread_reply_id(&format!("{id}&extra=1")).is_none());
+        assert_eq!(forum_query_uuid(id).unwrap().to_string(), id);
+        assert!(forum_query_uuid(&id.to_uppercase()).is_some());
+        assert!(forum_query_uuid("00000000-0000-0000-0000-000000000000").is_none());
+        assert!(forum_query_uuid(&id.replace('-', "")).is_none());
+        assert!(forum_query_uuid(&format!("{id}&extra=1")).is_none());
         let mut walk =
-            ForumReplyCursorWalk::new(ForumReplyNavigation::Reply(thread_reply_id(id).unwrap()));
+            ForumReplyCursorWalk::new(ForumReplyNavigation::Reply(forum_query_uuid(id).unwrap()));
         for index in 0..MAX_THREAD_NAVIGATION_PAGES {
             assert!(walk.request(&index.to_string()));
         }

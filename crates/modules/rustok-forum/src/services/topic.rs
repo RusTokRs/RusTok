@@ -274,7 +274,7 @@ struct TopicTranslationUpsertInput {
 
 struct TopicResponseParts {
     channel_slugs: Vec<String>,
-    tags: Vec<String>,
+    tag_terms: Vec<crate::dto::TopicTag>,
     metadata: Value,
     vote_summary: VoteSummary,
     is_subscribed: bool,
@@ -465,8 +465,8 @@ impl TopicService {
                 fallback_locale.as_deref(),
             )
             .await?;
-        let tags = self
-            .load_topic_tags(tenant_id, topic.id, &locale, fallback_locale.as_deref())
+        let tag_terms = self
+            .load_topic_tag_terms(tenant_id, topic.id, &locale, fallback_locale.as_deref())
             .await?;
         let solution_reply_id = self.load_solution_reply_id(tenant_id, topic_id).await?;
         let vote_summary = VoteService::new(self.db.clone())
@@ -484,7 +484,7 @@ impl TopicService {
             translations,
             TopicResponseParts {
                 channel_slugs,
-                tags,
+                tag_terms,
                 metadata,
                 vote_summary,
                 is_subscribed,
@@ -953,13 +953,13 @@ impl TopicService {
             .map(|solution| solution.reply_id))
     }
 
-    async fn load_topic_tags(
+    async fn load_topic_tag_terms(
         &self,
         tenant_id: Uuid,
         topic_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
-    ) -> ForumResult<Vec<String>> {
+    ) -> ForumResult<Vec<crate::dto::TopicTag>> {
         let term_ids = forum_topic_tag::Entity::find()
             .filter(forum_topic_tag::Column::TenantId.eq(tenant_id))
             .filter(forum_topic_tag::Column::TopicId.eq(topic_id))
@@ -986,10 +986,18 @@ impl TopicService {
             .await?;
         let mut tags = term_ids
             .into_iter()
-            .filter_map(|term_id| resolved_names.get(&term_id).cloned())
+            .filter_map(|id| {
+                resolved_names.get(&id).map(|name| crate::dto::TopicTag {
+                    id,
+                    name: name.clone(),
+                })
+            })
             .collect::<Vec<_>>();
-        tags.sort();
-        tags.dedup();
+        tags.sort_by(|left, right| {
+            left.name
+                .cmp(&right.name)
+                .then_with(|| left.id.cmp(&right.id))
+        });
         Ok(tags)
     }
 
@@ -1485,6 +1493,12 @@ fn to_topic_response(
     let quote_revision_id = revision.map(ToString::to_string);
     let body = project_stored_discussion(&body.body)?;
 
+    let mut tags = parts
+        .tag_terms
+        .iter()
+        .map(|term| term.name.clone())
+        .collect::<Vec<_>>();
+    tags.dedup(); // Terms are already ordered by label and ID.
     Ok(TopicResponse {
         quote_revision_id,
         saved_quotes,
@@ -1509,7 +1523,8 @@ fn to_topic_response(
         body_plain_text: body.plain_text,
         metadata: parts.metadata,
         status: topic.status.to_string(),
-        tags: parts.tags,
+        tags,
+        tag_terms: parts.tag_terms,
         channel_slugs: parts.channel_slugs,
         vote_score: parts.vote_summary.score,
         current_user_vote: parts.vote_summary.current_user_vote,
@@ -2301,6 +2316,11 @@ impl TopicService {
         if let Some(category_id) = filter.category_id {
             select = select.filter(forum_topic::Column::CategoryId.eq(category_id));
         }
+        if let Some(tag_id) = filter.tag_id {
+            select = select.filter(
+                forum_topic::Column::Id.in_subquery(tenant_topic_tag_subquery(tenant_id, tag_id)),
+            );
+        }
         if let Some(status) = filter.status {
             select = select.filter(forum_topic::Column::Status.eq(status));
         }
@@ -2353,6 +2373,11 @@ impl TopicService {
             .filter(forum_topic::Column::Status.eq(TopicStatus::Open));
         if let Some(category_id) = filter.category_id {
             select = select.filter(forum_topic::Column::CategoryId.eq(category_id));
+        }
+        if let Some(tag_id) = filter.tag_id {
+            select = select.filter(
+                forum_topic::Column::Id.in_subquery(tenant_topic_tag_subquery(tenant_id, tag_id)),
+            );
         }
         if !hidden_category_ids.is_empty() {
             select = select
@@ -2597,6 +2622,15 @@ fn apply_tenant_scoped_storefront_channel_filter(
     };
 
     select.filter(condition)
+}
+
+fn tenant_topic_tag_subquery(tenant_id: Uuid, tag_id: Uuid) -> SelectStatement {
+    Query::select()
+        .column(forum_topic_tag::Column::TopicId)
+        .from(forum_topic_tag::Entity)
+        .and_where(forum_topic_tag::Column::TenantId.eq(tenant_id))
+        .and_where(forum_topic_tag::Column::TermId.eq(tag_id))
+        .to_owned()
 }
 
 fn tenant_topic_channel_access_subquery(tenant_id: Uuid) -> SelectStatement {

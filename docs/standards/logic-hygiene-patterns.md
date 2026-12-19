@@ -2805,15 +2805,11 @@ specific rule uses syntax and does not expand macros.
 
 ---
 
-### Pattern 44: Erased Error Display in Function-Pointer MapErr (`P-MAP-ERR-STRING-CONVERSION-MISMATCH`)
-* **Category:** Type Safety & Error Propagation. **Dimension:** Branch completeness & typed errors.
-* **Problem:** Passing an error variant or constructor function expecting `String` (e.g. `.map_err(AiError::Validation)`, `.map_err(async_graphql::Error::new)`, `.map_err(Error::BadRequest)`, `.map_err(Error::Cache)`) directly as a function pointer to `.map_err(...)` when the source error type `E` implements `Display` or `std::error::Error`, but does NOT implement `Into<String>`.
-  - This passes compiler checks if the file is gated behind an inactive feature flag, but violently fails with `E0631: type mismatch in function arguments` or `E0277: the trait bound String: From<CustomError> is not satisfied` the moment the feature or downstream crate is activated.
-* **Pattern Solution:**
-  1. Implement `From<CustomError> for TargetError` to allow direct `?` propagation with zero mapping overhead.
-  2. Or write explicit closure conversions: `.map_err(|err| TargetError::Validation(err.to_string()))`.
-  3. Avoid relying on accidental implicit `String` conversions across crate boundaries.
-* **Detection:** Doctor rule `P-MAP-ERR-STRING-CONVERSION-MISMATCH`: flags `.map_err(Variant)` where `Variant` is a known `(String)` constructor passed to non-String errors.
+### Pattern 44: Incompatible String Argument to MapErr (`P-MAP-ERR-STRING-CONVERSION-MISMATCH`)
+* **Category:** Type safety and error propagation.
+* **Problem:** `Result::map_err` passes the source error to the supplied function. A constructor receiving `String` is correct when the source error already is `String`; the name of the constructor does not establish a mismatch.
+* **Review:** Use an explicit typed conversion if the errors differ. Convert the error to text only when discarding its structured information is intentional.
+* **Detection:** Doctor imports [rustc E0631](https://doc.rust-lang.org/error_codes/E0631.html) through `--cargo-diagnostics` only when rustc identifies the bound in [Result::map_err](https://doc.rust-lang.org/stable/std/result/enum.Result.html#method.map_err) and reports a found function taking `String`. Other compilation errors remain visible in Cargo; Doctor does not guess the error type from source spelling.
 
 ---
 
@@ -2889,7 +2885,7 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-SHADOW-MACRO-HIJACK` | Architecture | Modules and macros not shadowed before textual inclusion | Heuristic: earlier local shim module or format/println macro before include! |
 | `P-SPLIT-INHERENT-IMPL-HACK` | Architecture | Inherent impl blocks not mechanically split across include! files | Heuristic AST: multiple literal Rust includes in one inherent impl |
 | `P-DEV-DEP-PROD-LEAK` | Build invariants | Production code only uses dependencies declared in [dependencies] | High: dev-only dependency referenced in non-test source |
-| `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Type safety | Error variant function pointers match parameter types | Heuristic: .map_err(Constructor) with string-variant on typed error |
+| `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Type safety | Error mapper accepts the source error type | Rustc E0631 for Result::map_err with an incompatible String-taking function |
 | `P-THISERROR-SOURCE-FIELD-COLLISION` | Error derivation | `#[from]` and `#[source]` are attached to valid error variants and fields without thiserror collisions | Heuristic AST: explicit or implicit source selection of a string-shaped payload in an Error-derived struct or variant |
 | `P-LOSSY-JSON-NUMBER` | Numeric precision | Integer values and JSON numbers preserve exact precision without lossy `as f64` / `.as_f64()` casts | Heuristic: float coercion of integer types or `Value::as_f64()` comparisons |
 | `P-NIL-UUID-COMPARE` | Identity invariants | Nil UUID checks use `.is_nil()` rather than direct `==` / `!= Uuid::nil()` equality | P2 heuristic: `== Uuid::nil()` or `!= Uuid::nil()` |
@@ -4878,6 +4874,12 @@ runtime behavior. These patterns are not blanket bans.
 
 #### Allocations, collections, and memory layout
 
+### P-RUST-JSON-CLONE-FOR-STATUS — Review JSON clones used only for deserialization status
+
+- **Category:** Allocation and copying. **Failure:** `serde_json::from_value::<T>(value.clone()).is_ok()` (or `is_err()`) duplicates the input before deserializing and reduces the result to a boolean.
+- **Canonical review:** measure on accepted and rejected inputs. Borrowed deserialization may avoid copying unconsumed data, but it can allocate for the output and may call different methods on a custom Serde visitor. Preserve the same accepted input and failure behavior; do not mechanically change deserializers or replace parsing with an object-shape check.
+- **Evidence:** [serde_json::from_value](https://docs.rs/serde_json/latest/serde_json/fn.from_value.html) consumes a `Value`; [Serde's deserializer contract](https://serde.rs/impl-deserialize.html) distinguishes the visitor callbacks.
+
 ### P-RUST-CLONE-BEFORE-FILTER — Clone only surviving iterator elements when equivalent
 
 - **Category:** Iterator ownership. **Failure:** iter().cloned().filter(...) clones rejected elements as well as survivors.
@@ -4926,6 +4928,7 @@ runtime behavior. These patterns are not blanket bans.
 
 - **Category:** Allocation and iteration. **Failure:** collecting an iterator into a temporary Vec or map only to count, search, fold, join string slices, or immediately iterate it again adds allocation and memory traffic.
 - **Canonical review:** use iterator consumers such as `count`, `any`, `find`, `fold`, or a fused iterator chain when they preserve the intended semantics. Keep materialization when it is needed for reuse, stable ordering, ownership, mutation, or an API boundary.
+- **Fixed-count splits:** when a delimiter split is collected just before checking a fixed part count, the implementation can retain every part of an input it will reject. If an iterator suffices, inspect only as far as the largest accepted count plus one. Preserve the delimiter, empty final segments and all subsequent validation.
 - **Evidence:** [Clippy `needless_collect`](https://rust-lang.github.io/rust-clippy/master/index.html#needless_collect).
 
 ### P-RUST-LITERAL-REPLACE-CHAIN — Review repeated whole-string allocations
@@ -4998,6 +5001,12 @@ runtime behavior. These patterns are not blanket bans.
 
 - **Category:** Collection processing. **Failure:** filtering one sequence with a linear membership test over another can require work proportional to their length product.
 - **Canonical review:** consider a set or other suitable index if ordering, duplicates, equality and update semantics allow it.
+
+### P-RUST-REPEATED-LINEAR-LOOKUP — Review per-item searches of the same captured collection
+
+- **Category:** Algorithmic cost. **Failure:** a mapping or filter-mapping closure runs `iter().find()` over a captured collection for each outer key. With standard slice or Vec iterators this can compare every pair when keys fail to match.
+- **Canonical review:** measure the actual cardinality before adding an index. Preserve the first match for duplicate keys, missing-key semantics and outer output order. Linear search is often simpler and cheaper for a small input.
+- **Evidence:** [Iterator::find](https://doc.rust-lang.org/stable/std/iter/trait.Iterator.html#method.find) short-circuits on the first match; Clippy's [manual_find](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#manual_find) lint rewrites a loop into a find, not repeated searches into indexed lookups.
 
 ### P-RUST-CLONE-BEFORE-SEARCH — Avoid cloning an entire collection before a short-circuiting search
 
@@ -5659,7 +5668,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-ZERO-COPY-OPPORTUNITY: detects returned generic types constrained by DeserializeOwned or an equivalent higher-ranked Deserialize bound when a typed function argument is immutable &str, &[u8], &String, or &Vec<u8>. Receiver types (self), aliases, the selected deserializer, and output lifetime requirements are not resolved.
 - P-RUST-LIFETIME-ESCAPE-HACK: detects Box::leak calls. It does not prove that the allocation is unbounded or unintended; deliberate process-lifetime storage can be valid when explicitly owned and bounded.
 - P-RUST-STRING-FORMAT-ALLOCATION: detects push_str(&format!(...)) and += &format!(...); other formatting and custom append abstractions are outside the check.
-- P-RUST-INTERMEDIATE-COLLECT: detects explicit conventional collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(), or directly used as a chain/zip argument. Also detects a direct split_whitespace().collect::<Vec<_>>().join(" ") chain without a named token collection. Custom-qualified Vec spellings are excluded. It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
+- P-RUST-INTERMEDIATE-COLLECT: detects explicit conventional collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(), or directly used as a chain/zip argument. Also detects a direct split_whitespace().collect::<Vec<_>>().join(" ") chain without a named token collection. A named Vec collected directly from a literal-delimiter split also qualifies when the next expression begins with exact small count equality (or two alternatives) and reads the Vec by indexing or iterating it. This extension excludes bounded splits, length-only consumers and shadowed bindings. Custom-qualified Vec spellings are excluded. It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
 - P-RUST-REPEATED-SHRINK-TO-FIT: detects argument-free shrink_to_fit() inside repeatedly evaluated loop regions. Receiver types, capacity changes, and workload are not resolved.
 - P-RUST-VEC-FRONT-REMOVE: detects .remove(0) in repeatedly evaluated loop regions. Receiver types and loop trip counts are not resolved. Both loop checks exclude the current for-loop iterable expression and reset inherited loop context for nested functions, closures, and async blocks; loops inside those bodies are checked independently.
 - P-RUST-HASHMAP-DOUBLE-LOOKUP: detects an if without else containing a negated contains_key and a sole immediate insert with matching simple path or literal keys (including a direct clone of a path key) on the same stable syntactic local/field receiver. Different keys, nested branches, intervening statements and method-derived receivers are excluded. It does not prove the receiver is a HashMap, Clone equivalence or that Entry preserves evaluation order.
@@ -5714,6 +5723,8 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-COUNT-FOR-EXISTENCE: detects iter().count() or iter().filter(...).count() in == 0, != 0, > 0 or reversed equivalent comparisons. Does not infer iterator purity or complexity.
 - P-RUST-REDUNDANT-WHITESPACE-ADAPTER: detects a direct filter whose sole predicate is negated is_empty() on the bound token after split_whitespace()/split_ascii_whitespace(), or a direct map(str::trim) after the Unicode split only. It does not follow transformed tokens or resolve custom method types.
 - P-RUST-CHAR-COUNT-FOR-LIMIT: detects direct chars().count() > N or N < chars().count() for positive unsuffixed or usize literals. It does not report already-bounded iterators, named limits, exact counts, or byte counts, and does not infer a runtime speedup.
+- P-RUST-JSON-CLONE-FOR-STATUS: reports a direct zero-argument clone of a local, one dereference of a local, or one field feeding qualified serde_json::from_value followed directly by is_ok() or is_err(). It excludes cases that consume the decoded value or use a computed clone receiver.
+- P-RUST-REPEATED-LINEAR-LOOKUP: reports a leading local binding in a direct iterator map/filter_map closure when it searches a captured local via iter().find() and compares keys rooted in the inner and outer parameters. The shape permits a short chain consuming the search result and excludes method calls inside the equality and index lookups.
 - P-RUST-REPEATED-FILTER-NORMALIZATION: reports the leading `captured_text.trim().to_lowercase()` or ASCII equivalent inside the leading `if let Some(..) = captured_option` of a direct `local.iter().filter(|row| { ... })` predicate. The capture must be a plain local distinct from the row parameter. AST evidence does not establish receiver types or invariance across iterations.
 - P-RUST-LITERAL-REPLACE-CHAIN: reports one candidate for a qualifying chain of four or more adjacent replace calls using distinct nonempty string patterns and distinct literal string replacements. The source check does not resolve receiver types or replay replacement order.
 - P-RUST-REPEATED-SORT: detects adjacent same-name local receiver calls to the same argument-free sort/sort_unstable method. Does not resolve receiver types or comparator effects.

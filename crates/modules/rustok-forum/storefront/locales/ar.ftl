@@ -94,6 +94,10 @@ forum-timeline-loaded =
        *[other] تم تحميل { $count } مشاركة
     }
 forum-timeline-toEnd = انتقل إلى النهاية
+forum-timeline-postNumber = رقم المنشور
+forum-timeline-jumpToPost = انتقل إلى المنشور
+forum-timeline-continueToPost = تابع إلى المنشور
+forum-timeline-postUnavailable = لا يوجد منشور بهذا الرقم في هذه المناقشة.
 forum-timeline-toTop = الانتقال إلى أول مشاركة
 forum-timeline-total =
     { $count ->
@@ -128,6 +132,8 @@ forum-feed-unread = غير المقروءة
 forum-feed-solved = المحلولة
 forum-feed-search = البحث في المناقشات
 forum-feed-clear = مسح المرشحات
+forum-feed-tagFilter = المواضيع حسب الوسم
+forum-feed-clearTag = إزالة الوسم
 forum-feed-noMatches = لا توجد مناقشات مطابقة
 forum-feed-noMatchesBody = لا توجد مواضيع تطابق الخلاصة أو البحث المحدد.
 forum-feed-newTopic = موضوع جديد

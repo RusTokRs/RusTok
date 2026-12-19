@@ -268,6 +268,7 @@ impl ForumTopicAudienceListService {
             search: None,
             order: crate::ForumTopicListOrder::Latest,
             solved_only: false,
+            tag_id: None,
             category_id: query.category_id,
             status: query.status,
             locale: Some(locale.clone()),

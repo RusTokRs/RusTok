@@ -194,9 +194,17 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
         context: PortContext,
     ) -> Result<MentionEmailConsent, PortError> {
         let scope = resolve_scope(&context, PortCallPolicy::read())?;
-        self.mention_email
-            .read(scope.tenant_id, scope.recipient_id)
-            .await
+        tokio::time::timeout(
+            storefront_deadline(&context),
+            self.mention_email.read(scope.tenant_id, scope.recipient_id),
+        )
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "notifications.storefront.consent_deadline",
+                "notification email consent read deadline exceeded",
+            )
+        })?
     }
 
     async fn set_mention_email_consent(
@@ -215,7 +223,7 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
         context: PortContext,
     ) -> Result<NotificationInboxUnreadCount, PortError> {
         let scope = resolve_scope(&context, PortCallPolicy::read())?;
-        let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(5_000));
+        let deadline = storefront_deadline(&context);
         let unread_count = tokio::time::timeout(
             deadline,
             self.open
@@ -238,7 +246,7 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
         request: NotificationInboxStorefrontGroupSummaryRequest,
     ) -> Result<NotificationInboxGroupSummaryPage, PortError> {
         let scope = resolve_scope(&context, PortCallPolicy::read())?;
-        let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(5_000));
+        let deadline = storefront_deadline(&context);
         tokio::time::timeout(
             deadline,
             self.group_summaries
@@ -265,7 +273,7 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
         request: NotificationInboxStorefrontGroupItemsRequest,
     ) -> Result<NotificationInboxPage, PortError> {
         let scope = resolve_scope(&context, PortCallPolicy::read())?;
-        let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(5_000));
+        let deadline = storefront_deadline(&context);
         tokio::time::timeout(
             deadline,
             self.group_items
@@ -295,15 +303,22 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
     ) -> Result<NotificationInboxStorefrontOpenDecision, PortError> {
         let scope = resolve_scope(&context, PortCallPolicy::read())?;
         request.validate()?;
-        let decision = self
-            .open
-            .authorize_open(NotificationInboxOpenRequest {
+        let decision = tokio::time::timeout(
+            storefront_deadline(&context),
+            self.open.authorize_open(NotificationInboxOpenRequest {
                 tenant_id: scope.tenant_id,
                 recipient_id: scope.recipient_id,
                 notification_id: request.notification_id,
-            })
-            .await
-            .map_err(notification_error_to_port_error)?;
+            }),
+        )
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "notifications.storefront.open_deadline",
+                "notification inbox open deadline exceeded",
+            )
+        })?
+        .map_err(notification_error_to_port_error)?;
         Ok(match decision {
             NotificationInboxOpenDecision::Allowed { route } => {
                 NotificationInboxStorefrontOpenDecision::Allowed { route }
@@ -321,7 +336,7 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
     ) -> Result<NotificationInboxGroupStatePage, PortError> {
         let scope = resolve_scope(&context, PortCallPolicy::write())?;
         request.validate()?;
-        let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(5_000));
+        let deadline = storefront_deadline(&context);
         tokio::time::timeout(
             deadline,
             self.group_state.apply_visible_page(
@@ -351,6 +366,10 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
 struct NotificationInboxStorefrontScope {
     tenant_id: Uuid,
     recipient_id: Uuid,
+}
+
+fn storefront_deadline(context: &PortContext) -> Duration {
+    Duration::from_millis(context.deadline_ms.unwrap_or_default().min(5_000))
 }
 
 fn resolve_scope(

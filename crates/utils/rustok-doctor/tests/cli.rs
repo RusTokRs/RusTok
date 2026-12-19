@@ -121,6 +121,10 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     let output = doctor(&root, &["coverage", "--json"]);
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["patterns"]["P-MAP-ERR-STRING-CONVERSION-MISMATCH"],
+        "compiler"
+    );
     assert_eq!(report["patterns"]["P-LINT-SUPPRESSION"], "source");
     assert_eq!(report["patterns"]["P-RUST-LOSSY-NUMERIC-CAST"], "compiler");
     assert_eq!(
@@ -152,8 +156,10 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         "P-RUST-COUNT-FOR-EXISTENCE",
         "P-RUST-CHAR-COUNT-FOR-LIMIT",
         "P-RUST-REDUNDANT-WHITESPACE-ADAPTER",
+        "P-RUST-JSON-CLONE-FOR-STATUS",
         "P-RUST-JSON-ROUND-TRIP",
         "P-RUST-STRING-REBUILD-IN-LOOP",
+        "P-RUST-REPEATED-LINEAR-LOOKUP",
         "P-RUST-REPEATED-FILTER-NORMALIZATION",
         "P-RUST-LITERAL-REPLACE-CHAIN",
     ] {
@@ -409,6 +415,72 @@ fn eager_fallback_is_imported_from_clippy_without_a_native_duplicate() {
         assert_eq!(finding["evidence"]["kind"], "clippy");
         assert_eq!(finding["evidence"]["code"], "clippy::or_fun_call");
     }
+}
+
+#[test]
+fn string_map_err_reports_only_compiler_confirmed_mismatches() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let file = Path::new("probe.rs");
+    let source = r#"enum Error { Validation(String), Number(u32) }
+fn valid(r: Result<(), String>) { let _result = r.map_err(Error::Validation); }
+fn bad(r: Result<(), u8>) { let _result = r.map_err(Error::Validation); }
+fn unrelated(r: Option<u8>) { let _result = r.map(Error::Validation); }
+fn different(r: Result<(), u8>) { let _result = r.map_err(Error::Number); }
+fn incomplete(r: Result<(), u8>) { let _result = r.map_err(Error::Validation); }
+"#;
+    let id = "P-MAP-ERR-STRING-CONVERSION-MISMATCH";
+    fs::write(root.join(file), source).unwrap();
+    let scan = doctor(
+        root,
+        &["hygiene", "--path", "probe.rs", "--rule", id, "--json"],
+    );
+    assert!(scan.status.success(), "{scan:?}");
+    let scan: Value = serde_json::from_slice(&scan.stdout).unwrap();
+    assert_eq!(scan["findings"], json!([]));
+    let diagnostics = [
+        (3, "Result::<T, E>::map_err", "String"),
+        (4, "Option::<T>::map", "String"),
+        (5, "Result::<T, E>::map_err", "u32"),
+        (6, "", "String"),
+    ].map(|(line, callee, parameter)| {
+        let snippet = source.lines().nth(line - 1).unwrap();
+        let mut diagnostic = compiler_message("E0631", file, line, 1, snippet);
+        diagnostic["message"]["level"] = json!("error");
+        diagnostic["message"]["children"] = json!([
+            {"message": format!(
+                "expected function signature `fn(u8) -> _`\n   found function signature `fn({parameter}) -> _`"
+            )},
+            {"message": format!("required by a bound in `{callee}`")},
+        ]);
+        diagnostic
+    });
+    write_cargo_capture(&root.join("cargo.jsonl"), &diagnostics, Some(false));
+
+    let imported = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "probe.rs",
+            "--rule",
+            id,
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--json",
+        ],
+    );
+    assert_eq!(imported.status.code(), Some(2), "{imported:?}");
+    let imported: Value = serde_json::from_slice(&imported.stdout).unwrap();
+    assert_eq!(imported["cargo_diagnostics"]["build_succeeded"], false);
+    let Some([finding]) = imported["findings"].as_array().map(Vec::as_slice) else {
+        panic!("unexpected findings: {}", imported["findings"]);
+    };
+    assert_eq!(finding["pattern_id"], id);
+    assert_eq!(finding["line"], 3);
+    assert_eq!(finding["evidence"]["kind"], "rustc");
+    assert_eq!(finding["evidence"]["code"], "E0631");
+    assert_eq!(finding["confidence"], "high");
 }
 
 #[test]

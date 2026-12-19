@@ -101,7 +101,7 @@ before requesting this selector projection.
 - **Slug Uniqueness:** Brand slugs must be unique within a given tenant. Slugs are trimmed and normalized to lowercase.
 - **Slug Non-Empty:** Empty or whitespace-only slugs are strictly rejected with `BrandError::InvalidInput`.
 - **Locale Resolution Fallback:** When a specific locale is requested, translation lookup matches requested locale first, then falls back to English (`en*`), then the first available translation, or defaults to the brand slug if no translation exists.
-- **Category Scoping:** Brands can be assigned to multiple categories (M:N) via `brand_categories`. When querying brands for a category, featured brands precede standard brands.
+- **Category Scoping:** Brands can be assigned to multiple categories (M:N) via `brand_categories`. The category read returns only active brands in the tenant, with featured memberships first and ties ordered by slug and ID. General owner lookups and ID batches can still return inactive brands.
 
 ---
 

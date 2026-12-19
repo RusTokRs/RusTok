@@ -1333,6 +1333,7 @@ fn map_topic(
         status: topic.status,
         is_deleted: topic.is_deleted,
         tags: topic.tags,
+        tag_terms: topic.tag_terms.into_iter().map(Into::into).collect(),
         channel_slugs: topic.channel_slugs,
         vote_score: topic.vote_score,
         current_user_vote: topic.current_user_vote,

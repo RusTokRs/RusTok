@@ -20,7 +20,10 @@ Both storefront timelines follow the authorized reply cursor when jumping to
 the end, up to 20 requests per gesture. If more replies remain, the reader
 can resume from the loaded page without starting again. Once the cursor is
 exhausted, the native storefront uses a plain in-page anchor. The separate
-next-page control still fetches only one page.
+next-page control still fetches only one page. Both rails accept a one-based
+post number (1 is the opening post). If the target is past the current
+window, the same authorized cursor and continuation limit apply; an absent
+number is only reported after the cursor is exhausted.
 
 The number on each reply links to the canonical topic with `?reply=<uuid>`.
 Both web storefronts focus only a reply admitted by the thread's current
@@ -28,6 +31,13 @@ audience. They automatically search up to 20 additional pages, then offer to
 continue from the retained cursor. If the owner cursor is exhausted without
 a match, the linked reply is unavailable; the topic still renders. No reply
 lookup or change to the owner transport is needed.
+
+A topic's tag chips open the forum index with `?tag=<taxonomy UUID>`.
+Both web storefronts forward that ID on the first page and all continuations,
+including the unread feed. The Forum owner filters the existing tenant-scoped
+tag relation before pagination and still applies the current audience policy.
+The displayed label comes from Taxonomy and can change without breaking the link.
+The clear-tag link returns to the section home.
 
 ## Responsibilities
 

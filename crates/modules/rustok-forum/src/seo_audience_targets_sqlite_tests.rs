@@ -181,6 +181,7 @@ async fn open_forum_seo_loads_topics_and_pages_only_public_owner_candidates() {
                 search: None,
                 order: Default::default(),
                 solved_only: false,
+                tag_id: None,
                 category_id: None,
                 status: None,
                 locale: Some("en".into()),

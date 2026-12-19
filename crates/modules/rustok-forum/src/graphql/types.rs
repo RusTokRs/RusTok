@@ -46,6 +46,21 @@ impl From<crate::dto::ForumSavedQuoteReference> for GqlForumSavedQuoteReference 
 }
 
 #[derive(Clone, Debug, SimpleObject)]
+pub struct GqlForumTopicTag {
+    pub id: Uuid,
+    pub name: String,
+}
+
+impl From<crate::dto::TopicTag> for GqlForumTopicTag {
+    fn from(value: crate::dto::TopicTag) -> Self {
+        Self {
+            id: value.id,
+            name: value.name,
+        }
+    }
+}
+
+#[derive(Clone, Debug, SimpleObject)]
 pub struct GqlForumTopic {
     pub id: Uuid,
     pub quote_revision_id: Option<String>,
@@ -65,6 +80,7 @@ pub struct GqlForumTopic {
     pub status: String,
     pub is_deleted: bool,
     pub tags: Vec<String>,
+    pub tag_terms: Vec<GqlForumTopicTag>,
     pub channel_slugs: Vec<String>,
     pub vote_score: i32,
     pub current_user_vote: Option<i32>,

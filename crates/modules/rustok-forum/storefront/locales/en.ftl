@@ -83,6 +83,10 @@ forum-timeline-loaded =
        *[other] { $count } posts loaded
     }
 forum-timeline-toEnd = Jump to end
+forum-timeline-postNumber = Post number
+forum-timeline-jumpToPost = Go to post
+forum-timeline-continueToPost = Continue to post
+forum-timeline-postUnavailable = That post number is not in this thread.
 forum-timeline-toTop = Jump to the first post
 forum-timeline-total =
     { $count ->
@@ -116,6 +120,8 @@ forum-feed-unread = Unread
 forum-feed-solved = Solved
 forum-feed-search = Search discussions
 forum-feed-clear = Clear filters
+forum-feed-tagFilter = Filtered by tag
+forum-feed-clearTag = Clear tag
 forum-feed-noMatches = No matching discussions found
 forum-feed-noMatchesBody = No topics match the selected feed or search.
 forum-feed-newTopic = New topic

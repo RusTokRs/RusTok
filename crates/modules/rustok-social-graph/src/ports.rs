@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{future::Future, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::entities::relation;
-use crate::error::SocialGraphError;
+use crate::error::{SocialGraphError, SocialGraphResult};
 use crate::model::SocialRelationKind;
 use crate::observability::{SocialGraphCommandOperation, SocialGraphCommandTimer};
 use crate::receipts::SocialGraphCommandReceiptRequest;
@@ -403,14 +403,16 @@ impl SocialGraphPrivacyReadPort for SocialGraphService {
     ) -> Result<bool, PortError> {
         context.require_policy(PortCallPolicy::read())?;
         request.validate()?;
-        SocialGraphService::blocks_between(
-            self,
-            parse_tenant_id(&context)?,
-            request.source_user_id,
-            request.target_user_id,
+        with_owner_read_deadline(
+            &context,
+            SocialGraphService::blocks_between(
+                self,
+                parse_tenant_id(&context)?,
+                request.source_user_id,
+                request.target_user_id,
+            ),
         )
         .await
-        .map_err(map_owner_error)
     }
 
     async fn source_mutes_target(
@@ -420,14 +422,16 @@ impl SocialGraphPrivacyReadPort for SocialGraphService {
     ) -> Result<bool, PortError> {
         context.require_policy(PortCallPolicy::read())?;
         request.validate()?;
-        SocialGraphService::source_mutes_target(
-            self,
-            parse_tenant_id(&context)?,
-            request.source_user_id,
-            request.target_user_id,
+        with_owner_read_deadline(
+            &context,
+            SocialGraphService::source_mutes_target(
+                self,
+                parse_tenant_id(&context)?,
+                request.source_user_id,
+                request.target_user_id,
+            ),
         )
         .await
-        .map_err(map_owner_error)
     }
 
     async fn source_follows_target(
@@ -438,14 +442,16 @@ impl SocialGraphPrivacyReadPort for SocialGraphService {
         context.require_policy(PortCallPolicy::read())?;
         request.validate()?;
         validate_source_actor(&context, request.source_user_id)?;
-        SocialGraphService::source_follows_target(
-            self,
-            parse_tenant_id(&context)?,
-            request.source_user_id,
-            request.target_user_id,
+        with_owner_read_deadline(
+            &context,
+            SocialGraphService::source_follows_target(
+                self,
+                parse_tenant_id(&context)?,
+                request.source_user_id,
+                request.target_user_id,
+            ),
         )
         .await
-        .map_err(map_owner_error)
     }
 
     async fn source_follows_targets(
@@ -457,19 +463,38 @@ impl SocialGraphPrivacyReadPort for SocialGraphService {
         request.validate()?;
         validate_source_actor(&context, request.source_user_id)?;
 
-        let followed_target_user_ids = SocialGraphService::source_follows_targets(
-            self,
-            parse_tenant_id(&context)?,
-            request.source_user_id,
-            &request.target_user_ids,
+        let followed_target_user_ids = with_owner_read_deadline(
+            &context,
+            SocialGraphService::source_follows_targets(
+                self,
+                parse_tenant_id(&context)?,
+                request.source_user_id,
+                &request.target_user_ids,
+            ),
         )
-        .await
-        .map_err(map_owner_error)?;
+        .await?;
 
         Ok(SocialGraphFollowBatchResult {
             followed_target_user_ids,
         })
     }
+}
+
+/// Bound the storage work after the port has validated read admission.
+pub(crate) async fn with_owner_read_deadline<T>(
+    context: &PortContext,
+    read: impl Future<Output = SocialGraphResult<T>>,
+) -> Result<T, PortError> {
+    let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default());
+    tokio::time::timeout(deadline, read)
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "port.deadline_exceeded",
+                "social graph read deadline exceeded",
+            )
+        })?
+        .map_err(map_owner_error)
 }
 
 pub(crate) fn parse_tenant_id(context: &PortContext) -> Result<Uuid, PortError> {

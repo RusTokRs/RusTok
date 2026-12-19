@@ -37,6 +37,7 @@ function harness(transport) {
     tenantSlug: 'shop',
     locale: 'ru',
     selectedCategoryId: 'category',
+    tagId: undefined,
     topicsRequest: { current: 0 },
     feedKeyRef: { current: 'old-feed' },
     feedKey: 'old-feed',
@@ -86,6 +87,7 @@ for (const tab of ['latest', 'top', 'unread', 'solved']) {
       nextCursor: after ? null : 'next',
     }));
     h.bindings.activeTab = tab;
+    h.bindings.tagId = '550e8400-e29b-41d4-a716-446655440000';
     await h.render()();
     assert.deepEqual(
       h.page().items.map((item) => item.id),
@@ -103,6 +105,7 @@ for (const tab of ['latest', 'top', 'unread', 'solved']) {
     assert.equal(first.search, 'needle');
     assert.equal(first.order, tab === 'top' ? 'TOP' : 'LATEST');
     assert.equal(first.solvedOnly, tab === 'solved');
+    assert.equal(first.tagId, h.bindings.tagId);
     assert.equal(second.token, 'signed');
   });
 }
@@ -185,7 +188,7 @@ test('selection invalidates the page key and search is debounced without local f
   );
   assert.match(
     source,
-    /JSON\.stringify\(\[viewerKey, selectedCategoryId, activeTab, normalizedSearchQuery\]\)/,
+    /JSON\.stringify\(\[viewerKey, selectedCategoryId, tagId, activeTab, normalizedSearchQuery\]\)/,
   );
   assert.match(
     source,

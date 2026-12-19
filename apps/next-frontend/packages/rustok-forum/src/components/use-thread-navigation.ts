@@ -28,14 +28,16 @@ export function useThreadNavigation({
   const appliedJumpRef = useRef<{ key: string; post: number } | null>(null);
   const [position, setPosition] = useState({ key: scopeKey, post: 1 });
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [incompleteKey, setIncompleteKey] = useState<string | null>(null);
+  const [incomplete, setIncomplete] = useState<{ key: string; target: ThreadPostTarget } | null>(null);
+  const [missingKey, setMissingKey] = useState<string | null>(null);
   const [jump, setJump] = useState<{ key: string; post: number } | null>(null);
 
   useEffect(() => {
     busyRef.current = false;
     ++requestRef.current;
     setBusyKey(null);
-    setIncompleteKey(null);
+    setIncomplete(null);
+    setMissingKey(null);
     setJump(null);
     return () => {
       ++requestRef.current;
@@ -107,7 +109,8 @@ export function useThreadNavigation({
         request === requestRef.current && scopeRef.current === scopeKey;
       busyRef.current = true;
       setBusyKey(scopeKey);
-      setIncompleteKey(null);
+      setIncomplete(null);
+      setMissingKey(null);
       try {
         let result: ThreadJump | null;
         if (
@@ -126,7 +129,11 @@ export function useThreadNavigation({
           result = (await loadReplies?.(target)) ?? null;
         }
         if (!isCurrent() || !result) return;
-        setIncompleteKey(result.complete ? null : scopeKey);
+        if (!result.complete) setIncomplete({ key: scopeKey, target });
+        if (typeof target === 'number' && target > result.post) {
+          if (result.complete) setMissingKey(scopeKey);
+          return;
+        }
         setJump({ key: scopeKey, post: result.post });
       } finally {
         if (isCurrent()) {
@@ -145,7 +152,9 @@ export function useThreadNavigation({
         ? Math.min(position.post, loadedReplies + 1)
         : 1,
     isNavigating: busyKey === scopeKey,
-    navigationIncomplete: incompleteKey === scopeKey && hasMore,
+    navigationIncomplete: incomplete?.key === scopeKey && incomplete.target === 'last' && hasMore,
+    pendingPost: incomplete?.key === scopeKey && typeof incomplete.target === 'number' ? incomplete.target : undefined,
+    postUnavailable: missingKey === scopeKey,
     jumpToPost,
   };
 }

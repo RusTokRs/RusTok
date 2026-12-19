@@ -17,7 +17,9 @@ replace owner pagination with an unbounded client operation and still duplicate 
 
 ## Decision
 
-The existing topic-list filter gains `search`, `order` (`latest` or `top`) and `solved_only`.
+The existing topic-list filter gains `search`, `order` (`latest` or `top`), `solved_only`, and the optional exact taxonomy `tag_id`.
+The tag is selected by tenant-scoped `forum_topic_tags` before keyset pagination. The reader-facing
+label does not determine identity or filtering.
 Search is a trimmed, Unicode-lowercased literal substring of the hydrated effective-locale title
 or slug, limited to 200 normalized Unicode characters. It is a Forum feed filter, not a new search index or
 full-text relevance engine. Locale fallback remains the Content locale resolver's decision.
@@ -78,7 +80,7 @@ rewrite or persisted selection. Counter/index writes incur additional index main
 ## Context dimensions
 
 Tenant, principal, category/status, effective requested/fallback locale, channel and surface
-participate in the cursor fingerprint. Search, order and solved selection participate; page size
+participate in the cursor fingerprint. Search, order, tag and solved selection participate; page size
 and trace/deadline do not. Authorization and unread status are re-evaluated per request, not frozen
 in a cursor. The existing read-state owner continues using these underlying topic positions;
 clients reset pages when toggling unread. Timezone/currency are not selection dimensions.

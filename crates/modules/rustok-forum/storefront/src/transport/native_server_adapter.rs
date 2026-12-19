@@ -84,6 +84,7 @@ pub(super) fn selected_topic_filter(
     selection: crate::model::ForumTopicSelection,
 ) -> rustok_forum::ListTopicsFilter {
     filter.search = selection.search;
+    filter.tag_id = selection.tag_id;
     filter.order = match selection.order {
         crate::model::ForumTopicFeedOrder::Latest => rustok_forum::ForumTopicListOrder::Latest,
         crate::model::ForumTopicFeedOrder::Top => rustok_forum::ForumTopicListOrder::Top,
@@ -329,6 +330,7 @@ async fn storefront_forum_native(
         let resolved_category_id =
             match exact_selected_category.as_ref().map(|category| category.id) {
                 Some(id) => Some(id),
+                None if selection.tag_id.is_some() => None,
                 None => parse_optional_uuid(
                     categories.first().map(|category| category.id.as_str()),
                     "category_id",
@@ -338,6 +340,7 @@ async fn storefront_forum_native(
             search: None,
             order: Default::default(),
             solved_only: false,
+            tag_id: None,
             category_id: resolved_category_id,
             status: None,
             locale: Some(effective_locale.clone()),
@@ -409,7 +412,13 @@ async fn storefront_forum_native(
                 )
             };
 
-        let resolved_topic_id = requested_topic_id.or(first_topic_id);
+        let resolved_topic_id = requested_topic_id.or_else(|| {
+            if selection.tag_id.is_some() {
+                None
+            } else {
+                first_topic_id
+            }
+        });
         if selected_topic.is_none()
             && let Some(topic_id) = resolved_topic_id
         {
@@ -978,7 +987,14 @@ fn map_topic_detail(value: rustok_forum::TopicResponse) -> ForumTopicDetail {
         body: value.body,
         body_plain_text: value.body_plain_text,
         status: value.status,
-        tags: value.tags,
+        tag_terms: value
+            .tag_terms
+            .into_iter()
+            .map(|tag| crate::model::ForumTopicTag {
+                id: tag.id,
+                name: tag.name,
+            })
+            .collect(),
         is_pinned: value.is_pinned,
         is_locked: value.is_locked,
         reply_count: value.reply_count,

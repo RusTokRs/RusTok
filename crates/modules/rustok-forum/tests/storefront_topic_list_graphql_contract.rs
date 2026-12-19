@@ -24,6 +24,7 @@ fn all_topic_list_fields_expose_the_same_typed_owner_selection() {
     let schema = Schema::build(ForumQuery::default(), EmptyMutation, EmptySubscription).finish();
     let sdl = schema.sdl();
     assert!(sdl.contains("enum ForumTopicListOrder"));
+    assert!(sdl.contains("tagTerms: [GqlForumTopicTag!]!"));
     let order_enum = sdl
         .split("enum ForumTopicListOrder")
         .nth(1)
@@ -49,6 +50,7 @@ fn all_topic_list_fields_expose_the_same_typed_owner_selection() {
             "search: String",
             "order: ForumTopicListOrder",
             "solvedOnly: Boolean!",
+            "tagId: UUID",
         ] {
             assert!(arguments.contains(argument), "{field} missing {argument}");
         }

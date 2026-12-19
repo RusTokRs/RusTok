@@ -26,6 +26,7 @@ pub struct ListTopicsQuery {
     pub order: Option<crate::ForumTopicListOrder>,
     #[serde(default)]
     pub solved_only: bool,
+    pub tag_id: Option<uuid::Uuid>,
     pub category_id: Option<uuid::Uuid>,
     pub status: Option<crate::TopicStatus>,
     pub locale: Option<String>,
@@ -140,6 +141,7 @@ pub async fn list_topics(
         search: query.search,
         order,
         solved_only: query.solved_only,
+        tag_id: query.tag_id,
         category_id: query.category_id,
         status: query.status,
         locale: query.locale.or(Some(request_context.locale.clone())),

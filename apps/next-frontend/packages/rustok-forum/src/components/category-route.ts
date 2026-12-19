@@ -1,6 +1,13 @@
 import type { ForumCategoryListItem } from '../api/forum';
 
 const ROUTE_LOCALE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
+const ROUTE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function normalizeForumTagId(value: string | null | undefined): string | undefined {
+  return value?.length === 36 && ROUTE_UUID.test(value) && value !== '00000000-0000-0000-0000-000000000000'
+    ? value.toLowerCase() : undefined;
+}
+
 const ROUTE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function validForumRouteSegments(locale: string, slug: string): boolean {
@@ -15,7 +22,7 @@ export function forumCategoryHref(locale: string, slug: string): string | undefi
 export function forumReplyHref(topic: { id: string; effectiveLocale: string; slug: string }, replyId: string): string | undefined {
   const { id, effectiveLocale, slug } = topic;
   if (!validForumRouteSegments(effectiveLocale, slug) ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return undefined;
+      !ROUTE_UUID.test(id)) return undefined;
   const shortId = id.replaceAll('-', '').toLowerCase().slice(0, 16);
   return `/${effectiveLocale}/forum/t/${shortId}/${slug}?reply=${encodeURIComponent(replyId)}`;
 }

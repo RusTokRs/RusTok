@@ -224,6 +224,207 @@ async fn creates_and_queries_bundle_with_translations_and_items() {
 }
 
 #[tokio::test]
+async fn bundle_listing_bounds_far_pages_and_breaks_creation_time_ties() {
+    let db = setup_test_db().await;
+    let tenant = Uuid::new_v4();
+    let older_id = Uuid::from_u128(1);
+    let newer_id = Uuid::from_u128(2);
+    for (id, slug) in [(older_id, "one"), (newer_id, "two")] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "INSERT INTO product_bundles (id, tenant_id, slug, created_at, updated_at) VALUES (?1, ?2, ?3, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')",
+            [id.into(), tenant.into(), slug.into()],
+        ))
+        .await
+        .expect("insert bundles with identical creation timestamps");
+    }
+    let service = BundleService::new(db);
+    let beyond = service
+        .list_bundles(tenant, BundleFilter::default(), u64::MAX, 20, None)
+        .await
+        .expect("out-of-range pages must not compute an overflowing offset");
+    assert_eq!(
+        (beyond.total, beyond.page, beyond.per_page),
+        (2, u64::MAX, 20)
+    );
+    assert!(beyond.items.is_empty());
+
+    for (page, expected) in [(1, newer_id), (2, older_id)] {
+        let response = service
+            .list_bundles(tenant, BundleFilter::default(), page, 1, None)
+            .await
+            .expect("stable page");
+        assert_eq!(response.total, 2);
+        assert_eq!(response.items.len(), 1);
+        assert_eq!(response.items[0].id, expected);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL via RUSTOK_BUNDLE_TEST_POSTGRES_URL"]
+async fn postgres_bundle_list_keeps_composition_on_one_snapshot() {
+    use sea_orm::ConnectOptions;
+
+    let url = std::env::var("RUSTOK_BUNDLE_TEST_POSTGRES_URL").expect("disposable PostgreSQL URL");
+    assert!(url.starts_with("postgres://") || url.starts_with("postgresql://"));
+    let admin = Database::connect(&url).await.unwrap();
+    let schema = format!("bundle_list_{}", Uuid::new_v4().simple());
+    admin
+        .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+        .await
+        .unwrap();
+
+    let mut options = ConnectOptions::new(url);
+    options.set_schema_search_path(&schema).max_connections(5);
+    let result = tokio::spawn(assert_postgres_bundle_list_snapshot(options)).await;
+
+    admin
+        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+    result.expect("isolated PostgreSQL snapshot scenario");
+}
+
+async fn assert_postgres_bundle_list_snapshot(options: sea_orm::ConnectOptions) {
+    use rustok_product_bundles::migrations::Migrator;
+    use sea_orm::TransactionTrait;
+    use sea_orm_migration::MigratorTrait;
+    use std::time::Duration;
+
+    let db = Database::connect(options).await.unwrap();
+    db.execute_unprepared(
+        "CREATE TABLE products (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, UNIQUE(tenant_id, id));
+         CREATE TABLE product_variants (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, product_id UUID NOT NULL,
+            UNIQUE (tenant_id, id), UNIQUE (tenant_id, product_id, id));",
+    ).await.unwrap();
+    Migrator::up(&db, None)
+        .await
+        .expect("apply shipped bundle migrations");
+
+    let tenant = Uuid::new_v4();
+    let product = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "INSERT INTO products (tenant_id, id) VALUES ($1, $2)",
+        [tenant.into(), product.into()],
+    ))
+    .await
+    .unwrap();
+    let service = BundleService::new(db.clone());
+    let created = service
+        .create_bundle(
+            tenant,
+            CreateBundleInput {
+                bundle_product_id: None,
+                slug: "snapshot-bundle".into(),
+                bundle_type: None,
+                status: Some("active".into()),
+                discount_type: None,
+                discount_value: None,
+                metadata: None,
+                translations: vec![BundleTranslationInput {
+                    locale: "en".into(),
+                    name: "Original".into(),
+                    description: None,
+                }],
+                items: vec![BundleItemInput {
+                    product_id: product,
+                    variant_id: None,
+                    quantity: 1,
+                    is_optional: None,
+                    discount_rate: None,
+                    position: Some(0),
+                }],
+            },
+        )
+        .await
+        .unwrap();
+
+    let writer = db.begin().await.unwrap();
+    writer
+        .execute_unprepared("LOCK TABLE product_bundle_translations IN ACCESS EXCLUSIVE MODE")
+        .await
+        .unwrap();
+    let read = tokio::spawn({
+        let service = service.clone();
+        async move {
+            service
+                .list_bundles(tenant, BundleFilter::default(), 1, 20, Some("en"))
+                .await
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let waiting: bool = db
+                .query_one_raw(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    "SELECT EXISTS (
+                    SELECT 1 FROM pg_locks
+                    WHERE relation = 'product_bundle_translations'::regclass
+                      AND mode = 'AccessShareLock' AND NOT granted
+                ) AS waiting",
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get("", "waiting")
+                .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the page read must finish selecting parents before waiting on translations");
+
+    for sql in [
+        "UPDATE product_bundles SET status = 'archived' WHERE id = $1",
+        "UPDATE product_bundle_translations SET name = 'Revised' WHERE bundle_id = $1",
+        "UPDATE product_bundle_items SET quantity = 2 WHERE bundle_id = $1",
+    ] {
+        writer
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                sql,
+                [created.id.into()],
+            ))
+            .await
+            .unwrap();
+    }
+    writer.commit().await.unwrap();
+
+    let in_flight = tokio::time::timeout(Duration::from_secs(5), read)
+        .await
+        .expect("the settled writer releases the page read")
+        .unwrap()
+        .unwrap();
+    let fresh = service
+        .list_bundles(tenant, BundleFilter::default(), 1, 20, Some("en"))
+        .await
+        .unwrap();
+    assert_eq!((in_flight.total, fresh.total), (1, 1));
+    let before = &in_flight.items[0];
+    let after = &fresh.items[0];
+    assert_eq!(
+        (
+            before.status.as_str(),
+            before.name.as_str(),
+            before.items[0].quantity
+        ),
+        ("active", "Original", 1)
+    );
+    assert_eq!(
+        (
+            after.status.as_str(),
+            after.name.as_str(),
+            after.items[0].quantity
+        ),
+        ("archived", "Revised", 2)
+    );
+}
+
+#[tokio::test]
 async fn rejects_duplicate_slug_within_tenant() {
     let db = setup_test_db().await;
     let service = BundleService::new(db);

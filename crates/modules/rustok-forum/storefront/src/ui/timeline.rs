@@ -1,7 +1,10 @@
+use std::num::NonZeroUsize;
+
 use leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
+use crate::core::thread_post_number;
 use crate::i18n::{count_message, t};
 
 /// Read-progress rail for a forum thread.
@@ -17,11 +20,9 @@ pub fn TimelineScroller(
     has_more: bool,
     paging_busy: ReadSignal<bool>,
     on_jump_to_end: Callback<()>,
+    on_jump_to_post: Callback<NonZeroUsize>,
+    numbered_jump: RwSignal<Option<(NonZeroUsize, bool)>>,
 ) -> impl IntoView {
-    if total_posts <= 1 {
-        return view! { <div class="hidden"></div> }.into_any();
-    }
-
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let to_top_label = t(
         locale.as_deref(),
@@ -29,6 +30,23 @@ pub fn TimelineScroller(
         "Jump to the first post",
     );
     let to_end_label = t(locale.as_deref(), "forum.timeline.toEnd", "Jump to end");
+    let post_label = t(
+        locale.as_deref(),
+        "forum.timeline.postNumber",
+        "Post number",
+    );
+    let go_label = t(locale.as_deref(), "forum.timeline.jumpToPost", "Go to post");
+    let resume_label = t(
+        locale.as_deref(),
+        "forum.timeline.continueToPost",
+        "Continue to post",
+    );
+    let absent_label = t(
+        locale.as_deref(),
+        "forum.timeline.postUnavailable",
+        "That post number is not in this thread.",
+    );
+    let input = NodeRef::<leptos::html::Input>::new();
     let loaded_hint = count_message(
         locale.as_deref(),
         "forum.timeline.loaded",
@@ -50,7 +68,7 @@ pub fn TimelineScroller(
     };
 
     view! {
-        <aside
+        <aside class:hidden=move || total_posts <= 1 && numbered_jump.get().is_none()
             class="sticky top-20 flex flex-col items-center gap-2 rounded-2xl border border-border bg-card/80 p-2 shadow-sm backdrop-blur"
             title=progress_hint.clone()
         >
@@ -108,6 +126,36 @@ pub fn TimelineScroller(
                     </a>
                 }.into_any()
             }}
+            <form class="flex w-full max-w-36 flex-col gap-1"
+                on:submit=move |ev| {
+                    ev.prevent_default();
+                    if !paging_busy.get_untracked()
+                        && let Some(field) = input.get_untracked()
+                        && let Some(post) = thread_post_number(&field.value())
+                    {
+                        on_jump_to_post.run(post);
+                    }
+                }>
+                <input node_ref=input type="text" inputmode="numeric" pattern="[0-9]+" required
+                    aria-label=post_label.clone() placeholder=post_label
+                    disabled=move || paging_busy.get()
+                    class="w-full min-w-0 rounded-lg border border-border bg-background px-2 py-1 text-xs disabled:opacity-60" />
+                <button type="submit" disabled=move || paging_busy.get()
+                    class="rounded-lg border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-60">
+                    {go_label}
+                </button>
+            </form>
+            {move || numbered_jump.get().map(|(post, can_continue)| {
+                if can_continue {
+                    view! {
+                        <button type="button" disabled=move || paging_busy.get()
+                            on:click=move |_| on_jump_to_post.run(post)
+                            class="rounded-lg px-2 text-xs text-primary hover:underline disabled:opacity-60">{resume_label.clone()}</button>
+                    }.into_any()
+                } else {
+                    view! { <p role="status" class="text-center text-xs text-muted-foreground">{absent_label.clone()}</p> }.into_any()
+                }
+            })}
         </aside>
     }
     .into_any()

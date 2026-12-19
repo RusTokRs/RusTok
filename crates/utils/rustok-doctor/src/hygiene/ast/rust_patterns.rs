@@ -867,6 +867,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     "Review whether the operations are independent and can share a reusable client and bounded concurrent execution. Preserve fail-fast behavior, cancellation, request ordering and rate limits when required.",
                 );
             }
+            if let Some(line) = split_vec_before_fixed_arity(pair) {
+                self.add(
+                    line,
+                    RUST_INTERMEDIATE_COLLECT,
+                    "Split Materialized Before a Fixed Part Count Check",
+                    Severity::Medium,
+                    "A direct delimiter split is collected into a Vec before testing for a small fixed number of parts. Inputs with extra delimiters are fully materialized before the count check.",
+                    "Review a bounded split that reads only through the largest accepted part count plus one. Preserve empty segments, the original delimiter and accepted counts, and keep the Vec if other consumers require the full collection.",
+                );
+            }
             if let Some(line) = repeated_zero_fill(pair) {
                 self.add(
                     line,
@@ -1304,6 +1314,30 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 Severity::Medium,
                 "A clone().into_iter() chain is immediately searched or tested. For an owning collection, this may clone all elements even when the consumer stops early.",
                 "Review whether searching by reference and cloning only the selected value preserves ownership, predicate behavior and drop timing. Keep an independent snapshot if required.",
+            );
+        }
+        if matches!(method.as_str(), "map" | "filter_map")
+            && let Some(line) = repeated_linear_lookup(item)
+        {
+            self.add(
+                line,
+                RUST_REPEATED_LINEAR_LOOKUP,
+                "Repeated Linear Key Lookup in an Iterator Mapping",
+                Severity::Medium,
+                "A mapping closure searches a captured collection from its beginning for each item it maps, comparing the inner and outer keys. A standard slice or Vec can require one full pass per item.",
+                "Measure both collections. A reusable index can help for large inputs, but preserve the first matching value when keys repeat, missing-key behavior, and the outer iteration order.",
+            );
+        }
+        if matches!(method.as_str(), "is_ok" | "is_err")
+            && let Some(line) = json_clone_for_status(item)
+        {
+            self.add(
+                line,
+                RUST_JSON_CLONE_FOR_STATUS,
+                "JSON Cloned for a Deserialization Status Check",
+                Severity::Medium,
+                "A local JSON value or field is cloned into serde_json::from_value, and only the Result status is used. Cloning a JSON object or array copies its contents before deserialization begins.",
+                "Measure with representative valid and invalid payloads. Review borrowed deserialization only if it preserves acceptance and rejection, including custom visitors. An owned deserializer can reuse allocations, so borrowing is not always cheaper.",
             );
         }
         if method == "filter"
@@ -3070,6 +3104,159 @@ fn sort_for_extremum(block: &syn::Block) -> Option<usize> {
     .then(|| sort.span().start().line)
 }
 
+fn split_vec_before_fixed_arity(pair: &[syn::Stmt]) -> Option<usize> {
+    let [syn::Stmt::Local(local), next] = pair else {
+        return None;
+    };
+    let init = local.init.as_ref()?;
+    let Expr::MethodCall(collect) = strip_parens(&init.expr) else {
+        return None;
+    };
+    let (binding, annotated_vec) = match &local.pat {
+        syn::Pat::Type(typed) if typed.attrs.is_empty() => (
+            plain_binding(&typed.pat)?,
+            known_type(&typed.ty) == Some("Vec"),
+        ),
+        pat => (plain_binding(pat)?, false),
+    };
+    if init.diverge.is_some()
+        || !local.attrs.is_empty()
+        || !collect.attrs.is_empty()
+        || collect.method != "collect"
+        || !collect.args.is_empty()
+        || !(is_explicit_vec_collect(collect) || (annotated_vec && collect.turbofish.is_none()))
+    {
+        return None;
+    }
+    let Expr::MethodCall(split) = strip_parens(&collect.receiver) else {
+        return None;
+    };
+    if split.method != "split"
+        || !split.attrs.is_empty()
+        || split.turbofish.is_some()
+        || split.args.len() != 1
+        || !matches!(split.args.first(), Some(Expr::Lit(literal))
+            if literal.attrs.is_empty()
+                && (matches!(literal.lit, Lit::Char(_))
+                    || matches!(&literal.lit, Lit::Str(value) if !value.value().is_empty())))
+    {
+        return None;
+    }
+    let next_expr = match next {
+        syn::Stmt::Expr(expr, _) => expr,
+        syn::Stmt::Local(next_local) => {
+            let init = next_local.init.as_ref()?;
+            if !next_local.attrs.is_empty() || init.diverge.is_some() {
+                return None;
+            }
+            &init.expr
+        }
+        _ => return None,
+    };
+    let (condition, when_true) = match strip_parens(next_expr) {
+        Expr::If(guard) if guard.attrs.is_empty() => (&*guard.cond, Some(&guard.then_branch)),
+        condition => (condition, None),
+    };
+    if !leading_split_arity_check(condition, binding) {
+        return None;
+    }
+
+    // Length-only consumers stay with Clippy. Look for an independent read
+    // of the parts, and do not infer identity through a shadow or nested item.
+    let mut read = SplitPartsRead {
+        binding,
+        read: false,
+        shadow: false,
+        remaining: 128,
+        incomplete: false,
+    };
+    read.visit_expr(condition);
+    if let Some(block) = when_true {
+        read.visit_block(block);
+    }
+    (read.read && !read.shadow && !read.incomplete).then(|| collect.method.span().start().line)
+}
+
+fn leading_split_arity_check(mut expr: &Expr, binding: &syn::Ident) -> bool {
+    for _ in 0..16 {
+        let Expr::Binary(binary) = strip_parens(expr) else {
+            return false;
+        };
+        if !binary.attrs.is_empty() {
+            return false;
+        }
+        match binary.op {
+            BinOp::And(_) => expr = &binary.left,
+            BinOp::Or(_) => {
+                return small_split_arity_equality(&binary.left, binding)
+                    && small_split_arity_equality(&binary.right, binding);
+            }
+            _ => return small_split_arity_equality(expr, binding),
+        }
+    }
+    false
+}
+
+fn small_split_arity_equality(expr: &Expr, binding: &syn::Ident) -> bool {
+    let Expr::Binary(binary) = strip_parens(expr) else {
+        return false;
+    };
+    fn matches_count(expr: &Expr, count: &Expr, binding: &syn::Ident) -> bool {
+        matches!(strip_parens(expr), Expr::MethodCall(len)
+            if len.method == "len" && len.attrs.is_empty() && len.turbofish.is_none()
+                && len.args.is_empty() && local_path_name(&len.receiver) == Some(binding))
+            && unsigned_literal(count).is_some_and(|(count, suffix)| {
+                (1..=16).contains(&count) && matches!(suffix, "" | "usize")
+            })
+    }
+    binary.attrs.is_empty()
+        && matches!(binary.op, BinOp::Eq(_))
+        && (matches_count(&binary.left, &binary.right, binding)
+            || matches_count(&binary.right, &binary.left, binding))
+}
+
+struct SplitPartsRead<'a> {
+    binding: &'a syn::Ident,
+    read: bool,
+    shadow: bool,
+    remaining: usize,
+    incomplete: bool,
+}
+
+impl<'ast> Visit<'ast> for SplitPartsRead<'_> {
+    fn visit_expr(&mut self, expr: &'ast Expr) {
+        let Some(remaining) = self.remaining.checked_sub(1) else {
+            self.incomplete = true;
+            return;
+        };
+        self.remaining = remaining;
+        visit::visit_expr(self, expr);
+    }
+
+    fn visit_expr_index(&mut self, expr: &'ast syn::ExprIndex) {
+        self.read |= expr.attrs.is_empty() && local_path_name(&expr.expr) == Some(self.binding);
+        visit::visit_expr_index(self, expr);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
+        self.read |= call.method == "iter"
+            && call.attrs.is_empty()
+            && call.args.is_empty()
+            && call.turbofish.is_none()
+            && local_path_name(&call.receiver) == Some(self.binding);
+        visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
+        self.shadow |= pat.ident == *self.binding;
+        visit::visit_pat_ident(self, pat);
+    }
+
+    fn visit_item(&mut self, _: &'ast syn::Item) {}
+
+    fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
+}
+
 fn direct_iter(expression: &Expr) -> bool {
     matches!(strip_parens(expression), Expr::MethodCall(call)
         if call.method == "iter" && call.args.is_empty() && call.turbofish.is_none())
@@ -3178,6 +3365,39 @@ fn full_char_count_over_limit(count: &Expr, limit: &Expr) -> bool {
                     && chars.method == "chars"
                     && chars.args.is_empty()
                     && chars.turbofish.is_none()))
+}
+
+fn json_clone_for_status(status: &ExprMethodCall) -> Option<usize> {
+    if !status.attrs.is_empty()
+        || !status.args.is_empty()
+        || status.turbofish.is_some()
+        || !single_argument_call(&status.receiver, &["serde_json::from_value"])
+    {
+        return None;
+    }
+    let Expr::Call(decode) = strip_parens(&status.receiver) else {
+        return None;
+    };
+    let argument = decode.args.first()?;
+    let Expr::MethodCall(clone) = strip_parens(argument) else {
+        return None;
+    };
+    if conditional_expression(argument)
+        || !clone.attrs.is_empty()
+        || clone.method != "clone"
+        || !clone.args.is_empty()
+        || clone.turbofish.is_some()
+    {
+        return None;
+    }
+    let source = strip_parens(&clone.receiver);
+    (local_path_name(source).is_some()
+        || matches!(source, Expr::Unary(deref)
+            if deref.attrs.is_empty() && matches!(deref.op, UnOp::Deref(_))
+                && local_path_name(&deref.expr).is_some())
+        || matches!(source, Expr::Field(field)
+            if field.attrs.is_empty() && local_path_name(&field.base).is_some()))
+    .then(|| clone.method.span().start().line)
 }
 
 fn json_round_trip(path: &Path, argument: &Expr) -> bool {
@@ -4253,6 +4473,115 @@ fn slice_filter_predicate(expression: &Expr) -> bool {
                 && local_path_name(&deref.expr) == Some(binding))
         && matches!(strip_parens(&call.receiver), Expr::MethodCall(view)
             if local_path_name(&view.receiver) != Some(binding))
+}
+
+fn repeated_linear_lookup(mapping: &ExprMethodCall) -> Option<usize> {
+    fn unary_closure(expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
+        let Expr::Closure(closure) = strip_parens(expr) else {
+            return None;
+        };
+        if !closure.attrs.is_empty() || closure.asyncness.is_some() || closure.inputs.len() != 1 {
+            return None;
+        }
+        let binding = plain_binding(closure.inputs.first()?)?;
+        Some((binding, &closure.body))
+    }
+
+    fn key_root(expr: &Expr) -> Option<&syn::Ident> {
+        // Accept a single explicit borrow or dereference and one named field;
+        // calls, indexing, arithmetic and arbitrary deref chains are opaque.
+        let expr = match strip_parens(expr) {
+            Expr::Reference(reference)
+                if reference.attrs.is_empty() && reference.mutability.is_none() =>
+            {
+                &reference.expr
+            }
+            Expr::Unary(unary) if unary.attrs.is_empty() && matches!(unary.op, UnOp::Deref(_)) => {
+                &unary.expr
+            }
+            expr => expr,
+        };
+        match strip_parens(expr) {
+            Expr::Field(field)
+                if field.attrs.is_empty() && matches!(field.member, Member::Named(_)) =>
+            {
+                local_path_name(&field.base)
+            }
+            expr => local_path_name(expr),
+        }
+    }
+
+    if !mapping.attrs.is_empty()
+        || mapping.turbofish.is_some()
+        || mapping.args.len() != 1
+        || !matches!(strip_parens(&mapping.receiver), Expr::MethodCall(iter)
+            if (iter.method == "iter" || iter.method == "into_iter")
+                && iter.attrs.is_empty() && iter.args.is_empty() && iter.turbofish.is_none())
+    {
+        return None;
+    }
+    let (outer, body) = unary_closure(mapping.args.first()?)?;
+    let Expr::Block(body) = strip_parens(body) else {
+        return None;
+    };
+    if !body.attrs.is_empty() || body.label.is_some() {
+        return None;
+    }
+    let syn::Stmt::Local(first) = body.block.stmts.first()? else {
+        return None;
+    };
+    let init = first.init.as_ref()?;
+    if !first.attrs.is_empty() || init.diverge.is_some() || conditional_expression(&init.expr) {
+        return None;
+    }
+    let mut expr = &*init.expr;
+    // Allow only a short chain that consumes the result after the search.
+    for _ in 0..5 {
+        match strip_parens(expr) {
+            Expr::Try(tried) if tried.attrs.is_empty() => expr = &tried.expr,
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none() => {
+                match (call.method.to_string().as_str(), call.args.len()) {
+                    ("cloned" | "copied", 0) | ("and_then" | "map" | "ok_or_else", 1) => {
+                        expr = &call.receiver;
+                    }
+                    ("find", 1) => {
+                        let Expr::MethodCall(iter) = strip_parens(&call.receiver) else {
+                            return None;
+                        };
+                        if iter.method != "iter"
+                            || !iter.attrs.is_empty()
+                            || !iter.args.is_empty()
+                            || iter.turbofish.is_some()
+                            || local_path_name(&iter.receiver).is_none_or(|name| name == outer)
+                        {
+                            return None;
+                        }
+                        let (inner, predicate) = unary_closure(call.args.first()?)?;
+                        let Expr::Binary(equal) = strip_parens(predicate) else {
+                            return None;
+                        };
+                        if inner == outer
+                            || !equal.attrs.is_empty()
+                            || !matches!(equal.op, BinOp::Eq(_))
+                        {
+                            return None;
+                        }
+                        return match (key_root(&equal.left), key_root(&equal.right)) {
+                            (Some(a), Some(b))
+                                if (a == inner && b == outer) || (a == outer && b == inner) =>
+                            {
+                                Some(call.method.span().start().line)
+                            }
+                            _ => None,
+                        };
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn cloned_into_iter(expression: &Expr) -> bool {
