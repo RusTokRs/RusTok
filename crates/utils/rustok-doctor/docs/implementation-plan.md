@@ -810,6 +810,40 @@ unchanged and every file parsed. Reproduce with `hygiene --path <file>
 --rule P-RUST-REPEATED-LINEAR-LOOKUP --json`. Matcher and catalog
 regressions passed.
 
+#### Code quality: remove name-only warnings for error mapping
+
+At input `7e5f2c785214bcfb57c7a4910233a446b4d4e7b0` the lexical
+matcher reported `.map_err(Constructor)` based on a handful of names.
+The four live matches examined were all well typed: Events
+`event_dlq_duplicate_alert_observer.rs:422,460` maps parsers returning
+`Result<_, String>` into `Error::Validation(String)`; Server
+`module_lifecycle.rs:461` and `app_runtime.rs:886` also map producers
+whose declared error is `String`. The match is not a type error
+merely because the call occurs behind a feature. The copied Events
+parsers and mappings compiled in an isolated edition-2024 package.
+Pinned Clippy reported nothing on those mappings at defaults or
+with `clippy::all`, `pedantic`, `nursery` and `redundant_closure`.
+
+Keep the existing `P-MAP-ERR-STRING-CONVERSION-MISMATCH` ID, but
+only import typed Rust diagnostics. Rust 1.100.1 JSON uses E0631
+with child notes naming the bound in `Result::<T, E>::map_err`
+and the found function signature. Require both the bound and a
+single by-value `String` parameter in that signature. Other E0631
+sites, non-String mapper parameters and missing detail are not
+classified. Other compiler errors, including conversion-bound
+failures, stay with Cargo; the adapter does not invent a finding
+if they do not carry the specific evidence. No compiler invocation,
+lint-level change, CI change or application edit was added to Doctor.
+
+The default CLI loses exactly four findings in the three witness
+files, with other diagnostics and AST coverage unchanged. A real
+`cargo check --message-format=json` capture with five E0631 errors
+produces exactly two Doctor findings: single-line and multiline
+`map_err` calls with incompatible String constructors. The unrelated
+`Result::map`, an `Option::map` on the same line as a valid
+`map_err`, and the numeric constructor are not classified. The
+focused import and catalog regressions passed; no full CI was run.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.
@@ -1569,7 +1603,7 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-JSON-DECODE-DEFAULT` | `L::check_rules` | `examples::detects_direct_json_decode_defaults_without_flagging_handled_errors` |
 | `P-LINT-SUPPRESSION` | `S::check_lint_level` | `examples::detects_lint_suppressions_by_scope_and_reason`; `examples::reports_test_skips_that_exit_successfully`; +2 named references |
 | `P-LOSSY-JSON-NUMBER` | `L::check_rules` | No direct ID match; review fixtures |
-| `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Cargo diagnostic adapter: rustc E0631 with map_err/String notes | `cli::string_map_err_reports_only_compiler_confirmed_mismatches` |
 | `P-MIGRATION-PANIC` | `L::add`, `L::scan_crate_source_with_status` | No direct ID match; review fixtures |
 | `P-RUST-ALLOCATING-SORT-KEY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-BOOLEAN-PARAMETER-TRAP` | `R::check_boolean_arguments` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |

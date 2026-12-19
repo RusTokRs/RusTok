@@ -77,7 +77,7 @@ pub(crate) mod rule {
         LOG_RAW_PRINT = "P-LOG-RAW-PRINT" => Source, CodeQuality,
         LOOP_HELPER_AWAIT = "P-LOOP-HELPER-AWAIT" => Source, CodeQuality,
         LOSSY_JSON_NUMBER = "P-LOSSY-JSON-NUMBER" => Source, CodeQuality,
-        MAP_ERR_STRING_CONVERSION_MISMATCH = "P-MAP-ERR-STRING-CONVERSION-MISMATCH" => Source, CodeQuality,
+        MAP_ERR_STRING_CONVERSION_MISMATCH = "P-MAP-ERR-STRING-CONVERSION-MISMATCH" => Compiler, CodeQuality,
         MIGRATION_PANIC = "P-MIGRATION-PANIC" => Source, CodeQuality,
         NIL_IDENTITY_FALLBACK = "P-NIL-IDENTITY-FALLBACK" => Source, ContractReview,
         NIL_UUID_COMPARE = "P-NIL-UUID-COMPARE" => Source, CodeQuality,

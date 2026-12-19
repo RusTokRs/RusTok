@@ -2805,15 +2805,11 @@ specific rule uses syntax and does not expand macros.
 
 ---
 
-### Pattern 44: Erased Error Display in Function-Pointer MapErr (`P-MAP-ERR-STRING-CONVERSION-MISMATCH`)
-* **Category:** Type Safety & Error Propagation. **Dimension:** Branch completeness & typed errors.
-* **Problem:** Passing an error variant or constructor function expecting `String` (e.g. `.map_err(AiError::Validation)`, `.map_err(async_graphql::Error::new)`, `.map_err(Error::BadRequest)`, `.map_err(Error::Cache)`) directly as a function pointer to `.map_err(...)` when the source error type `E` implements `Display` or `std::error::Error`, but does NOT implement `Into<String>`.
-  - This passes compiler checks if the file is gated behind an inactive feature flag, but violently fails with `E0631: type mismatch in function arguments` or `E0277: the trait bound String: From<CustomError> is not satisfied` the moment the feature or downstream crate is activated.
-* **Pattern Solution:**
-  1. Implement `From<CustomError> for TargetError` to allow direct `?` propagation with zero mapping overhead.
-  2. Or write explicit closure conversions: `.map_err(|err| TargetError::Validation(err.to_string()))`.
-  3. Avoid relying on accidental implicit `String` conversions across crate boundaries.
-* **Detection:** Doctor rule `P-MAP-ERR-STRING-CONVERSION-MISMATCH`: flags `.map_err(Variant)` where `Variant` is a known `(String)` constructor passed to non-String errors.
+### Pattern 44: Incompatible String Argument to MapErr (`P-MAP-ERR-STRING-CONVERSION-MISMATCH`)
+* **Category:** Type safety and error propagation.
+* **Problem:** `Result::map_err` passes the source error to the supplied function. A constructor receiving `String` is correct when the source error already is `String`; the name of the constructor does not establish a mismatch.
+* **Review:** Use an explicit typed conversion if the errors differ. Convert the error to text only when discarding its structured information is intentional.
+* **Detection:** Doctor imports [rustc E0631](https://doc.rust-lang.org/error_codes/E0631.html) through `--cargo-diagnostics` only when rustc identifies the bound in [Result::map_err](https://doc.rust-lang.org/stable/std/result/enum.Result.html#method.map_err) and reports a found function taking `String`. Other compilation errors remain visible in Cargo; Doctor does not guess the error type from source spelling.
 
 ---
 
@@ -2889,7 +2885,7 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-SHADOW-MACRO-HIJACK` | Architecture | Modules and macros not shadowed before textual inclusion | Heuristic: earlier local shim module or format/println macro before include! |
 | `P-SPLIT-INHERENT-IMPL-HACK` | Architecture | Inherent impl blocks not mechanically split across include! files | Heuristic AST: multiple literal Rust includes in one inherent impl |
 | `P-DEV-DEP-PROD-LEAK` | Build invariants | Production code only uses dependencies declared in [dependencies] | High: dev-only dependency referenced in non-test source |
-| `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Type safety | Error variant function pointers match parameter types | Heuristic: .map_err(Constructor) with string-variant on typed error |
+| `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Type safety | Error mapper accepts the source error type | Rustc E0631 for Result::map_err with an incompatible String-taking function |
 | `P-THISERROR-SOURCE-FIELD-COLLISION` | Error derivation | `#[from]` and `#[source]` are attached to valid error variants and fields without thiserror collisions | Heuristic AST: explicit or implicit source selection of a string-shaped payload in an Error-derived struct or variant |
 | `P-LOSSY-JSON-NUMBER` | Numeric precision | Integer values and JSON numbers preserve exact precision without lossy `as f64` / `.as_f64()` casts | Heuristic: float coercion of integer types or `Value::as_f64()` comparisons |
 | `P-NIL-UUID-COMPARE` | Identity invariants | Nil UUID checks use `.is_nil()` rather than direct `==` / `!= Uuid::nil()` equality | P2 heuristic: `== Uuid::nil()` or `!= Uuid::nil()` |

@@ -32,6 +32,13 @@ struct Diagnostic {
     code: Option<Code>,
     level: String,
     spans: Vec<Span>,
+    #[serde(default)]
+    children: Vec<DiagnosticChild>,
+}
+
+#[derive(Deserialize)]
+struct DiagnosticChild {
+    message: String,
 }
 
 #[derive(Deserialize)]
@@ -70,8 +77,42 @@ struct Lint {
     fix: &'static str,
 }
 
-fn lint(code: &str) -> Option<Lint> {
+// E0631 is shared by many higher-order functions. Only report the typed
+// String conversion case when rustc attributes the bound to Result::map_err.
+fn string_map_err_mismatch(message: &Diagnostic) -> bool {
+    message.level == "error"
+        && message.children.iter().any(|child| {
+            matches!(
+                child.message.as_str(),
+                "required by a bound in `Result::<T, E>::map_err`"
+                    | "required by a bound in `std::result::Result::<T, E>::map_err`"
+            )
+        })
+        && message.children.iter().any(|child| {
+            child.message.lines().any(|line| {
+                line.trim_start()
+                    .strip_prefix("found function signature `fn(")
+                    .and_then(|signature| signature.split_once(") -> "))
+                    .is_some_and(|(parameter, _)| {
+                        matches!(
+                            parameter,
+                            "String" | "std::string::String" | "alloc::string::String"
+                        )
+                    })
+            })
+        })
+}
+
+fn lint(code: &str, message: &Diagnostic) -> Option<Lint> {
     Some(match code {
+        "E0631" if string_map_err_mismatch(message) => Lint {
+            rule: MAP_ERR_STRING_CONVERSION_MISMATCH,
+            name: "Error mapping function has an incompatible argument type",
+            severity: Severity::High,
+            confidence: Confidence::High,
+            message: "Rust found that Result::map_err expects a function accepting the source error, but the supplied function accepts String.",
+            fix: "Check the actual error types. Use an explicit typed error conversion or map the error to a String when losing its structure is intentional.",
+        },
         "clippy::let_underscore_future" => Lint {
             rule: RUST_LET_UNDERSCORE_FUTURE,
             name: "Future discarded through a wildcard",
@@ -178,13 +219,13 @@ impl CargoDiagnostics {
             match serde_json::from_str(line).map_err(|error| invalid(&error))? {
                 CargoMessage::BuildFinished { success } => build_succeeded = Some(success),
                 CargoMessage::CompilerMessage { message } => {
-                    let Some(Code { code }) = message.code else {
+                    let Some(Code { code }) = &message.code else {
                         continue;
                     };
                     if !matches!(message.level.as_str(), "error" | "warning") {
                         continue;
                     }
-                    let Some(lint) = lint(&code) else {
+                    let Some(lint) = lint(code, &message) else {
                         continue;
                     };
                     for span in message.spans.into_iter().filter(|span| span.is_primary) {
