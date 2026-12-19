@@ -146,6 +146,10 @@ on the storefront. Automatic retains the existing behavior: at most six
 articles, or five when a featured story is shown. Publication and the Blog
 homepage assignment are still separate actions.
 
+For **Editor’s pick**, the article suggestions use the shared native select.
+Choose a published title explicitly before applying it to the draft; the
+placeholder does not select or save an article.
+
 The Next.js admin Pages list opens this same Fly editor through **Open in
 builder**; it does not host a second palette.
 

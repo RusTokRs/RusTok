@@ -1,6 +1,7 @@
 use leptos::{ev::SubmitEvent, prelude::*, task::spawn_local};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Button, ButtonVariant, Input};
 use uuid::Uuid;
 
 use crate::{
@@ -140,14 +141,16 @@ pub fn CheckoutReconciliation() -> impl IntoView {
             <form class="space-y-2" on:submit=on_submit>
                 <label class="block text-sm font-medium" for="checkout-operation-id">{label}</label>
                 <div class="flex flex-wrap gap-2">
-                    <input id="checkout-operation-id" class="min-w-56 flex-1 rounded-xl border border-border bg-background px-3 py-2" required=true autocomplete="off"
-                        prop:value=move || input.get() disabled=busy
-                        on:input=move |event| {
-                            input.set(event_target_value(&event));
+                    <Input id="checkout-operation-id" class="min-w-56 flex-1" required=true attr:autocomplete="off"
+                        value=input.read_only() disabled=Signal::derive(busy)
+                        on_change=Callback::new(move |value| {
+                            input.set(value);
                             lookup.set(None);
-                        } />
-                    <button class="rounded-xl border border-border px-4 py-2 disabled:opacity-50" type="submit"
-                        disabled=move || busy() || generation.get().is_none() || token.get().is_none() || tenant.get().is_none()>{load}</button>
+                        }) />
+                    <Button variant=ButtonVariant::Outline r#type="submit"
+                        disabled=Signal::derive(move || busy() || generation.get().is_none() || token.get().is_none() || tenant.get().is_none())>
+                        {load}
+                    </Button>
                 </div>
             </form>
             {move || match current() {
@@ -233,9 +236,11 @@ fn ReconciliationQueue(select: Callback<Uuid>, journal_busy: Signal<bool>) -> im
         <section aria-labelledby="checkout-queue-title" class="space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <h3 id="checkout-queue-title" class="font-medium">{title}</h3>
-                <button type="button" class="rounded-xl border border-border px-3 py-2 disabled:opacity-50"
-                    disabled=move || key.get().is_none() || current().is_none()
-                    on:click=move |_| refresh.update(|value| *value += 1)>{refresh_label}</button>
+                <Button variant=ButtonVariant::Outline
+                    disabled=Signal::derive(move || key.get().is_none() || current().is_none())
+                    on_click=Box::new(move || refresh.update(|value| *value += 1))>
+                    {refresh_label}
+                </Button>
             </div>
             {move || match (key.get(), current()) {
                 (None, _) => ().into_any(),
@@ -250,12 +255,14 @@ fn ReconciliationQueue(select: Callback<Uuid>, journal_busy: Signal<bool>) -> im
                         let timestamp = row.updated_at.clone();
                         view! {
                             <li>
-                                <button type="button" class="w-full rounded-xl border border-border p-3 text-left disabled:opacity-50"
-                                    disabled=move || journal_busy.get() on:click=move |_| select.run(id)>
-                                    <span class="block break-all font-mono">{id.to_string()}</span>
-                                    {order.map(|label| view! { <span class="block break-all text-sm">{label}</span> })}
-                                    <time class="block text-sm text-muted-foreground" datetime=timestamp>{row.updated_at}</time>
-                                </button>
+                                <Button variant=ButtonVariant::Outline class="h-auto w-full justify-start whitespace-normal p-3 text-left"
+                                    disabled=journal_busy on_click=Box::new(move || select.run(id))>
+                                    <span class="min-w-0">
+                                        <span class="block break-all font-mono">{id.to_string()}</span>
+                                        {order.map(|label| view! { <span class="block break-all text-sm">{label}</span> })}
+                                        <time class="block text-sm text-muted-foreground" datetime=timestamp>{row.updated_at}</time>
+                                    </span>
+                                </Button>
                             </li>
                         }
                     }).collect_view()}</ul>
@@ -341,5 +348,40 @@ mod tests {
         assert!(operation_id("00000000-0000-0000-0000-000000000000").is_none());
         assert!(operation_id("1daeab3bc9c84207b30de501ee9a2c43").is_none());
         assert!(operation_id("order-42").is_none());
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn journal_controls_preserve_native_form_and_auth_gating() {
+        use super::CheckoutReconciliation;
+        use leptos::prelude::*;
+
+        let html = Owner::new().with(|| view! { <CheckoutReconciliation /> }.to_html());
+        assert!(html.contains(r#"for="checkout-operation-id""#), "{html}");
+        let tags: Vec<_> = html
+            .split('<')
+            .filter_map(|tag| tag.split_once('>').map(|pair| pair.0))
+            .collect();
+        assert!(
+            tags.iter().any(|tag| {
+                tag.starts_with("input ")
+                    && tag.contains(r#"id="checkout-operation-id""#)
+                    && tag.contains(r#"data-slot="input""#)
+                    && tag.contains(" required")
+                    && tag.contains(r#"autocomplete="off""#)
+            }),
+            "{html}"
+        );
+        for kind in [r#"type="submit""#, r#"type="button""#] {
+            assert!(
+                tags.iter().any(|tag| {
+                    tag.starts_with("button ")
+                        && tag.contains(r#"data-slot="button""#)
+                        && tag.contains(kind)
+                        && tag.contains(" disabled")
+                }),
+                "{html}"
+            );
+        }
     }
 }

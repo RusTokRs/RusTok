@@ -908,34 +908,43 @@ fn article_picker(
                 None => ().into_any(),
                 Some(Err(_)) => view! { <p class="text-xs text-muted-foreground">{unavailable.clone()}</p> }.into_any(),
                 Some(Ok(items)) if items.is_empty() => view! { <p class="text-xs text-muted-foreground">{empty.clone()}</p> }.into_any(),
-                Some(Ok(items)) => {
-                    let (component, label, choose, apply) =
-                        (component.clone(), label.clone(), choose.clone(), apply.clone());
-                    let options = items.into_iter().map(|article| {
-                        let title = format!("{} ({})", article.title, article.slug);
-                        view! { <option value=article.slug>{title}</option> }
-                    }).collect_view();
-                    view! {
-                        <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property"
-                            data-pages-blog-featured-article-picker="true">
-                            <input type="hidden" name="component_id" value=component />
-                            <input type="hidden" name="kind" value="attribute" />
-                            <input type="hidden" name="name" value=BLOG_FEATURED_SLUG_ATTRIBUTE />
-                            <label class="grid gap-1 text-xs">
-                                <span>{label}</span>
-                                <select name="value" required class="w-full rounded border border-border bg-background px-2 py-1">
-                                    <option value="" disabled selected>{choose}</option>
-                                    {options}
-                                </select>
-                            </label>
-                            <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit" class="w-fit">
-                                {apply}
-                            </Button>
-                        </form>
-                    }.into_any()
-                }
+                Some(Ok(items)) => featured_article_picker_form(
+                    component.clone(), items, (label.clone(), choose.clone(), apply.clone()),
+                ),
             }}
         </Suspense>
+    }.into_any()
+}
+
+fn featured_article_picker_form(
+    component: String,
+    items: Vec<BlogArticleOption>,
+    (label, choose, apply): (String, String, String),
+) -> AnyView {
+    let options = StoredValue::new(
+        items
+            .into_iter()
+            .map(|article| {
+                let label = format!("{} ({})", article.title, article.slug);
+                SelectOption::new(article.slug, label)
+            })
+            .collect::<Vec<_>>(),
+    );
+    view! {
+        <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property"
+            data-pages-blog-featured-article-picker="true">
+            <input type="hidden" name="component_id" value=component />
+            <input type="hidden" name="kind" value="attribute" />
+            <input type="hidden" name="name" value=BLOG_FEATURED_SLUG_ATTRIBUTE />
+            <label class="grid gap-1 text-xs">
+                <span>{label}</span>
+                <Select name="value" size=Size::Sm options=Signal::derive(move || options.get_value())
+                    placeholder=choose required=true />
+            </label>
+            <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit" class="w-fit">
+                {apply}
+            </Button>
+        </form>
     }.into_any()
 }
 
@@ -945,6 +954,64 @@ mod tests {
     use fly_browser::BrowserIntentEnvelope;
     use rustok_page_builder_admin::dispatch_browser_intent;
     use serde_json::json;
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn featured_article_picker_keeps_the_native_draft_patch_form() {
+        let html = Owner::new().with(|| {
+            featured_article_picker_form(
+                "featured-card".into(),
+                vec![BlogArticleOption {
+                    slug: "design-systems".into(),
+                    title: "Design & Systems".into(),
+                }],
+                (
+                    "Published articles".into(),
+                    "Choose by title".into(),
+                    "Use this article".into(),
+                ),
+            )
+            .to_html()
+        });
+        for expected in [
+            r#"data-fly-intent-form="patch_component_property""#,
+            r#"name="component_id" value="featured-card""#,
+            &format!(r#"name="name" value="{BLOG_FEATURED_SLUG_ATTRIBUTE}""#),
+            "Design &amp; Systems (design-systems)",
+        ] {
+            assert!(html.contains(expected), "missing {expected}: {html}");
+        }
+        let tags: Vec<_> = html
+            .split('<')
+            .filter_map(|tag| tag.split_once('>').map(|pair| pair.0))
+            .collect();
+        assert!(
+            tags.iter().any(|tag| {
+                tag.starts_with("select ")
+                    && tag.contains(r#"data-slot="select""#)
+                    && tag.contains(r#"name="value""#)
+                    && tag.contains(" required")
+            }),
+            "{html}"
+        );
+        assert!(
+            tags.iter().any(|tag| {
+                tag.starts_with("option ")
+                    && tag.contains(r#"value="""#)
+                    && tag.contains(" disabled")
+                    && tag.contains(" selected")
+            }),
+            "{html}"
+        );
+        assert!(
+            tags.iter().any(|tag| {
+                tag.starts_with("option ")
+                    && tag.contains(r#"value="design-systems""#)
+                    && !tag.contains(" selected")
+            }),
+            "{html}"
+        );
+    }
 
     #[cfg(feature = "ssr")]
     #[test]
