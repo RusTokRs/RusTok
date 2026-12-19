@@ -51,7 +51,7 @@ export const BLOG_FBA_SOURCE_GATES = {
     test_package_script: 'test:verify:blog:comments-event-projection',
     verifier: 'scripts/verify/verify-blog-comments-event-projection.mjs',
     self_test: 'scripts/verify/verify-blog-comments-event-projection.test.mjs',
-    unit_test: 'crates/modules/rustok-blog/src/services/comment_projection.rs',
+    unit_test: 'crates/modules/rustok-blog/src/services/comment_projection/tests.rs',
     postgres_test: 'crates/modules/rustok-blog/tests/comment_projection_postgres_test.rs',
     restart_test: 'crates/modules/rustok-blog/tests/comment_projection_restart_postgres_test.rs',
     evidence: 'crates/modules/rustok-blog/contracts/evidence/blog-comments-event-projection.json',

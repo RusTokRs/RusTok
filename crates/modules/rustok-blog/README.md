@@ -42,6 +42,11 @@ adapters and runtime binding in separate source files under `cli/`.
 Large responsibilities are nested below their owner slot. In particular,
 `PostService` is split into command, query, repository/projection, helper-policy,
 and test files instead of one shared source hotspot.
+Public lists and editorial/feed reads live in `src/services/post/queries/public_feed.rs`.
+Manual and scheduled publication share the guarded transaction write in
+`src/services/post/commands/transition.rs`. GraphQL request and post visibility
+policy lives in `src/graphql/query/visibility.rs`; the GraphQL root still owns
+its resolver signatures and schema.
 The preview-token HTTP lifecycle lives in `src/controllers/preview_token.rs`.
 Shared HTTP authorization lives in `src/controllers/authorization.rs` and
 the router and OpenAPI document both reference the capability handlers directly.

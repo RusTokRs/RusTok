@@ -18,6 +18,7 @@ const files = [
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-event-projection.json',
   'crates/modules/rustok-blog/contracts/blog-fba-registry.json',
   'crates/modules/rustok-blog/src/services/comment_projection.rs',
+  'crates/modules/rustok-blog/src/services/comment_projection/tests.rs',
   'crates/modules/rustok-blog/src/services/mod.rs',
   'crates/modules/rustok-blog/src/entities/blog_post.rs',
   'crates/modules/rustok-blog/src/services/comment.rs',
@@ -91,6 +92,16 @@ test('accepts the authoritative Comments-owned projection contract', () => {
   } finally {
     cleanup(root);
   }
+});
+
+test('rejects projection tests that still exist but are not attached to the module', () => {
+  const result = rejects((root) => mutate(
+    root,
+    'crates/modules/rustok-blog/src/services/comment_projection.rs',
+    (source) => source.replace('#[cfg(test)]\nmod tests;', ''),
+  ));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /missing #\[cfg\(test\)\]/);
 });
 
 test('rejects a projection that stops reading the Comments owner total', () => {

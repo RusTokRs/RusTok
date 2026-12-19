@@ -77,12 +77,15 @@ assertAll('crates/modules/rustok-blog/src/services/post/queries/single.rs', [
   '.channel_is_public_visible(tenant_id, channel_slug)',
 ]);
 const blogGraphql = assertAll('crates/modules/rustok-blog/src/graphql/query.rs', [
+  'mod visibility;',
   'BlogGraphqlRuntimeData::attached(ctx).channel_availability()',
   '.for_request(tenant_id, request_context)',
   'public_channel_slug(ctx)',
+]);
+const blogGraphqlVisibility = assertAll('crates/modules/rustok-blog/src/graphql/query/visibility.rs', [
   'is_post_visible_for_channel',
 ]);
-if (blogGraphql.includes('ChannelService::new') || blogStorefront.includes('ChannelService::new')) {
+if ([blogGraphql, blogGraphqlVisibility, blogStorefront].some((source) => source.includes('ChannelService::new'))) {
   fail('Blog GraphQL and storefront must use the host-composed Channel availability port');
 }
 assertAll('crates/modules/rustok-blog/src/integrations/channel_availability.rs', [

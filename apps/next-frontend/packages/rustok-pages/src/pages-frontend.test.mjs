@@ -263,7 +263,8 @@ test("the storefront route renders the landing of the page read and nothing else
   assert.ok(!/\bbody\b/.test(route), "the route must not read the page body");
   // The landing comes with the page: no second request, no artifact document to parse.
   for (const source of [api, route]) {
-    assert.ok(!/\/api\/pages\/|artifact\b|\bfetch\(/i.test(source.replace(/artifactHash/g, "")));
+    const code = source.replace(/^[ \t]*\/\/[^\r\n]*/gm, "").replace(/artifactHash/g, "");
+    assert.doesNotMatch(code, /\/api\/pages\/|artifact\b|\bfetch\(/i);
   }
 });
 

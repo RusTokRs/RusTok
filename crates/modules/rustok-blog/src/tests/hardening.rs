@@ -71,6 +71,15 @@ pub(crate) async fn setup_hardening_schema() -> (DatabaseConnection, Transaction
     (db, event_bus)
 }
 
+/// Applies the owner migration for the isolated PostgreSQL cursor fixture.
+#[cfg(feature = "runtime")]
+pub(crate) async fn setup_scheduled_publish_cursor_schema(db: &DatabaseConnection) {
+    crate::migrations::m20261211_000001_create_blog_scheduled_publish_cursors::Migration
+        .up(&SchemaManager::new(db))
+        .await
+        .expect("scheduled publish cursor migration should apply");
+}
+
 /// Enables or disables Blog for one tenant, mirroring the host module registry.
 pub(crate) async fn set_blog_module_enabled(
     db: &DatabaseConnection,

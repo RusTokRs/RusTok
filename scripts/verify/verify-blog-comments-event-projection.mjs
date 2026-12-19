@@ -19,6 +19,7 @@ const files = {
   evidence: 'crates/modules/rustok-blog/contracts/evidence/blog-comments-event-projection.json',
   registry: 'crates/modules/rustok-blog/contracts/blog-fba-registry.json',
   handler: 'crates/modules/rustok-blog/src/services/comment_projection.rs',
+  unitTest: 'crates/modules/rustok-blog/src/services/comment_projection/tests.rs',
   serviceExports: 'crates/modules/rustok-blog/src/services/mod.rs',
   postEntity: 'crates/modules/rustok-blog/src/entities/blog_post.rs',
   commentService: 'crates/modules/rustok-blog/src/services/comment.rs',
@@ -146,7 +147,7 @@ if (
 
 if (
   evidence?.source_harness?.status !== 'executable_no_run' ||
-  evidence?.source_harness?.path !== files.handler ||
+  evidence?.source_harness?.path !== files.unitTest ||
   evidence?.source_harness?.module !== 'services::comment_projection::tests'
 ) failures.push(files.evidence + ': unit harness drift');
 if (!sameSet(evidence?.source_harness?.cases, sourceCases)) {
@@ -192,7 +193,7 @@ if (!sameSet(projection?.events ?? [], [
 ])) failures.push(files.registry + ': lifecycle event set drift');
 
 if (
-  projection?.source_harness?.path !== files.handler ||
+  projection?.source_harness?.path !== files.unitTest ||
   projection?.postgres_harness?.path !== files.postgres ||
   projection?.restart_harness?.path !== files.restart ||
   projection?.duplicate_delivery_race_harness?.path !== files.duplicateRace ||
@@ -275,7 +276,9 @@ for (const marker of [
   'BlogCommentProjectionHandler,',
 ]) requireMarker(serviceExports, marker, files.serviceExports);
 
-for (const marker of sourceCases) requireMarker(handler, 'fn ' + marker + '(', files.handler);
+requireMarker(handler, '#[cfg(test)]\nmod tests;', files.handler);
+const unitTest = read(files.unitTest);
+for (const marker of sourceCases) requireMarker(unitTest, 'fn ' + marker + '(', files.unitTest);
 requireMarker(postEntity, 'pub comment_projection_revision: i64,', files.postEntity);
 requireMarker(commentService, 'read_comment_projection_revision(&self.db, tenant_id, post_id)', files.commentService);
 for (const marker of [

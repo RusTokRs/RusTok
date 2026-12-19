@@ -882,11 +882,43 @@ pub(in crate::hygiene) fn ordered_state_effect_rule(
         .then_some(RUST_CACHE_INVALIDATION_BEFORE_MUTATION)
 }
 
+fn is_cache_lookup(call: &SimpleCall<'_>) -> bool {
+    call.receiver.is_some_and(cache_receiver)
+        && matches!(call.method.to_string().as_str(), "get" | "lookup" | "fetch")
+}
+
 fn cached_lookup(expr: &Expr) -> Option<SimpleCall<'_>> {
     let call = propagated_expression(expr)?;
-    (call.receiver.is_some_and(cache_receiver)
-        && matches!(call.method.to_string().as_str(), "get" | "lookup" | "fetch"))
-        .then_some(call)
+    is_cache_lookup(&call).then_some(call)
+}
+
+#[cfg(test)]
+pub(in crate::hygiene) fn select_cached_predecessor_effect(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
+    let call = parse_propagated_expression(expr)?;
+    (is_cache_lookup(&call.shape) || mutation_name(call.shape.method))
+        .then_some((call.argument_expr, call.receiver_expr))
+}
+
+#[cfg(test)]
+pub(in crate::hygiene) fn cached_predecessor_pair(first: &Expr, second: &Expr, same_receiver: bool) -> bool {
+    if same_receiver {
+        return false;
+    }
+    cached_lookup(first).zip(propagated_expression(second)).is_some_and(|(lookup, mutation)| {
+        lookup.receiver != mutation.receiver && mutation_name(mutation.method)
+    })
+}
+
+#[cfg(test)]
+pub(in crate::hygiene) fn cached_predecessor_return(expr: &Expr) -> Option<&Expr> {
+    let value = match expr {
+        Expr::Return(ret) if ret.attrs.is_empty() => ret.expr.as_deref()?,
+        Expr::Return(_) => return None,
+        value => value,
+    };
+    let argument = constructor_argument(value, "Ok")?;
+    name(argument)?;
+    Some(argument)
 }
 
 fn no_argument_method(expr: &Expr) -> Option<(&Ident, &Ident)> {

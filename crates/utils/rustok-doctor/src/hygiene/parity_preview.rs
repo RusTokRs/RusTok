@@ -22,6 +22,17 @@ pub(super) struct Witness {
     pub(super) guard_uncertain: Option<bool>,
 }
 
+impl Witness {
+    fn has_valid_source(&self, original: &str, starts: &[usize]) -> bool {
+        self.anchor < original.len()
+            && original.is_char_boundary(self.anchor)
+            && self.key.1 == starts.partition_point(|start| *start <= self.anchor)
+            && [&self.source, &self.sink].into_iter().all(|range| {
+                original.get(range.clone()).is_some_and(|text| !text.is_empty())
+            })
+    }
+}
+
 fn ordered_witnesses(witnesses: &mut [Witness]) {
     witnesses.sort_by_key(|value| (value.key, value.source.start, value.source.end,
         value.sink.start, value.sink.end, value.excluded, value.anchor,
@@ -150,11 +161,7 @@ impl Report {
         let mut excluded = BTreeSet::new();
         let mut sql_origins = BTreeMap::<_, BTreeSet<_>>::new();
         for witness in &self.witnesses {
-            if witness.anchor >= original.len() || !original.is_char_boundary(witness.anchor)
-                || witness.key.1 != starts.partition_point(|start| *start <= witness.anchor)
-                || [&witness.source, &witness.sink].into_iter().any(|range|
-                    !original.get(range.clone()).is_some_and(|text| !text.is_empty()))
-            {
+            if !witness.has_valid_source(original, &starts) {
                 self.invalid_comparison = true;
                 continue;
             }
@@ -565,6 +572,210 @@ const CORPUS: &[&str] = &[
     "crates/workers/rustok-sandbox/src/capability/data.rs",
 ];
 
+// D05.2 is not part of the D04 producer-selection rehearsal. Compare
+// public finding keys and preview witnesses without feeding either into
+// the D04 approval set or making line agreement a semantic verdict.
+#[cfg(test)]
+const ORDERED_STATE_EFFECT_RULES: &[&str] = &[
+    crate::catalog::rule::RUST_EVENT_BEFORE_MUTATION.id(),
+    crate::catalog::rule::RUST_REPEATED_EVENT_PUBLICATION.id(),
+    crate::catalog::rule::RUST_CACHE_INVALIDATION_BEFORE_MUTATION.id(),
+];
+
+#[cfg(test)]
+const CACHED_PREDECESSOR_RULES: &[&str] = &[
+    crate::catalog::rule::RUST_CACHED_PRE_MUTATION_RETURNED.id(),
+];
+
+#[cfg(test)]
+const STATE_EFFECT_CORPUS: &[&str] = &[
+    "apps/server/src/services/build_event_hub.rs",
+    "apps/server/src/services/field_definition_cache_base.rs",
+    "apps/server/src/services/rbac_committed_mutations.rs",
+    "crates/libs/rustok-core/src/cache_atomic.rs",
+    "crates/modules/rustok-events-module/src/event_dlq_duplicate_alert_observer.rs",
+    "crates/modules/rustok-outbox/tests/transactional_events_test.rs",
+];
+
+#[cfg(test)]
+#[derive(Debug, Default)]
+struct StateEffectReport {
+    shared: BTreeSet<Key>,
+    legacy_only: BTreeSet<Key>,
+    unassessed_legacy: BTreeSet<Key>,
+    preview_only: BTreeSet<Key>,
+    excluded: BTreeSet<Key>,
+    conditional: BTreeSet<Key>,
+    legacy_multiple: BTreeMap<Key, usize>,
+    preview_multiple: BTreeMap<Key, usize>,
+    witnesses: Vec<Witness>,
+    incomplete: bool,
+    invalid_evidence: bool,
+}
+
+#[cfg(test)]
+fn compare_state_effect_group(
+    original: &str,
+    rules: &[&str],
+    findings: &[Finding],
+    (mut witnesses, incomplete): (Vec<Witness>, bool),
+) -> StateEffectReport {
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1))
+        .collect();
+    let mut report = StateEffectReport { incomplete, ..StateEffectReport::default() };
+    let mut legacy_counts = BTreeMap::<Key, usize>::new();
+    for finding in findings.iter().filter(|finding| rules.contains(&finding.pattern_id)) {
+        *legacy_counts.entry((finding.pattern_id, finding.line)).or_default() += 1;
+    }
+    let mut preview_counts = BTreeMap::<Key, usize>::new();
+    ordered_witnesses(&mut witnesses);
+    for witness in &witnesses {
+        if !rules.contains(&witness.key.0) || !witness.has_valid_source(original, &starts) {
+            report.invalid_evidence = true;
+            report.incomplete = true;
+            continue;
+        }
+        if witness.excluded {
+            report.excluded.insert(witness.key);
+            continue;
+        }
+        if witness.conditional {
+            report.conditional.insert(witness.key);
+        }
+        *preview_counts.entry(witness.key).or_default() += 1;
+    }
+    let legacy: BTreeSet<_> = legacy_counts.keys().copied().collect();
+    let preview: BTreeSet<_> = preview_counts.keys().copied().collect();
+    report.shared.extend(legacy.intersection(&preview).copied());
+    report.preview_only.extend(preview.difference(&legacy).copied());
+    let missing = legacy.difference(&preview).copied();
+    if report.incomplete {
+        report.unassessed_legacy.extend(missing);
+    } else {
+        report.legacy_only.extend(missing);
+    }
+    legacy_counts.retain(|_, count| *count > 1);
+    preview_counts.retain(|_, count| *count > 1);
+    report.legacy_multiple = legacy_counts;
+    report.preview_multiple = preview_counts;
+    report.witnesses = witnesses;
+    report
+}
+
+#[cfg(test)]
+fn compare_state_effect_corpus(workspace: &Path, mut output: impl std::io::Write) -> std::io::Result<()> {
+    for relative in STATE_EFFECT_CORPUS {
+        let path = workspace.join(relative);
+        assert!(std::fs::metadata(&path)?.len() <= 500_000, "oversized corpus file: {relative}");
+        let original = std::fs::read_to_string(path)?;
+        assert!(original.len() <= 500_000, "oversized corpus file: {relative}");
+        let (observed, legacy) = Observed::scan_with_findings(Path::new(relative), &original);
+        for (group, rules, preview) in [
+            ("ordered event/cache", ORDERED_STATE_EFFECT_RULES,
+                validation_preview::observe_ordered_state_effects(&original, &observed)),
+            ("cached predecessor", CACHED_PREDECESSOR_RULES,
+                validation_preview::observe_cached_predecessor(&original, &observed)),
+        ] {
+            let comparison = compare_state_effect_group(&original, rules, &legacy, preview);
+            assert!(!comparison.invalid_evidence, "{relative} ({group}): {comparison:#?}");
+            writeln!(
+                output,
+                "D05.2 {relative} ({group}), parse_failed={}: {comparison:?}",
+                observed.parse_failed,
+            )?;
+        }
+    }
+    writeln!(output, "D05.2: line-key observations only; no producer or parity approval.")
+}
+
+#[test]
+fn state_effect_comparison_keeps_public_positives_and_separated_preview_deltas() {
+    use crate::catalog::rule::{RUST_CACHE_INVALIDATION_BEFORE_MUTATION, RUST_EVENT_BEFORE_MUTATION};
+
+    let source = r#"fn publish(events: Events, repo: Repo, key: Key) -> Result<(), E> {
+    events.publish(key)?;
+    repo.update(key)?;
+    Ok(())
+}
+fn invalidate(cache: Cache, repo: Repo, key: Key) -> Result<(), E> {
+    cache.invalidate(key)?;
+    let gap = 1;
+    repo.update(key)?;
+    Ok(())
+}"#;
+    let (observed, legacy) = Observed::scan_with_findings(Path::new("src/service.rs"), source);
+    let report = compare_state_effect_group(
+        source, ORDERED_STATE_EFFECT_RULES, &legacy,
+        validation_preview::observe_ordered_state_effects(source, &observed),
+    );
+    let shared = (RUST_EVENT_BEFORE_MUTATION.id(), 3);
+    let added = (RUST_CACHE_INVALIDATION_BEFORE_MUTATION.id(), 9);
+    assert!(!report.invalid_evidence, "{report:?}");
+    assert_eq!(report.shared, BTreeSet::from([shared]));
+    assert_eq!(report.preview_only, BTreeSet::from([added]));
+
+    let (observed, legacy) = Observed::scan_with_findings(Path::new("tests/service.rs"), source);
+    let report = compare_state_effect_group(
+        source, ORDERED_STATE_EFFECT_RULES, &legacy,
+        validation_preview::observe_ordered_state_effects(source, &observed),
+    );
+    assert!(!report.invalid_evidence, "{report:?}");
+    assert!(report.shared.is_empty() && report.preview_only.is_empty(), "{report:?}");
+    assert_eq!(report.excluded, BTreeSet::from([shared, added]));
+}
+
+#[test]
+fn state_effect_comparison_retains_conditional_same_line_occurrences() {
+    use crate::catalog::rule::RUST_REPEATED_EVENT_PUBLICATION;
+
+    let source = r#"#[cfg(feature = "events")]
+fn f(events: Events, key: Key) -> Result<(), E> {
+    events.publish(key)?; events.publish(key)?; events.publish(key)?;
+    Ok(())
+}"#;
+    let (observed, legacy) = Observed::scan_with_findings(Path::new("src/service.rs"), source);
+    let report = compare_state_effect_group(
+        source, ORDERED_STATE_EFFECT_RULES, &legacy,
+        validation_preview::observe_ordered_state_effects(source, &observed),
+    );
+    let key = (RUST_REPEATED_EVENT_PUBLICATION.id(), 3);
+    assert!(!report.invalid_evidence, "{report:?}");
+    assert_eq!(report.conditional, BTreeSet::from([key]));
+    assert_eq!(report.preview_multiple, BTreeMap::from([(key, 2)]));
+    assert_ne!(report.witnesses[0].anchor, report.witnesses[1].anchor);
+}
+
+#[test]
+fn state_effect_comparison_does_not_count_missing_incomplete_or_invalid_witnesses_as_removals() {
+    use crate::catalog::rule::RUST_EVENT_BEFORE_MUTATION;
+
+    let source = "fn f(events: Events, repo: Repo, key: Key) -> Result<(), E> {\n    events.publish(key)?;\n    repo.update(key)?;\n    Ok(())\n}";
+    let (_, legacy) = Observed::scan_with_findings(Path::new("src/service.rs"), source);
+    let key = (RUST_EVENT_BEFORE_MUTATION.id(), 3);
+    let complete = compare_state_effect_group(source, ORDERED_STATE_EFFECT_RULES, &legacy, (Vec::new(), false));
+    assert_eq!(complete.legacy_only, BTreeSet::from([key]));
+    let incomplete = compare_state_effect_group(source, ORDERED_STATE_EFFECT_RULES, &legacy, (Vec::new(), true));
+    assert!(incomplete.legacy_only.is_empty());
+    assert_eq!(incomplete.unassessed_legacy, BTreeSet::from([key]));
+
+    let invalid = Witness {
+        key,
+        source: 0..0,
+        sink: 0..1,
+        excluded: false,
+        anchor: 0,
+        conditional: false,
+        guard_uncertain: None,
+    };
+    let rejected = compare_state_effect_group(
+        source, ORDERED_STATE_EFFECT_RULES, &legacy, (vec![invalid], false),
+    );
+    assert!(rejected.invalid_evidence && rejected.incomplete);
+    assert!(rejected.shared.is_empty() && rejected.legacy_only.is_empty());
+    assert_eq!(rejected.unassessed_legacy, BTreeSet::from([key]));
+}
+
 // Corpus-wide readiness is distinct from per-file rehearsal. A ready row
 // still requires manual review, scoped verification and explicit approval.
 #[cfg(test)]
@@ -693,6 +904,7 @@ fn compare_selected_repository_corpus() -> std::io::Result<()> {
         writeln!(report_output, "{rule}: {row:?}; {status}; blockers={blockers:?}")?;
     }
     writeln!(report_output, "Observation only: no production approval; review every per-file witness and exclusion.")?;
+    compare_state_effect_corpus(&workspace, &mut report_output)?;
     report_output.flush()
 }
 

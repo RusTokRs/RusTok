@@ -361,8 +361,11 @@ requireAll("crates/modules/rustok-blog/src/services/post/repository.rs", [
   '"Content is required for a new locale"',
 ]);
 requireAll("crates/modules/rustok-blog/src/services/post/queries.rs", [
-  "pub async fn list_public_visible_keyset(",
+  "mod public_feed;",
   "if let Err(error) = Self::validate_persisted_version(&post)",
+]);
+requireAll("crates/modules/rustok-blog/src/services/post/queries/public_feed.rs", [
+  "pub async fn list_public_visible_keyset(",
 ]);
 forbid("crates/modules/rustok-blog/src/services/post/repository.rs", [
   "translation_seed_in_tx",
@@ -543,10 +546,13 @@ forbid("scripts/verify/verify-blog-comments-event-projection.test.mjs", [
 ]);
 
 requireAll("crates/modules/rustok-blog/src/graphql/query.rs", [
+  "mod visibility;",
   "Err(BlogError::Forbidden(_)) if is_public_request(ctx) => Ok(None)",
   "query_tenant_id(ctx, tenant, tenant_id)?",
-  '"Blog queries must use the current tenant"',
   '"Blog is not available for the current channel"',
+]);
+requireAll("crates/modules/rustok-blog/src/graphql/query/visibility.rs", [
+  '"Blog queries must use the current tenant"',
 ]);
 requireAll("crates/modules/rustok-blog/src/graphql/mutation.rs", [
   "mutation_tenant_id(tenant, &auth, tenant_id)?",
@@ -1082,8 +1088,21 @@ requireAllSource("crates/modules/rustok-blog/src/services/tag.rs", tagServiceSou
   "Expr::col(blog_post::Column::Version).add(1)",
 ]);
 
+requireAll("crates/modules/rustok-blog/src/services/post/commands.rs", [
+  "mod transition;",
+  "pub(super) use transition::apply_status_transition_in_tx;",
+]);
+requireAll("crates/modules/rustok-blog/src/services/post/commands/transition.rs", [
+  "txn: &DatabaseTransaction,",
+  ".filter(blog_post::Column::TenantId.eq(tenant_id))",
+  ".filter(blog_post::Column::AuthorId.eq(expected_author_id))",
+  ".filter(blog_post::Column::Status.eq(status_to_storage(expected_status)))",
+  ".filter(blog_post::Column::Version.eq(expected_version))",
+  ".exec(txn)",
+]);
 const allowedBlogPostMutationSources = new Set([
   "crates/modules/rustok-blog/src/services/post/commands.rs",
+  "crates/modules/rustok-blog/src/services/post/commands/transition.rs",
   "crates/modules/rustok-blog/src/services/post/commands/create.rs",
   "crates/modules/rustok-blog/src/services/post/commands/create/transaction.rs",
   "crates/modules/rustok-blog/src/services/post/repository.rs",

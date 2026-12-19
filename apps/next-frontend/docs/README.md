@@ -60,6 +60,13 @@ Architecture classification: `apps/next-frontend` is a Next.js composition host,
 - Blog storefront composition lives in `packages/rustok-blog`; it receives the host GraphQL executor
   and tenant context through the registry and must not use a package-local client or env-based tenant
   resolution/header construction.
+- The built-in `/blog` route supplies the Blog package's archive view to the same section composition
+  used by configured aliases. The base view can still render the published Page Builder homepage;
+  archive and filter queries render the Blog view directly, and it remains the fallback when no
+  homepage is assigned.
+- The Fly host smoke suite has a focused Blog routing case using a fixture API. Set
+  `FLY_HOST_NEXT_MODE=dev` and run `npm run test:e2e:fly-host -- -g "Blog composes"` for local
+  route and portal coverage without making a production-build claim.
 
 ## Frontend contract
 

@@ -1,4 +1,5 @@
-use super::{ensure_public_blog_channel_enabled, post_is_readable, security_context_from_auth};
+use super::ensure_public_blog_channel_enabled;
+use super::visibility::{post_is_readable, security_context_from_auth};
 use crate::BlogPostStatus;
 use rustok_api::AuthContext;
 use rustok_api::{RequestContext, context::ChannelResolutionSource};

@@ -17,6 +17,19 @@ type MockRequest = {
 };
 type MockState = { requests: MockRequest[] };
 
+test('Blog composes the published Page Builder homepage and the owner archive', async ({ page }) => {
+  const homepage = await page.goto('/en/blog', { waitUntil: 'domcontentloaded' });
+  expect(homepage?.status()).toBe(200);
+  const published = page.getByTestId('published-blog-home');
+  await expect(published).toBeVisible();
+  const archive = page.getByRole('link', { name: 'Browse the smoke archive', exact: true });
+  await expect(archive).toHaveAttribute('href', '/en/blog?view=archive');
+  await archive.click();
+  await expect(page).toHaveURL(/\/en\/blog\?view=archive$/);
+  await expect(page.getByRole('heading', { name: 'Stories & Announcements', exact: true })).toBeVisible();
+  await expect(published).toHaveCount(0);
+});
+
 test('production Next host hydrates a landing and hands purchase to Product for confirmation', async ({ page, request, baseURL }) => {
   expect((await request.post(`${api}/__reset`)).ok()).toBe(true);
   const readState = async () => (await (await request.get(`${api}/__state`)).json()) as MockState;

@@ -1007,7 +1007,7 @@ version overflow. Evidence schema v4 is retained at
 guarded by `scripts/verify/verify-blog-comments-event-projection.mjs` and focused
 fixture `scripts/verify/verify-blog-comments-event-projection.test.mjs`. The Rust
 source harness is the `services::comment_projection::tests` module in
-`crates/modules/rustok-blog/src/services/comment_projection.rs`, with status
+`crates/modules/rustok-blog/src/services/comment_projection/tests.rs`, with status
 `executable_no_run` and suggested command
 `cargo test -p rustok-blog --lib services::comment_projection::tests`.
 

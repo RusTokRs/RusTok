@@ -16,7 +16,10 @@ function portFromEnv(name: string, fallback: number): number {
 const apiPort = portFromEnv('FLY_HOST_API_PORT', 3311);
 const hostPort = portFromEnv('FLY_HOST_NEXT_PORT', 3301);
 const api = `http://127.0.0.1:${apiPort}`;
-const host = `http://127.0.0.1:${hostPort}`;
+// This opt-in runs route regressions against Next dev; only the default mode is a
+// production build/hydration check.
+const dev = process.env.FLY_HOST_NEXT_MODE === 'dev';
+const host = `http://${dev ? 'localhost' : '127.0.0.1'}:${hostPort}`;
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
 
 export default defineConfig({
@@ -46,7 +49,9 @@ export default defineConfig({
       timeout: 30_000,
     },
     {
-      command: `npm run build && npm run start -- --hostname 0.0.0.0 --port ${hostPort}`,
+      command: dev
+        ? `npm run dev -- --hostname localhost --port ${hostPort}`
+        : `npm run build && npm run start -- --hostname 0.0.0.0 --port ${hostPort}`,
       env: {
         NEXT_TELEMETRY_DISABLED: '1',
         NEXT_PUBLIC_TENANT_SLUG: 'fly-host-test',

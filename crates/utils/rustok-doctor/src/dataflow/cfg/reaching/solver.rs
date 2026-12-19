@@ -834,6 +834,28 @@ fn selected_call_expression(expression: &syn::Expr) -> Option<&syn::Expr> {
     }
 }
 
+// The graph evaluates the inner expression; the legacy diagnostic
+// identifies the outer tail statement. Preserve both independently.
+fn root_tail(body: crate::dataflow::traversal::Body<'_>) -> Option<(&syn::Expr, proc_macro2::Span)> {
+    use crate::dataflow::traversal::Body;
+
+    fn anchored(expression: &syn::Expr) -> Option<(&syn::Expr, proc_macro2::Span)> {
+        Some((transparent(expression, 128)?, expression.span()))
+    }
+    let block = match body {
+        Body::Function(_, block) | Body::Block(block) => block,
+        Body::Closure(value) => match value.body.as_ref() {
+            syn::Expr::Block(value) => &value.block,
+            expression => return anchored(expression),
+        },
+        Body::Expression(expression) => return anchored(expression),
+    };
+    match block.stmts.last()? {
+        syn::Stmt::Expr(expression, None) => anchored(expression),
+        _ => None,
+    }
+}
+
 fn project_result_lifecycle(
     file: &syn::File,
     mut select: impl FnMut(&syn::Expr) -> bool,
@@ -842,28 +864,7 @@ fn project_result_lifecycle(
     mut visit: impl FnMut(&syn::Expr, Option<&syn::Expr>, bool, Option<proc_macro2::Span>),
 ) -> bool {
     use super::NodeKind;
-    use crate::dataflow::traversal::{Body, direct_pattern};
-    use syn::spanned::Spanned;
-
-    // The graph evaluates the inner expression; the legacy diagnostic
-    // identifies the outer tail statement. Preserve both independently.
-    fn tail(body: Body<'_>) -> Option<(&syn::Expr, proc_macro2::Span)> {
-        fn anchored(expression: &syn::Expr) -> Option<(&syn::Expr, proc_macro2::Span)> {
-            Some((transparent(expression, 128)?, expression.span()))
-        }
-        let block = match body {
-            Body::Function(_, block) | Body::Block(block) => block,
-            Body::Closure(value) => match value.body.as_ref() {
-                syn::Expr::Block(value) => &value.block,
-                expression => return anchored(expression),
-            },
-            Body::Expression(expression) => return anchored(expression),
-        };
-        match block.stmts.last()? {
-            syn::Stmt::Expr(expression, None) => anchored(expression),
-            _ => None,
-        }
-    }
+    use crate::dataflow::traversal::direct_pattern;
 
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<()>::solve(&flow);
@@ -872,7 +873,7 @@ fn project_result_lifecycle(
     for (root, solution) in flow.roots.iter().zip(&solved.roots) {
         let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
         if work.charge(128).is_err() { return true; }
-        let root_tail = tail(root.body);
+        let root_tail = root_tail(root.body);
         let mut exits = Vec::new();
         let mut definitions = Vec::new();
         let mut discarded = Vec::new();
@@ -1843,6 +1844,45 @@ pub(crate) fn visit_selected_field_origins<'ast>(
     incomplete || seen.len() != operands.len()
 }
 
+#[cfg(test)]
+type LocalPaths = BTreeMap<*const syn::ExprPath, usize>;
+
+#[cfg(test)]
+fn value_operand(
+    analysis: &Analysis<'_>,
+    paths: &LocalPaths,
+    expr: &syn::Expr,
+    work: &mut QueryBudget,
+) -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::GraphError> {
+    work.charge(128)?;
+    let Some(syn::Expr::Path(path)) = transparent(expr, 128) else { return Ok(None); };
+    let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
+    let occurrence = &analysis.root.uses[index];
+    let Resolution::Local(binding) = occurrence.resolution else { return Ok(None); };
+    if occurrence.access != Access::Value { return Ok(None); }
+    let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
+    let UseLink::Reached { definitions, .. } = &analysis.uses[index] else { return Ok(None); };
+    let [definition] = definitions.as_slice() else { return Ok(None); };
+    Ok(Some((binding, *definition, node)))
+}
+
+#[cfg(test)]
+struct OrderedPair<'a, 'ast> {
+    analysis: &'a Analysis<'ast>,
+    solution: &'a Solution<()>,
+    paths: &'a LocalPaths,
+    first: &'ast syn::Expr,
+    second: &'ast syn::Expr,
+    second_node: NodeId,
+    second_entry: NodeId,
+    target: BindingId,
+    first_receiver: Option<BindingId>,
+    second_receiver: Option<BindingId>,
+    same_receiver: bool,
+    conditional: bool,
+    tail: Option<&'ast syn::Expr>,
+}
+
 // D05.2: pair rule-selected propagated operations on the same syntactic target
 // definition. A singleton reaching definition is a may-identity even
 // across the selected first effect; it is not proof of value preservation.
@@ -1850,8 +1890,20 @@ pub(crate) fn visit_selected_field_origins<'ast>(
 #[cfg(test)]
 pub(crate) fn visit_ordered_operations(
     file: &syn::File,
-    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<(&'a syn::Expr, Option<&'a syn::Expr>)>,
+    select: impl for<'a> FnMut(&'a syn::Expr) -> Option<(&'a syn::Expr, Option<&'a syn::Expr>)>,
     mut visit: impl FnMut(&syn::Expr, &syn::Expr, bool, bool),
+) -> bool {
+    project_ordered_operations(file, select, |pair, _| {
+        visit(pair.first, pair.second, pair.same_receiver, pair.conditional);
+        Ok(false)
+    })
+}
+
+#[cfg(test)]
+fn project_ordered_operations(
+    file: &syn::File,
+    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<(&'a syn::Expr, Option<&'a syn::Expr>)>,
+    mut visit: impl FnMut(OrderedPair<'_, '_>, &mut QueryBudget) -> Result<bool, super::GraphError>,
 ) -> bool {
     use super::NodeKind;
     let flow = FileFlow::analyze(file);
@@ -1863,34 +1915,21 @@ pub(crate) fn visit_ordered_operations(
         if work.charge(analysis.root.uses.len()).is_err() { return true; }
         let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
             .map(|(index, usage)| (usage.path, index)).collect();
-        let operand = |expr: &syn::Expr, work: &mut QueryBudget|
-            -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::GraphError> {
-            work.charge(128)?;
-            let Some(syn::Expr::Path(path)) = transparent(expr, 128) else { return Ok(None); };
-            let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
-            let occurrence = &analysis.root.uses[index];
-            let Resolution::Local(binding) = occurrence.resolution else { return Ok(None); };
-            if occurrence.access != Access::Value { return Ok(None); }
-            let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
-            let UseLink::Reached { definitions, .. } = &analysis.uses[index] else { return Ok(None); };
-            if definitions.len() != 1 { return Ok(None); }
-            Ok(Some((binding, definitions[0], node)))
-        };
-
         let mut operations = Vec::new();
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
-            if work.charge(129).is_err() { return true; }
+            if work.charge(1).is_err() { return true; }
             let id = NodeId(index);
             if !solution.at(id).is_some_and(State::is_reachable) { continue; }
             let NodeKind::Try(expression) = &node.kind else { continue; };
+            if work.charge(128).is_err() { return true; }
             let Some((target, receiver)) = select(expression) else { continue; };
-            let target = match operand(target, &mut work) {
+            let target = match value_operand(analysis, &paths, target, &mut work) {
                 Ok(Some(target)) => target,
                 Ok(None) => { incomplete = true; continue; }
                 Err(_) => return true,
             };
             let receiver = match receiver {
-                Some(receiver) => match operand(receiver, &mut work) {
+                Some(receiver) => match value_operand(analysis, &paths, receiver, &mut work) {
                     Ok(Some(receiver)) => Some(receiver),
                     Ok(None) => { incomplete = true; continue; }
                     Err(_) => return true,
@@ -1900,6 +1939,8 @@ pub(crate) fn visit_ordered_operations(
             operations.push((id, *expression, target, receiver));
         }
 
+        if work.charge(128).is_err() { return true; }
+        let tail = root_tail(root.body).map(|(expression, _)| expression);
         for &(first_node, first, (binding, definition, _), receiver) in &operations {
             let reached = match analysis.graph.reachable(first_node, None, &mut work) {
                 Ok(reached) => reached,
@@ -1962,13 +2003,108 @@ pub(crate) fn visit_ordered_operations(
                     }
                     _ => false,
                 };
-                visit(first, second, same_receiver, root.optional
-                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(first))
-                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(second)));
+                let pair = OrderedPair {
+                    analysis,
+                    solution,
+                    paths: &paths,
+                    first,
+                    second,
+                    second_node,
+                    second_entry: entry,
+                    target: binding,
+                    first_receiver: receiver.map(|(binding, _, _)| binding),
+                    second_receiver: other_receiver.map(|(binding, _, _)| binding),
+                    same_receiver,
+                    conditional: root.optional
+                        || analysis.root.optional_expressions.contains(&std::ptr::from_ref(first))
+                        || analysis.root.optional_expressions.contains(&std::ptr::from_ref(second)),
+                    tail,
+                };
+                match visit(pair, &mut work) {
+                    Ok(partial) => incomplete |= partial,
+                    Err(_) => return true,
+                }
             }
         }
     }
     incomplete
+}
+
+// D05.2: extend an ordered operation pair to a returned local. Only the
+// exact declaration initialized by the first operation can be the source.
+#[cfg(test)]
+pub(crate) fn visit_ordered_operations_returning_local(
+    file: &syn::File,
+    select: impl for<'a> FnMut(&'a syn::Expr) -> Option<(&'a syn::Expr, Option<&'a syn::Expr>)>,
+    mut accept_pair: impl FnMut(&syn::Expr, &syn::Expr, bool) -> bool,
+    mut return_operand: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, &syn::Expr, bool),
+) -> bool {
+    project_ordered_operations(file, select, |pair, work| {
+        work.charge(256)?;
+        if !accept_pair(pair.first, pair.second, pair.same_receiver) {
+            return Ok(false);
+        }
+        let analysis = pair.analysis;
+        let mut incomplete = false;
+        let effect_bindings = [Some(pair.target), pair.first_receiver, pair.second_receiver];
+        let reached = analysis.graph.reachable(pair.second_node, None, work)?;
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            work.charge(1)?;
+            if !reached[index] { continue; }
+            let exit = match &node.kind {
+                NodeKind::Return(exit) => *exit,
+                NodeKind::Call(exit) if pair.tail.is_some_and(|tail| std::ptr::eq(tail, *exit)) => *exit,
+                _ => continue,
+            };
+            work.charge(128)?;
+            let Some(operand) = return_operand(exit) else { continue; };
+            let Some((binding, definition, usage)) =
+                value_operand(analysis, pair.paths, operand, work)?
+            else {
+                incomplete = true;
+                continue;
+            };
+            let origin = &analysis.definitions[definition.0];
+            work.charge(128)?;
+            if origin.kind != super::DefinitionKind::Declaration
+                || !rhs(&analysis.graph.nodes[origin.node.0].kind, origin.kind)
+                    .and_then(|expr| transparent(expr, 128))
+                    .is_some_and(|init| std::ptr::eq(init, pair.first))
+                || effect_bindings.into_iter().flatten().any(|operand| operand == binding)
+            {
+                continue;
+            }
+            if !reached[usage.0]
+                || !analysis.graph.dominates(origin.node, pair.second_entry, work)?
+                || !analysis.graph.dominates(pair.second_node, usage, work)?
+                || analysis.graph.may_reach(usage, pair.second_node, work)?
+            {
+                continue;
+            }
+            let Some(state) = pair.solution.at(pair.second_entry) else {
+                return Err(super::GraphError::InvalidNode);
+            };
+            work.charge(3 * (state.entries() + 1))?;
+            if effect_bindings.into_iter().flatten()
+                .any(|operand| state.observed_reference_overlap(binding, operand))
+            {
+                continue;
+            }
+            if analysis.graph.hidden_consumer_on_route(pair.second_node, usage, &reached, work)?
+                || analysis.graph.barrier_on_route(
+                    pair.second_node, usage, &analysis.barriers, &[], false, work,
+                )?
+            {
+                incomplete = true;
+                continue;
+            }
+            visit(pair.first, pair.second, exit, pair.conditional
+                || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit))
+                || analysis.root.optional_expressions.contains(&std::ptr::from_ref(operand)));
+        }
+        Ok(incomplete)
+    })
 }
 
 // D05.2: a direct success-shaped field write followed by a fallible

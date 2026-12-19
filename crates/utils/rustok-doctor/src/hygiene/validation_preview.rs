@@ -1040,18 +1040,18 @@ fn ordered_mutations_preview(path: &Path, original: &str) -> (Vec<super::parity_
     (witnesses, flow_incomplete || incomplete.get())
 }
 
-// D05.2: review propagated event/cache effects with the same ordered
-// operation query as mutations. This preview does not publish findings.
 #[cfg(test)]
-fn ordered_state_effects_preview(
-    path: &Path,
+type StateEffectSink<'a> = dyn FnMut(crate::catalog::Rule, &Expr, &Expr, bool) + 'a;
+
+// Share source projection between the two D05.2 observations. The
+// caller supplies the existing legacy eligibility map, not a second scan.
+#[cfg(test)]
+fn observe_state_effects(
     original: &str,
+    observed: &super::parity_preview::Observed,
+    project: impl FnOnce(&syn::File, &mut StateEffectSink<'_>) -> bool,
 ) -> (Vec<super::parity_preview::Witness>, bool) {
-    use super::{
-        ast,
-        parity_preview::{Observed, Witness},
-    };
-    use std::cell::Cell;
+    use super::parity_preview::Witness;
 
     let Ok(file) = syn::parse_file(original) else {
         return (Vec::new(), true);
@@ -1059,40 +1059,85 @@ fn ordered_state_effects_preview(
     let Some(map) = SourceMap::new(original, &file) else {
         return (Vec::new(), true);
     };
-    let observed = Observed::scan(path, original);
     let starts: Vec<_> = std::iter::once(0)
         .chain(original.match_indices('\n').map(|(offset, _)| offset + 1))
         .collect();
-    let incomplete = Cell::new(observed.parse_failed);
+    let mut incomplete = observed.parse_failed;
     let mut witnesses = Vec::new();
-    let flow_incomplete = dataflow::visit_ordered_operations(
-        &file,
-        ast::select_ordered_state_effect,
-        |first, second, same_receiver, conditional| {
-            let Some(rule) = ast::ordered_state_effect_rule(first, second, same_receiver) else {
-                return;
-            };
-            let (Some(source), Some(sink)) = (map.range(first.span()), map.range(second.span()))
-            else {
-                incomplete.set(true);
-                return;
-            };
-            let anchor = sink.start;
-            let line = starts.partition_point(|start| *start <= anchor);
-            witnesses.push(Witness {
-                key: (rule.id(), line),
-                source,
-                sink,
-                anchor,
-                excluded: !observed.ast.contains(&line),
-                conditional,
-                guard_uncertain: None,
-            });
-        },
-    );
+    let flow_incomplete = project(&file, &mut |rule, first, last, conditional| {
+        let (Some(source), Some(sink)) = (map.range(first.span()), map.range(last.span())) else {
+            incomplete = true;
+            return;
+        };
+        let anchor = sink.start;
+        let line = starts.partition_point(|start| *start <= anchor);
+        witnesses.push(Witness {
+            key: (rule.id(), line),
+            source,
+            sink,
+            anchor,
+            excluded: !observed.ast.contains(&line),
+            conditional,
+            guard_uncertain: None,
+        });
+    });
     witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
     witnesses.dedup();
-    (witnesses, flow_incomplete || incomplete.get())
+    (witnesses, flow_incomplete || incomplete)
+}
+
+// D05.2: review propagated event/cache effects with the same ordered
+// operation query as mutations. This preview does not publish findings.
+#[cfg(test)]
+pub(super) fn observe_ordered_state_effects(
+    original: &str,
+    observed: &super::parity_preview::Observed,
+) -> (Vec<super::parity_preview::Witness>, bool) {
+    use super::ast;
+
+    observe_state_effects(original, observed, |file, emit| {
+        dataflow::visit_ordered_operations(
+            file,
+            ast::select_ordered_state_effect,
+            |first, second, same_receiver, conditional| {
+                if let Some(rule) = ast::ordered_state_effect_rule(first, second, same_receiver) {
+                    emit(rule, first, second, conditional);
+                }
+            },
+        )
+    })
+}
+
+// D05.2: a lookup/mutation pair followed by returning the lookup's exact
+// local declaration. This is predecessor provenance, not a freshness proof.
+#[cfg(test)]
+pub(super) fn observe_cached_predecessor(
+    original: &str,
+    observed: &super::parity_preview::Observed,
+) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::RUST_CACHED_PRE_MUTATION_RETURNED;
+
+    observe_state_effects(original, observed, |file, emit| {
+        dataflow::visit_ordered_operations_returning_local(
+            file,
+            super::ast::select_cached_predecessor_effect,
+            super::ast::cached_predecessor_pair,
+            super::ast::cached_predecessor_return,
+            |lookup, _mutation, exit, conditional| {
+                emit(RUST_CACHED_PRE_MUTATION_RETURNED, lookup, exit, conditional);
+            },
+        )
+    })
+}
+
+#[cfg(test)]
+fn ordered_state_effects_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    observe_ordered_state_effects(original, &super::parity_preview::Observed::scan(path, original))
+}
+
+#[cfg(test)]
+fn cached_predecessor_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    observe_cached_predecessor(original, &super::parity_preview::Observed::scan(path, original))
 }
 
 // D05.2: a success-shaped named field write before a distinct fallible
@@ -3600,6 +3645,116 @@ fn f(publisher: Events, key: Key) -> Result<(), E> {
     assert!(excluded.iter().all(|w| w.excluded));
     let (malformed, incomplete) = ordered_state_effects_preview(Path::new("src/service.rs"), "fn broken(");
     assert!(malformed.is_empty() && incomplete);
+}
+
+#[test]
+fn cached_predecessor_preview_tracks_adjacent_and_separated_successful_returns() {
+    use crate::catalog::rule::RUST_CACHED_PRE_MUTATION_RETURNED;
+    let source = r#"fn adjacent(cache: Cache, repo: Repo, key: Key) -> Result<Value, E> {
+    let old = cache.get(key)?;
+    repo.update(key)?;
+    Ok(old)
+}
+async fn separated(cache: Cache, repo: Repo, key: Key) -> Result<Value, E> {
+    let old = (cache.fetch(key).await?);
+    let marker = 1;
+    repo.update(key).await?;
+    let after = 2;
+    return Ok(old);
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = cached_predecessor_preview(path, source);
+    assert_eq!(
+        witnesses.iter().map(|w| w.key).collect::<Vec<_>>(),
+        vec![
+            (RUST_CACHED_PRE_MUTATION_RETURNED.id(), 4),
+            (RUST_CACHED_PRE_MUTATION_RETURNED.id(), 11),
+        ],
+        "{witnesses:?}"
+    );
+    assert_eq!(&source[witnesses[1].source.clone()], "cache.fetch(key).await?");
+    assert_eq!(&source[witnesses[1].sink.clone()], "return Ok(old)");
+    assert!(witnesses.iter().all(|w| !w.excluded && !w.conditional));
+    let legacy: Vec<_> = super::scan_source(path, source).iter()
+        .filter(|finding| finding.pattern_id == RUST_CACHED_PRE_MUTATION_RETURNED.id())
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(legacy, vec![4]);
+}
+
+#[test]
+fn cached_predecessor_preview_requires_the_original_binding_and_related_mutation() {
+    let source = r#"fn rebound(cache: Cache, repo: Repo, key: Key, new: Value) -> Result<Value, E> {
+    let mut old = cache.get(key)?;
+    repo.update(key)?;
+    old = new;
+    Ok(old)
+}
+fn shadow(cache: Cache, repo: Repo, key: Key, new: Value) -> Result<Value, E> {
+    let old = cache.get(key)?;
+    repo.update(key)?;
+    let old = new;
+    Ok(old)
+}
+fn changed_key(cache: Cache, repo: Repo, mut key: Key, other: Key) -> Result<Value, E> {
+    let old = cache.get(key)?;
+    key = other;
+    repo.update(key)?;
+    Ok(old)
+}
+fn receiver_alias(cache: Cache, key: Key) -> Result<Value, E> {
+    let mut old = cache.get(key)?;
+    let repo = &mut old;
+    repo.update(key)?;
+    Ok(old)
+}
+fn fresh(cache: Cache, repo: Repo, key: Key) -> Result<Value, E> {
+    let old = cache.get(key)?;
+    repo.update(key)?;
+    let fresh = cache.get(key)?;
+    Ok(fresh)
+}"#;
+    let (witnesses, _) = cached_predecessor_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn cached_predecessor_preview_keeps_path_effects_and_scope_conservative() {
+    let source = r#"fn bypass(cache: Cache, repo: Repo, key: Key, flag: bool) -> Result<Value, E> {
+    let old = cache.get(key)?;
+    if flag { repo.update(key)?; }
+    Ok(old)
+}
+fn opaque(cache: Cache, repo: Repo, key: Key) -> Result<Value, E> {
+    let mut old = cache.get(key)?;
+    repo.update(key)?;
+    maybe_replace!(old);
+    Ok(old)
+}
+fn nested(cache: Cache, repo: Repo, key: Key) -> Result<Value, E> {
+    let old = cache.get(key)?;
+    repo.update(key)?;
+    inspect(Ok(old));
+    Err(error)
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = cached_predecessor_preview(path, source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+
+    let optional = r#"#[cfg(feature = "cache")]
+fn f(cache: Cache, repo: Repo, key: Key) -> Result<Value, E> {
+    let old = cache.lookup(key)?;
+    repo.update(key)?;
+    Ok(old)
+}"#;
+    let (witnesses, _) = cached_predecessor_preview(path, optional);
+    assert_eq!(witnesses.len(), 1, "{witnesses:?}");
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = cached_predecessor_preview(Path::new("tests/service.rs"), optional);
+    assert_eq!(excluded.len(), 1, "{excluded:?}");
+    assert!(excluded[0].excluded);
+    let (invalid, incomplete) = cached_predecessor_preview(path, "fn broken(");
+    assert!(invalid.is_empty() && incomplete);
 }
 
 #[test]
