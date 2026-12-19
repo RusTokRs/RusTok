@@ -1046,6 +1046,7 @@
         "crates/modules/rustok-auth/README.md",
         "crates/modules/rustok-auth/src/oauth_app_translation.rs",
         "crates/modules/rustok-auth/src/migrations/m20260913_000010_add_oauth_app_translation_target.rs",
+        "crates/modules/rustok-auth/src/migrations/m20261219_000001_order_oauth_translation_change_commits.rs",
         "apps/server/src/services/oauth_app_translation.rs",
         "apps/server/src/services/oauth_app_translation_target.rs",
         "apps/server/src/services/mod.rs",

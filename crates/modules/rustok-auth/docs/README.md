@@ -376,6 +376,17 @@ owner translation API, while credential validation must use security-only app
 lookups and must not depend on presentation hydration. Transports must not add a
 competing JSON or request-local fallback.
 
+On PostgreSQL, the OAuth presentation journal assigns the visible `change_seq`
+under a tenant-specific transaction lock in a deferred insert trigger. The
+number reserved when an insert starts is provisional; the operation ID is
+unchanged. This prevents a cursor from skipping a lower reservation that
+commits after a higher one. Applying the ordering migration preserves existing
+committed rows and their cursor positions. It does not repair events skipped
+before deployment; a consumer with known stale state must reconcile from the
+owner. The journal writer needs `UPDATE` as well as `INSERT` permission, and
+its existing sequence must advance by one without caching multiple values or
+cycling. SQLite uses its serialized writer and does not install this trigger.
+
 ## Purpose-separated host MACs
 
 Auth derives distinct 32-byte keys with HKDF-SHA256 for OAuth browser confirmation

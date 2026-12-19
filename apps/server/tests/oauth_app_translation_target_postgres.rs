@@ -74,11 +74,19 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let other_tenant_id = Uuid::new_v4();
     let backfill_tenant_id = Uuid::new_v4();
+    let commit_order_tenant_id = Uuid::new_v4();
     seed_tenant(&seed_connection, tenant_id, "oauth-translation").await?;
     seed_tenant(&seed_connection, other_tenant_id, "oauth-isolation").await?;
     seed_tenant(&seed_connection, backfill_tenant_id, "oauth-backfill").await?;
 
     verify_translation_journal_backfill(&seed_connection, backfill_tenant_id).await?;
+    seed_tenant(
+        &seed_connection,
+        commit_order_tenant_id,
+        "oauth-commit-order",
+    )
+    .await?;
+    verify_translation_journal_commit_order(&seed_connection, commit_order_tenant_id).await?;
 
     // Exercise durable OAuth owner mutations, then observe their effects
     // through the registered Translation provider. Admin request admission
@@ -609,11 +617,19 @@ async fn verify_translation_journal_backfill(
     tenant_id: Uuid,
 ) -> TestResult<()> {
     let auth_config = test_auth_config();
-    let migration = rustok_auth::migrations::migrations()
-        .into_iter()
+    let migrations = rustok_auth::migrations::migrations();
+    let migration = migrations
+        .iter()
         .find(|migration| migration.name() == "m20260913_000010_add_oauth_app_translation_target")
         .ok_or_else(|| test_error("OAuth application Translation migration is missing"))?;
+    let order_migration = migrations
+        .iter()
+        .find(|migration| {
+            migration.name() == "m20261219_000001_order_oauth_translation_change_commits"
+        })
+        .ok_or_else(|| test_error("OAuth Translation commit ordering migration is missing"))?;
     let manager = SchemaManager::new(database);
+    order_migration.down(&manager).await?;
     migration.down(&manager).await?;
 
     let app_id = Uuid::new_v4();
@@ -667,6 +683,23 @@ async fn verify_translation_journal_backfill(
         ))
         .into());
     }
+    let legacy_cursor = changes.next_cursor;
+    order_migration.up(&manager).await?;
+    let continued = provider
+        .read_changes(
+            read_context(tenant_id, "legacy-cursor-after-commit-order-migration"),
+            TranslationTargetChangesRequest {
+                after: legacy_cursor.clone(),
+                limit: 10,
+            },
+        )
+        .await?;
+    if !continued.changes.is_empty() || continued.next_cursor != legacy_cursor {
+        return Err(test_error(format!(
+            "OAuth commit ordering migration changed an existing cursor: {continued:?}"
+        ))
+        .into());
+    }
     verify_exact_read_snapshot(
         database,
         provider,
@@ -675,6 +708,107 @@ async fn verify_translation_journal_backfill(
         changes.changes[0].identity.clone(),
     )
     .await
+}
+
+async fn verify_translation_journal_commit_order(
+    database: &DatabaseConnection,
+    tenant_id: Uuid,
+) -> TestResult<()> {
+    let earlier_app = create_app(
+        database,
+        tenant_id,
+        "en",
+        "Earlier allocation",
+        "Earlier",
+        "earlier",
+    )
+    .await?
+    .app
+    .id;
+    let later_app = create_app(
+        database,
+        tenant_id,
+        "en",
+        "Later allocation",
+        "Later",
+        "later",
+    )
+    .await?
+    .app
+    .id;
+    let provider = registered_provider(database.clone(), test_auth_config())?;
+    let poll = |after| {
+        provider.read_changes(
+            read_context(tenant_id, "commit-order-read"),
+            TranslationTargetChangesRequest { after, limit: 10 },
+        )
+    };
+    let before = poll(None).await?;
+    let before_cursor = before
+        .next_cursor
+        .ok_or_else(|| test_error("OAuth seed changes should have a terminal cursor"))?;
+
+    async fn append_uncommitted(
+        transaction: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        app_id: Uuid,
+        revision: &str,
+    ) -> TestResult<i64> {
+        let row = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO oauth_app_translation_change_journal
+                   (operation_id, tenant_id, app_id, resource_revision, lifecycle)
+                 VALUES ($1, $2, $3, $4, 'active') RETURNING change_seq",
+                [
+                    Uuid::new_v4().into(),
+                    tenant_id.into(),
+                    app_id.into(),
+                    revision.into(),
+                ],
+            ))
+            .await?
+            .ok_or_else(|| test_error("fixture journal insert did not return a position"))?;
+        Ok(row.try_get("", "change_seq")?)
+    }
+
+    // Allocate on two connections, then publish the second reservation first.
+    // The consumer actually advances its cursor before the first transaction commits.
+    let earlier = database.begin().await?;
+    let earlier_position =
+        append_uncommitted(&earlier, tenant_id, earlier_app, "later-commit").await?;
+    let later = database.begin().await?;
+    let later_position = append_uncommitted(&later, tenant_id, later_app, "earlier-commit").await?;
+    if earlier_position >= later_position {
+        return Err(test_error("fixture did not allocate OAuth positions in order").into());
+    }
+    later.commit().await?;
+    let first = poll(Some(before_cursor)).await?;
+    if first.changes.len() != 1
+        || first.changes[0].identity.resource_id.as_str() != later_app.to_string()
+    {
+        return Err(
+            test_error(format!("unexpected first committed OAuth entry: {first:?}")).into(),
+        );
+    }
+    let first_cursor = first
+        .next_cursor
+        .ok_or_else(|| test_error("first committed OAuth entry has no cursor"))?;
+    earlier.commit().await?;
+    let second = poll(Some(first_cursor.clone())).await?;
+    if second.changes.len() != 1
+        || second.changes[0].identity.resource_id.as_str() != earlier_app.to_string()
+        || second.changes[0].resource_revision.as_str() != "later-commit"
+        || second
+            .next_cursor
+            .as_ref()
+            .is_none_or(|cursor| cursor == &first_cursor)
+    {
+        return Err(test_error(format!(
+            "OAuth cursor skipped or misordered the earlier allocation that committed last: {second:?}"
+        )).into());
+    }
+    Ok(())
 }
 
 async fn verify_exact_read_snapshot(
