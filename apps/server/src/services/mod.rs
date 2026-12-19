@@ -771,6 +771,7 @@ pub mod rbac_repair;
 pub mod rbac_request_scope;
 pub mod rbac_runtime;
 pub mod rbac_service;
+pub(crate) mod read_snapshot;
 pub mod redis_runtime;
 pub mod registry_governance;
 pub mod registry_principal;

@@ -1,11 +1,11 @@
 use std::time::{Duration, Instant};
 
 use sea_orm::{
-    AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
-    IsolationLevel, PaginatorTrait, QuerySelect, Select, TransactionTrait,
+    DatabaseConnection, DatabaseTransaction, DbErr, PaginatorTrait, QuerySelect, Select,
 };
 
 use crate::models::users;
+use crate::services::read_snapshot::begin_read_snapshot;
 
 pub(crate) struct UserDirectoryPage {
     pub total: u64,
@@ -22,26 +22,10 @@ pub(crate) async fn load_page(
     offset: u64,
     limit: u64,
 ) -> Result<UserDirectoryPage, DbErr> {
-    let tx = begin_directory_snapshot(db).await?;
+    let tx = begin_read_snapshot(db).await?;
     let page = read_page(&tx, query, offset, limit).await?;
     tx.commit().await?;
     Ok(page)
-}
-
-async fn begin_directory_snapshot(db: &DatabaseConnection) -> Result<DatabaseTransaction, DbErr> {
-    match db.get_database_backend() {
-        DbBackend::Sqlite => db.begin().await,
-        DbBackend::Postgres | DbBackend::MySql => {
-            db.begin_with_config(
-                Some(IsolationLevel::RepeatableRead),
-                Some(AccessMode::ReadOnly),
-            )
-            .await
-        }
-        backend => Err(DbErr::Custom(format!(
-            "user directory snapshot is not supported on {backend:?}"
-        ))),
-    }
 }
 
 async fn read_page(
@@ -74,8 +58,8 @@ mod tests {
     use super::*;
     use rustok_migrations::SqliteTestMigrator;
     use sea_orm::{
-        ActiveModelTrait, ColumnTrait, ConnectOptions, Database, EntityTrait, QueryFilter,
-        QueryOrder,
+        ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, EntityTrait,
+        QueryFilter, QueryOrder,
     };
     use sea_orm_migration::MigratorTrait;
 
@@ -115,7 +99,7 @@ mod tests {
                 .order_by_asc(users::Column::Id)
         };
 
-        let tx = begin_directory_snapshot(&reader).await.unwrap();
+        let tx = begin_read_snapshot(&reader).await.unwrap();
         assert_eq!(query().count(&tx).await.unwrap(), 1);
         users::ActiveModel::new(tenant.id, "after@example.test", "hash")
             .insert(&writer)

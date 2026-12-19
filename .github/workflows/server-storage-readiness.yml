@@ -6,6 +6,8 @@ on:
     paths:
       - "apps/server/Cargo.toml"
       - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/controllers/admin_events.rs"
+      - "apps/server/src/services/read_snapshot.rs"
       - "apps/server/src/controllers/users.rs"
       - "apps/server/src/graphql/queries.rs"
       - "apps/server/src/services/user_directory.rs"
@@ -17,6 +19,8 @@ on:
     paths:
       - "apps/server/Cargo.toml"
       - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/controllers/admin_events.rs"
+      - "apps/server/src/services/read_snapshot.rs"
       - "apps/server/src/controllers/users.rs"
       - "apps/server/src/graphql/queries.rs"
       - "apps/server/src/services/user_directory.rs"
@@ -64,3 +68,5 @@ jobs:
         run: |
           cargo test --locked -p rustok-server --no-default-features --lib 'services::user_directory::tests'
           cargo test --locked -p rustok-server --no-default-features --lib 'controllers::users::tests'
+      - name: Test consistent failed delivery pagination
+        run: cargo test --locked -p rustok-server --no-default-features --lib 'controllers::admin_events::tests::dlq_page_snapshot_'
