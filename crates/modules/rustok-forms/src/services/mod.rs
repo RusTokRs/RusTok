@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use chrono::{Duration as ChronoDuration, Utc};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    QueryOrder, QuerySelect, TransactionTrait,
 };
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -226,13 +226,57 @@ impl FormsService {
                 .with_error_code(FORM_SUBMISSION_STATE_INVALID),
             )));
         }
-        let mut active: form_submission::ActiveModel = row.into();
-        active.state = Set(state.as_str().to_string());
+        self.apply_state_if_current(tenant_id, id, current, state, actor_id)
+            .await
+    }
+
+    async fn apply_state_if_current(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+        current: FormSubmissionState,
+        state: FormSubmissionState,
+        actor_id: Uuid,
+    ) -> FormsResult<FormSubmissionResponse> {
+        let mut changes = form_submission::ActiveModel {
+            state: Set(state.as_str().to_owned()),
+            ..Default::default()
+        };
         if state == FormSubmissionState::Handled {
-            active.handled_at = Set(Some(Utc::now().into()));
-            active.handled_by = Set(Some(actor_id));
+            changes.handled_at = Set(Some(Utc::now().into()));
+            changes.handled_by = Set(Some(actor_id));
         }
-        let row = active.update(&self.db).await?;
+        let txn = self.db.begin().await?;
+        let result = form_submission::Entity::update_many()
+            .set(changes)
+            .filter(form_submission::Column::TenantId.eq(tenant_id))
+            .filter(form_submission::Column::Id.eq(id))
+            .filter(form_submission::Column::State.eq(current.as_str()))
+            .exec(&txn)
+            .await?;
+        if result.rows_affected != 1 {
+            txn.rollback().await?;
+            if result.rows_affected == 0 {
+                return Err(FormsError::Rich(Box::new(
+                    rustok_core::error::RichError::new(
+                        rustok_core::error::ErrorKind::Conflict,
+                        "Form submission state changed; reload and retry",
+                    )
+                    .with_error_code(FORM_SUBMISSION_STATE_INVALID),
+                )));
+            }
+            return Err(FormsError::internal(
+                "Form submission state change affected multiple rows",
+            ));
+        }
+
+        // Load the written state before another operator can change it.
+        let row = form_submission::Entity::find_by_id(id)
+            .filter(form_submission::Column::TenantId.eq(tenant_id))
+            .one(&txn)
+            .await?
+            .ok_or_else(|| FormsError::internal("Updated form submission is missing"))?;
+        txn.commit().await?;
         Ok(submission_response_from_model(row))
     }
 
@@ -438,4 +482,69 @@ pub fn notification_from_shared(
         template_id: std::env::var("FORMS_NOTIFY_TEMPLATE")
             .unwrap_or_else(|_| "form_submission".to_string()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm_migration::SchemaManager;
+
+    #[tokio::test]
+    async fn stale_triage_cannot_replace_the_winning_handler_or_state()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = sea_orm::Database::connect("sqlite::memory:").await?;
+        let schema = SchemaManager::new(&db);
+        for migration in crate::migrations::migrations() {
+            migration.up(&schema).await?;
+        }
+        let tenant_id = Uuid::new_v4();
+        let winner = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let service = FormsService::new(db.clone(), None);
+        let id = service
+            .submit(tenant_id, "contact", None, None, Map::new(), "fixture", None)
+            .await?
+            .id;
+        let observed = form_submission::Entity::find_by_id(id)
+            .one(&db)
+            .await?
+            .expect("submission was persisted");
+        let current = FormSubmissionState::parse(&observed.state).expect("known state");
+        assert_eq!(current, FormSubmissionState::New);
+
+        let saved = service
+            .apply_state_if_current(
+                tenant_id,
+                id,
+                current,
+                FormSubmissionState::Handled,
+                winner,
+            )
+            .await?;
+        assert_eq!(saved.handled_by, Some(winner));
+        assert!(saved.handled_at.is_some());
+        // Both targets were allowed from New, but neither is allowed from Handled.
+        for target in [FormSubmissionState::Spam, FormSubmissionState::Handled] {
+            let refused = service
+                .apply_state_if_current(tenant_id, id, current, target, other)
+                .await
+                .expect_err("an obsolete predecessor cannot commit");
+            assert_eq!(
+                refused.error_code().as_deref(),
+                Some(FORM_SUBMISSION_STATE_INVALID),
+            );
+            let rich: rustok_core::error::RichError = refused.into();
+            assert_eq!(rich.status_code, 409);
+        }
+
+        let stored = form_submission::Entity::find_by_id(id)
+            .one(&db)
+            .await?
+            .expect("winning state was persisted");
+        let stored = submission_response_from_model(stored);
+        assert_eq!(stored.state, FormSubmissionState::Handled);
+        assert_eq!(stored.handled_by, saved.handled_by);
+        assert_eq!(stored.handled_at, saved.handled_at);
+        Ok(())
+    }
 }

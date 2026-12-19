@@ -27,7 +27,7 @@
 - `MAX_FORM_PAYLOAD_FIELDS`: Maximum submission fields (`50` fields).
 
 ### DTOs & Domain Types
-- `FormSubmissionResponse`: Public projection of stored submission metadata and payload.
+- `FormSubmissionResponse`: Authorized triage projection of stored metadata and payload.
 - `FormSubmissionState`: Triage state enum (`New`, `Read`, `Handled`, `Spam`).
 - `ListFormSubmissionsFilter`: Filter and pagination parameters for triage inbox queries.
 - `SubmitFormResponse`: Intake response DTO (`id`, `accepted`).
@@ -35,31 +35,34 @@
 - `FormSubmission`: Sea-ORM entity representing a stored form submission.
 
 ### GraphQL
-- `FormsQuery`: GraphQL queries (`formSubmissions`, `formSubmission`).
+- `FormsQuery`: GraphQL list query `formSubmissions(filter)`.
 - `FormsMutation`: GraphQL mutations (`updateFormSubmissionState`).
 
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
 - `SubmitFormInput`: flat JSON map or urlencoded fields for public form submission.
-- `FormSubmissionsFilter`: filter by `form_id`, `state` (`new`, `read`, `handled`, `spam`), page, per_page.
-- `UpdateFormSubmissionStateInput`: transition submission state with optional operator identity.
-- `FormSubmissionDto`: public view of stored submission metadata and payload.
+- `ListFormSubmissionsFilter`: filter by `form_id`, `state` (`new`, `read`, `handled`, `spam`), page, per_page.
+- `UpdateFormSubmissionStateInput`: target state. The operator is taken from
+  authentication, not the command body.
 
 ### Domain Invariants
 - Abuse controls: honeypot field `website` intercepts bots (stored as `spam`, responds identically to success).
 - Per-identity rate limiting: `FORM_SUBMIT_RATE_LIMIT = 5` submissions per `FORM_SUBMIT_RATE_WINDOW_MINUTES = 10` minutes keyed by `(tenant_id, form_id, ip_hash)` returning `429`.
 - Payload bounds: maximum payload 16 KB, at most 50 fields, field names <= 64 bytes, field values <= 4096 bytes.
 - IP hashing: client IP hashed with SHA-256 and salt `rustok-forms-ip-hash-v1:` for privacy.
-- State transitions: `new -> read | handled | spam`, `read -> handled | spam`, `spam | handled -> read`. `handled` records `handled_at` and `handled_by`.
+- State transitions: `new -> read | handled | spam`, `read -> handled | spam`, `spam | handled -> read`. `handled` records `handled_at` and `handled_by`. The update requires the
+  same tenant, submission ID and state that the service validated; a stale
+  request cannot replace the winning operator's metadata.
 
 ### Events / Outbox Side Effects
 - Intake writes the submission to owner storage. The historical `forms.submission.received` v1 wire contract remains in Events for previously accepted deliveries.
 - One post-commit, best-effort transactional email call for a non-spam submission when both the host port and `FORMS_NOTIFY_TO` are present. The write key is derived from the stored submission ID and the deadline is three seconds. An unsuccessful attempt does not undo intake and is not retried here.
 
 ### Errors / Failure Codes
-- `FormsError::NotFound`: submission not found for tenant.
-- `FormsError::Validation`: field bounds, payload size, or format violation.
-- `FormsError::RateLimited`: IP rate limit exceeded (`429`).
-- `FormsError::InvalidStateTransition`: disallowed state change.
-- `FormsError::Storage`: underlying database failure.
+- `FORM_SUBMISSION_NOT_FOUND`: submission not found for tenant.
+- `FORM_SUBMIT_PAYLOAD_INVALID`: field, payload or format validation failure.
+- `FORM_SUBMIT_RATE_LIMITED`: intake rate limit exceeded (HTTP 429).
+- `FORM_SUBMISSION_STATE_INVALID`: disallowed transition (HTTP 400) or
+  concurrent state conflict (HTTP 409; reload before retrying).
+- `FormsError::Database`: underlying database failure.

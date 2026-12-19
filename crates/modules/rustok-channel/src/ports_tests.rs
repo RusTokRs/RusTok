@@ -1160,7 +1160,7 @@ async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
         target_id,
         expected_revision,
         locale: "en".into(),
-        segment: target_id.is_some().then(|| "store".into()),
+        segment: Some(if target_id.is_some() { "store" } else { "catalog" }.into()),
         hide_locale_prefix,
         blog_segment: target_id.is_none().then(|| "stories".into()),
         forum_segment: target_id.is_some().then(|| "community".into()),
@@ -1204,6 +1204,42 @@ async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
     let mut denied = context(tenant);
     denied.claims.clear();
     assert_eq!(read.hide_locale_prefix(denied, &selected).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    selected.target_value = Some(target.value.clone());
+    owner.delete_target(channel.id, target.id).await.unwrap();
+    let stale = shop.read_shop_routes(shop_context(), Some(&selected), &shop_locales).await.unwrap_err();
+    assert_eq!(stale.kind, PortErrorKind::NotFound);
+
+    // A channel-only selection still inherits the live Channel settings.
+    let mut channel_only = selected.clone();
+    channel_only.target_type = None;
+    channel_only.target_value = None;
+    let inherited = ChannelShopRoutes::Resolved(vec![
+        ChannelShopLocaleRoute { locale: "en".into(), segment: "catalog".into() },
+        ChannelShopLocaleRoute { locale: "ru".into(), segment: "shop".into() },
+    ]);
+    assert_eq!(
+        shop.read_shop_routes(shop_context(), Some(&channel_only), &shop_locales).await.unwrap(),
+        inherited,
+    );
+    let mobile = owner.add_target(channel.id, crate::CreateChannelTargetInput {
+        target_type: "mobile_app".into(),
+        value: "mobile-app".into(),
+        is_primary: false,
+        settings: None,
+    }).await.unwrap();
+    let mut mobile_selected = channel_only.clone();
+    mobile_selected.target_type = Some(mobile.target_type);
+    mobile_selected.target_value = Some(mobile.value);
+    assert_eq!(
+        shop.read_shop_routes(shop_context(), Some(&mobile_selected), &shop_locales).await.unwrap(),
+        inherited,
+    );
+    mobile_selected.target_value = None;
+    assert_eq!(
+        shop.read_shop_routes(shop_context(), Some(&mobile_selected), &shop_locales).await.unwrap_err().kind,
+        PortErrorKind::NotFound,
+    );
+
     owner.set_channel_active(tenant, channel.id, false).await.unwrap();
     assert_eq!(
         shop.read_shop_routes(shop_context(), None, &shop_locales[..1]).await.unwrap(),

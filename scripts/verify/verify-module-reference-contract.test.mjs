@@ -69,11 +69,67 @@ test("reference source guard accepts the unchanged owner snapshot", (t) => {
 
 const regressions = [
   {
+    name: "Blog edit admits a receipt before checking that the author may edit",
+    path: `${blog}/src/services/post/commands/editorial.rs`,
+    before: "        self.authorize_post_update(tenant_id, post_id, &security).await?;\n        let (operation, rejection)",
+    after: "        let (operation, rejection)",
+    diagnostic: /commands\/editorial\.rs: editing must authorize the post before admitting its receipt/,
+  },
+  {
+    name: "Blog creation no longer checks Publish for scheduled drafts",
+    path: `${blog}/src/services/post/commands/create.rs`,
+    before: "if input.publish || input.scheduled_at.is_some() {",
+    after: "if input.publish {",
+    diagnostic: /immediate and scheduled publication must require author-scoped Publish before receipt admission/,
+  },
+  {
+    name: "pin no-op stops checking an absent predecessor timestamp",
+    path: `${blog}/src/services/post/pin.rs`,
+    before: "confirm = confirm.filter(blog_post::Column::PinnedAt.is_null());",
+    after: "confirm = confirm.filter(blog_post::Column::PinnedAt.is_not_null());",
+    diagnostic: /confirm must match the prior pin timestamp, including NULL/,
+  },
+  {
+    name: "comment projection no longer advances its generation with overflow checking",
+    path: `${blog}/src/services/comment_projection.rs`,
+    before: ".checked_add(1)",
+    after: ".wrapping_add(1)",
+    diagnostic: /the write fence must increment and persist the projection revision/,
+  },
+  {
+    name: "comment projection reindexes events that do not change the count",
+    path: `${blog}/src/services/comment_projection.rs`,
+    before: "let post_updated = applied_delta != 0;",
+    after: "let post_updated = true;",
+    diagnostic: /missing reference invariant marker let post_updated = applied_delta != 0/,
+  },
+  {
+    name: "channel availability accepts inactive channels",
+    path: "crates/modules/rustok-channel/src/services/channel_service.rs",
+    before: "state.map(|(active, enabled)| active && enabled)",
+    after: "state.map(|(_, enabled)| enabled)",
+    diagnostic: /missing reference invariant marker state\.map\(\|\(active, enabled\)/,
+  },
+  {
+    name: "taxonomy deletion loses the hierarchy lock but keeps the term lock",
+    path: "crates/modules/rustok-taxonomy/src/category_delete.rs",
+    before: "    crate::lock_category_hierarchy_writer_in_tx(txn, tenant_id).await?;",
+    after: "    // crate::lock_category_hierarchy_writer_in_tx(txn, tenant_id).await?;",
+    diagnostic: /category_delete\.rs: missing ordered invariant marker crate::lock_category_hierarchy_writer_in_tx/,
+  },
+  {
+    name: "Blog Search adds a production writer after its test module",
+    path: `${blog}/src/services/search_projection.rs`,
+    before: '        assert_eq!(factory.source_module(), "blog");\n    }\n}',
+    after: '        assert_eq!(factory.source_module(), "blog");\n    }\n}\n\nfn unrelated_write(post: blog_post::ActiveModel) {}',
+    diagnostic: /search_projection\.rs: forbidden reference-module pattern blog_post::ActiveModel/,
+  },
+  {
     name: "creation command identity becomes optional",
     path: `${blog}/src/dto/post.rs`,
     before: "pub command_id: Uuid",
     after: "pub command_id: Option<Uuid>",
-    diagnostic: /missing reference invariant marker pub command_id: Uuid/,
+    diagnostic: /CreatePostInput must require pub command_id: Uuid/,
   },
   {
     name: "creation command bypasses receipt admission",

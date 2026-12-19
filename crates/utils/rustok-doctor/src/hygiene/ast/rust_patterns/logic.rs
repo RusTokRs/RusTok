@@ -892,6 +892,15 @@ fn cached_lookup(expr: &Expr) -> Option<SimpleCall<'_>> {
     is_cache_lookup(&call).then_some(call)
 }
 
+// Discovery only: ask the existing shape policy about the first
+// operation. A matching shape says nothing about a reachable second call.
+#[cfg(test)]
+pub(in crate::hygiene) fn is_state_effect_source(expr: &Expr) -> bool {
+    propagated_expression(expr).is_some_and(|call| {
+        is_event_publication(&call) || is_cache_invalidation(&call) || is_cache_lookup(&call)
+    })
+}
+
 #[cfg(test)]
 pub(in crate::hygiene) fn select_cached_predecessor_effect(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
     let call = parse_propagated_expression(expr)?;

@@ -8,7 +8,11 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-import { resolveAcceptLanguage } from "@rustok/next-fluent/utils";
+import {
+  compileTrustedHosts,
+  hostMatchesTrustedList,
+  resolveAcceptLanguage,
+} from "@rustok/next-fluent/utils";
 import { createI18nMiddleware } from "@rustok/next-fluent/middleware";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -20,6 +24,7 @@ import {
 import { readHiddenLocalePolicy } from "./shared/locale/request-policy";
 import {
   resolveStorefrontWebBinding,
+  storefrontTrustedHostNames,
   type StorefrontWebBinding,
 } from "./shared/storefront/web-binding";
 import { forwardStorefrontWebGraphql } from "./shared/storefront/web-graphql";
@@ -32,12 +37,31 @@ import {
   shouldBypassCspForNonDocumentResource,
 } from "./shared/security/csp";
 
-const i18n = createI18nMiddleware({
-  locales,
-  defaultLocale,
-});
+type StorefrontLocaleRouting = {
+  i18n: ReturnType<typeof createI18nMiddleware>;
+  trusted: ReturnType<typeof compileTrustedHosts>;
+};
+type I18nRequest = Parameters<StorefrontLocaleRouting["i18n"]>[0];
+let localeRouting: StorefrontLocaleRouting | null | undefined;
 
-type I18nRequest = Parameters<typeof i18n>[0];
+function getLocaleRouting(): StorefrontLocaleRouting | null {
+  if (localeRouting !== undefined) return localeRouting;
+  try {
+    // Deployment hosts are runtime configuration, not a build-time dependency.
+    const trustedHosts = storefrontTrustedHostNames();
+    localeRouting = {
+      trusted: compileTrustedHosts(trustedHosts),
+      i18n: createI18nMiddleware({ locales, defaultLocale, trustedHosts }),
+    };
+  } catch {
+    console.error(
+      "[storefront] Configure valid RUSTOK_STOREFRONT_WEB_HOSTS, " +
+      "RUSTOK_STOREFRONT_TRUSTED_HOSTS, or a public storefront URL.",
+    );
+    localeRouting = null;
+  }
+  return localeRouting;
+}
 
 /**
  * Projects the Next request onto the minimal request contract the i18n
@@ -135,13 +159,21 @@ function strictCspEnabled(): boolean {
 }
 
 export async function proxy(request: NextRequest): Promise<Response> {
+  const routing = getLocaleRouting();
+  if (!routing) {
+    return new NextResponse(null, { status: 503, headers: { "Cache-Control": "private, no-store" } });
+  }
+  const host = request.headers.get("host");
+  if (routing.trusted && (!host || !hostMatchesTrustedList(host, request.nextUrl.protocol, routing.trusted))) {
+    return new NextResponse(null, { status: 421, headers: { "Cache-Control": "private, no-store" } });
+  }
   const requestHeaders = new Headers(request.headers);
   // This request-only capability is issued by the proxy, never by a caller.
   requestHeaders.delete(STOREFRONT_LOCALE_MODE_HEADER);
   const path = request.nextUrl.pathname;
   let web: StorefrontWebBinding | null;
   try {
-    web = resolveStorefrontWebBinding(request.headers.get("host"));
+    web = resolveStorefrontWebBinding(host);
   } catch {
     return new NextResponse(null, { status: 421, headers: { "Cache-Control": "private, no-store" } });
   }
@@ -179,7 +211,7 @@ export async function proxy(request: NextRequest): Promise<Response> {
   const shopper = isRootResource ? null : await shopperResponse(request, requestHeaders, web);
   const response = isRootResource
     ? NextResponse.next({ request: { headers: requestHeaders } })
-    : shopper ?? await i18n(i18nRequest(request, requestHeaders));
+    : shopper ?? await routing.i18n(i18nRequest(request, requestHeaders));
   if (shopper) response.headers.set("Cache-Control", "private, no-store");
   if (csp) {
     response.headers.set(CSP_POLICY_HEADER, csp);

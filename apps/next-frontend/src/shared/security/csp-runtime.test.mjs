@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
@@ -41,10 +42,12 @@ async function waitForServer(url) {
 before(async () => {
   const port = await reservePort();
   origin = `http://127.0.0.1:${port}`;
+  const env = { ...process.env, RUSTOK_STOREFRONT_TRUSTED_HOSTS: "127.0.0.1" };
+  delete env.RUSTOK_STOREFRONT_WEB_HOSTS;
   child = spawn(
     process.execPath,
     [join(appRoot, "node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(port)],
-    { cwd: appRoot, env: process.env, stdio: ["ignore", "pipe", "pipe"] },
+    { cwd: appRoot, env, stdio: ["ignore", "pipe", "pipe"] },
   );
   child.stdout.setEncoding("utf8").on("data", (chunk) => (childOutput += chunk));
   child.stderr.setEncoding("utf8").on("data", (chunk) => (childOutput += chunk));
@@ -88,6 +91,18 @@ function assertNonceResponse(response, { status = 200 } = {}) {
     return [...policyNonces][0];
   });
 }
+
+test("production rejects a host outside the storefront allow-list before localization", async () => {
+  const result = await new Promise((resolve, reject) => {
+    const req = request(new URL("/", origin), { headers: { host: "outside.example.test" } }, (response) => {
+      response.resume();
+      response.once("end", () => resolve({ status: response.statusCode, location: response.headers.location }));
+    });
+    req.once("error", reject);
+    req.end();
+  });
+  assert.deepEqual(result, { status: 421, location: undefined });
+});
 
 test("production HTML forwards the request nonce to CSP and SSR without caching", async () => {
   const first = await fetchHtml("/");

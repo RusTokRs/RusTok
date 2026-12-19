@@ -4,6 +4,8 @@ mod rust_patterns;
 #[cfg(test)]
 pub(super) use rust_patterns::{ordered_state_effect_rule, select_ordered_state_effect};
 #[cfg(test)]
+pub(super) use rust_patterns::is_state_effect_source;
+#[cfg(test)]
 pub(super) use rust_patterns::{
     cached_predecessor_pair, cached_predecessor_return, select_cached_predecessor_effect,
 };

@@ -59,7 +59,7 @@ inventory = { crate = "rustok-inventory", source = "path", path = "crates/module
 order = { crate = "rustok-order", source = "path", path = "crates/modules/rustok-order" }
 payment = { crate = "rustok-payment", source = "path", path = "crates/modules/rustok-payment" }
 fulfillment = { crate = "rustok-fulfillment", source = "path", path = "crates/modules/rustok-fulfillment" }
-commerce = { crate = "rustok-commerce", source = "path", path = "crates/modules/rustok-commerce", depends_on = ["tenant", "cart", "customer", "product", "region", "pricing", "inventory", "order", "payment", "fulfillment"] }
+commerce = { crate = "rustok-commerce", source = "path", path = "crates/modules/rustok-commerce", depends_on = ["tenant", "cart", "product", "region", "pricing", "inventory", "order", "payment", "fulfillment"] }
 accounting = { crate = "rustok-accounting", source = "path", path = "crates/modules/rustok-accounting" }
 moderation = { crate = "rustok-moderation", source = "path", path = "crates/modules/rustok-moderation" }
 blog = { crate = "rustok-blog", source = "path", path = "crates/modules/rustok-blog", depends_on = ["content", "events", "taxonomy", "channel"] }
@@ -86,7 +86,6 @@ finance = { crate = "rustok-finance", source = "path", path = "crates/modules/ru
 calls = { crate = "rustok-calls", source = "path", path = "crates/modules/rustok-calls" }
 calendar = { crate = "rustok-calendar", source = "path", path = "crates/modules/rustok-calendar" }
 tasks = { crate = "rustok-tasks", source = "path", path = "crates/modules/rustok-tasks" }
-digital_key = { crate = "rustok-digital-key", source = "path", path = "crates/modules/rustok-digital-key" }
 # Capability extensions are deployment-scoped `RusToKModule` entries. They are
 # globally active when compiled and never tenant-toggled; the generic
 # runtime-extension host seam composes their handles and workers.

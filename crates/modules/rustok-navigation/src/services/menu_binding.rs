@@ -5,8 +5,8 @@ use rustok_api::{Action, PortActor, PortContext, RequestContext, Resource};
 use rustok_channel_ports::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
 use rustok_core::SecurityContext;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
-    IntoActiveModel, QueryFilter, TransactionTrait,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    EntityTrait, IntoActiveModel, QueryFilter, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -14,7 +14,7 @@ use crate::dto::{ActiveMenuBindingResponse, MenuLocation, MenuResponse};
 use crate::entities::{menu, menu_binding};
 use crate::error::{NavigationError, NavigationResult};
 use crate::services::MenuService;
-use crate::services::menu::is_unique_constraint;
+use crate::services::menu::{begin_menu_read_snapshot, is_unique_constraint};
 use crate::services::rbac::enforce_scope;
 
 pub struct MenuBindingService {
@@ -131,20 +131,8 @@ impl MenuBindingService {
         channel_id: Uuid,
         location: MenuLocation,
     ) -> NavigationResult<Option<ActiveMenuBindingResponse>> {
-        if tenant_id.is_nil() {
-            return Err(NavigationError::validation("Tenant ID must not be nil"));
-        }
-        if channel_id.is_nil() {
-            return Err(NavigationError::validation("Channel ID must not be nil"));
-        }
-        enforce_scope(&security, Resource::Navigation, Action::Read)?;
-        let model = menu_binding::Entity::find()
-            .filter(menu_binding::Column::TenantId.eq(tenant_id))
-            .filter(menu_binding::Column::ChannelId.eq(channel_id))
-            .filter(menu_binding::Column::Location.eq(menu_location_to_storage(location)))
-            .one(&self.db)
-            .await?;
-        model.map(binding_response).transpose()
+        validate_binding_read(tenant_id, &security, channel_id)?;
+        find_binding_in(&self.db, tenant_id, channel_id, location).await
     }
 
     pub async fn get_active(
@@ -155,24 +143,20 @@ impl MenuBindingService {
         location: MenuLocation,
         effective_locale: &str,
     ) -> NavigationResult<Option<MenuResponse>> {
-        if tenant_id.is_nil() {
-            return Err(NavigationError::validation("Tenant ID must not be nil"));
-        }
-        if channel_id.is_nil() {
-            return Err(NavigationError::validation("Channel ID must not be nil"));
-        }
-        let Some(binding) = self
-            .get_binding(tenant_id, security.clone(), channel_id, location)
-            .await?
-        else {
-            return Ok(None);
+        validate_binding_read(tenant_id, &security, channel_id)?;
+        let txn = begin_menu_read_snapshot(&self.db).await?;
+        let menu = match find_binding_in(&txn, tenant_id, channel_id, location).await? {
+            Some(binding) => {
+                let mut menu = MenuService::new(self.db.clone())
+                    .get_in(&txn, tenant_id, &security, binding.menu_id, effective_locale)
+                    .await?;
+                menu.location = binding.location;
+                Some(menu)
+            }
+            None => None,
         };
-
-        let mut menu = MenuService::new(self.db.clone())
-            .get(tenant_id, security, binding.menu_id, effective_locale)
-            .await?;
-        menu.location = binding.location;
-        Ok(Some(menu))
+        txn.commit().await?;
+        Ok(menu)
     }
 
     async fn ensure_channel_scope(
@@ -203,6 +187,35 @@ impl MenuBindingService {
             }
         }
     }
+}
+
+fn validate_binding_read(
+    tenant_id: Uuid,
+    security: &SecurityContext,
+    channel_id: Uuid,
+) -> NavigationResult<()> {
+    if tenant_id.is_nil() {
+        return Err(NavigationError::validation("Tenant ID must not be nil"));
+    }
+    if channel_id.is_nil() {
+        return Err(NavigationError::validation("Channel ID must not be nil"));
+    }
+    enforce_scope(security, Resource::Navigation, Action::Read)
+}
+
+async fn find_binding_in(
+    connection: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    channel_id: Uuid,
+    location: MenuLocation,
+) -> NavigationResult<Option<ActiveMenuBindingResponse>> {
+    let model = menu_binding::Entity::find()
+        .filter(menu_binding::Column::TenantId.eq(tenant_id))
+        .filter(menu_binding::Column::ChannelId.eq(channel_id))
+        .filter(menu_binding::Column::Location.eq(menu_location_to_storage(location)))
+        .one(connection)
+        .await?;
+    model.map(binding_response).transpose()
 }
 
 fn binding_response(model: menu_binding::Model) -> NavigationResult<ActiveMenuBindingResponse> {

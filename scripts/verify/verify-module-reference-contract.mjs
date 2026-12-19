@@ -1,7 +1,12 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasBlogProjectionRegistration } from "./blog-comment-projection-wiring.mjs";
+import {
+  blogProductionCode,
+  hasBlogProjectionRegistration,
+  hasBlogProjectionRevisionIncrement,
+  hasBlogProjectionRevisionWrite,
+} from "./blog-comment-projection-wiring.mjs";
 import { maskRustNonCode } from "./native-module-layout.mjs";
 
 const repoRoot = process.env.RUSTOK_VERIFY_REPO_ROOT
@@ -116,8 +121,15 @@ forbid("crates/modules/rustok-blog/build.rs", [
   "let _ = fs::write",
 ]);
 
-requireAll("crates/modules/rustok-blog/src/dto/post.rs", [
-  "pub command_id: Uuid",
+const postDtoPath = "crates/modules/rustok-blog/src/dto/post.rs";
+const postDtoCode = maskRustNonCode(read(postDtoPath));
+for (const input of ["CreatePostInput", "UpdatePostCommand"]) {
+  const declaration = (postDtoCode.split(`pub struct ${input} {`)[1] ?? "").split("}")[0];
+  if (!/\bpub command_id:\s*Uuid\s*,/.test(declaration)) {
+    fail(`${postDtoPath}: ${input} must require pub command_id: Uuid`);
+  }
+}
+requireAll(postDtoPath, [
   "pub excerpt: Patch<String>",
   "pub category_id: Patch<Uuid>",
   "pub featured_image_url: Patch<String>",
@@ -132,7 +144,27 @@ forbid("crates/modules/rustok-blog/src/dto/post.rs", [
   "pub search: Option<String>",
 ]);
 
-requireOrdered("crates/modules/rustok-blog/src/services/post/commands.rs", "enforce_scope(&security, Resource::BlogPosts, Action::Update)?;", "let post = self.find_post(tenant_id, post_id).await?;");
+const postCommandsPath = "crates/modules/rustok-blog/src/services/post/commands.rs";
+const postCommandsCode = maskRustNonCode(read(postCommandsPath));
+const updateAuth = (postCommandsCode.split("async fn authorize_post_update(")[1] ?? "")
+  .split("async fn update_post_in_tx(")[0];
+const postUpdateScope = "enforce_scope(security, Resource::BlogPosts, Action::Update)?;";
+const postUpdateLookup = "let post = self.find_post(tenant_id, post_id).await?;";
+requireOrdered(postCommandsPath, postUpdateScope, postUpdateLookup, updateAuth);
+requireOrdered(
+  postCommandsPath, postUpdateLookup,
+  "enforce_owned_scope(security, Resource::BlogPosts, Action::Update, post.author_id)?;",
+  updateAuth,
+);
+const editorialPath = "crates/modules/rustok-blog/src/services/post/commands/editorial.rs";
+const editorialCommand = maskRustNonCode(read(editorialPath)).split("async fn run_edit_command(")[1] ?? "";
+const editorialAdmission = editorialCommand.indexOf("idempotency::admit(");
+const editorialAuthorization = editorialCommand.indexOf(
+  "self.authorize_post_update(tenant_id, post_id, &security).await?;",
+);
+if (editorialAuthorization < 0 || editorialAdmission <= editorialAuthorization) {
+  fail(`${editorialPath}: editing must authorize the post before admitting its receipt`);
+}
 requireOrdered("crates/modules/rustok-blog/src/services/post/commands.rs", "enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;", "let preflight = self.find_post(tenant_id, post_id).await?");
 requireOrdered("crates/modules/rustok-blog/src/services/post/commands.rs", "enforce_scope(&security, Resource::BlogPosts, Action::Delete)?;", "let preflight = self.find_post(tenant_id, post_id).await?");
 requireOrdered("crates/modules/rustok-blog/src/services/post/commands.rs", "let preflight = self.find_post(tenant_id, post_id).await?;", "let txn = self.db.begin().await.map_err(BlogError::from)?;");
@@ -172,8 +204,15 @@ requireAll("crates/modules/rustok-blog/src/services/post/pin.rs", [
   "confirm_pin_state_in_tx(&txn, tenant_id, &post).await?",
   "fn validate_persisted_pin_state(",
   "blog_post::Column::IsPinned.eq(post.is_pinned)",
-  "blog_post::Column::PinnedAt.eq(previous_pinned_at.clone())",
 ]);
+const pinPath = "crates/modules/rustok-blog/src/services/post/pin.rs";
+const pinCode = maskRustNonCode(read(pinPath));
+for (const query of ["update", "confirm"]) {
+  const branch = new RegExp(
+    String.raw`if let Some\(previous_pinned_at\) = post\.pinned_at\.as_ref\(\)\s*\{\s*${query} = ${query}\.filter\(blog_post::Column::PinnedAt\.eq\(\*previous_pinned_at\)\);\s*\} else \{\s*${query} = ${query}\.filter\(blog_post::Column::PinnedAt\.is_null\(\)\);\s*\}`,
+  );
+  if (!branch.test(pinCode)) fail(`${pinPath}: ${query} must match the prior pin timestamp, including NULL`);
+}
 
 requireAll("crates/modules/rustok-blog/src/controllers/mod.rs", [
   "pub(super) async fn ensure_blog_module_enabled(",
@@ -486,7 +525,7 @@ requireAllSource("canonical Blog schema migration", read("crates/modules/rustok-
 
 requireAll("crates/modules/rustok-blog/src/services/comment_projection.rs", [
   "fn authoritative_comment_count(total: u64) -> Result<i32, Error>",
-  "const MAX_PROJECTION_ATTEMPTS: usize = 5",
+  "const MAX_COMMENT_PROJECTION_ATTEMPTS: usize = 5",
   "let Some(change) = comment_projection_change(&envelope.event) else",
   "delivery.tenant_id != envelope.tenant_id",
   "delivery.post_id != change.post_id",
@@ -497,8 +536,8 @@ requireAll("crates/modules/rustok-blog/src/services/comment_projection.rs", [
   "txn.rollback().await?;",
   "post.comment_count < 0",
   ".checked_sub(post.comment_count)",
-  "observed_revision.checked_add(1)",
-  "let post_updated = if applied_delta == 0",
+  "persist_comment_projection_in_tx(&txn, &post, authoritative_count)",
+  "let post_updated = applied_delta != 0;",
   "Column::CommentCount",
   "projection_revision: Set(next_projection_revision)",
   "blog_comment_projection_delivery::Entity::insert(",
@@ -506,6 +545,16 @@ requireAll("crates/modules/rustok-blog/src/services/comment_projection.rs", [
   "DomainEvent::ReindexRequested",
   ".publish_in_tx(",
   "txn.commit().await?",
+]);
+const commentProjectionPath = "crates/modules/rustok-blog/src/services/comment_projection.rs";
+const projectionWrite = blogProductionCode(read(commentProjectionPath))
+  .split("async fn persist_comment_projection_in_tx(")[1] ?? "";
+if (!hasBlogProjectionRevisionIncrement(projectionWrite) || !hasBlogProjectionRevisionWrite(projectionWrite)) {
+  fail(`${commentProjectionPath}: the write fence must increment and persist the projection revision`);
+}
+requireAllSource(commentProjectionPath, projectionWrite, [
+  ".filter(blog_post::Column::CommentProjectionRevision.eq(post.comment_projection_revision))",
+  "result.rows_affected == 1",
 ]);
 forbid("crates/modules/rustok-blog/src/services/comment_projection.rs", [
   "delivery.event_id >= envelope.id",
@@ -522,7 +571,7 @@ forbid("crates/modules/rustok-blog/src/services/comment_projection.rs", [
 
 requireAll("scripts/verify/verify-blog-comments-event-projection.mjs", [
   "authoritative_comment_count",
-  "const MAX_PROJECTION_ATTEMPTS: usize = 5",
+  "const MAX_COMMENT_PROJECTION_ATTEMPTS: usize = 5",
   "current_revision != observed_revision",
   "out_of_order_events_converge_to_authoritative_owner_state",
   "stale_owner_read_retries_after_a_newer_projection_commits",
@@ -926,13 +975,23 @@ requireAll("crates/modules/rustok-taxonomy/src/services.rs", [
   ".lock_exclusive()",
   "let Some(term) = taxonomy_term::Entity::find()",
 ]);
-requireAll("crates/modules/rustok-channel/src/services/channel_service.rs", [
-  "pub async fn is_module_enabled_for_tenant(",
-]);
-requireAll("crates/modules/rustok-channel/src/services/channel_service.rs", [
-  "pub async fn is_module_enabled(",
-  "if !channel.is_active",
-  "pub async fn is_module_enabled_for_tenant(",
+const channelServicePath = "crates/modules/rustok-channel/src/services/channel_service.rs";
+const channelServiceCode = maskRustNonCode(read(channelServicePath));
+const tenantAvailability = (channelServiceCode.split("pub async fn is_module_enabled_for_tenant(")[1] ?? "")
+  .split("async fn read_module_availability(")[0];
+const channelAvailability = (channelServiceCode.split("async fn read_module_availability(")[1] ?? "")
+  .split("pub async fn add_target(")[0];
+requireAll(channelServicePath, ["pub async fn is_module_enabled(", "pub async fn is_module_enabled_for_tenant("]);
+requireOrdered(
+  channelServicePath, ".filter(channel::Column::TenantId.eq(tenant_id))",
+  "Self::read_module_availability(&self.db, query, &module_slug)", tenantAvailability,
+);
+requireAllSource(channelServicePath, channelAvailability, [
+  ".column(channel::Column::IsActive)",
+  ".and_where(channel_module_binding::Column::ModuleSlug.eq(module_slug))",
+  ".and_where(channel_module_binding::Column::IsEnabled.eq(false))",
+  "Expr::col((channel::Entity, channel::Column::Id)).not_in_subquery(disabled)",
+  "state.map(|(active, enabled)| active && enabled)",
 ]);
 requireAll("crates/modules/rustok-blog/src/graphql/query.rs", [
   ".for_request(tenant_id, request_context)",
@@ -987,10 +1046,17 @@ forbid("crates/modules/rustok-taxonomy/src/owner_category_sync.rs", [
   "serialize_category_hierarchy_writer",
 ]);
 
-requireAll("crates/modules/rustok-taxonomy/src/category_delete.rs", [
-  "crate::lock_category_hierarchy_writer_in_tx(&txn, tenant_id).await?",
-  ".lock_exclusive()",
-]);
+const taxonomyDeletePath = "crates/modules/rustok-taxonomy/src/category_delete.rs";
+const taxonomyDeleteCode = maskRustNonCode(read(taxonomyDeletePath));
+const taxonomyDeleteInTx = taxonomyDeleteCode.split("async fn delete_category_in_tx<")[1] ?? "";
+requireOrdered(
+  taxonomyDeletePath, "crate::lock_category_hierarchy_writer_in_tx(txn, tenant_id).await?",
+  ".lock_exclusive()", taxonomyDeleteInTx,
+);
+requireOrdered(
+  taxonomyDeletePath, ".filter(taxonomy_term::Column::TenantId.eq(tenant_id))",
+  ".one(txn)", taxonomyDeleteInTx,
+);
 
 requireAll("crates/modules/rustok-blog/src/graphql/mutation.rs", [
   "let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;",
@@ -1015,10 +1081,17 @@ forbidSource("crates/modules/rustok-blog/src/services/tag.rs", tagServiceSource,
   ".create_term(",
 ]);
 
-requireAll("crates/modules/rustok-blog/src/services/post/commands/create.rs", [
+const postCreatePath = "crates/modules/rustok-blog/src/services/post/commands/create.rs";
+const postCreate = (maskRustNonCode(read(postCreatePath)).split("pub async fn create_post(")[1] ?? "")
+  .split("async fn run_creation(")[0];
+const publishAdmission = /if input\.publish\s*\|\|\s*input\.scheduled_at\.is_some\(\)\s*\{\s*enforce_owned_scope\(&security, Resource::BlogPosts, Action::Publish, author\)\?;\s*\}/;
+const publishAdmissionOffset = postCreate.search(publishAdmission);
+const receiptAdmissionOffset = postCreate.indexOf("idempotency::admit(");
+if (publishAdmissionOffset < 0 || receiptAdmissionOffset <= publishAdmissionOffset) {
+  fail(`${postCreatePath}: immediate and scheduled publication must require author-scoped Publish before receipt admission`);
+}
+requireAll(postCreatePath, [
   "pub async fn create_post(",
-  "if input.publish {",
-  "enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;",
   "idempotency::admit(",
   "idempotency::complete(",
   "idempotency::fail(",
@@ -1116,7 +1189,7 @@ const allowedBlogPostMutationSources = new Set([
 for (const path of rustFiles("crates/modules/rustok-blog/src/services")) {
   if (path.endsWith("_tests.rs") || path.endsWith("/tests.rs") || path.includes("/tests/")) continue;
   if (allowedBlogPostMutationSources.has(path)) continue;
-  forbid(path, [
+  forbidSource(path, blogProductionCode(read(path)), [
     "blog_post::Entity::update_many",
     "blog_post::ActiveModel",
     "blog_post::Entity::delete_many",

@@ -30,27 +30,44 @@ Deliberate public modules and exports:
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
-- `CreateMenuInput`: name, handle/slug, optional description.
-- `UpdateMenuInput`: updated name, handle/slug, optional description.
-- `CreateMenuItemInput`: menu_id, title, url, optional parent_id, sort_order, target (`_self`, `_blank`).
-- `UpdateMenuItemInput`: title, url, sort_order, parent_id, target.
-- `SetMenuBindingInput`: channel_id, location slot (`header`, `footer`, `sidebar`, `mobile`), menu_id.
+
+- GraphQL `menu(id, locale)` and HTTP `GET /api/menus/{id}` read a menu by ID.
+  GraphQL `activeMenu(location, locale)`, HTTP `GET /api/menus/active/{location}`
+  and the native storefront read the menu bound to the resolved Channel and slot.
+- GraphQL `createMenu` and HTTP `POST /api/admin/menus` accept a localized menu
+  aggregate: location, menu name translations, and a tree of items with localized
+  titles, static URLs, positions, optional icons and optional children.
+- GraphQL `bindActiveMenu` and HTTP `PUT /api/admin/menus/active/{location}`
+  bind a `menu_id` into the resolved active Channel for the specified slot:
+  header, footer, sidebar or mobile. The public mutations do not accept a Channel ID.
+- There are no separate public menu-item update commands; the Translation target
+  can apply a complete exact-locale name and title set.
 
 ### Domain Invariants
-- Multi-tenant and channel isolation: every menu, item, and binding enforces tenant and optional channel authority.
-- Unique constraints on `(tenant_id, handle)` for menus and `(tenant_id, channel_id, location)` for slot bindings.
-- Atomic locale aggregates: a menu name and every nested item title apply as one translation transaction.
-- Revision CAS guards: `menus` resource revisions and `menu_translations` aggregate revisions enforce concurrency protection.
-- Static URL links: items store clean URLs; empty URLs are rejected.
+
+- Menu rows and their translations/items are tenant-scoped. The slot binding
+  key is unique on `(tenant_id, channel_id, location)`.
+- Each menu response reads its exact locale name, available locales and item
+  titles from one database snapshot. An active-menu response reads the binding
+  in that same snapshot. No locale fallback is performed.
+- Translation applies the full locale aggregate in one transaction. Menu
+  resource and menu-locale revisions guard against concurrent writes.
+- Menu items require a nonempty static URL. Owner-resolved Page targets are not
+  yet implemented.
 
 ### Events / Outbox Side Effects
-- Uses durable owner receipts for idempotency across translation target applies.
-- Records translation cursor repairs in `navigation_translation_changes`.
+
+- Translation apply uses durable owner receipts for idempotent replay.
+- `navigation_translation_changes` stores cursor repair evidence. It is not a
+  generic menu-change outbox event.
 
 ### Errors / Failure Codes
-- `NavigationError::NotFound`: menu, item, or binding not found.
-- `NavigationError::Validation`: handle format, empty URL, or invalid location slot.
-- `NavigationError::DuplicateHandle`: handle collision within tenant.
-- `NavigationError::BindingConflict`: multiple menus bound to the same slot.
-- `NavigationError::Translation`: translation integrity failure (`MENU_TRANSLATION_INTEGRITY_ERROR_CODE`).
-- `NavigationError::Storage`: underlying database failure.
+
+- Missing menus use `NavigationError::MenuNotFound`; an absent exact locale uses
+  `MENU_LOCALE_NOT_FOUND`. Public GraphQL queries return null for either case;
+  HTTP returns 404.
+- A missing title in an existing exact-locale aggregate is an integrity error
+  (`MENU_TRANSLATION_INTEGRITY`), not an absent translation or a fallback.
+- `Validation`, `Forbidden`, `Conflict`, `ChannelUnavailable` and `Database`
+  distinguish invalid commands, denied scope, conflicts, failed Channel
+  authority checks and storage errors.

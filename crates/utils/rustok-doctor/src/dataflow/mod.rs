@@ -16,8 +16,9 @@ pub(crate) use cfg::reaching::visit_completed_calls;
 #[cfg(test)]
 pub(crate) use cfg::reaching::{
     visit_matched_value_origins, visit_named_call_origins, visit_ordered_operations,
-    visit_ordered_operations_returning_local, visit_results_before_success,
-    visit_selected_field_origins, visit_success_before_mutations, visit_unclassified_retries,
+    visit_ordered_operations_returning_local, visit_rechecked_cache_reads, visit_results_before_success,
+    visit_returns_after_calls, visit_selected_field_origins, visit_success_before_mutations,
+    visit_unclassified_retries,
     visit_unread_delegation_inputs, visit_unused_derivation,
 };
 pub(crate) use positions::SourceMap;

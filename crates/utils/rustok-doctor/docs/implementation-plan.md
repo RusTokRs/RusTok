@@ -413,11 +413,11 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 event/cache line-key corpus comparison
-  (see D05.2). Its first CI observation found no deltas on six inputs;
-  positive production coverage is still missing. Next: broaden the targeted
-  production witness search before making any producer decision. D04 and
-  D05.2 acceptance remain pending.
+- Latest implementation slice: D05.2 test-only review threshold for a
+  pre-filter return (see D05.2). Next: find an owner-backed positive that
+  satisfies the threshold and review its evidence before adding any public
+  advisory. D04 and D05.2 acceptance remain pending; Doctor reports for
+  review and does not apply fixes.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1608,6 +1608,184 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   failure and no invalid evidence. All three new fixture regressions
   passed; the new-hygiene gate was skipped. The corpus confirms negative
   observations only; no production positive, semantic parity or cutover.
+  Production witness discovery slice: the same observation-only runner
+  inventories tracked Rust source paths under `crates/` and `apps/`,
+  excluding Doctor's own code and conventional test/support paths. A
+  text hint only controls parsing. The shortlist then requires an AST
+  source shape from the existing event/cache rule policy and two distinct
+  selected operations in the file; that is not proof of same-root flow or
+  a finding. Reuse the paired analyzers for at most 64 extra files, without
+  changing either analyzer, the fixed corpus, or the CI workflow. Report
+  scope/parse/oversize/deferred counts and isolated source shapes. The
+  discovery fixture guards against comment text, test-only source, and a
+  single dual-purpose cache removal manufacturing a pair. The locked
+  Doctor test-target compile check, scoped remediation gate (all-targets
+  Clippy), and diff check passed. Tests were left to CI.
+  Input main: `c6781ecacac1a4f88314604d93a836fc8ee33e83`.
+  CI run `50472610994` (Doctor job `155736936256`, integration
+  `d69354bc`) passed 488 Doctor tests (three ignored) and the separate
+  corpus observation. Discovery inventoried 6,099 eligible source paths
+  and parsed 1,678 text candidates with zero parse failures. None contained
+  an admitted starting operation, so no extra pairs were compared and no
+  files were deferred. This is a result for the current shapes and scope,
+  not evidence that the underlying defects do not exist. The new-hygiene
+  gate was skipped. Real near misses include deliberate fan-out through
+  `publisher.publish(event.clone()).await?` in `build_event_hub.rs`, and
+  the awaited, infallible `self.cache.invalidate(key)` in `cache_atomic.rs`.
+  Neither is evidence of a defect. Before extending the preview, map the
+  owner-backed receiver, input and effect contracts and keep these
+  non-matches as controls; do not broaden from method names alone.
+  Owner-contract slice: six live method controls exercise the differences
+  below without changing either diagnostic producer. The fixed observations
+  now also include transactional Outbox storage and both generation-aware
+  cache paths. These are negative controls, not production-positive evidence.
+
+  - **Build publication/fan-out.** The
+    [build owner port](../../../../crates/utils/rustok-build/src/events.rs)
+    accepts a typed `BuildEvent`. The [server composition](../../../../apps/server/src/graphql/mutations.rs)
+    configures both a local hub and an EventBus adapter; the latter maps
+    `BuildRequested` to an envelope. The
+    [hub implementation](../../../../apps/server/src/services/build_event_hub.rs)
+    broadcasts locally and the composite intentionally sends a clone to
+    each adapter. Repetition in that loop does not establish duplicate
+    delivery to one destination, and the same method name does not
+    establish a transactional writer.
+  - **Durable Events.** The
+    [event flow contract](../../../../docs/architecture/event-flow-contract.md)
+    separates owner-transaction staging from delivery after commit.
+    [OutboxEventWriter](../../../../crates/libs/rustok-outbox-storage/src/transactional.rs)
+    validates and writes the envelope using the caller's transaction.
+    Ordering analysis must distinguish such staging from direct publication,
+    and bind any future pair to the actual event identity, transaction and
+    owner mutation. Do not add a generic field-receiver or clone exemption.
+  - **Cache operation vs. owner mutation.** The
+    [CacheBackend port](../../../../crates/modules/rustok-cache/ports/src/lib.rs)
+    returns a typed result, but the
+    [local atomic adapter](../../../../crates/libs/rustok-core/src/cache_atomic.rs)
+    awaits its local invalidation under a write lock, while the
+    [generation-aware adapter](../../../../crates/modules/rustok-cache/src/backend_generation.rs)
+    re-derives a physical key and checks the namespace snapshot on each
+    bounded invalidation attempt. An identical logical key is not proof
+    of the same physical effect. The
+    [write fencing ADR](../../../../DECISIONS/2026-12-12-cache-namespace-write-fencing.md)
+    also excludes unobserved remote rotations from its guarantees.
+  - **Versioned cache return.** The
+    [tenant locale cache](../../../../apps/server/src/middleware/locale.rs)
+    admits a hit only after comparing its original generation with the
+    current one after the awaited lookup. This is separate from the
+    local predecessor-after-mutation rule. A test-only observation can
+    first track an explicitly identified token, the keyed read and the
+    dominating comparison; unsupported aliases, deferred roots and
+    missing ownership remain unassessed. Do not infer a reportable defect
+    from a method spelling or broaden the current rule ID.
+
+  The six controls assert absence of legacy and preview findings within
+  named owner methods using original source spans. They do not prove
+  analyzer parity, contract conformance, or completeness of a file scan.
+  The locked Doctor test-target compile check, scoped remediation gate
+  (all-targets Clippy), and diff check passed. Tests were left to CI.
+  Input main: `803f99d44c2465d4b0e5cca333547f8045c97568`.
+  CI run `50473215564` (Doctor job `155738845042`, integration
+  `f4b5b7d9`) passed 489 Doctor tests (three ignored), including all six
+  owner method controls, and the separate nine-file corpus observation.
+  The three added files had no legacy or preview hits, parse failures,
+  incomplete modeled observations, or invalid evidence. Production
+  discovery still shortlisted zero files; the new-hygiene gate was
+  skipped. No production parity or producer switch is approved.
+  Generation-read slice: a test-only projection links the two distinct
+  bindings of the same `key_snapshot` tuple declaration to the borrowed
+  physical key of `self.inner.get(&key).await` and the token used by a
+  direct `if self.snapshot_is_current(token)`. The generic query consumes
+  the existing root-local definitions and check/read dominance, then
+  bounds the search for effects to the last selected await and first token
+  use. A subsequent loop iteration must not be mistaken for an intervening
+  effect. The shape adapter does not resolve receiver types or infer that
+  other returns are guarded, that aliases preserve values, or that a
+  remote namespace is current. The locale filter closure remains outside
+  this slice. No public catalog entry or finding is emitted.
+  Three regressions cover the real `GenerationAwareCacheBackend::get`
+  retry loop, changed or wrong tuple slots, unrelated aliases, order and
+  intervening effects, cfg/test scope and deferred checks. The locked
+  Doctor test-target compile check, scoped remediation gate (all-targets
+  Clippy) and diff check passed. Tests were left to CI.
+  Input main: `576ccdb76165fcef61a872dbf062c78d552af7e4`.
+  CI run `50473923957` (Doctor job `155740975984`, integration
+  `af86e8a6`) passed 492 Doctor tests (three ignored), including all three
+  generation-read regressions. The live backend test confirmed one mapped
+  capture/read/recheck triplet and verified its original source ranges.
+  The existing paired corpus observation passed; the new-hygiene gate
+  was skipped. No production detector was enabled.
+  Locale filter slice: the [locale owner](../../../../apps/server/src/middleware/locale.rs)
+  explicitly imports the [LocalCache port](../../../../crates/modules/rustok-cache/src/local.rs),
+  which returns an `Option` from its awaited `get`. Under that fixed owner
+  contract, the [immediate filter](https://doc.rust-lang.org/std/option/enum.Option.html#method.filter)
+  runs the predicate only for a hit. The prototype admits only three
+  consecutive owner locals: a successful `Some(version)` capture, a read
+  keyed by that tenant and version, and a direct `filter(|_| ...)` on its
+  result. Scoped lexical checks reject shadowed captures and a separate
+  reaching-definition query verifies the filter receiver resolves to that
+  exact awaited read. The closure root stays separate and no facts are
+  imported from a stored, async, or arbitrary filter closure. It does not
+  prove that the filtered result reaches every return or that the tenant
+  cache is globally fresh. Three test-only regressions cover the live
+  owner method, shadow/deferred cases and path, owner and cfg controls.
+  No rule IDs, warnings, or automatic changes to scanned source were added.
+  The locked Doctor test-target compile check, scoped remediation gate
+  (all-targets Clippy), and diff check passed. Tests were left to CI.
+  Input main: `4c140947a702a377f19b4cf75fc32a0f5f4c4ced`.
+  Integration `8a6c1cce` was verified on descendant `f29ee988`, with no
+  intervening Doctor or locale source changes. CI run `50475533600`
+  (Doctor job `155746117536`) passed 495 tests (three ignored), including
+  all three locale regressions, and the separate selected-corpus run.
+  The live owner test confirmed the original capture, awaited lookup
+  and equality-check ranges. The new-hygiene gate was skipped.
+  Locale-return slice: a test-only query traces direct tail expressions
+  and explicit returns reached after the verified filter invocation.
+  The selected call must dominate the returned local use and the local
+  must have a single reaching declaration; the two original AST
+  initializer identities distinguish the filtered result from the raw
+  awaited read. Replacements, aliases, merged or indirect returns and
+  bypassed paths are unassessed; deferred roots remain separate.
+  Unknown CFG effects are retained as uncertainty even when the static
+  declaration is identified. In particular, the live locale method's
+  counter calls are not assumed pure. This records the declaration that
+  reaches a return, not proof of cache freshness, runtime value
+  preservation, or a defect. The live owner test and three fixture
+  regressions cover both return forms, opaque effects, replaced values
+  and closure boundaries. No new public finding or automatic fix.
+  The locked Doctor test-target compile check, scoped remediation gate
+  (all-targets Clippy), and diff check passed. Tests were left to CI.
+  Input main: `75e074209379e6b5fffff69d2de06173120edf68`.
+  CI run `50476207142` (Doctor job `155748212214`, integration `77796781`)
+  logged 498 passing Doctor tests (three ignored) and a successful
+  selected-corpus step, including the live method and the three new
+  return regressions. GitHub marked the overall run cancelled; the cited
+  Doctor steps had already completed successfully. The new-hygiene gate
+  was skipped. No production parity or activation is implied.
+  Review-threshold slice: an internal review candidate must return the
+  exact pre-filter declaration after the verified filter, be in a complete
+  non-conditional observation, and have an unobstructed modeled path from
+  that call to the returned use. The initial typed control requires an
+  explicit `::core::primitive::u64` payload in both the owner's LocalCache
+  field and the fully qualified Option return type; no Copy traits, type
+  aliases or compiler resolution are inferred. This admits a by-value
+  Option copy for the exact immediate-filter shape, not unknown effects
+  after it. Later calls, awaits and field writes block review even when the
+  declaration identity remains known. Filtered results are not candidates;
+  unresolved origins, missing type evidence and partial paths have
+  explicit blockers. The real locale owner still returns an `Arc`
+  snapshot and remains a negative control. The positive is a fixture only:
+  original read, filter and return byte ranges are preserved for review,
+  but there is no production witness, rule ID, warning or autofix.
+  The locked Doctor test-target compile check, scoped remediation gate
+  (all-targets Clippy), and diff check passed. Tests were left to CI.
+  Input main: `a0c4ac8d591bb4c484ffa359318c22b3e514cf18`.
+  CI run `50476976560` (Doctor job `155750575820`, integration `7f31f392`)
+  passed 500 Doctor tests (three ignored), including the explicit-copy
+  evidence and uncertainty controls, plus the separate selected-corpus
+  run. The real locale return remains a non-candidate and D05.2 discovery
+  still found no production shortlist. The new-hygiene gate was skipped;
+  no public rule or cutover was enabled.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.

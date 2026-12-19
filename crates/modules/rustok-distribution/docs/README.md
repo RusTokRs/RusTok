@@ -45,7 +45,10 @@ relation use different query shapes. The opt-in fixture
 [`postgres_product_search_axis_assignments_match_index_in_one_snapshot`](../tests/product_linked_target_availability_equivalence_postgres.rs)
 compares their exact SKU/axis/option tuples in a held read snapshot and a fresh
 snapshot after a concurrent SKU option change. It also checks the requested and
-fallback labels. This authored regression does not measure storefront latency.
+fallback labels. On 2026-12-19 the maintainer ran this fixture on isolated
+PostgreSQL 16.13 at [tested `main` (`eb5f65df87`)](https://github.com/RusTokRs/RusTok/commit/eb5f65df87fcd10a9f0ceccc3d5b374766c6b375); it exited 0.
+The fixture does not measure storefront latency or establish parity across
+separate databases.
 
 ```sh
 RUSTOK_INDEX_TEST_DATABASE_URL='<disposable PostgreSQL URL>' \

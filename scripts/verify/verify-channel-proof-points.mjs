@@ -124,10 +124,16 @@ const commerceChannel = assertAll('crates/modules/rustok-commerce/src/storefront
   'ChannelPublicModuleSelector::IdAndSlug',
   'shared_get::<Arc<dyn ChannelPublicModuleReadPort>>()',
   'for &module in modules',
+  'public_channel_modules_available_with_port(provider.as_deref(), tenant_id, request, modules)',
 ]);
-const publicAdmission = commerceChannel.split('async fn public_channel_modules_available(')[1]
-  .split('pub(crate) async fn is_module_enabled_for_request_channel(')[0];
-if (publicAdmission.includes('ChannelService::new') || publicAdmission.includes('get_channel_by_slug')) {
+const publicAdmission = commerceChannel
+  .split('async fn public_channel_modules_available(')[1]
+  ?.split('pub(crate) fn normalize_public_channel_slug(')[0];
+if (!publicAdmission
+  || !publicAdmission.includes('provider.ok_or_else(')
+  || !publicAdmission.includes('.is_public_module_available(')
+  || publicAdmission.includes('ChannelService::new')
+  || publicAdmission.includes('get_channel_by_slug')) {
   fail('Shop and catalog admission must use the host-selected Channel port');
 }
 assertAll('crates/modules/rustok-commerce/src/graphql/catalog_channel.rs', [
@@ -141,12 +147,13 @@ assertAll('crates/modules/rustok-commerce/storefront/src/transport/mod.rs', [
 ]);
 
 assertAll('crates/modules/rustok-commerce/src/controllers/store/mod.rs', [
-  'is_module_enabled_for_request_channel',
+  'public_channel_modules_available_with_port(',
+  'runtime.channel_public_module_read_port.as_deref()',
   "The commerce module is not available for the current channel",
   'request_context',
 ]);
 assertAll('crates/modules/rustok-commerce/src/graphql/mod.rs', [
-  'is_module_enabled_for_request_channel',
+  'public_channel_modules_available(host, tenant_id, request_context, &[MODULE_SLUG])',
   "Commerce is not enabled for the current channel",
 ]);
 assertAll('crates/modules/rustok-commerce/storefront/src/transport/native_server_adapter.rs', [
