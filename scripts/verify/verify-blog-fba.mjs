@@ -32,6 +32,7 @@ const runtimeSmokePath = 'crates/modules/rustok-blog/contracts/evidence/blog-com
 const consumerRuntimeOrderSmokePath = 'crates/modules/rustok-blog/contracts/evidence/blog-comments-consumer-runtime-order-smoke.json';
 const commentsEventProjectionPath = 'crates/modules/rustok-blog/contracts/evidence/blog-comments-event-projection.json';
 const projectionHandlerPath = 'crates/modules/rustok-blog/src/services/comment_projection.rs';
+const projectionUnitTestPath = 'crates/modules/rustok-blog/src/services/comment_projection/tests.rs';
 const projectionRevisionMigrationPath = 'crates/modules/rustok-blog/src/migrations/m20261029_000001_create_blog_schema.rs';
 const projectionGenerationMigrationPath = 'crates/modules/rustok-blog/src/migrations/m20261208_000001_add_blog_comment_projection_revision.rs';
 const projectionPostgresHarnessPath = 'crates/modules/rustok-blog/tests/comment_projection_postgres_test.rs';
@@ -84,7 +85,7 @@ if (commentsEventProjection.module !== 'blog' || commentsEventProjection.surface
 if (commentsEventProjection.status !== 'source_verified_no_compile' || commentsEventProjection.compile_policy !== 'not_run_by_request' || commentsEventProjection.runtime_status !== 'pending') fail('comments event projection status drift');
 if (
   commentsEventProjection.source_harness?.status !== 'executable_no_run'
-  || commentsEventProjection.source_harness?.path !== projectionHandlerPath
+  || commentsEventProjection.source_harness?.path !== projectionUnitTestPath
   || commentsEventProjection.source_harness?.module !== 'services::comment_projection::tests'
   || commentsEventProjection.source_harness?.command !== projectionHarnessCommand
 ) fail('comments event projection source harness drift');
@@ -273,7 +274,7 @@ if (
 ) fail('event projection registry drift');
 sameSet(projection.events, ['comment.created', 'comment.updated', 'comment.status_changed', 'comment.deleted'], 'event projection event types');
 if (
-  projection.source_harness?.path !== projectionHandlerPath
+  projection.source_harness?.path !== projectionUnitTestPath
   || projection.source_harness?.status !== 'executable_no_run'
   || projection.source_harness?.command !== projectionHarnessCommand
 ) fail('event projection registry source harness drift');
@@ -291,7 +292,7 @@ if (
   || projection.restart_harness?.environment !== projectionPostgresHarnessEnvironment
   || projection.restart_harness?.command !== projectionRestartHarnessCommand
 ) fail('event projection registry restart harness drift');
-if (registry.verification_chain?.source_gates?.comments_event_projection?.unit_test !== projectionHandlerPath) fail('event projection source-gate unit test drift');
+if (registry.verification_chain?.source_gates?.comments_event_projection?.unit_test !== projectionUnitTestPath) fail('event projection source-gate unit test drift');
 if (registry.verification_chain?.source_gates?.comments_event_projection?.postgres_test !== projectionPostgresHarnessPath) fail('event projection source-gate PostgreSQL test drift');
 if (registry.verification_chain?.source_gates?.comments_event_projection?.restart_test !== projectionRestartHarnessPath) fail('event projection source-gate restart test drift');
 const snapshotInvalidation = projection.snapshot_invalidation ?? {};

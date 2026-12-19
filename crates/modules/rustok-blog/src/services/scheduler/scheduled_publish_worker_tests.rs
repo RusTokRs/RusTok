@@ -3,7 +3,7 @@ use crate::services::status_to_storage;
 use crate::state_machine::BlogPostStatus;
 use crate::tests::hardening::{
     create_draft_post, make_post_due, scheduled_publish_fixture, set_post_schedule,
-    setup_hardening_schema,
+    setup_hardening_schema, setup_scheduled_publish_cursor_schema,
 };
 
 fn adapter(
@@ -426,8 +426,6 @@ async fn postgres_cursor_cas_between_worker_connections() {
         connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
         postgres_database_url, unique_postgres_database_name,
     };
-    use sea_orm_migration::{MigrationTrait, SchemaManager};
-
     let url = std::env::var("RUSTOK_BLOG_TEST_DATABASE_URL").unwrap();
     let control = connect_postgres(&url).await.unwrap();
     let name = unique_postgres_database_name("blog_cursor_cas");
@@ -435,10 +433,7 @@ async fn postgres_cursor_cas_between_worker_connections() {
     let isolated = postgres_database_url(&url, &name);
     let result = tokio::spawn(async move {
         let db = connect_postgres(&isolated).await.unwrap();
-        crate::migrations::m20261211_000001_create_blog_scheduled_publish_cursors::Migration
-            .up(&SchemaManager::new(&db))
-            .await
-            .unwrap();
+        setup_scheduled_publish_cursor_schema(&db).await;
         let left = PublishCursorStore::new(db);
         let right = PublishCursorStore::new(connect_postgres(&isolated).await.unwrap());
 

@@ -33,7 +33,7 @@
   },
   "source_harness": {
     "status": "executable_no_run",
-    "path": "crates/modules/rustok-blog/src/services/comment_projection.rs",
+    "path": "crates/modules/rustok-blog/src/services/comment_projection/tests.rs",
     "module": "services::comment_projection::tests",
     "command": "cargo test -p rustok-blog --lib services::comment_projection::tests",
     "cases": [
