@@ -214,12 +214,19 @@ pub fn forum_storefront_topic_feed_href(
     category: Option<&str>,
     tag: Option<&str>,
     search: Option<&str>,
+    tab: Option<&str>,
 ) -> String {
     let (category, tag, search) = forum_feed_return_values(category, tag, search);
     let params = [
         ("feedCategory", category),
         ("feedTag", tag),
         ("feedSearch", search),
+        (
+            "feedTab",
+            tab.and_then(ForumTopicFeedMode::from_query)
+                .and_then(ForumTopicFeedMode::query_value)
+                .map(str::to_owned),
+        ),
     ];
     if params.iter().all(|(_, value)| value.is_none()) {
         href.to_owned()
@@ -233,12 +240,22 @@ pub(crate) fn forum_storefront_feed_return_href(
     category: Option<&str>,
     tag: Option<&str>,
     search: Option<&str>,
+    tab: Option<&str>,
 ) -> Option<String> {
     let (category, tag, search) = forum_feed_return_values(category, tag, search);
-    (category.is_some() || tag.is_some() || search.is_some()).then(|| {
+    let tab = tab
+        .and_then(ForumTopicFeedMode::from_query)
+        .and_then(ForumTopicFeedMode::query_value)
+        .map(str::to_owned);
+    (category.is_some() || tag.is_some() || search.is_some() || tab.is_some()).then(|| {
         apply_ui_query_pairs(
             index_href,
-            &[("category", category), ("tag", tag), ("search", search)],
+            &[
+                ("category", category),
+                ("tag", tag),
+                ("search", search),
+                ("tab", tab),
+            ],
         )
     })
 }
@@ -562,13 +579,27 @@ mod tests {
         let search = "release & #notes";
         let path = format!("/ru/forum/t/550e8400e29b41d4/releases?reply={tag}");
         assert_eq!(
-            forum_storefront_topic_feed_href(&path, Some(category), Some(tag), Some(search)),
-            format!("{path}&feedCategory={category}&feedTag={tag}&feedSearch=release+%26+%23notes")
+            forum_storefront_topic_feed_href(
+                &path,
+                Some(category),
+                Some(tag),
+                Some(search),
+                Some("top")
+            ),
+            format!(
+                "{path}&feedCategory={category}&feedTag={tag}&feedSearch=release+%26+%23notes&feedTab=top"
+            )
         );
         assert_eq!(
-            forum_storefront_feed_return_href("/ru/forum", Some(category), Some(tag), Some(search)),
+            forum_storefront_feed_return_href(
+                "/ru/forum",
+                Some(category),
+                Some(tag),
+                Some(search),
+                Some("top")
+            ),
             Some(format!(
-                "/ru/forum?category={category}&tag={tag}&search=release+%26+%23notes"
+                "/ru/forum?category={category}&tag={tag}&search=release+%26+%23notes&tab=top"
             ))
         );
         assert_eq!(
@@ -576,7 +607,8 @@ mod tests {
                 "/ru/forum",
                 Some("//external"),
                 Some("not-a-tag"),
-                None
+                None,
+                Some("unread&topic=other"),
             ),
             None
         );
@@ -1488,8 +1520,32 @@ pub enum ForumTopicFeedMode {
     Solved,
 }
 
+impl ForumTopicFeedMode {
+    pub fn from_query(value: &str) -> Option<Self> {
+        match value {
+            "latest" => Some(Self::Latest),
+            "top" => Some(Self::Top),
+            "solved" => Some(Self::Solved),
+            "unread" => Some(Self::Unread),
+            _ => None,
+        }
+    }
+
+    pub fn query_value(self) -> Option<&'static str> {
+        match self {
+            Self::Latest => None,
+            Self::Top => Some("top"),
+            Self::Solved => Some("solved"),
+            Self::Unread => Some("unread"),
+        }
+    }
+}
+
 impl crate::model::ForumTopicSelection {
     pub(crate) fn has_explicit_filter(&self) -> bool {
+        if self.mode() != ForumTopicFeedMode::Latest {
+            return true;
+        }
         self.tag_id.is_some() || self.search.as_deref().is_some_and(|s| !s.trim().is_empty())
     }
 

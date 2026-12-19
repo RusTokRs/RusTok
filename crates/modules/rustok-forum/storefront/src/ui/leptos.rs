@@ -14,7 +14,9 @@ use super::composer::{ComposerSignal, ForumComposer};
 use super::member_card::{ForumAuthorBadge, member_card_context};
 use super::timeline::TimelineScroller;
 use super::topic_feed::{ForumFeedControls, ForumTopicFeed};
-use crate::core::{ComposerQuote, ComposerState, ForumReplyCursorWalk, ForumReplyNavigation};
+use crate::core::{
+    ComposerQuote, ComposerState, ForumReplyCursorWalk, ForumReplyNavigation, ForumTopicFeedMode,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForumViewMode {
@@ -156,7 +158,7 @@ fn ScopedForumView(
     // query value, so an in-page switch is kept as a local override that feeds the
     // same read transport instead of inventing a second selection source.
     let (category_override, set_category_override) = signal(Option::<String>::None);
-    let selection = RwSignal::new(crate::model::ForumTopicSelection {
+    let mut initial_selection = crate::model::ForumTopicSelection {
         search: read_route_query_value(&route_context, "search")
             .as_deref()
             .and_then(forum_storefront_search_query)
@@ -165,7 +167,16 @@ fn ScopedForumView(
             .as_deref()
             .and_then(forum_query_uuid),
         ..Default::default()
-    });
+    };
+    if !full_topic
+        && let Some(mode) = read_route_query_value(&route_context, "tab")
+            .as_deref()
+            .and_then(ForumTopicFeedMode::from_query)
+        && (mode != ForumTopicFeedMode::Unread || scope.can_write())
+    {
+        initial_selection.set_mode(mode);
+    }
+    let selection = RwSignal::new(initial_selection);
     let (read_state_available, set_read_state_available) = signal(false);
     let (mutation_busy, set_mutation_busy) = signal(false);
     let (mutation_error, set_mutation_error) = signal(Option::<transport::TransportError>::None);
@@ -370,6 +381,7 @@ fn ForumShowcase(
                 read_route_query_value(&route_context, "feedCategory").as_deref(),
                 read_route_query_value(&route_context, "feedTag").as_deref(),
                 read_route_query_value(&route_context, "feedSearch").as_deref(),
+                read_route_query_value(&route_context, "feedTab").as_deref(),
             )
         })
         .flatten();

@@ -76,6 +76,7 @@ pub(crate) async fn render_forum_topic_route_response(
                         query_params.get("feedCategory").map(String::as_str),
                         query_params.get("feedTag").map(String::as_str),
                         query_params.get("feedSearch").map(String::as_str),
+                        query_params.get("feedTab").map(String::as_str),
                     );
                     private_permanent_redirect(crate::locale_urls::presentation_location(
                         &location,

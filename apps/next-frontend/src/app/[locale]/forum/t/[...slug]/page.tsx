@@ -119,6 +119,7 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
     category: typeof query.feedCategory === 'string' ? query.feedCategory : undefined,
     tag: typeof query.feedTag === 'string' ? query.feedTag : undefined,
     search: typeof query.feedSearch === 'string' ? query.feedSearch : undefined,
+    tab: typeof query.feedTab === 'string' ? query.feedTab : undefined,
   };
   const tenantSlug = getStorefrontTenantSlug();
   const tenantId = getStorefrontTenantId();

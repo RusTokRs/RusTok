@@ -317,7 +317,7 @@ export function TopicFeed({
                         {locale ? (
                           <Link
                             href={forumTopicFeedHref(`/${locale}/forum/t/${topic.id}`, {
-                              category: selectedCategoryId, tag: tagId, search: searchQuery,
+                              category: selectedCategoryId, tag: tagId, search: searchQuery, tab: activeTab,
                             })}
                             onClick={event => event.stopPropagation()}
                             className="hover:underline"

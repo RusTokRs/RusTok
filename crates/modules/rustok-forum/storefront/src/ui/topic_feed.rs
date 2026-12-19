@@ -38,6 +38,7 @@ pub fn ForumTopicFeed(
     let module_route_base = route_context.module_route_base(route_segment.as_str());
 
     let feed_tag = applied_selection.tag_id.map(|id| id.to_string());
+    let feed_tab = applied_selection.mode().query_value();
     let feed_search = applied_selection.search;
     let feed_label = t(locale.as_deref(), "forum.feed.label", "Topic feed");
     let feed_title = t(locale.as_deref(), "forum.feed.title", "Discussions");
@@ -165,6 +166,7 @@ pub fn ForumTopicFeed(
                                     selected_category_id.as_deref(),
                                     feed_tag.as_deref(),
                                     feed_search.as_deref(),
+                                    feed_tab,
                                 );
                                 let content_lang = forum_storefront_content_lang(card.effective_locale.as_str());
                                 let unread_label = if card.unread_count > 0 {

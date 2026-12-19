@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedReturnHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
+import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedReturnHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadOutline, threadReplyAnchor } from './thread-outline.ts';
 
@@ -92,16 +92,20 @@ test('topic feed context cannot replace the topic or reply identity', () => {
   const tag = '11111111-2222-7333-8444-555555555555';
   const search = 'release & #notes';
   const topicHref = `/ru/forum/t/550e8400e29b41d4/releases?reply=${tag}`;
-  const target = new URL(forumTopicFeedHref(topicHref, { category, tag, search }), 'https://store.invalid');
+  const target = new URL(forumTopicFeedHref(topicHref, { category, tag, search, tab: 'solved' }), 'https://store.invalid');
   assert.equal(target.pathname, '/ru/forum/t/550e8400e29b41d4/releases');
   assert.deepEqual([...target.searchParams], [
-    ['reply', tag], ['feedCategory', category], ['feedTag', tag], ['feedSearch', search],
+    ['reply', tag], ['feedCategory', category], ['feedTag', tag], ['feedSearch', search], ['feedTab', 'solved'],
   ]);
   assert.equal(forumFeedReturnHref('/ru/modules/forum', {
     category: target.searchParams.get('feedCategory'), tag: target.searchParams.get('feedTag'),
-    search: target.searchParams.get('feedSearch'),
-  }), `/ru/modules/forum?category=${category}&tag=${tag}&search=release+%26+%23notes`);
+    search: target.searchParams.get('feedSearch'), tab: target.searchParams.get('feedTab'),
+  }), `/ru/modules/forum?category=${category}&tag=${tag}&search=release+%26+%23notes&tab=solved`);
   assert.equal(forumFeedReturnHref('/ru/modules/forum', { category: '//external', tag: 'hidden' }), undefined);
+  assert.equal(forumFeedReturnHref('/ru/modules/forum', { tab: 'unread' }), '/ru/modules/forum?tab=unread');
+  assert.equal(forumFeedReturnHref('/ru/modules/forum', { tab: 'latest' }), undefined);
+  assert.equal(normalizeForumFeedTab('top'), 'top');
+  assert.equal(normalizeForumFeedTab('unread&topic=other'), 'latest');
   assert.equal(forumTopicShareHref(target.href), `https://store.invalid${topicHref}`);
 });
 

@@ -1,4 +1,5 @@
 import type { ForumCategoryListItem } from '../api/forum';
+import type { TopicFilterTab } from './topic-feed-selection';
 
 const ROUTE_LOCALE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
 const ROUTE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -12,8 +13,12 @@ export function normalizeForumTagId(value: string | null | undefined): string | 
   return normalizeForumQueryUuid(value);
 }
 
-type ForumFeedContext = { category?: string | null; tag?: string | null; search?: string | null };
-type ForumQueryKey = 'tag' | 'search' | 'category' | 'feedCategory' | 'feedTag' | 'feedSearch';
+type ForumFeedContext = { category?: string | null; tag?: string | null; search?: string | null; tab?: string | null };
+
+export function normalizeForumFeedTab(value: string | null | undefined): TopicFilterTab {
+  return value === 'top' || value === 'solved' || value === 'unread' ? value : 'latest';
+}
+type ForumQueryKey = 'tag' | 'search' | 'category' | 'feedCategory' | 'feedTag' | 'feedSearch' | 'feedTab' | 'tab';
 
 /** Carry UI-only return state without changing the owner topic or reply identity. */
 export function forumTopicFeedHref(href: string, context: ForumFeedContext): string {
@@ -26,23 +31,26 @@ export function forumTopicFeedHref(href: string, context: ForumFeedContext): str
 
 /** Rebuild a list route from an admitted index, never a URL supplied by the visitor. */
 export function forumFeedReturnHref(indexHref: string, context: ForumFeedContext): string | undefined {
-  const [category, tag, search] = feedContextValues(context).map(([, value]) => value);
-  if (!category && !tag && !search) return undefined;
+  const [category, tag, search, tab] = feedContextValues(context).map(([, value]) => value);
+  if (!category && !tag && !search && !tab) return undefined;
   const href = category ? setForumQueryParam(indexHref, 'category', category) : indexHref;
-  return forumSearchHref(forumTagHref(href, tag), search);
+  const filtered = forumSearchHref(forumTagHref(href, tag), search);
+  return tab ? setForumQueryParam(filtered, 'tab', tab) : filtered;
 }
 
 export function forumTopicShareHref(currentUrl: string): string {
   const url = new URL(currentUrl);
-  for (const key of ['feedCategory', 'feedTag', 'feedSearch']) url.searchParams.delete(key);
+  for (const key of ['feedCategory', 'feedTag', 'feedSearch', 'feedTab']) url.searchParams.delete(key);
   return url.href;
 }
 
 function feedContextValues(context: ForumFeedContext): Array<[ForumQueryKey, string | undefined]> {
+  const tab = normalizeForumFeedTab(context.tab);
   return [
     ['feedCategory', normalizeForumQueryUuid(context.category)],
     ['feedTag', normalizeForumTagId(context.tag)],
     ['feedSearch', normalizeForumSearch(context.search)],
+    ['feedTab', tab === 'latest' ? undefined : tab],
   ];
 }
 
