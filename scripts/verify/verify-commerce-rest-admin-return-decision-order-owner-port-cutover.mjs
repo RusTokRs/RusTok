@@ -74,7 +74,7 @@ const ownerDecisionMethod = between(
 const refundMethod = between(
   ownerDecision,
   '    async fn create_refund_for_return(',
-  '\n}\n\nfn payment_read_context_for(',
+  '    async fn read_order_shipments(',
   'owner-backed refund method',
 );
 
@@ -98,6 +98,7 @@ for (const [value, label] of [
   ['admin_return_decision_order_context(', 'owner base context'],
   ['.with_idempotency_key(idempotency_key)', 'caller-owned write identity'],
   ['runtime.order_post_order_command_port()', 'host-selected Order command port'],
+  ['runtime.payment_admin_refund_command_port()', 'host-selected Payment refund command port'],
   ['runtime.payment_admin_read_port()', 'host-selected Payment read port'],
   ['.create_return_decision(context.clone(), tenant.id, id, input)', 'owner-backed decision call'],
   ['ReturnDecisionOwnerOrchestrationError::OrderCommand(error)', 'Order owner error branch'],
@@ -189,11 +190,11 @@ for (const [value, label] of [
 ]) requireText(ownerDecisionMethod, value, label);
 
 for (const [value, label] of [
-  ['payment_read_context_for(base_context, "read_refund_collection", id)', 'explicit Payment collection read context'],
+  ['owner_read_context_for(base_context, "read_refund_collection", id)', 'explicit Payment collection read context'],
   ['.read_payment_collection_projection(', 'explicit Payment collection owner read call'],
   ['ReadPaymentCollectionProjectionRequest { collection_id: id }', 'explicit Payment collection read request'],
   ['validate_return_payment_collection_order(', 'explicit Payment collection order binding check'],
-  ['payment_read_context_for(base_context, "list_captured_collections", order_id)', 'implicit Payment read context'],
+  ['owner_read_context_for(base_context, "list_captured_collections", order_id)', 'implicit Payment read context'],
   ['.list_payment_collection_projections(', 'Payment owner read call'],
   ['ListPaymentCollectionProjectionsRequest {', 'Payment owner read request'],
   ['page: 1', 'legacy page'],
@@ -202,7 +203,13 @@ for (const [value, label] of [
   ['order_id: Some(order_id)', 'legacy order filter'],
   ['cart_id: None', 'legacy cart filter'],
   ['customer_id: None', 'legacy customer filter'],
-  ['PaymentOrchestrationService::new(self.db.clone())', 'preserved Payment execution orchestration'],
+  ['.refund_commands', 'selected Payment refund owner'],
+  ['.create_refund(', 'typed Payment refund command'],
+  ['CreateAdminRefundRequest {', 'Payment owner request'],
+  ['.with_idempotency_key(creation_key.clone())', 'durable refund creation identity'],
+  ['refund.tenant_id != tenant_id', 'refund response tenant validation'],
+  ['refund.payment_collection_id != collection_id', 'refund response collection validation'],
+  ['refund.amount != amount', 'refund response amount validation'],
 ]) requireText(refundMethod, value, label);
 for (const value of ['PaymentService::new(', 'ListPaymentCollectionsInput']) {
   forbidText(ownerDecision, value, 'return-decision direct Payment lookup');

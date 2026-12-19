@@ -992,7 +992,7 @@ const required = [
     'storage_unavailable_with_context(&context, owner_operation, error)',
     'storage_unavailable_with_context(context, owner_operation, error)',
     'async fn load_inventory_item_for_update<C>(\n    context: &PortContext,',
-    'async fn load_inventory_item_by_id_for_update<C>(\n    context: &PortContext,',
+    'crate::services::inventory::inventory_item_write_query(conn, variant_id)',
     'async fn find_reservation_by_external_id<C>(\n    context: &PortContext,',
     'async fn existing_reservation_snapshot<C>(\n    context: &PortContext,',
     'async fn available_quantity<C>(\n    context: &PortContext,',

@@ -15,6 +15,7 @@ const controller = read('crates/modules/rustok-commerce/src/controllers/admin/ch
 const httpRuntime = read('crates/modules/rustok-commerce/src/controllers/mod.rs');
 const orchestration = read('crates/modules/rustok-commerce/src/services/order_change_orchestration.rs');
 const ownerCommand = read('crates/modules/rustok-order/src/post_order_command.rs');
+const ownerContract = read('crates/modules/rustok-order/ports/src/post_order_command.rs');
 const ownerLib = read('crates/modules/rustok-order/src/lib.rs');
 const graphql = read('crates/modules/rustok-commerce/src/graphql/mutations/fulfillment.rs');
 const graphqlRuntime = read('crates/modules/rustok-commerce/src/graphql_runtime.rs');
@@ -166,13 +167,18 @@ for (const value of ['OrderService::new(', '.apply_order_change(', 'PaymentServi
 
 for (const [value, label] of [
   ['async fn apply_change(', 'Order owner apply capability'],
-  ['_request: ApplyOrderChangeRequest', 'default external-adapter request'],
-  ['context.require_policy(PortCallPolicy::write())?', 'default write admission'],
-  ['"order.post_order_apply_change_unavailable"', 'default fail-closed capability'],
   ['request: ApplyOrderChangeRequest', 'in-process apply request'],
   ['.apply_order_change_with_effect(', 'owner-local receipt binding'],
   ['request.change_id,', 'owner-local change identity forwarding'],
 ]) requireText(ownerCommand, value, label);
+const defaultApply = between(
+  ownerContract, 'async fn apply_change(', 'async fn cancel_change(', 'Order default apply capability',
+);
+for (const [value, label] of [
+  ['_request: ApplyOrderChangeRequest', 'default external-adapter request'],
+  ['context.require_policy(PortCallPolicy::write())?', 'default write admission'],
+  ['"order.post_order_apply_change_unavailable"', 'default fail-closed capability'],
+]) requireText(defaultApply, value, label);
 requireText(ownerLib, 'ApplyOrderChangeRequest', 'Order owner request export');
 
 for (const [value, label] of [

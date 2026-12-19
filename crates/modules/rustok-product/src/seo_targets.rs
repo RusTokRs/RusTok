@@ -4,7 +4,7 @@ use crate::dto::{
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext};
 use rustok_seo_targets::{ProductCategorySeoCopy, ProductCategorySeoCopyReader, ProductCategorySeoImageReader, SeoTargetImageRecord};
-use sea_orm::{ConnectionTrait, DatabaseBackend};
+use sea_orm::DatabaseBackend;
 use rustok_seo_targets::{
     SeoBulkSummaryPage, SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
     SeoSitemapCandidateRecord, SeoTargetAlternateRoute, SeoTargetBulkPageRequest,

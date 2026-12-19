@@ -308,8 +308,7 @@ let owner_operation = "release_inventory_by_identity";
 .map_err(|error| storage_unavailable_with_context(context, owner_operation, error));
 async fn load_inventory_item_for_update<C>(
     context: &PortContext,
-async fn load_inventory_item_by_id_for_update<C>(
-    context: &PortContext,
+crate::services::inventory::inventory_item_write_query(conn, variant_id)
 async fn find_reservation_by_external_id<C>(
     context: &PortContext,
 async fn existing_reservation_snapshot<C>(
@@ -510,6 +509,7 @@ function fixture(options = {}) {
   if (options.removeInventoryCorrelation) inventory = inventory.replace('correlation_id = %context.correlation_id', 'correlation_id = omitted');
   if (options.removeInventoryIdentityStorageContext) inventory = inventory.replace('storage_unavailable_with_context(&context, owner_operation, error)', 'storage_context_omitted(error)');
   if (options.removeInventoryHelperStorageContext) inventory = inventory.replace('storage_unavailable_with_context(context, owner_operation, error)', 'storage_context_omitted(error)');
+  if (options.removeInventoryWriteQuery) inventory = inventory.replace('crate::services::inventory::inventory_item_write_query(conn, variant_id)', 'unscoped_query(conn)');
   put(root, 'crates/modules/rustok-inventory/src/ports.rs', inventory);
 
   let order = `${canonicalOrder()}${options.orderAppend ?? ''}`;
@@ -664,6 +664,7 @@ const failureCases = [
   ["contextless inventory storage constructor", { inventoryAppend: 'fn storage_unavailable(_error: sea_orm::DbErr) -> PortError {}' }, /inventory public error mapping: forbidden/],
   ["identity storage context", { removeInventoryIdentityStorageContext: true }, /inventory identity storage mapping: missing/],
   ["helper storage context", { removeInventoryHelperStorageContext: true }, /inventory helper storage mapping: missing/],
+  ["inventory write query delegation", { removeInventoryWriteQuery: true }, /inventory: missing crate::services::inventory::inventory_item_write_query/],
   ["raw generic order validation cause", { orderAppend: 'PortError::validation("order.validation", message);' }, /order generic port public error mapping: forbidden/],
   ["complete order error diagnostics", { orderAppend: 'tracing::error!(error = ?error);' }, /order generic port payload diagnostics: forbidden/],
   ["raw order tenant diagnostics", { orderAppend: 'tenant_id = %context.tenant_id;' }, /order generic port payload diagnostics: forbidden/],

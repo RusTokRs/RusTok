@@ -16,6 +16,10 @@ const cartOwner = readFileSync(
   new URL('crates/modules/rustok-cart/src/atomic_checkout_guard.rs', root),
   'utf8',
 );
+const customerOwnerBoundary = readFileSync(
+  new URL('crates/modules/rustok-commerce/src/storefront_customer.rs', root),
+  'utf8',
+);
 const failures = [];
 
 const requireText = (content, value, label) => {
@@ -95,12 +99,27 @@ for (const [content, values, label] of [
     'guarded Cart owner read',
   ],
   [
+    customerOwnerBoundary,
+    [
+      'auth.port_actor(),',
+      '&request.correlation_id,',
+      'context.with_channel(channel)',
+      'auth.tenant_id != tenant_id',
+      'port.read_customer_projection_by_user(',
+      'user_id: auth.user_id,',
+      'customer.tenant_id != tenant_id',
+      'customer.user_id != Some(auth.user_id)',
+      'error.kind == PortErrorKind::NotFound && error.code == "customer.customer_by_user_not_found"',
+    ],
+    'shared authenticated Customer owner boundary',
+  ],
+  [
     customerLookup,
     [
-      'let context = PortContext::new(',
-      'read_customer_projection_by_user(',
-      'context.clone(),',
-      'Err(error) if error.code == "customer.customer_by_user_not_found" => Ok(None)',
+      'authenticated_customer_context(tenant_id, request, auth)',
+      'read_authenticated_customer(',
+      'runtime.customer_read_port(), context.clone(), tenant_id, auth,',
+      'Err(error) if crate::storefront_customer::customer_identity_missing(&error) => Ok(None)',
       '&context,',
       'STOREFRONT_STAGED_CHECKOUT_CUSTOMER_OWNER,',
       '"read_customer_projection_by_user",',
@@ -177,7 +196,7 @@ if (customerOwnerUses.length !== 2) {
 
 for (const [value, label] of [
   ['checkout_input.shipping_selections.clone()', 'shipping selection preservation'],
-  ['with_payment_provider_registry(payment_provider_registry.clone())', 'provider registry composition'],
+  ['with_payment_provider_registry(payment_provider_registry)', 'provider registry composition'],
   ['RecoveringStagedCheckoutService::new(staged, compensation)', 'recovery composition'],
   ['map_checkout_error(&cart_port_context, cart_id, actor_id, error)', 'recovery mapper use'],
 ]) requireText(completion, value, label);

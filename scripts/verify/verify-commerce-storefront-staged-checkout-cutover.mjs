@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { readFileSync } from "node:fs";
+import { maskRustNonCode } from "./native-module-layout.mjs";
 
 const root = new URL("../../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
@@ -92,11 +93,6 @@ for (const [source, value, label] of [
     stagedRuntime,
     "checkout_input.shipping_selections.clone()",
     "full shipping selection preservation",
-  ],
-  [
-    stagedRuntime,
-    "with_payment_provider_registry(payment_provider_registry.clone())",
-    "staged provider registry composition",
   ],
   [
     stagedRuntime,
@@ -316,16 +312,6 @@ for (const [source, value, label] of [
   [nativeCheckout, "error.public_code()", "native stable checkout code"],
   [nativeCheckout, "error.public_message()", "native stable checkout message"],
   [
-    journaledCheckout,
-    "Execution is fully delegated to",
-    "journaled compatibility-only contract",
-  ],
-  [
-    journaledCheckout,
-    "RecoveringStagedCheckoutService::new(staged, compensation)",
-    "journaled staged delegation",
-  ],
-  [
     orderPorts,
     "match order.status_kind()",
     "typed checkout order lifecycle recovery",
@@ -348,6 +334,34 @@ const between = (source, start, end, label) => {
   }
   return source.slice(startIndex, endIndex);
 };
+
+const stagedCompletion = between(
+  stagedRuntime,
+  "pub async fn complete_storefront_checkout_input_with_product_runtime(",
+  "async fn resolve_customer_id(",
+  "staged storefront checkout completion",
+);
+const stagedCompletionCode = maskRustNonCode(stagedCompletion);
+const providerBinding = stagedCompletionCode.indexOf(
+  "let pipeline = pipeline.with_payment_provider_registry(payment_provider_registry);",
+);
+const stagedConstruction = stagedCompletionCode.search(
+  /let staged = crate::StagedCheckoutService::new\(\s*plan_builder,\s*pipeline,\s*cart_binding\.atomic\.handle,/,
+);
+if (providerBinding < 0 || stagedConstruction <= providerBinding) {
+  failures.push("staged provider registry composition: pass the selected registry into the pipeline before staging");
+}
+
+const journaledCompletion = maskRustNonCode(journaledCheckout)
+  .split("pub async fn complete_checkout(")[1] ?? "";
+const journaledDelegation = [
+  String.raw`RecoveringStagedCheckoutService::new\(staged, compensation\)\s*`,
+  String.raw`\.complete_checkout\(tenant_id, actor_id, idempotency_key, input\)\s*`,
+  String.raw`\.await\s*\.map_err\(Into::into\)\s*\}`,
+].join("");
+if (!new RegExp(journaledDelegation).test(journaledCompletion)) {
+  failures.push("journaled staged delegation: completion must return the recovering service result");
+}
 
 const graphqlCompletion = between(
   graphqlCheckout,
