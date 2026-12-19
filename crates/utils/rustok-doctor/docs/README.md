@@ -64,6 +64,25 @@ ordinary reports without a rule filter are unchanged.
 with `--strict`, `--fail-on`, `--patch`, `--github-annotations`, or
 `--ignore-rule`.
 
+### Checking a rule batch before release
+
+The first source-quality batch covers string traversal, intermediate
+collections, JSON cloning and repeated lookup. Run it as a single scan
+per crate (not a loop over rule IDs). The same allowance and current
+source scope apply as in the normal report.
+
+```sh
+rules=P-RUST-CHAR-COUNT-FOR-LIMIT,P-RUST-INTERMEDIATE-COLLECT,P-RUST-JSON-CLONE-FOR-STATUS,P-RUST-LITERAL-REPLACE-CHAIN,P-RUST-REDUNDANT-WHITESPACE-ADAPTER,P-RUST-REPEATED-FILTER-NORMALIZATION,P-RUST-REPEATED-LINEAR-LOOKUP
+for package in blog navigation product-bundles; do
+  cargo xtask doctor hygiene --crate "$package" --rule "$rules" --threads 2 --json
+done
+```
+
+Omit `--rule` for the whole default code-quality report on the chosen
+crate. Keep the existing PR gate separate; a focused review is not a
+gate. The [rollout checkpoint](implementation-plan.md#production-rollout-verify-rule-batches-not-every-catalog-entry)
+records the batch replay and remaining release work.
+
 ## Checking new findings
 
 ```text

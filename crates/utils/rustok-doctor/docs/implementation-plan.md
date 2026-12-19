@@ -464,6 +464,66 @@ This scope takes priority over older migration and replay tasks below.
   Next, work only on source-quality checks with actionable evidence and
   real positive and negative controls.
 
+#### Production rollout: verify rule batches, not every catalog entry
+
+Checkpoint 2026-12-19, input main
+`ac0860d75bfbf5db2fc58c48873cd9833e733e2f`. The first usable scope
+is the shipped code-quality report and the existing PR check for
+new source findings. Do not wait for the full redesign, or treat
+owner guidance as a detector backlog. `coverage --json` counted 809
+catalog entries: 220 source, 10 compiler, 579 owner-review. Seventy
+source rules are contract-review only, so 150 source rules are
+eligible for an ordinary quality report without a compiler capture.
+These are catalog sizes, not claims of independent validation.
+
+Use a rule family per review batch. Run the exact IDs together via
+`--rule` and compare against individual reports only in release
+smoke tests. Source rule batches may use `--changed --only-new` for
+a focused advisory. A compiler batch requires a scoped capture.
+Keep owner checks in the owner's own review and tests. The
+[overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
+is the first check before widening any family.
+
+**First release-shaped smoke.** Build only Doctor with
+`cargo build --locked --release -p rustok-doctor --bin rustok-doctor`
+on Rust 1.100.1. Use the
+[seven-rule batch](README.md#checking-a-rule-batch-before-release)
+on Blog, Navigation and Product Bundles. Release JSON was byte-identical
+at 1/2/4 workers and the combined findings exactly matched the union
+of the individual reports for each crate. No selected file had a
+parse failure. Times are one local wall-clock measurement per worker
+setting, including Cargo metadata, not a budget or a production SLO.
+
+| Crate | Selected Rust files | Findings to review | Seconds at 1 / 2 / 4 workers |
+| --- | ---: | ---: | --- |
+| Blog | 289 | 10 | 1.848 / 0.979 / 0.788 |
+| Navigation | 45 | 3 | 0.377 / 0.329 / 0.420 |
+| Product Bundles | 28 | 2 | 0.307 / 0.492 / 0.352 |
+
+Peak RSS across these invocations was about 47 MiB. Separate smoke on
+six positive source files in Forms, Pages, Fly, Search, Blog admin
+and Product admin exercised all seven rule IDs (16 observations).
+Neither set was a triage of every finding or a full repository scan.
+
+**Gate check.** The current PR workflow already runs source-only
+`hygiene --diff BASE --only-new --strict --suggest-fixes
+--github-annotations`, independently of the advisory batches. Its
+local command passed against `b2da3473dcfb4efe4aba9f93736754994fd65e7b`
+on the real Product Relations diff (one Rust file, zero new
+findings or parse failures). Three focused CLI tests verified
+parallel baseline/patch stability, rejection of a newly flagged
+include and a non-green exit on incomplete AST. No workflow was
+changed or dispatched and no full test suite was run.
+
+**Next release work, by batch:** (1) review high-confidence P0/P1
+findings and baseline false positives on a bounded set of recent
+real PR diffs; (2) recheck the release CLI and xtask entry point,
+output stability and failure behavior on a larger corpus under the
+same build and machine; (3) record remaining limits and require
+maintainer agreement before changing required checks or expanding
+gate scope. Keep traces, compiler observations and contract review
+opt-in. This checkpoint does not close D09 or enable a new gate.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working
