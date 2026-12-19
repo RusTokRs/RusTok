@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  blogProjectionProductionCode,
+  blogProductionCode,
   blogProjectionRestartWiringFailures,
   hasBlogProjectionRegistration,
   hasBlogProjectionRevisionIncrement,
@@ -247,7 +247,7 @@ for (const marker of [
   'fn next_comment_count(comment_count: i32, delta: i32)',
   'projection_applied_delta',
 ]) requireNoMarker(handler, marker, files.handler);
-requireNoMarker(blogProjectionProductionCode(handler), 'DomainEvent::BlogPostUpdated', files.handler);
+requireNoMarker(blogProductionCode(handler), 'DomainEvent::BlogPostUpdated', files.handler);
 
 const projectStart = handler.indexOf('async fn project(');
 const projectEnd = handler.indexOf('#[async_trait]', projectStart);
