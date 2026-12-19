@@ -107,6 +107,34 @@ The library exposes `scan_source`, `Finding`, `Severity`, `Confidence`, `Evidenc
 and the CLI entry point `run`. See [the local contract](docs/README.md) for
 selection, reporting, and verification details.
 
+## Opt-in pagination offset review
+
+`pagination-review` examines one named inherent Rust method and returns
+advisory evidence for unchecked pagination multiplication. It is separate
+from `hygiene`, its finding catalog and its CI gates. For example:
+
+```sh
+cargo xtask doctor pagination-review \
+  --path crates/modules/rustok-payment/src/services/payment.rs \
+  --owner PaymentService::list_collections \
+  --input input:ListPaymentCollectionsInput \
+  --dto crates/modules/rustok-payment/ports/src/dto.rs \
+  --json
+```
+
+Use in-workspace relative Rust file paths. For a method reading its own
+pagination fields from `self`, omit both `--input` and `--dto`; the DTO
+then must be in the same file as the method. Otherwise supply both and
+verify that the named parameter actually refers to the supplied owner
+declaration. The command does not resolve imports or infer Rust types.
+
+The optional JSON includes the source line, zero-based byte range and
+modeled factor bounds (decimal strings to retain full `u64` precision).
+A `review-candidate` or `no-candidate` report exits successfully; invalid
+input or unavailable analysis returns exit code 2. No candidate is not
+proof of a safe offset. The command does not apply fixes, support patch
+output or establish database range or endpoint reachability.
+
 ## Known Limitations / Pending Implementation
 
 Imported findings cover the selected files and the build's active targets,

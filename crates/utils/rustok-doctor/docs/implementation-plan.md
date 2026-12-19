@@ -544,6 +544,23 @@ product decision is whether to expose this evidence as opt-in advisory
 output and how to resolve the DTO owner without relying on a hand-picked
 test roster. No scanned source, workflow or default CLI was changed.
 
+#### Opt-in pagination review command
+
+Input main: `b6924f01e5e2f58fbca25466853a4e009be0212e`. The verified
+pagination calculation is available only through
+`cargo xtask doctor pagination-review` (and the equivalent standalone
+subcommand). The reviewer selects a single inherent method and supplies
+the reviewed DTO file for an external input. No hard-coded owner
+roster, automatic type resolution, workspace scan, default hygiene
+finding, CI failure threshold, or source change is introduced. The
+command reports the evidence and its scope; unsupported calculations
+are not presented as safe, and unavailable input or invalid options
+are operational errors. The checked and saturating policies remain
+owner decisions. See the [owner contract](../README.md#opt-in-pagination-offset-review)
+for invocation and exit status. New CLI regressions cover a live
+Payment observation, a bounded no-candidate result, incompatible DTO
+evidence, out-of-scope inputs, and rejection of write/gate options.
+
 ### Continuation protocol
 
 For every new conversation about continuing Doctor, read root

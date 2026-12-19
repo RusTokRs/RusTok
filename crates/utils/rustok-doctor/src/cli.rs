@@ -39,6 +39,7 @@ struct Options {
 
 fn usage(stdout: &mut impl Write) -> std::io::Result<()> {
     writeln!(stdout, "Usage: cargo xtask doctor coverage [--json]")?;
+    crate::hygiene::pagination_preview::usage(stdout)?;
     writeln!(
         stdout,
         "Usage: cargo xtask doctor hotspots [--crate NAME | --path PATH | --all-modules | --all | --staged | --changed | --diff REF] [--top N] [--json]"
@@ -801,6 +802,14 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
 
 fn run_command(args: &[String], stdout: &mut impl Write) -> Result<i32, String> {
     if let [command, rest @ ..] = args
+        && command == "pagination-review"
+    {
+        if matches!(rest, [option] if matches!(option.as_str(), "--help" | "-h")) {
+            crate::hygiene::pagination_preview::usage(stdout).map_err(report::output_error)?;
+            return Ok(0);
+        }
+        crate::hygiene::pagination_preview::run(&root()?, rest, stdout)
+    } else if let [command, rest @ ..] = args
         && command == "coverage"
     {
         match rest {

@@ -5,8 +5,7 @@ mod ast;
 mod cache_generation_preview;
 #[cfg(test)]
 mod join_result_preview;
-#[cfg(test)]
-mod pagination_preview;
+pub(crate) mod pagination_preview;
 mod sql;
 mod validation_preview;
 mod parity_preview;

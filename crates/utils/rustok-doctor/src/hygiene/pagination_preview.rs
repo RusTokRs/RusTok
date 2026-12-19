@@ -1,4 +1,4 @@
-//! Evidence-only replay of owner-reviewed page-offset calculations.
+//! Opt-in review of owner-selected page-offset calculations.
 //! The caller supplies the exact owner declaration, not just a type name.
 
 use std::ops::Range;
@@ -317,4 +317,8 @@ fn observe(
     }))
 }
 
+mod command;
+pub(crate) use command::{run, usage};
+
+#[cfg(test)]
 mod cases;
