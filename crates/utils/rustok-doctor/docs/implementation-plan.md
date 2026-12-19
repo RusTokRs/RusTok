@@ -561,6 +561,18 @@ for invocation and exit status. New CLI regressions cover a live
 Payment observation, a bounded no-candidate result, incompatible DTO
 evidence, out-of-scope inputs, and rejection of write/gate options.
 
+Integration `f4ff5409094c`: [Doctor CI](https://github.com/RusTokRs/RusTok/actions/runs/50481959324/job/155765929032)
+passed 510 tests (four ignored), including all three new CLI scenarios,
+and the separate selected-corpus observation. The locked test-target
+compile, staged remediation gate with Clippy, and diff check passed.
+A direct standalone CLI run reported the two Payment candidates and the
+Commerce shipping-profile candidate; it returned no candidate on the
+fixed Server calculation. No local test suite or endpoint was run.
+Do not rescan these same files to rediscover the three report entries;
+the command is now available to reviewers. Any default rule or automated
+DTO ownership inference is a separate change, requiring independent
+evidence of justified scope and precision.
+
 ### Continuation protocol
 
 For every new conversation about continuing Doctor, read root
