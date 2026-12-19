@@ -550,6 +550,21 @@ cargo test --locked -p rustok-commerce --features server --test order_inventory_
   return_outbox_refusal_rolls_back_and_lost_reply_replays_once
 ```
 
+The opt-in PostgreSQL fixture uses a [deferred constraint trigger](https://www.postgresql.org/docs/16/sql-createtrigger.html)
+on the outbox to reject the commit, rather than failing an INSERT before commit.
+A [sequence advance](https://www.postgresql.org/docs/16/functions-sequence.html)
+survives rollback and confirms the deferred check fired. A separate
+connection inspects stock, the return receipt and outbox rows after rollback.
+The same identity can then commit and replay without another stock movement or
+event. This is a local Inventory test, not an Order/Inventory distributed transaction
+or a broker delivery check.
+
+```sh
+RUSTOK_COMMERCE_TEST_POSTGRES_URL='<disposable PostgreSQL URL>' \
+  cargo test --locked -p rustok-commerce --features server --test order_inventory_reservation_test \
+  postgres_return_commit_refusal_rolls_back_and_replays_once -- --ignored
+```
+
 See the [native API](../CRATE_API.md#native-stock-outbox-2026-11-01-source-only),
 [source evidence](../contracts/evidence/native-stock-outbox-source.json) and
 [owning amendment](../../../../DECISIONS/2026-10-21-shipment-stock-port-and-return-restock.md#native-stock-outbox-continuation-2026-11-01).

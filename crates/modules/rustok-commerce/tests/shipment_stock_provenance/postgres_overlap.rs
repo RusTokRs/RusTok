@@ -1,5 +1,5 @@
-//! PostgreSQL row-lock regression at the embedded Inventory write boundary.
-use std::time::Duration;
+//! PostgreSQL row-lock and commit regressions at the embedded Inventory write boundary.
+use std::{collections::BTreeSet, time::Duration};
 
 use rustok_api::PortError;
 use rustok_inventory::{
@@ -386,4 +386,133 @@ async fn postgres_shipment_restoration_and_return_restock_serialize_in_both_orde
         .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL via RUSTOK_COMMERCE_TEST_POSTGRES_URL"]
+async fn postgres_return_commit_refusal_rolls_back_and_replays_once() {
+    let url = std::env::var("RUSTOK_COMMERCE_TEST_POSTGRES_URL").expect("PostgreSQL test URL");
+    let schema = format!("stock_commit_{}", Uuid::new_v4().simple());
+    let observer = connect(&url, None).await;
+    observer
+        .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+        .await
+        .unwrap();
+
+    // Clean the isolated schema even if an assertion inside the scenario fails.
+    let scenario = {
+        let schema = schema.clone();
+        tokio::spawn(async move {
+            let writer = connect(&url, Some(&schema)).await;
+            let reader = connect(&url, Some(&schema)).await;
+            check_deferred_restock_commit_failure(&writer, &reader).await;
+        })
+        .await
+    };
+    observer
+        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+    scenario.unwrap();
+}
+
+async fn check_deferred_restock_commit_failure(
+    writer: &DatabaseConnection,
+    reader: &DatabaseConnection,
+) {
+    setup(writer).await;
+    let runtime =
+        InventoryShipmentRuntime::in_process(writer.clone(), support::outbox_event_bus(writer));
+    let stock = Stock::shipped(writer, &runtime).await;
+    stock.assert_state(reader, 2, 0, false).await;
+    let initial_events = outbox_ids(reader, stock.tenant).await;
+
+    writer
+        .execute_unprepared(
+            "CREATE SEQUENCE fixture_commit_refusal_observed;
+             CREATE FUNCTION fixture_refuse_return_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN
+                 PERFORM nextval('fixture_commit_refusal_observed');
+                 RAISE EXCEPTION 'injected deferred return commit failure';
+             END;
+             $$;
+             CREATE CONSTRAINT TRIGGER fixture_refuse_return_commit
+                 AFTER INSERT ON sys_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                 WHEN (NEW.event_type = 'inventory.updated')
+                 EXECUTE FUNCTION fixture_refuse_return_commit();",
+        )
+        .await
+        .expect("install the deferred outbox constraint");
+    let refusal = restock_task(writer.clone(), stock.tenant, stock.returned)
+        .await
+        .unwrap()
+        .expect_err("PostgreSQL must refuse commit, not acknowledge the return");
+    assert_eq!(refusal.code, "inventory.database_unavailable");
+    assert!(refusal.retryable);
+
+    // A sequence advance is not rolled back. Confirm the deferred trigger
+    // fired rather than mistaking an unrelated early storage error for this failure.
+    let deferred_trigger_ran: bool = reader
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT is_called FROM fixture_commit_refusal_observed",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "is_called")
+        .unwrap();
+    assert!(deferred_trigger_ran);
+    stock.assert_state(reader, 2, 0, false).await;
+    assert_eq!(outbox_ids(reader, stock.tenant).await, initial_events);
+
+    writer
+        .execute_unprepared("DROP TRIGGER fixture_refuse_return_commit ON sys_events")
+        .await
+        .unwrap();
+    // The command commits; discard its outcome to simulate a lost acknowledgement.
+    drop(
+        restock_task(writer.clone(), stock.tenant, stock.returned)
+            .await
+            .unwrap()
+            .expect("retry the original identity after the rolled-back commit"),
+    );
+    stock.assert_state(reader, 3, 0, true).await;
+    let saved_receipt = ledger::Entity::find_by_id(stock.returned.return_item_id)
+        .one(reader)
+        .await
+        .unwrap()
+        .expect("committed receipt");
+    let committed_events = outbox_ids(reader, stock.tenant).await;
+    assert!(committed_events.is_superset(&initial_events));
+
+    let replay = restock_task(reader.clone(), stock.tenant, stock.returned)
+        .await
+        .unwrap()
+        .expect("recover on a different connection without the original response");
+    assert_eq!(
+        replay.already_restocked,
+        vec![stock.returned.return_item_id]
+    );
+    assert!(replay.restocked.is_empty());
+    stock.assert_state(reader, 3, 0, true).await;
+    assert_eq!(outbox_ids(reader, stock.tenant).await, committed_events);
+    assert_eq!(
+        ledger::Entity::find_by_id(stock.returned.return_item_id)
+            .one(reader)
+            .await
+            .unwrap(),
+        Some(saved_receipt),
+    );
+}
+
+async fn outbox_ids(db: &DatabaseConnection, tenant: Uuid) -> BTreeSet<Uuid> {
+    rustok_outbox::SysEvents::find()
+        .filter(rustok_outbox::entity::Column::TenantId.eq(tenant))
+        .all(db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|event| event.id)
+        .collect()
 }
