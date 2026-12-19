@@ -18,6 +18,10 @@ ID in a catalog table; a prose reference alone is not an entry. A missing catalo
 for an active rule returns exit code 2. Source and compiler findings still
 require the evidence applicable to their actual scope.
 
+The [verified compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
+records which source shapes Clippy or rustc already check and links to the
+RusToK replays. Check it before adding or expanding a native rule.
+
 ## Selecting files
 
 Run commands from the repository root. With no target option, Doctor inspects

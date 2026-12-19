@@ -34,7 +34,9 @@ owner review or owner tests, not in new Doctor diagnostics or gates.
 New or broadened native checks also need a concrete RusToK witness and a
 comparison with the pinned compiler and Clippy. Do not reimplement a
 supplied lint or formatting check; preserve useful external observations
-through optional diagnostic imports instead.
+through optional diagnostic imports instead. See the
+[verified compiler overlap register](../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
+for exact lint names, tested cases, and what Doctor still owns.
 The ordinary `hygiene` report and its CI thresholds include only
 code-quality rules. This selection also applies to the matching baseline,
 all report formats, and patch/annotation output. No diagnostic IDs were

@@ -3021,7 +3021,31 @@ on the owning package.
 | `P-RUST-ARC-NONSEND-SYNC` | P2 heuristic | An atomic reference count leaves the inner type's thread-safety requirements in place. Use `Rc` for local ownership where the API permits it, or use an inner type with the required synchronization guarantees. | [Clippy `arc_with_non_send_sync`](https://rust-lang.github.io/rust-clippy/master/index.html#arc_with_non_send_sync) |
 | `P-RUST-EAGER-FALLBACK-ALLOCATION` | P2 heuristic | Review work done before the fallback is selected; defer it only if evaluation order and side effects permit. No allocation cost is inferred. | [Clippy `or_fun_call`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#or_fun_call) |
 | `P-RUST-ERROR-CAUSE-DISCARDED` | P2 heuristic | Review ignored error causes while preserving intentional redaction. | [Clippy `map_err_ignore`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#map_err_ignore) |
+| `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | P1 high | A String-taking error mapper is incompatible with the error passed by Result::map_err. Review the actual conversion. | [rustc E0631](https://doc.rust-lang.org/error_codes/E0631.html), limited to the Result::map_err bound and String-taking signature notes |
 | `P-RUST-LOSSY-NUMERIC-CAST` | P2 heuristic | Prove that the admitted inputs preserve width, sign, and precision. Use checked conversions or an exact representation at domain boundaries. | `clippy::cast_possible_truncation`, `clippy::cast_possible_wrap`, `clippy::cast_sign_loss`, `clippy::cast_precision_loss` |
+
+### Verified compiler overlap
+
+Check this register before adding or broadening a native rule. It records
+the tested **source shape**, the compiler diagnostic that already covers it,
+and what Doctor should still report. A lint that was off by default is
+still an overlap when explicitly enabled. The linked checkpoints retain
+the RusToK witnesses or controls, pinned toolchain, profiles and outcome.
+
+| Tested source shape | Verified diagnostic | Doctor decision | Replay evidence |
+| --- | --- | --- | --- |
+| Eager fallback in `unwrap_or` (owned path clone, JSON String, formatting, collection reservation) | Opt-in [Clippy `or_fun_call`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#or_fun_call) | Compiler-owned `P-RUST-EAGER-FALLBACK-ALLOCATION`. Import the observation; do not restore the source matcher or infer an allocation. | [xtask and Fly witnesses, typed replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#native-diagnostics-must-add-signal-beyond-compiler-lints) |
+| Ignored cause in `map_err(\|_\| ...)` (constant variant or literal string) | Opt-in [Clippy `map_err_ignore`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#map_err_ignore) | Compiler-owned `P-RUST-ERROR-CAUSE-DISCARDED`. Import only; do not restore the wildcard source matcher or assume redaction is wrong. | [Translation and Tenant witnesses, Cargo replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-let-clippy-own-discarded-map_err-causes) |
+| `map_err(Constructor)` with a String-taking constructor and a different source error | [rustc E0631](https://doc.rust-lang.org/error_codes/E0631.html) | Compiler-owned `P-MAP-ERR-STRING-CONVERSION-MISMATCH`. Require the actual map_err bound and String signature notes; a constructor name is not evidence of a mismatch. | [Events and Server negative controls, rustc replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-remove-name-only-warnings-for-error-mapping) |
+| Consecutive `replace` calls using the same replacement | Default [Clippy `collapsible_str_replace`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#collapsible_str_replace) on the typed same-output control | Leave that shape to Clippy. Doctor's `P-RUST-LITERAL-REPLACE-CHAIN` remains distinct: at least four distinct patterns and distinct replacements. | [Pages/UI witnesses and same-output control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-repeated-whole-string-literal-replacements) |
+| `split(...).collect::<Vec<_>>().len()` with no other consumer | Opt-in [Clippy `needless_collect`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_collect) | Older direct length-only coverage overlaps; do not expand it. The fixed-part-count extension requires a separate read of the parts. | [Forms/Forum witnesses and length-only control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-unbounded-split-work-before-a-fixed-part-count) |
+| ASCII lowercase on both operands of an equality check | Default [Clippy `manual_ignore_case_cmp`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#manual_ignore_case_cmp) | Leave equality to Clippy. `P-RUST-REPEATED-FILTER-NORMALIZATION` reports repeated normalization of a captured query per item, not equality syntax. | [Blog, Index and Product witnesses and equality control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-per-row-normalization-of-a-captured-search-term) |
+| `str.bytes().count()` | Default [Clippy `bytes_count_to_len`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#bytes_count_to_len) | Leave byte counts to Clippy. `P-RUST-CHAR-COUNT-FOR-LIMIT` reports full Unicode scalar counts before an upper-bound check, never byte counts. | [Forms and Navigation witnesses and byte-count control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-unicode-maximum-comparisons-using-named-bounds) |
+
+When a new overlap is verified, update this register and the corresponding
+rule entry. Record the exact lint or rustc code, default versus opt-in result,
+and the boundary of the overlap. Reopen a compiler-owned shape only with
+a new real witness for a gap under the pinned compiler and relevant lints.
 
 ---
 

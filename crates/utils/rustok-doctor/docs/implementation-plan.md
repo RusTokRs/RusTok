@@ -570,6 +570,12 @@ that the ASCII split leaves in a token. No application source was changed.
 
 #### Native diagnostics must add signal beyond compiler lints
 
+Keep the [verified compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
+and the corresponding catalog rule entry current. The register is the
+first lookup for duplicate shapes; this plan retains the witnesses and
+replay details. Do not rediscover a recorded overlap from scratch.
+
+
 Maintainer clarification, 2026-12-19, input main
 `5832e9d678a087bd9476856c26faffc3730c6a3c`. For a new or broadened native
 diagnostic, record a concrete RusToK witness (revision, file and anchor), a
