@@ -1040,7 +1040,8 @@ fn invalid_ref_and_thresholds_preserve_exit_codes() {
             if json {
                 let report: Value = serde_json::from_slice(&output.stdout).unwrap();
                 assert_eq!(report["findings"][0]["pattern_id"], "P-ZERO-INCLUDE");
-                assert_eq!(report["findings"][1]["pattern_id"], "P-FAIL-CLOSED");
+                assert_eq!(report["scope"], "code_quality");
+                assert_eq!(report["total_findings"], 1);
             }
         }
     }
@@ -1056,9 +1057,26 @@ fn invalid_ref_and_thresholds_preserve_exit_codes() {
         ],
     );
     assert!(output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("P-FAIL-CLOSED"));
+    let advisory = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "service.rs",
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(advisory.status.success(), "{advisory:?}");
+    let report: Value = serde_json::from_slice(&advisory.stdout).unwrap();
+    assert_eq!(report["scope"], "including_contract_review");
     assert!(
-        String::from_utf8_lossy(&output.stdout)
-            .contains("::warning file=service.rs,line=4,title=P-FAIL-CLOSED::[heuristic]")
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["pattern_id"] == "P-FAIL-CLOSED")
     );
 }
 
@@ -2239,7 +2257,7 @@ fn migrated_rule_baseline_preserves_shifted_identity_and_added_occurrences() {
             "--diff",
             "HEAD",
             "--only-new",
-            "--strict",
+            "--include-contract-review",
             "--json",
         ],
     );
@@ -2257,7 +2275,16 @@ fn migrated_rule_baseline_preserves_shifted_identity_and_added_occurrences() {
     // line content. Each baseline occurrence may offset at most one finding.
     let duplicated = format!("{shifted}\n{}", source.replace("fn first(", "fn second("));
     fs::write(root.join("source.rs"), duplicated).unwrap();
-    let full = doctor(root, &["hygiene", "--path", "source.rs", "--json"]);
+    let full = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "source.rs",
+            "--include-contract-review",
+            "--json",
+        ],
+    );
     assert!(full.status.success(), "{full:?}");
     let full_report: Value = serde_json::from_slice(&full.stdout).unwrap();
     let full_findings = full_report["findings"].as_array().unwrap();
@@ -2277,7 +2304,7 @@ fn migrated_rule_baseline_preserves_shifted_identity_and_added_occurrences() {
         "--diff",
         "HEAD",
         "--only-new",
-        "--strict",
+        "--include-contract-review",
         "--json",
         "--csv",
         "new.csv",
@@ -2285,7 +2312,7 @@ fn migrated_rule_baseline_preserves_shifted_identity_and_added_occurrences() {
         "new.md",
     ];
     let added = doctor(root, &args);
-    // Strict mode fails only on high-confidence findings; these two rules are heuristic.
+    // Contract review keeps both historical evidence streams without gating.
     assert_eq!(added.status.code(), Some(0), "{added:?}");
     let report: Value = serde_json::from_slice(&added.stdout).unwrap();
     let findings = report["findings"].as_array().unwrap();
@@ -2449,4 +2476,72 @@ fn pagination_review_rejects_writes_and_out_of_scope_source_paths() {
         assert!(output.stdout.is_empty(), "{args:?}");
     }
     assert!(!root.join("unwanted.patch").exists());
+}
+
+#[test]
+fn code_quality_baseline_ignores_contract_review_occurrences() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let source = "include!(\"handwritten.rs\");\nfn first(v: i32) {\n    validate(v);\n}\n";
+    fs::write(root.join("source.rs"), source).unwrap();
+    git(root, &["add", "source.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "base",
+        ],
+    );
+    fs::write(
+        root.join("source.rs"),
+        format!("{source}\nfn second(v: i32) {{\n    validate(v);\n}}\n"),
+    )
+    .unwrap();
+    let request = ["hygiene", "--diff", "HEAD", "--only-new", "--json"];
+    let result = doctor(root, &request);
+    assert!(result.status.success(), "{result:?}");
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["scope"], "code_quality");
+    assert_eq!(report["baseline"]["existing_findings"], 1);
+    assert_eq!(report["total_findings"], 0);
+
+    let result = doctor(
+        root,
+        &[&request[..], &["--include-contract-review"]].concat(),
+    );
+    assert!(result.status.success(), "{result:?}");
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["scope"], "including_contract_review");
+    assert_eq!(report["baseline"]["existing_findings"], 2);
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-RUST-IGNORED-VALIDATION-RESULT"
+    );
+}
+
+#[test]
+fn contract_review_cannot_drive_gates_annotations_or_patches() {
+    let dir = TempDir::new().unwrap();
+    for flags in [
+        &["--strict"][..],
+        &["--fail-on", "P1"],
+        &["--patch", "review.patch"],
+        &["--suggest-fixes"],
+        &["--github-annotations"],
+    ] {
+        let options = [&["hygiene", "--include-contract-review"][..], flags].concat();
+        let result = doctor(dir.path(), &options);
+        assert_eq!(result.status.code(), Some(2), "{options:?}: {result:?}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("advisory only"));
+    }
+    assert!(!dir.path().join("review.patch").exists());
+    let result = doctor(dir.path(), &["hotspots", "--include-contract-review"]);
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
 }
