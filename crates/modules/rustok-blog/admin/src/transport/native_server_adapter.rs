@@ -36,6 +36,7 @@ pub(super) async fn fetch_posts(
 #[cfg(feature = "ssr")]
 pub async fn load_page_builder_published_articles(
     locale: String,
+    title: Option<String>,
 ) -> Result<Vec<crate::BlogPublishedArticleOption>, ServerFnError> {
     use rustok_blog::{BlogPostStatus, PostListQuery, PostSortField, PostSortOrder};
 
@@ -56,6 +57,7 @@ pub async fn load_page_builder_published_articles(
             PostListQuery {
                 status: Some(BlogPostStatus::Published),
                 locale: Some(locale),
+                title,
                 per_page: Some(24),
                 sort_by: Some(PostSortField::PublishedAt),
                 sort_order: Some(PostSortOrder::Desc),

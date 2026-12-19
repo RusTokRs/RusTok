@@ -1,5 +1,5 @@
 //! Draft-only inspector for presentation options in public Blog slots.
-use crate::i18n::t;
+use crate::{core, i18n::t};
 use leptos::prelude::*;
 use rustok_page_builder::blog_editorial_slot::{
     BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
@@ -25,7 +25,16 @@ pub type BlogArticleDirectoryFuture = std::pin::Pin<
 
 /// Host-supplied integration. The Blog owner verifies the active admin and tenant.
 #[derive(Clone, Copy)]
-pub struct BlogArticleDirectory(pub fn(String) -> BlogArticleDirectoryFuture);
+pub struct BlogArticleDirectory(pub fn(String, Option<String>) -> BlogArticleDirectoryFuture);
+
+/// Same-document navigation keeps the already bound, owner-verified Fly draft.
+pub(crate) struct BlogArticleLookup {
+    pub page_id: String,
+    pub draft: String,
+    pub title: Option<String>,
+    pub list_page: Option<String>,
+    pub unpublished_edits: Option<String>,
+}
 
 /// A stable reference to a Blog category and its localized label.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -48,7 +57,7 @@ pub(crate) fn blog_editorial_settings(
     can_edit: bool,
     locale: Option<&str>,
     document_locale: &str,
-    article_directory: Option<BlogArticleDirectory>,
+    article_directory: Option<(BlogArticleDirectory, &BlogArticleLookup)>,
     category_directory: Option<BlogCategoryDirectory>,
 ) -> AnyView {
     let category_options = std::cell::OnceCell::new();
@@ -65,7 +74,7 @@ pub(crate) fn blog_editorial_settings(
         can_edit,
         locale,
         BlogEditorialSlot::Featured,
-        article_directory.map(|loader| (loader, document_locale)),
+        article_directory.map(|(loader, lookup)| (loader, document_locale, lookup)),
         None,
     );
     let latest = blog_slot_settings(
@@ -114,7 +123,7 @@ fn blog_slot_settings(
     can_edit: bool,
     locale: Option<&str>,
     slot: BlogEditorialSlot,
-    article_directory: Option<(BlogArticleDirectory, &str)>,
+    article_directory: Option<(BlogArticleDirectory, &str, &BlogArticleLookup)>,
     load_categories: Option<&dyn Fn() -> Option<CategoryOptions>>,
 ) -> AnyView {
     let attribute = match slot {
@@ -229,9 +238,15 @@ fn blog_slot_settings(
     }
     // Load each directory once and only for its editable marker.
     let has_editable_block = can_edit && blocks.iter().any(|block| !block.locked);
-    let articles = article_directory.filter(|_| has_editable_block).map(|(loader, locale)| {
-        let locale = locale.to_owned();
-        Resource::new(|| (), move |_| (loader.0)(locale.clone()))
+    let article_directory = article_directory.filter(|_| has_editable_block);
+    let searching_articles = article_directory.is_some_and(|(_, _, lookup)| lookup.title.is_some());
+    let articles = article_directory.map(|(loader, document_locale, lookup)| {
+        let locale = document_locale.to_owned();
+        let title = lookup.title.clone();
+        Resource::new(|| (), move |_| (loader.0)(locale.clone(), title.clone()))
+    });
+    let article_search = article_directory.map(|(_, document_locale, lookup)| {
+        article_search_form(lookup, document_locale, locale)
     });
     let categories = load_categories.filter(|_| has_editable_block).and_then(|load| load());
 
@@ -381,6 +396,7 @@ fn blog_slot_settings(
             data-pages-blog-latest-settings={(slot == BlogEditorialSlot::Latest).then_some("true")}>
             <h3 class="text-sm font-semibold">{title}</h3>
             <p class="text-xs text-muted-foreground">{help}</p>
+            {article_search}
             {blocks.into_iter().enumerate().map(|(index, block)| {
                 let EditorialSettingsBlock {
                     id, selected, locked, manual_slug, category, category_limit, category_content, layout, byline, excerpt,
@@ -390,7 +406,7 @@ fn blog_slot_settings(
                 let disabled = !can_edit || locked;
                 let source_id = id.clone();
                 let suggestions = if !disabled {
-                    articles.map(|articles| article_picker(id.clone(), articles, locale))
+                    articles.map(|articles| article_picker(id.clone(), articles, searching_articles, locale))
                 } else {
                     None
                 };
@@ -659,16 +675,45 @@ fn category_picker(
     }.into_any()
 }
 
+fn article_search_form(
+    lookup: &BlogArticleLookup,
+    document_locale: &str,
+    locale: Option<&str>,
+) -> AnyView {
+    let label = t(locale, "pages-builder-blog-featured-search-title", "Published article title");
+    let submit = t(locale, "pages-builder-blog-featured-search-submit", "Find articles");
+    let list_page = lookup.list_page.clone();
+    let unpublished_edits = lookup.unpublished_edits.clone();
+    view! {
+        <form id="pages-blog-featured-article-search" method="get" action="#pages-blog-featured-article-search"
+            class="grid gap-2 border-t border-border py-2">
+            <input type="hidden" name=rustok_ui_core::AdminQueryKey::PageId.as_str() value=lookup.page_id.clone() />
+            <input type="hidden" name=core::DOCUMENT_LOCALE_QUERY_KEY value=document_locale.to_owned() />
+            <input type="hidden" name=core::FLY_DRAFT_QUERY_KEY value=lookup.draft.clone() />
+            {list_page.map(|value| view! { <input type="hidden" name=core::LIST_PAGE_QUERY_KEY value=value /> })}
+            {unpublished_edits.map(|value| view! { <input type="hidden" name=core::UNPUBLISHED_EDITS_QUERY_KEY value=value /> })}
+            <label class="grid gap-1 text-xs">
+                <span>{label}</span>
+                <Input r#type="search" name=core::BLOG_ARTICLE_TITLE_QUERY_KEY
+                    default_value=lookup.title.clone().unwrap_or_default() render_value=true
+                    size=Size::Sm attr:maxlength="255" />
+            </label>
+            <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit" class="w-fit">{submit}</Button>
+        </form>
+    }.into_any()
+}
+
 fn article_picker(
     component: String,
     articles: Resource<Result<Vec<BlogArticleOption>, String>>,
+    searching: bool,
     locale: Option<&str>,
 ) -> AnyView {
-    let label = t(
-        locale,
-        "pages-builder-blog-featured-picker",
-        "Recent published articles",
-    );
+    let label = if searching {
+        t(locale, "pages-builder-blog-featured-search-results", "Matching published articles")
+    } else {
+        t(locale, "pages-builder-blog-featured-picker", "Recent published articles")
+    };
     let choose = t(
         locale,
         "pages-builder-blog-featured-picker-choose",
@@ -689,11 +734,11 @@ fn article_picker(
         "pages-builder-blog-featured-picker-unavailable",
         "Article suggestions are unavailable. You can enter a slug below.",
     );
-    let empty = t(
-        locale,
-        "pages-builder-blog-featured-picker-empty",
-        "No published articles to suggest.",
-    );
+    let empty = if searching {
+        t(locale, "pages-builder-blog-featured-search-empty", "No published articles match that title.")
+    } else {
+        t(locale, "pages-builder-blog-featured-picker-empty", "No published articles to suggest.")
+    };
     view! {
         <Suspense fallback=move || view! { <p role="status" class="text-xs">{loading.clone()}</p> }>
             {move || match articles.get() {
@@ -737,6 +782,43 @@ mod tests {
     use fly_browser::BrowserIntentEnvelope;
     use rustok_page_builder_admin::dispatch_browser_intent;
     use serde_json::json;
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn title_search_reuses_the_same_page_translation_and_draft_without_an_edit_intent() {
+        let html = Owner::new().with(|| {
+            article_search_form(
+                &BlogArticleLookup {
+                    page_id: "page-42".into(),
+                    draft: "draft-42".into(),
+                    title: Some("Older & published".into()),
+                    list_page: Some("3".into()),
+                    unpublished_edits: Some("true".into()),
+                },
+                "ru",
+                Some("en"),
+            )
+            .to_html()
+        });
+        assert!(html.contains(r#"method="get""#), "{html}");
+        assert!(html.contains(r##"action="#pages-blog-featured-article-search""##), "{html}");
+        assert!(!html.contains("data-fly-intent-form"), "{html}");
+        for (name, value) in [
+            (rustok_ui_core::AdminQueryKey::PageId.as_str(), "page-42"),
+            (core::FLY_DRAFT_QUERY_KEY, "draft-42"),
+            (core::DOCUMENT_LOCALE_QUERY_KEY, "ru"),
+            (core::LIST_PAGE_QUERY_KEY, "3"),
+            (core::UNPUBLISHED_EDITS_QUERY_KEY, "true"),
+            (core::BLOG_ARTICLE_TITLE_QUERY_KEY, "Older &amp; published"),
+        ] {
+            assert!(
+                html.split('>').any(|tag| tag.contains("<input")
+                    && tag.contains(&format!(r#"name="{name}""#))
+                    && tag.contains(&format!(r#"value="{value}""#))),
+                "missing {name}: {html}",
+            );
+        }
+    }
 
     #[test]
     fn saves_editorial_settings_without_changing_slot_markers() {

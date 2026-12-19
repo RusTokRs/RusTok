@@ -442,6 +442,10 @@ pages-builder-blog-editorial-install-error = Could not load the Editorial Blog b
 pages-builder-blog-editorial-group = Editorial Blog
 
 pages-builder-blog-featured-settings = Editor’s pick settings
+pages-builder-blog-featured-search-title = Published article title
+pages-builder-blog-featured-search-submit = Find articles
+pages-builder-blog-featured-search-results = Matching published articles
+pages-builder-blog-featured-search-empty = No published articles match that title.
 pages-builder-blog-featured-picker = Recent published articles
 pages-builder-blog-featured-picker-choose = Choose by title
 pages-builder-blog-featured-picker-apply = Use this article

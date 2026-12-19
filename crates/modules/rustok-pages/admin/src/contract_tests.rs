@@ -195,9 +195,10 @@ fn selected_layout_must_be_in_the_exact_catalog_snapshot() {
 }
 
 #[test]
-fn changing_page_clears_only_the_route_draft_in_the_same_update() {
+fn changing_page_resets_document_draft_and_article_search_in_the_same_update() {
     use crate::core::{
-        DOCUMENT_LOCALE_QUERY_KEY, FLY_DRAFT_QUERY_KEY, page_selection_query_update,
+        BLOG_ARTICLE_TITLE_QUERY_KEY, DOCUMENT_LOCALE_QUERY_KEY, FLY_DRAFT_QUERY_KEY,
+        page_selection_query_update,
     };
     let page_key = rustok_ui_core::AdminQueryKey::PageId.as_str().to_string();
     assert_eq!(
@@ -205,7 +206,8 @@ fn changing_page_clears_only_the_route_draft_in_the_same_update() {
         vec![
             (page_key.clone(), Some("new-page".to_string())),
             (DOCUMENT_LOCALE_QUERY_KEY.to_string(), None),
-            (FLY_DRAFT_QUERY_KEY.to_string(), None)
+            (FLY_DRAFT_QUERY_KEY.to_string(), None),
+            (BLOG_ARTICLE_TITLE_QUERY_KEY.to_string(), None),
         ]
     );
     assert_eq!(
@@ -213,7 +215,8 @@ fn changing_page_clears_only_the_route_draft_in_the_same_update() {
         vec![
             (page_key, None),
             (DOCUMENT_LOCALE_QUERY_KEY.to_string(), None),
-            (FLY_DRAFT_QUERY_KEY.to_string(), None)
+            (FLY_DRAFT_QUERY_KEY.to_string(), None),
+            (BLOG_ARTICLE_TITLE_QUERY_KEY.to_string(), None),
         ]
     );
 }

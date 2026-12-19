@@ -16,6 +16,8 @@ use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
+#[cfg(not(target_arch = "wasm32"))]
+use leptos_ui_routing::read_route_query_value;
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_page_builder::runtime_context::{
     PageBuilderRuntimeExampleRequest, generate_page_builder_runtime_example,
@@ -2134,10 +2136,21 @@ fn PagesFlyBuilder(
             }
             #[cfg(not(target_arch = "wasm32"))]
             if shop_catalog || section_blocks.blog_editorial {
-                use crate::blog_editorial_settings::{BlogArticleDirectory, BlogCategoryDirectory, blog_editorial_settings};
+                use crate::blog_editorial_settings::{
+                    BlogArticleDirectory, BlogArticleLookup, BlogCategoryDirectory, blog_editorial_settings,
+                };
                 use crate::shop_catalog_settings::{ShopCategoryDirectory, shop_new_products_settings};
                 let category_locale = document_locale.clone();
                 let blog_locale = document_locale.clone();
+                let routes = use_context::<UiRouteContext>().unwrap_or_default();
+                let article_lookup = rendered_draft.as_ref().map(|(draft, _)| BlogArticleLookup {
+                    page_id: page.id.clone(),
+                    draft: draft.clone(),
+                    title: read_route_query_value(&routes, core::BLOG_ARTICLE_TITLE_QUERY_KEY)
+                        .map(|title| title.trim().to_owned()).filter(|title| !title.is_empty()),
+                    list_page: read_route_query_value(&routes, core::LIST_PAGE_QUERY_KEY),
+                    unpublished_edits: read_route_query_value(&routes, core::UNPUBLISHED_EDITS_QUERY_KEY),
+                });
                 let article_directory = use_context::<BlogArticleDirectory>()
                     .filter(|_| section_blocks.blog_editorial && can_edit);
                 let blog_category_directory = use_context::<BlogCategoryDirectory>()
@@ -2175,7 +2188,8 @@ fn PagesFlyBuilder(
                                 })
                         });
                         let blog = section_blocks.blog_editorial.then(|| {
-                            blog_editorial_settings(controller, editable, locale, &blog_locale, articles, blog_categories)
+                            blog_editorial_settings(controller, editable, locale, &blog_locale,
+                                articles.zip(article_lookup.as_ref()), blog_categories)
                         });
                         let shop = shop_catalog.then(|| shop_new_products_settings(controller, editable, locale, categories));
                         view! { {blog}{shop} }.into_any()

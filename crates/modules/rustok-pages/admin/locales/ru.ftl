@@ -438,6 +438,10 @@ pages-builder-blog-editorial-install-error = Не удалось загрузи�
 pages-builder-blog-editorial-group = Редакционный блог
 
 pages-builder-blog-featured-settings = Настройки выбора редакции
+pages-builder-blog-featured-search-title = Заголовок опубликованной статьи
+pages-builder-blog-featured-search-submit = Найти статьи
+pages-builder-blog-featured-search-results = Найденные опубликованные статьи
+pages-builder-blog-featured-search-empty = Нет опубликованных статей с таким заголовком.
 pages-builder-blog-featured-picker = Недавно опубликованные статьи
 pages-builder-blog-featured-picker-choose = Выберите статью по заголовку
 pages-builder-blog-featured-picker-apply = Выбрать статью

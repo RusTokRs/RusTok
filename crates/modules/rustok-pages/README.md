@@ -450,8 +450,11 @@ Set **Editor’s pick** to **Automatic** or **Pinned only**. Automatic uses the
 first published article in the Blog feed; pinned only shows it only if Blog
 marks it as pinned. To choose a specific published article, save its slug (the
 last segment of its article URL) in the same panel, or choose by title from the
-24 latest published articles your Blog read scope permits. The suggestions are
-authoring aids; the storefront still checks the chosen article against its own
+24 latest published articles your Blog read scope permits. Use the title search
+for older articles. It matches the displayed translation before taking up to 24
+published results; submitting an empty title returns to the latest suggestions.
+Searching keeps the current Fly draft and does not change the selection until
+you choose an article and apply it. The suggestions are authoring aids; the storefront still checks the chosen article against its own
 public tenant and channel. The manual selection
 overrides both modes without changing pin state or the archive. Clear the
 field and save to restore the chosen mode. If the selected article is not
