@@ -2801,7 +2801,7 @@ specific rule uses syntax and does not expand macros.
   1. Inspect whether the dependency is genuinely required in production or migrations.
   2. If required, move the dependency into `[dependencies]` in `Cargo.toml`.
   3. If optional or target-specific, feature-gate both the dependency in `[dependencies]` and its usage in code (`#[cfg(feature = "...")]`).
-* **Detection:** Doctor rule `P-DEV-DEP-PROD-LEAK`: cross-references crates declared exclusively in `[dev-dependencies]` against non-test production source files.
+* **Detection:** Doctor rule `P-DEV-DEP-PROD-LEAK` cross-references dev-only Cargo dependency names with direct imports and roots of simple same-line paths in non-test source. Nested segments such as `helper` in `crate::helper::Type` do not name a dependency. This check does not resolve imports or arbitrary grouped or multiline paths.
 
 ---
 

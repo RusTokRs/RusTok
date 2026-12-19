@@ -1988,27 +1988,34 @@ fn check_rules(
             && !scan.vendored
             && !dev_only_crates.is_empty()
         {
-            for dev_crate in dev_only_crates {
-                let is_used = re!(r"\b(?:use|extern\s+crate)\s+([A-Za-z_]\w*)")
-                    .captures_iter(text)
-                    .any(|cap| &cap[1] == dev_crate)
-                    || re!(r"\b([A-Za-z_]\w*)\s*::")
-                        .captures_iter(text)
-                        .any(|cap| &cap[1] == dev_crate);
-                if is_used {
-                    scan.add(
-                        number,
-                        DEV_DEP_PROD_LEAK,
-                        "Production Code Uses Dev-Only Dependency",
-                        Severity::High,
-                        format!(
-                            "Non-test file references '{dev_crate}', which is declared only under [dev-dependencies] in Cargo.toml."
-                        ),
-                        format!(
-                            "Move '{dev_crate}' to [dependencies] (with optional feature gating if needed) or gate the usage behind #[cfg(test)]."
-                        ),
-                    );
-                }
+            // Match a whole simple qualifier chain so names in
+            // `crate::helper::...` or `another_dep::helper::...` are not
+            // mistaken for uses of a dev dependency named `helper`.
+            let roots = re!(
+                r"\b(?:r#)?((?:_|\p{XID_Start})\p{XID_Continue}*)\s*::(?:\s*(?:r#)?(?:_|\p{XID_Start})\p{XID_Continue}*\s*::)*"
+            );
+            let imports = re!(
+                r"\b(?:use|extern\s+crate)\s+(?:::)?\s*(?:r#)?((?:_|\p{XID_Start})\p{XID_Continue}*)"
+            );
+            let referenced: BTreeSet<_> = roots
+                .captures_iter(text)
+                .chain(imports.captures_iter(text))
+                .filter_map(|capture| capture.get(1).map(|name| name.as_str()))
+                .filter(|root| dev_only_crates.contains(*root))
+                .collect();
+            for dev_crate in referenced {
+                scan.add(
+                    number,
+                    DEV_DEP_PROD_LEAK,
+                    "Production Code Uses Dev-Only Dependency",
+                    Severity::High,
+                    format!(
+                        "Non-test file references '{dev_crate}', which is declared only under [dev-dependencies] in Cargo.toml."
+                    ),
+                    format!(
+                        "Move '{dev_crate}' to [dependencies] (with optional feature gating if needed) or gate the usage behind #[cfg(test)]."
+                    ),
+                );
             }
         }
         if publication {

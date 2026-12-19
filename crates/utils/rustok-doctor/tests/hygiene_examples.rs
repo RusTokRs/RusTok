@@ -1115,6 +1115,39 @@ mod tests {
 }
 
 #[test]
+fn dev_dependency_review_distinguishes_roots_from_nested_path_segments() {
+    let source = r#"
+use crate::wiremock::Local;
+use self::wiremock::Local as Other;
+use super::wiremock::Local as Parent;
+use project::wiremock::Local as External;
+use mód::r#wiremock::Local as Raw;
+use ::wiremock::Mock;
+use r#wiremock::MockServer;
+use wiremock as fixtures;
+extern crate wiremock as legacy_fixtures;
+type Sample = project::Wrapper<wiremock::Mock>;
+fn mixed() { crate::wiremock::local(); wiremock::remote(); }
+#[cfg(all(test, feature = "extra"))]
+use wiremock::TestOnly;
+#[cfg(any(test, feature = "extra"))]
+use wiremock::Feature;
+"#;
+    let dev_only =
+        rustok_doctor::parse_dev_only_crates("[dev-dependencies]\nwiremock = '0.6'").unwrap();
+    let findings = rustok_doctor::scan_crate_source(Path::new("src/lib.rs"), source, &dev_only);
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-DEV-DEP-PROD-LEAK")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>(),
+        [7, 8, 9, 10, 11, 12, 16],
+        "{findings:?}"
+    );
+}
+
+#[test]
 fn honors_file_level_test_cfg_in_lexical_and_ast_checks() {
     let source = r#"#![cfg(all(test, feature = "simulation"))]
 use my_helper::Fixture;

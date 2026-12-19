@@ -843,6 +843,26 @@ check-only mode, and leave the source untouched. Five targeted CLI
 tests passed. No rules, gate thresholds, application code or CI
 workflow changed; full CI was not run.
 
+#### Production rollout: match dev dependencies at the root of simple paths
+
+Input main: `480c1161592cdbfdb8f986f98e8c27dc370aafaf`. In an isolated
+fixture, the pinned Rust compiler accepts `crate::wiremock::Local`
+without an external dependency, but Doctor matched the nested
+`wiremock` segment against a same-named dev dependency and blocked the
+scan. Inspect the root of each simple same-line qualifier chain, not
+every segment. Direct `use` and `extern crate` declarations still count,
+as do absolute external paths. This remains a lexical check, not name
+resolution for grouped imports or multiline paths.
+
+The fixture separates five nested local/qualified paths from actual
+dependency path roots, including a real use on a line that also contains
+a local lookalike. The manifest-only strict gate now reports no blocker
+for local code, while adding an external reference still produces one.
+Seven targeted tests passed. A comparison of this rule over Doctor's
+38 Rust source files was byte-identical with no findings or parse
+failures. No application source was scanned or changed. No new rule,
+gate threshold or CI workflow was added.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

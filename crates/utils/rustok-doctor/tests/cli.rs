@@ -2315,6 +2315,58 @@ fn manifest_only_baseline_skips_removed_directories_replaced_with_files() {
 }
 
 #[test]
+fn manifest_only_gate_does_not_confuse_a_local_module_with_a_dev_dependency() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let manifest = root.join("Cargo.toml");
+    let source = root.join("source.rs");
+    let local =
+        "mod helper { pub struct Local; }\npub fn local() { let _ = crate::helper::Local; }\n";
+    fs::write(&manifest, "[dependencies]\nhelper = '1'\n").unwrap();
+    fs::write(&source, local).unwrap();
+    git(root, &["add", "--", "source.rs", "Cargo.toml"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    fs::write(&manifest, "[dev-dependencies]\nhelper = '1'\n").unwrap();
+
+    let run = || {
+        doctor(
+            root,
+            &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+        )
+    };
+    let local_import = run();
+    assert_eq!(local_import.status.code(), Some(0), "{local_import:?}");
+    let report: Value = serde_json::from_slice(&local_import.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 1);
+    assert_eq!(report["total_findings"], 0);
+    assert_eq!(report["ast_parse_failures"], json!([]));
+
+    fs::write(&source, format!("{local}use ::helper::Remote;\n")).unwrap();
+    let external_import = run();
+    assert_eq!(
+        external_import.status.code(),
+        Some(1),
+        "{external_import:?}"
+    );
+    let report: Value = serde_json::from_slice(&external_import.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+    assert_eq!(report["findings"][0]["line"], 3);
+}
+
+#[test]
 fn only_new_preserves_distinct_dependency_causes_on_unchanged_or_renamed_lines() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
