@@ -813,6 +813,19 @@ fn scan_crate_source_observed(
     let mut has_shadow_shim = false;
     let mut offset = 0;
     let mut depth = 0usize;
+    let dev_imports = if !dev_only_crates.is_empty()
+        && !scan.test_file
+        && !scan.build_file
+        && !scan.vendored
+        && syntax.contains("use")
+    {
+        parsed
+            .as_ref()
+            .map(|file| ast::DevImports::from_file(content, file, dev_only_crates))
+            .unwrap_or_default()
+    } else {
+        ast::DevImports::default()
+    };
     let test_attribute_lines = parsed.as_ref().map(ast::test_attribute_lines);
     let mut test_scopes = Vec::new();
     let mut pending_test = false;
@@ -1162,6 +1175,7 @@ fn scan_crate_source_observed(
                 has_unprepared_sql,
                 has_bounded_facts,
                 dev_only_crates,
+                dev_imports: &dev_imports,
             },
             &mut sql_bindings,
             &mut observe_occurrence,
@@ -1252,6 +1266,7 @@ struct RuleContext<'a> {
     has_unprepared_sql: bool,
     has_bounded_facts: bool,
     dev_only_crates: &'a BTreeSet<String>,
+    dev_imports: &'a ast::DevImports<'a>,
 }
 
 fn sql_scope_eligible(has_unprepared_sql: bool, test_context: bool, migration: bool) -> bool {
@@ -1284,6 +1299,7 @@ fn check_rules(
         has_unprepared_sql,
         has_bounded_facts,
         dev_only_crates,
+        dev_imports,
     } = context;
     let number = index + 1;
     let lines = scan.lines;
@@ -1997,11 +2013,20 @@ fn check_rules(
             let imports = re!(
                 r"\b(?:use|extern\s+crate)\s+(?:::)?\s*(?:r#)?((?:_|\p{XID_Start})\p{XID_Continue}*)"
             );
+            let start = lines[index].start;
             let referenced: BTreeSet<_> = roots
-                .captures_iter(text)
-                .chain(imports.captures_iter(text))
-                .filter_map(|capture| capture.get(1).map(|name| name.as_str()))
+                .captures_iter(syntax)
+                .chain(imports.captures_iter(syntax))
+                .filter_map(|capture| capture.get(1))
+                .filter(|name| !dev_imports.covers(start + name.start()))
+                .map(|name| name.as_str())
                 .filter(|root| dev_only_crates.contains(*root))
+                .chain(
+                    dev_imports
+                        .roots
+                        .range(start..start + syntax.len())
+                        .map(|(_, root)| *root),
+                )
                 .collect();
             for dev_crate in referenced {
                 scan.add(

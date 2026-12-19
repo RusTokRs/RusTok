@@ -863,6 +863,24 @@ Seven targeted tests passed. A comparison of this rule over Doctor's
 failures. No application source was scanned or changed. No new rule,
 gate threshold or CI workflow was added.
 
+#### Production rollout: read grouped and multiline import roots from the AST
+
+Input main: `fd88f1a148018edb529d1f985c74c80541870988`. On an isolated
+fixture, the line-based check reported a local module in
+`use crate::local::{ helper::Local };` but missed a real dependency in
+`use { helper as genuine };`. Use the parsed import tree to recognize
+roots of each top-level branch, and exclude verified import ranges
+from the older lexical pass. The original source map supplies byte
+ranges, so a nearby reference on the same line remains eligible.
+Malformed source and non-import paths keep their existing fallback.
+
+Regressions cover nested groups, aliases, multiline paths, test-only
+and feature-enabled imports, BOM, shebang, Unicode and CRLF. Strict
+mode accepts the local-only fixture and reports only the external
+alias when it is added. Seven targeted tests passed. Doctor's own
+38 Rust source files produced no findings for this rule and no AST
+failures. No application source or CI configuration changed.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

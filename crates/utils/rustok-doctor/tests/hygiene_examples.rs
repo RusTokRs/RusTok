@@ -1148,6 +1148,47 @@ use wiremock::Feature;
 }
 
 #[test]
+fn dev_dependency_review_preserves_roots_of_grouped_and_multiline_imports() {
+    let source = "\u{feff}#!/usr/bin/env rustx\r\n";
+    let source = format!(
+        "{source}{}",
+        r#"
+use crate::{helper::Local, other::One};
+use crate::modules::
+    helper::Nested;
+use {
+    crate::modules::helper::{One, Two},
+    other::{helper::Three, Four},
+    {r#helper as real},
+    helper::Remote,
+};
+use
+    helper::Multiline;
+#[cfg(all(test, feature = "extra"))]
+use {
+    helper::TestOnly,
+};
+#[cfg(any(test, feature = "extra"))]
+use helper::Feature;
+fn mixed() { use crate::{helper::Local}; mód::ok(); helper::remote(); }
+"#
+        .replace('\n', "\r\n")
+    );
+    let dev_only =
+        rustok_doctor::parse_dev_only_crates("[dev-dependencies]\nhelper = '1'").unwrap();
+    let findings = rustok_doctor::scan_crate_source(Path::new("src/lib.rs"), &source, &dev_only);
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-DEV-DEP-PROD-LEAK")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>(),
+        [9, 10, 13, 19, 20],
+        "{findings:?}"
+    );
+}
+
+#[test]
 fn honors_file_level_test_cfg_in_lexical_and_ast_checks() {
     let source = r#"#![cfg(all(test, feature = "simulation"))]
 use my_helper::Fixture;

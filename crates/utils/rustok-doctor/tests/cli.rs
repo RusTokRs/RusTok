@@ -2367,6 +2367,38 @@ fn manifest_only_gate_does_not_confuse_a_local_module_with_a_dev_dependency() {
 }
 
 #[test]
+fn strict_dev_dependency_gate_distinguishes_grouped_imports_from_nested_modules() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = '1'\n",
+    )
+    .unwrap();
+    let source = root.join("source.rs");
+    let local = "mod local { pub mod helper { pub struct Local; } }\nuse crate::local::{\n    helper::Local,\n};\n";
+    let run = || doctor(root, &["--path", "source.rs", "--strict", "--json"]);
+    fs::write(&source, local).unwrap();
+    let accepted = run();
+    assert_eq!(accepted.status.code(), Some(0), "{accepted:?}");
+    let report: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert_eq!(report["total_findings"], 0);
+    assert_eq!(report["ast_parse_failures"], json!([]));
+
+    fs::write(
+        &source,
+        format!("{local}use {{\n    helper as genuine,\n}};\n"),
+    )
+    .unwrap();
+    let rejected = run();
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    let report: Value = serde_json::from_slice(&rejected.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+    assert_eq!(report["findings"][0]["line"], 6);
+}
+
+#[test]
 fn only_new_preserves_distinct_dependency_causes_on_unchanged_or_renamed_lines() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
