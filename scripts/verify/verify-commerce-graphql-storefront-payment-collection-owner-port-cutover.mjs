@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { readOwnerPortSource } from "./lib/order-payment-port-source.mjs";
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,7 +9,8 @@ const configuredRoot = process.env.RUSTOK_VERIFY_REPO_ROOT?.trim();
 const root = configuredRoot
   ? pathToFileURL(`${path.resolve(configuredRoot)}${path.sep}`)
   : new URL('../../', import.meta.url);
-const read = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8');
+const readDirect = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8');
+const read = (file) => readOwnerPortSource(readDirect, file);
 const failures = [];
 
 const ownerRuntime = read('crates/modules/rustok-payment/src/collection_runtime.rs');
@@ -70,7 +72,7 @@ for (const marker of [
   'shared_get::<rustok_payment::PaymentCollectionRuntime>()',
   'server.shared_get::<rustok_payment::PaymentCollectionRuntime>()',
   'rustok_payment::PaymentCollectionRuntime::in_process(server.db_clone())',
-  'require_shared::<rustok_payment::PaymentCollectionRuntime>(',
+  'require_host_runtime::<rustok_payment::PaymentCollectionRuntime>(',
   'server.shared_insert(runtime.clone());',
   'host.with_shared_value(runtime)',
 ]) need(server, marker, 'server Payment collection host composition');

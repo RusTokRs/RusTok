@@ -91,6 +91,81 @@ where
     }
 }
 
+/// Embedded uncached owner reader for current grants and optional role scope.
+pub struct DatabasePersistedUserAuthorityReader(sea_orm::DatabaseConnection);
+
+impl DatabasePersistedUserAuthorityReader {
+    pub fn shared(
+        db: sea_orm::DatabaseConnection,
+    ) -> rustok_api::tenant_rbac::SharedPersistedUserAuthorityReader {
+        rustok_api::tenant_rbac::SharedPersistedUserAuthorityReader(std::sync::Arc::new(Self(db)))
+    }
+}
+
+#[async_trait]
+impl rustok_api::tenant_rbac::PersistedUserAuthorityReader
+    for DatabasePersistedUserAuthorityReader
+{
+    async fn read(
+        &self,
+        tenant_id: Uuid,
+        user_id: Uuid,
+        include_role: bool,
+    ) -> Result<rustok_api::tenant_rbac::PersistedUserAuthority, PortError> {
+        use rustok_api::tenant_rbac::PersistedUserAuthority;
+        use sea_orm::{AccessMode, DatabaseBackend, IsolationLevel, TransactionTrait};
+
+        if tenant_id.is_nil() || user_id.is_nil() {
+            return Err(PortError::validation(
+                "rbac.invalid_authority_scope",
+                "A valid tenant and user are required",
+            ));
+        }
+        let grants_unavailable = |_| {
+            PortError::unavailable(
+                "rbac.persisted_grants_unavailable",
+                "Current grants are unavailable",
+            )
+        };
+        if !include_role {
+            return Ok(PersistedUserAuthority {
+                permissions: crate::resolve_persisted_permissions_on(&self.0, &tenant_id, &user_id)
+                    .await
+                    .map_err(grants_unavailable)?,
+                role_slug: None,
+            });
+        }
+
+        let txn = if self.0.get_database_backend() == DatabaseBackend::Postgres {
+            self.0
+                .begin_with_config(
+                    Some(IsolationLevel::RepeatableRead),
+                    Some(AccessMode::ReadOnly),
+                )
+                .await
+        } else {
+            self.0.begin().await
+        }
+        .map_err(grants_unavailable)?;
+        let permissions = crate::resolve_persisted_permissions_on(&txn, &tenant_id, &user_id)
+            .await
+            .map_err(grants_unavailable)?;
+        let role_slug = crate::resolve_persisted_role_slug_on(&txn, tenant_id, user_id)
+            .await
+            .map_err(|_| {
+                PortError::unavailable(
+                    "rbac.persisted_role_unavailable",
+                    "Current role is unavailable",
+                )
+            })?;
+        txn.commit().await.map_err(grants_unavailable)?;
+        Ok(PersistedUserAuthority {
+            permissions,
+            role_slug: Some(role_slug),
+        })
+    }
+}
+
 fn parse_tenant_id(context: &PortContext) -> Result<Uuid, PortError> {
     let id = Uuid::parse_str(&context.tenant_id).map_err(|_| {
         PortError::validation(

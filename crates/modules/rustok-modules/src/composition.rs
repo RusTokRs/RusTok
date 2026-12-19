@@ -248,6 +248,63 @@ pub struct SeaOrmModuleCompositionService {
     db: DatabaseConnection,
 }
 
+/// Database adapter for the narrow active integration profile contract.
+pub struct DatabaseActiveModuleCompositionReader(SeaOrmModuleCompositionService);
+
+impl DatabaseActiveModuleCompositionReader {
+    pub fn shared(
+        db: DatabaseConnection,
+    ) -> rustok_api::module_policy::SharedActiveModuleCompositionReader {
+        rustok_api::module_policy::SharedActiveModuleCompositionReader(Arc::new(Self(
+            SeaOrmModuleCompositionService::new(db),
+        )))
+    }
+}
+
+#[async_trait]
+impl rustok_api::module_policy::ActiveModuleCompositionReader
+    for DatabaseActiveModuleCompositionReader
+{
+    async fn integration_profile(
+        &self,
+        owner_slug: &str,
+        retired_slug: &str,
+        default_key: &str,
+    ) -> Result<rustok_api::module_policy::ActiveModuleIntegrationProfile, PortError> {
+        use rustok_api::module_policy::ActiveModuleIntegrationProfile;
+
+        let snapshot = self.0.active_snapshot().await.map_err(|_| {
+            PortError::unavailable("modules.composition_unavailable", "No serving composition")
+        })?;
+        let modules = &snapshot.manifest["modules"];
+        let ai_selected = modules["ai"].is_object();
+        let owner_selected = modules[owner_slug].is_object();
+        let retired_selected = modules.get(retired_slug).is_some();
+        let mut default_enabled = None;
+        if ai_selected && owner_selected && !retired_selected {
+            let defaults = &snapshot.manifest["settings"]["integration_defaults"];
+            let invalid = || {
+                PortError::unavailable(
+                    "modules.integration_defaults_invalid",
+                    "Composition integration defaults are invalid",
+                )
+            };
+            if !defaults.is_null() && !defaults.is_object() {
+                return Err(invalid());
+            }
+            if let Some(value) = defaults.get(default_key) {
+                default_enabled = Some(value.as_bool().ok_or_else(invalid)?);
+            }
+        }
+        Ok(ActiveModuleIntegrationProfile {
+            ai_selected,
+            owner_selected,
+            retired_selected,
+            default_enabled,
+        })
+    }
+}
+
 impl SeaOrmModuleCompositionService {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }

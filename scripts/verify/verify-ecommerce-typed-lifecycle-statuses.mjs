@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 
+import { readOwnerPortSource } from "./lib/order-payment-port-source.mjs";
 import { existsSync, readFileSync } from 'node:fs';
 
 const root = new URL('../../', import.meta.url);
-const read = (path) => readFileSync(new URL(path, root), 'utf8');
+const readDirect = (path) => readFileSync(new URL(path, root), 'utf8');
+const read = (file) => readOwnerPortSource(readDirect, file);
 const failures = [];
 
 const requireText = (source, value, label) => {
@@ -18,7 +20,7 @@ const cart = read('crates/modules/rustok-cart/src/dto/status.rs');
 const cartLib = read('crates/modules/rustok-cart/src/lib.rs');
 const cartAtomic = read('crates/modules/rustok-cart/src/atomic_checkout_port.rs');
 const storefrontStore = read('crates/modules/rustok-commerce/src/controllers/store/mod.rs');
-const order = read('crates/modules/rustok-order/src/status.rs');
+const order = read('crates/modules/rustok-order/ports/src/status.rs');
 const orderLib = read('crates/modules/rustok-order/src/lib.rs');
 const orderCompensation = read('crates/modules/rustok-order/src/checkout_compensation.rs');
 const orderRecovery = read('crates/modules/rustok-order/src/checkout_order_recovery.rs');
@@ -33,7 +35,7 @@ if (existsSync(new URL(orderStageLegacy, root))) {
   failures.push(`${orderStageLegacy}: retired source must not return`);
 }
 const orderStage = orderStageFacade;
-const payment = read('crates/modules/rustok-payment/src/dto/payment.rs');
+const payment = read('crates/modules/rustok-payment/ports/src/dto.rs');
 const paymentPorts = read('crates/modules/rustok-payment/src/ports.rs');
 // The payment-stage compatibility source was retired; the mounted facade is the
 // only payment-stage implementation.

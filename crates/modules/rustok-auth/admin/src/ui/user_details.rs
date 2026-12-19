@@ -11,9 +11,9 @@ use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Select, SelectOption};
 
 use crate::core::{
-    UserEditFormValues, graphql_user_view, prepare_update_user_input, selected_user_role,
+    AuthTransportErrorKind, UserEditFormValues, graphql_user_view, prepare_update_user_input, selected_user_role,
 };
-use crate::i18n::t;
+use crate::i18n::{localized_auth_transport_error, t};
 use crate::model::{UserAdminScope, UserDetailsSnapshot, UserRoleChoice, matches_user_identity};
 use crate::transport::{
     delete_user_details, fetch_user, fetch_user_role_choices, update_user_details,
@@ -93,7 +93,7 @@ enum RoleChoicesState {
     Ready(Vec<UserRoleChoice>),
 }
 
-type UserDetailsRead = (u64, u64, String, Result<UserDetailsSnapshot, String>);
+type UserDetailsRead = (u64, u64, String, Result<UserDetailsSnapshot, AuthTransportErrorKind>);
 
 // Resource may retain its old value during refetch. Admission applies to
 // every consumer (display, edit, delete and history), not just the write.
@@ -104,7 +104,7 @@ fn current_user_details_result(
     revision: u64,
     requested_id: &str,
     scope: Option<&UserAdminScope>,
-) -> Option<Result<UserDetailsSnapshot, String>> {
+) -> Option<Result<UserDetailsSnapshot, AuthTransportErrorKind>> {
     let (read_generation, read_revision, read_id, result) = read?;
     if !ready || read_generation != generation || read_revision != revision || read_id != requested_id {
         return None;
@@ -114,7 +114,7 @@ fn current_user_details_result(
             || snapshot.scope.as_ref() != scope
             || snapshot.user.as_ref().is_some_and(|user| !matches_user_identity(requested_id, &user.id))
         {
-            Err("User details scope or identity changed".to_string())
+            Err(AuthTransportErrorKind::Unknown)
         } else {
             Ok(snapshot)
         }
@@ -189,7 +189,7 @@ pub fn UserDetails(
             let result = if admitted && user_creation_scope(token_value.as_deref(), tenant_value.clone()).is_some() {
                 fetch_user(user_id.clone(), token_value, tenant_value).await
             } else {
-                Err("User details read not admitted".to_string())
+                Err(AuthTransportErrorKind::Unauthorized)
             };
             (generation, revision, user_id, result)
         },
@@ -792,9 +792,10 @@ pub fn UserDetails(
                                 .into_any()
                             }
                         }
-                        Some(Err(_err)) => view! {
-                            <div class="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
-                                {t_local("users.detail.loadError", "Failed to load this user. Check API availability and access permissions.")}
+                        Some(Err(kind)) => view! {
+                            <div role="alert" class="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                                <p>{t_local("users.detail.loadError", "Failed to load this user. Check API availability and access permissions.")}</p>
+                                <p>{locale.with_value(|value| localized_auth_transport_error(value.as_deref(), kind))}</p>
                                 <Button on_click=move |_| reload_user()>
                                     {t_local("users.detail.reload", "Reload")}
                                 </Button>
@@ -814,7 +815,7 @@ mod scope_tests {
 
     #[test]
     fn previous_read_is_not_published_after_scope_or_route_change() {
-        let read = || Some((7, 1, "original".to_string(), Err("owner error".to_string())));
+        let read = || Some((7, 1, "original".to_string(), Err(AuthTransportErrorKind::Unknown)));
         assert!(current_user_details_result(read(), true, 7, 1, "original", None).is_some());
         assert!(current_user_details_result(read(), false, 7, 1, "original", None).is_none());
         assert!(current_user_details_result(read(), true, 8, 1, "original", None).is_none());

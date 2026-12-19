@@ -1,4 +1,4 @@
-import { NavItem } from '@/types';
+import type { NavItem, NavLabelKey } from '@/types';
 import { getAdminNavItems } from '@/modules';
 
 const coreNavItems: NavItem[] = [
@@ -49,3 +49,10 @@ const coreNavItems: NavItem[] = [
 ];
 
 export const navItems: NavItem[] = [...coreNavItems, ...getAdminNavItems()];
+
+export function getNavLabel(
+  translate: (key: NavLabelKey) => string,
+  item: NavItem
+): string {
+  return item.i18nKey ? translate(item.i18nKey) : item.title;
+}

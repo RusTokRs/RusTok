@@ -4,64 +4,21 @@ use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_outbox_storage::idempotency::{self, Admission};
 use sea_orm::{DatabaseConnection, TransactionTrait};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use uuid::Uuid;
 
-use crate::dto::{CreateShippingOptionInput, UpdateShippingOptionInput};
-use rustok_fulfillment_ports::ShippingOptionResponse;
+use rustok_fulfillment_ports::{
+    CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
+    ReactivateAdminShippingOptionRequest, ShippingOptionAdminCommandPort, ShippingOptionResponse,
+    UpdateAdminShippingOptionRequest,
+};
 use crate::error::FulfillmentError;
 use crate::services::FulfillmentService;
 
+mod registered;
+
 const SHIPPING_OPTION_ADMIN_COMMAND_BOUNDARY: &str =
     "fulfillment_shipping_option_admin_command_port";
-
-#[async_trait]
-pub trait ShippingOptionAdminCommandPort: Send + Sync {
-    async fn create_shipping_option(
-        &self,
-        context: PortContext,
-        request: CreateAdminShippingOptionRequest,
-    ) -> Result<ShippingOptionResponse, PortError>;
-
-    async fn update_shipping_option(
-        &self,
-        context: PortContext,
-        request: UpdateAdminShippingOptionRequest,
-    ) -> Result<ShippingOptionResponse, PortError>;
-
-    async fn deactivate_shipping_option(
-        &self,
-        context: PortContext,
-        request: DeactivateAdminShippingOptionRequest,
-    ) -> Result<ShippingOptionResponse, PortError>;
-
-    async fn reactivate_shipping_option(
-        &self,
-        context: PortContext,
-        request: ReactivateAdminShippingOptionRequest,
-    ) -> Result<ShippingOptionResponse, PortError>;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateAdminShippingOptionRequest {
-    pub input: CreateShippingOptionInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UpdateAdminShippingOptionRequest {
-    pub shipping_option_id: Uuid,
-    pub input: UpdateShippingOptionInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DeactivateAdminShippingOptionRequest {
-    pub shipping_option_id: Uuid,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ReactivateAdminShippingOptionRequest {
-    pub shipping_option_id: Uuid,
-}
 
 pub struct InProcessShippingOptionAdminCommandPort {
     service: FulfillmentService,
@@ -89,6 +46,10 @@ pub struct ShippingOptionAdminCommandRuntime {
 impl ShippingOptionAdminCommandRuntime {
     pub fn new(command_port: Arc<dyn ShippingOptionAdminCommandPort>) -> Self {
         Self { command_port }
+    }
+
+    pub fn from_module_writer(writer: Arc<dyn ShippingOptionAdminCommandPort>) -> Self {
+        Self::new(Arc::new(registered::RegisteredShippingOptionWriter(writer)))
     }
 
     pub fn in_process(db: DatabaseConnection) -> Self {

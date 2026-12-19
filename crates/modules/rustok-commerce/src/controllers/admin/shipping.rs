@@ -7,15 +7,10 @@ use rustok_api::{
     AuthContext, Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     TenantContext,
 };
-use rustok_fulfillment::{
-    CreateAdminShippingOptionRequest,
-    DeactivateAdminShippingOptionRequest,
-    ReactivateAdminShippingOptionRequest,
-    UpdateAdminShippingOptionRequest,
-};
 use rustok_fulfillment_ports::{
-    ListAllShippingOptionProjectionsRequest,
-    ReadShippingOptionProjectionRequest,
+    CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
+    ListAllShippingOptionProjectionsRequest, ReactivateAdminShippingOptionRequest,
+    ReadShippingOptionProjectionRequest, UpdateAdminShippingOptionRequest,
 };
 use rustok_web::{HttpError, HttpResult};
 use uuid::Uuid;
@@ -250,8 +245,20 @@ fn admin_shipping_option_command_port_context(
     shipping_option_id: Option<Uuid>,
     operation: &'static str,
     idempotency_key: String,
-) -> PortContext {
-    admin_shipping_option_read_port_context(
+) -> HttpResult<PortContext> {
+    if auth.tenant_id != tenant_id || request_context.tenant_id != tenant_id {
+        return Err(HttpError::forbidden(
+            "commerce_permission_denied",
+            "Shipping option command must use the authenticated tenant".to_string(),
+        ));
+    }
+    // Each route already checked the effective permission for its operation.
+    let permission = if shipping_option_id.is_some() {
+        Permission::FULFILLMENTS_UPDATE
+    } else {
+        Permission::FULFILLMENTS_CREATE
+    };
+    let mut context = admin_shipping_option_read_port_context(
         tenant_id,
         auth,
         request_context,
@@ -259,6 +266,9 @@ fn admin_shipping_option_command_port_context(
         operation,
     )
     .with_idempotency_key(idempotency_key)
+    .with_claim(permission.to_string());
+    context.actor = auth.port_actor();
+    Ok(context)
 }
 
 /// Typed HTTP policy for a shipping-option owner failure.
@@ -838,7 +848,7 @@ pub async fn create_shipping_option(
         None,
         "create_shipping_option",
         idempotency_key,
-    );
+    )?;
     let option = runtime
         .shipping_option_admin_command_port()
         .create_shipping_option(command_context.clone(), request)
@@ -1001,7 +1011,7 @@ pub async fn update_shipping_option(
         Some(id),
         "update_shipping_option",
         idempotency_key,
-    );
+    )?;
     let option = runtime
         .shipping_option_admin_command_port()
         .update_shipping_option(command_context.clone(), request)
@@ -1079,7 +1089,7 @@ pub async fn deactivate_shipping_option(
         Some(id),
         "deactivate_shipping_option",
         idempotency_key,
-    );
+    )?;
     let option = runtime
         .shipping_option_admin_command_port()
         .deactivate_shipping_option(command_context.clone(), request)
@@ -1161,7 +1171,7 @@ pub async fn reactivate_shipping_option(
         Some(id),
         "reactivate_shipping_option",
         idempotency_key,
-    );
+    )?;
     let option = runtime
         .shipping_option_admin_command_port()
         .reactivate_shipping_option(command_context.clone(), request)

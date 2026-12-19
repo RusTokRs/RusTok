@@ -1,5 +1,5 @@
 'use client';
-import { navItems } from '@/shared/config/nav-config';
+import { getNavLabel, navItems } from '@/shared/config/nav-config';
 import {
   KBarAnimator,
   KBarPortal,
@@ -15,10 +15,6 @@ import AdminGlobalSearchActions from './admin-global-search';
 import useThemeSwitching from './use-theme-switching';
 import { useFilteredNavItems } from '@/shared/hooks/use-nav';
 import type { NavItem } from '@/shared/types';
-
-function getNavLabel(t: ReturnType<typeof useTranslations>, item: NavItem) {
-  return item.i18nKey ? t(item.i18nKey as any) : item.title;
-}
 
 function KBar({ children }: { children: React.ReactNode }) {
   const router = useRouter();

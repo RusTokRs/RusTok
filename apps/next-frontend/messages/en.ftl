@@ -697,6 +697,7 @@ Blog-editorial-categoriesUnavailable = Blog categories are temporarily unavailab
 Blog-editorial-manualUnavailable = The selected article is not available here.
 Blog-editorial-categoryArchive = All articles in this category
 Blog-editorial-openArchive = Open the archive
+Blog-editorial-collectionArchive = All articles in this selection
 Blog-editorial-tagsEmpty = No tags on published articles yet.
 Blog-editorial-tagsUnavailable = Blog tags are temporarily unavailable.
 Blog-editorial-rssHelp = Add the feed address to your RSS reader to receive new articles.

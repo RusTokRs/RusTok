@@ -197,6 +197,9 @@ const adminEmailTransport = readRepo(
 const adminEmailNativeAdapter = readRepo(
   "crates/modules/rustok-email/admin/src/transport/native_server_adapter.rs",
 );
+const adminEmailGraphqlAdapter = readRepo(
+  "crates/modules/rustok-email/admin/src/transport/graphql_adapter.rs",
+);
 const adminEmailPage = readRepo("crates/modules/rustok-email/admin/src/ui/leptos.rs");
 const adminInstallerPage = readRepo("apps/admin/src/pages/installer.rs");
 const adminModulesMod = readRepo("apps/admin/src/features/modules/mod.rs");
@@ -525,8 +528,23 @@ for (const marker of [
 
 assertContains(
   adminSidebar,
-  "components_for_slot(AdminSlot::NavItem, Some(&enabled))",
+  "use crate::app::providers::enabled_modules::use_enabled_modules;",
+  "apps/admin: sidebar must use the host's owner-issued enabled-module provider",
+);
+assertContains(
+  adminSidebar,
+  /\blet\s+enabled_modules\s*=\s*use_enabled_modules\(\s*\)\s*;/,
+  "apps/admin: sidebar must obtain the enabled modules from that provider",
+);
+assertContains(
+  adminSidebar,
+  /\bcomponents_for_slot\s*\(\s*AdminSlot::NavItem\s*,\s*Some\s*\(\s*&enabled_modules\.get\(\s*\)\s*\)\s*,?\s*\)/,
   "apps/admin: sidebar contributions must use the owner-issued enabled module set",
+);
+assertNotContains(
+  adminSidebar,
+  /\bcomponents_for_slot\s*\(\s*AdminSlot::NavItem\s*,\s*None\b/,
+  "apps/admin: sidebar contributions must not bypass the enabled-module filter",
 );
 
 assertContains(
@@ -994,25 +1012,38 @@ assertContains(
   "#[server",
   "crates/modules/rustok-email/admin/src/transport/native_server_adapter.rs: native adapter must own server-function endpoints",
 );
-for (const marker of [
+// Email exposes the active deployment configuration, not a tenant settings editor.
+assertContains(
+  adminEmailPage,
   "transport::read",
-  "transport::write",
-]) {
-  assertContains(
-    adminEmailPage,
-    marker,
-    `crates/modules/rustok-email/admin/src/ui/leptos.rs: email page must use ${marker}`,
-  );
-}
+  "crates/modules/rustok-email/admin/src/ui/leptos.rs: email page must read through its transport facade",
+);
+assertContains(
+  adminEmailNativeAdapter,
+  /\bowner\s*\.0\s*\.read\s*\(\s*auth\.tenant_id\s*\)/,
+  "crates/modules/rustok-email/admin: native email settings must read from the owner for the authorized tenant",
+);
+assertContains(
+  adminEmailGraphqlAdapter,
+  "query EmailAdminSettings { platformSettings(",
+  "crates/modules/rustok-email/admin: GraphQL email settings must read the deployment projection",
+);
 for (const marker of [
   "PLATFORM_SETTINGS_QUERY",
-  "UPDATE_PLATFORM_SETTINGS_MUTATION",
   "native_server_adapter::email_settings_native",
+  /\btransport::(?:write|save|update)\s*\(/,
 ]) {
   assertNotContains(
     adminEmailPage,
     marker,
-    `crates/modules/rustok-email/admin/src/ui/leptos.rs: email page must not own raw transport (${marker})`,
+    `crates/modules/rustok-email/admin/src/ui/leptos.rs: email page must stay on the read-only transport facade (${marker})`,
+  );
+}
+for (const source of [adminEmailPage, adminEmailTransport, adminEmailNativeAdapter, adminEmailGraphqlAdapter]) {
+  assertNotContains(
+    source,
+    /\b(?:updatePlatformSettings|UPDATE_PLATFORM_SETTINGS_MUTATION|email_settings_write_native)\b/,
+    "crates/modules/rustok-email/admin: deployment settings must not offer tenant writes",
   );
 }
 

@@ -274,6 +274,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                     latest_limit=plan.latest_limit.count()
                     latest_list=plan.latest_layout.is_list()
                     latest_category_id=plan.latest_category_id
+                    latest_tag=plan.latest_tag
                     root_categories_only=plan.category_depth.root_only()
                     category_limit=plan.category_limit.count()
                     published_categories_only=plan.category_content.published_only()

@@ -58,6 +58,30 @@ test('a drifted client selection set is rejected', () => {
   }
 });
 
+test('directives keep their child selections on the original Blog field', () => {
+  const adapter = path.join(
+    repoRoot, 'crates', 'modules', 'rustok-blog', 'storefront', 'src',
+    'transport', 'graphql_adapter.rs'
+  );
+  const original = fs.readFileSync(adapter, 'utf8');
+  const field = '@include(if: $includePost) { id version';
+  const multiple = '@include(if: $includePost) @skip(if: false) { id version';
+  assert.ok(original.includes(field), 'the fixture must use the real conditional Blog query');
+
+  try {
+    fs.writeFileSync(adapter, original.replace(field, multiple));
+    const accepted = runVerifier();
+    assert.equal(accepted.code, 0, accepted.output);
+
+    fs.writeFileSync(adapter, original.replace(field, multiple.replace(' id ', ' inventedPostField ')));
+    const rejected = runVerifier();
+    assert.notEqual(rejected.code, 0, 'a directive must not hide unknown fields');
+    assert.match(rejected.output, /postBySlug\.inventedPostField is not a field/);
+  } finally {
+    fs.writeFileSync(adapter, original);
+  }
+});
+
 test('a drifted Search-owned storefront selection is rejected', () => {
   const storefrontFile = path.join(
     repoRoot, 'apps', 'next-frontend', 'packages', 'rustok-blog', 'src', 'api', 'posts.ts'

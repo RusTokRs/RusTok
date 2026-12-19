@@ -45,20 +45,10 @@ pub fn order_status_enabled(
     settings: Option<&serde_json::Value>,
     default_enabled: bool,
 ) -> Result<bool, PortError> {
-    let invalid = || {
+    super::integration::resolve_intent(settings, "order_status", default_enabled).ok_or_else(|| {
         PortError::unavailable(
             "ai_order.settings_invalid",
             "AI Order status settings are invalid",
         )
-    };
-    let Some(settings) = settings else {
-        return Ok(default_enabled);
-    };
-    let fields = settings.as_object().ok_or_else(invalid)?;
-    match fields.get("order_status").map(serde_json::Value::as_str) {
-        None | Some(Some("inherit")) => Ok(default_enabled),
-        Some(Some("enabled")) => Ok(true),
-        Some(Some("disabled")) => Ok(false),
-        _ => Err(invalid()),
-    }
+    })
 }

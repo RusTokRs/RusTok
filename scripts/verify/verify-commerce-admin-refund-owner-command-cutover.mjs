@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 
+import { readOwnerPortSource } from "./lib/order-payment-port-source.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
 const root = process.cwd();
-const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
+const readDirect = (file) => fs.readFileSync(path.join(root, file), "utf8");
+const read = (file) => readOwnerPortSource(readDirect, file);
 const requireText = (source, text, label) => {
   if (!source.includes(text)) throw new Error(`missing ${label}: ${text}`);
 };

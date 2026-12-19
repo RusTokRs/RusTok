@@ -538,12 +538,59 @@ No readiness promotion or Product step-8 completion follows from source guards/f
       consumer restart/lag recovery;
       unpaid-return admission and partial inspection top-ups remain separate policy/work items.
 
+The Commerce fixture `return_outbox_refusal_rolls_back_and_lost_reply_replays_once`
+refuses the late outbox write, then retries the same return item after rollback. It
+discards the committed reply and checks that a new adapter reports the item as
+already restocked without changing the receipt, stock or stock events. This
+exercises the Inventory transaction on SQLite, not a process restart or atomicity
+across Order.
+
+```sh
+cargo test --locked -p rustok-commerce --features server --test order_inventory_reservation_test \
+  return_outbox_refusal_rolls_back_and_lost_reply_replays_once
+```
+
+The opt-in PostgreSQL fixture uses a [deferred constraint trigger](https://www.postgresql.org/docs/16/sql-createtrigger.html)
+on the outbox to reject the commit, rather than failing an INSERT before commit.
+A [sequence advance](https://www.postgresql.org/docs/16/functions-sequence.html)
+survives rollback and confirms the deferred check fired. A separate
+connection inspects stock, the return receipt and outbox rows after rollback.
+The same identity can then commit and replay without another stock movement or
+event. This is a local Inventory test, not an Order/Inventory distributed transaction
+or a broker delivery check.
+
+```sh
+RUSTOK_COMMERCE_TEST_POSTGRES_URL='<disposable PostgreSQL URL>' \
+  cargo test --locked -p rustok-commerce --features server --test order_inventory_reservation_test \
+  postgres_return_commit_refusal_rolls_back_and_replays_once -- --ignored
+```
+
 See the [native API](../CRATE_API.md#native-stock-outbox-2026-11-01-source-only),
 [source evidence](../contracts/evidence/native-stock-outbox-source.json) and
 [owning amendment](../../../../DECISIONS/2026-10-21-shipment-stock-port-and-return-restock.md#native-stock-outbox-continuation-2026-11-01).
-`npm run verify:inventory:stock-events` is read-only source verification;
-`npm run test:verify:inventory:stock-events` is a maintainer-run regression command, not executed
-by the agent. Cargo/rustc are absent. No readiness or Product step-8 promotion is claimed.
+`npm run verify:inventory:stock-events` is a read-only source check. For
+`inventory.updated`, it follows the tenant and Product identity through the
+Search projection driver to Product's transaction-bound Inventory read. The
+event quantities do not drive stock arithmetic in Search. No direct stock SQL in
+Search is required. This check does not verify broker delivery, runtime
+convergence or Product step-8 readiness. The companion mutation tests remain
+maintainer-run via `npm run test:verify:inventory:stock-events`.
+
+The [named Product Search PostgreSQL fixture](../../rustok-distribution/tests/product_linked_target_availability_equivalence_postgres.rs)
+exercises an Inventory owner write through the SQL Outbox and the acknowledged
+local Search listener. It refuses the French Search write after the English copy
+has committed and checks that the original event remains pending. With a fresh
+relay and listener, it checks that the same event is acknowledged after both
+copies converge. After restock, two late copies of the old stockout notification
+must not undo the current owner stock. This scenario is authored, not executed.
+It does not cover Iggy, a process crash, or atomic replacement across locales.
+
+```sh
+RUSTOK_INDEX_TEST_DATABASE_URL='<disposable PostgreSQL URL>' \
+  cargo test --locked -p rustok-distribution --features mod-pricing,mod-inventory,mod-region \
+  --test product_linked_target_availability_equivalence_postgres \
+  product_search_rebuild_and_events_use_real_catalog_facts -- --ignored --exact
+```
 
 ## Anonymous quantity reservation release (2026-11-01; source only)
 

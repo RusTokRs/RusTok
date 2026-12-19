@@ -45,7 +45,7 @@ mod blog_editorial_settings;
 #[cfg(not(target_arch = "wasm32"))]
 pub use blog_editorial_settings::{
     BlogArticleDirectory, BlogArticleDirectoryFuture, BlogArticleOption, BlogCategoryDirectory,
-    BlogCategoryDirectoryFuture, BlogCategoryOption,
+    BlogCategoryDirectoryFuture, BlogCategoryOption, BlogTagDirectory, BlogTagDirectoryFuture, BlogTagOption,
 };
 mod standalone_metadata;
 mod starter_admin;

@@ -56,6 +56,7 @@ impl BlogTagLimit {
     }
 }
 
+pub const BLOG_LATEST_TAG_ATTRIBUTE: &str = "data-rustok-blog-latest-tag";
 pub const BLOG_LATEST_CATEGORY_ATTRIBUTE: &str = "data-rustok-blog-latest-category";
 pub const BLOG_LATEST_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-latest-limit";
 pub const BLOG_LATEST_LAYOUT_ATTRIBUTE: &str = "data-rustok-blog-latest-layout";

@@ -36,6 +36,11 @@ function withFixture({
       "| Module slug | UI surfaces | FFA status | FBA status | Structural shape | Source plan |",
       "|---|---|---|---|---|---|",
       `| \`demo\` | admin | \`${boardFfa}\` | \`${boardFba}\` | \`${boardShape}\` | \`crates/modules/rustok-demo/docs/implementation-plan.md\` fixture |`,
+      "",
+      "## Release and Rollback",
+      "| Module slug | Class | Storage | Restore | Eligibility | Recovery |",
+      "|---|---|---|---|---|---|",
+      "| `demo` | AdditiveOnly | State | none | DeniedMaintenanceOnly | [Owner plan](../../crates/modules/rustok-demo/docs/implementation-plan.md) |",
     ].join("\n"),
   );
   writeFixtureFile(

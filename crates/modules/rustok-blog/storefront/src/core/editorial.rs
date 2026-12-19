@@ -32,6 +32,21 @@ impl EditorialPage {
             .then(|| category_href(index, selected))
     }
 
+    /// Tagged links require a recent card admitted by the exact owner query.
+    /// The featured card is selected independently and cannot confirm its tag filter.
+    pub fn latest_collection_archive_href(
+        &self,
+        index: &str,
+        category: Option<&str>,
+        tag: &str,
+    ) -> Option<String> {
+        if !self.latest.iter().any(|post| category.is_none_or(|id| post.category_id.as_deref() == Some(id))) {
+            return None;
+        }
+        let base = category.map_or_else(|| archive_href(index), |id| category_href(index, id));
+        Some(format!("{base}&tag={}", super::percent_encode(tag)))
+    }
+
     pub fn limit_latest(&mut self, latest_limit: Option<usize>) {
         if let Some(limit) = latest_limit {
             self.latest.truncate(limit);
@@ -83,7 +98,7 @@ mod tests {
     #[test]
     fn archive_link_bypasses_the_editorial_home_on_a_localized_route() {
         assert_eq!(archive_href("/ru/stati"), "/ru/stati?view=archive");
-        assert_eq!(archive_href("/stati"), "/stati?view=archive");
+        assert_eq!(archive_href("/articles"), "/articles?view=archive");
     }
 
     #[test]
@@ -112,6 +127,24 @@ mod tests {
             category_href("/ru/stati", "00000000-0000-4000-8000-000000000003"),
             "/ru/stati?view=archive&category=00000000-0000-4000-8000-000000000003",
         );
+    }
+
+    #[test]
+    fn tagged_archive_retains_both_filters_only_when_latest_confirms_them() {
+        let mut latest = posts();
+        let featured = latest.remove(0);
+        let page = EditorialPage { featured: Some(featured), latest };
+        assert_eq!(
+            page.latest_collection_archive_href("/ru/stati", None, "rust & web").as_deref(),
+            Some("/ru/stati?view=archive&tag=rust%20%26%20web"),
+        );
+        assert_eq!(
+            page.latest_collection_archive_href("/ru/stati", Some("2"), "rust & web").as_deref(),
+            Some("/ru/stati?view=archive&category=2&tag=rust%20%26%20web"),
+        );
+        assert!(page.latest_collection_archive_href("/ru/stati", Some("1"), "rust").is_none(),
+            "a separately selected featured article cannot confirm a tagged collection");
+        assert!(EditorialPage::default().latest_collection_archive_href("/ru/stati", None, "rust").is_none());
     }
 
     #[test]

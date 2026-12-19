@@ -298,6 +298,95 @@ async fn missing_outbox_rolls_back_new_return_receipt_and_stock() {
 }
 
 #[tokio::test]
+async fn return_outbox_refusal_rolls_back_and_lost_reply_replays_once() {
+    use rustok_inventory::return_restock::ledger;
+
+    let f = Fixture::new().await;
+    f.ship(2).await.expect("native consumed history");
+    let line = f.returned_line();
+    let context = return_restock_context(f.tenant, line.return_id);
+    let port = in_process_return_restock_port(f.db.clone(), support::outbox_event_bus(&f.db));
+    let allocation = f.allocation().await;
+    let before = stock_events(&f).await;
+    let event_ids = |events: &[EventEnvelope]| {
+        events
+            .iter()
+            .map(|event| event.id)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let receipt = || async {
+        ledger::Entity::find_by_id(line.return_item_id)
+            .one(&f.db)
+            .await
+    };
+
+    f.db.execute_unprepared(
+        "CREATE TRIGGER refuse_return_outbox BEFORE INSERT ON sys_events
+         WHEN NEW.event_type = 'inventory.updated'
+         BEGIN SELECT RAISE(ABORT, 'return outbox fixture'); END",
+    )
+    .await
+    .expect("late outbox refusal fixture");
+
+    let refusal = port
+        .restock(context.clone(), &[line])
+        .await
+        .expect_err("the outbox write must fail the entire restock");
+    assert_eq!(
+        refusal.code,
+        "inventory.stock_event_persistence_unavailable"
+    );
+    assert_eq!(f.stock().await, (3, 1));
+    assert_eq!(f.allocation().await, allocation);
+    assert!(receipt().await.expect("receipt query").is_none());
+    assert_eq!(event_ids(&stock_events(&f).await), event_ids(&before));
+
+    f.db.execute_unprepared("DROP TRIGGER refuse_return_outbox")
+        .await
+        .expect("clear the injected failure");
+
+    // Observe that the call completed, but discard the reply. Recovery may use
+    // only the original business identity and committed facts, not that reply.
+    drop(
+        port.restock(context.clone(), &[line])
+            .await
+            .expect("restock commits"),
+    );
+    let committed_receipt = receipt()
+        .await
+        .expect("receipt query")
+        .expect("durable receipt");
+    assert_eq!(committed_receipt.quantity, line.quantity);
+    assert_eq!(f.stock().await, (4, 1));
+    let committed_events = stock_events(&f).await;
+    let new: Vec<_> = committed_events
+        .iter()
+        .filter(|event| !before.iter().any(|previous| previous.id == event.id))
+        .collect();
+    assert_eq!(committed_events.len(), before.len() + 1);
+    assert_eq!(new.len(), 1);
+    assert_stock_event(new[0], &f, allocation.location_id, 2, 3);
+
+    let recovery = in_process_return_restock_port(f.db.clone(), support::outbox_event_bus(&f.db));
+    let replay = recovery
+        .restock(context, &[line])
+        .await
+        .expect("retry the same identity");
+    assert_eq!(replay.already_restocked, vec![line.return_item_id]);
+    assert!(replay.restocked.is_empty());
+    assert_eq!(
+        receipt().await.expect("receipt query"),
+        Some(committed_receipt)
+    );
+    assert_eq!(f.stock().await, (4, 1));
+    assert_eq!(f.allocation().await, allocation);
+    assert_eq!(
+        event_ids(&stock_events(&f).await),
+        event_ids(&committed_events)
+    );
+}
+
+#[tokio::test]
 async fn global_event_counter_overflow_refuses_before_any_native_movement() {
     use rustok_inventory::entities::stock_location;
     let f = Fixture::new().await;

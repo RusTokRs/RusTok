@@ -110,6 +110,11 @@ function withFixture({
       "| Module slug | UI surfaces | FFA status | FBA status | Structural shape | Source plan |",
       "|---|---|---|---|---|---|",
       "| `cart` | storefront | `in_progress` | `in_progress` | `" + registryShape + "` | `crates/modules/rustok-cart/docs/implementation-plan.md` fixture |",
+      "",
+      "## Release and Rollback",
+      "| Module slug | Class | Storage | Restore | Eligibility | Recovery |",
+      "|---|---|---|---|---|---|",
+      "| `cart` | AdditiveOnly | State | none | DeniedMaintenanceOnly | [Owner plan](../../crates/modules/rustok-cart/docs/implementation-plan.md) |",
     ].join("\n"),
   );
 

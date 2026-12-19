@@ -22,6 +22,7 @@ pub fn BlogEditorialContent(
     latest_limit: Option<usize>,
     latest_list: bool,
     latest_category_id: Option<String>,
+    latest_tag: Option<String>,
     root_categories_only: bool,
     category_limit: Option<usize>,
     #[prop(optional)] published_categories_only: bool,
@@ -55,7 +56,7 @@ pub fn BlogEditorialContent(
             .ok()
             .map(|category| view! {
                 <EditorialSearch locale=locale.clone() index_href=index_href.clone()
-                    category_archive=None category=category hide_unfiltered_archive=hide_unfiltered_archive />
+                    filtered_archive=None category=category hide_unfiltered_archive=hide_unfiltered_archive />
             });
         view! { <div data-rustok-blog-editorial-source=slot lang=locale.clone()>{form}</div> }
     });
@@ -89,10 +90,12 @@ pub fn BlogEditorialContent(
                 let index_href = index_href.clone();
                 let article_base = article_base.clone();
                 let featured_slug = featured_slug.clone();
-                let latest_selection = rustok_blog::PublicLatestSelection::from_settings(
-                    latest.is_some(), latest_category_id.as_deref(),
-                );
+                let latest_category_id = latest_category_id.clone();
+                let latest_tag = latest_tag.clone();
                 Suspend::new(async move {
+                    let latest_selection = rustok_blog::PublicLatestSelection::from_filters(
+                        latest.is_some(), latest_category_id.as_deref(), latest_tag.as_deref(),
+                    );
                     let (mut page, unavailable) = if featured.is_some() || latest.is_some() {
                         match transport::fetch_editorial_feed(
                             &locale,
@@ -107,11 +110,14 @@ pub fn BlogEditorialContent(
                     } else {
                         (EditorialPage::default(), false)
                     };
-                    let category_archive = match latest_selection {
-                        rustok_blog::PublicLatestSelection::Category(id) => {
-                            page.category_archive_href(&index_href, &id.to_string())
-                        }
-                        _ => None,
+                    let category_id = latest_selection.category_id().map(|id| id.to_string());
+                    let filtered_archive = if let Some(tag) = latest_selection.tag() {
+                        page.latest_collection_archive_href(&index_href, category_id.as_deref(), tag)
+                            .map(|href| (href, EditorialArchiveKind::Collection))
+                    } else {
+                        category_id.as_deref()
+                            .and_then(|id| page.category_archive_href(&index_href, id))
+                            .map(|href| (href, EditorialArchiveKind::Category))
                     };
                     page.limit_latest(latest_limit);
                     let message = if unavailable {
@@ -138,7 +144,7 @@ pub fn BlogEditorialContent(
                                 {content}
                                 {(embedded_search == Some(slot)).then(|| view! {
                                     <EditorialSearch locale=locale.clone() index_href=index_href.clone()
-                                        category_archive=None hide_unfiltered_archive=hide_unfiltered_archive />
+                                        filtered_archive=None hide_unfiltered_archive=hide_unfiltered_archive />
                                 })}
                             </div>
                         }
@@ -152,11 +158,11 @@ pub fn BlogEditorialContent(
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
                                 {(embedded_search == Some(slot)).then(|| view! {
                                     <EditorialSearch locale=locale.clone() index_href=index_href.clone()
-                                        category_archive=category_archive.clone() hide_unfiltered_archive=hide_unfiltered_archive />
+                                        filtered_archive=filtered_archive.clone() hide_unfiltered_archive=hide_unfiltered_archive />
                                 })}
-                                {(embedded_search != Some(slot)).then(|| category_archive.map(|href| view! {
+                                {(embedded_search != Some(slot)).then(|| filtered_archive.map(|(href, kind)| view! {
                                     <div class="my-4">
-                                        <EditorialArchiveLink locale=locale.clone() href category=true />
+                                        <EditorialArchiveLink locale=locale.clone() href kind />
                                     </div>
                                 }))}
                                 {if empty {
@@ -220,7 +226,7 @@ fn EditorialDirectory(
                             {content}
                             {show_search.then(|| view! {
                                 <EditorialSearch locale=locale.clone() index_href=index_href.clone()
-                                    category_archive=None hide_unfiltered_archive=hide_unfiltered_archive />
+                                    filtered_archive=None hide_unfiltered_archive=hide_unfiltered_archive />
                             })}
                         </div>
                     }
@@ -296,7 +302,7 @@ fn EditorialRss(locale: String) -> impl IntoView {
 fn EditorialSearch(
     locale: String,
     index_href: String,
-    category_archive: Option<String>,
+    filtered_archive: Option<(String, EditorialArchiveKind)>,
     #[prop(default = None)] category: Option<String>,
     #[prop(optional)] hide_unfiltered_archive: bool,
 ) -> impl IntoView {
@@ -306,11 +312,10 @@ fn EditorialSearch(
         "Search articles and tags...",
     );
     let search_label = t(Some(&locale), "blog.editorial.search", "Search");
-    let scoped = category.is_some() || category_archive.is_some();
-    let archive_href = category.as_deref()
-        .map(|id| core::editorial::category_href(&index_href, id))
-        .or(category_archive)
-        .unwrap_or_else(|| core::editorial::archive_href(&index_href));
+    let (archive_href, kind) = category.as_deref()
+        .map(|id| (core::editorial::category_href(&index_href, id), EditorialArchiveKind::Category))
+        .or(filtered_archive)
+        .unwrap_or_else(|| (core::editorial::archive_href(&index_href), EditorialArchiveKind::All));
     let value = RwSignal::new(String::new());
     view! {
         <div class="my-4 flex flex-wrap items-center justify-between gap-3">
@@ -325,19 +330,26 @@ fn EditorialSearch(
                     {search_label}
                 </Button>
             </form>
-            {(!hide_unfiltered_archive || scoped).then(|| view! {
-                <EditorialArchiveLink locale href=archive_href category=scoped />
+            {(!hide_unfiltered_archive || kind != EditorialArchiveKind::All).then(|| view! {
+                <EditorialArchiveLink locale href=archive_href kind />
             })}
         </div>
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditorialArchiveKind {
+    All,
+    Category,
+    Collection,
+}
+
 #[component]
-fn EditorialArchiveLink(locale: String, href: String, category: bool) -> impl IntoView {
-    let label = if category {
-        t(Some(&locale), "blog.editorial.categoryArchive", "All articles in this category")
-    } else {
-        t(Some(&locale), "blog.layout.back", "Back to all articles")
+fn EditorialArchiveLink(locale: String, href: String, kind: EditorialArchiveKind) -> impl IntoView {
+    let label = match kind {
+        EditorialArchiveKind::All => t(Some(&locale), "blog.layout.back", "Back to all articles"),
+        EditorialArchiveKind::Category => t(Some(&locale), "blog.editorial.categoryArchive", "All articles in this category"),
+        EditorialArchiveKind::Collection => t(Some(&locale), "blog.editorial.collectionArchive", "All articles in this selection"),
     };
     view! { <a class="text-sm font-medium text-primary hover:underline" href=href>{label}</a> }
 }
@@ -445,7 +457,7 @@ mod tests {
         let render = |category: Option<String>, hide| {
             Owner::new().with(|| view! {
                 <EditorialSearch locale="en".to_owned() index_href="/ru/stati".to_owned()
-                    category_archive=None category=category hide_unfiltered_archive=hide />
+                    filtered_archive=None category=category hide_unfiltered_archive=hide />
             }.to_html())
         };
         let ordinary = render(None, false);

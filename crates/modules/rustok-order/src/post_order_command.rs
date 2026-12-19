@@ -4,108 +4,18 @@ use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    ApplyOrderChangeInput, CancelOrderChangeInput, CancelOrderReturnInput,
-    CompleteOrderReturnInput, CreateOrderChangeInput, CreateOrderReturnInput, OrderChangeResponse,
-    OrderError, OrderReturnResponse, OrderService,
-};
+use crate::{OrderChangeResponse, OrderError, OrderReturnResponse, OrderService};
 
 const ORDER_POST_ORDER_COMMAND_OWNER: &str = "rustok_order";
 const ORDER_POST_ORDER_COMMAND_BOUNDARY: &str = "order_post_order_command_port";
 
-#[async_trait]
-pub trait OrderPostOrderCommandPort: Send + Sync {
-    async fn create_change(
-        &self,
-        context: PortContext,
-        request: CreateOrderChangeRequest,
-    ) -> Result<OrderChangeResponse, PortError>;
-
-    async fn apply_change(
-        &self,
-        context: PortContext,
-        _request: ApplyOrderChangeRequest,
-    ) -> Result<OrderChangeResponse, PortError> {
-        context.require_policy(PortCallPolicy::write())?;
-        Err(PortError::unavailable(
-            "order.post_order_apply_change_unavailable",
-            "order change apply capability is unavailable",
-        ))
-    }
-
-    async fn cancel_change(
-        &self,
-        context: PortContext,
-        request: CancelOrderChangeRequest,
-    ) -> Result<OrderChangeResponse, PortError>;
-
-    async fn create_return(
-        &self,
-        context: PortContext,
-        request: CreateOrderReturnRequest,
-    ) -> Result<OrderReturnResponse, PortError>;
-
-    async fn complete_return(
-        &self,
-        context: PortContext,
-        _request: CompleteOrderReturnRequest,
-    ) -> Result<OrderReturnResponse, PortError> {
-        context.require_policy(PortCallPolicy::write())?;
-        Err(PortError::unavailable(
-            "order.post_order_complete_return_unavailable",
-            "order return completion capability is unavailable",
-        ))
-    }
-
-    async fn cancel_return(
-        &self,
-        context: PortContext,
-        request: CancelOrderReturnRequest,
-    ) -> Result<OrderReturnResponse, PortError>;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateOrderChangeRequest {
-    pub order_id: Uuid,
-    pub input: CreateOrderChangeInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ApplyOrderChangeRequest {
-    pub change_id: Uuid,
-    pub input: ApplyOrderChangeInput,
-    /// Optional SHA-256 digest of the caller's dependent effect. Implementations
-    /// must bind it to the command receipt, not persist it as Order metadata.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effect_fingerprint: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CancelOrderChangeRequest {
-    pub change_id: Uuid,
-    pub input: CancelOrderChangeInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateOrderReturnRequest {
-    pub order_id: Uuid,
-    pub input: CreateOrderReturnInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CompleteOrderReturnRequest {
-    pub return_id: Uuid,
-    pub input: CompleteOrderReturnInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CancelOrderReturnRequest {
-    pub return_id: Uuid,
-    pub input: CancelOrderReturnInput,
-}
+pub use rustok_order_ports::{
+    ApplyOrderChangeRequest, CancelOrderChangeRequest, CancelOrderReturnRequest,
+    CompleteOrderReturnRequest, CreateOrderChangeRequest, CreateOrderReturnRequest,
+    OrderPostOrderCommandPort,
+};
 
 pub struct InProcessOrderPostOrderCommandPort {
     inner: OrderService,

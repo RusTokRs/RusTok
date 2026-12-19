@@ -1,5 +1,9 @@
 # rustok-payment / CRATE_API
 
+Native Commerce owner adapters register through [`rustok-payment-ports`](ports/README.md).
+The existing engine imports remain compatibility re-exports; runtime composition and
+embedded persistence remain outside the contract crate.
+
 ## Public Modules
 - `checkout_compensation`: Payment compensation ports and requests for checkout rollbacks.
 - `checkout_execution`: Checkout payment execution port, admission checks, and request types.

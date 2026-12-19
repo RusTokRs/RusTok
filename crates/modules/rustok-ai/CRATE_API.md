@@ -44,6 +44,15 @@
 ### Errors / Failure Codes
 - Provider failures, egress denials, and schema validation errors produce typed `AiError` variants.
 
+## Optional Blog, Product and Media integrations
+
+`ports::integration::AiIntegration` owns the integration declarations and
+`inherit` / `enabled` / `disabled` intent. The selected Modules readers supply
+active composition, effective tenant policy and settings; a separate uncached
+RBAC reader supplies current caller grants, and for Blog the role used for
+editorial scope. Availability and grants are point-in-time inputs, not a
+substitute for the target owner's checks or commit-time authorization.
+
 ## Optional Order status
 
 `order_status_reader::order_status_enabled` resolves the AI setting against

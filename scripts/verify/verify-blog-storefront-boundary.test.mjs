@@ -179,7 +179,8 @@ fn PublishedPostsList() {}
       ? `pub mod graphql_adapter;
 pub mod native_server_adapter;
 comments_page: u64;
-${options.missingPageForwarding ? "" : "fetch_blog(request.feed.clone(), request.comments_page);"}
+let mut feed = request.feed.clone();
+${options.missingPageForwarding ? "fetch_blog(feed, 1);" : "fetch_blog(feed, request.comments_page);"}
 native_server_adapter::fetch_blog(native_request, comments_page);
 graphql_adapter::fetch_blog(request, comments_page);
 pub async fn create_comment() {}

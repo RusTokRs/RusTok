@@ -118,10 +118,14 @@ pub use shipment_stock::{
 };
 #[cfg(feature = "server")]
 pub use shipping_option_admin_command::{
+    InProcessShippingOptionAdminCommandPort, ShippingOptionAdminCommandRuntime,
+    in_process_shipping_option_admin_command_port,
+};
+#[cfg(feature = "server")]
+pub use rustok_fulfillment_ports::{
     CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
-    InProcessShippingOptionAdminCommandPort, ReactivateAdminShippingOptionRequest,
-    ShippingOptionAdminCommandPort, ShippingOptionAdminCommandRuntime,
-    UpdateAdminShippingOptionRequest, in_process_shipping_option_admin_command_port,
+    ReactivateAdminShippingOptionRequest, ShippingOptionAdminCommandBinding,
+    ShippingOptionAdminCommandPort, UpdateAdminShippingOptionRequest,
 };
 #[cfg(feature = "server")]
 pub use shipping_option_read::{

@@ -13,7 +13,10 @@ use rustok_api::{
     },
 };
 use rustok_core::ModuleRegistry;
-use rustok_modules::{DatabaseStaticModuleSettingsReader, ModuleControlPlane};
+use rustok_modules::{
+    DatabaseActiveModuleCompositionReader, DatabaseStaticModuleSettingsReader, ModuleControlPlane,
+};
+use rustok_rbac::DatabasePersistedUserAuthorityReader;
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
 use uuid::Uuid;
 
@@ -151,6 +154,10 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
     let host = host.with_shared_value(SharedModuleEffectivePolicyReader(policy.clone()));
     assert!((factory.0)(&host).is_none());
     let host = host.with_shared_value(DatabaseStaticModuleSettingsReader::shared(db.clone()));
+    assert!((factory.0)(&host).is_none());
+    let host = host
+        .with_shared_value(DatabaseActiveModuleCompositionReader::shared(db.clone()))
+        .with_shared_value(DatabasePersistedUserAuthorityReader::shared(db.clone()));
     let reader = (factory.0)(&host).unwrap();
     let request = context(tenant, actor.clone());
 

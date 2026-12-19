@@ -19,6 +19,7 @@
 // the files that own them and checks each file's header/idempotency counts against each other, so a
 // dropped enforcement fails here with the file name.
 
+import { readOwnerPortSource } from "./lib/order-payment-port-source.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -29,7 +30,8 @@ const configuredRoot = process.env.RUSTOK_VERIFY_REPO_ROOT?.trim();
 const root = configuredRoot
   ? pathToFileURL(`${path.resolve(configuredRoot)}${path.sep}`)
   : new URL("../../", import.meta.url);
-const read = (relativePath) => readFileSync(new URL(relativePath, root), "utf8");
+const readDirect = (relativePath) => readFileSync(new URL(relativePath, root), "utf8");
+const read = (file) => readOwnerPortSource(readDirect, file);
 
 const base = "crates/modules/rustok-commerce/src/controllers/admin";
 const admin = read(`${base}/mod.rs`);

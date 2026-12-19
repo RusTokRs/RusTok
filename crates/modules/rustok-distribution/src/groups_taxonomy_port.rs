@@ -23,8 +23,7 @@ use rustok_groups::ports::{
     SharedGroupTaxonomyPort,
 };
 use rustok_taxonomy::{
-    TaxonomyError, TaxonomyOwnerCategoryReader, TaxonomyScopeType, TaxonomyService,
-    TaxonomyTermKind,
+    EmbeddedTaxonomyOwnerPort, TaxonomyError, TaxonomyOwnerSnapshot, in_process_taxonomy_owner,
 };
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
@@ -32,13 +31,13 @@ use uuid::Uuid;
 /// Adapter providing GroupTaxonomyPort backed by the native Taxonomy database.
 struct TaxonomyGroupTaxonomyPortAdapter {
     db: DatabaseConnection,
-    service: TaxonomyService,
+    owner: Arc<dyn EmbeddedTaxonomyOwnerPort>,
 }
 
 impl TaxonomyGroupTaxonomyPortAdapter {
     fn new(db: DatabaseConnection) -> Self {
-        let service = TaxonomyService::new(db.clone());
-        Self { db, service }
+        let owner = in_process_taxonomy_owner(db.clone(), None);
+        Self { db, owner }
     }
 }
 
@@ -72,45 +71,26 @@ impl GroupTaxonomyPort for TaxonomyGroupTaxonomyPortAdapter {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> Result<HashMap<Uuid, GroupTaxonomyCategorySnapshot>, GroupsError> {
-        let categories = match conn {
-            GroupTaxonomyConnection::Connection(c) => {
-                TaxonomyOwnerCategoryReader::load_scoped_categories_in(
-                    c,
-                    tenant_id,
-                    TaxonomyScopeType::Module,
-                    Some("groups"),
-                    Some(category_ids),
-                    locale,
-                    fallback_locale,
-                )
-                .await
+        let snapshot = match conn {
+            GroupTaxonomyConnection::Connection(connection) => {
+                TaxonomyOwnerSnapshot::Connection(connection)
             }
-            GroupTaxonomyConnection::Transaction(tx) => {
-                TaxonomyOwnerCategoryReader::load_scoped_categories_in(
-                    tx,
-                    tenant_id,
-                    TaxonomyScopeType::Module,
-                    Some("groups"),
-                    Some(category_ids),
-                    locale,
-                    fallback_locale,
-                )
-                .await
-            }
-            GroupTaxonomyConnection::None => {
-                TaxonomyOwnerCategoryReader::load_scoped_categories_in(
-                    &self.db,
-                    tenant_id,
-                    TaxonomyScopeType::Module,
-                    Some("groups"),
-                    Some(category_ids),
-                    locale,
-                    fallback_locale,
-                )
-                .await
-            }
-        }
-        .map_err(map_taxonomy_error)?;
+            GroupTaxonomyConnection::Transaction(txn) => TaxonomyOwnerSnapshot::Transaction(txn),
+            GroupTaxonomyConnection::None => TaxonomyOwnerSnapshot::Connection(&self.db),
+        };
+        let categories = self
+            .owner
+            .load_module_categories(
+                snapshot,
+                tenant_id,
+                "groups",
+                Some(category_ids),
+                locale,
+                fallback_locale,
+                false,
+            )
+            .await
+            .map_err(map_taxonomy_error)?;
 
         Ok(categories
             .into_iter()
@@ -144,23 +124,17 @@ impl GroupTaxonomyPort for TaxonomyGroupTaxonomyPortAdapter {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> Result<HashMap<Uuid, String>, GroupsError> {
-        match conn {
-            GroupTaxonomyConnection::Connection(c) => self
-                .service
-                .resolve_term_names_in(c, tenant_id, term_ids, locale, fallback_locale)
-                .await
-                .map_err(map_taxonomy_error),
-            GroupTaxonomyConnection::Transaction(tx) => self
-                .service
-                .resolve_term_names_in(tx, tenant_id, term_ids, locale, fallback_locale)
-                .await
-                .map_err(map_taxonomy_error),
-            GroupTaxonomyConnection::None => self
-                .service
-                .resolve_term_names_in(&self.db, tenant_id, term_ids, locale, fallback_locale)
-                .await
-                .map_err(map_taxonomy_error),
-        }
+        let snapshot = match conn {
+            GroupTaxonomyConnection::Connection(connection) => {
+                TaxonomyOwnerSnapshot::Connection(connection)
+            }
+            GroupTaxonomyConnection::Transaction(txn) => TaxonomyOwnerSnapshot::Transaction(txn),
+            GroupTaxonomyConnection::None => TaxonomyOwnerSnapshot::Connection(&self.db),
+        };
+        self.owner
+            .read_term_names_on(snapshot, tenant_id, term_ids, locale, fallback_locale)
+            .await
+            .map_err(map_taxonomy_error)
     }
 
     async fn ensure_group_tags_in_tx(
@@ -170,15 +144,8 @@ impl GroupTaxonomyPort for TaxonomyGroupTaxonomyPortAdapter {
         locale: &str,
         tags: &[String],
     ) -> Result<Vec<Uuid>, GroupsError> {
-        self.service
-            .ensure_terms_for_module_in_tx(
-                txn,
-                tenant_id,
-                TaxonomyTermKind::Tag,
-                "groups",
-                locale,
-                tags,
-            )
+        self.owner
+            .ensure_module_tags_in_tx(txn, tenant_id, "groups", locale, tags)
             .await
             .map_err(map_taxonomy_error)
     }

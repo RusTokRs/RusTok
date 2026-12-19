@@ -171,9 +171,10 @@ async fn registered_binding_saves_localized_drafts_and_rejects_stale_or_public_t
     let mut extensions = crate::build_runtime_extensions(&registry).unwrap();
     assert!(super::register(&mut extensions).is_err());
     let factory = extensions.get::<SharedAiBlogDraftFactory>().unwrap();
-    let host = extensions
-        .apply_to_host_runtime(HostRuntimeContext::new(db.clone()))
-        .with_shared_value(fixtures::settings(&db));
+    let host = fixtures::owner_readers(
+        extensions.apply_to_host_runtime(HostRuntimeContext::new(db.clone())),
+        &db,
+    );
     assert!((factory.0)(&host).is_none());
     let port = (factory.0)(
         &host

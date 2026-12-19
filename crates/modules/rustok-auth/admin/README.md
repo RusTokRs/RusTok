@@ -53,8 +53,10 @@ PEM, deployment paths or host credentials.
 - Native user and OAuth server functions use `HostRuntimeContext` for DB access and the host-provided `ModuleRuntimeExtensions` handle for owner mutation runtimes; the package has no host-framework dependency.
 - The user directory remounts per verified Auth generation and admits list
   responses only for the current non-secret request key. Search remains mounted
-  while results reload. User creation, details, invitations and OAuth app
-  dialogs use shared field controls; the former local Input is removed.
+  while results reload. Directory and detail read failures display shared
+  localized categories, not transport diagnostics. The read can be retried
+  without resubmitting any mutation. User creation, details, invitations and
+  OAuth app dialogs use shared field controls; the former local Input is removed.
   OAuth form fields are frozen during writes and after unconfirmed outcomes.
   Account creation freezes the submitted form on an unconfirmed response;
   closing it refreshes the directory when authorized. Native and GraphQL

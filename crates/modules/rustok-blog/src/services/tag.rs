@@ -312,6 +312,44 @@ impl TagService {
         Ok((items, total))
     }
 
+    /// Bounded authoring suggestions whose localized slugs resolve to the
+    /// same tags in the public archive. A module route can shadow a shared tag.
+    pub async fn editorial_tag_options(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        locale: &str,
+        fallback_locale: &str,
+    ) -> BlogResult<Vec<TagListItem>> {
+        let (candidates, _) = self
+            .list_tags(
+                tenant_id,
+                security,
+                ListTagsFilter {
+                    locale: Some(locale.to_owned()),
+                    page: 1,
+                    per_page: 24,
+                },
+            )
+            .await?;
+        let mut options = Vec::with_capacity(candidates.len());
+        for item in candidates {
+            let resolved = resolve_tag_id_for_posts(
+                self.taxonomy_port.as_ref(),
+                &self.db,
+                tenant_id,
+                &item.slug,
+                &item.locale,
+                Some(fallback_locale),
+            )
+            .await?;
+            if resolved == Some(item.id) {
+                options.push(item);
+            }
+        }
+        Ok(options)
+    }
+
     async fn ensure_blog_owned_tag(
         &self,
         tenant_id: Uuid,

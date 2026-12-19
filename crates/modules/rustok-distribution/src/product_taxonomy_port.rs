@@ -34,7 +34,8 @@ use rustok_taxonomy::{
     TaxonomyCategoryMediaId, TaxonomyCategoryMediaReferenceValidator, TaxonomyCategoryPresentation,
     TaxonomyError, TaxonomyModuleCategoryImageTarget, TaxonomyOwnerCategoryReader, TaxonomyResult,
     TaxonomyScopeType, apply_prepared_module_category_image_in_tx,
-    TaxonomyService, TaxonomyTermKind, sync_module_category_copy_in_tx,
+    EmbeddedTaxonomyOwnerPort, TaxonomyOwnerSnapshot, in_process_taxonomy_owner,
+    lock_module_category_revision_in_tx, sync_module_category_copy_in_tx,
 };
 use rustok_taxonomy_ports::{ReadTaxonomyTermNamesRequest, TaxonomyTermNamesReadPort};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
@@ -76,7 +77,8 @@ impl TaxonomyCategoryMediaReferenceValidator for ProductCategoryImageMediaValida
 
 /// Adapter providing ProductTaxonomyPort backed by the native Taxonomy database.
 struct TaxonomyProductTaxonomyPortAdapter {
-    service: TaxonomyService,
+    db: DatabaseConnection,
+    owner: Arc<dyn EmbeddedTaxonomyOwnerPort>,
     #[cfg(feature = "mod-media")]
     retained: Option<RetainedCategoryImageWriter>,
 }
@@ -99,7 +101,7 @@ impl TaxonomyProductTaxonomyPortAdapter {
         let tenant_id = scope.tenant_id;
         let user_id = scope.security.user_id.filter(|id| !id.is_nil())
             .ok_or_else(|| PortError::forbidden("product.category_image_access_denied", "Category image access denied"))?;
-        let key = image_owner_key(self.service.database().into(), tenant_id, category_id).await?;
+        let key = image_owner_key((&self.db).into(), tenant_id, category_id).await?;
         // Clear deliberately does not depend on a public-image provider or a
         // synchronous Media call. A nonempty write must use the selected pair.
         let (context, validator) = match scope.media {
@@ -120,7 +122,7 @@ impl TaxonomyProductTaxonomyPortAdapter {
             _ => return Err(category_image_unavailable()),
         };
         let retention = writer.runtime.retention();
-        let prepared = self.service.prepare_retained_module_category_media_assignments(
+        let prepared = self.owner.prepare_retained_module_category_media_assignments(
             tenant_id, &scope.security, image_owner_target(category_id, &key),
             &SetTaxonomyModuleCategoryImageInput {
                 expected_revision: mutation.expected_revision,
@@ -130,7 +132,7 @@ impl TaxonomyProductTaxonomyPortAdapter {
             validator.as_ref().map(|value| value as &dyn TaxonomyCategoryMediaReferenceValidator),
             retention.as_ref(),
         ).await.map_err(category_image_error)?;
-        let txn = self.service.database().begin().await.map_err(category_image_database_error)?;
+        let txn = self.db.begin().await.map_err(category_image_database_error)?;
         let locked_key = image_owner_key((&txn).into(), tenant_id, category_id).await?;
         if locked_key != key {
             return Err(PortError::conflict("product.conflict", "Category identity changed"));
@@ -203,7 +205,7 @@ impl TaxonomyTermNamesReadPort for TaxonomyProductTaxonomyPortAdapter {
         context: PortContext,
         request: ReadTaxonomyTermNamesRequest,
     ) -> Result<BTreeMap<Uuid, String>, PortError> {
-        self.service.read_term_names(context, request).await
+        self.owner.read_term_names(context, request).await
     }
 }
 
@@ -229,9 +231,9 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         scope: CategoryImageScope,
         category_id: Uuid,
     ) -> Result<CategoryImageSnapshot, PortError> {
-        let key = image_owner_key(self.service.database().into(), scope.tenant_id, category_id).await?;
+        let key = image_owner_key((&self.db).into(), scope.tenant_id, category_id).await?;
         let target = image_owner_target(category_id, &key);
-        self.service.get_module_category_image_presentation(scope.tenant_id, &scope.security, target)
+        self.owner.read_module_category_image(scope.tenant_id, &scope.security, target)
             .await.map(category_image_snapshot).map_err(category_image_error)
     }
 
@@ -246,11 +248,11 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
             return self.write_retained_category_image(writer, scope, category_id, mutation).await;
         }
         let tenant_id = scope.tenant_id;
-        let key = image_owner_key(self.service.database().into(), tenant_id, category_id).await?;
+        let key = image_owner_key((&self.db).into(), tenant_id, category_id).await?;
         let validator = scope.media.map(|(provider, context)| {
             product_category_image_media_validator(provider, context)
         });
-        let prepared = self.service.prepare_module_category_image(
+        let prepared = self.owner.prepare_module_category_image(
             tenant_id,
             &scope.security,
             image_owner_target(category_id, &key),
@@ -263,7 +265,7 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
 
         // Media was verified without holding a database lock. The Product
         // membership and the Taxonomy CAS are now fenced on the same transaction.
-        let txn = self.service.database().begin().await.map_err(category_image_database_error)?;
+        let txn = self.db.begin().await.map_err(category_image_database_error)?;
         let locked_key = image_owner_key((&txn).into(), tenant_id, category_id).await?;
         if locked_key != key {
             return Err(PortError::conflict("product.conflict", "Category identity changed"));
@@ -282,8 +284,8 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> Result<HashMap<Uuid, String>, CommerceError> {
-        self.service
-            .resolve_term_names_in(txn, tenant_id, term_ids, locale, fallback_locale)
+        self.owner
+            .read_term_names_on(TaxonomyOwnerSnapshot::Transaction(txn), tenant_id, term_ids, locale, fallback_locale)
             .await
             .map_err(map_taxonomy_read_error)
     }
@@ -295,11 +297,10 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         locale: &str,
         tag_names: &[String],
     ) -> Result<Vec<Uuid>, CommerceError> {
-        self.service
-            .ensure_terms_for_module_in_tx(
+        self.owner
+            .ensure_module_tags_in_tx(
                 txn,
                 tenant_id,
-                TaxonomyTermKind::Tag,
                 "product",
                 locale,
                 tag_names,
@@ -341,14 +342,9 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         tenant_id: Uuid,
         category_id: Uuid,
     ) -> Result<i64, CommerceError> {
-        rustok_taxonomy::lock_category_hierarchy_writer_in_tx(txn, tenant_id)
-            .await.map_err(map_taxonomy_sync_error)?;
-        rustok_taxonomy::lock_module_term_in_tx(
-            txn, tenant_id, category_id, TaxonomyTermKind::Category, "product",
-        ).await.map_err(map_taxonomy_sync_error)?;
-        let revision = rustok_taxonomy::lock_category_owner_revision_in_tx(
-            txn, tenant_id, category_id,
-        ).await.map_err(map_taxonomy_sync_error)?;
+        let revision = lock_module_category_revision_in_tx(txn, tenant_id, category_id, "product")
+            .await
+            .map_err(map_taxonomy_sync_error)?;
         Ok(revision.revision)
     }
 
@@ -404,14 +400,9 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         {
             return Err(CommerceError::Validation("invalid Product category copy identity".into()));
         }
-        rustok_taxonomy::lock_category_hierarchy_writer_in_tx(txn, tenant_id)
-            .await.map_err(map_taxonomy_sync_error)?;
-        rustok_taxonomy::lock_module_term_in_tx(
-            txn, tenant_id, input.category_id, TaxonomyTermKind::Category, "product",
-        ).await.map_err(map_taxonomy_sync_error)?;
-        let revision = rustok_taxonomy::lock_category_owner_revision_in_tx(
-            txn, tenant_id, input.category_id,
-        ).await.map_err(map_taxonomy_sync_error)?;
+        let revision = lock_module_category_revision_in_tx(txn, tenant_id, input.category_id, "product")
+            .await
+            .map_err(map_taxonomy_sync_error)?;
         if revision.revision != expected_owner_revision {
             return Err(CommerceError::Conflict("category copy changed; reload before editing".into()));
         }
@@ -429,14 +420,9 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         category_id: Uuid,
         expected_owner_revision: i64,
     ) -> Result<(), CommerceError> {
-        rustok_taxonomy::lock_category_hierarchy_writer_in_tx(txn, tenant_id)
-            .await.map_err(map_taxonomy_sync_error)?;
-        rustok_taxonomy::lock_module_term_in_tx(
-            txn, tenant_id, category_id, TaxonomyTermKind::Category, "product",
-        ).await.map_err(map_taxonomy_sync_error)?;
-        let revision = rustok_taxonomy::lock_category_owner_revision_in_tx(
-            txn, tenant_id, category_id,
-        ).await.map_err(map_taxonomy_sync_error)?;
+        let revision = lock_module_category_revision_in_tx(txn, tenant_id, category_id, "product")
+            .await
+            .map_err(map_taxonomy_sync_error)?;
         if revision.revision != expected_owner_revision {
             return Err(CommerceError::Conflict("category owner changed; reload before deleting".into()));
         }
@@ -515,33 +501,14 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> Result<Vec<ProductTaxonomyCategorySnapshot>, CommerceError> {
-        let categories = match conn {
-            TaxonomyConnection::Connection(c) => {
-                TaxonomyOwnerCategoryReader::load_scoped_categories_in_strict(
-                    c,
-                    tenant_id,
-                    TaxonomyScopeType::Module,
-                    Some("product"),
-                    category_ids,
-                    locale,
-                    fallback_locale,
-                )
-                .await
-            }
-            TaxonomyConnection::Transaction(tx) => {
-                TaxonomyOwnerCategoryReader::load_scoped_categories_in_strict(
-                    tx,
-                    tenant_id,
-                    TaxonomyScopeType::Module,
-                    Some("product"),
-                    category_ids,
-                    locale,
-                    fallback_locale,
-                )
-                .await
-            }
-        }
-        .map_err(map_taxonomy_read_error)?;
+        let snapshot = match conn {
+            TaxonomyConnection::Connection(connection) => TaxonomyOwnerSnapshot::Connection(connection),
+            TaxonomyConnection::Transaction(txn) => TaxonomyOwnerSnapshot::Transaction(txn),
+        };
+        let categories = self.owner
+            .load_module_categories(snapshot, tenant_id, "product", category_ids, locale, fallback_locale, true)
+            .await
+            .map_err(map_taxonomy_read_error)?;
 
         Ok(categories
             .into_iter()
@@ -631,7 +598,8 @@ impl rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort for ProductCategoryFlexC
 /// Constructs an in-process `ProductTaxonomyPort` adapter backed by the native Taxonomy module.
 pub fn in_process_product_taxonomy_port(db: DatabaseConnection) -> Arc<dyn ProductTaxonomyPort> {
     Arc::new(TaxonomyProductTaxonomyPortAdapter {
-        service: TaxonomyService::new(db),
+        owner: in_process_taxonomy_owner(db.clone(), None),
+        db,
         #[cfg(feature = "mod-media")]
         retained: None,
     })
@@ -651,7 +619,8 @@ pub fn in_process_retained_product_taxonomy_port(
         return Err(category_image_unavailable());
     }
     Ok(Arc::new(TaxonomyProductTaxonomyPortAdapter {
-        service: TaxonomyService::with_event_bus(db, events.clone()),
+        owner: in_process_taxonomy_owner(db.clone(), Some(events.clone())),
+        db,
         retained: Some(RetainedCategoryImageWriter { runtime, events }),
     }))
 }

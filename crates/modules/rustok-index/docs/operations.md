@@ -159,6 +159,7 @@ RUSTOK_INDEX_TEST_DATABASE_URL=postgres://... cargo test --locked -p rustok-inde
   --test drift_repair_postgres_environment_test \
   --test drift_repair_recovery_postgres_test \
   --test drift_snapshot_reader_postgres_test \
+  --test query_snapshot_postgres \
   --test source_reconciliation_dead_letter_admission_postgres_test \
   -- --include-ignored --test-threads=1
 cargo test --locked -p rustok-index-admin --no-default-features --features ssr
@@ -173,6 +174,11 @@ cargo test --locked -p rustok-server --no-default-features --features mod-produc
   index_standalone_relay_preserves_scope_and_exact_recovery_kind \
   index_admin_csr_commands_validate_against_the_operator_schema
 ```
+
+The query-snapshot regression commits an Index insert from a second connection while the
+page statement is inside its PostgreSQL snapshot. The in-flight page and exact count must
+see the original row set; a fresh query must see both the new first row and the new total.
+This is an embedded PostgreSQL check, not evidence for independent databases or a serving change.
 
 Repeat the server fixtures with embedded-admin assets and features before validating the embedded
 profile. Exercise real authenticated bootstrap, trigger, cancel and requeue in both host modes and

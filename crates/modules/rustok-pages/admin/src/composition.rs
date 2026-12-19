@@ -2137,7 +2137,8 @@ fn PagesFlyBuilder(
             #[cfg(not(target_arch = "wasm32"))]
             if shop_catalog || section_blocks.blog_editorial {
                 use crate::blog_editorial_settings::{
-                    BlogArticleDirectory, BlogArticleLookup, BlogCategoryDirectory, blog_editorial_settings,
+                    BlogArticleDirectory, BlogArticleLookup, BlogCategoryDirectory, BlogTagDirectory,
+                    blog_editorial_settings,
                 };
                 use crate::shop_catalog_settings::{ShopCategoryDirectory, shop_new_products_settings};
                 let category_locale = document_locale.clone();
@@ -2154,6 +2155,8 @@ fn PagesFlyBuilder(
                 let article_directory = use_context::<BlogArticleDirectory>()
                     .filter(|_| section_blocks.blog_editorial && can_edit);
                 let blog_category_directory = use_context::<BlogCategoryDirectory>()
+                    .filter(|_| section_blocks.blog_editorial && can_edit);
+                let blog_tag_directory = use_context::<BlogTagDirectory>()
                     .filter(|_| section_blocks.blog_editorial && can_edit);
                 let directory = use_context::<ShopCategoryDirectory>().filter(|_| shop_catalog && can_edit);
                 let categories = directory.map(|directory| Resource::new(
@@ -2187,9 +2190,15 @@ fn PagesFlyBuilder(
                                     crate::effective_permissions_grant(&user.permissions, "blog_categories:read")
                                 })
                         });
+                        let blog_tags = blog_tag_directory.filter(|_| {
+                            editable && tenant.get_untracked().is_some()
+                                && current_user.get_untracked().is_some_and(|user| {
+                                    crate::effective_permissions_grant(&user.permissions, "tags:list")
+                                })
+                        });
                         let blog = section_blocks.blog_editorial.then(|| {
                             blog_editorial_settings(controller, editable, locale, &blog_locale,
-                                articles.zip(article_lookup.as_ref()), blog_categories)
+                                articles.zip(article_lookup.as_ref()), blog_categories, blog_tags)
                         });
                         let shop = shop_catalog.then(|| shop_new_products_settings(controller, editable, locale, categories));
                         view! { {blog}{shop} }.into_any()

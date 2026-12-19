@@ -74,10 +74,10 @@ export async function blogIndexMetadata(locale: string, segment: string, routes:
 }
 
 const loadEditorialFeed = cache(async (
-  tenantSlug: string | null, locale: string, featuredPinnedOnly: boolean | null, featuredSlug: string | null, includeLatest: boolean, latestCategoryId: string | null,
+  tenantSlug: string | null, locale: string, featuredPinnedOnly: boolean | null, featuredSlug: string | null, includeLatest: boolean, latestCategoryId: string | null, latestTag?: string,
 ) => {
   if (!tenantSlug) return null;
-  return fetchBlogEditorialFeed(storefrontGraphql, tenantSlug, locale, featuredPinnedOnly, featuredSlug, includeLatest, latestCategoryId)
+  return fetchBlogEditorialFeed(storefrontGraphql, tenantSlug, locale, featuredPinnedOnly, featuredSlug, includeLatest, latestCategoryId, latestTag)
     .catch(() => null);
 });
 
@@ -96,7 +96,7 @@ async function BlogEditorialTagData({ tenantSlug, locale, indexHref, limit }: {
 }
 
 async function BlogEditorialSlotData({
-  tenantSlug, rootCategoriesOnly, publishedCategoriesOnly, showFeatured, showLatest, latestCategoryId, ...input
+  tenantSlug, rootCategoriesOnly, publishedCategoriesOnly, showFeatured, showLatest, latestCategoryId, latestTag, ...input
 }: Omit<React.ComponentProps<typeof BlogEditorialSection>, "feed" | "directory"> & {
   tenantSlug: string | null;
   rootCategoriesOnly: boolean;
@@ -111,9 +111,9 @@ async function BlogEditorialSlotData({
   }
   const feed = await loadEditorialFeed(
     tenantSlug, input.locale, showFeatured ? input.featuredPinnedOnly : null,
-    showFeatured ? input.featuredSlug : null, showLatest, latestCategoryId,
+    showFeatured ? input.featuredSlug : null, showLatest, latestCategoryId, latestTag,
   );
-  return <BlogEditorialSection {...input} feed={feed} directory={null} latestCategoryId={latestCategoryId} />;
+  return <BlogEditorialSection {...input} feed={feed} directory={null} latestCategoryId={latestCategoryId} latestTag={latestTag} />;
 }
 
 async function BlogArchive({
@@ -271,7 +271,7 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       <Suspense fallback={null}>
         <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
           fallback={archive} unavailable={archive}
-          blogEditorial={({ slots, latestLimit, latestList, latestCategoryId, rootCategoriesOnly, categoryLimit, publishedCategoriesOnly, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines, hiddenExcerpts, tagLimit, searchCategoryId, archiveLabel }) => {
+          blogEditorial={({ slots, latestLimit, latestList, latestCategoryId, rootCategoriesOnly, categoryLimit, publishedCategoriesOnly, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines, hiddenExcerpts, tagLimit, searchCategoryId, archiveLabel, latestTag }) => {
             const showFeatured = slots.includes("featured-v1");
             const showCategories = slots.includes("categories-v1");
             const showLatest = slots.includes("latest-v1");
@@ -287,7 +287,7 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
             // Keep the embedded search on existing pages unless a dedicated slot was placed.
             const shared = {
               tenantSlug, locale, indexHref, latestLimit, rootCategoriesOnly, featuredPinnedOnly, featuredSlug,
-              showFeatured, showLatest, latestCategoryId, hideUnfilteredArchive: showArchive,
+              showFeatured, showLatest, latestCategoryId, latestTag, hideUnfilteredArchive: showArchive,
               publishedCategoriesOnly: publishedCategoriesOnly === true,
             };
             return {

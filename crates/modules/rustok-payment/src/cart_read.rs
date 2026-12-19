@@ -3,7 +3,6 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use sea_orm::DatabaseConnection;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{PaymentCollectionResponse, PaymentError, PaymentService};
@@ -11,19 +10,7 @@ use crate::{PaymentCollectionResponse, PaymentError, PaymentService};
 const PAYMENT_CART_READ_OWNER: &str = "rustok_payment";
 const PAYMENT_CART_READ_BOUNDARY: &str = "payment_cart_read_port";
 
-#[async_trait]
-pub trait PaymentCartReadPort: Send + Sync {
-    async fn find_reusable_collection_by_cart(
-        &self,
-        context: PortContext,
-        request: ReusablePaymentCollectionByCartRequest,
-    ) -> Result<Option<PaymentCollectionResponse>, PortError>;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ReusablePaymentCollectionByCartRequest {
-    pub cart_id: Uuid,
-}
+pub use rustok_payment_ports::{PaymentCartReadPort, ReusablePaymentCollectionByCartRequest};
 
 pub struct InProcessPaymentCartReadPort {
     inner: PaymentService,

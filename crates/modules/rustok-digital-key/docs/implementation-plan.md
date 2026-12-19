@@ -24,6 +24,7 @@ identity and the current standalone service until the cutover checks pass.
 
 ## FFA/FBA status
 
+- Structural shape: `core_transport_ui`.
 - FFA status: `in_progress`. Leptos and Next.js both expose inventory, manual
   entry, file imports, invoice decisions and the Accounting workspace.
   Both read current operator capabilities and support shared and localized

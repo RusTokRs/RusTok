@@ -14008,6 +14008,7 @@ dependencies = [
  "rustok-order",
  "rustok-ui-core",
  "rustok-ui-i18n",
+ "rustok-ui-leptos",
  "sea-orm",
  "serde",
  "serde_json",
@@ -14902,6 +14903,7 @@ dependencies = [
  "serde_json",
  "utoipa",
  "uuid",
+ "validator",
 ]
 
 [[package]]
@@ -16133,6 +16135,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-events",
+ "rustok-order-ports",
  "rustok-outbox",
  "rustok-test-utils",
  "sea-orm",
@@ -16162,6 +16165,22 @@ dependencies = [
  "rustok-ui-i18n",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rustok-order-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rust_decimal",
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "utoipa",
+ "uuid",
+ "validator",
 ]
 
 [[package]]
@@ -16491,6 +16510,7 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-order",
+ "rustok-payment-ports",
  "rustok-telemetry",
  "rustok-test-utils",
  "sea-orm",
@@ -16502,6 +16522,21 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "utoipa",
+ "uuid",
+ "validator",
+]
+
+[[package]]
+name = "rustok-payment-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rust_decimal",
+ "rustok-api",
+ "serde",
+ "serde_json",
  "utoipa",
  "uuid",
  "validator",
@@ -17610,12 +17645,14 @@ dependencies = [
  "rustok-newsletter",
  "rustok-notifications",
  "rustok-order",
+ "rustok-order-ports",
  "rustok-outbox",
  "rustok-page-builder",
  "rustok-pages",
  "rustok-pages-storefront",
  "rustok-party",
  "rustok-payment",
+ "rustok-payment-ports",
  "rustok-pricing",
  "rustok-product",
  "rustok-product-bundles",

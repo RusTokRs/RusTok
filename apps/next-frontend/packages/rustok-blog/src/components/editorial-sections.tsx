@@ -4,7 +4,7 @@ import Link from "@/shared/locale/shopper-navigation";
 import type { BlogCategoryDirectoryEntry, BlogEditorialFeed, BlogEditorialPost, BlogTagDirectoryEntry } from "../api/posts";
 import { blogFeedHref } from "../utils/feed";
 import { formatBlogPublicationDate } from "../utils/publication-date";
-import { blogCategoryArchiveHref, blogEditorialCategoryHref, blogLayoutHref, blogSearchCategoryScope } from "../utils/layout";
+import { blogCategoryArchiveHref, blogEditorialLatestArchive, blogLayoutHref, blogSearchCategoryScope, type BlogEditorialFilteredArchive } from "../utils/layout";
 
 interface EditorialProps {
   locale: string;
@@ -15,6 +15,7 @@ interface EditorialProps {
   latestLimit: number | null;
   latestList?: boolean;
   latestCategoryId: string | null;
+  latestTag?: string | undefined;
   featuredPinnedOnly: boolean;
   featuredWide?: boolean;
   featuredSlug: string | null;
@@ -25,28 +26,29 @@ interface EditorialProps {
   showExcerpt?: boolean;
 }
 
-async function BlogEditorialArchiveLink({ locale, href, category }: {
-  locale: string; href: string; category: boolean;
+async function BlogEditorialArchiveLink({ locale, href, kind }: {
+  locale: string; href: string; kind: BlogEditorialFilteredArchive["kind"] | "all";
 }) {
   const t = await getTranslations("Blog");
   return (
     <Link href={href} lang={locale} className="text-sm font-medium text-primary hover:underline">
-      {category ? t("editorial.categoryArchive") : t("article.back")}
+      {kind === "collection" ? t("editorial.collectionArchive")
+        : kind === "category" ? t("editorial.categoryArchive") : t("article.back")}
     </Link>
   );
 }
 
 export async function BlogEditorialSearch({
-  locale, indexHref, categoryArchive, searchCategoryId, hideUnfilteredArchive = false,
+  locale, indexHref, filteredArchive, searchCategoryId, hideUnfilteredArchive = false,
 }: Pick<EditorialProps, "locale" | "indexHref"> & {
-  categoryArchive?: string | null;
+  filteredArchive?: BlogEditorialFilteredArchive | null;
   searchCategoryId?: string | undefined;
   hideUnfilteredArchive?: boolean;
 }) {
   // A present but malformed setting must not fall back to the whole Blog.
   const category = blogSearchCategoryScope(searchCategoryId);
   if (category === null) return null;
-  const archive = category ? blogCategoryArchiveHref(indexHref, category) : categoryArchive;
+  const archive = category ? { href: blogCategoryArchiveHref(indexHref, category), kind: "category" as const } : filteredArchive;
   const t = await getTranslations("Blog");
   return (
     <div className="my-4 flex flex-wrap items-center justify-between gap-3">
@@ -59,8 +61,8 @@ export async function BlogEditorialSearch({
       </form>
       {(!hideUnfilteredArchive || archive) && (
         <BlogEditorialArchiveLink locale={locale}
-          href={archive ?? blogLayoutHref(indexHref, { view: "archive" })}
-          category={Boolean(archive)} />
+          href={archive?.href ?? blogLayoutHref(indexHref, { view: "archive" })}
+          kind={archive?.kind ?? "all"} />
       )}
     </div>
   );
@@ -170,17 +172,17 @@ function EditorialCard({ post, locale, indexHref, featured = false, wide = false
 }
 
 export async function BlogEditorialSection({
-  locale, indexHref, feed, directory, categoryLimit, latestLimit, latestCategoryId, featuredPinnedOnly, featuredSlug, showEmbeddedSearch, section,
+  locale, indexHref, feed, directory, categoryLimit, latestLimit, latestCategoryId, latestTag, featuredPinnedOnly, featuredSlug, showEmbeddedSearch, section,
   showAuthor = true, showPublicationDate = true, showExcerpt = true, latestList = false, featuredWide = false,
   hideUnfilteredArchive = false,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
   const empty = <p className="text-sm text-muted-foreground">{t(feed === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
-  const categoryArchive = section === "latest"
-    ? blogEditorialCategoryHref(indexHref, latestCategoryId, feed)
+  const filteredArchive = section === "latest"
+    ? blogEditorialLatestArchive(indexHref, latestCategoryId, latestTag, feed)
     : null;
   const search = showEmbeddedSearch
-    ? <BlogEditorialSearch indexHref={indexHref} locale={locale} categoryArchive={categoryArchive} hideUnfilteredArchive={hideUnfilteredArchive} />
+    ? <BlogEditorialSearch indexHref={indexHref} locale={locale} filteredArchive={filteredArchive} hideUnfilteredArchive={hideUnfilteredArchive} />
     : null;
   if (section === "featured") {
     const featured = feed?.featured;
@@ -214,8 +216,8 @@ export async function BlogEditorialSection({
   const latest = feed?.latest ?? [];
   const recent = latestLimit === null ? latest : latest.slice(0, latestLimit);
   return <>
-    {search ?? (categoryArchive && <div className="my-4">
-      <BlogEditorialArchiveLink locale={locale} href={categoryArchive} category />
+    {search ?? (filteredArchive && <div className="my-4">
+      <BlogEditorialArchiveLink locale={locale} {...filteredArchive} />
     </div>)}
     {recent.length > 0 ? <div className={latestList ? "grid gap-4" : "grid gap-5 sm:grid-cols-2 lg:grid-cols-3"}>
       {recent.map((post) => <EditorialCard key={post.id} post={post} locale={locale} indexHref={indexHref} list={latestList}

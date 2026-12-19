@@ -1,7 +1,8 @@
-//! Fulfillment-owned shipping option and shipment read contracts.
+//! Fulfillment-owned shipping option and shipment contracts.
 
 mod lifecycle_read;
 mod lifecycle_status;
+mod shipping_option_commands;
 
 pub use lifecycle_read::{
     FindLatestFulfillmentByOrderProjectionRequest, FulfillmentItemResponse,
@@ -11,6 +12,12 @@ pub use lifecycle_read::{
 };
 
 pub use lifecycle_status::FulfillmentStatusKind;
+pub use shipping_option_commands::{
+    CreateAdminShippingOptionRequest, CreateShippingOptionInput,
+    DeactivateAdminShippingOptionRequest, ReactivateAdminShippingOptionRequest,
+    ShippingOptionAdminCommandBinding, ShippingOptionAdminCommandPort,
+    ShippingOptionTranslationInput, UpdateAdminShippingOptionRequest, UpdateShippingOptionInput,
+};
 
 use std::sync::Arc;
 

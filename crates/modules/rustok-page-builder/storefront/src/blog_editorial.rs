@@ -5,7 +5,7 @@ use rustok_page_builder::blog_editorial_slot::{
     BLOG_ARCHIVE_LABEL_ATTRIBUTE, BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
     BLOG_FEATURED_SLUG_ATTRIBUTE,
     BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE,
-    BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_SEARCH_CATEGORY_ATTRIBUTE,
+    BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_LATEST_TAG_ATTRIBUTE, BLOG_SEARCH_CATEGORY_ATTRIBUTE,
     BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, BLOG_TAG_LIMIT_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
     BlogCategoryContent, BlogCategoryLimit, BlogStoryExcerpt, BlogTagLimit, read_blog_archive_label,
 };
@@ -18,6 +18,7 @@ pub struct BlogEditorialPlan {
     pub latest_limit: BlogLatestLimit,
     pub latest_layout: BlogLatestLayout,
     pub latest_category_id: Option<String>,
+    pub latest_tag: Option<String>,
     pub search_category_id: Option<String>,
     pub archive_label: Option<String>,
     pub category_depth: BlogCategoryDepth,
@@ -92,6 +93,10 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                             .map(str::trim)
                             .filter(|id| !id.is_empty())
                             .map(str::to_owned);
+                        plan.latest_tag = attr(BLOG_LATEST_TAG_ATTRIBUTE)
+                            .map(str::trim)
+                            .filter(|tag| !tag.is_empty())
+                            .map(str::to_owned);
                     }
                     BlogEditorialSlot::Categories => {
                         plan.category_depth =
@@ -139,6 +144,17 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn latest_tag_uses_the_first_admitted_latest_slot() {
+        let plan = discover_blog_editorial_slots(r#"
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-latest-tag="Wrong slot"></div>
+            <template><div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-tag="Nested"></div></template>
+            <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-tag=" Rust Core "></div>
+            <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-tag="Duplicate"></div>
+        "#);
+        assert_eq!(plan.latest_tag.as_deref(), Some("Rust Core"));
+    }
+
     #[test]
     fn standalone_archive_needs_only_one_empty_marker() {
         let plan = discover_blog_editorial_slots(
@@ -195,6 +211,7 @@ mod tests {
                 latest_limit: BlogLatestLimit::Auto,
                 latest_layout: BlogLatestLayout::Grid,
                 latest_category_id: None,
+                latest_tag: None,
                 search_category_id: None,
                 archive_label: None,
                 category_depth: BlogCategoryDepth::All,

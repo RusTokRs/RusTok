@@ -3283,8 +3283,9 @@ async fn run_product_search_catalog_evidence(
     for _ in 0..2 {
         assert_eq!(inventory_owner.set_inventory(TENANT_ID, stockout_actor, VARIANT_A_ID, 0).await?, 0);
     }
-    let (stockout, delivered, ..) = outbox("inventory.updated", stockout_actor).await?;
-    assert!(!delivered);
+    let (stockout, delivered, retries, scheduled) =
+        outbox("inventory.updated", stockout_actor).await?;
+    assert_eq!((delivered, retries, scheduled), (false, 0, false));
     assert!(matches!(stockout.event, DomainEvent::InventoryUpdated {
         product_id: PRODUCT_A_ID, variant_id: VARIANT_A_ID, location_id, old_quantity: 5, new_quantity: 0,
     } if location_id == location));
@@ -3293,10 +3294,61 @@ async fn run_product_search_catalog_evidence(
     assert!(matches!(ranked(vec![(color, red)], 1900, true, 0, "USD").await,
         Err(NamedProductSearchError::ProjectionNotCurrent)));
 
+    // Refuse the French copy after the earlier English scope has committed.
+    // Fanout is atomic per scope, not across locales; ACK must wait for both.
+    database
+        .writer
+        .execute_unprepared(&format!(
+            r#"
+        CREATE FUNCTION refuse_inventory_search_fr_copy() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'fixture refused Inventory Search French copy';
+        END;
+        $$;
+        CREATE TRIGGER refuse_inventory_search_fr_copy
+        BEFORE INSERT OR UPDATE ON search_product_channel_documents
+        FOR EACH ROW WHEN (
+            NEW.tenant_id = '{TENANT_ID}' AND NEW.channel_id = '{CHANNEL_A_ID}'
+            AND NEW.product_id = '{PRODUCT_A_ID}' AND NEW.locale = 'fr'
+        ) EXECUTE FUNCTION refuse_inventory_search_fr_copy();
+            "#
+        ))
+        .await?;
     let (receiver, target) = start_delivery()?;
     let relay = make_relay(target.clone());
-    assert!(relay.process_pending_once(Some(100)).await? > 0);
-    assert!(outbox("inventory.updated", stockout_actor).await?.1);
+    assert_eq!(relay.process_pending_once(Some(1)).await?, 1);
+    let (pending, delivered, retries, scheduled) =
+        outbox("inventory.updated", stockout_actor).await?;
+    assert_eq!(pending.id, stockout.id);
+    assert_eq!((delivered, retries, scheduled), (false, 1, true));
+    assert!(!stock_copy("en").await?);
+    assert!(stock_copy("fr").await?);
+
+    receiver.stop().await?;
+    drop(relay);
+    drop(target);
+    database
+        .writer
+        .execute_unprepared(
+            "DROP TRIGGER refuse_inventory_search_fr_copy ON search_product_channel_documents;
+             DROP FUNCTION refuse_inventory_search_fr_copy()",
+        )
+        .await?;
+
+    let (receiver, target) = start_delivery()?;
+    let relay = make_relay(target.clone());
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !outbox("inventory.updated", stockout_actor).await?.1 {
+            relay.process_pending_once(Some(1)).await?;
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    }).await??;
+    let (recovered, delivered, retries, scheduled) =
+        outbox("inventory.updated", stockout_actor).await?;
+    assert_eq!(recovered.id, stockout.id);
+    assert_eq!((delivered, retries, scheduled), (true, 1, false));
     assert!(!stock_copy("en").await? && !stock_copy("fr").await?);
     let empty = ranked(vec![(color, red)], 1900, true, 0, "USD").await?;
     assert_eq!(empty.total, 0);
@@ -3307,8 +3359,11 @@ async fn run_product_search_catalog_evidence(
     assert_eq!(inventory_owner.set_inventory(TENANT_ID, restock_actor, VARIANT_A_ID, 7).await?, 7);
     assert!(relay.process_pending_once(Some(100)).await? > 0);
     assert!(outbox("inventory.updated", restock_actor).await?.1);
-    target.publish(stockout).await?;
-    assert!(stock_copy("en").await? && stock_copy("fr").await?);
+    for _ in 0..2 {
+        target.publish(stockout.clone()).await?;
+        assert!(stock_copy("en").await? && stock_copy("fr").await?);
+    }
+    assert_eq!(relay.process_pending_once(Some(100)).await?, 0);
     let restored = ranked(vec![(color, red)], 1900, true, 0, "USD").await?;
     assert_eq!((restored.total, restored.items[0].id), (1, PRODUCT_A_ID));
     assert_eq!(axis_buckets(&restored, color), BTreeSet::from([(red, 1)]));

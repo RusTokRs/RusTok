@@ -161,6 +161,32 @@ pub enum ModuleEffectivePolicyReaderError {
 #[derive(Clone)]
 pub struct SharedModuleEffectivePolicyReader(pub std::sync::Arc<dyn ModuleEffectivePolicyReader>);
 
+/// Selection and inherited intent from one verified active composition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActiveModuleIntegrationProfile {
+    pub ai_selected: bool,
+    pub owner_selected: bool,
+    pub retired_selected: bool,
+    pub default_enabled: Option<bool>,
+}
+
+/// Point-in-time Modules owner read. Tenant policy and operation authorization
+/// remain separate; this read is not a fence for a later effect.
+#[async_trait::async_trait]
+pub trait ActiveModuleCompositionReader: Send + Sync {
+    async fn integration_profile(
+        &self,
+        owner_slug: &str,
+        retired_slug: &str,
+        default_key: &str,
+    ) -> Result<ActiveModuleIntegrationProfile, crate::PortError>;
+}
+
+#[derive(Clone)]
+pub struct SharedActiveModuleCompositionReader(
+    pub std::sync::Arc<dyn ActiveModuleCompositionReader>,
+);
+
 #[cfg(test)]
 mod tests {
     use super::{

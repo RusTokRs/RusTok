@@ -49,6 +49,12 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 
 ## Primary Public Types and Operations
 
+- `DatabaseActiveModuleCompositionReader::shared` binds the internal
+  `ActiveModuleCompositionReader` contract. An AI integration receives only
+  the selected AI/target/retired identities and its inherited default from
+  one verified active composition, not the manifest or a tenant availability
+  decision. Missing or invalid composition does not bootstrap a replacement.
+
 - `SeaOrmArtifactDataSnapshotService::authorize_restore_cleanup` accepts an
   exact drained standalone restore and a host-only
   `ArtifactDataRestoreCleanupAuthorizer` verifying independently retained

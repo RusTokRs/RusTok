@@ -55,6 +55,8 @@ mod post_order_command;
 pub mod services;
 #[cfg(feature = "server")]
 pub mod status;
+#[cfg(feature = "server")]
+mod tenant_status;
 
 #[cfg(all(test, feature = "server"))]
 mod contract_tests;
@@ -149,3 +151,9 @@ pub use services::{
 };
 #[cfg(feature = "server")]
 pub use status::{OrderChangeStatusKind, OrderReturnStatusKind, OrderStatusKind};
+
+
+#[cfg(feature = "server")]
+pub use tenant_status::tenant_order_status_reader_from_host;
+#[cfg(feature = "server")]
+pub use rustok_order_ports::{SharedTenantOrderStatusReader, TenantOrderStatusReadPort};

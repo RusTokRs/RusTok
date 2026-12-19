@@ -364,7 +364,7 @@ pub use capability_http::{
     ArtifactHttpCapabilityBroker, SeaOrmArtifactHttpCapabilityBrokerResolver,
 };
 pub use composition::{
-    ACTIVE_MODULE_COMPOSITION_ID, ModuleCompositionBuildAdmission,
+    ACTIVE_MODULE_COMPOSITION_ID, DatabaseActiveModuleCompositionReader, ModuleCompositionBuildAdmission,
     ModuleCompositionBuildEnqueueError, ModuleCompositionBuildEnqueueResult,
     ModuleCompositionBuildEnqueuer, ModuleCompositionBuildLease, ModuleCompositionBuildReceipt,
     ModuleCompositionError, ModuleCompositionIdentity, ModuleCompositionOperation,

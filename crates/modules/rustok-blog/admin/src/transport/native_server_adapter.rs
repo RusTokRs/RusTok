@@ -2,6 +2,13 @@ use leptos::prelude::*;
 #[cfg(all(test, feature = "ssr"))]
 mod test_support;
 pub(super) mod widget;
+#[cfg(feature = "ssr")]
+mod page_builder;
+#[cfg(feature = "ssr")]
+pub use page_builder::{
+    load_page_builder_category_options, load_page_builder_published_articles,
+    load_page_builder_tag_options,
+};
 
 #[cfg(all(test, feature = "ssr"))]
 mod write_ack_tests;
@@ -29,48 +36,6 @@ pub(super) async fn fetch_posts(
     sort: crate::core::BlogPostAdminSort,
 ) -> Result<BlogPostList, ServerFnError> {
     blog_admin_posts_native(locale, after, sort).await
-}
-
-/// Bounded authoring suggestions. Use the logged-in Blog reader's own scope;
-/// a request for the editor never needs private text or a preview token.
-#[cfg(feature = "ssr")]
-pub async fn load_page_builder_published_articles(
-    locale: String,
-    title: Option<String>,
-) -> Result<Vec<crate::BlogPublishedArticleOption>, ServerFnError> {
-    use rustok_blog::{BlogPostStatus, PostListQuery, PostSortField, PostSortOrder};
-
-    let context = native_context().await?;
-    if !context.tenant.is_active
-        || !rustok_api::has_effective_permission(
-            &context.auth.permissions,
-            &rustok_api::Permission::BLOG_POSTS_READ,
-        )
-    {
-        return Err(ServerFnError::new("Blog article options are unavailable"));
-    }
-    let locale = requested_locale(Some(locale), context.tenant.default_locale.as_str());
-    let result = context.post_service()
-        .list_posts_with_locale_fallback(
-            context.tenant.id,
-            security_context(&context.auth),
-            PostListQuery {
-                status: Some(BlogPostStatus::Published),
-                locale: Some(locale),
-                title,
-                per_page: Some(24),
-                sort_by: Some(PostSortField::PublishedAt),
-                sort_order: Some(PostSortOrder::Desc),
-                ..Default::default()
-            },
-            Some(context.tenant.default_locale.as_str()),
-        )
-        .await
-        .map_err(public_blog_error)?;
-    Ok(result.items.into_iter()
-        .filter(|post| post.status == BlogPostStatus::Published && post.published_at.is_some())
-        .map(|post| crate::BlogPublishedArticleOption { slug: post.slug, title: post.title })
-        .collect())
 }
 
 pub(super) async fn fetch_post(
@@ -181,6 +146,11 @@ impl NativeContext {
             service = service.with_category_delete_cleanup(cleanup);
         }
         service
+    }
+
+    fn tag_service(&self) -> rustok_blog::TagService {
+        rustok_blog::TagService::new(self.db.clone(), self.event_bus.clone())
+            .with_taxonomy_port(self.taxonomy_port.clone())
     }
 
     fn post_service(&self) -> rustok_blog::PostService {
@@ -386,31 +356,6 @@ fn requested_locale(locale: Option<String>, fallback: &str) -> String {
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| fallback.to_string())
-}
-
-/// Read the bounded owner projection; the editor does not need category settings.
-#[cfg(feature = "ssr")]
-pub async fn load_page_builder_category_options(
-    locale: String,
-) -> Result<Vec<BlogCategoryOption>, ServerFnError> {
-    let context = native_context().await?;
-    if !context.tenant.is_active
-        || !rustok_api::has_effective_permission(
-            &context.auth.permissions,
-            &rustok_api::Permission::BLOG_CATEGORIES_READ,
-        )
-    {
-        return Err(ServerFnError::new("Blog category options are unavailable"));
-    }
-    let locale = requested_locale(Some(locale), context.tenant.default_locale.as_str());
-    context.category_service()
-        .public_directory(context.tenant.id, &locale, false)
-        .await
-        .map(|rows| rows.into_iter().map(|row| BlogCategoryOption {
-            id: row.id.to_string(),
-            name: row.name,
-        }).collect())
-        .map_err(public_blog_error)
 }
 
 #[server(prefix = "/api/fn", endpoint = "blog/admin/categories", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]

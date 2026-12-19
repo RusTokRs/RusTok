@@ -1,6 +1,6 @@
 import { defaultTreeAdapter, html, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import {
-  BLOG_ARCHIVE_LABEL_ATTRIBUTE, BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_SEARCH_CATEGORY_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, BLOG_TAG_LIMIT_ATTRIBUTE, isBlogEditorialSlot,
+  BLOG_ARCHIVE_LABEL_ATTRIBUTE, BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_LATEST_TAG_ATTRIBUTE, BLOG_SEARCH_CATEGORY_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, BLOG_TAG_LIMIT_ATTRIBUTE, isBlogEditorialSlot,
   readBlogArchiveLabel, readBlogLatestLimit, readBlogStoryByline, type BlogEditorialPlan, type BlogEditorialSlot, type BlogStorySlot,
 } from "./blog-editorial-slots.ts";
 
@@ -12,6 +12,7 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
   let latestLimit: number | null = null;
   let latestList = false;
   let latestCategoryId: string | null = null;
+  let latestTag: string | undefined;
   let searchCategoryId: string | undefined;
   let archiveLabel: string | undefined;
   let rootCategoriesOnly = false;
@@ -49,6 +50,7 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
         latestLimit = readBlogLatestLimit(attr(BLOG_LATEST_LIMIT_ATTRIBUTE));
         latestList = attr(BLOG_LATEST_LAYOUT_ATTRIBUTE) === "list";
         latestCategoryId = attr(BLOG_LATEST_CATEGORY_ATTRIBUTE)?.trim() || null;
+        latestTag = attr(BLOG_LATEST_TAG_ATTRIBUTE)?.trim() || undefined;
       }
       if (marker === "search-v1") {
         searchCategoryId = attr(BLOG_SEARCH_CATEGORY_ATTRIBUTE)?.trim();
@@ -74,6 +76,7 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
   return { slots: [...slots], latestLimit, latestList, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines,
     ...(searchCategoryId === undefined ? {} : { searchCategoryId }),
     ...(archiveLabel === undefined ? {} : { archiveLabel }),
+    ...(latestTag === undefined ? {} : { latestTag }),
     ...(hiddenExcerpts.length ? { hiddenExcerpts } : {}),
     ...(categoryLimit === undefined ? {} : { categoryLimit }),
     ...(tagLimit === undefined ? {} : { tagLimit }),

@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseFfaReadinessRows } from "./lib/ffa-readiness-board.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const failures = [];
@@ -108,26 +109,6 @@ function listFiles(directory, predicate = () => true) {
     walk(directory);
   }
   return result;
-}
-
-function parseRegistryRows() {
-  const registry = readRepo(registryPath);
-  return registry
-    .split(/\r?\n/)
-    .filter((line) => line.startsWith("| `") && line.includes("docs/implementation-plan.md"))
-    .map((line) => {
-      const columns = line.split("|").map((column) => column.trim());
-      const sourcePlanPath = (columns[6] ?? "").match(/(crates\/[^`) ]+\/docs\/implementation-plan\.md)/)?.[1];
-      return {
-        moduleSlug: columns[1]?.replace(/`/g, "") ?? "<unknown>",
-        uiSurfaces: columns[2] ?? "",
-        ffaStatus: columns[3]?.replace(/`/g, ""),
-        fbaStatus: columns[4]?.replace(/`/g, ""),
-        structuralShape: columns[5]?.replace(/`/g, ""),
-        sourcePlanPath,
-      };
-    })
-    .filter((row) => row.sourcePlanPath);
 }
 
 function parseLocalStatus(planPath) {
@@ -242,7 +223,7 @@ function checkAggregateCoverage() {
   }
 }
 
-const rows = parseRegistryRows();
+const rows = parseFfaReadinessRows(readRepo(registryPath)).filter((row) => row.sourcePlanPath);
 checkRegistryLocalSync(rows);
 for (const row of rows) {
   checkStructure(row);

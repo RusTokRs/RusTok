@@ -338,3 +338,17 @@ pub struct BlogPreviewToken {
     #[serde(rename = "createdAt")]
     pub created_at: String,
 }
+
+/// A minimal published article choice for the Page Builder host.
+#[cfg(feature = "ssr")]
+pub struct BlogPublishedArticleOption {
+    pub slug: String,
+    pub title: String,
+}
+
+/// A minimal, routable tag choice for the Page Builder host.
+#[cfg(feature = "ssr")]
+pub struct BlogTagOption {
+    pub slug: String,
+    pub name: String,
+}

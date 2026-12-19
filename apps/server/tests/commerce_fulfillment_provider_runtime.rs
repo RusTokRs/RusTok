@@ -504,3 +504,273 @@ mod lifecycle_reads {
         }
     }
 }
+
+mod shipping_option_commands {
+    use super::*;
+    use axum::{
+        Extension,
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use rustok_api::{
+        AuthContext, AuthContextExtension, Permission, PortContext, PortError,
+        ResolvedRequestLocale, TenantContext, TenantContextExtension,
+    };
+    use rustok_fulfillment_ports::{
+        CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
+        ReactivateAdminShippingOptionRequest, ShippingOptionAdminCommandBinding,
+        ShippingOptionAdminCommandPort, ShippingOptionResponse, UpdateAdminShippingOptionRequest,
+    };
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+    use uuid::Uuid;
+
+    struct Writer {
+        tenant_id: Uuid,
+        result: Result<ShippingOptionResponse, PortError>,
+        calls: AtomicUsize,
+    }
+
+    impl Writer {
+        fn run(
+            &self,
+            context: PortContext,
+            permission: Permission,
+            command: &str,
+            id: Option<Uuid>,
+            active: Option<bool>,
+        ) -> Result<ShippingOptionResponse, PortError> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(context.tenant_id, self.tenant_id.to_string());
+            assert_eq!(context.idempotency_key.as_deref(), Some(command));
+            assert_eq!(context.deadline_ms, Some(2_000));
+            assert!(context.claims.contains(&permission.to_string()));
+            let mut row = self.result.clone()?;
+            if let Some(id) = id {
+                assert_eq!(row.id, id);
+            }
+            if let Some(active) = active {
+                row.active = active;
+            }
+            Ok(row)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ShippingOptionAdminCommandPort for Writer {
+        async fn create_shipping_option(
+            &self,
+            context: PortContext,
+            request: CreateAdminShippingOptionRequest,
+        ) -> Result<ShippingOptionResponse, PortError> {
+            assert_eq!(request.input.translations[0].locale, "en");
+            self.run(
+                context,
+                Permission::FULFILLMENTS_CREATE,
+                "create",
+                None,
+                Some(true),
+            )
+        }
+
+        async fn update_shipping_option(
+            &self,
+            context: PortContext,
+            request: UpdateAdminShippingOptionRequest,
+        ) -> Result<ShippingOptionResponse, PortError> {
+            self.run(
+                context,
+                Permission::FULFILLMENTS_UPDATE,
+                "update",
+                Some(request.shipping_option_id),
+                None,
+            )
+        }
+
+        async fn deactivate_shipping_option(
+            &self,
+            context: PortContext,
+            request: DeactivateAdminShippingOptionRequest,
+        ) -> Result<ShippingOptionResponse, PortError> {
+            self.run(
+                context,
+                Permission::FULFILLMENTS_UPDATE,
+                "deactivate",
+                Some(request.shipping_option_id),
+                Some(false),
+            )
+        }
+
+        async fn reactivate_shipping_option(
+            &self,
+            context: PortContext,
+            request: ReactivateAdminShippingOptionRequest,
+        ) -> Result<ShippingOptionResponse, PortError> {
+            self.run(
+                context,
+                Permission::FULFILLMENTS_UPDATE,
+                "reactivate",
+                Some(request.shipping_option_id),
+                Some(true),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn mounted_shipping_option_commands_use_the_registered_owner_without_local_storage() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        assert!(
+            !sea_orm_migration::SchemaManager::new(&db)
+                .has_table("shipping_options")
+                .await
+                .unwrap()
+        );
+        let tenant = TenantContext {
+            id: Uuid::new_v4(),
+            name: "External shipping writer".into(),
+            slug: "external-shipping-writer".into(),
+            domain: None,
+            settings: json!({}),
+            default_locale: "en".into(),
+            is_active: true,
+        };
+        let auth = AuthContext {
+            user_id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            tenant_id: tenant.id,
+            permissions: vec![
+                Permission::FULFILLMENTS_CREATE,
+                Permission::FULFILLMENTS_UPDATE,
+            ],
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".into(),
+        };
+        let row = ShippingOptionResponse {
+            id: Uuid::new_v4(),
+            tenant_id: tenant.id,
+            name: "External delivery".into(),
+            currency_code: "EUR".into(),
+            amount: "7.50".parse().unwrap(),
+            provider_id: "external".into(),
+            active: true,
+            allowed_shipping_profile_slugs: None,
+            metadata: json!({}),
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            requested_locale: None,
+            effective_locale: None,
+            available_locales: vec!["en".into()],
+            translation_revision: "external".into(),
+            translations: vec![],
+        };
+        for (result, failure) in [
+            (Ok(row.clone()), None),
+            (
+                Ok(ShippingOptionResponse {
+                    tenant_id: Uuid::new_v4(),
+                    ..row.clone()
+                }),
+                Some(StatusCode::INTERNAL_SERVER_ERROR),
+            ),
+            (
+                Err(PortError::unavailable(
+                    "test.ship_writer_down",
+                    "private provider detail",
+                )),
+                Some(StatusCode::SERVICE_UNAVAILABLE),
+            ),
+        ] {
+            let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+            let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+            server.shared_insert(events.clone());
+            let host = HostRuntimeContext::new(db.clone())
+                .with_shared_value(events)
+                .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()));
+            let cached = attach_commerce_provider_registries(host, &server).unwrap();
+            let writer = Arc::new(Writer {
+                tenant_id: tenant.id,
+                result,
+                calls: AtomicUsize::new(0),
+            });
+            let mut extensions = ModuleRuntimeExtensions::default();
+            let binding = extensions.get_or_insert_with(ShippingOptionAdminCommandBinding::default);
+            binding.register(writer.clone()).unwrap();
+            assert_eq!(
+                binding.register(writer.clone()).unwrap_err().code,
+                "fulfillment.shipping_option_writer_already_registered",
+            );
+            let runtime = attach_commerce_provider_registries(
+                extensions.apply_to_host_runtime(cached),
+                &server,
+            )
+            .unwrap();
+            let app = rustok_commerce::controllers::axum_router(&runtime)
+                .unwrap()
+                .layer(Extension(TenantContextExtension(tenant.clone())))
+                .layer(Extension(AuthContextExtension(auth.clone())))
+                .layer(Extension(ResolvedRequestLocale {
+                    requested_locale: Some("en".into()),
+                    effective_locale: "en".into(),
+                }));
+            let base = "/admin/shipping-options";
+            let path = format!("{base}/{}", row.id);
+            for (method, endpoint, command, payload, success, active) in [
+                (
+                    "POST",
+                    base.to_string(),
+                    "create",
+                    json!({"translations": [{"locale": "en", "name": "External"}],
+                        "currency_code": "EUR", "amount": "7.50", "metadata": {}}),
+                    StatusCode::CREATED,
+                    true,
+                ),
+                (
+                    "POST",
+                    path.clone(),
+                    "update",
+                    json!({}),
+                    StatusCode::OK,
+                    true,
+                ),
+                (
+                    "POST",
+                    format!("{path}/deactivate"),
+                    "deactivate",
+                    Value::Null,
+                    StatusCode::OK,
+                    false,
+                ),
+                (
+                    "POST",
+                    format!("{path}/reactivate"),
+                    "reactivate",
+                    Value::Null,
+                    StatusCode::OK,
+                    true,
+                ),
+            ] {
+                let request = Request::builder()
+                    .method(method)
+                    .uri(endpoint)
+                    .header("idempotency-key", command)
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap();
+                let response = app.clone().oneshot(request).await.unwrap();
+                let status = response.status();
+                let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(status, failure.unwrap_or(success), "{body}");
+                if failure.is_none() {
+                    assert_eq!(body["id"], json!(row.id));
+                    assert_eq!(body["active"], json!(active));
+                } else {
+                    assert!(!body.to_string().contains("External delivery"));
+                    assert!(!body.to_string().contains("private provider detail"));
+                }
+            }
+            assert_eq!(writer.calls.load(Ordering::Relaxed), 4);
+        }
+    }
+}

@@ -570,10 +570,41 @@ if (!i18n.includes("declare_module_i18n!")) {
   }
 }
 assertContains(i18n, "auth_transport_error_message", `${i18nPath}: missing shared localized transport-error mapping`);
-for (const [filePath, source] of [[uiPath, ui], [detailUiPath, detailUi], [profileUiPath, profileUi], [securityUiPath, securityUi]]) {
+assertContains(i18n, "localized_auth_transport_error", `${i18nPath}: classified directory errors must use the shared locale mapper`);
+for (const [filePath, source] of [[uiPath, ui], [detailUiPath, detailUi]]) {
+  assertOrder(source, [
+    /Some\(Err\(kind\)\)\s*=>\s*view!/,
+    /localized_auth_transport_error\([^\n]*?,\s*kind\)/,
+  ], `${filePath}: directory read errors must render the shared localized category`);
+  assertNotContains(source, 'format!("{}: {}", t_local("users.loadError"',
+    `${filePath}: do not append transport diagnostics to a directory error`);
+}
+for (const [filePath, source] of [[profileUiPath, profileUi], [securityUiPath, securityUi]]) {
   assertContains(source, "auth_transport_error_message", `${filePath}: UI must consume shared localized transport-error mapping`);
+}
+for (const [filePath, source] of [[uiPath, ui], [detailUiPath, detailUi], [profileUiPath, profileUi], [securityUiPath, securityUi]]) {
   assertNotContains(source, "format!(\"{:?}\", e)", `${filePath}: raw mutation errors must not be rendered directly`);
 }
+for (const [name, response] of [["fetch_users", "GraphqlUsersResponse"], ["fetch_user", "UserDetailsSnapshot"]]) {
+  const operation = rustFunction(transport, name);
+  assertOrder(operation, [
+    `Result<${response}, AuthTransportErrorKind>`,
+    /UiTransportPath::NativeServer/,
+    /classify_auth_transport_error\(/,
+    /UiTransportPath::Graphql/,
+    /classify_auth_transport_error\(/,
+  ], `${transportPath}: ${name} must project failures in both transport profiles before UI serialization`);
+}
+for (const name of ["list_users_native", "user_details_native"]) {
+  const operation = rustFunction(nativeTransport, name);
+  assertContains(operation, "user_read_unavailable()", `${nativeTransportPath}: ${name} must project native read failures`);
+  assertNotContains(operation, "server_error(err.to_string())", `${nativeTransportPath}: ${name} must not serialize raw diagnostics`);
+}
+const nextUsersViewPath = "apps/next-admin/packages/auth/src/users/components/users-view.tsx";
+const nextUsersView = readRepo(nextUsersViewPath);
+assertPattern(nextUsersView, /result\.status\s*===\s*'error'[\s\S]*?t\('toast\.load\.error'\)/,
+  `${nextUsersViewPath}: directory read failures must use localized feedback`);
+assertNotContains(nextUsersView, "{result.message}", `${nextUsersViewPath}: do not render raw directory read diagnostics`);
 for (const marker of ["authAdmin.title", "authAdmin.usersTitle", "authAdmin.oauthTitle", "authAdmin.profileTitle", "authAdmin.securityTitle"]) {
   assertContains(authAdminUi, marker, `${authAdminUiPath}: auth admin landing copy must use host-locale catalog (${marker})`);
 }

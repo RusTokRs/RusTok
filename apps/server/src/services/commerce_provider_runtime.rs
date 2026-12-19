@@ -87,9 +87,16 @@ pub fn attach_commerce_provider_registries(
     };
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
+    let payment_bindings = host
+        .shared_get::<rustok_payment_ports::PaymentCommerceBinding>()
+        .unwrap_or_default();
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
-        let runtime = host
-            .shared_get::<rustok_payment::PaymentCollectionRuntime>()
+        let runtime = payment_bindings
+            .collection()
+            .map(rustok_payment::PaymentCollectionRuntime::new)
+            .or_else(|| host.shared_get::<rustok_payment::PaymentCollectionRuntime>())
             .or_else(|| server.shared_get::<rustok_payment::PaymentCollectionRuntime>())
             .unwrap_or_else(|| {
                 rustok_payment::PaymentCollectionRuntime::in_process(server.db_clone())
@@ -100,8 +107,10 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
-        let runtime = host
-            .shared_get::<rustok_payment::PaymentCartReadRuntime>()
+        let runtime = payment_bindings
+            .cart_read()
+            .map(rustok_payment::PaymentCartReadRuntime::new)
+            .or_else(|| host.shared_get::<rustok_payment::PaymentCartReadRuntime>())
             .or_else(|| server.shared_get::<rustok_payment::PaymentCartReadRuntime>())
             .unwrap_or_else(|| {
                 rustok_payment::PaymentCartReadRuntime::in_process(server.db_clone())
@@ -112,8 +121,10 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
-        let runtime = host
-            .shared_get::<rustok_payment::PaymentAdminReadRuntime>()
+        let runtime = payment_bindings
+            .admin_read()
+            .map(rustok_payment::PaymentAdminReadRuntime::new)
+            .or_else(|| host.shared_get::<rustok_payment::PaymentAdminReadRuntime>())
             .or_else(|| server.shared_get::<rustok_payment::PaymentAdminReadRuntime>())
             .unwrap_or_else(|| {
                 rustok_payment::PaymentAdminReadRuntime::in_process(server.db_clone())
@@ -124,8 +135,10 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
-        let runtime = host
-            .shared_get::<rustok_payment::PaymentOrderReadRuntime>()
+        let runtime = payment_bindings
+            .order_read()
+            .map(rustok_payment::PaymentOrderReadRuntime::new)
+            .or_else(|| host.shared_get::<rustok_payment::PaymentOrderReadRuntime>())
             .or_else(|| server.shared_get::<rustok_payment::PaymentOrderReadRuntime>())
             .unwrap_or_else(|| {
                 rustok_payment::PaymentOrderReadRuntime::in_process(server.db_clone())
@@ -136,8 +149,10 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
-        let runtime = host
-            .shared_get::<rustok_payment::PaymentAdminCollectionCommandRuntime>()
+        let runtime = payment_bindings
+            .admin_collection_commands()
+            .map(rustok_payment::PaymentAdminCollectionCommandRuntime::new)
+            .or_else(|| host.shared_get::<rustok_payment::PaymentAdminCollectionCommandRuntime>())
             .or_else(|| {
                 server.shared_get::<rustok_payment::PaymentAdminCollectionCommandRuntime>()
             })
@@ -156,8 +171,10 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
-        let runtime = host
-            .shared_get::<rustok_payment::PaymentAdminRefundCommandRuntime>()
+        let runtime = payment_bindings
+            .admin_refund_commands()
+            .map(rustok_payment::PaymentAdminRefundCommandRuntime::new)
+            .or_else(|| host.shared_get::<rustok_payment::PaymentAdminRefundCommandRuntime>())
             .or_else(|| server.shared_get::<rustok_payment::PaymentAdminRefundCommandRuntime>())
             .unwrap_or_else(|| {
                 rustok_payment::PaymentAdminRefundCommandRuntime::in_process(
@@ -173,74 +190,96 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
-        let runtime = match host
-            .shared_get::<rustok_commerce::graphql_runtime::CommercePaymentReadRuntime>()
-            .or_else(|| {
-                server.shared_get::<rustok_commerce::graphql_runtime::CommercePaymentReadRuntime>()
-            }) {
-            Some(runtime) => runtime,
-            None => {
-                let admin_reads = require_shared::<rustok_payment::PaymentAdminReadRuntime>(
-                    server,
-                    "PaymentAdminReadRuntime",
-                    "CommercePaymentReadRuntime",
-                )?;
-                let order_reads = require_shared::<rustok_payment::PaymentOrderReadRuntime>(
-                    server,
-                    "PaymentOrderReadRuntime",
-                    "CommercePaymentReadRuntime",
-                )?;
-                let cart_reads = require_shared::<rustok_payment::PaymentCartReadRuntime>(
-                    server,
-                    "PaymentCartReadRuntime",
-                    "CommercePaymentReadRuntime",
-                )?;
-                rustok_commerce::graphql_runtime::CommercePaymentReadRuntime::new(
-                    admin_reads,
-                    order_reads,
-                    cart_reads,
-                )
-            }
+        use rustok_commerce::graphql_runtime::CommercePaymentReadRuntime;
+
+        let retained = host
+            .shared_get::<CommercePaymentReadRuntime>()
+            .or_else(|| server.shared_get::<CommercePaymentReadRuntime>());
+        let admin_reads = if let Some(port) = payment_bindings.admin_read() {
+            rustok_payment::PaymentAdminReadRuntime::new(port)
+        } else if let Some(runtime) = retained.as_ref() {
+            rustok_payment::PaymentAdminReadRuntime::new(runtime.admin_read_port())
+        } else {
+            require_host_runtime::<rustok_payment::PaymentAdminReadRuntime>(
+                &host,
+                "PaymentAdminReadRuntime",
+                "CommercePaymentReadRuntime",
+            )?
         };
+        let order_reads = if let Some(port) = payment_bindings.order_read() {
+            rustok_payment::PaymentOrderReadRuntime::new(port)
+        } else if let Some(runtime) = retained.as_ref() {
+            rustok_payment::PaymentOrderReadRuntime::new(runtime.order_read_port())
+        } else {
+            require_host_runtime::<rustok_payment::PaymentOrderReadRuntime>(
+                &host,
+                "PaymentOrderReadRuntime",
+                "CommercePaymentReadRuntime",
+            )?
+        };
+        let cart_reads = if let Some(port) = payment_bindings.cart_read() {
+            rustok_payment::PaymentCartReadRuntime::new(port)
+        } else if let Some(runtime) = retained.as_ref() {
+            rustok_payment::PaymentCartReadRuntime::new(runtime.cart_read_port())
+        } else {
+            require_host_runtime::<rustok_payment::PaymentCartReadRuntime>(
+                &host,
+                "PaymentCartReadRuntime",
+                "CommercePaymentReadRuntime",
+            )?
+        };
+        let runtime = CommercePaymentReadRuntime::new(admin_reads, order_reads, cart_reads);
         server.shared_insert(runtime.clone());
         host.with_shared_value(runtime)
     };
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
-        let runtime = match host
-            .shared_get::<rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime>()
-            .or_else(|| {
-                server
-                    .shared_get::<rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime>()
-            }) {
-            Some(runtime) => runtime,
-            None => {
-                let collection_create_or_reuse =
-                    require_shared::<rustok_payment::PaymentCollectionRuntime>(
-                        server,
-                        "PaymentCollectionRuntime",
-                        "CommercePaymentCommandRuntime",
-                    )?;
-                let collection_commands =
-                    require_shared::<rustok_payment::PaymentAdminCollectionCommandRuntime>(
-                        server,
-                        "PaymentAdminCollectionCommandRuntime",
-                        "CommercePaymentCommandRuntime",
-                    )?;
-                let refund_commands =
-                    require_shared::<rustok_payment::PaymentAdminRefundCommandRuntime>(
-                        server,
-                        "PaymentAdminRefundCommandRuntime",
-                        "CommercePaymentCommandRuntime",
-                    )?;
-                rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::new(
-                    collection_create_or_reuse,
-                    collection_commands,
-                    refund_commands,
-                )
-            }
+        use rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime;
+
+        let retained = host
+            .shared_get::<CommercePaymentCommandRuntime>()
+            .or_else(|| server.shared_get::<CommercePaymentCommandRuntime>());
+        let collection_create_or_reuse = if let Some(port) = payment_bindings.collection() {
+            rustok_payment::PaymentCollectionRuntime::new(port)
+        } else if let Some(runtime) = retained.as_ref() {
+            rustok_payment::PaymentCollectionRuntime::new(runtime.collection_create_or_reuse_port())
+        } else {
+            require_host_runtime::<rustok_payment::PaymentCollectionRuntime>(
+                &host,
+                "PaymentCollectionRuntime",
+                "CommercePaymentCommandRuntime",
+            )?
         };
+        let collection_commands = if let Some(port) = payment_bindings.admin_collection_commands() {
+            rustok_payment::PaymentAdminCollectionCommandRuntime::new(port)
+        } else if let Some(runtime) = retained.as_ref() {
+            rustok_payment::PaymentAdminCollectionCommandRuntime::new(
+                runtime.collection_command_port(),
+            )
+        } else {
+            require_host_runtime::<rustok_payment::PaymentAdminCollectionCommandRuntime>(
+                &host,
+                "PaymentAdminCollectionCommandRuntime",
+                "CommercePaymentCommandRuntime",
+            )?
+        };
+        let refund_commands = if let Some(port) = payment_bindings.admin_refund_commands() {
+            rustok_payment::PaymentAdminRefundCommandRuntime::new(port)
+        } else if let Some(runtime) = retained.as_ref() {
+            rustok_payment::PaymentAdminRefundCommandRuntime::new(runtime.refund_command_port())
+        } else {
+            require_host_runtime::<rustok_payment::PaymentAdminRefundCommandRuntime>(
+                &host,
+                "PaymentAdminRefundCommandRuntime",
+                "CommercePaymentCommandRuntime",
+            )?
+        };
+        let runtime = CommercePaymentCommandRuntime::new(
+            collection_create_or_reuse,
+            collection_commands,
+            refund_commands,
+        );
         server.shared_insert(runtime.clone());
         host.with_shared_value(runtime)
     };
@@ -277,7 +316,10 @@ pub fn attach_commerce_provider_registries(
     #[cfg(all(feature = "mod-commerce", feature = "mod-fulfillment"))]
     let host = {
         let runtime = host
-            .shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()
+            .shared_get::<rustok_fulfillment_ports::ShippingOptionAdminCommandBinding>()
+            .and_then(|binding| binding.writer())
+            .map(rustok_fulfillment::ShippingOptionAdminCommandRuntime::from_module_writer)
+            .or_else(|| host.shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>())
             .or_else(|| {
                 server.shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()
             })
@@ -305,9 +347,18 @@ pub fn attach_commerce_provider_registries(
     };
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-order"))]
+    let order_bindings = host
+        .shared_get::<rustok_order_ports::OrderCommerceBinding>()
+        .unwrap_or_default();
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-order"))]
     let host = {
-        let runtime = match host
-            .shared_get::<rustok_commerce::graphql_runtime::CommerceOrderReadRuntime>()
+        let runtime = match order_bindings
+            .read()
+            .map(rustok_commerce::graphql_runtime::CommerceOrderReadRuntime::new)
+            .or_else(|| {
+                host.shared_get::<rustok_commerce::graphql_runtime::CommerceOrderReadRuntime>()
+            })
             .or_else(|| {
                 server.shared_get::<rustok_commerce::graphql_runtime::CommerceOrderReadRuntime>()
             }) {
@@ -324,17 +375,19 @@ pub fn attach_commerce_provider_registries(
                         server.db_clone(),
                         event_bus,
                     );
-                server.shared_insert(runtime.clone());
                 runtime
             }
         };
+        server.shared_insert(runtime.clone());
         host.with_shared_value(runtime)
     };
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-order"))]
     let host = {
-        let runtime = host
-            .shared_get::<rustok_order::OrderAdminCommandRuntime>()
+        let runtime = order_bindings
+            .admin_commands()
+            .map(rustok_order::OrderAdminCommandRuntime::new)
+            .or_else(|| host.shared_get::<rustok_order::OrderAdminCommandRuntime>())
             .or_else(|| server.shared_get::<rustok_order::OrderAdminCommandRuntime>())
             .or_else(|| {
                 server
@@ -357,8 +410,10 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-order"))]
     let host = {
-        let runtime = host
-            .shared_get::<rustok_order::OrderPostOrderCommandRuntime>()
+        let runtime = order_bindings
+            .post_order_commands()
+            .map(rustok_order::OrderPostOrderCommandRuntime::new)
+            .or_else(|| host.shared_get::<rustok_order::OrderPostOrderCommandRuntime>())
             .or_else(|| server.shared_get::<rustok_order::OrderPostOrderCommandRuntime>())
             .or_else(|| {
                 server
@@ -472,9 +527,12 @@ pub fn attach_commerce_provider_registries(
     };
 
     #[cfg(feature = "mod-product")]
-    let product_taxonomy = Some(rustok_distribution::in_process_product_taxonomy_port(
-        server.db_clone(),
-    ));
+    let product_taxonomy = Some(
+        host.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>()
+            .or_else(|| server.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>())
+            .map(|factory| (factory.0)(server.db_clone()))
+            .unwrap_or_else(|| rustok_distribution::in_process_product_taxonomy_port(server.db_clone())),
+    );
 
     #[cfg(feature = "mod-product")]
     let host = {
@@ -689,14 +747,25 @@ pub fn attach_commerce_provider_registries(
     Ok(host)
 }
 
+#[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
+fn require_host_runtime<T: Clone + Send + Sync + 'static>(
+    host: &HostRuntimeContext,
+    dependency: &'static str,
+    consumer: &'static str,
+) -> crate::error::Result<T> {
+    host.shared_get::<T>()
+        .ok_or_else(|| composition_unavailable(dependency, consumer))
+}
+
 /// Reads one boot-owned runtime value that a composite runtime requires.
 ///
 /// A missing dependency is a deployment defect that must surface as a startup
 /// error instead of aborting the process from a request path.
-#[cfg_attr(
-    not(feature = "mod-commerce"),
-    expect(dead_code, reason = "used when commerce composite features are active")
-)]
+#[cfg(all(
+    feature = "mod-marketplace_listing",
+    feature = "mod-marketplace_seller",
+    feature = "mod-product"
+))]
 fn require_shared<T: Clone + Send + Sync + 'static>(
     server: &ServerRuntimeContext,
     dependency: &'static str,
@@ -926,6 +995,39 @@ mod product_catalog_read_port_tests {
     }
 
     #[tokio::test]
+    async fn uses_host_selected_product_taxonomy_factory_before_server_default() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use rustok_product::ports::{ProductTaxonomyPortFactory, SharedProductTaxonomyPort};
+
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+        fn selected_factory(db: sea_orm::DatabaseConnection) -> SharedProductTaxonomyPort {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+            rustok_distribution::in_process_product_taxonomy_port(db)
+        }
+
+        fn server_factory(_: sea_orm::DatabaseConnection) -> SharedProductTaxonomyPort {
+            panic!("the selected host factory must take precedence");
+        }
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        server.shared_insert(ProductTaxonomyPortFactory(server_factory));
+        server.shared_insert(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
+            db.clone(),
+        ))));
+        let host = rustok_api::HostRuntimeContext::new(db)
+            .with_shared_value(ProductTaxonomyPortFactory(selected_factory));
+
+        let attached = attach_commerce_provider_registries(host, &server).unwrap();
+
+        assert_eq!(CALLS.load(Ordering::Relaxed), 1);
+        assert!(attached.shared_get::<rustok_product::ProductCatalogReadRuntime>().is_some());
+        assert!(attached.shared_get::<rustok_product::ProductCatalogCommandRuntime>().is_some());
+    }
+
+    #[tokio::test]
     async fn preserves_host_selected_external_product_catalog_runtime() {
         let db = Database::connect("sqlite::memory:")
             .await
@@ -976,4 +1078,134 @@ fn compose_product_catalog_media_references(
         "Media module is not composed; adding Product images fails closed"
     );
     runtime
+}
+
+#[cfg(all(
+    test,
+    feature = "mod-commerce",
+    feature = "mod-order",
+    feature = "mod-payment"
+))]
+mod native_order_payment_bindings_tests {
+    use super::*;
+    use rustok_api::{PortContext, PortError};
+    use rustok_core::ModuleRuntimeExtensions;
+    use rustok_order_ports::{
+        CancelOrderRequest, DeliverOrderRequest, MarkOrderPaidRequest, OrderAdminCommandPort,
+        OrderCommerceBinding, OrderResponse, ShipOrderRequest,
+    };
+    use rustok_payment_ports::{
+        PaymentCartReadPort, PaymentCollectionResponse, PaymentCommerceBinding,
+        ReusablePaymentCollectionByCartRequest,
+    };
+    use std::sync::Arc;
+
+    struct ExternalPorts;
+
+    #[async_trait::async_trait]
+    impl PaymentCartReadPort for ExternalPorts {
+        async fn find_reusable_collection_by_cart(
+            &self,
+            _: PortContext,
+            _: ReusablePaymentCollectionByCartRequest,
+        ) -> std::result::Result<Option<PaymentCollectionResponse>, PortError> {
+            Err(PortError::unavailable(
+                "test.external_payment",
+                "unavailable",
+            ))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OrderAdminCommandPort for ExternalPorts {
+        async fn mark_paid(
+            &self,
+            _: PortContext,
+            _: MarkOrderPaidRequest,
+        ) -> std::result::Result<OrderResponse, PortError> {
+            unreachable!("registration does not execute commands")
+        }
+        async fn ship(
+            &self,
+            _: PortContext,
+            _: ShipOrderRequest,
+        ) -> std::result::Result<OrderResponse, PortError> {
+            unreachable!("registration does not execute commands")
+        }
+        async fn deliver(
+            &self,
+            _: PortContext,
+            _: DeliverOrderRequest,
+        ) -> std::result::Result<OrderResponse, PortError> {
+            unreachable!("registration does not execute commands")
+        }
+        async fn cancel(
+            &self,
+            _: PortContext,
+            _: CancelOrderRequest,
+        ) -> std::result::Result<OrderResponse, PortError> {
+            unreachable!("registration does not execute commands")
+        }
+    }
+
+    #[tokio::test]
+    async fn public_order_and_payment_bindings_override_cached_runtime_slots() {
+        use rustok_commerce::graphql_runtime::CommercePaymentReadRuntime;
+        use rustok_core::events::TransactionalEventBus;
+        use rustok_order::OrderAdminCommandRuntime;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let server = ServerRuntimeContext::new(
+            db.clone(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let events =
+            TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(db.clone())));
+        server.shared_insert(events.clone());
+        let cached = attach_commerce_provider_registries(
+            HostRuntimeContext::new(db).with_shared_value(events),
+            &server,
+        )
+        .unwrap();
+        assert!(
+            cached
+                .shared_get::<OrderAdminCommandRuntime>()
+                .unwrap()
+                .is_in_process()
+        );
+        let sibling = cached
+            .shared_get::<CommercePaymentReadRuntime>()
+            .unwrap()
+            .admin_read_port();
+
+        let order: Arc<dyn OrderAdminCommandPort> = Arc::new(ExternalPorts);
+        let payment: Arc<dyn PaymentCartReadPort> = Arc::new(ExternalPorts);
+        let mut extensions = ModuleRuntimeExtensions::default();
+        let order_binding = extensions.get_or_insert_with(OrderCommerceBinding::default);
+        order_binding
+            .register_admin_commands(order.clone())
+            .unwrap();
+        assert!(
+            order_binding
+                .register_admin_commands(Arc::new(ExternalPorts))
+                .is_err()
+        );
+        let payment_binding = extensions.get_or_insert_with(PaymentCommerceBinding::default);
+        payment_binding.register_cart_read(payment.clone()).unwrap();
+        assert!(
+            payment_binding
+                .register_cart_read(Arc::new(ExternalPorts))
+                .is_err()
+        );
+
+        let selected =
+            attach_commerce_provider_registries(extensions.apply_to_host_runtime(cached), &server)
+                .unwrap();
+        let order_runtime = selected.shared_get::<OrderAdminCommandRuntime>().unwrap();
+        assert!(!order_runtime.is_in_process());
+        assert!(Arc::ptr_eq(&order, &order_runtime.command_port()));
+        let payment_runtime = selected.shared_get::<CommercePaymentReadRuntime>().unwrap();
+        assert!(Arc::ptr_eq(&payment, &payment_runtime.cart_read_port()));
+        assert!(Arc::ptr_eq(&sibling, &payment_runtime.admin_read_port()));
+    }
 }

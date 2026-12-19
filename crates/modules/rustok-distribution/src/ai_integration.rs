@@ -1,53 +1,23 @@
 //! Admission shared by the embedded AI writer bindings and the Product reader.
 
+pub(super) use rustok_ai::ports::integration::AiIntegration as Integration;
 use rustok_api::{
     HostRuntimeContext, Permission, PortError, SharedStaticModuleSettingsReader,
-    has_effective_permission, module_policy::SharedModuleEffectivePolicyReader,
+    has_effective_permission,
+    module_policy::{SharedActiveModuleCompositionReader, SharedModuleEffectivePolicyReader},
+    tenant_rbac::{PersistedUserAuthority, SharedPersistedUserAuthorityReader},
 };
 #[cfg(any(feature = "mod-blog", feature = "mod-product"))]
 use rustok_api::{PortActorKind, PortContext};
-use sea_orm::DatabaseConnection;
 use uuid::Uuid;
-
-#[derive(Clone, Copy)]
-pub(super) enum Integration {
-    #[cfg(feature = "mod-blog")]
-    Blog,
-    #[cfg(feature = "mod-product")]
-    Product,
-    #[cfg(feature = "mod-media")]
-    Media,
-}
-
-impl Integration {
-    fn declaration(self) -> (&'static str, &'static str, &'static str, &'static str) {
-        match self {
-            #[cfg(feature = "mod-blog")]
-            Self::Blog => ("blog", "blog_drafts", "ai.blog_drafts", "ai_blog_connector"),
-            #[cfg(feature = "mod-product")]
-            Self::Product => (
-                "product",
-                "product_catalog",
-                "ai.product_catalog",
-                "ai_product_connector",
-            ),
-            #[cfg(feature = "mod-media")]
-            Self::Media => (
-                "media",
-                "media_images",
-                "ai.media_images",
-                "ai_media_connector",
-            ),
-        }
-    }
-}
 
 #[derive(Clone)]
 pub(super) struct Admission {
     integration: Integration,
     policy: SharedModuleEffectivePolicyReader,
+    composition: SharedActiveModuleCompositionReader,
     settings: SharedStaticModuleSettingsReader,
-    db: DatabaseConnection,
+    authority: SharedPersistedUserAuthorityReader,
 }
 
 impl Admission {
@@ -58,32 +28,40 @@ impl Admission {
         Some(Self {
             integration,
             policy: context.shared_get()?,
+            composition: context.shared_get()?,
             settings: context.shared_get()?,
-            db: context.db_clone(),
+            authority: context.shared_get()?,
         })
     }
 
-    #[cfg(any(feature = "mod-blog", feature = "mod-product"))]
+    #[cfg(feature = "mod-product")]
     pub(super) async fn admit_request(
         &self,
         context: &PortContext,
         permissions: &[Permission],
         required: &[Permission],
     ) -> Result<(Uuid, Uuid), PortError> {
-        let user = Uuid::parse_str(&context.actor.id)
-            .ok()
-            .filter(|_| context.actor.kind == PortActorKind::User)
-            .ok_or_else(permission_denied)?;
-        let tenant = Uuid::parse_str(&context.tenant_id).map_err(|_| {
-            PortError::validation(
-                "ai_integration.invalid_tenant",
-                "A valid tenant is required",
-            )
-        })?;
-        self.admit(tenant, user, permissions, required).await?;
+        let (tenant, user) = request_scope(context)?;
+        self.authorize(tenant, user, permissions, required, false)
+            .await?;
         Ok((tenant, user))
     }
 
+    #[cfg(feature = "mod-blog")]
+    pub(super) async fn admit_request_with_role(
+        &self,
+        context: &PortContext,
+        permissions: &[Permission],
+        required: &[Permission],
+    ) -> Result<String, PortError> {
+        let (tenant, user) = request_scope(context)?;
+        self.authorize(tenant, user, permissions, required, true)
+            .await?
+            .role_slug
+            .ok_or_else(blog_scope_unavailable)
+    }
+
+    #[cfg(feature = "mod-media")]
     pub(super) async fn admit(
         &self,
         tenant: Uuid,
@@ -91,6 +69,19 @@ impl Admission {
         permissions: &[Permission],
         required: &[Permission],
     ) -> Result<(), PortError> {
+        self.authorize(tenant, user, permissions, required, false)
+            .await
+            .map(|_| ())
+    }
+
+    async fn authorize(
+        &self,
+        tenant: Uuid,
+        user: Uuid,
+        permissions: &[Permission],
+        required: &[Permission],
+        include_role: bool,
+    ) -> Result<PersistedUserAuthority, PortError> {
         let grants_all = |grants: &[Permission]| {
             required
                 .iter()
@@ -99,11 +90,17 @@ impl Admission {
         if tenant.is_nil() || user.is_nil() || !grants_all(permissions) {
             return Err(permission_denied());
         }
-        let (owner, field, default_key, retired) = self.integration.declaration();
+        let (owner, retired, default_key) = self.integration.composition_keys();
         let unavailable = || {
             PortError::unavailable(
                 "ai_integration.disabled",
                 "AI integration is unavailable for this tenant",
+            )
+        };
+        let transition = || {
+            PortError::unavailable(
+                "ai_integration.transition_required",
+                "A retired AI integration still requires reconciliation",
             )
         };
         let policy = self
@@ -121,68 +118,83 @@ impl Admission {
             return Err(unavailable());
         }
 
-        let composition = rustok_modules::ModuleControlPlane::new(self.db.clone())
-            .composition()
-            .active_snapshot()
-            .await
-            .map_err(|_| unavailable())?;
-        let manifest = &composition.manifest;
-        if manifest["modules"].get(retired).is_some()
-            || self.settings.0.settings(tenant, retired).await?.is_some()
-        {
-            return Err(PortError::unavailable(
-                "ai_integration.transition_required",
-                "A retired AI integration still requires reconciliation",
-            ));
+        let profile = self
+            .composition
+            .0
+            .integration_profile(owner, retired, default_key)
+            .await;
+        let profile = match profile {
+            Ok(profile) => profile,
+            Err(error) if error.code == "modules.integration_defaults_invalid" => {
+                // Preserve the unresolved-installation gate even when the defaults are malformed.
+                if self.settings.0.settings(tenant, retired).await?.is_some() {
+                    return Err(transition());
+                }
+                return Err(PortError::unavailable(
+                    "ai_integration.settings_invalid",
+                    "AI integration settings are invalid",
+                ));
+            }
+            Err(_) => return Err(unavailable()),
+        };
+        if profile.retired_selected || self.settings.0.settings(tenant, retired).await?.is_some() {
+            return Err(transition());
         }
-        if !manifest["modules"]["ai"].is_object() || !manifest["modules"][owner].is_object() {
+        if !profile.ai_selected || !profile.owner_selected {
             return Err(unavailable());
         }
-        let defaults = &manifest["settings"]["integration_defaults"];
-        let invalid = || {
-            PortError::unavailable(
-                "ai_integration.settings_invalid",
-                "AI integration settings are invalid",
-            )
-        };
-        if !defaults.is_null() && !defaults.is_object() {
-            return Err(invalid());
-        }
-        let inherited = match defaults.get(default_key) {
-            None => false,
-            Some(value) => value.as_bool().ok_or_else(invalid)?,
-        };
         let settings = self.settings.0.settings(tenant, "ai").await?;
-        let values = settings
-            .as_ref()
-            .map(|row| row.settings.as_object().ok_or_else(invalid))
-            .transpose()?;
-        let enabled = match values.and_then(|fields| fields.get(field)) {
-            None => inherited,
-            Some(value) => match value.as_str() {
-                Some("inherit") => inherited,
-                Some("enabled") => true,
-                Some("disabled") => false,
-                _ => return Err(invalid()),
-            },
-        };
-        if !enabled {
+        if !self.integration.enabled(
+            settings.as_ref().map(|row| &row.settings),
+            profile.default_enabled.unwrap_or(false),
+        )? {
             return Err(unavailable());
         }
 
-        let current = rustok_rbac::resolve_persisted_permissions_on(&self.db, &tenant, &user)
+        let current = self
+            .authority
+            .0
+            .read(tenant, user, include_role)
             .await
-            .map_err(|_| {
+            .map_err(|error| {
+                #[cfg(feature = "mod-blog")]
+                if include_role && error.code == "rbac.persisted_role_unavailable" {
+                    return blog_scope_unavailable();
+                }
+                let _ = error;
                 PortError::unavailable(
                     "ai_integration.grants_unavailable",
                     "Current grants are unavailable",
                 )
             })?;
-        if !grants_all(&current) {
+        if !grants_all(&current.permissions) {
             return Err(permission_denied());
         }
-        Ok(())
+        Ok(current)
     }
+}
+
+#[cfg(any(feature = "mod-blog", feature = "mod-product"))]
+fn request_scope(context: &PortContext) -> Result<(Uuid, Uuid), PortError> {
+    let user = Uuid::parse_str(&context.actor.id)
+        .ok()
+        .filter(|_| context.actor.kind == PortActorKind::User)
+        .ok_or_else(permission_denied)?;
+    let tenant = Uuid::parse_str(&context.tenant_id).map_err(|_| {
+        PortError::validation(
+            "ai_integration.invalid_tenant",
+            "A valid tenant is required",
+        )
+    })?;
+    Ok((tenant, user))
+}
+
+#[cfg(feature = "mod-blog")]
+fn blog_scope_unavailable() -> PortError {
+    PortError::unavailable(
+        "blog.editorial_scope_unavailable",
+        "Blog scope is unavailable",
+    )
 }
 
 fn permission_denied() -> PortError {
@@ -195,7 +207,7 @@ fn permission_denied() -> PortError {
 #[cfg(test)]
 pub(super) mod fixtures {
     use super::*;
-    use sea_orm::{ConnectionTrait, DbBackend, Statement, Value};
+    use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
 
     pub(crate) async fn execute(
         db: &DatabaseConnection,
@@ -288,8 +300,19 @@ pub(super) mod fixtures {
         }
     }
 
-    pub(crate) fn settings(db: &DatabaseConnection) -> SharedStaticModuleSettingsReader {
-        rustok_modules::DatabaseStaticModuleSettingsReader::shared(db.clone())
+    pub(crate) fn owner_readers(
+        host: HostRuntimeContext,
+        db: &DatabaseConnection,
+    ) -> HostRuntimeContext {
+        host.with_shared_value(rustok_modules::DatabaseStaticModuleSettingsReader::shared(
+            db.clone(),
+        ))
+        .with_shared_value(
+            rustok_modules::DatabaseActiveModuleCompositionReader::shared(db.clone()),
+        )
+        .with_shared_value(rustok_rbac::DatabasePersistedUserAuthorityReader::shared(
+            db.clone(),
+        ))
     }
 
     pub(crate) async fn set_intent(

@@ -20,6 +20,7 @@ const harness = read(
 const reviewedPublish = read(
   "crates/modules/rustok-pages/src/services/page/reviewed_publish.rs",
 );
+const persistence = read("crates/modules/rustok-pages/src/services/page/persistence.rs");
 const rollback = read("crates/modules/rustok-pages/src/services/page/rollback.rs");
 const transactionalBus = read("crates/libs/rustok-core/src/events/transactional.rs");
 const outboxTransport = read("crates/libs/rustok-outbox-storage/src/transport.rs");
@@ -244,12 +245,27 @@ const publishOwner = sliceBetween(
 requireOrder(
   publishOwner,
   [
-    "let txn = self.begin_page_write_transaction().await?;",
+    "let txn = self.begin_page_settings_write_transaction().await?;",
     "DomainEvent::NodePublished",
     "insert_publish_operation_in_tx(",
     "txn.commit().await?;",
   ],
   "production publish event receipt commit ordering",
+);
+if (!/\.publish_in_tx\s*\(\s*&txn,\s*tenant_id,\s*security\.user_id,\s*DomainEvent::NodePublished\b/.test(publishOwner)
+    || !/insert_publish_operation_in_tx\s*\(\s*&txn,/.test(publishOwner)) {
+  failures.push("production publish must write its outbox event and receipt in the publishing transaction");
+}
+const settingsTransaction = sliceBetween(
+  persistence,
+  "async fn begin_page_settings_write_transaction(",
+  "async fn begin_page_write_with_postgres_isolation(",
+  "production settings transaction",
+);
+requireText(
+  settingsTransaction,
+  "begin_page_write_with_postgres_isolation(Some(IsolationLevel::ReadCommitted))",
+  "production publish observes current settings after the PostgreSQL gate",
 );
 for (const forbidden of ["CacheService", "PagesCacheReadRuntime", "page_cache_namespace"]) {
   forbidText(publishOwner, forbidden, "production publish inline cache boundary");

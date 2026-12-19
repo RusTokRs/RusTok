@@ -15,6 +15,7 @@ Leptos admin UI package for the `rustok-commerce` module.
 - Provides native `#[server]` transport helpers for operator-side cart promotion preview/apply over `CartService`, even while the package UI remains focused on shipping-profile ownership.
 - Routes shipping-profile, promotion, and order-change operations through the subdomain files under `admin/src/transport/`; shipping-profile form state/draft policy, promotion/order-change command preparation, optional filter normalization, badge presentation classes, shipping-profile summary, cart-promotion display fallbacks, cart-adjustment view-models, and order-change resolution summary mapping live in the subdomain files under `admin/src/core/`, so the Leptos surface does not call raw `api::*` operations or own parsing/policy helpers for covered flows.
 - Publishes the aggregate post-order change operator surface for exchange/claim order changes created by the return decision tree, while lifecycle mutations stay behind the module-owned native/GraphQL transport facade.
+- Uses the shared Rust design-system input and buttons for the read-only checkout reconciliation journal and queue. Enter a checkout operation UUID or select one from the queue to view its journal.
 - Participates in the manifest-driven admin composition path through `rustok-module.toml`.
 - No longer carries product CRUD; that catalog UI now lives in `rustok-product/admin`.
 - Ships package-owned `admin/locales/en.ftl` and `admin/locales/ru.ftl` bundles declared through `[provides.admin_ui.i18n]`.
