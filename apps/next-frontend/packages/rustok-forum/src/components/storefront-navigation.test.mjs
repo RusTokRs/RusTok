@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { forumCategoryHref, forumCategoryContext, forumReplyHref, normalizeForumTagId } from './category-route.ts';
+import { readFileSync } from 'node:fs';
+import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumReplyHref, forumTagHref, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadOutline, threadReplyAnchor } from './thread-outline.ts';
 
@@ -47,6 +48,25 @@ test('reply permalinks use the owner route and normalize validated UUID anchors'
   assert.equal(isForumReplyId('00000000-0000-0000-0000-000000000000'), false);
   assert.equal(focusForumReplyPost(id, null), false);
   assert.equal(focusForumReplyPost(id + ']", *', { querySelector: () => assert.fail('invalid selectors must not be evaluated') }), false);
+});
+
+test('category links keep a validated tag separate from canonical identity', () => {
+  const id = '550e8400-e29b-41d4-a716-446655440000';
+  const base = '/ru/modules/forum';
+  const category = { id: 'my-category', effectiveLocale: 'ru', slug: 'releases' };
+  const path = '/ru/forum/c/releases';
+  assert.equal(forumCategoryLink(category, base, id), `${path}?tag=${id}`);
+  assert.equal(forumCategoryLink(category, base), path);
+  assert.equal(forumCategoryLink({ ...category, slug: '' }, base, id), `${base}?category=my-category&tag=${id}`);
+  assert.equal(forumTagHref(`${path}?tag=old&view=topics&tag=other#feed`, id.toUpperCase()), `${path}?tag=${id}&view=topics#feed`);
+  assert.equal(forumTagHref(path, id + '&topic=other'), path);
+});
+
+test('the category host forwards tag selection through render and canonical redirects', () => {
+  const source = readFileSync(new URL('../../../../src/app/[locale]/forum/c/[slug]/page.tsx', import.meta.url), 'utf8');
+  assert.match(source, /normalizeForumTagId\(typeof tag === 'string'/);
+  assert.match(source, /forumTagHref\(href, tagId\)/);
+  assert.match(source, /renderForumIndex\(locale, \{ category: canonical\.categoryId, tag: tagId \}\)/);
 });
 
 test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {

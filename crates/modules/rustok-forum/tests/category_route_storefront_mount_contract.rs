@@ -22,7 +22,7 @@ fn category_cards_emit_canonical_locale_slug_routes() {
         "item.effective_locale.as_str()",
         "item.slug.as_str()",
         "Some(format!(\"/{locale}/forum/c/{slug}\"))",
-        ".unwrap_or_else(|| module_route_base.to_string())",
+        ".unwrap_or(module_route_base)",
     ] {
         assert!(
             core.contains(marker),
@@ -42,7 +42,8 @@ fn rust_storefront_mount_executes_transport_decision_without_storage_access() {
         "ForumCategoryHostAction::Redirect",
         "StatusCode::NOT_FOUND",
         "StatusCode::SERVICE_UNAVAILABLE",
-        "private_permanent_redirect(location.as_str())",
+        "private_permanent_redirect(crate::locale_urls::presentation_location(",
+        "query_params.get(\"tag\").and_then(|tag| forum_query_uuid(tag))",
         "query_params.insert(\"category\".to_string(), category_id)",
         "query_params.remove(\"topic\")",
         "fn safe_route_segment(segment: &str) -> bool",

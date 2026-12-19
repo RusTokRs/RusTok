@@ -5,7 +5,7 @@ use crate::model::{
     StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind,
     StorefrontForumSavedQuoteReference,
 };
-use rustok_ui_core::css_hex_accent_class;
+use rustok_ui_core::{apply_ui_query_pairs, css_hex_accent_class};
 use uuid::Uuid;
 
 const FORUM_TOPIC_ROUTE_SHORT_ID_LEN: usize = 16;
@@ -109,12 +109,17 @@ pub fn forum_storefront_category_card_view_model(
     module_route_base: &str,
     item: &crate::model::ForumCategoryListItem,
     selected_category_id: Option<&str>,
+    tag_id: Option<Uuid>,
     labels: &ForumStorefrontCategoryRailLabels,
 ) -> ForumStorefrontCategoryCardViewModel {
     let is_active = selected_category_id == Some(item.id.as_str());
     ForumStorefrontCategoryCardViewModel {
-        href: category_href(item.effective_locale.as_str(), item.slug.as_str())
-            .unwrap_or_else(|| module_route_base.to_string()),
+        href: forum_storefront_tag_href(
+            category_href(item.effective_locale.as_str(), item.slug.as_str())
+                .as_deref()
+                .unwrap_or(module_route_base),
+            tag_id,
+        ),
         is_active,
         container_class: forum_storefront_category_card_class(is_active),
         accent_class: forum_storefront_accent_class(item.color.as_deref()),
@@ -169,6 +174,14 @@ pub fn category_href(locale: &str, slug: &str) -> Option<String> {
     let locale = normalize_route_locale(locale)?;
     let slug = normalize_route_slug(slug)?;
     Some(format!("/{locale}/forum/c/{slug}"))
+}
+
+/// Carry only a validated tag on an already admitted local route.
+pub fn forum_storefront_tag_href(href: &str, tag: Option<Uuid>) -> String {
+    match tag.filter(|id| !id.is_nil()) {
+        Some(id) => apply_ui_query_pairs(href, &[("tag", Some(id.to_string()))]),
+        None => href.to_owned(),
+    }
 }
 
 /// Derive navigation only from categories already admitted for this viewer.
@@ -265,7 +278,8 @@ pub(crate) fn thread_reply_index(post: NonZeroUsize) -> Option<usize> {
     post.get().checked_sub(2)
 }
 
-pub(crate) fn forum_query_uuid(value: &str) -> Option<Uuid> {
+/// Parse the canonical hyphenated non-nil ID accepted in Forum query parameters.
+pub fn forum_query_uuid(value: &str) -> Option<Uuid> {
     let id = Uuid::parse_str(value).ok()?;
     (!id.is_nil() && id.to_string().eq_ignore_ascii_case(value)).then_some(id)
 }
@@ -467,6 +481,26 @@ pub fn forum_storefront_topic_accepts_reply(status: &str, is_locked: bool) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forum_tag_navigation_keeps_canonical_path_and_other_query_state() {
+        let href = "/ru/forum/c/releases";
+        let id = forum_query_uuid("550E8400-E29B-41D4-A716-446655440000").unwrap();
+        assert_eq!(
+            forum_storefront_tag_href(href, Some(id)),
+            format!("{href}?tag={id}")
+        );
+        assert_eq!(forum_storefront_tag_href(href, None), href);
+        assert_eq!(forum_storefront_tag_href(href, Some(Uuid::nil())), href);
+        assert_eq!(
+            forum_storefront_tag_href(
+                &format!("{href}?tag=old&view=topics&tag=other#feed"),
+                Some(id),
+            ),
+            format!("{href}?tag={id}&view=topics#feed")
+        );
+        assert!(forum_query_uuid(&format!("{id}&topic=other")).is_none());
+    }
 
     #[test]
     fn composer_gates_reply_on_topic_state() {

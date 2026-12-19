@@ -60,4 +60,4 @@ registerStorefrontModule({
   ),
 });
 
-export { forumCategoryHref } from './components/category-route';
+export { forumCategoryHref, forumTagHref, normalizeForumTagId } from './components/category-route';

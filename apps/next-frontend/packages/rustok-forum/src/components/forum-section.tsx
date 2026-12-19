@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link, { useStorefrontRouter } from '@/shared/locale/shopper-navigation';
-import { forumCategoryContext, forumCategoryLink, normalizeForumTagId } from './category-route';
+import { forumCategoryContext, forumCategoryLink, forumTagHref, normalizeForumTagId } from './category-route';
 import {
   fetchAllStorefrontCategories,
   fetchStorefrontTopics,
@@ -70,6 +70,7 @@ export function ForumSection({
   const normalizedSearchQuery = searchQuery.trim();
   const selectedCategoryId = initialCategoryId;
   const tagId = normalizeForumTagId(initialTagId);
+  const filteredIndexHref = forumTagHref(indexHref, tagId);
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(initialTopicId);
   const feedKey = JSON.stringify([viewerKey, selectedCategoryId, tagId, activeTab, normalizedSearchQuery]);
   const detailKey = `${viewerKey}:${selectedTopicId ?? ''}`;
@@ -322,8 +323,8 @@ export function ForumSection({
   useEffect(() => {
     if (!selectedCategoryId || categoryPage?.key !== viewerKey) return;
     if (categoryPage.items.some((category) => category.id === selectedCategoryId)) return;
-    router.replace(indexHref);
-  }, [categoryPage, viewerKey, selectedCategoryId, indexHref, router]);
+    router.replace(filteredIndexHref);
+  }, [categoryPage, viewerKey, selectedCategoryId, filteredIndexHref, router]);
   useEffect(() => {
     if (!auth) return;
     setTopicsError(null);
@@ -376,12 +377,12 @@ export function ForumSection({
             <div className="max-w-3xl space-y-3">
               <span className="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
                 <span className="h-2 w-2 rounded-full bg-amber-500" />
-                <Link href={indexHref}>{forum('forumIndex')}</Link>
+                <Link href={filteredIndexHref}>{forum('forumIndex')}</Link>
               </span>
               {category && ancestors.length > 0 && (
                 <nav aria-label={forum('categories')} className="flex flex-wrap gap-2 text-sm text-muted-foreground">
                   {ancestors.map(parent => (
-                    <Link key={parent.id} href={forumCategoryLink(parent, indexHref)} className="hover:underline">
+                    <Link key={parent.id} href={forumCategoryLink(parent, indexHref, tagId)} className="hover:underline">
                       {parent.name} <span aria-hidden="true">/</span>
                     </Link>
                   ))}
@@ -433,7 +434,7 @@ export function ForumSection({
               <h2 id="forum-subcategories" className="text-sm font-semibold text-foreground">{forum('subcategories')}</h2>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {children.map(child => (
-                  <Link key={child.id} href={forumCategoryLink(child, indexHref)} lang={child.effectiveLocale} dir="auto"
+                  <Link key={child.id} href={forumCategoryLink(child, indexHref, tagId)} lang={child.effectiveLocale} dir="auto"
                     className="rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
                     <span className="text-sm font-semibold">{child.name}</span>
                     {child.description && <p className="mt-1 text-xs text-muted-foreground">{child.description}</p>}
@@ -446,7 +447,7 @@ export function ForumSection({
           {tagId && (
             <p className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
               <span>{forum('tagFilter')}</span>
-              <Link href={indexHref} className="text-primary underline">{forum('clearTag')}</Link>
+              <Link href={category ? forumCategoryLink(category, indexHref) : indexHref} className="text-primary underline">{forum('clearTag')}</Link>
             </p>
           )}
 
@@ -471,6 +472,7 @@ export function ForumSection({
                 categories={categories}
                 total={categoriesTotal}
                 indexHref={indexHref}
+                tagId={tagId}
               />
             </div>
           ) : (
@@ -480,6 +482,7 @@ export function ForumSection({
                 total={categoriesTotal}
                 selectedCategoryId={selectedCategoryId}
                 indexHref={indexHref}
+                tagId={tagId}
                 onSwitchToOverview={() => setActiveView('categories')}
               />
 

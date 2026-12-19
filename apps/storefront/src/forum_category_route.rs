@@ -4,6 +4,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use rustok_forum_storefront::{
     StorefrontForumCategoryRouteDisposition, StorefrontForumCategoryRouteResolution,
+    core::{forum_query_uuid, forum_storefront_tag_href},
 };
 use rustok_web::CspNonce;
 
@@ -62,9 +63,18 @@ pub(crate) async fn render_forum_category_route_response(
         };
 
     match forum_category_host_action(requested_path.as_str(), &resolution) {
-        ForumCategoryHostAction::Redirect(location) => private_permanent_redirect(
-            crate::locale_urls::presentation_location(location.as_str(), &effective_locale),
-        ),
+        ForumCategoryHostAction::Redirect(location) => {
+            let location = forum_storefront_tag_href(
+                &location,
+                query_params
+                    .get("tag")
+                    .and_then(|tag| forum_query_uuid(tag)),
+            );
+            private_permanent_redirect(crate::locale_urls::presentation_location(
+                &location,
+                &effective_locale,
+            ))
+        }
         ForumCategoryHostAction::Invalid => private_status_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "Forum category route resolution is temporarily unavailable",

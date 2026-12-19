@@ -12,6 +12,7 @@ interface CategoryRailProps {
   selectedCategoryId: string | null;
   onSwitchToOverview?: () => void;
   indexHref: string;
+  tagId?: string;
 }
 
 function colorToBgClass(color?: string | null): string {
@@ -36,6 +37,7 @@ export function CategoryRail({
   selectedCategoryId,
   onSwitchToOverview,
   indexHref,
+  tagId,
 }: CategoryRailProps) {
   const forum = useTranslations('Forum');
   return (
@@ -94,7 +96,7 @@ export function CategoryRail({
           return (
             <Link
               key={category.id}
-              href={forumCategoryLink(category, indexHref)}
+              href={forumCategoryLink(category, indexHref, tagId)}
               aria-current={isSelected ? 'page' : undefined}
               className={`relative block w-full text-left overflow-hidden rounded-[1.35rem] border p-4 transition ${
                 isSubcategory ? 'ml-3 w-[calc(100%-0.75rem)] border-dashed' : ''

@@ -37,7 +37,10 @@ Both web storefronts forward that ID on the first page and all continuations,
 including the unread feed. The Forum owner filters the existing tenant-scoped
 tag relation before pagination and still applies the current audience policy.
 The displayed label comes from Taxonomy and can change without breaking the link.
-The clear-tag link returns to the section home.
+Category links keep the selected tag across the rail, overview, breadcrumbs,
+and subcategories. A category alias redirect preserves only the validated tag
+on the admitted path. Clearing the tag keeps the current category; clearing it
+from the all-category feed returns to the section home.
 
 The new-topic composer accepts optional comma-separated tag names. Tag text
 follows the same category-scoped draft as the title and body, and a rejected

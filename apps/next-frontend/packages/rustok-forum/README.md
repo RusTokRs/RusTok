@@ -4,6 +4,10 @@ Next.js storefront package for RusToK community forum discussions, topic feeds, 
 
 ## Features
 
+A tagged feed can be narrowed by category or subcategory. Category links and
+alias redirects retain the validated `?tag=<uuid>` filter, and clearing the
+tag leaves the current category open.
+
 - **Storefront Slot Registration:** Registers `forum-discussions` into `home:afterHero` slot (`order: 30`) via `@/modules/registry`.
 - **Hierarchical Categories:** Recursive category hierarchy with section total aggregation, category rail, and overview cards (`CategoryOverview`, `CategoryRail`).
 - **Topic Feeds & Read States:** Feeds (`TopicFeed`) supporting unread filtering, status badge labels (`TopicStatusLabel`), and automated read receipts (`markForumTopicRead`).

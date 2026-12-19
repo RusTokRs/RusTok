@@ -56,7 +56,7 @@ for (const marker of [
   "item.effective_locale.as_str()",
   "item.slug.as_str()",
   "Some(format!(\"/{locale}/forum/c/{slug}\"))",
-  ".unwrap_or_else(|| module_route_base.to_string())",
+  ".unwrap_or(module_route_base)",
 ]) {
   requireText(source.core, marker, paths.core);
 }
@@ -87,7 +87,8 @@ for (const marker of [
   "ForumCategoryHostAction::Invalid",
   "StatusCode::NOT_FOUND",
   "StatusCode::SERVICE_UNAVAILABLE",
-  "private_permanent_redirect(location.as_str())",
+  "private_permanent_redirect(crate::locale_urls::presentation_location(",
+  "query_params.get(\"tag\").and_then(|tag| forum_query_uuid(tag))",
   "query_params.insert(\"category\".to_string(), category_id)",
   "query_params.remove(\"topic\")",
   "fetch_seo_page_context(",

@@ -8,6 +8,19 @@ export function normalizeForumTagId(value: string | null | undefined): string | 
     ? value.toLowerCase() : undefined;
 }
 
+/** Carry only the validated tag on an already admitted local route. */
+export function forumTagHref(href: string, value: string | null | undefined): string {
+  const tagId = normalizeForumTagId(value);
+  if (!tagId) return href;
+  const fragment = href.indexOf('#');
+  const path = fragment < 0 ? href : href.slice(0, fragment);
+  const suffix = fragment < 0 ? '' : href.slice(fragment);
+  const query = path.indexOf('?');
+  const params = new URLSearchParams(query < 0 ? '' : path.slice(query + 1));
+  params.set('tag', tagId);
+  return `${query < 0 ? path : path.slice(0, query)}?${params}${suffix}`;
+}
+
 const ROUTE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function validForumRouteSegments(locale: string, slug: string): boolean {
@@ -49,7 +62,8 @@ export function forumCategoryContext(items: ForumCategoryListItem[], id: string 
   };
 }
 
-export function forumCategoryLink(category: ForumCategoryListItem, indexHref: string): string {
-  return forumCategoryHref(category.effectiveLocale, category.slug) ??
+export function forumCategoryLink(category: ForumCategoryListItem, indexHref: string, tagId?: string): string {
+  const href = forumCategoryHref(category.effectiveLocale, category.slug) ??
     `${indexHref}?category=${encodeURIComponent(category.id)}`;
+  return forumTagHref(href, tagId);
 }

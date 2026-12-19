@@ -8,6 +8,9 @@ on:
     paths:
       - "crates/modules/rustok-forum/**"
       - "apps/next-frontend/packages/rustok-forum/**"
+      - "apps/next-frontend/src/app/*/forum/c/**"
+      - "apps/storefront/src/forum_category_route.rs"
+      - "scripts/verify/verify-forum-category-route-storefront-mount.mjs"
       - "scripts/verify/verify-forum-reply-anchor-consumer.mjs"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -16,6 +19,9 @@ on:
     paths:
       - "crates/modules/rustok-forum/**"
       - "apps/next-frontend/packages/rustok-forum/**"
+      - "apps/next-frontend/src/app/*/forum/c/**"
+      - "apps/storefront/src/forum_category_route.rs"
+      - "scripts/verify/verify-forum-category-route-storefront-mount.mjs"
       - "scripts/verify/verify-forum-reply-anchor-consumer.mjs"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -65,6 +71,7 @@ jobs:
         run: |
           node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/components/{storefront-navigation,thread-navigation,thread-paging,use-thread-navigation}.test.mjs
           node scripts/verify/verify-forum-reply-anchor-consumer.mjs
+          node scripts/verify/verify-forum-category-route-storefront-mount.mjs
       - name: Test forum tag selection forwarding
         run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,components/topic-feed-selection}.test.mjs
 
@@ -138,6 +145,12 @@ jobs:
         run: |
           cargo +1.100.1 test --locked -p rustok-forum --test topic_owner_audience_read_sqlite tag_filter 2>&1 | tee "$RUNNER_TEMP/forum-tags.log"
           cargo +1.100.1 test --locked -p rustok-forum --test storefront_topic_list_graphql_contract 2>&1 | tee -a "$RUNNER_TEMP/forum-tags.log"
+      - name: Test forum category and tag navigation
+        id: category-navigation
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_tag_navigation 2>&1 | tee "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 test --locked -p rustok-forum --test category_route_storefront_mount_contract 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
       # Publish bounded diagnostics through the GitHub API, since Actions log
       # downloads can be inaccessible from restricted authoring environments.
       # This reports actual step outcomes and cannot turn a failed job green.
@@ -152,7 +165,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, subprocess
           steps = json.loads(os.environ["STEP_OUTCOMES"])
-          for key in ("format", "compile", "clippy", "units", "manifest", "creates", "seo", "storefront", "composer", "tags"):
+          for key in ("format", "compile", "clippy", "units", "manifest", "creates", "seo", "storefront", "composer", "tags", "category-navigation"):
               outcome = steps.get(key, {}).get("outcome", "skipped")
               log = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"forum-{key}.log"
               text = log.read_text(errors="replace") if log.exists() else "Command did not run."
