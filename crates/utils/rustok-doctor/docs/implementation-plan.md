@@ -414,9 +414,10 @@ target work and evidence, not functionality that already exists.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Latest implementation slice: D05.2 event/cache line-key corpus comparison
-  (see D05.2). D04 and D05.2 acceptance remain pending. Next: review the
-  D05.2 corpus output, classify observed deltas, and find actual production
-  positives before making any producer decision.
+  (see D05.2). Its first CI observation found no deltas on six inputs;
+  positive production coverage is still missing. Next: broaden the targeted
+  production witness search before making any producer decision. D04 and
+  D05.2 acceptance remain pending.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1597,9 +1598,16 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   scan (7,707 files, one AST parse failure). This baseline is neither a
   guarantee of absence nor a substitute for the paired observation. The
   locked Doctor test-target compile check, scoped remediation gate
-  (all-targets Clippy), and diff check passed. Tests were not run locally;
-  paired corpus execution is pending CI. Input main:
-  `d9e8bb602e0c75412f5e47344c766fd15823c63f`.
+  (all-targets Clippy), and diff check passed. Tests were not run locally.
+  Input main: `d9e8bb602e0c75412f5e47344c766fd15823c63f`.
+  CI run `50471671740` (Doctor job `155734149682`, integration
+  `97501d31`) passed the locked Doctor suite (487 passed, three ignored)
+  and the paired corpus observation. Both analyzers reported zero findings
+  across the six inputs (five production files and one test-path control).
+  All 12 file/group comparisons had complete modeled analysis, no parse
+  failure and no invalid evidence. All three new fixture regressions
+  passed; the new-hygiene gate was skipped. The corpus confirms negative
+  observations only; no production positive, semantic parity or cutover.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
