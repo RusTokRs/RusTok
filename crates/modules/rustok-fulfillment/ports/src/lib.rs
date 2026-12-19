@@ -1,4 +1,16 @@
-//! Fulfillment-owned contracts for reading shipping options without the module runtime.
+//! Fulfillment-owned shipping option and shipment read contracts.
+
+mod lifecycle_read;
+mod lifecycle_status;
+
+pub use lifecycle_read::{
+    FindLatestFulfillmentByOrderProjectionRequest, FulfillmentItemResponse,
+    FulfillmentLifecycleReadBinding, FulfillmentProjectionPage, FulfillmentReadPort,
+    FulfillmentReconciliationOperation, FulfillmentResponse, ListFulfillmentProjectionsRequest,
+    ListFulfillmentReconciliationRequest, ReadFulfillmentProjectionRequest,
+};
+
+pub use lifecycle_status::FulfillmentStatusKind;
 
 use std::sync::Arc;
 

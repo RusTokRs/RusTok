@@ -8,13 +8,12 @@ use rustok_api::{AuthContext, PortActor, RequestContext, graphql::GraphqlRuntime
 use rustok_cart::CartStorefrontPort;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{
-    FulfillmentReadPort,
     ShippingOptionAdminCommandRuntime,
     in_process_fulfillment_read_port,
     in_process_shipping_option_admin_read_port,
     in_process_shipping_option_read_port,
 };
-use rustok_fulfillment_ports::{ShippingOptionAdminReadPort, ShippingOptionReadPort};
+use rustok_fulfillment_ports::{FulfillmentReadPort, ShippingOptionAdminReadPort, ShippingOptionReadPort};
 use rustok_order::OrderPostOrderCommandRuntime;
 use rustok_order::{OrderAdminCommandRuntime, OrderReadPort, in_process_order_read_port};
 use rustok_payment::providers::PaymentProviderRegistry;
@@ -24,6 +23,7 @@ use rustok_product::{
 use sea_orm::DatabaseConnection;
 
 mod fulfillment_commands;
+mod fulfillment_lifecycle_reads;
 mod payment_commands;
 mod payment_reads;
 mod shipping_option_reads;
@@ -86,6 +86,12 @@ pub struct CommerceFulfillmentLifecycleReadRuntime {
 impl CommerceFulfillmentLifecycleReadRuntime {
     pub fn new(fulfillment_reads: Arc<dyn FulfillmentReadPort>) -> Self {
         Self { fulfillment_reads }
+    }
+
+    pub fn from_module_reader(reader: Arc<dyn FulfillmentReadPort>) -> Self {
+        Self::new(Arc::new(
+            fulfillment_lifecycle_reads::ScopedFulfillmentReader(reader),
+        ))
     }
 
     pub fn in_process(db: DatabaseConnection) -> Self {

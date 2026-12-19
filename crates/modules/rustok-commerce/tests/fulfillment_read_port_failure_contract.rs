@@ -314,7 +314,9 @@ fn graphql_schema(
         tenant,
         request_context,
         auth,
-        host_runtime(db, fulfillment_port),
+        host_runtime(db, fulfillment_port.clone()).with_shared_value(
+            CommerceFulfillmentLifecycleReadRuntime::from_module_reader(fulfillment_port),
+        ),
     )
 }
 

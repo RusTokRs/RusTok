@@ -291,9 +291,13 @@ pub fn attach_commerce_provider_registries(
     #[cfg(all(feature = "mod-commerce", feature = "mod-fulfillment"))]
     let host = {
         use rustok_commerce::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime;
+        use rustok_fulfillment_ports::FulfillmentLifecycleReadBinding;
 
         let runtime = host
-            .shared_get::<CommerceFulfillmentLifecycleReadRuntime>()
+            .shared_get::<FulfillmentLifecycleReadBinding>()
+            .and_then(|binding| binding.reader())
+            .map(CommerceFulfillmentLifecycleReadRuntime::from_module_reader)
+            .or_else(|| host.shared_get::<CommerceFulfillmentLifecycleReadRuntime>())
             .or_else(|| server.shared_get::<CommerceFulfillmentLifecycleReadRuntime>())
             .unwrap_or_else(|| CommerceFulfillmentLifecycleReadRuntime::in_process(server.db_clone()));
         server.shared_insert(runtime.clone());

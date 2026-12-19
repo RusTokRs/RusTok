@@ -20,6 +20,7 @@ const facade = readCommerceSafeQuerySource(read);
 const shim = readCommerceFulfillmentQueryShimSource(read);
 const graphqlRuntime = read('crates/modules/rustok-commerce/src/graphql_runtime.rs');
 const commerceCargo = read('crates/modules/rustok-commerce/Cargo.toml');
+const lifecycleContract = read('crates/modules/rustok-fulfillment/ports/src/lifecycle_read.rs');
 const lifecycleOwner = read('crates/modules/rustok-fulfillment/src/fulfillment_read.rs');
 const serverComposition = read('apps/server/src/services/commerce_provider_runtime.rs');
 const serverSchema = read('apps/server/src/graphql/schema.rs');
@@ -215,7 +216,7 @@ for (const [source, value, label] of [
   [graphqlRuntime, 'runtime_data.fulfillment_lifecycle_read_runtime()', 'lifecycle scope value'],
   [graphqlRuntime, 'CommerceFulfillmentLifecycleReadRuntime::in_process(db)', 'standalone fallback'],
   [graphqlRuntime, '.shared_get::<CommerceFulfillmentLifecycleReadRuntime>()', 'manifest host selection'],
-  [serverComposition, 'shared_get::<rustok_commerce::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime>()', 'server runtime reuse'],
+  [serverComposition, 'shared_get::<CommerceFulfillmentLifecycleReadRuntime>()', 'server runtime reuse'],
   [serverComposition, 'host.with_shared_value(runtime)', 'host attachment'],
   [commerceCargo, 'tokio.workspace = true', 'task-local dependency'],
 ]) requireText(source, value, label);
@@ -254,7 +255,7 @@ if ((graphqlRuntime.match(/in_process_fulfillment_read_port\(db\)/g) ?? []).leng
 }
 
 for (const [source, value, label] of [
-  [lifecycleOwner, 'pub trait FulfillmentReadPort: Send + Sync {', 'owner lifecycle port'],
+  [lifecycleContract, 'pub trait FulfillmentReadPort: Send + Sync {', 'owner lifecycle port'],
   [lifecycleOwner, 'async fn read_fulfillment_projection(', 'owner lookup'],
   [lifecycleOwner, 'async fn list_fulfillment_projections(', 'owner list'],
   [lifecycleOwner, 'async fn find_latest_fulfillment_by_order_projection(', 'owner latest'],

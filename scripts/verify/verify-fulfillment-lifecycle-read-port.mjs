@@ -17,6 +17,9 @@ const read = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8')
 
 const ownerRoot = read('crates/modules/rustok-fulfillment/src/lib.rs');
 const ownerSource = read('crates/modules/rustok-fulfillment/src/fulfillment_read.rs');
+const contract = read('crates/modules/rustok-fulfillment/ports/src/lifecycle_read.rs');
+const contractRoot = read('crates/modules/rustok-fulfillment/ports/src/lib.rs');
+const contractManifest = read('crates/modules/rustok-fulfillment/ports/Cargo.toml');
 const ownerService = read('crates/modules/rustok-fulfillment/src/services/fulfillment.rs');
 const commerceRuntime = read('crates/modules/rustok-commerce/src/graphql_runtime.rs');
 const hostRuntime = read('apps/server/src/services/commerce_provider_runtime.rs');
@@ -53,8 +56,10 @@ for (const [source, value, label] of [
   [ownerRoot, 'ReadFulfillmentProjectionRequest,', 'read request export'],
   [ownerRoot, 'ListFulfillmentProjectionsRequest,', 'list request export'],
   [ownerRoot, 'FindLatestFulfillmentByOrderProjectionRequest,', 'latest request export'],
-  [ownerRoot, 'in_process_fulfillment_read_port,', 'root factory export'],
-  [ownerSource, 'pub trait FulfillmentReadPort: Send + Sync {', 'owner trait'],
+  [ownerRoot, 'pub use fulfillment_read::{InProcessFulfillmentReadPort, in_process_fulfillment_read_port}', 'root factory export'],
+  [contractRoot, 'FulfillmentLifecycleReadBinding,', 'public registration export'],
+  [contract, 'pub fn register(&mut self, reader: Arc<dyn FulfillmentReadPort>)', 'contract-only reader binding'],
+  [contract, 'pub trait FulfillmentReadPort: Send + Sync {', 'owner trait'],
   [ownerSource, 'impl FulfillmentReadPort for InProcessFulfillmentReadPort', 'adapter implementation'],
   [ownerSource, 'context.require_policy(PortCallPolicy::read())?', 'read policy'],
   [ownerSource, 'async fn execute_fulfillment_read<T, F>', 'read deadline executor'],
@@ -75,7 +80,6 @@ for (const [source, value, label] of [
   [ownerSource, '.find_by_order(tenant_id, request.order_id)', 'latest delegation'],
   [ownerSource, 'PortError::new(kind, code, message, retryable)', 'stable owner error'],
   [ownerService, 'async fn begin_read_transaction(&self)', 'shared lifecycle read snapshot helper'],
-  [ownerService, 'begin_with_config(Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly))', 'repeatable-read read-only snapshot'],
   [ownerService, 'async fn build_fulfillment_responses<C>(', 'batch fulfillment item materialization'],
   [ownerService, 'FulfillmentId.is_in(fulfillment_ids)', 'batch item query'],
   [ownerService, 'order_by_asc(entities::fulfillment_item::Column::CreatedAt)', 'batch item created ordering'],
@@ -83,6 +87,10 @@ for (const [source, value, label] of [
   [ownerService, 'count(&txn)', 'pagination count on snapshot'],
   [ownerService, 'all(&txn)', 'parent/page query on snapshot'],
 ]) requireText(source, value, label);
+
+if (!/begin_with_config\(\s*Some\(IsolationLevel::RepeatableRead\),\s*Some\(AccessMode::ReadOnly\),?\s*\)/.test(ownerService)) {
+  failures.push('owner must open a repeatable-read read-only snapshot');
+}
 
 for (const value of [
   'FulfillmentError::Validation(_)',
@@ -103,13 +111,32 @@ for (const [source, value, label] of [
   [commerceRuntime, 'CURRENT_COMMERCE_FULFILLMENT_LIFECYCLE_READ_RUNTIME', 'GraphQL task-local'],
   [commerceRuntime, 'runtime_data.fulfillment_lifecycle_read_runtime()', 'resolver scope value'],
   [commerceRuntime, '.shared_get::<CommerceFulfillmentLifecycleReadRuntime>()', 'GraphQL host override'],
-  [hostRuntime, '.shared_get::<rustok_commerce::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime>()', 'server runtime reuse'],
-  [hostRuntime, 'rustok_commerce::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime::in_process(', 'server in-process composition'],
+  [hostRuntime, '.shared_get::<FulfillmentLifecycleReadBinding>()', 'public module registration'],
+  [hostRuntime, '.shared_get::<CommerceFulfillmentLifecycleReadRuntime>()', 'server runtime reuse'],
+  [hostRuntime, 'CommerceFulfillmentLifecycleReadRuntime::in_process(', 'server in-process composition'],
   [hostRuntime, 'server.shared_insert(runtime.clone());', 'server cache'],
   [hostRuntime, 'host.with_shared_value(runtime)', 'host attachment'],
   [commerceHttp, 'fn fulfillment_read_port(', 'HTTP port getter'],
   [commerceHttp, '.shared_get::<crate::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime>()', 'HTTP host lookup'],
 ]) requireText(source, value, label);
+
+for (const dependency of ['rustok-commerce', 'rustok-fulfillment', 'sea-orm']) {
+  if (contractManifest.split('\n').some((line) => line.startsWith(dependency + ' ') || line.startsWith(dependency + '='))) {
+    failures.push(`public shipment read contract must not depend on ${dependency}`);
+  }
+}
+
+const lifecycleComposition = between(
+  hostRuntime,
+  'use rustok_fulfillment_ports::FulfillmentLifecycleReadBinding;',
+  'host.with_shared_value(runtime)',
+  'server lifecycle binding',
+);
+const selectedBinding = lifecycleComposition.indexOf('.shared_get::<FulfillmentLifecycleReadBinding>()');
+const fallbackRuntime = lifecycleComposition.indexOf('.shared_get::<CommerceFulfillmentLifecycleReadRuntime>()');
+if (selectedBinding < 0 || fallbackRuntime <= selectedBinding) {
+  failures.push('module-supplied lifecycle binding must precede precomposed server and host readers');
+}
 
 const requiredHttpRuntime =
   /\.shared_get::<crate::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime>\(\)\s*\.ok_or\(\s*CommerceControllerError::MissingHostDependency\(\s*"CommerceFulfillmentLifecycleReadRuntime"\s*,?\s*\)\s*,?\s*\)\?/;
@@ -241,8 +268,8 @@ const ownerReadImplementation = between(
   'fn fulfillment_lifecycle_read_context_facts(',
   'owner read implementation',
 );
-if ((ownerReadImplementation.match(/execute_fulfillment_read\(/g) || []).length !== 3) {
-  failures.push('owner read implementation must enforce the shared deadline executor for all three operations');
+if ((ownerReadImplementation.match(/execute_fulfillment_read\(/g) || []).length !== 4) {
+  failures.push('owner read implementation must enforce the shared deadline executor for all four operations');
 }
 
 const adminList = between(

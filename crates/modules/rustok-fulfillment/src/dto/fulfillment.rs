@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use rustok_api::TenantLocale;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -149,40 +148,6 @@ pub struct CancelFulfillmentInput {
     #[validate(length(max = 500))]
     pub reason: Option<String>,
     pub metadata: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct FulfillmentResponse {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub order_id: Uuid,
-    pub shipping_option_id: Option<Uuid>,
-    pub customer_id: Option<Uuid>,
-    pub status: String,
-    pub carrier: Option<String>,
-    pub tracking_number: Option<String>,
-    pub delivered_note: Option<String>,
-    pub cancellation_reason: Option<String>,
-    pub items: Vec<FulfillmentItemResponse>,
-    pub metadata: Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub shipped_at: Option<DateTime<Utc>>,
-    pub delivered_at: Option<DateTime<Utc>>,
-    pub cancelled_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct FulfillmentItemResponse {
-    pub id: Uuid,
-    pub fulfillment_id: Uuid,
-    pub order_line_item_id: Uuid,
-    pub quantity: i32,
-    pub shipped_quantity: i32,
-    pub delivered_quantity: i32,
-    pub metadata: Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
 }
 
 #[cfg(test)]
