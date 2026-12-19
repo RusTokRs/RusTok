@@ -10,7 +10,7 @@ use sea_orm::prelude::Decimal;
 use sea_orm::{
     AccessMode, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, IsolationLevel, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, Set, Statement, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement, TransactionTrait,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -898,6 +898,57 @@ pub(crate) async fn remove_bundle_item_in_tx(
     Ok(())
 }
 
+impl BundleService {
+    async fn begin_read_snapshot(&self) -> Result<DatabaseTransaction, DbErr> {
+        match self.db.get_database_backend() {
+            DatabaseBackend::Postgres => {
+                self.db
+                    .begin_with_config(
+                        Some(IsolationLevel::RepeatableRead),
+                        Some(AccessMode::ReadOnly),
+                    )
+                    .await
+            }
+            _ => self.db.begin().await,
+        }
+    }
+
+    async fn read_bundle_detail(
+        &self,
+        tenant_id: Uuid,
+        selection: Select<Bundle>,
+        locale: Option<&str>,
+    ) -> BundleResult<Option<BundleDto>> {
+        let txn = self.begin_read_snapshot().await?;
+        let detail = if let Some(bundle) = selection
+            .filter(BundleColumn::TenantId.eq(tenant_id))
+            .one(&txn)
+            .await?
+        {
+            let translations = BundleTranslation::find()
+                .filter(BundleTranslationColumn::BundleId.eq(bundle.id))
+                .all(&txn)
+                .await?;
+            let items = BundleItem::find()
+                .filter(BundleItemColumn::TenantId.eq(tenant_id))
+                .filter(BundleItemColumn::BundleId.eq(bundle.id))
+                .order_by_asc(BundleItemColumn::Position)
+                .all(&txn)
+                .await?;
+            Some(Self::assemble_bundle_dto(
+                bundle,
+                translations,
+                items,
+                locale,
+            ))
+        } else {
+            None
+        };
+        txn.commit().await?;
+        Ok(detail)
+    }
+}
+
 #[async_trait]
 impl BundlePort for BundleService {
     async fn get_bundle(
@@ -906,30 +957,9 @@ impl BundlePort for BundleService {
         id: Uuid,
         locale: Option<&str>,
     ) -> BundleResult<BundleDto> {
-        let bundle = Bundle::find_by_id(id)
-            .filter(BundleColumn::TenantId.eq(tenant_id))
-            .one(&self.db)
+        self.read_bundle_detail(tenant_id, Bundle::find_by_id(id), locale)
             .await?
-            .ok_or(BundleError::NotFound(id))?;
-
-        let translations = BundleTranslation::find()
-            .filter(BundleTranslationColumn::BundleId.eq(id))
-            .all(&self.db)
-            .await?;
-
-        let items = BundleItem::find()
-            .filter(BundleItemColumn::TenantId.eq(tenant_id))
-            .filter(BundleItemColumn::BundleId.eq(id))
-            .order_by_asc(BundleItemColumn::Position)
-            .all(&self.db)
-            .await?;
-
-        Ok(Self::assemble_bundle_dto(
-            bundle,
-            translations,
-            items,
-            locale,
-        ))
+            .ok_or(BundleError::NotFound(id))
     }
 
     async fn get_bundle_by_slug(
@@ -939,32 +969,13 @@ impl BundlePort for BundleService {
         locale: Option<&str>,
     ) -> BundleResult<BundleDto> {
         let slug = normalize_bundle_slug(slug.to_owned())?;
-        let bundle = Bundle::find()
-            .filter(BundleColumn::TenantId.eq(tenant_id))
-            .filter(BundleColumn::Slug.eq(&slug))
-            .one(&self.db)
-            .await?
-            .ok_or_else(|| BundleError::SlugNotFound(slug))?;
-
-        let bundle_id = bundle.id;
-        let translations = BundleTranslation::find()
-            .filter(BundleTranslationColumn::BundleId.eq(bundle_id))
-            .all(&self.db)
-            .await?;
-
-        let items = BundleItem::find()
-            .filter(BundleItemColumn::TenantId.eq(tenant_id))
-            .filter(BundleItemColumn::BundleId.eq(bundle_id))
-            .order_by_asc(BundleItemColumn::Position)
-            .all(&self.db)
-            .await?;
-
-        Ok(Self::assemble_bundle_dto(
-            bundle,
-            translations,
-            items,
+        self.read_bundle_detail(
+            tenant_id,
+            Bundle::find().filter(BundleColumn::Slug.eq(&slug)),
             locale,
-        ))
+        )
+        .await?
+        .ok_or(BundleError::SlugNotFound(slug))
     }
 
     async fn list_bundles(
@@ -1001,17 +1012,7 @@ impl BundlePort for BundleService {
         }
 
         // The count, parent rows and localized composition are one owner read.
-        let txn = match self.db.get_database_backend() {
-            DatabaseBackend::Postgres => {
-                self.db
-                    .begin_with_config(
-                        Some(IsolationLevel::RepeatableRead),
-                        Some(AccessMode::ReadOnly),
-                    )
-                    .await?
-            }
-            _ => self.db.begin().await?,
-        };
+        let txn = self.begin_read_snapshot().await?;
         let paginator = query
             .order_by_desc(BundleColumn::CreatedAt)
             .order_by_desc(BundleColumn::Id)
@@ -1134,19 +1135,12 @@ impl BundlePort for BundleService {
         product_id: Uuid,
         locale: Option<&str>,
     ) -> BundleResult<Option<BundleDto>> {
-        let bundle = Bundle::find()
-            .filter(BundleColumn::TenantId.eq(tenant_id))
-            .filter(BundleColumn::BundleProductId.eq(product_id))
-            .one(&self.db)
-            .await?;
-
-        match bundle {
-            Some(bundle) => self
-                .get_bundle(tenant_id, bundle.id, locale)
-                .await
-                .map(Some),
-            None => Ok(None),
-        }
+        self.read_bundle_detail(
+            tenant_id,
+            Bundle::find().filter(BundleColumn::BundleProductId.eq(product_id)),
+            locale,
+        )
+        .await
     }
 }
 
