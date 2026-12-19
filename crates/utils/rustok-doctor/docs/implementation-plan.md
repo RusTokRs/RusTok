@@ -824,6 +824,25 @@ controls. Seven targeted tests passed. A comparison over Doctor's own
 zero incomplete parses). No application source was scanned or changed,
 and full CI was not run.
 
+#### Production rollout: match literal include occurrences, not surrounding code
+
+Input main: `28662a214dd5865dbde274711a3f310896f48939`. In an isolated
+Git fixture an unchanged literal `include!` appeared new to
+`--only-new --strict` after a helper was added on the same line. Adding
+another include on that line also reported both invocations as new.
+For lexical `P-ZERO-INCLUDE` only, compare the exact invocation already
+in the diagnostic message rather than also comparing its surrounding
+source line. Keep the existing per-file occurrence counts, diagnostic
+identity and displayed source snippet.
+
+The fixture verifies both `--changed` and `--diff HEAD`: an unrelated
+edit now exits 0; a different or additional invocation exits 1 with
+exactly one finding. Adding an identical invocation also produces one
+new occurrence. Advisory patches carry only the new note, apply in
+check-only mode, and leave the source untouched. Five targeted CLI
+tests passed. No rules, gate thresholds, application code or CI
+workflow changed; full CI was not run.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

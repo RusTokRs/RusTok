@@ -115,10 +115,13 @@ name, displayed source text, diagnostic message, severity, and confidence in the
 corresponding file. Distinct diagnostic causes on the same source line do not
 cancel each other, including when a manifest changes or a file moves between crates.
 Line number shifts preserve matches. For the lexical sync-lock-across-await
-diagnostic only, the acquisition line embedded in the message is display
-provenance; the guard name is retained in the baseline cause. The full
-message is unchanged in reports. Identical repeated occurrences are
-interchangeable for this comparison. With `--json`, `baseline.commit` identifies
+diagnostic, the acquisition line embedded in the message is display
+provenance; the guard name is retained in the baseline cause. For
+`P-ZERO-INCLUDE`, the message already contains the matched invocation, so
+unrelated code on its line is not part of the match. A changed invocation
+still counts as new. Displayed snippets and messages are unchanged.
+Identical repeated occurrences are interchangeable for this comparison.
+With `--json`, `baseline.commit` identifies
 the exact comparison commit and `baseline.existing_findings` counts the matches
 omitted before severity and ignore filters. Ordinary diff mode lists the full
 findings for the selected files.

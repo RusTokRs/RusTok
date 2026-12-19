@@ -611,6 +611,18 @@ fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
         (0, finding.message.as_str())
     }
 
+    fn source_identity(finding: &Finding) -> &str {
+        // This lexical rule already includes the exact invocation in its
+        // message. Other code on the same line is not part of that occurrence.
+        if finding.pattern_id == crate::catalog::rule::ZERO_INCLUDE.id()
+            && matches!(&finding.evidence, crate::Evidence::Lexical)
+        {
+            ""
+        } else {
+            &finding.content
+        }
+    }
+
     // Keep the diagnostic cause separate from the source text, without copying either.
     let mut counts = BTreeMap::<_, BTreeMap<&str, [BTreeMap<&str, usize>; 2]>>::new();
     for finding in previous {
@@ -618,7 +630,7 @@ fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
         *counts
             .entry(kind(finding))
             .or_default()
-            .entry(finding.content.as_str())
+            .entry(source_identity(finding))
             .or_default()[category]
             .entry(message)
             .or_default() += 1;
@@ -628,7 +640,7 @@ fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
         let (category, message) = cause(finding);
         let Some(count) = counts
             .get_mut(&kind(finding))
-            .and_then(|sources| sources.get_mut(finding.content.as_str()))
+            .and_then(|sources| sources.get_mut(source_identity(finding)))
             .and_then(|messages| messages[category].get_mut(message))
             .filter(|count| **count > 0)
         else {

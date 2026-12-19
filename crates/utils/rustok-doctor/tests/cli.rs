@@ -2061,6 +2061,66 @@ fn rule_filter_requires_executable_ids_and_cannot_narrow_gates() {
 }
 
 #[test]
+fn include_baseline_matches_the_invocation_not_its_neighbors() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let path = root.join("source.rs");
+    let existing = r#"include!("existing.rs");"#;
+    let added = r#"include!("added.rs");"#;
+    fs::write(&path, format!("{existing}\n")).unwrap();
+    git(root, &["add", "--", "source.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for (source, previous, new) in [
+        (format!("{existing} fn helper() {{}}\n"), 1, None),
+        (format!("{existing} {added}\n"), 1, Some(added)),
+        (format!("{existing} {existing}\n"), 1, Some(existing)),
+        (format!("{added}\n"), 0, Some(added)),
+    ] {
+        fs::write(&path, &source).unwrap();
+        for selector in [&["--changed"][..], &["--diff", "HEAD"][..]] {
+            let args = [
+                selector,
+                &["--only-new", "--strict", "--json", "--patch", "notes.patch"],
+            ]
+            .concat();
+            let output = doctor(root, &args);
+            let count = usize::from(new.is_some());
+            assert_eq!(output.status.code(), Some(count as i32), "{output:?}");
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["baseline"]["existing_findings"], previous);
+            assert_eq!(report["total_findings"], count);
+            assert_eq!(report["ast_parse_failures"], json!([]));
+            let patch = fs::read_to_string(root.join("notes.patch")).unwrap();
+            assert_eq!(patch.matches("+// REMEDIATION").count(), count);
+            if let Some(new) = new {
+                let finding = &report["findings"][0];
+                assert_eq!(finding["pattern_id"], "P-ZERO-INCLUDE");
+                assert!(
+                    finding["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains(new.trim_end_matches(';'))
+                );
+                git(root, &["apply", "--check", "notes.patch"]);
+            }
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    }
+}
+
+#[test]
 fn only_new_follows_renames_and_uses_the_base_manifest() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
