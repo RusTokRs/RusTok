@@ -147,6 +147,16 @@ HTTP 421 instead of silently using a primary/default channel. Leave
 behavior. Native Leptos already uses the same backend host discovery rule and
 does not need the Next.js deployment settings.
 
+The same Web list is the production Next Fluent allow-list. For a single-site
+process without Web bindings, set `RUSTOK_STOREFRONT_TRUSTED_HOSTS` to exact
+host names (an optional port is allowed) or set the existing
+`NEXT_PUBLIC_SITE_URL` / `NEXT_PUBLIC_STOREFRONT_URL` to the canonical public URL.
+List an additional proxy-facing authority explicitly if that is the Host received
+by Next. Neither the request nor the default SEO localhost placeholder is used
+to choose trusted hosts. The build does not need deployment host settings; a
+production process with no valid list responds with 503, and a request from
+outside a configured list receives 421 before locale redirects.
+
 ### Optional short storefront URLs
 
 The site's Modules → Channels setting `hide_storefront_locale_prefix` supplies

@@ -55,6 +55,7 @@ export default defineConfig({
       env: {
         NEXT_TELEMETRY_DISABLED: '1',
         NEXT_PUBLIC_TENANT_SLUG: 'fly-host-test',
+        RUSTOK_STOREFRONT_TRUSTED_HOSTS: dev ? 'localhost' : '127.0.0.1',
         NEXT_PUBLIC_API_URL: api,
         RUSTOK_API_URL: api,
       },

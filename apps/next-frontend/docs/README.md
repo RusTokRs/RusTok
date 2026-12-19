@@ -43,6 +43,9 @@ Architecture classification: `apps/next-frontend` is a Next.js composition host,
 - storefront host must stay synchronized with `apps/storefront` on route/i18n/auth contracts.
 - locale-aware middleware should match the entire storefront surface without hardcoded `/en|/ru`
   filter; supported locales are taken from host-owned message loaders.
+- Next Fluent receives the [deployment's trusted storefront hosts](../../../docs/UI/storefront.md#nextjs-on-multiple-web-domains).
+  They are read at runtime. Use the existing Web-domain binding list or configure the
+  single-site authority rather than disabling Next Fluent's production host check.
 - query semantics for module-owned storefront surfaces must remain in parity with `apps/storefront`;
   host does not invent a separate schema/policy on top of backend and Leptos host contract.
 - module availability reads reject missing tenant scope, GraphQL errors/partial data, malformed

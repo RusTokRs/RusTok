@@ -20,7 +20,8 @@ type MockState = { requests: MockRequest[] };
 test('Blog composes the published Page Builder homepage and the owner archive', async ({ page }) => {
   const homepage = await page.goto('/en/blog', { waitUntil: 'domcontentloaded' });
   expect(homepage?.status()).toBe(200);
-  const published = page.getByTestId('published-blog-home');
+  // Production streaming may include a second, hidden copy of the landing.
+  const published = page.getByRole('heading', { name: 'Published Blog smoke homepage', exact: true });
   await expect(published).toBeVisible();
   const archive = page.getByRole('link', { name: 'Browse the smoke archive', exact: true });
   await expect(archive).toHaveAttribute('href', '/en/blog?view=archive');
