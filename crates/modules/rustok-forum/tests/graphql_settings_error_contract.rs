@@ -175,6 +175,8 @@ async fn graphql_settings_defaults_preserve_capability_codes_and_retry_contract(
             "forumStorefrontUnreadTopics(limit: 1)".to_string(),
             format!("forumReplies(topicId: \"{topic}\")"),
             format!("forumStorefrontReplies(topicId: \"{topic}\")"),
+            format!("forumAudienceReplies(topicId: \"{topic}\")"),
+            format!("forumStorefrontAudienceReplies(topicId: \"{topic}\")"),
         ]
         .into_iter()
         .enumerate()

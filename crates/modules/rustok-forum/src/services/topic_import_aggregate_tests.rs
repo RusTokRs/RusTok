@@ -2,7 +2,7 @@
 use super::*;
 use crate::entities::{forum_category, forum_user_stat};
 use rustok_core::MigrationSource;
-use sea_orm::{ConnectOptions, Database};
+use sea_orm::{ConnectOptions, Database, TransactionTrait};
 use sea_orm_migration::SchemaManager;
 
 #[tokio::test]

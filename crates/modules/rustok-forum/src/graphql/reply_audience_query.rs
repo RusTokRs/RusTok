@@ -48,7 +48,6 @@ impl ForumReplyAudienceQuery {
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let requested_limit = per_page.map(|value| value.max(0) as u64);
-        let per_page = crate::dto::bounded_forum_read_limit(requested_limit);
         let context = reply_read_audience_port_context(
             ForumReplyReadTransport::Graphql,
             ForumReplyReadOperation::ReplyList,
@@ -57,10 +56,11 @@ impl ForumReplyAudienceQuery {
             ctx.data_opt::<RequestContext>(),
             locale.as_str(),
         )?;
-        let runtime = ctx
-            .data_opt::<ForumGraphqlRuntimeData>()
-            .cloned()
-            .unwrap_or_default();
+        let runtime = super::forum_graphql_runtime(ctx);
+        let per_page = match requested_limit {
+            Some(value) => crate::dto::bounded_forum_read_limit(Some(value)),
+            None => runtime.default_replies_per_page(tenant_id).await?,
+        };
         let service = runtime.reply_audience_read_service(db.clone(), event_bus.clone());
 
         let started_at = Instant::now();
@@ -123,11 +123,11 @@ impl ForumReplyAudienceQuery {
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let requested_limit = per_page.map(|value| value.max(0) as u64);
-        let per_page = crate::dto::bounded_forum_read_limit(requested_limit);
-        let runtime = ctx
-            .data_opt::<ForumGraphqlRuntimeData>()
-            .cloned()
-            .unwrap_or_default();
+        let runtime = super::forum_graphql_runtime(ctx);
+        let per_page = match requested_limit {
+            Some(value) => crate::dto::bounded_forum_read_limit(Some(value)),
+            None => runtime.default_replies_per_page(tenant_id).await?,
+        };
         let service = runtime.reply_audience_read_service(db.clone(), event_bus.clone());
         let filter = crate::ListRepliesFilter {
             locale: Some(locale.clone()),
