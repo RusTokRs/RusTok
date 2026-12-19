@@ -389,9 +389,13 @@ and [rustc span format](https://doc.rust-lang.org/rustc/json.html#diagnostics).
 It accepts the same target selection options as hygiene, plus `--top N` and
 `--json`. The default limit is 20. Test files are labeled in the result.
 Files under `vendor`, `vendored`, `vendored-*`, or `vendored_*` directories
-are counted as vendored exclusions. Comment lines among the first 20 containing
-`@generated`, `do not edit`, or `automatically generated` mark a file as
-generated. JSON reports include the selected and ranked file counts, exclusion
+are counted as vendored exclusions. A leading Rust comment on one of the
+first 20 physical lines marks a file as generated when it contains
+`@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
+not hide the comment. Text in a string literal, a trailing comment after
+code, or a marker after line 20 does not count. The check uses the selected
+snapshot, including index blobs for `--staged`. JSON reports include the
+selected and ranked file counts, exclusion
 counts, and each returned file's path, line count, and source or test label.
 The ranking is advisory and exits with 0 on successful inspection.
 

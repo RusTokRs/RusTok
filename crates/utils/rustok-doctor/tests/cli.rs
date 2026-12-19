@@ -2485,6 +2485,111 @@ fn hotspots_rank_selected_files_and_exclude_generated_and_vendored() {
 }
 
 #[test]
+fn hotspots_use_lexical_headers_with_the_selected_snapshot() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for dir in [
+        "src",
+        "vendored-extra",
+        "vendor_tools",
+        "target",
+        "node_modules",
+    ] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    fs::write(root.join(".gitignore"), "/target/\n/node_modules/\n").unwrap();
+    let fixtures = [
+        (
+            "src/raw.rs",
+            "const TEXT: &str = r#\"\r\n// @generated\r\n\"#;\r\n".to_owned(),
+        ),
+        (
+            "src/cooked.rs",
+            "const TEXT: &str = \"\n// Do not edit\n\";\n".to_owned(),
+        ),
+        (
+            "src/bom.rs",
+            "\u{feff}// @GENERATED\r\nfn generated() {}\r\n".to_owned(),
+        ),
+        (
+            "src/block.rs",
+            "/* header\n * Automatically generated\n */\n".to_owned(),
+        ),
+        (
+            "src/twenty.rs",
+            format!("{}// @generated\n", "\n".repeat(19)),
+        ),
+        ("src/late.rs", format!("{}// @generated\n", "\n".repeat(20))),
+        (
+            "src/inline.rs",
+            "const VALUE: u8 = 0; // Do not edit\n".to_owned(),
+        ),
+        ("vendored-extra/copied.rs", "fn copied() {}\n".to_owned()),
+        ("vendor_tools/owned.rs", "fn owned() {}\n".to_owned()),
+        ("target/ignored.rs", "// @generated\n".to_owned()),
+        ("node_modules/ignored.rs", "// @generated\n".to_owned()),
+    ];
+    for (path, contents) in fixtures {
+        fs::write(root.join(path), contents).unwrap();
+    }
+    git(
+        root,
+        &["add", "--", "src", "vendored-extra", "vendor_tools"],
+    );
+    fs::write(root.join("src/raw.rs"), "// @generated\n").unwrap();
+    fs::write(root.join("src/bom.rs"), "fn handwritten() {}\n").unwrap();
+
+    let read = |flags: &[&str]| {
+        let output = doctor(
+            root,
+            &[&["hotspots", "--top", "20", "--json"], flags].concat(),
+        );
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["selected_files"], 9);
+        assert_eq!(report["ranked_files"], 5);
+        assert_eq!(report["excluded_vendor"], 1);
+        assert_eq!(report["excluded_generated"], 3);
+        report["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["file"].as_str().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let expected_worktree: std::collections::BTreeSet<_> = [
+        "src/bom.rs",
+        "src/cooked.rs",
+        "src/inline.rs",
+        "src/late.rs",
+        "vendor_tools/owned.rs",
+    ]
+    .map(str::to_owned)
+    .into();
+    for flags in [&["--path", "."][..], &["--changed"], &["--diff", "HEAD"]] {
+        assert_eq!(read(flags), expected_worktree);
+    }
+    let mut expected_index = expected_worktree;
+    expected_index.remove("src/bom.rs");
+    expected_index.insert("src/raw.rs".to_owned());
+    assert_eq!(read(&["--staged"]), expected_index);
+}
+
+#[test]
 fn hotspots_measure_staged_contents() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
