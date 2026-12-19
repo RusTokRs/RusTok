@@ -576,6 +576,22 @@ Search is required. This check does not verify broker delivery, runtime
 convergence or Product step-8 readiness. The companion mutation tests remain
 maintainer-run via `npm run test:verify:inventory:stock-events`.
 
+The [named Product Search PostgreSQL fixture](../../rustok-distribution/tests/product_linked_target_availability_equivalence_postgres.rs)
+exercises an Inventory owner write through the SQL Outbox and the acknowledged
+local Search listener. It refuses the French Search write after the English copy
+has committed and checks that the original event remains pending. With a fresh
+relay and listener, it checks that the same event is acknowledged after both
+copies converge. After restock, two late copies of the old stockout notification
+must not undo the current owner stock. This scenario is authored, not executed.
+It does not cover Iggy, a process crash, or atomic replacement across locales.
+
+```sh
+RUSTOK_INDEX_TEST_DATABASE_URL='<disposable PostgreSQL URL>' \
+  cargo test --locked -p rustok-distribution --features mod-pricing,mod-inventory,mod-region \
+  --test product_linked_target_availability_equivalence_postgres \
+  product_search_rebuild_and_events_use_real_catalog_facts -- --ignored --exact
+```
+
 ## Anonymous quantity reservation release (2026-11-01; source only)
 
 Status: **source implemented / uncompiled / tests and runtime unexecuted**. This corrects a
