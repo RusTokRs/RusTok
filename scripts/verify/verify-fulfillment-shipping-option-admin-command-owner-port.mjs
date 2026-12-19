@@ -12,6 +12,7 @@ const forbid = (source, marker, label) => {
 };
 
 const owner = read('crates/modules/rustok-fulfillment/src/shipping_option_admin_command.rs');
+const commandContract = read('crates/modules/rustok-fulfillment/ports/src/shipping_option_commands.rs');
 const lib = read('crates/modules/rustok-fulfillment/src/lib.rs');
 const runtime = read('crates/modules/rustok-commerce/src/controllers/mod.rs');
 const consumer = read('crates/modules/rustok-commerce/src/controllers/admin/shipping.rs');
@@ -19,8 +20,25 @@ const plan = read('crates/modules/rustok-commerce/docs/implementation-plan.md');
 
 
 
+need(commandContract, 'pub trait ShippingOptionAdminCommandPort: Send + Sync', 'published Fulfillment command port');
+
+const host = read('apps/server/src/services/commerce_provider_runtime.rs');
+const manifest = read('crates/modules/rustok-fulfillment/ports/Cargo.toml');
+const nativeBinding = host.indexOf('.shared_get::<rustok_fulfillment_ports::ShippingOptionAdminCommandBinding>()');
+const cachedWriter = host.indexOf('.shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()');
+if (nativeBinding < 0 || cachedWriter <= nativeBinding) {
+  failures.push('registered writer must precede cached and embedded writers');
+}
+for (const exported of [
+  'pub struct ShippingOptionAdminCommandBinding',
+  'pub fn register(',
+  'fulfillment.shipping_option_writer_already_registered',
+]) need(commandContract, exported, 'single native writer registration');
+if (/^rustok-(commerce|fulfillment)\s*=|^sea-orm\s*=/m.test(manifest)) {
+  failures.push('the public command crate must not depend on an engine or database');
+}
+
 for (const marker of [
-  'pub trait ShippingOptionAdminCommandPort',
   'async fn create_shipping_option(',
   'async fn update_shipping_option(',
   'async fn deactivate_shipping_option(',
@@ -42,8 +60,8 @@ for (const marker of [
   'ShippingOptionAdminCommand::Update(request)',
   'ShippingOptionAdminCommand::Deactivate(request)',
   'ShippingOptionAdminCommand::Reactivate(request)',
-  'self.service.update_shipping_option_in_txn(',
-  'self.service.set_shipping_option_active_in_txn(',
+  '.update_shipping_option_in_txn(',
+  '.set_shipping_option_active_in_txn(',
   'idempotency::complete(&txn, lease, &response)',
   'Uuid::parse_str(&context.tenant_id)',
   'PortError::validation(',
@@ -71,7 +89,7 @@ for (const marker of [
 
 for (const marker of [
   'mod shipping_option_admin_command;',
-  'ShippingOptionAdminCommandPort, ShippingOptionAdminCommandRuntime',
+  'ShippingOptionAdminCommandPort, UpdateAdminShippingOptionRequest',
   'in_process_shipping_option_admin_command_port',
 ]) need(lib, marker, 'fulfillment public export');
 
@@ -87,7 +105,7 @@ for (const marker of [
   '.update_shipping_option(command_context.clone(), request)',
   '.deactivate_shipping_option(command_context.clone(), request)',
   '.reactivate_shipping_option(command_context.clone(), request)',
-  'admin_shipping_option_command_idempotency_key(',
+  'require_idempotency_key(&headers)',
   'admin_shipping_option_command_port_context(',
 ]) need(consumer, marker, 'mounted consumer owner-port cutover');
 
@@ -104,14 +122,6 @@ need(
   'canonical ecommerce topology P0 remains open',
 );
 
-if (failures.length > 0) {
-  console.error('[verify-fulfillment-shipping-option-admin-command-owner-port] FAIL');
-  failures.forEach((failure) => console.error(`- ${failure}`));
-  process.exit(1);
-}
-
-console.log('[verify-fulfillment-shipping-option-admin-command-owner-port] PASS');
-
 for (const marker of [
   'self.service.update_shipping_option(tenant_id, request.shipping_option_id, request.input)',
   'self.service.deactivate_shipping_option(tenant_id, request.shipping_option_id)',
@@ -119,3 +129,12 @@ for (const marker of [
 ]) {
   forbid(owner, marker, 'shipping option admin command must use the durable transaction owner boundary');
 }
+
+
+if (failures.length > 0) {
+  console.error('[verify-fulfillment-shipping-option-admin-command-owner-port] FAIL');
+  failures.forEach((failure) => console.error(`- ${failure}`));
+  process.exit(1);
+}
+
+console.log('[verify-fulfillment-shipping-option-admin-command-owner-port] PASS');

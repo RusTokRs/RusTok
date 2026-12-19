@@ -277,7 +277,10 @@ pub fn attach_commerce_provider_registries(
     #[cfg(all(feature = "mod-commerce", feature = "mod-fulfillment"))]
     let host = {
         let runtime = host
-            .shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()
+            .shared_get::<rustok_fulfillment_ports::ShippingOptionAdminCommandBinding>()
+            .and_then(|binding| binding.writer())
+            .map(rustok_fulfillment::ShippingOptionAdminCommandRuntime::from_module_writer)
+            .or_else(|| host.shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>())
             .or_else(|| {
                 server.shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()
             })

@@ -291,7 +291,7 @@ impl CommerceHttpRuntime {
 
     fn shipping_option_admin_command_port(
         &self,
-    ) -> std::sync::Arc<dyn rustok_fulfillment::ShippingOptionAdminCommandPort> {
+    ) -> std::sync::Arc<dyn rustok_fulfillment_ports::ShippingOptionAdminCommandPort> {
         self.shipping_option_admin_command_runtime.command_port()
     }
 

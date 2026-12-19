@@ -14,8 +14,11 @@ const forbid = (source, marker, label) => {
 const runtime = read('crates/modules/rustok-commerce/src/controllers/mod.rs');
 const shipping = read('crates/modules/rustok-commerce/src/controllers/admin/shipping.rs');
 const owner = read('crates/modules/rustok-fulfillment/src/shipping_option_admin_command.rs');
+const commandContract = read('crates/modules/rustok-fulfillment/ports/src/shipping_option_commands.rs');
 const plan = read('crates/modules/rustok-commerce/docs/implementation-plan.md');
 
+
+need(commandContract, 'pub trait ShippingOptionAdminCommandPort: Send + Sync', 'published Fulfillment command port');
 
 for (const marker of [
   'shipping_option_admin_command_runtime: rustok_fulfillment::ShippingOptionAdminCommandRuntime',
@@ -33,6 +36,8 @@ for (const marker of [
   'headers: HeaderMap,',
   'Idempotency-Key',
   '.with_idempotency_key(idempotency_key)',
+  '.with_claim(permission.to_string())',
+  'auth.tenant_id != tenant_id || request_context.tenant_id != tenant_id',
   '.with_deadline(std::time::Duration::from_secs(2))',
   '.shipping_option_admin_command_port()',
   '.create_shipping_option(command_context.clone(), request)',
@@ -56,7 +61,6 @@ for (const marker of [
   // the helper that owns it rather than one formatting of the two.
   'fn require_write_admission(',
   '.require_policy(PortCallPolicy::write())',
-  'pub trait ShippingOptionAdminCommandPort',
 ]) need(owner, marker, 'fulfillment owner write admission');
 
 need(

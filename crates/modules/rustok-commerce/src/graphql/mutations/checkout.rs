@@ -5,7 +5,7 @@ use rustok_api::{
     PortError, PortErrorKind, graphql::require_module_enabled,
 };
 use rustok_cart::CartStorefrontReadRequest;
-use rustok_fulfillment::{
+use rustok_fulfillment_ports::{
     CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
     ReactivateAdminShippingOptionRequest, UpdateAdminShippingOptionRequest,
 };
@@ -27,6 +27,17 @@ fn shipping_option_command_context(
 ) -> Result<PortContext> {
     let auth = ctx.data::<AuthContext>()?;
     let request = ctx.data_opt::<RequestContext>();
+    if auth.tenant_id != tenant_id || request.is_some_and(|request| request.tenant_id != tenant_id) {
+        return Err(async_graphql::Error::new(
+            "Shipping option command must use the authenticated tenant",
+        ));
+    }
+    // The resolver has already checked the effective permission for the operation.
+    let permission = if shipping_option_id.is_some() {
+        Permission::FULFILLMENTS_UPDATE
+    } else {
+        Permission::FULFILLMENTS_CREATE
+    };
     let locale = request
         .map(|request| request.locale.as_str())
         .filter(|locale| !locale.trim().is_empty())
@@ -34,12 +45,13 @@ fn shipping_option_command_context(
     let resource_id = shipping_option_id.unwrap_or(tenant_id);
     let context = PortContext::new(
         tenant_id.to_string(),
-        PortActor::user(auth.user_id.to_string()),
+        auth.port_actor(),
         locale,
         format!("commerce-graphql-shipping-option-command:{operation}:{resource_id}"),
     )
     .with_idempotency_key(Uuid::new_v4().to_string())
-    .with_deadline(std::time::Duration::from_secs(2));
+    .with_deadline(std::time::Duration::from_secs(2))
+    .with_claim(permission.to_string());
     Ok(
         match request.and_then(|request| request.channel_slug.as_deref()) {
             Some(channel) => context.with_channel(channel),

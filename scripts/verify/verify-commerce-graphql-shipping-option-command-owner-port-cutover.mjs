@@ -18,6 +18,7 @@ const routing = read('crates/modules/rustok-commerce/src/graphql/mutations/mod.r
 const checkout = read('crates/modules/rustok-commerce/src/graphql/mutations/checkout.rs');
 const safeCheckout = read('crates/modules/rustok-commerce/src/graphql/mutations/safe_checkout.rs');
 const owner = read('crates/modules/rustok-fulfillment/src/shipping_option_admin_command.rs');
+const commandContract = read('crates/modules/rustok-fulfillment/ports/src/shipping_option_commands.rs');
 const plan = read('crates/modules/rustok-commerce/docs/implementation-plan.md');
 
 
@@ -28,7 +29,11 @@ const forbid = (source, marker, label) => {
   if (source.includes(marker)) failures.push(`${label}: forbidden ${marker}`);
 };
 
+need(commandContract, 'pub trait ShippingOptionAdminCommandPort: Send + Sync', 'published Fulfillment command port');
+
 for (const marker of [
+  'shared_get::<rustok_fulfillment_ports::ShippingOptionAdminCommandBinding>()',
+  'ShippingOptionAdminCommandRuntime::from_module_writer',
   'shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()',
   'server.shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()',
   'rustok_fulfillment::ShippingOptionAdminCommandRuntime::in_process(',
@@ -65,7 +70,8 @@ for (const marker of [
   'DeactivateAdminShippingOptionRequest',
   'ReactivateAdminShippingOptionRequest',
   'fn shipping_option_command_context(',
-  'PortActor::user(auth.user_id.to_string())',
+  'auth.port_actor()',
+  '.with_claim(permission.to_string())',
   '.with_idempotency_key(Uuid::new_v4().to_string())',
   '.with_deadline(std::time::Duration::from_secs(2))',
   'request.channel_slug.as_deref()',
@@ -111,7 +117,6 @@ for (const marker of [
 ]) forbid(safeCheckout, marker, 'raw owner error leakage');
 
 for (const marker of [
-  'pub trait ShippingOptionAdminCommandPort',
   'context.require_policy(PortCallPolicy::write())',
 ]) need(owner, marker, 'Fulfillment owner command admission');
 

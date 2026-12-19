@@ -7,6 +7,10 @@ An admitted native module can register a reader there without importing
 the Fulfillment engine or Commerce. This crate provides the embedded reader
 and re-exports the existing Rust projection types.
 
+The same crate publishes [administrative shipping option commands](ports/README.md#shipping-option-administrative-commands).
+The embedded adapter continues to own its mutation and receipt transaction;
+REST and GraphQL share the host-selected native writer.
+
 ## Public Modules
 - `checkout_execution`: Checkout fulfillment execution port, command inputs, and requests.
 - `dto`: Input and response transfer objects for fulfillment operations and shipping options.
