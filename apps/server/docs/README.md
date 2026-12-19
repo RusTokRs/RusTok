@@ -1165,7 +1165,10 @@ open completion gates.
 
 OAuth translation snapshots use the `rustok-auth` lifecycle enum directly.
 Its serialized `active` and `archived` values match persisted owner lifecycle
-spelling; server translation queries use SeaQuery's expression trait.
+spelling. Exact reads and each inventory page use one read transaction so the
+application lifecycle and its localized copy come from the same committed
+snapshot. PostgreSQL uses read-only repeatable read; SQLite uses its transaction
+read snapshot.
 
 REST invite acceptance retains its tenant/auth middleware boundary and skips
 unrelated channel and guest-cart resolution. The early dispatcher calls the

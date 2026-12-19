@@ -1419,6 +1419,7 @@ fn map_flex_host_error(error: FlexError) -> Error {
     }
 }
 
+#[cfg(feature = "mod-flex")]
 fn map_host_error_to_flex(error: Error, entity_id: Uuid) -> FlexError {
     match error {
         Error::NotFound => FlexError::NotFound(entity_id),

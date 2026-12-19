@@ -725,12 +725,16 @@ async fn verify_translation_journal_backfill(
     tenant_id: Uuid,
 ) -> TestResult<()> {
     let auth_config = test_auth_config();
-    let mut migrations = rustok_marketplace_seller::migrations::migrations();
+    let migrations = rustok_marketplace_seller::migrations::migrations();
     let positions = migrations
-        .pop()
+        .iter()
+        .find(|migration| {
+            migration.name() == "m20261209_000007_order_seller_translation_change_commits"
+        })
         .ok_or_else(|| test_error("Marketplace Seller commit position migration is missing"))?;
     let migration = migrations
-        .pop()
+        .iter()
+        .find(|migration| migration.name() == "m20260913_000006_add_seller_translation_target")
         .ok_or_else(|| test_error("Marketplace Seller Translation migration is missing"))?;
     let manager = SchemaManager::new(database);
     positions.down(&manager).await?;

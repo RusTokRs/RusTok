@@ -550,12 +550,16 @@ async fn verify_legacy_und_and_change_state_backfill(
     database: &DatabaseConnection,
     tenant_id: Uuid,
 ) -> TestResult<()> {
-    let mut migrations = alloy::migrations::migrations();
+    let migrations = alloy::migrations::migrations();
     let change_plane = migrations
-        .pop()
+        .iter()
+        .find(|migration| {
+            migration.name() == "m20260914_000011_add_script_presentation_translation_change_plane"
+        })
         .ok_or_else(|| test_error("Alloy Translation change-plane migration is missing"))?;
     let presentations = migrations
-        .pop()
+        .iter()
+        .find(|migration| migration.name() == "m20260913_000010_add_script_presentations")
         .ok_or_else(|| test_error("Alloy Script presentation migration is missing"))?;
     let manager = SchemaManager::new(database);
     change_plane.down(&manager).await?;
