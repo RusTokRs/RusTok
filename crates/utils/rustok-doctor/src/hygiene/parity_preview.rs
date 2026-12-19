@@ -589,10 +589,13 @@ const CACHED_PREDECESSOR_RULES: &[&str] = &[
 
 #[cfg(test)]
 const STATE_EFFECT_CORPUS: &[&str] = &[
+    "apps/server/src/middleware/locale.rs",
     "apps/server/src/services/build_event_hub.rs",
     "apps/server/src/services/field_definition_cache_base.rs",
     "apps/server/src/services/rbac_committed_mutations.rs",
     "crates/libs/rustok-core/src/cache_atomic.rs",
+    "crates/libs/rustok-outbox-storage/src/transactional.rs",
+    "crates/modules/rustok-cache/src/backend_generation.rs",
     "crates/modules/rustok-events-module/src/event_dlq_duplicate_alert_observer.rs",
     "crates/modules/rustok-outbox/tests/transactional_events_test.rs",
 ];
@@ -867,6 +870,95 @@ fn discover_state_effect_witnesses(
     }
     assert!(stats.eligible > 0, "empty D05.2 production discovery scope");
     writeln!(output, "D05.2 discovery summary (shape shortlist, not a verdict): {stats:?}")
+}
+
+// Keep documented owner behavior as live negative controls, using the
+// actual methods in the checkout rather than edited copies made to fit
+// Doctor's syntax. Delimit each assertion by the method's source span.
+#[test]
+fn state_effect_owner_controls_do_not_report_documented_operations() {
+    use crate::dataflow::SourceMap;
+    use syn::spanned::Spanned;
+
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    for (relative, owner, method, contract) in [
+        (
+            "apps/server/src/services/build_event_hub.rs",
+            "BuildEventHub",
+            "publish",
+            "process-local broadcast, not an owner transaction",
+        ),
+        (
+            "apps/server/src/services/build_event_hub.rs",
+            "CompositeBuildEventPublisher",
+            "publish",
+            "intentional fan-out to configured publisher adapters",
+        ),
+        (
+            "crates/libs/rustok-outbox-storage/src/transactional.rs",
+            "OutboxEventWriter",
+            "publish_root_envelope_in_tx",
+            "owner transaction stages an envelope, with delivery after commit",
+        ),
+        (
+            "crates/libs/rustok-core/src/cache_atomic.rs",
+            "InMemoryCacheBackend",
+            "invalidate",
+            "serialized local cache invalidation, not an owner state write",
+        ),
+        (
+            "crates/modules/rustok-cache/src/backend_generation.rs",
+            "GenerationAwareCacheBackend",
+            "invalidate",
+            "bounded retry observes a new physical namespace before retrying",
+        ),
+        (
+            "apps/server/src/middleware/locale.rs",
+            "TenantLocaleCache",
+            "get",
+            "post-await generation check rejects a stale cache hit",
+        ),
+    ] {
+        let path = Path::new(relative);
+        let source = std::fs::read_to_string(workspace.join(path))
+            .expect("owner control must be readable");
+        let file = syn::parse_file(&source).expect("owner control must parse");
+        let mut methods = file.items.iter().filter_map(|item| {
+            let syn::Item::Impl(item) = item else { return None; };
+            let syn::Type::Path(ty) = item.self_ty.as_ref() else { return None; };
+            ty.path.segments.last().is_some_and(|segment| segment.ident == owner).then_some(item)
+        }).flat_map(|item| &item.items).filter_map(|item| {
+            let syn::ImplItem::Fn(function) = item else { return None; };
+            (function.sig.ident == method).then_some(function)
+        });
+        let function = methods.next().unwrap_or_else(|| panic!("missing owner control: {owner}::{method}"));
+        assert!(methods.next().is_none(), "ambiguous owner control: {owner}::{method}");
+        let span = SourceMap::new(&source, &file).and_then(|map| map.range(function.span()))
+            .expect("owner control needs original source provenance");
+        let starts: Vec<_> = std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(offset, _)| offset + 1))
+            .collect();
+        let lines = starts.partition_point(|start| *start <= span.start)
+            ..=starts.partition_point(|start| *start < span.end);
+
+        let (observed, legacy) = Observed::scan_with_findings(path, &source);
+        assert!(!observed.parse_failed, "{relative} ({contract})");
+        for (rules, preview) in [
+            (ORDERED_STATE_EFFECT_RULES, validation_preview::observe_ordered_state_effects(&source, &observed)),
+            (CACHED_PREDECESSOR_RULES, validation_preview::observe_cached_predecessor(&source, &observed)),
+        ] {
+            let report = compare_state_effect_group(&source, rules, &legacy, preview);
+            assert!(!report.invalid_evidence, "{owner}::{method}: {report:?}");
+            assert!(
+                !legacy.iter().any(|finding| rules.contains(&finding.pattern_id) && lines.contains(&finding.line)),
+                "legacy finding in {owner}::{method}: {contract}; {report:?}",
+            );
+            assert!(
+                !report.witnesses.iter().any(|witness| !witness.excluded && span.contains(&witness.anchor)),
+                "preview finding in {owner}::{method}: {contract}; {report:?}",
+            );
+        }
+    }
 }
 
 #[test]

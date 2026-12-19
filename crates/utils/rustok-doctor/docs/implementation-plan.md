@@ -413,11 +413,11 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: bounded D05.2 production witness discovery
-  (see D05.2). No admitted starting shape was found in the parsed candidate
-  files. Next: map the actual event/cache owner contracts and decide which
-  additional shapes warrant a separate, test-only review. D04 and D05.2
-  acceptance remain pending.
+- Latest implementation slice: D05.2 event/cache owner contracts and live
+  negative controls (see D05.2). Next: prototype non-diagnostic provenance
+  for a generation-fenced cache read and its post-await token check. Do not
+  turn it into a new stale-data rule or broaden event publication by names
+  alone. D04 and D05.2 acceptance remain pending.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1635,6 +1635,56 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   Neither is evidence of a defect. Before extending the preview, map the
   owner-backed receiver, input and effect contracts and keep these
   non-matches as controls; do not broaden from method names alone.
+  Owner-contract slice: six live method controls exercise the differences
+  below without changing either diagnostic producer. The fixed observations
+  now also include transactional Outbox storage and both generation-aware
+  cache paths. These are negative controls, not production-positive evidence.
+
+  - **Build publication/fan-out.** The
+    [build owner port](../../../../crates/utils/rustok-build/src/events.rs)
+    accepts a typed `BuildEvent`. The [server composition](../../../../apps/server/src/graphql/mutations.rs)
+    configures both a local hub and an EventBus adapter; the latter maps
+    `BuildRequested` to an envelope. The
+    [hub implementation](../../../../apps/server/src/services/build_event_hub.rs)
+    broadcasts locally and the composite intentionally sends a clone to
+    each adapter. Repetition in that loop does not establish duplicate
+    delivery to one destination, and the same method name does not
+    establish a transactional writer.
+  - **Durable Events.** The
+    [event flow contract](../../../../docs/architecture/event-flow-contract.md)
+    separates owner-transaction staging from delivery after commit.
+    [OutboxEventWriter](../../../../crates/libs/rustok-outbox-storage/src/transactional.rs)
+    validates and writes the envelope using the caller's transaction.
+    Ordering analysis must distinguish such staging from direct publication,
+    and bind any future pair to the actual event identity, transaction and
+    owner mutation. Do not add a generic field-receiver or clone exemption.
+  - **Cache operation vs. owner mutation.** The
+    [CacheBackend port](../../../../crates/modules/rustok-cache/ports/src/lib.rs)
+    returns a typed result, but the
+    [local atomic adapter](../../../../crates/libs/rustok-core/src/cache_atomic.rs)
+    awaits its local invalidation under a write lock, while the
+    [generation-aware adapter](../../../../crates/modules/rustok-cache/src/backend_generation.rs)
+    re-derives a physical key and checks the namespace snapshot on each
+    bounded invalidation attempt. An identical logical key is not proof
+    of the same physical effect. The
+    [write fencing ADR](../../../../DECISIONS/2026-12-12-cache-namespace-write-fencing.md)
+    also excludes unobserved remote rotations from its guarantees.
+  - **Versioned cache return.** The
+    [tenant locale cache](../../../../apps/server/src/middleware/locale.rs)
+    admits a hit only after comparing its original generation with the
+    current one after the awaited lookup. This is separate from the
+    local predecessor-after-mutation rule. A test-only observation can
+    first track an explicitly identified token, the keyed read and the
+    dominating comparison; unsupported aliases, deferred roots and
+    missing ownership remain unassessed. Do not infer a reportable defect
+    from a method spelling or broaden the current rule ID.
+
+  The six controls assert absence of legacy and preview findings within
+  named owner methods using original source spans. They do not prove
+  analyzer parity, contract conformance, or completeness of a file scan.
+  The locked Doctor test-target compile check, scoped remediation gate
+  (all-targets Clippy), and diff check passed. Tests were left to CI.
+  Input main: `803f99d44c2465d4b0e5cca333547f8045c97568`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
