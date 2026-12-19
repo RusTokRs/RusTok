@@ -20,7 +20,7 @@ use crate::{
 
 use super::{
     BrandService,
-    repository::{assemble_brand_dto, load_translations, load_translations_batch},
+    repository::{assemble_brand_dto, assemble_brand_list, load_translations},
 };
 
 const STOREFRONT_BRAND_DIRECTORY_LIMIT: u64 = 24;
@@ -234,17 +234,10 @@ impl BrandService {
             Vec::new()
         };
 
-        let brand_ids: Vec<Uuid> = brands.iter().map(|b| b.id).collect();
-        let mut translations_by_brand = load_translations_batch(&self.db, &brand_ids).await?;
-
-        let mut dtos = Vec::with_capacity(brands.len());
-        for brand in brands {
-            let translations = translations_by_brand.remove(&brand.id).unwrap_or_default();
-            dtos.push(assemble_brand_dto(brand, translations, locale));
-        }
+        let items = assemble_brand_list(&self.db, brands, locale).await?;
 
         Ok(BrandListResponse {
-            items: dtos,
+            items,
             total,
             page,
             per_page,
@@ -331,16 +324,12 @@ impl BrandService {
             .all(&self.db)
             .await?;
 
-        let brand_ids_vec: Vec<Uuid> = brands.iter().map(|b| b.id).collect();
-        let mut translations_by_brand = load_translations_batch(&self.db, &brand_ids_vec).await?;
-
         let mut map: std::collections::HashMap<Uuid, BrandDto> =
-            std::collections::HashMap::with_capacity(brands.len());
-        for brand in brands {
-            let translations = translations_by_brand.remove(&brand.id).unwrap_or_default();
-            let dto = assemble_brand_dto(brand, translations, locale);
-            map.insert(dto.id, dto);
-        }
+            assemble_brand_list(&self.db, brands, locale)
+                .await?
+                .into_iter()
+                .map(|brand| (brand.id, brand))
+                .collect();
 
         let ordered = brand_ids.iter().filter_map(|id| map.remove(id)).collect();
 
@@ -364,14 +353,18 @@ impl BrandService {
             ));
         }
 
-        let links = BrandCategory::find()
+        let brands = Brand::find()
+            .inner_join(BrandCategory)
+            .filter(BrandColumn::TenantId.eq(tenant_id))
+            .filter(BrandColumn::IsActive.eq(true))
             .filter(BrandCategoryColumn::TenantId.eq(tenant_id))
             .filter(BrandCategoryColumn::CategoryId.eq(category_id))
-            .order_by(BrandCategoryColumn::IsFeatured, Order::Desc)
+            .order_by_desc(BrandCategoryColumn::IsFeatured)
+            .order_by_asc(BrandColumn::Slug)
+            .order_by_asc(BrandColumn::Id)
             .all(&self.db)
             .await?;
 
-        let brand_ids: Vec<Uuid> = links.into_iter().map(|l| l.brand_id).collect();
-        self.get_brands_batch(tenant_id, &brand_ids, locale).await
+        assemble_brand_list(&self.db, brands, locale).await
     }
 }

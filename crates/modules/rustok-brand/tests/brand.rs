@@ -1,7 +1,7 @@
 use rustok_brand::dto::{BrandFilter, BrandTranslationInput, CreateBrandInput, UpdateBrandInput};
 use rustok_brand::error::BrandError;
 use rustok_brand::migrations::Migrator;
-use rustok_brand::ports::{BrandPort, BrandReadPort};
+use rustok_brand::ports::BrandPort;
 use rustok_brand::services::BrandService;
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
@@ -180,6 +180,67 @@ async fn assert_migrated_owner_behavior(db: &DatabaseConnection) {
     );
 }
 
+async fn assert_category_lists_only_active_brands(db: &DatabaseConnection) {
+    use rustok_brand::ports::BrandReadPort;
+
+    let owner = BrandService::new(db.clone());
+    let tenant = Uuid::new_v4();
+    let foreign_tenant = Uuid::new_v4();
+    let category = Uuid::new_v4();
+
+    let mut ids = Vec::new();
+    for (tenant_id, slug, name, active, featured) in [
+        (tenant, "beta-featured", "Bêta", true, true),
+        (tenant, "alpha-featured", "Alpha", true, true),
+        (tenant, "a-standard", "Standard", true, false),
+        (tenant, "a-retired", "Retired", false, true),
+        (foreign_tenant, "a-foreign", "Foreign", true, true),
+    ] {
+        let brand = owner
+            .create_brand(
+                tenant_id,
+                CreateBrandInput {
+                    slug: slug.into(),
+                    logo_media_id: None,
+                    banner_media_id: None,
+                    website_url: None,
+                    is_active: Some(active),
+                    metadata: None,
+                    translations: vec![BrandTranslationInput {
+                        locale: "fr".into(),
+                        name: name.into(),
+                        description: None,
+                    }],
+                },
+            )
+            .await
+            .expect("brand fixture");
+        owner
+            .assign_brand_category(tenant_id, brand.id, category, featured)
+            .await
+            .expect("category membership fixture");
+        ids.push(brand.id);
+    }
+
+    let brands = owner
+        .list_brands_for_category(tenant, category, Some("fr"))
+        .await
+        .expect("category read");
+    assert_eq!(
+        brands
+            .iter()
+            .map(|brand| (brand.id, brand.name.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(ids[1], "Alpha"), (ids[0], "Bêta"), (ids[2], "Standard")],
+    );
+    let historical = owner
+        .get_brands_batch(tenant, &[ids[3]], None)
+        .await
+        .expect("unfiltered owner batch read");
+    assert_eq!(historical.len(), 1);
+    assert!(!historical[0].is_active);
+}
+
 async fn assert_migration_cycle(db: &DatabaseConnection) {
     let schema = SchemaManager::new(db);
     assert!(
@@ -187,6 +248,7 @@ async fn assert_migration_cycle(db: &DatabaseConnection) {
         "brand_products should be dropped by contract migration"
     );
     assert_migrated_owner_behavior(db).await;
+    assert_category_lists_only_active_brands(db).await;
     // This destructive rollback is exercised only in an isolated test store.
     Migrator::down(db, None)
         .await
@@ -1444,6 +1506,8 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
 #[tokio::test]
 async fn storefront_directory_searches_display_names_without_crossing_tenants_or_showing_inactive_rows()
  {
+    use rustok_brand::ports::BrandReadPort;
+
     let db = setup_test_db().await;
     let owner = BrandService::new(db);
     let tenant = Uuid::new_v4();

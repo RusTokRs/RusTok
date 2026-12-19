@@ -39,6 +39,23 @@ pub(super) async fn load_translations_batch(
     Ok(map)
 }
 
+/// Hydrate an already selected, ordered list of Brand rows in one locale batch.
+pub(super) async fn assemble_brand_list(
+    db: &impl ConnectionTrait,
+    brands: Vec<brand::Model>,
+    locale: Option<&str>,
+) -> BrandResult<Vec<BrandDto>> {
+    let ids = brands.iter().map(|brand| brand.id).collect::<Vec<_>>();
+    let mut translations_by_brand = load_translations_batch(db, &ids).await?;
+    Ok(brands
+        .into_iter()
+        .map(|brand| {
+            let translations = translations_by_brand.remove(&brand.id).unwrap_or_default();
+            assemble_brand_dto(brand, translations, locale)
+        })
+        .collect())
+}
+
 pub(super) fn assemble_brand_dto(
     model: brand::Model,
     translations: Vec<brand_translation::Model>,
