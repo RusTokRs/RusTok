@@ -10,8 +10,8 @@ use rustok_tenant::{
     TenantReadRequest, TenantReadSelector, TenantService, UpdateTenantInput,
 };
 use sea_orm::{
-    ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, QueryOrder, Statement, TransactionTrait,
+    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, QueryOrder, Statement, TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 
@@ -862,6 +862,70 @@ async fn reject_invalid_tenant_settings_schema() {
         .expect_err("non-object settings root must be rejected");
 
     assert!(matches!(err, TenantError::InvalidSettingsSchema(_)));
+}
+
+#[tokio::test]
+async fn tenant_read_ports_bound_the_wait_for_a_storage_connection() {
+    let mut options = ConnectOptions::new("sqlite::memory:");
+    options
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(5));
+    let db = Database::connect(options).await.unwrap();
+    create_sqlite_test_tables(&db).await;
+    SysEventsMigration
+        .up(&SchemaManager::new(&db))
+        .await
+        .unwrap();
+    let service = outbox_service(db.clone());
+    let tenant = service
+        .create_tenant(CreateTenantInput {
+            name: "Deadline fixture".into(),
+            slug: "deadline-fixture".into(),
+            domain: None,
+        })
+        .await
+        .unwrap();
+    let request = TenantReadRequest {
+        selector: TenantReadSelector::Id(tenant.id),
+        include_inactive: false,
+    };
+    let context = || {
+        PortContext::new(
+            tenant.id.to_string(),
+            PortActor::service("tenant-test"),
+            "en",
+            "deadline-fixture",
+        )
+        .with_deadline(Duration::from_millis(20))
+    };
+
+    let holder = db.begin().await.unwrap();
+    let errors = tokio::time::timeout(Duration::from_secs(2), async {
+        let (tenant, default, locale) = tokio::join!(
+            service.read_tenant(context(), request.clone()),
+            service.read_default_active_tenant(context()),
+            service.read_locale_policy(context()),
+        );
+        [
+            tenant.unwrap_err(),
+            default.unwrap_err(),
+            locale.unwrap_err(),
+        ]
+    })
+    .await
+    .expect("reads must respect the port deadline rather than the pool timeout");
+    for error in errors {
+        assert_eq!(error.kind, PortErrorKind::Timeout);
+        assert_eq!(error.code, "port.deadline_exceeded");
+        assert!(error.retryable);
+    }
+
+    holder.rollback().await.unwrap();
+    let observed = service
+        .read_tenant(context().with_deadline(Duration::from_secs(2)), request)
+        .await
+        .unwrap();
+    assert_eq!(observed.id, tenant.id);
 }
 
 #[tokio::test]
