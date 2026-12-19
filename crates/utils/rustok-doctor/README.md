@@ -99,7 +99,10 @@ literal replacements with distinct outputs, without suggesting that their
 order or cascading behavior can be changed. The filter-normalization rule reports
 captured option text trimmed and lowercased anew for each row in a direct
 `iter().filter` closure. Row-derived terms and already-normalized captures
-are not reported by that rule.
+are not reported by that rule. JSON clone-for-status review is limited to
+qualified deserialization of an explicit clone where the result is
+immediately reduced to `is_ok()` or `is_err()`. It does not assume that
+borrowing is always cheaper or that custom visitors behave identically.
 
 Native memory review also recognizes directly discarded Box/Rc/Arc into_raw results, immediately forgotten fresh owners, immediate raw ownership and ManuallyDrop round trips, repeated literal byte-array zero fills, and empty or literal-only unsafe blocks. The MaybeUninit proof rule distinguishes immediate uninit/assume_init from other initialization audit candidates. These checks do not resolve allocator contracts, pointer provenance, aliasing, type validity or arbitrary ownership flow.
 

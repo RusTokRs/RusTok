@@ -1306,6 +1306,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Review whether searching by reference and cloning only the selected value preserves ownership, predicate behavior and drop timing. Keep an independent snapshot if required.",
             );
         }
+        if matches!(method.as_str(), "is_ok" | "is_err")
+            && let Some(line) = json_clone_for_status(item)
+        {
+            self.add(
+                line,
+                RUST_JSON_CLONE_FOR_STATUS,
+                "JSON Cloned for a Deserialization Status Check",
+                Severity::Medium,
+                "A local JSON value or field is cloned into serde_json::from_value, and only the Result status is used. Cloning a JSON object or array copies its contents before deserialization begins.",
+                "Measure with representative valid and invalid payloads. Review borrowed deserialization only if it preserves acceptance and rejection, including custom visitors. An owned deserializer can reuse allocations, so borrowing is not always cheaper.",
+            );
+        }
         if method == "filter"
             && let Some(line) = repeated_filter_normalization(item)
         {
@@ -3178,6 +3190,39 @@ fn full_char_count_over_limit(count: &Expr, limit: &Expr) -> bool {
                     && chars.method == "chars"
                     && chars.args.is_empty()
                     && chars.turbofish.is_none()))
+}
+
+fn json_clone_for_status(status: &ExprMethodCall) -> Option<usize> {
+    if !status.attrs.is_empty()
+        || !status.args.is_empty()
+        || status.turbofish.is_some()
+        || !single_argument_call(&status.receiver, &["serde_json::from_value"])
+    {
+        return None;
+    }
+    let Expr::Call(decode) = strip_parens(&status.receiver) else {
+        return None;
+    };
+    let argument = decode.args.first()?;
+    let Expr::MethodCall(clone) = strip_parens(argument) else {
+        return None;
+    };
+    if conditional_expression(argument)
+        || !clone.attrs.is_empty()
+        || clone.method != "clone"
+        || !clone.args.is_empty()
+        || clone.turbofish.is_some()
+    {
+        return None;
+    }
+    let source = strip_parens(&clone.receiver);
+    (local_path_name(source).is_some()
+        || matches!(source, Expr::Unary(deref)
+            if deref.attrs.is_empty() && matches!(deref.op, UnOp::Deref(_))
+                && local_path_name(&deref.expr).is_some())
+        || matches!(source, Expr::Field(field)
+            if field.attrs.is_empty() && local_path_name(&field.base).is_some()))
+    .then(|| clone.method.span().start().line)
 }
 
 fn json_round_trip(path: &Path, argument: &Expr) -> bool {

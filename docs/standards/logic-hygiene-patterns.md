@@ -4878,6 +4878,12 @@ runtime behavior. These patterns are not blanket bans.
 
 #### Allocations, collections, and memory layout
 
+### P-RUST-JSON-CLONE-FOR-STATUS — Review JSON clones used only for deserialization status
+
+- **Category:** Allocation and copying. **Failure:** `serde_json::from_value::<T>(value.clone()).is_ok()` (or `is_err()`) duplicates the input before deserializing and reduces the result to a boolean.
+- **Canonical review:** measure on accepted and rejected inputs. Borrowed deserialization may avoid copying unconsumed data, but it can allocate for the output and may call different methods on a custom Serde visitor. Preserve the same accepted input and failure behavior; do not mechanically change deserializers or replace parsing with an object-shape check.
+- **Evidence:** [serde_json::from_value](https://docs.rs/serde_json/latest/serde_json/fn.from_value.html) consumes a `Value`; [Serde's deserializer contract](https://serde.rs/impl-deserialize.html) distinguishes the visitor callbacks.
+
 ### P-RUST-CLONE-BEFORE-FILTER — Clone only surviving iterator elements when equivalent
 
 - **Category:** Iterator ownership. **Failure:** iter().cloned().filter(...) clones rejected elements as well as survivors.
@@ -5714,6 +5720,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-COUNT-FOR-EXISTENCE: detects iter().count() or iter().filter(...).count() in == 0, != 0, > 0 or reversed equivalent comparisons. Does not infer iterator purity or complexity.
 - P-RUST-REDUNDANT-WHITESPACE-ADAPTER: detects a direct filter whose sole predicate is negated is_empty() on the bound token after split_whitespace()/split_ascii_whitespace(), or a direct map(str::trim) after the Unicode split only. It does not follow transformed tokens or resolve custom method types.
 - P-RUST-CHAR-COUNT-FOR-LIMIT: detects direct chars().count() > N or N < chars().count() for positive unsuffixed or usize literals. It does not report already-bounded iterators, named limits, exact counts, or byte counts, and does not infer a runtime speedup.
+- P-RUST-JSON-CLONE-FOR-STATUS: reports a direct zero-argument clone of a local, one dereference of a local, or one field feeding qualified serde_json::from_value followed directly by is_ok() or is_err(). It excludes cases that consume the decoded value or use a computed clone receiver.
 - P-RUST-REPEATED-FILTER-NORMALIZATION: reports the leading `captured_text.trim().to_lowercase()` or ASCII equivalent inside the leading `if let Some(..) = captured_option` of a direct `local.iter().filter(|row| { ... })` predicate. The capture must be a plain local distinct from the row parameter. AST evidence does not establish receiver types or invariance across iterations.
 - P-RUST-LITERAL-REPLACE-CHAIN: reports one candidate for a qualifying chain of four or more adjacent replace calls using distinct nonempty string patterns and distinct literal string replacements. The source check does not resolve receiver types or replay replacement order.
 - P-RUST-REPEATED-SORT: detects adjacent same-name local receiver calls to the same argument-free sort/sort_unstable method. Does not resolve receiver types or comparator effects.

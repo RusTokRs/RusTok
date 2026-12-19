@@ -667,6 +667,55 @@ Search 7 and Translation 4. Replay with `hygiene --path <admin-source>
 parse, and Brand/Billing have no candidates. The preceding default
 diagnostics are unchanged. The focused matcher and catalog tests pass.
 
+#### Code quality: a cloned JSON tree used only for parse status
+
+At `42a339ee15365ae4f06cbb649e6089d68b059144`, Fly checks whether
+runtime catalog entries decode successfully after cloning their JSON in
+`crates/ui/fly/src/fragment.rs:509,512,515,564,567,570` and
+`crates/ui/fly/src/id_reference.rs:371,374,377`. The current value stays
+available to the caller. SEO tests the same shape on a borrowed job's
+`input_payload` at `crates/modules/rustok-seo/src/services/bulk.rs:4261`.
+Fly's `binding.rs:84` consumes the actual decoded value, not just its
+status; similarly, the conversions at `fragment.rs:596,609,620` retain
+their decoded values. None are candidates for this check.
+
+Reproduce the compiler comparison by copying the three Fly runtime
+types and their Serde derives from `binding.rs` and `dynamic.rs` into an
+isolated edition-2024 package. Wrap the exact calls with
+`entry: &mut Value` or `entry: &&Value` as in the repository. For SEO,
+retain the borrowed struct field of type `serde_json::Value` and use the
+same Serde-derived payload shape (`SeoTargetSlug` stubbed as a string).
+Seed the probe's lockfile from the workspace to retain Serde 1.0.229
+and serde_json 1.0.157. Run `cargo clippy --lib --message-format=json`
+with Rust 1.100.1, then repeat with `-W clippy::all -W clippy::pedantic
+-W clippy::nursery -W clippy::redundant_clone -W clippy::clone_on_copy
+-W clippy::unnecessary_to_owned`. Neither profile diagnosed the JSON
+clones. A direct `filter().next()` control establishes that Clippy ran;
+`value.clone().len()` on an owned string emits `redundant_clone` in the
+expanded profile.
+
+A release-mode allocator probe used the copied `RuntimeBinding` type
+and a valid fixture containing an extension with 1,000 strings. Both
+paths accepted it; clone + owned deserialization made 3,039 allocation
+calls, and deserializing the borrowed value made 1,023. Both rejected
+the missing-required-field case and a large scalar string. JSON null
+had the same cost on both paths. This is not a performance result for
+all valid payloads, nor evidence that all custom visitors are equivalent.
+
+`P-RUST-JSON-CLONE-FOR-STATUS` retains only this direct AST shape:
+the qualified call consumes a clone of a local, a dereferenced local,
+or a direct local field; the result is immediately reduced to
+`is_ok()` or `is_err()`. The finding points to the clone method.
+It does not replace decoding with weaker shape validation or edit
+application code.
+
+The default CLI gained exactly ten findings across the selected files:
+six in Fly's fragment handling, three in its ID remapping, and one in
+SEO bulk import. The existing diagnostics and AST coverage did not
+change. Repeat with `hygiene --path <file> --rule
+P-RUST-JSON-CLONE-FOR-STATUS --json`. The two focused matcher and
+catalog regressions passed.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.

@@ -152,6 +152,7 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         "P-RUST-COUNT-FOR-EXISTENCE",
         "P-RUST-CHAR-COUNT-FOR-LIMIT",
         "P-RUST-REDUNDANT-WHITESPACE-ADAPTER",
+        "P-RUST-JSON-CLONE-FOR-STATUS",
         "P-RUST-JSON-ROUND-TRIP",
         "P-RUST-STRING-REBUILD-IN-LOOP",
         "P-RUST-REPEATED-FILTER-NORMALIZATION",

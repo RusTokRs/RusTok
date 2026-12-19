@@ -2705,6 +2705,44 @@ fn search(rows: &[Row], query: Option<&str>) {
 }
 
 #[test]
+fn json_clone_for_status_reviews_only_direct_serde_checks_on_stable_places() {
+    let source = r#"
+fn inspect(entry: &serde_json::Value, job: &Job) {
+    let _ = serde_json::from_value::<Binding>(entry.clone()).is_ok(); // report here
+    let entry = &entry;
+    let _ = serde_json::from_value::<Binding>((*entry).clone()).is_ok(); // report here
+    let _ = ::serde_json::from_value::<Binding>(
+        job.input_payload.clone(), // report here
+    ).is_err();
+    let _ = serde_json::from_value::<Binding>(entry.clone())?;
+    let _ = serde_json::from_value::<Binding>(job.input_payload).is_ok();
+    let _ = other_json::from_value::<Binding>(entry.clone()).is_ok();
+    let _ = from_value::<Binding>(entry.clone()).is_ok();
+    let _ = serde_json::from_value::<Binding>(make_value().clone()).is_ok();
+    let _ = serde_json::from_value::<Binding>(entry["nested"].clone()).is_ok();
+    let _ = serde_json::from_value::<Binding>(entry.clone()).map(identity).is_ok();
+    let _ = Binding::deserialize(entry).is_ok();
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report here").then_some(index + 1))
+        .collect();
+    let actual: Vec<_> = rustok_doctor::scan_source(Path::new("src/json_input.rs"), source)
+        .into_iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-JSON-CLONE-FOR-STATUS")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn ast_rust_engineering_reviews_iterator_and_conversion_candidates() {
     let source = r#"
 fn iterators() {
