@@ -703,7 +703,7 @@ impl AuthLifecycleService {
                 .map_err(InviteAcceptanceError::Internal)?;
 
             if ctx.settings().features.email_verification && !user.is_email_verified() {
-                spawn_email_verification(ctx, config, &user, locale);
+                spawn_email_verification(ctx, config, &user, locale).await;
             }
 
             return Ok(AcceptedInvite { user, email, role });
