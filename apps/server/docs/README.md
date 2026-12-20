@@ -435,9 +435,11 @@ cache generation gate and Iggy delivery decorators; notification intake
 captures only the database. An admitted root or contract delivery retains
 its runtime generation while in flight; an expired owner fails closed.
 The standalone gate constructor still owns its supplied runtime.
-The static module registry reader retains the composed catalog, database and
-module registry, not the owning server context. GraphQL and native Admin
-reuse one published reader and the same marketplace projection implementation.
+The static module registry reader retains the database and compiled module
+registry, not the owning server context. GraphQL and native Admin reuse one
+published reader. It reads lifecycle state and package metadata from the
+active local composition; it does not fetch external catalogs or read
+marketplace publication tables.
 GraphQL schema composition uses a dedicated per-runtime lock, rechecks the
 published schema after admission, and publishes only a successful build.
 Concurrent callers share the same schema identity; composition does not hold

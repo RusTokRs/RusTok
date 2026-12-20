@@ -74,7 +74,7 @@ impl ServerMarketplaceCatalog {
     }
 }
 
-pub(super) async fn project_entries(
+async fn project_entries(
     db: &DatabaseConnection,
     catalog: &MarketplaceCatalogService,
     manifest: &crate::modules::ModulesManifest,

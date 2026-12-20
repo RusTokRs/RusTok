@@ -2933,6 +2933,12 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn registry_schema_readiness_static_inventory_needs_no_marketplace_schema() {
+        crate::services::static_module_registry::assert_static_registry_does_not_depend_on_marketplace()
+            .await;
+    }
+
+    #[tokio::test]
     async fn registry_schema_readiness_ignores_search_but_requires_the_admitted_writer_table() {
         use crate::common::settings::RuntimeHostMode;
         use rustok_core::events::EventTransport;
