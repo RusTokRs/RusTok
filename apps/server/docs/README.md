@@ -2673,7 +2673,14 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
   `/health/ready`; remote detail transport/contract failures fail closed while
   an explicit remote `404` remains not-found. Slug collisions between
   non-local providers fail instead of selecting one by order, while the local
-  manifest remains the explicit authority for a matching compiled module.
+  manifest remains the explicit authority for its slugs, even when a local
+  record is excluded by a filter or the local provider is configured after
+  remote providers. The configured remote registry ID does not determine
+  provider type or exclude it from freshness reporting. Remote list filters
+  still run at the external provider.
+  Local provider metadata and the reference HTTP catalog share Unicode
+  case-folding with canonical normalization: search matches substrings in the
+  slug, name, or description, while categories and tags match whole values.
   Active registry-governed versions receive their immutable installable
   artifact contract only from the module owner projection. The adapter fails
   the catalog read when an active release lacks that contract; it never

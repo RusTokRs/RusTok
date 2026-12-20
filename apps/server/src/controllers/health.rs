@@ -730,9 +730,9 @@ fn marketplace_provider_check(ctx: &ServerRuntimeContext) -> ReadinessCheck {
             reason: Some("marketplace provider composition is unavailable".to_string()),
         };
     };
-    let snapshots = catalog.0.provider_health();
-    let degraded = snapshots
-        .iter()
+    let degraded = catalog
+        .0
+        .remote_provider_health()
         .filter(|snapshot| {
             matches!(
                 snapshot.status,

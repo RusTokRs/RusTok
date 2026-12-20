@@ -174,8 +174,7 @@ impl ModuleMarketplaceCatalog for ServerMarketplaceCatalog {
 
     fn registry_freshness(&self) -> Vec<MarketplaceRegistryFreshness> {
         self.catalog
-            .provider_health()
-            .into_iter()
+            .remote_provider_health()
             .filter_map(map_registry_freshness)
             .collect()
     }
@@ -560,9 +559,6 @@ fn map_setting_fields(
 fn map_registry_freshness(
     snapshot: crate::services::marketplace_catalog::MarketplaceProviderHealthSnapshot,
 ) -> Option<MarketplaceRegistryFreshness> {
-    if snapshot.provider == "local-manifest" {
-        return None;
-    }
     let status = match snapshot.status {
         MarketplaceProviderHealthStatus::Ready => MarketplaceRegistryStatus::Ready,
         MarketplaceProviderHealthStatus::Degraded => MarketplaceRegistryStatus::Degraded,
@@ -797,14 +793,13 @@ mod tests {
     }
 
     #[test]
-    fn registry_projection_excludes_non_remote_sources() {
-        assert!(
-            map_registry_freshness(snapshot(
-                "local-manifest",
-                MarketplaceProviderHealthStatus::Ready
-            ))
-            .is_none()
-        );
+    fn registry_projection_uses_configured_identity_and_excludes_disabled_sources() {
+        let projected = map_registry_freshness(snapshot(
+            "local-manifest",
+            MarketplaceProviderHealthStatus::Ready,
+        ))
+        .expect("a remote registry ID is not a provider type");
+        assert_eq!(projected.registry_id, "local-manifest");
         assert!(
             map_registry_freshness(snapshot(
                 "disabled",

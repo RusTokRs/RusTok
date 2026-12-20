@@ -25,8 +25,6 @@ const REGISTRY_CATALOG_DEFAULT_PAGE_SIZE: usize = 100;
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use unicase::UniCase;
-use unicode_normalization::UnicodeNormalization;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -35,14 +33,15 @@ use crate::error::{Error, http_error};
 use crate::middleware::registry_artifact_access::VerifiedRegistryRunnerAccess;
 use crate::modules::{CatalogManifestModule, ManifestManager};
 use crate::services::marketplace_catalog::{
-    RegistryAuthorSignatureEvidenceRequest, RegistryCatalogModule, RegistryCatalogResponse,
-    RegistryExternalPrebuiltStageRequest, RegistryExternalPrebuiltStageResponse,
-    RegistryMutationResponse, RegistryOwnerTransferRequest, RegistryPlatformBuildStageRequest,
-    RegistryPlatformBuildStageResponse, RegistryPublishDecisionRequest, RegistryPublishRequest,
-    RegistryPublishStatusResponse, RegistryPublishValidationRequest, RegistryRunnerClaimPayload,
-    RegistryRunnerClaimRequest, RegistryRunnerClaimResponse, RegistryRunnerCompletionRequest,
-    RegistryRunnerHeartbeatRequest, RegistryRunnerMutationResponse, RegistryUnyankRequest,
-    RegistryValidationStageReportRequest, RegistryYankRequest, registry_catalog_from_modules,
+    MarketplaceCatalogQuery, RegistryAuthorSignatureEvidenceRequest, RegistryCatalogModule,
+    RegistryCatalogResponse, RegistryExternalPrebuiltStageRequest,
+    RegistryExternalPrebuiltStageResponse, RegistryMutationResponse, RegistryOwnerTransferRequest,
+    RegistryPlatformBuildStageRequest, RegistryPlatformBuildStageResponse,
+    RegistryPublishDecisionRequest, RegistryPublishRequest, RegistryPublishStatusResponse,
+    RegistryPublishValidationRequest, RegistryRunnerClaimPayload, RegistryRunnerClaimRequest,
+    RegistryRunnerClaimResponse, RegistryRunnerCompletionRequest, RegistryRunnerHeartbeatRequest,
+    RegistryRunnerMutationResponse, RegistryUnyankRequest, RegistryValidationStageReportRequest,
+    RegistryYankRequest, filter_catalog_modules, registry_catalog_from_modules,
     registry_catalog_module_path, registry_catalog_path, registry_owner_transfer_path,
     registry_publish_approve_path, registry_publish_artifact_path,
     registry_publish_author_signature_path, registry_publish_external_stage_path,
@@ -131,9 +130,14 @@ async fn catalog(
     Query(params): Query<RegistryCatalogListParams>,
 ) -> Result<Response<Body>, Error> {
     tracing::debug!(locale = %resolved_locale.effective_locale, "Handling marketplace catalog list request");
+    let query = MarketplaceCatalogQuery {
+        search: params.search.clone(),
+        category: params.category.clone(),
+        tag: params.tag.clone(),
+    };
     let first_party_modules = sort_catalog_modules(filter_catalog_modules(
         first_party_catalog_modules(&ctx, resolved_locale.effective_locale.as_str()).await?,
-        &params,
+        &query,
     ));
     let (first_party_modules, total_count) = paginate_catalog_modules(first_party_modules, &params);
     let payload = registry_catalog_from_modules(first_party_modules);
@@ -2755,68 +2759,6 @@ async fn first_party_catalog_modules(
     }
 }
 
-fn catalog_filter_key(value: &str) -> String {
-    if value.is_ascii() {
-        return value.to_ascii_lowercase();
-    }
-    // Normalize canonically equivalent spellings without removing accents,
-    // and fold Unicode case independently of the server's locale.
-    let decomposed: String = value.nfd().collect();
-    UniCase::unicode(decomposed)
-        .to_folded_case()
-        .nfc()
-        .collect()
-}
-
-fn catalog_filter_term(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(catalog_filter_key)
-}
-
-fn filter_catalog_modules(
-    modules: Vec<CatalogManifestModule>,
-    params: &RegistryCatalogListParams,
-) -> Vec<CatalogManifestModule> {
-    let search = catalog_filter_term(params.search.as_deref());
-    let category = catalog_filter_term(params.category.as_deref());
-    let tag = catalog_filter_term(params.tag.as_deref());
-
-    modules
-        .into_iter()
-        .filter(|module| {
-            search.as_deref().is_none_or(|search| {
-                catalog_filter_key(&module.slug).contains(search)
-                    || module
-                        .name
-                        .as_deref()
-                        .is_some_and(|name| catalog_filter_key(name).contains(search))
-                    || module
-                        .description
-                        .as_deref()
-                        .is_some_and(|description| catalog_filter_key(description).contains(search))
-            })
-        })
-        .filter(|module| {
-            category.as_deref().is_none_or(|category| {
-                module
-                    .category
-                    .as_deref()
-                    .is_some_and(|value| catalog_filter_key(value) == category)
-            })
-        })
-        .filter(|module| {
-            tag.as_deref().is_none_or(|tag| {
-                module
-                    .tags
-                    .iter()
-                    .any(|value| catalog_filter_key(value) == tag)
-            })
-        })
-        .collect()
-}
-
 fn sort_catalog_modules(mut modules: Vec<CatalogManifestModule>) -> Vec<CatalogManifestModule> {
     modules.sort_by(|left, right| {
         left.slug
@@ -3628,9 +3570,9 @@ fn validate_registry_version(version: &str) -> Result<(), Error> {
 #[cfg(test)]
 mod marketplace_registry_tests {
     use super::{
-        RegistryCatalogListParams, VerifiedRegistryRunnerAccess, build_registry_response,
-        map_module_governance_error, paginate_catalog_modules, request_matches_etag,
-        require_remote_executor_access,
+        MarketplaceCatalogQuery, RegistryCatalogListParams, VerifiedRegistryRunnerAccess,
+        build_registry_response, map_module_governance_error, paginate_catalog_modules,
+        request_matches_etag, require_remote_executor_access,
     };
     use crate::modules::CatalogManifestModule;
     use axum::body::to_bytes;
@@ -3750,7 +3692,7 @@ mod marketplace_registry_tests {
         for query in ["  рЫНОК  ", "ВОЗВРАТАМИ", "MarketPLACE"] {
             let results = super::filter_catalog_modules(
                 modules.clone(),
-                &RegistryCatalogListParams {
+                &MarketplaceCatalogQuery {
                     search: Some(query.into()),
                     ..Default::default()
                 },
@@ -3760,7 +3702,7 @@ mod marketplace_registry_tests {
         }
         let no_filter = super::filter_catalog_modules(
             modules,
-            &RegistryCatalogListParams {
+            &MarketplaceCatalogQuery {
                 search: Some("　 ".into()),
                 ..Default::default()
             },
@@ -3782,10 +3724,10 @@ mod marketplace_registry_tests {
 
         let results = super::filter_catalog_modules(
             vec![other, matching, without_accent],
-            &RegistryCatalogListParams {
+            &MarketplaceCatalogQuery {
                 category: Some("  CAFE\u{0301}  ".into()),
                 tag: Some("STRASSE".into()),
-                ..Default::default()
+                search: None,
             },
         );
         assert_eq!(results.len(), 1);
