@@ -428,6 +428,10 @@ returning a complete, single-page catalog. The entire catalog read shares one
 request deadline and one response byte budget, and is limited to 16 pages.
 Incomplete or inconsistent page sequences are not cached; the host reports
 that provider as degraded and keeps serving its local catalog.
+The host sends the caller's resolved language and fallback as a normalized
+`Accept-Language` preference on every catalog page and module detail request.
+List, detail and not-found cache entries are scoped to that preference, and
+the host never forwards raw browser headers or cookies to the registry.
 
 For automated local checking, the same runtime contract is covered in
 `scripts/verify/verify-deployment-profiles.sh` and `scripts/verify/verify-deployment-profiles.ps1`.

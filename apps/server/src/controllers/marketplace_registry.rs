@@ -134,6 +134,7 @@ async fn catalog(
         search: params.search.clone(),
         category: params.category.clone(),
         tag: params.tag.clone(),
+        ..Default::default()
     };
     let first_party_modules = sort_catalog_modules(filter_catalog_modules(
         first_party_catalog_modules(&ctx, resolved_locale.effective_locale.as_str()).await?,
@@ -3727,7 +3728,7 @@ mod marketplace_registry_tests {
             &MarketplaceCatalogQuery {
                 category: Some("  CAFE\u{0301}  ".into()),
                 tag: Some("STRASSE".into()),
-                search: None,
+                ..Default::default()
             },
         );
         assert_eq!(results.len(), 1);

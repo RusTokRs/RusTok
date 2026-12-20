@@ -8,8 +8,10 @@ use rustok_core::ModuleRegistry;
 use sha2::{Digest, Sha256};
 
 use crate::modules::{CatalogManifestModule, ModulesManifest};
-use crate::services::marketplace_catalog::MarketplaceProviderHealthSnapshot;
-use crate::services::marketplace_catalog::{MarketplaceCatalogProvider, MarketplaceCatalogQuery};
+use crate::services::marketplace_catalog::{
+    MarketplaceCatalogProvider, MarketplaceCatalogQuery, MarketplaceProviderHealthSnapshot,
+    MarketplaceRegistryLocale,
+};
 
 #[path = "marketplace_catalog_cache_base.rs"]
 mod base;
@@ -115,7 +117,7 @@ impl MarketplaceCatalogProvider for HardenedRegistryMarketplaceProvider {
         query: &MarketplaceCatalogQuery,
         slug: &str,
     ) -> anyhow::Result<Option<CatalogManifestModule>> {
-        let cache_key = registry_module_cache_key(slug)?;
+        let cache_key = registry_module_cache_key(slug, &query.registry_locale)?;
         let inner = Arc::clone(&self.inner);
         let manifest = manifest.clone();
         let registry = registry.clone();
@@ -168,7 +170,10 @@ where
         .map_err(|error| anyhow::anyhow!(error.to_string()))
 }
 
-fn registry_module_cache_key(slug: &str) -> anyhow::Result<String> {
+fn registry_module_cache_key(
+    slug: &str,
+    locale: &MarketplaceRegistryLocale,
+) -> anyhow::Result<String> {
     let slug = slug.trim();
     if slug.is_empty() {
         anyhow::bail!("marketplace registry module slug must not be empty");
@@ -183,8 +188,10 @@ fn registry_module_cache_key(slug: &str) -> anyhow::Result<String> {
 
     let mut digest = Sha256::new();
     digest.update(REGISTRY_DETAIL_CACHE_KEY_PREFIX.as_bytes());
-    digest.update((slug.len() as u64).to_be_bytes());
-    digest.update(slug.as_bytes());
+    for value in [slug, locale.accept_language().unwrap_or_default()] {
+        digest.update((value.len() as u64).to_be_bytes());
+        digest.update(value.as_bytes());
+    }
     Ok(format!(
         "{REGISTRY_DETAIL_CACHE_KEY_PREFIX}:{}",
         hex::encode(digest.finalize())
@@ -304,14 +311,19 @@ mod wrapper_tests {
 
     #[test]
     fn detail_cache_key_is_bounded_and_hashed() {
-        let key = registry_module_cache_key("private-module").unwrap();
+        let key =
+            registry_module_cache_key("private-module", &MarketplaceRegistryLocale::default())
+                .unwrap();
         assert!(key.starts_with("registry-module:"));
         assert_eq!(key.len(), REGISTRY_DETAIL_CACHE_KEY_PREFIX.len() + 1 + 64);
         assert!(!key.contains("private-module"));
-        assert!(registry_module_cache_key("").is_err());
+        assert!(registry_module_cache_key("", &MarketplaceRegistryLocale::default()).is_err());
         assert!(
-            registry_module_cache_key(&"x".repeat(MAX_REGISTRY_DETAIL_CACHE_KEY_BYTES + 1))
-                .is_err()
+            registry_module_cache_key(
+                &"x".repeat(MAX_REGISTRY_DETAIL_CACHE_KEY_BYTES + 1),
+                &MarketplaceRegistryLocale::default()
+            )
+            .is_err()
         );
     }
 
@@ -322,7 +334,8 @@ mod wrapper_tests {
             Duration::from_secs(5),
         ));
         let calls = Arc::new(AtomicUsize::new(0));
-        let key = registry_module_cache_key("module-a").unwrap();
+        let key =
+            registry_module_cache_key("module-a", &MarketplaceRegistryLocale::default()).unwrap();
 
         let first = {
             let cache = Arc::clone(&cache);
@@ -360,7 +373,8 @@ mod wrapper_tests {
     async fn negative_module_details_expire_quickly() {
         let cache = detail_cache(Duration::from_secs(60), Duration::from_millis(10));
         let calls = Arc::new(AtomicUsize::new(0));
-        let key = registry_module_cache_key("missing").unwrap();
+        let key =
+            registry_module_cache_key("missing", &MarketplaceRegistryLocale::default()).unwrap();
 
         for _ in 0..2 {
             let calls = Arc::clone(&calls);

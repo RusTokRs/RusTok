@@ -63,6 +63,30 @@ pub struct MarketplaceCatalogQuery {
     pub search: Option<String>,
     pub category: Option<String>,
     pub tag: Option<String>,
+    pub(crate) registry_locale: MarketplaceRegistryLocale,
+}
+
+/// Canonical outbound language preference. The same value keys the cached
+/// representation and is sent to the registry; raw browser headers stay local.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MarketplaceRegistryLocale(Option<String>);
+
+impl MarketplaceRegistryLocale {
+    pub(super) fn new(preferred: Option<&str>, fallback: Option<&str>) -> Self {
+        let preferred = preferred.and_then(|locale| rustok_api::RuntimeLocale::new(locale).ok());
+        let fallback = fallback.and_then(|locale| rustok_api::RuntimeLocale::new(locale).ok());
+        Self(match (preferred, fallback) {
+            (Some(preferred), Some(fallback)) if preferred != fallback => {
+                Some(format!("{preferred}, {fallback};q=0.9"))
+            }
+            (Some(locale), _) | (None, Some(locale)) => Some(locale.into_inner()),
+            (None, None) => None,
+        })
+    }
+
+    pub(super) fn accept_language(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
 }
 
 #[async_trait]
@@ -1879,6 +1903,7 @@ mod tests {
                     search: Some("Metadata from the release projection".into()),
                     category: Some("CAFE\u{0301}".into()),
                     tag: Some("STRASSE".into()),
+                    ..Default::default()
                 },
             )
             .await

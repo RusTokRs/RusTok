@@ -25,7 +25,7 @@ use semver::{Version, VersionReq};
 use crate::modules::{CatalogManifestModule, ManifestManager};
 use crate::services::marketplace_catalog::{
     CatalogTextSearch, MarketplaceCatalogQuery, MarketplaceCatalogService,
-    MarketplaceProviderHealthStatus, marketplace_catalog_from_context,
+    MarketplaceProviderHealthStatus, MarketplaceRegistryLocale, marketplace_catalog_from_context,
 };
 use crate::services::platform_composition::PlatformCompositionService;
 use crate::services::registry_principal::RegistryPrincipalRef;
@@ -60,6 +60,10 @@ impl ServerMarketplaceCatalog {
             search: query.search.clone(),
             category: query.category.clone(),
             tag: query.tag.clone(),
+            registry_locale: MarketplaceRegistryLocale::new(
+                query.preferred_locale.as_deref(),
+                query.fallback_locale.as_deref(),
+            ),
         };
         project_entries(
             &self.db,
@@ -155,7 +159,13 @@ impl ModuleMarketplaceCatalog for ServerMarketplaceCatalog {
             .await
             .map_err(|_| ModuleMarketplaceError::Unavailable)?;
         let installed = ManifestManager::installed_modules(&manifest);
-        let provider_query = MarketplaceCatalogQuery::default();
+        let provider_query = MarketplaceCatalogQuery {
+            registry_locale: MarketplaceRegistryLocale::new(
+                preferred_locale.as_deref(),
+                fallback_locale.as_deref(),
+            ),
+            ..Default::default()
+        };
         let Some(module) = self
             .catalog
             .get_module(&manifest, &self.registry, &provider_query, &slug)

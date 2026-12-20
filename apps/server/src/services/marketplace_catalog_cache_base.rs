@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::StreamExt;
-use reqwest::{Client, Response};
+use reqwest::{Client, RequestBuilder, Response, header::ACCEPT_LANGUAGE};
 use rustok_cache::LocalCache;
 use rustok_core::ModuleRegistry;
 use rustok_modules::normalize_module_registry_id;
@@ -21,9 +21,9 @@ use crate::error::Error;
 use crate::modules::{CatalogManifestModule, CatalogModuleVersion, ModulesManifest};
 use crate::services::marketplace_catalog::{
     MarketplaceCatalogProvider, MarketplaceCatalogQuery, MarketplaceProviderHealthSnapshot,
-    MarketplaceProviderHealthStatus, REGISTRY_CATALOG_SCHEMA_VERSION, RegistryCatalogModule,
-    RegistryCatalogResponse, RegistryCatalogVersion, registry_catalog_module_path,
-    registry_catalog_path,
+    MarketplaceProviderHealthStatus, MarketplaceRegistryLocale, REGISTRY_CATALOG_SCHEMA_VERSION,
+    RegistryCatalogModule, RegistryCatalogResponse, RegistryCatalogVersion,
+    registry_catalog_module_path, registry_catalog_path,
 };
 
 const DEFAULT_REGISTRY_TIMEOUT_MS: u64 = 3_000;
@@ -289,6 +289,7 @@ impl HardenedRegistryMarketplaceProvider {
         &self,
         registry_url: &str,
         slug: &str,
+        locale: &MarketplaceRegistryLocale,
     ) -> anyhow::Result<Option<CatalogManifestModule>> {
         validate_cache_key_component("registry_url", registry_url)?;
         let slug = rustok_modules::normalize_module_marketplace_slug(slug)
@@ -301,8 +302,8 @@ impl HardenedRegistryMarketplaceProvider {
             &self.client,
             &self.registry_id,
             registry_url,
-            registry_catalog_module_path(),
             &slug,
+            locale,
             self.read_budget.max_response_bytes,
         )
         .await;
@@ -351,14 +352,17 @@ impl MarketplaceCatalogProvider for HardenedRegistryMarketplaceProvider {
         &self,
         _manifest: &ModulesManifest,
         _registry: &ModuleRegistry,
-        _query: &MarketplaceCatalogQuery,
+        query: &MarketplaceCatalogQuery,
         slug: &str,
     ) -> anyhow::Result<Option<CatalogManifestModule>> {
         let Some(registry_url) = &self.registry_url else {
             return Ok(None);
         };
 
-        match self.fetch_module(registry_url, slug).await {
+        match self
+            .fetch_module(registry_url, slug, &query.registry_locale)
+            .await
+        {
             Ok(module) => Ok(module),
             Err(error) => {
                 tracing::error!(
@@ -497,7 +501,7 @@ async fn fetch_catalog_page(
         registry_url.trim_end_matches('/'),
         registry_catalog_path()
     );
-    let mut request = client.get(endpoint);
+    let mut request = with_registry_locale(client.get(endpoint), &query.registry_locale);
     if let Some(search) = normalized(&query.search) {
         request = request.query(&[("search", search)]);
     }
@@ -536,16 +540,18 @@ async fn fetch_module_from_path(
     client: &Client,
     registry_id: &str,
     registry_url: &str,
-    path: &str,
     slug: &str,
+    locale: &MarketplaceRegistryLocale,
     max_response_bytes: usize,
 ) -> anyhow::Result<Option<CatalogManifestModule>> {
     let endpoint = format!(
         "{}{}",
         registry_url.trim_end_matches('/'),
-        path.replace("{slug}", slug)
+        registry_catalog_module_path().replace("{slug}", slug)
     );
-    let response = client.get(endpoint).send().await?;
+    let response = with_registry_locale(client.get(endpoint), locale)
+        .send()
+        .await?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -553,6 +559,16 @@ async fn fetch_module_from_path(
     let bytes = read_bounded_response(response, max_response_bytes).await?;
     let module = serde_json::from_slice::<RegistryCatalogModule>(&bytes)?;
     Ok(Some(registry_module_into_catalog(module, registry_id)?))
+}
+
+fn with_registry_locale(
+    request: RequestBuilder,
+    locale: &MarketplaceRegistryLocale,
+) -> RequestBuilder {
+    match locale.accept_language() {
+        Some(value) => request.header(ACCEPT_LANGUAGE, value),
+        None => request,
+    }
 }
 
 async fn read_bounded_response(response: Response, maximum: usize) -> anyhow::Result<Vec<u8>> {
@@ -598,19 +614,21 @@ fn registry_catalog_cache_key(
     let search = normalized(&query.search).unwrap_or_default();
     let category = normalized(&query.category).unwrap_or_default();
     let tag = normalized(&query.tag).unwrap_or_default();
+    let locale = query.registry_locale.accept_language().unwrap_or_default();
     for (name, value) in [
         ("registry_id", registry_id),
         ("registry_url", registry_url),
         ("search", search),
         ("category", category),
         ("tag", tag),
+        ("accept_language", locale),
     ] {
         validate_cache_key_component(name, value)?;
     }
 
     let mut digest = Sha256::new();
     digest.update(REGISTRY_CACHE_KEY_PREFIX.as_bytes());
-    for value in [registry_id, registry_url, search, category, tag] {
+    for value in [registry_id, registry_url, search, category, tag, locale] {
         digest.update((value.len() as u64).to_be_bytes());
         digest.update(value.as_bytes());
     }
@@ -1034,7 +1052,11 @@ mod tests {
         );
 
         let module = provider
-            .fetch_module(provider.registry_url.as_deref().unwrap(), "missing-module")
+            .fetch_module(
+                provider.registry_url.as_deref().unwrap(),
+                "missing-module",
+                &MarketplaceRegistryLocale::default(),
+            )
             .await
             .expect("404 is a valid not-found response");
 
@@ -1047,6 +1069,7 @@ mod tests {
             search: Some(search.to_string()),
             category: Some(category.to_string()),
             tag: Some(tag.to_string()),
+            ..Default::default()
         }
     }
 
@@ -1175,6 +1198,127 @@ mod tests {
         let cached = provider.load_catalog(&base, &filter).await.unwrap();
         assert!(Arc::ptr_eq(&cached, &catalog));
         assert_eq!(calls.load(AtomicOrdering::SeqCst), 2);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn catalog_paging_and_detail_cache_keep_registry_languages_separate() {
+        use axum::extract::{Path, Query};
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::response::IntoResponse;
+        use std::collections::HashMap;
+
+        fn language(headers: &HeaderMap) -> &'static str {
+            match headers
+                .get(ACCEPT_LANGUAGE)
+                .and_then(|value| value.to_str().ok())
+            {
+                Some("en") => "english",
+                Some("ru-RU, en;q=0.9") => "russian",
+                other => panic!("unexpected outbound language: {other:?}"),
+            }
+        }
+
+        let list_calls = Arc::new(AtomicUsize::new(0));
+        let detail_calls = Arc::new(AtomicUsize::new(0));
+        let list_handler = list_calls.clone();
+        let detail_handler = detail_calls.clone();
+        let app = Router::new()
+            .route(
+                registry_catalog_path(),
+                get(
+                    move |headers: HeaderMap, Query(params): Query<HashMap<String, String>>| {
+                        let calls = list_handler.clone();
+                        async move {
+                            calls.fetch_add(1, AtomicOrdering::SeqCst);
+                            assert_eq!(params["search"], "sample");
+                            let slug = if params.contains_key("offset") {
+                                "beta"
+                            } else {
+                                "alpha"
+                            };
+                            let mut payload = catalog_paging_payload(&[slug]);
+                            payload.modules[0].name =
+                                Some(format!("{}-{slug}", language(&headers)));
+                            ([(REGISTRY_CATALOG_TOTAL_COUNT_HEADER, "2")], Json(payload))
+                        }
+                    },
+                ),
+            )
+            .route(
+                registry_catalog_module_path(),
+                get(move |headers: HeaderMap, Path(slug): Path<String>| {
+                    let calls = detail_handler.clone();
+                    async move {
+                        calls.fetch_add(1, AtomicOrdering::SeqCst);
+                        let language = language(&headers);
+                        if slug == "locale_only" && language == "english" {
+                            return StatusCode::NOT_FOUND.into_response();
+                        }
+                        let mut module = catalog_paging_payload(&[&slug]).modules.remove(0);
+                        module.name = Some(format!("{language}-{slug}"));
+                        Json(module).into_response()
+                    }
+                }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let ttl = Duration::from_secs(60);
+        let provider = super::super::HardenedRegistryMarketplaceProvider::with_inner(
+            HardenedRegistryMarketplaceProvider::new(
+                Some(base),
+                test_client(),
+                ttl,
+                1024 * 1024,
+                64 * 1024,
+                1,
+            ),
+            ttl,
+            ttl,
+            1024 * 1024,
+        );
+        let manifest = ModulesManifest::default();
+        let registry = ModuleRegistry::new();
+
+        for (preferred, fallback, expected) in [
+            ("en", "EN", "english"),
+            ("ru-RU", "en", "russian"),
+            ("RU_ru", "EN", "russian"),
+            ("EN", "en", "english"),
+        ] {
+            let query = MarketplaceCatalogQuery {
+                registry_locale: MarketplaceRegistryLocale::new(Some(preferred), Some(fallback)),
+                ..query("sample", "", "")
+            };
+            let modules = provider
+                .list_modules(&manifest, &registry, &query)
+                .await
+                .unwrap();
+            assert_eq!(
+                modules
+                    .into_iter()
+                    .map(|module| module.name.unwrap())
+                    .collect::<Vec<_>>(),
+                [format!("{expected}-alpha"), format!("{expected}-beta")]
+            );
+            let detail = provider
+                .get_module(&manifest, &registry, &query, "alpha")
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                detail.name.as_deref(),
+                Some(format!("{expected}-alpha").as_str())
+            );
+            let localized = provider
+                .get_module(&manifest, &registry, &query, "locale_only")
+                .await
+                .unwrap();
+            assert_eq!(localized.is_some(), expected == "russian");
+        }
+        assert_eq!(list_calls.load(AtomicOrdering::SeqCst), 4);
+        assert_eq!(detail_calls.load(AtomicOrdering::SeqCst), 4);
         server.abort();
     }
 
