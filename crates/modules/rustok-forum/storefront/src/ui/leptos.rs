@@ -916,6 +916,7 @@ fn ForumShowcase(
                                     .unwrap_or_default()
                                 read_state_available
                                 on_mark_topic_read
+                                on_reload_topic=on_post_submitted
                                 mutation_busy
                             />
                         </div>
@@ -1144,6 +1145,7 @@ fn ForumThreadPanel(
     replies_total: u64,
     read_state_available: bool,
     on_mark_topic_read: Callback<String>,
+    on_reload_topic: Callback<String>,
     mutation_busy: ReadSignal<bool>,
     paging_busy: ReadSignal<bool>,
     paging_error: ReadSignal<Option<String>>,
@@ -1189,6 +1191,57 @@ fn ForumThreadPanel(
         "forum.thread.replyClosed",
         "Replies are closed for this topic.",
     );
+    let can_manage_solution = full_topic && topic.can_manage_solution && scope.can_write();
+    // An override exists only after the owner confirms the operation. Keep the
+    // loaded reply pages and use it for the badge, outline and shortcut together.
+    let solution_override = RwSignal::new(None::<Option<String>>);
+    let initial_solution = StoredValue::new(topic.solution_reply_id.clone());
+    let solution_id = Memo::new(move |_| {
+        solution_override.get().unwrap_or_else(|| initial_solution.get_value())
+    });
+    let solution_busy = RwSignal::new(false);
+    let solution_issue = RwSignal::new(None::<bool>);
+    let change_topic_id = topic_id.clone();
+    let reload_topic_id = topic_id.clone();
+    let change_solution = Callback::new(move |reply_id: String| {
+        if !can_manage_solution || !scope.can_write() || solution_busy.get_untracked()
+            || solution_issue.get_untracked() == Some(true)
+        {
+            return;
+        }
+        let clear = solution_id.get_untracked().as_deref() == Some(reply_id.as_str());
+        let topic_id = change_topic_id.clone();
+        solution_busy.set(true);
+        solution_issue.set(None);
+        spawn_local(async move {
+            if !scope.can_write() || solution_busy.try_get_untracked().is_none() {
+                return;
+            }
+            let result =
+                transport::change_storefront_topic_solution(scope, topic_id, reply_id.clone(), clear)
+                    .await;
+            if !scope.can_write() || solution_busy.try_get_untracked().is_none() {
+                return;
+            }
+            match result {
+                Ok(true) => solution_override.set(Some((!clear).then_some(reply_id))),
+                Ok(false) => solution_issue.set(Some(true)),
+                Err(_) => solution_issue.set(Some(false)),
+            }
+            solution_busy.set(false);
+        });
+    });
+    let solution_changed_label = t(
+        locale.as_deref(),
+        "forum.topic.solutionChanged",
+        "The accepted answer changed. Reload the discussion to see it.",
+    );
+    let solution_failed_label = t(
+        locale.as_deref(),
+        "forum.topic.errorChangeSolution",
+        "Could not update the accepted answer.",
+    );
+    let reload_solution_label = t(locale.as_deref(), "forum.topic.reloadSolution", "Reload discussion");
     let body = topic.body.clone();
     let outline_title = topic.title.clone();
     let outline_label = t(
@@ -1399,19 +1452,33 @@ fn ForumThreadPanel(
                 }.into_any()
             }}
 
-            {solution_route.map(|(id, href)| {
-                let id = id.to_string();
-                let target = move || {
-                    if replies.with(|page| page.items.iter().any(|reply| reply.id == id)) {
-                        format!("#{}", thread_reply_anchor(&id))
-                    } else {
-                        href.clone()
-                    }
+            {move || {
+                let id = solution_id.get()?;
+                let href = if replies.with(|page| page.items.iter().any(|reply| reply.id == id)) {
+                    format!("#{}", thread_reply_anchor(&id))
+                } else {
+                    let (_, href) = solution_route.as_ref().filter(|(reply, _)| reply.to_string() == id)?;
+                    href.clone()
                 };
-                view! {
-                    <a href=target class="inline-flex rounded-full border border-primary/30 px-3 py-1 text-xs font-medium text-primary hover:underline">
-                        {solution_label}
+                Some(view! {
+                    <a href=href class="inline-flex rounded-full border border-primary/30 px-3 py-1 text-xs font-medium text-primary hover:underline">
+                        {solution_label.clone()}
                     </a>
+                })
+            }}
+            {move || solution_issue.get().map(|changed| {
+                let label = if changed { solution_changed_label.clone() } else { solution_failed_label.clone() };
+                let topic_id = reload_topic_id.clone();
+                let reload_label = reload_solution_label.clone();
+                view! {
+                    <div class="space-y-1">
+                        <p role="status" class="text-sm text-destructive">{label}</p>
+                        {changed.then(|| view! {
+                            <button type="button" class="text-xs underline"
+                                on:click=move |_| on_reload_topic.run(topic_id.clone())
+                            >{reload_label}</button>
+                        })}
+                    </div>
                 }
             })}
             <div class="rounded-[1.35rem] border border-border bg-background p-4">
@@ -1452,6 +1519,12 @@ fn ForumThreadPanel(
                                             topic_id=topic_id.clone()
                                             topic_title=topic_title.clone()
                                             can_reply
+                                            can_manage_solution
+                                            solution_id
+                                            solution_override
+                                            solution_busy
+                                            solution_issue
+                                            change_solution
                                             focus_reply
                                             permalink_base=permalink_base.clone()
                                             permalink_label=permalink_label.clone()
@@ -1561,7 +1634,11 @@ fn ForumThreadPanel(
                 items.push(TocItem::new(FORUM_THREAD_REPLIES_ANCHOR, outline_replies.clone(), 2));
                 items.extend(page.items.iter().enumerate().map(|(index, reply)| {
                     let number = index + 2;
-                    let label = if reply.is_solution {
+                    let accepted = solution_override.with(|current| match current {
+                        Some(solution) => solution.as_deref() == Some(reply.id.as_str()),
+                        None => reply.is_solution,
+                    });
+                    let label = if accepted {
                         format!("#{number} · {outline_accepted_answer}")
                     } else {
                         format!("#{number}")
@@ -1594,6 +1671,12 @@ fn ReplyCard(
     topic_id: String,
     topic_title: String,
     can_reply: bool,
+    can_manage_solution: bool,
+    solution_id: Memo<Option<String>>,
+    solution_override: RwSignal<Option<Option<String>>>,
+    solution_busy: RwSignal<bool>,
+    solution_issue: RwSignal<Option<bool>>,
+    change_solution: Callback<String>,
     focus_reply: RwSignal<Option<uuid::Uuid>>,
     permalink_base: Option<String>,
     permalink_label: String,
@@ -1644,13 +1727,21 @@ fn ReplyCard(
         "forum.thread.reply",
         "Reply",
     );
-    let accepted_answer_label = reply.is_solution.then(|| {
-        t(
-            route_context.locale.as_deref(),
-            "forum.reply.acceptedAnswer",
-            "Accepted answer",
-        )
-    });
+    let accepted_answer_label = t(
+        route_context.locale.as_deref(),
+        "forum.reply.acceptedAnswer",
+        "Accepted answer",
+    );
+    let accept_label = t(route_context.locale.as_deref(), "forum.reply.acceptSolution", "Accept answer");
+    let remove_label = t(
+        route_context.locale.as_deref(),
+        "forum.reply.removeSolution",
+        "Remove accepted answer",
+    );
+    let can_choose_answer = can_manage_solution && reply.status == "approved";
+    let badge_id = reply_id.clone();
+    let reply_is_solution = reply.is_solution;
+    let action_id = reply_id.clone();
     let parent_link = reply
         .parent_reply_id
         .as_ref()
@@ -1675,14 +1766,14 @@ fn ReplyCard(
     view! {
         <article id=thread_reply_anchor(&reply_id) node_ref=node tabindex="-1"
             class="scroll-mt-24 rounded-[1.15rem] border border-border bg-card p-4 target:ring-2 target:ring-primary/40 focus:ring-2 focus:ring-primary/40">
-            <div class="flex items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
                 <span class=forum_storefront_status_badge_class(status_class)>
                 {crate::i18n::status_label(
                     route_context.locale.as_deref(),
                     reply.status.as_str(),
                 )}
             </span>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                     <span dir="ltr" class="text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
                         {reply.effective_locale}
                     </span>
@@ -1695,6 +1786,22 @@ fn ReplyCard(
                         None => view! { <span class="text-xs text-muted-foreground">{format!("#{post_number}")}</span> }.into_any(),
                     }}
                     <ReportControl is_topic=false target_id=reply_id.clone() />
+                    {can_choose_answer.then(|| {
+                        let label_id = action_id.clone();
+                        view! {
+                            <button type="button"
+                                class="rounded-lg border border-border px-2 py-0.5 text-xs hover:bg-muted disabled:opacity-60"
+                                disabled=move || solution_busy.get() || solution_issue.get() == Some(true)
+                                on:click=move |_| change_solution.run(action_id.clone())
+                            >
+                                {move || if solution_id.get().as_deref() == Some(label_id.as_str()) {
+                                    remove_label.clone()
+                                } else {
+                                    accept_label.clone()
+                                }}
+                            </button>
+                        }
+                    })}
                     {(can_reply && scope.can_write()).then(|| {
                         let (reply_id, topic_id, topic_title) = (reply_id.clone(), topic_id.clone(), topic_title.clone());
                         view! {
@@ -1788,14 +1895,20 @@ fn ReplyCard(
             <div class="mt-3">
                 <ForumAuthorBadge author_id />
             </div>
-            {accepted_answer_label.map(|label| view! {
-                <div class="mt-3">
-                    <span class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                        <span aria-hidden="true">"✓"</span>
-                        {label}
-                    </span>
-                </div>
-            })}
+            {move || {
+                let accepted = solution_override.with(|current| match current {
+                    Some(solution) => solution.as_deref() == Some(badge_id.as_str()),
+                    None => reply_is_solution,
+                });
+                accepted.then(|| view! {
+                    <div class="mt-3">
+                        <span class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                            <span aria-hidden="true">"✓"</span>
+                            {accepted_answer_label.clone()}
+                        </span>
+                    </div>
+                })
+            }}
             {parent_link.map(|(href, label)| view! {
                 <a href=href class="mt-2 inline-flex text-xs text-muted-foreground hover:underline">{label}</a>
             })}

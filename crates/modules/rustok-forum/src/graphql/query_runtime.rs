@@ -781,6 +781,7 @@ fn map_topic_list_item(
         current_user_vote: topic.current_user_vote,
         is_subscribed: topic.is_subscribed,
         solution_reply_id: topic.solution_reply_id,
+        can_manage_solution: false,
         is_pinned: topic.is_pinned,
         is_locked: topic.is_locked,
         reply_count: topic.reply_count,

@@ -102,6 +102,14 @@ async fn stats_and_vote_commands_reject_foreign_tenants_before_read_or_write() {
         );
     }
 
+    assert!(sdl.contains("canManageSolution: Boolean!"));
+    let clear_signature = sdl
+        .lines()
+        .find(|line| line.trim_start().starts_with("clearForumTopicSolution("))
+        .expect("clear solution signature");
+    assert!(clear_signature.contains("expectedReplyId: UUID"));
+    assert!(!clear_signature.contains("tenantId: UUID!"));
+
     let own = schema.execute(format!(
         "{{ forumUserStats(tenantId: \"{tenant_id}\", userId: \"{user_id}\") {{ topicCount }} }}"
     )).await;

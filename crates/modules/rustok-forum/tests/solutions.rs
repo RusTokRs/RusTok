@@ -3,6 +3,7 @@ mod posting_cooldown;
 
 use std::sync::Arc;
 
+use rustok_api::{AuthContext, Permission, PortActor, PortContext};
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput, ForumError,
@@ -128,6 +129,47 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
         )
         .await
         .expect("topic should be created");
+    let author_context = AuthContext {
+        user_id: author_id,
+        session_id: Uuid::new_v4(),
+        tenant_id,
+        permissions: vec![Permission::FORUM_TOPICS_UPDATE],
+        client_id: None,
+        scopes: Vec::new(),
+        grant_type: "user".into(),
+    };
+    assert!(ModerationService::can_manage_solution_as_author(
+        tenant_id,
+        &topic,
+        Some(&author_context),
+    ));
+    let guest_can_manage =
+        ModerationService::can_manage_solution_as_author(tenant_id, &topic, None);
+    assert!(!guest_can_manage);
+    for auth in [
+        AuthContext {
+            tenant_id: Uuid::new_v4(),
+            ..author_context.clone()
+        },
+        AuthContext {
+            user_id: Uuid::new_v4(),
+            ..author_context.clone()
+        },
+        AuthContext {
+            permissions: Vec::new(),
+            ..author_context.clone()
+        },
+        AuthContext {
+            grant_type: "client_credentials".into(),
+            ..author_context
+        },
+    ] {
+        assert!(!ModerationService::can_manage_solution_as_author(
+            tenant_id,
+            &topic,
+            Some(&auth),
+        ));
+    }
     let reply = reply_service
         .create(
             tenant_id,
@@ -220,10 +262,58 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
     assert_eq!(replies_page.items.len(), 1);
     assert!(replies_page.items[0].is_solution);
 
-    moderation_service
-        .clear_solution(tenant_id, topic.id, author.clone())
+    let context = || {
+        PortContext::new(
+            tenant_id.to_string(),
+            PortActor::user(author_id.to_string()),
+            "en",
+            "solution-compare-and-clear",
+        )
+    };
+    let replacement = reply_service
+        .create(
+            tenant_id,
+            author.clone(),
+            topic.id,
+            CreateReplyInput {
+                locale: "en".to_string(),
+                content: rustok_api::RichTextDocument::single_paragraph("Replacement answer"),
+                parent_reply_id: None,
+            },
+        )
         .await
-        .expect("the topic author can clear the solution");
+        .expect("replacement reply should be created");
+    moderation_service
+        .mark_solution(tenant_id, topic.id, replacement.id, author.clone())
+        .await
+        .expect("another view can replace the solution");
+    let stale_clear = moderation_service
+        .clear_solution_if_current_with_audience_context(
+            tenant_id,
+            topic.id,
+            reply.id,
+            author.clone(),
+            context(),
+        )
+        .await
+        .expect("stale clear is acknowledged without removing the replacement");
+    assert!(!stale_clear);
+    let after_stale_clear = topic_service
+        .get(tenant_id, author.clone(), topic.id, "en")
+        .await
+        .expect("topic should load after stale clear");
+    assert_eq!(after_stale_clear.solution_reply_id, Some(replacement.id));
+    let cleared = moderation_service
+        .clear_solution_if_current_with_audience_context(
+            tenant_id,
+            topic.id,
+            replacement.id,
+            author.clone(),
+            context(),
+        )
+        .await
+        .expect("the topic author can clear the answer they saw");
+    assert!(cleared);
 
     let topic_after_clear = topic_service
         .get(tenant_id, author.clone(), topic.id, "en")
@@ -232,7 +322,7 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
     assert_eq!(topic_after_clear.solution_reply_id, None);
 
     let reply_after_clear = reply_service
-        .get(tenant_id, author, reply.id, "en")
+        .get(tenant_id, author, replacement.id, "en")
         .await
         .expect("reply should load after clear");
     assert!(!reply_after_clear.is_solution);

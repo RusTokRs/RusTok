@@ -1043,7 +1043,7 @@ impl ForumContentMutation {
     async fn mark_forum_topic_solution(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Uuid,
+        tenant_id: Option<Uuid>,
         topic_id: Uuid,
         reply_id: Uuid,
     ) -> Result<bool> {
@@ -1055,7 +1055,7 @@ impl ForumContentMutation {
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?
             .clone();
         let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, Some(tenant_id))?;
+        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
         let audience_context = moderation_audience_port_context(
             ForumModerationTransport::Graphql,
             tenant_id,
@@ -1074,8 +1074,9 @@ impl ForumContentMutation {
                 tenant_id,
                 topic_id,
                 reply_id,
-                rustok_core::SecurityContext::from_permission_snapshot(
-                    Some(auth.user_id),
+                rustok_core::security_context_from_access_token(
+                    auth.user_id,
+                    &auth.grant_type,
                     &auth.permissions,
                 ),
                 audience_context,
@@ -1088,8 +1089,9 @@ impl ForumContentMutation {
     async fn clear_forum_topic_solution(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Uuid,
+        tenant_id: Option<Uuid>,
         topic_id: Uuid,
+        expected_reply_id: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -1099,7 +1101,7 @@ impl ForumContentMutation {
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?
             .clone();
         let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, Some(tenant_id))?;
+        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
         let audience_context = moderation_audience_port_context(
             ForumModerationTransport::Graphql,
             tenant_id,
@@ -1112,19 +1114,26 @@ impl ForumContentMutation {
             .cloned()
             .unwrap_or_default();
 
-        runtime
-            .moderation_service(db.clone(), event_bus.clone())
-            .clear_solution_with_audience_context(
-                tenant_id,
-                topic_id,
-                rustok_core::SecurityContext::from_permission_snapshot(
-                    Some(auth.user_id),
-                    &auth.permissions,
-                ),
-                audience_context,
-            )
+        let service = runtime.moderation_service(db.clone(), event_bus.clone());
+        let security = rustok_core::security_context_from_access_token(
+            auth.user_id,
+            &auth.grant_type,
+            &auth.permissions,
+        );
+        if let Some(reply_id) = expected_reply_id {
+            return Ok(service
+                .clear_solution_if_current_with_audience_context(
+                    tenant_id,
+                    topic_id,
+                    reply_id,
+                    security,
+                    audience_context,
+                )
+                .await?);
+        }
+        service
+            .clear_solution_with_audience_context(tenant_id, topic_id, security, audience_context)
             .await?;
-
         Ok(true)
     }
 
@@ -1339,6 +1348,7 @@ fn map_topic(
         current_user_vote: topic.current_user_vote,
         is_subscribed: topic.is_subscribed,
         solution_reply_id: topic.solution_reply_id,
+        can_manage_solution: false,
         is_pinned: topic.is_pinned,
         is_locked: topic.is_locked,
         reply_count: topic.reply_count,

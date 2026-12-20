@@ -131,6 +131,11 @@ forum-feed-newTopic = New topic
 forum-topic-solved = Solved
 forum-topic-jumpToSolution = Go to accepted answer
 forum-reply-acceptedAnswer = Accepted answer
+forum-reply-acceptSolution = Accept answer
+forum-reply-removeSolution = Remove accepted answer
+forum-topic-solutionChanged = The accepted answer changed. Reload the discussion to see it.
+forum-topic-errorChangeSolution = Could not update the accepted answer.
+forum-topic-reloadSolution = Reload discussion
 
 forum-thread-openHistoricalQuote = Open historical quote
 forum-thread-closeHistoricalQuote = Close historical quote

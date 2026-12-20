@@ -492,7 +492,14 @@ async fn storefront_forum_native(
         } else {
             empty_replies()
         };
-        let selected_topic = selected_topic.map(map_topic_detail);
+        let selected_topic = selected_topic.map(|topic| {
+            let can_manage_solution = rustok_forum::ModerationService::can_manage_solution_as_author(
+                tenant.id,
+                &topic,
+                auth.as_ref(),
+            );
+            map_topic_detail(topic, can_manage_solution)
+        });
         let may_read_member_cards = auth.as_ref().is_some_and(|auth| {
             has_any_effective_permission(&auth.permissions, &[Permission::FORUM_TOPICS_READ])
         });
@@ -979,7 +986,10 @@ pub(super) fn map_unread_topic(
 }
 
 #[cfg(feature = "ssr")]
-fn map_topic_detail(value: rustok_forum::TopicResponse) -> ForumTopicDetail {
+fn map_topic_detail(
+    value: rustok_forum::TopicResponse,
+    can_manage_solution: bool,
+) -> ForumTopicDetail {
     ForumTopicDetail {
         id: value.id.to_string(),
         quote_revision_id: value.quote_revision_id,
@@ -1004,6 +1014,7 @@ fn map_topic_detail(value: rustok_forum::TopicResponse) -> ForumTopicDetail {
         body: value.body,
         body_plain_text: value.body_plain_text,
         solution_reply_id: value.solution_reply_id.map(|id| id.to_string()),
+        can_manage_solution,
         status: value.status,
         tag_terms: value
             .tag_terms
@@ -2464,6 +2475,108 @@ async fn storefront_report_reply_native(
         let _ = (reply_id, reason_code, locale);
         Err(ServerFnError::new(
             "forum/storefront-report-reply requires the `ssr` feature",
+        ))
+    }
+}
+
+pub(super) async fn change_storefront_topic_solution_server(
+    audience: ForumAudience,
+    topic_id: String,
+    reply_id: String,
+    clear: bool,
+) -> Result<bool, ApiError> {
+    storefront_change_topic_solution_native(audience, topic_id, reply_id, clear)
+        .await
+        .map_err(|error| ApiError::ServerFn(error.to_string()))
+}
+
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-change-topic-solution",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
+async fn storefront_change_topic_solution_native(
+    audience: ForumAudience,
+    topic_id: String,
+    reply_id: String,
+    clear: bool,
+) -> Result<bool, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
+        use rustok_core::{SecurityContext, events::TransactionalEventBus};
+        use rustok_forum::{
+            ModerationService, SharedForumAudienceFactsPort, native_moderation_audience_port_context,
+        };
+
+        let runtime = expect_context::<HostRuntimeContext>();
+        let tenant = leptos_axum::extract::<TenantContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        let auth = leptos_axum::extract::<OptionalAuthContext>()
+            .await
+            .map_err(ServerFnError::new)?
+            .0
+            .filter(|auth| audience.is_authenticated() && audience.admits(Some(auth), &tenant))
+            .ok_or_else(|| ServerFnError::new("Forum session unavailable"))?;
+        let request = leptos_axum::extract::<RequestContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        if !forum_channel_enabled(&runtime, tenant.id, &request).await? {
+            return Err(ServerFnError::new(
+                "Forum module is not enabled for this channel",
+            ));
+        }
+        let topic_id = uuid::Uuid::parse_str(&topic_id).map_err(server_error)?;
+        let reply_id = uuid::Uuid::parse_str(&reply_id).map_err(server_error)?;
+        let audience_context = native_moderation_audience_port_context(
+            tenant.id,
+            &auth,
+            &request,
+            &tenant.default_locale,
+        )
+        .map_err(server_error)?;
+        let security =
+            SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
+        let events = runtime
+            .shared_get::<TransactionalEventBus>()
+            .ok_or_else(|| ServerFnError::new("Forum event bus is unavailable"))?;
+        let db = runtime.db_clone();
+        let service = match runtime.shared_get::<SharedForumAudienceFactsPort>() {
+            Some(facts) => ModerationService::with_audience_facts(db, events, facts),
+            None => ModerationService::new(db, events),
+        }
+        .with_taxonomy_port(forum_taxonomy_port(&runtime));
+        if clear {
+            service
+                .clear_solution_if_current_with_audience_context(
+                    tenant.id,
+                    topic_id,
+                    reply_id,
+                    security,
+                    audience_context,
+                )
+                .await
+                .map_err(server_error)
+        } else {
+            service
+                .mark_solution_with_audience_context(
+                    tenant.id,
+                    topic_id,
+                    reply_id,
+                    security,
+                    audience_context,
+                )
+                .await
+                .map_err(server_error)?;
+            Ok(true)
+        }
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (audience, topic_id, reply_id, clear);
+        Err(ServerFnError::new(
+            "forum/storefront-change-topic-solution requires the `ssr` feature",
         ))
     }
 }

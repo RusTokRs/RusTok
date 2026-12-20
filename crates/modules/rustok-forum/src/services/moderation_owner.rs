@@ -66,6 +66,29 @@ impl ModerationService {
         self
     }
 
+    /// Storefront hint only; the transaction always re-checks ownership and access.
+    pub fn can_manage_solution_as_author(
+        tenant_id: Uuid,
+        topic: &crate::TopicResponse,
+        auth: Option<&rustok_api::AuthContext>,
+    ) -> bool {
+        !topic.is_deleted
+            && topic.status != TopicStatus::Archived.as_str()
+            && auth.is_some_and(|auth| {
+                auth.tenant_id == tenant_id
+                    && auth.is_human_user_principal()
+                    && Some(auth.user_id) == topic.author_id
+                    && enforce_solution_author_scope(
+                        &SecurityContext::from_permission_snapshot(
+                            Some(auth.user_id),
+                            &auth.permissions,
+                        ),
+                        topic.author_id,
+                    )
+                    .is_ok()
+            })
+    }
+
     #[instrument(skip(self, security))]
     pub async fn pin_topic(
         &self,
@@ -591,8 +614,9 @@ impl ModerationService {
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.clear_solution_with_optional_audience_context(tenant_id, topic_id, security, None)
+        self.clear_solution_with_optional_audience_context(tenant_id, topic_id, security, None, None)
             .await
+            .map(|_| ())
     }
 
     #[instrument(skip(self, security, context))]
@@ -608,6 +632,28 @@ impl ModerationService {
             topic_id,
             security,
             Some(context),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Clear the answer the reader actually saw, not a concurrent replacement.
+    #[instrument(skip(self, security, context))]
+    pub async fn clear_solution_if_current_with_audience_context(
+        &self,
+        tenant_id: Uuid,
+        topic_id: Uuid,
+        expected_reply_id: Uuid,
+        security: SecurityContext,
+        context: PortContext,
+    ) -> ForumResult<bool> {
+        self.clear_solution_with_optional_audience_context(
+            tenant_id,
+            topic_id,
+            security,
+            Some(context),
+            Some(expected_reply_id),
         )
         .await
     }
@@ -684,12 +730,7 @@ impl ModerationService {
             // The author path is an owned update, not an identity-only
             // bypass: a user whose forum role was revoked must not keep
             // solution control over old topics.
-            enforce_owned_scope(
-                &security,
-                rustok_api::Resource::ForumTopics,
-                rustok_api::Action::Update,
-                locked_topic.author_id,
-            )?;
+            enforce_solution_author_scope(&security, locked_topic.author_id)?;
         } else {
             self.audience
                 .require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)
@@ -779,7 +820,8 @@ impl ModerationService {
         topic_id: Uuid,
         security: SecurityContext,
         context: Option<PortContext>,
-    ) -> ForumResult<()> {
+        expected_reply_id: Option<Uuid>,
+    ) -> ForumResult<bool> {
         let txn = self.db.begin().await?;
         // Match the moderation lock order: the category tree precedes the
         // topic row and the solution scopes. Audience is evaluated inside
@@ -793,12 +835,7 @@ impl ModerationService {
             // The author path is an owned update, not an identity-only
             // bypass: a user whose forum role was revoked must not keep
             // solution control over old topics.
-            enforce_owned_scope(
-                &security,
-                rustok_api::Resource::ForumTopics,
-                rustok_api::Action::Update,
-                locked_topic.author_id,
-            )?;
+            enforce_solution_author_scope(&security, locked_topic.author_id)?;
         } else {
             self.audience
                 .require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)
@@ -814,10 +851,14 @@ impl ModerationService {
             .one(&txn)
             .await?;
         let Some(solution) = solution else {
-            // No relation to clear: no statistics mutation or invalidation.
+            // Already clear: no statistics mutation or invalidation.
             txn.commit().await?;
-            return Ok(());
+            return Ok(true);
         };
+        if expected_reply_id.is_some_and(|expected| expected != solution.reply_id) {
+            txn.commit().await?;
+            return Ok(false);
+        }
         let solution_author_id = ReplyService::find_reply_in_tx(&txn, tenant_id, solution.reply_id)
             .await?
             .author_id;
@@ -837,7 +878,7 @@ impl ModerationService {
         )
         .await?;
         txn.commit().await?;
-        Ok(())
+        Ok(true)
     }
 
     async fn update_reply_status(
@@ -971,6 +1012,18 @@ impl ModerationService {
         txn.commit().await?;
         Ok(())
     }
+}
+
+fn enforce_solution_author_scope(
+    security: &SecurityContext,
+    author_id: Option<Uuid>,
+) -> ForumResult<()> {
+    enforce_owned_scope(
+        security,
+        rustok_api::Resource::ForumTopics,
+        rustok_api::Action::Update,
+        author_id,
+    )
 }
 
 fn is_exact_topic_author(security: &SecurityContext, topic_author_id: Option<Uuid>) -> bool {

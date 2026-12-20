@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from '@/shared/locale/shopper-navigation';
+import { useStorefrontAuth } from '@/shared/lib/auth-session';
 import { TopicTags } from './topic-tags';
 import { TopicSolutionLink } from './topic-solution-link';
 import { ThreadParentLink } from './thread-parent-link';
@@ -28,6 +29,7 @@ import type {
   ForumTopicDetail,
 } from '../api/forum';
 import {
+  changeForumTopicSolution,
   fetchForumMemberCards,
   fetchAllStorefrontCategories,
   fetchStorefrontReplies,
@@ -86,6 +88,7 @@ function TopicDetailContent({
   const forum = useTranslations('Forum');
   const { openReply } = useComposer();
   const auth = useForumAuth(tenantSlug);
+  const hostAuth = useStorefrontAuth();
   const token = auth && (!tenantSlug || auth.tenant === tenantSlug) ? auth.token : '';
   const contentKey = `${tenantId ?? ''}:${tenantSlug ?? ''}:${locale}:${topicId}:${token}`;
   const categoryKey = `${tenantId ?? ''}:${tenantSlug ?? ''}:${locale}:${token}`;
@@ -96,6 +99,11 @@ function TopicDetailContent({
   } | null>(null);
   // Server-provided content is rendered only until the browser auth state is known.
   // It is request-bound and never cached across viewers by the route.
+  const solutionRequest = useRef<{ key: string } | null>(null);
+  const [solutionChange, setSolutionChange] = useState<{
+    key: string; solutionId?: string | null; pending?: boolean; issue?: 'changed' | 'failed';
+  } | null>(null);
+  const currentSolutionChange = solutionChange?.key === contentKey ? solutionChange : null;
   const topic = content?.key === contentKey ? content.topic : auth === null ? initialTopic ?? null : null;
   const replies = content?.key === contentKey ? content.replies : auth === null ? initialReplies : [];
   const repliesCursor = content?.key === contentKey ? content.nextCursor : auth === null ? initialRepliesCursor : null;
@@ -134,6 +142,41 @@ function TopicDetailContent({
   }, []);
   const contentKeyRef = useRef(contentKey);
   contentKeyRef.current = contentKey;
+
+  async function changeSolution(replyId: string, clear: boolean) {
+    if (!token || !topic?.canManageSolution || !hostAuth.isCurrent() ||
+        solutionRequest.current?.key === contentKey) return;
+    const topicId = topic.id;
+    const attempt = { key: contentKey };
+    solutionRequest.current = attempt;
+    const isCurrent = () => contentKeyRef.current === contentKey &&
+      solutionRequest.current === attempt && hostAuth.isCurrent();
+    setSolutionChange((previous) => ({
+      key: contentKey, pending: true,
+      solutionId: previous?.key === contentKey ? previous.solutionId : undefined,
+    }));
+    try {
+      const applied = await changeForumTopicSolution({
+        tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+        token, topicId, replyId, clear,
+      });
+      if (!isCurrent()) return;
+      if (applied) {
+        setSolutionChange({ key: contentKey, solutionId: clear ? null : replyId });
+      } else {
+        // Do not suggest another action against the stale snapshot.
+        setSolutionChange({ key: contentKey, issue: 'changed' });
+      }
+    } catch {
+      if (isCurrent()) {
+        setSolutionChange((previous) => ({
+          ...previous, key: contentKey, pending: false, issue: 'failed',
+        }));
+      }
+    } finally {
+      if (solutionRequest.current === attempt) solutionRequest.current = null;
+    }
+  }
 
   const loadData = useCallback(async () => {
     if (!auth) return;
@@ -408,8 +451,14 @@ function TopicDetailContent({
   }
 
   const canReply = canReplyToTopic(topic);
+  const canManageSolution = Boolean(token && topic.canManageSolution);
+  const solutionOverride = currentSolutionChange?.solutionId;
+  const solutionReplyId = solutionOverride === undefined ? topic.solutionReplyId : solutionOverride;
+  const visibleReplies = solutionOverride === undefined
+    ? replies
+    : replies.map((reply) => ({ ...reply, isSolution: reply.id === solutionOverride }));
   const { items: outline, postNumbers } = forumThreadOutline(
-    replies, topic.title, forum('replies'), forum('acceptedAnswer'),
+    visibleReplies, topic.title, forum('replies'), forum('acceptedAnswer'),
   );
   const showTimeline = replies.length > 0 || Boolean(repliesCursor) ||
     navigation.pendingPost !== undefined || navigation.postUnavailable;
@@ -516,7 +565,7 @@ function TopicDetailContent({
               </h1>
 
               <TopicTags terms={topic.tagTerms} feedHref={returnHref ?? indexHref} locale={topic.effectiveLocale} />
-              <TopicSolutionLink topic={topic} replies={replies} feedContext={{ ...categoryFilters, category: feedCategory }} />
+              <TopicSolutionLink topic={{ ...topic, solutionReplyId }} replies={visibleReplies} feedContext={{ ...categoryFilters, category: feedCategory }} />
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
                 <div className="flex items-center gap-3">
@@ -590,9 +639,21 @@ function TopicDetailContent({
             <h2 id={THREAD_REPLIES} tabIndex={-1} className="scroll-mt-24 text-lg font-semibold text-foreground">
               {forum('replies')} ({repliesTotal})
             </h2>
-            {replies.length > 0 && (
+            {currentSolutionChange?.issue && (
+              <div className="space-y-1">
+                <p role="status" className="text-sm text-destructive">
+                  {forum(currentSolutionChange.issue === 'changed' ? 'solutionChanged' : 'errorChangeSolution')}
+                </p>
+                {currentSolutionChange.issue === 'changed' && (
+                  <button type="button" className="text-xs underline" onClick={() => window.location.reload()}>
+                    {forum('reloadSolution')}
+                  </button>
+                )}
+              </div>
+            )}
+            {visibleReplies.length > 0 && (
               <div className="space-y-4">
-                {replies.map((reply, idx) => {
+                {visibleReplies.map((reply, idx) => {
                   const permalink = forumReplyHref(topic, reply.id);
                   return (
                   <article
@@ -635,9 +696,20 @@ function TopicDetailContent({
                       tenantId={tenantId} tenantSlug={tenantSlug} ready={auth !== null} token={token}
                     />
 
-                    {canReply && (
-                      <div className="mt-4 flex items-center justify-end border-t border-border/40 pt-3">
-                        <button
+                    {(canReply || (canManageSolution && reply.status === 'approved')) && (
+                      <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border/40 pt-3">
+                        {canManageSolution && reply.status === 'approved' && (
+                          <button
+                            type="button"
+                            disabled={loading || currentSolutionChange?.pending || currentSolutionChange?.issue === 'changed'}
+                            onClick={() => void changeSolution(reply.id, solutionReplyId === reply.id)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs font-medium hover:bg-muted disabled:opacity-60"
+                          >
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            {forum(solutionReplyId === reply.id ? 'removeSolution' : 'acceptSolution')}
+                          </button>
+                        )}
+                        {canReply && <button
                           type="button"
                           onClick={() => openReply({
                             topicId: topic.id, topicTitle: topic.title, parentReplyId: reply.id,
@@ -646,7 +718,7 @@ function TopicDetailContent({
                         >
                           <ReplyIcon className="h-3 w-3" />
                           {forum('reply')}
-                        </button>
+                        </button>}
                       </div>
                     )}
                   </article>

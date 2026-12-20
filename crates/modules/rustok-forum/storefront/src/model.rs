@@ -284,6 +284,8 @@ pub struct ForumTopicDetail {
     pub status: String,
     #[serde(rename = "solutionReplyId")]
     pub solution_reply_id: Option<String>,
+    #[serde(default, rename = "canManageSolution")]
+    pub can_manage_solution: bool,
     #[serde(default, rename = "tagTerms")]
     pub tag_terms: Vec<ForumTopicTag>,
     #[serde(rename = "isPinned")]

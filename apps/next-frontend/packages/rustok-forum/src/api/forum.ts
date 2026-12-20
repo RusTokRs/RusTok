@@ -55,6 +55,7 @@ export interface ForumTopicDetail {
   bodyPlainText: string;
   status: string;
   solutionReplyId: string | null;
+  canManageSolution?: boolean;
   tagTerms: Array<{ id: string; name: string }>;
   isPinned: boolean;
   isLocked: boolean;
@@ -186,7 +187,7 @@ const STOREFRONT_TOPIC_QUERY = `
     forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) {
       id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug
       body { document html }
-      bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId createdAt updatedAt
+      bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId canManageSolution createdAt updatedAt
     }
   }
 `;
@@ -533,6 +534,37 @@ export async function fetchForumMemberCards(options: {
     cards.push(...(result.data?.forumMemberCards ?? []));
   }
   return cards;
+}
+
+export async function changeForumTopicSolution(options: {
+  tenantId?: string;
+  tenantSlug?: string;
+  token: string;
+  topicId: string;
+  replyId: string;
+  clear: boolean;
+}): Promise<boolean> {
+  const result = await storefrontGraphql<{ applied: boolean }>({
+    query: options.clear
+      ? `mutation StorefrontRemoveForumAnswer($tenantId: UUID, $topicId: UUID!, $replyId: UUID!) {
+          applied: clearForumTopicSolution(tenantId: $tenantId, topicId: $topicId, expectedReplyId: $replyId)
+        }`
+      : `mutation StorefrontAcceptForumAnswer($tenantId: UUID, $topicId: UUID!, $replyId: UUID!) {
+          applied: markForumTopicSolution(tenantId: $tenantId, topicId: $topicId, replyId: $replyId)
+        }`,
+    tenant: options.tenantSlug,
+    token: options.token,
+    variables: {
+      tenantId: options.tenantId,
+      topicId: options.topicId,
+      replyId: options.replyId,
+    },
+  });
+  assertGraphqlResult("change forum topic solution", result);
+  if (typeof result.data?.applied !== "boolean") {
+    throw new Error("Missing forum solution result");
+  }
+  return result.data.applied;
 }
 
 export async function markForumTopicRead(options: {

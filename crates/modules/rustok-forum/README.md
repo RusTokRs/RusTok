@@ -157,6 +157,10 @@ and Pages and does not change the website homepage.
   solution is a no-op. Neither replay emits journal entries or Search invalidation.
   Switching the accepted answer between replies by the same author leaves their
   statistics untouched; a different author receives the actual count transfer.
+  Next.js and Leptos show the solution action on approved replies to the
+  authorized topic author, based on the viewer-specific `canManageSolution`
+  storefront read. Storefront removal compares the expected reply inside the
+  owner transaction; an older view cannot remove a replacement answer.
 - Topic and reply voting lives in forum-owned services and transport adapters; the
   read-path exposes `vote_score` plus viewer-specific `current_user_vote`, while
   GraphQL/REST can set or clear votes without expanding the module permission surface.

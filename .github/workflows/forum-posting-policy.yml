@@ -76,7 +76,7 @@ jobs:
           node-version: "24"
       - name: Test forum reply links and cursor navigation
         run: |
-          node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/components/{storefront-navigation,thread-navigation,thread-paging,use-thread-navigation}.test.mjs
+          node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/components/{storefront-navigation,thread-navigation,thread-paging,use-thread-navigation,topic-solution-actions}.test.mjs
           node scripts/verify/verify-forum-reply-anchor-consumer.mjs
           node scripts/verify/verify-forum-category-route-storefront-mount.mjs
       - name: Test forum tag selection forwarding
@@ -163,7 +163,9 @@ jobs:
       - name: Test forum solution owner and read projections
         id: solution-owner
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked -p rustok-forum --test solutions topic_author_controls_solution_and_authorized_read_models -- --exact 2>&1 | tee "$RUNNER_TEMP/forum-solution-owner.log"
+        run: |
+          cargo +1.100.1 test --locked -p rustok-forum --test solutions topic_author_controls_solution_and_authorized_read_models -- --exact 2>&1 | tee "$RUNNER_TEMP/forum-solution-owner.log"
+          cargo +1.100.1 test --locked -p rustok-forum --test graphql_stats_and_vote_tenant_scope_sqlite 2>&1 | tee -a "$RUNNER_TEMP/forum-solution-owner.log"
       # Publish bounded diagnostics through the GitHub API, since Actions log
       # downloads can be inaccessible from restricted authoring environments.
       # This reports actual step outcomes and cannot turn a failed job green.
