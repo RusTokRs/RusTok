@@ -229,7 +229,21 @@ impl SeaOrmModulePolicyRevisionConsumer {
                                 "serving composition has an invalid module selection".into(),
                             )
                         })?
-                        .contains_key(module_slug);
+                        .get(module_slug);
+                    // The process may still carry an earlier compiled owner
+                    // while the serving composition declares a newer version.
+                    if let Some(version) = selected
+                        .and_then(|spec| spec.get("version"))
+                        .and_then(serde_json::Value::as_str)
+                        && registry
+                            .get(module_slug)
+                            .is_some_and(|module| module.version() != version)
+                    {
+                        return Err(ModuleLifecycleDbWriterError::Configuration(format!(
+                            "compiled module '{module_slug}' does not match the serving version"
+                        )));
+                    }
+                    let selected = selected.is_some();
                     let (defaults, corequisites) = resolve_inputs(snapshot)?;
                     Ok((selected, defaults, corequisites))
                 },

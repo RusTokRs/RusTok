@@ -885,6 +885,124 @@ mod tests {
     use rustok_modules::StaticTenantLifecycleSnapshot;
     use std::cell::Cell;
 
+    #[cfg(feature = "mod-blog")]
+    #[tokio::test]
+    async fn blog_scheduled_admission_uses_the_locked_serving_composition() {
+        use crate::models::{_entities::tenant_modules, tenants};
+        use rustok_blog::BlogError;
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::{ActiveModelTrait, ConnectionTrait, Set, Statement, TransactionTrait};
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Blog admission", "blog-admission")
+            .insert(&db)
+            .await
+            .unwrap();
+        let registry = ModuleRegistry::new()
+            .register(rustok_events_module::EventsModule)
+            .register(rustok_channel::ChannelModule)
+            .register(rustok_content::ContentModule)
+            .register(rustok_taxonomy::TaxonomyModule)
+            .register(rustok_blog::BlogModule);
+        let admission = blog_scheduled_publish_admission(db.clone(), registry);
+        let mut manifest: crate::modules::ModulesManifest =
+            toml::from_str(include_str!("../../../../modules.toml")).unwrap();
+        let selected = ["events", "channel", "content", "taxonomy", "blog"];
+        manifest
+            .modules
+            .retain(|slug, _| selected.contains(&slug.as_str()));
+        manifest.settings.default_enabled = selected.into_iter().map(str::to_string).collect();
+
+        let txn = db.begin().await.unwrap();
+        assert!(matches!(
+            admission.0.admit(&txn, tenant.id).await,
+            Err(BlogError::Invariant(_))
+        ));
+        txn.rollback().await.unwrap();
+
+        let composition = ModuleControlPlane::new(db.clone()).composition();
+        composition
+            .ensure_active_snapshot(
+                &PlatformCompositionService::manifest_snapshot_json(&manifest).unwrap(),
+                "scheduled-blog-test",
+            )
+            .await
+            .unwrap();
+
+        let txn = db.begin().await.unwrap();
+        admission.0.admit(&txn, tenant.id).await.unwrap();
+        txn.rollback().await.unwrap();
+        assert!(
+            ModuleControlPlane::new(db.clone())
+                .policy_revision_consumer()
+                .observe_lifecycle_cursor(tenant.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let mut stale = manifest.clone();
+        stale.modules.get_mut("blog").unwrap().version = Some("99.0.0".into());
+        let stale = PlatformCompositionService::manifest_snapshot_json(&stale).unwrap();
+        let hash = rustok_api::manifest_hash::hash_manifest_snapshot(&stale);
+        db.execute_raw(Statement::from_sql_and_values(
+            sea_orm::DbBackend::Sqlite,
+            "UPDATE platform_state SET revision = revision + 1, manifest_json = ?, manifest_hash = ? WHERE id = 'active'",
+            [stale.to_string().into(), hash.into()],
+        )).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        assert!(matches!(
+            admission.0.admit(&txn, tenant.id).await,
+            Err(BlogError::Invariant(_))
+        ));
+        txn.rollback().await.unwrap();
+
+        // Remove Blog from the serving selection but leave a tenant override
+        // and the old compiled registry in place.
+        let now = chrono::Utc::now();
+        tenant_modules::ActiveModel {
+            id: Set(uuid::Uuid::new_v4()),
+            tenant_id: Set(tenant.id),
+            module_slug: Set("blog".into()),
+            enabled: Set(Some(true)),
+            settings: Set(serde_json::json!({})),
+            created_at: Set(now.into()),
+            updated_at: Set(now.into()),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let mut next = manifest.clone();
+        next.modules.remove("blog");
+        next.settings.default_enabled.retain(|slug| slug != "blog");
+        let next = PlatformCompositionService::manifest_snapshot_json(&next).unwrap();
+        let hash = rustok_api::manifest_hash::hash_manifest_snapshot(&next);
+        db.execute_raw(Statement::from_sql_and_values(
+            sea_orm::DbBackend::Sqlite,
+            "UPDATE platform_state SET revision = revision + 1, manifest_json = ?, manifest_hash = ? WHERE id = 'active'",
+            [next.to_string().into(), hash.into()],
+        )).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        assert!(matches!(
+            admission.0.admit(&txn, tenant.id).await,
+            Err(BlogError::Forbidden(_))
+        ));
+        txn.rollback().await.unwrap();
+
+        db.execute_unprepared(
+            "UPDATE platform_state SET manifest_hash = 'invalid' WHERE id = 'active'",
+        )
+        .await
+        .unwrap();
+        let txn = db.begin().await.unwrap();
+        assert!(matches!(
+            admission.0.admit(&txn, tenant.id).await,
+            Err(BlogError::Invariant(_))
+        ));
+        txn.rollback().await.unwrap();
+    }
+
     fn sample_policy(digest_char: char) -> ModuleEffectivePolicy {
         serde_json::from_value(serde_json::json!({
             "policy_revision": format!("sha256:{}", digest_char.to_string().repeat(64)),

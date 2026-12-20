@@ -246,6 +246,217 @@ mod tests {
         assert!(Arc::ptr_eq(&supplied.0, &selected.0));
     }
 
+    #[tokio::test]
+    async fn standalone_admission_and_scheduled_write_roll_back_together() {
+        use rustok_blog::{BlogPostStatus, PostService, dto::CreatePostInput};
+        use rustok_core::{
+            MigrationSource, SecurityContext, UserRole, events::TransactionalEventBus,
+        };
+        use rustok_outbox::{OutboxTransport, SysEventsMigration};
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE tenants (id UUID PRIMARY KEY, is_active BOOLEAN, updated_at TEXT);
+             CREATE TABLE tenant_identity_keys (id UUID PRIMARY KEY);
+             CREATE TABLE tenant_modules (tenant_id UUID, module_slug TEXT, enabled BOOLEAN);
+             CREATE TABLE platform_state (id TEXT PRIMARY KEY, revision INTEGER, manifest_json TEXT,
+                 manifest_hash TEXT, updated_by TEXT, created_at TEXT, updated_at TEXT);
+             CREATE TABLE module_policy_revision_cursors (tenant_id TEXT, consumer_key TEXT,
+                 current_revision TEXT, current_sequence INTEGER, updated_at TEXT,
+                 PRIMARY KEY (tenant_id, consumer_key));",
+        )
+        .await
+        .unwrap();
+        let manager = SchemaManager::new(&db);
+        SysEventsMigration.up(&manager).await.unwrap();
+        for migration in rustok_taxonomy::TaxonomyModule
+            .migrations()
+            .into_iter()
+            .chain(rustok_blog::BlogModule.migrations())
+        {
+            migration.up(&manager).await.unwrap();
+        }
+
+        let tenant = Uuid::new_v4();
+        for sql in [
+            "INSERT INTO tenants VALUES (?, 1, CURRENT_TIMESTAMP)",
+            "INSERT INTO tenant_identity_keys VALUES (?)",
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                sql,
+                [tenant.into()],
+            ))
+            .await
+            .unwrap();
+        }
+        let registry = ModuleRegistry::new()
+            .register(rustok_events_module::EventsModule)
+            .register(rustok_channel::ChannelModule)
+            .register(rustok_content::ContentModule)
+            .register(rustok_taxonomy::TaxonomyModule)
+            .register(rustok_blog::BlogModule);
+        let mut modules = serde_json::Map::new();
+        for module in registry.list() {
+            let slug = module.slug();
+            let package = if slug == "events" {
+                "rustok-events-module".to_string()
+            } else {
+                format!("rustok-{slug}")
+            };
+            modules.insert(
+                slug.into(),
+                json!({
+                    "crate": package, "source": "path", "path": format!("crates/modules/{package}"),
+                    "version": module.version(), "depends_on": module.dependencies()
+                }),
+            );
+        }
+        let mut manifest = json!({"schema": 2, "modules": modules, "settings": {
+            "default_enabled": ["events", "channel", "content", "taxonomy", "blog"]
+        }});
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let compiled = registry.clone();
+        let admission = blog_scheduled_publish_admission(db.clone(), registry, move |snapshot| {
+            resolve_inputs(snapshot, &compiled, &root)
+        });
+        let owner = ModuleControlPlane::new(db.clone());
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        let service =
+            PostService::new(db.clone(), events).with_scheduled_publish_admission(admission);
+        let actor = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+        let post = service
+            .create_post(
+                tenant,
+                actor.clone(),
+                CreatePostInput {
+                    command_id: Uuid::new_v4(),
+                    locale: "en".into(),
+                    title: "Scheduled contract".into(),
+                    content: rustok_blog::richtext::article_document_from_plain_text("Test draft"),
+                    excerpt: None,
+                    slug: Some("scheduled-contract".into()),
+                    publish: false,
+                    tags: vec![],
+                    category_id: None,
+                    featured_image_url: None,
+                    seo_title: None,
+                    seo_description: None,
+                    channel_slugs: None,
+                    metadata: None,
+                    scheduled_at: None,
+                },
+            )
+            .await
+            .unwrap();
+        let due = (chrono::Utc::now() - chrono::Duration::hours(1)).fixed_offset();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE blog_posts SET scheduled_at = ? WHERE id = ?",
+            [due.into(), post.into()],
+        ))
+        .await
+        .unwrap();
+        let events_before = event_count(&db).await;
+
+        let missing = service.publish_scheduled_posts(tenant, 1).await.unwrap();
+        assert!(matches!(
+            missing.interruption,
+            Some(BlogError::Invariant(_))
+        ));
+        assert!(missing.published_ids.is_empty());
+        manifest["modules"]["blog"]["version"] = json!("99.0.0");
+        owner
+            .composition()
+            .ensure_active_snapshot(&manifest, "blog-contract-test")
+            .await
+            .unwrap();
+        let stale = service.publish_scheduled_posts(tenant, 1).await.unwrap();
+        assert!(matches!(stale.interruption, Some(BlogError::Invariant(_))));
+        assert!(stale.published_ids.is_empty());
+        assert_eq!(service.count_due_scheduled_posts(tenant).await.unwrap(), 1);
+        assert_eq!(event_count(&db).await, events_before);
+
+        db.execute_unprepared("DELETE FROM platform_state")
+            .await
+            .unwrap();
+        manifest["modules"]["blog"]["version"] =
+            json!(rustok_core::RusToKModule::version(&rustok_blog::BlogModule));
+        owner
+            .composition()
+            .ensure_active_snapshot(&manifest, "blog-contract-test")
+            .await
+            .unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER reject_scheduled_outbox BEFORE INSERT ON sys_events
+             BEGIN SELECT RAISE(ABORT, 'fixture outbox failure'); END;",
+        )
+        .await
+        .unwrap();
+        let failed = service.publish_scheduled_posts(tenant, 1).await.unwrap();
+        assert!(failed.interruption.is_none(), "{:?}", failed.interruption);
+        assert_eq!(failed.unconfirmed_attempts, 1);
+        assert!(failed.published_ids.is_empty());
+        assert_eq!(service.count_due_scheduled_posts(tenant).await.unwrap(), 1);
+        assert_eq!(event_count(&db).await, events_before);
+        assert!(
+            owner
+                .policy_revision_consumer()
+                .observe_lifecycle_cursor(tenant)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        db.execute_unprepared("DROP TRIGGER reject_scheduled_outbox")
+            .await
+            .unwrap();
+        let retry = service.publish_scheduled_posts(tenant, 1).await.unwrap();
+        assert!(!retry.needs_retry(), "{retry:?}");
+        assert_eq!(retry.published_ids, vec![post]);
+        assert_eq!(
+            service
+                .get_post(tenant, actor, post, "en")
+                .await
+                .unwrap()
+                .status,
+            BlogPostStatus::Published
+        );
+        assert_eq!(event_count(&db).await, events_before + 1);
+        assert!(
+            owner
+                .policy_revision_consumer()
+                .observe_lifecycle_cursor(tenant)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            service
+                .publish_scheduled_posts(tenant, 1)
+                .await
+                .unwrap()
+                .published_ids
+                .is_empty()
+        );
+        assert_eq!(event_count(&db).await, events_before + 1);
+    }
+
+    async fn event_count(db: &DatabaseConnection) -> i64 {
+        use sea_orm::ConnectionTrait;
+        db.query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM sys_events",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap()
+    }
+
     #[test]
     fn absent_blog_does_not_open_package_evidence() {
         let (defaults, corequisites) = resolve_inputs(

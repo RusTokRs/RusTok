@@ -191,6 +191,22 @@ not qualify a remote endpoint, an old installation's cutover, or provider
 execution and billing. The next queue item is standalone Blog scheduled
 writes.
 
+### Standalone Blog scheduled writes
+
+The CLI host and integrated server share [transaction admission](../../crates/modules/rustok-distribution/src/static_write_admission.rs).
+A host-selected provider takes precedence over the standalone fallback. Auth
+locks the active tenant, then Modules checks the verified serving composition
+and tenant policy on the same transaction. An explicit serving version must
+match the compiled owner. A retained tenant override cannot restore a module
+removed from the serving selection.
+
+Blog owns status and schedule checks, the publication and the outbox event.
+An outbox failure leaves the draft due and rolls back the admission cursor;
+a retry commits one publication and one event. The SQLite verification checks
+both host adapters (four Distribution tests and one integrated-server test on
+2026-12-20). It does not certify PostgreSQL lock contention or a live
+deployment. Next in the queue is Product and Channel → Index.
+
 ### Order and dependencies
 
 P0–P9 coordinate different owners. Stages A–C below describe the engineering

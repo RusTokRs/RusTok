@@ -535,6 +535,10 @@ cursor, then resolves effective policy on the caller's transaction. The host
 adapts the locked manifest into registry-specific defaults and package
 co-requisites. Earlier tenant/identity fences and the final mutation/outbox
 commit remain the caller's responsibility.
+The narrower `lock_enabled_static_module_in_transaction` also requires the
+named module to be selected by the locked serving composition. If that entry
+declares a version, a different compiled owner version is a configuration
+error and the caller must not perform the write.
 
 - Collection completion for Modules-owned CAS and artifact-data/snapshot GC
   requires observed HEAD NotFound after accepted DELETE; visibility or probe
