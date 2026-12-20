@@ -3120,6 +3120,56 @@ fn hotspots_rank_selected_files_and_exclude_generated_and_vendored() {
 }
 
 #[test]
+fn hotspots_keeps_only_the_requested_prefix_with_stable_ties() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    for index in (0..64).rev() {
+        let path = root.join(format!("file {index:02}.rs"));
+        fs::write(path, "// fixture\n".repeat(index % 4 + 1)).unwrap();
+    }
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(root.join("tests/example.rs"), "// fixture\n".repeat(4)).unwrap();
+    fs::write(
+        root.join("generated.rs"),
+        format!("// @generated\n{}", "// body\n".repeat(100)),
+    )
+    .unwrap();
+    let run = |limit: Option<&str>| {
+        let mut args = vec!["hotspots", "--path", ".", "--json"];
+        if let Some(limit) = limit {
+            args.extend(["--top", limit]);
+        }
+        let output = doctor(root, &args);
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+
+    let expected = (0..4)
+        .rev()
+        .flat_map(|count| {
+            let entries = (count..64).step_by(4).map(move |index| {
+                json!({"file": format!("file {index:02}.rs"), "lines": count + 1, "kind": "source"})
+            });
+            let fixture = (count == 3)
+                .then(|| json!({"file": "tests/example.rs", "lines": 4, "kind": "test"}));
+            entries.chain(fixture)
+        })
+        .collect::<Vec<_>>();
+    for (limit, length) in [
+        (Some("1"), 1),
+        (Some("16"), 16),
+        (None, 20),
+        (Some("200"), 65),
+    ] {
+        let report = run(limit);
+        assert_eq!(report["selected_files"], 66);
+        assert_eq!(report["ranked_files"], 65);
+        assert_eq!(report["excluded_generated"], 1);
+        assert_eq!(report["files"], json!(expected[..length]));
+    }
+}
+
+#[test]
 fn hotspots_use_lexical_headers_with_the_selected_snapshot() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

@@ -1015,6 +1015,24 @@ Seven focused CLI tests passed, including frame boundaries,
 invalid UTF-8 before any report, and unchanged staged and baseline
 hygiene output. No application source or CI configuration changed.
 
+#### Production rollout: bound ranking entries by the hotspot limit
+
+Input main: `dbcbb56238d05eccb1fd68cf25f843ae0af575da`. For a capped
+ranking, retain at most `--top` entries while still reading and
+counting every eligible file. Preserve ties by path. For requests
+covering the whole selection, keep the direct sort. Read errors and
+generated/vendor totals are unchanged.
+
+On the synthetic 19,200-file repository, JSON matched before and
+after at limits of 20, 1,000 and 20,000, and text matched at 20.
+Five interleaved debug runs at the default limit used 20 retained
+ranking records instead of 19,200; median peak RSS was 11.5 versus
+10.5 MiB. The ranking still performs all selected filesystem reads;
+these measurements do not establish a general latency improvement.
+Six focused CLI tests passed, including ties at the cutoff and a
+limit larger than the available list. No application source or CI
+configuration changed.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working
