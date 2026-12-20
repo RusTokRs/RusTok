@@ -231,3 +231,16 @@ test('a topic card opens its replies without losing the list return query', () =
   const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
   assert.match(detail, /<h2 id=\{THREAD_REPLIES\}[^>]*>[^<]*<\/h2>\s*\{replies\.length > 0 &&/);
 });
+
+test('the solved badge opens the accepted reply and preserves the return feed', () => {
+  const thread = { id: '550e8400-e29b-41d4-a716-446655440000', slug: 'releases', effectiveLocale: 'ru' };
+  const accepted = '11111111-2222-7333-8444-555555555555';
+  const route = forumReplyHref(thread, accepted);
+  assert.equal(route, `/ru/forum/t/550e8400e29b41d4/releases?reply=${accepted}`);
+  const url = new URL(forumTopicFeedHref(route, { category: thread.id, tab: 'solved' }), 'https://store.invalid');
+  assert.deepEqual([...url.searchParams], [['reply', accepted], ['feedCategory', thread.id], ['feedTab', 'solved']]);
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /isForumReplyId\(topic\.solutionReplyId\)/);
+  assert.match(feed, /forumTopicFeedHref\(solutionRoute, feedContext\)/);
+  assert.match(feed, /<Link href=\{solutionHref\}[^>]*jumpToSolution/);
+});

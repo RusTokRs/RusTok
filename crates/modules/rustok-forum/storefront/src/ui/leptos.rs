@@ -28,6 +28,7 @@ use crate::core::{
     ForumStorefrontCategoryRailLabels, category_context, category_href, forum_query_uuid,
     forum_storefront_category_card_view_model, forum_storefront_feed_href,
     forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
+    forum_storefront_linked_reply_href,
     forum_storefront_quote_revision, forum_storefront_search_href, forum_storefront_search_query,
     forum_storefront_status_badge_class, forum_storefront_tag_href,
     forum_storefront_topic_accepts_reply, saved_quote_request, thread_post_numbers,
@@ -1560,7 +1561,7 @@ fn ReplyCard(
     let rendered_document = content.document.clone();
     let node = NodeRef::<leptos::html::Article>::new();
     let permalink = permalink_base
-        .and_then(|path| forum_query_uuid(&reply_id).map(|id| format!("{path}?reply={id}")));
+        .and_then(|path| forum_storefront_linked_reply_href(&path, &reply_id));
     let anchor_id = forum_query_uuid(&reply_id);
     Effect::new(move |_| {
         if anchor_id.is_some() && focus_reply.get() == anchor_id {

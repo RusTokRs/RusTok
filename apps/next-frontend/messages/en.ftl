@@ -485,6 +485,7 @@ Forum-statusClosed = Closed
 Forum-statusArchived = Archived
 Forum-statusPending = Pending
 Forum-solved = Solved
+Forum-jumpToSolution = Go to accepted answer
 Forum-startDiscussion = Start Discussion
 Forum-subcategories = Subcategories
 Forum-threads = threads

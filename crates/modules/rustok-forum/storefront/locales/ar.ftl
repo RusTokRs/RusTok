@@ -141,6 +141,7 @@ forum-feed-noMatches = لا توجد مناقشات مطابقة
 forum-feed-noMatchesBody = لا توجد مواضيع تطابق الخلاصة أو البحث المحدد.
 forum-feed-newTopic = موضوع جديد
 forum-topic-solved = محلولة
+forum-topic-jumpToSolution = الانتقال إلى الإجابة المقبولة
 
 forum-thread-openHistoricalQuote = فتح الاقتباس التاريخي
 forum-thread-closeHistoricalQuote = إغلاق الاقتباس التاريخي

@@ -138,6 +138,7 @@ forum-feed-noMatches = Подходящих обсуждений нет
 forum-feed-noMatchesBody = Нет тем, соответствующих выбранной ленте или поиску.
 forum-feed-newTopic = Новая тема
 forum-topic-solved = Решено
+forum-topic-jumpToSolution = К принятому ответу
 
 forum-thread-openHistoricalQuote = Открыть историческую цитату
 forum-thread-closeHistoricalQuote = Закрыть историческую цитату

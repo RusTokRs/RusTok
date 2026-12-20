@@ -20,7 +20,8 @@ import { TopicStatusLabel } from './topic-status-label';
 import { useTranslations } from '@rustok/next-fluent';
 
 import { hasTopicFeedNarrowing, type TopicFilterTab } from './topic-feed-selection';
-import { forumFeedHref, forumTopicFeedHref } from './category-route';
+import { forumFeedHref, forumReplyHref, forumTopicFeedHref } from './category-route';
+import { isForumReplyId } from './reply-anchor';
 import { THREAD_REPLIES } from './thread-outline';
 
 interface TopicFeedProps {
@@ -278,9 +279,16 @@ export function TopicFeed({
         <div className="space-y-3">
           {topics.map((topic) => {
             const isSelected = selectedTopicId === topic.id;
-            const topicHref = locale ? forumTopicFeedHref(`/${locale}/forum/t/${topic.id}`, {
+            const feedContext = {
               category: selectedCategoryId, tag: tagId, search: searchQuery, tab: activeTab,
-            }) : undefined;
+            };
+            const topicHref = locale ? forumTopicFeedHref(`/${locale}/forum/t/${topic.id}`, feedContext) : undefined;
+            const solutionRoute = isForumReplyId(topic.solutionReplyId)
+              ? forumReplyHref(topic, topic.solutionReplyId)
+              : undefined;
+            const solutionHref = solutionRoute ? forumTopicFeedHref(solutionRoute, feedContext) : undefined;
+            const solvedBadgeClass = "inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300";
+            const solvedBadge = <><CheckCircle2 className="h-3 w-3" aria-hidden="true" /> {forum('solved')}</>;
             const replyCount = (
               <>
                 <span className="block text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
@@ -315,11 +323,13 @@ export function TopicFeed({
                       </span>
 
                       {/* Solved Badge */}
-                      {Boolean(topic.solutionReplyId) && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                          <CheckCircle2 className="h-3 w-3" /> {forum('solved')}
-                        </span>
-                      )}
+                      {solutionHref ? (
+                        <Link href={solutionHref} aria-label={forum('jumpToSolution')} title={forum('jumpToSolution')}
+                          onClick={event => event.stopPropagation()}
+                          className={`${solvedBadgeClass} hover:underline focus-visible:outline-2 focus-visible:outline-primary`}>
+                          {solvedBadge}
+                        </Link>
+                      ) : topic.solutionReplyId ? <span className={solvedBadgeClass}>{solvedBadge}</span> : null}
 
                       {/* Unread Badge */}
                       {topic.isUnread && (

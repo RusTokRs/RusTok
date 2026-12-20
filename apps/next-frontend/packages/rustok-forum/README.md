@@ -43,3 +43,6 @@ The localized topic route accepts exactly two owner route segments or the existi
 
 On a topic card, a nonzero reply count opens the standalone topic at its
 replies section. The ordinary title link still opens the opening post.
+
+The Solved badge opens the accepted reply using the same viewer-scoped
+reply navigation and preserves the originating feed filters.
