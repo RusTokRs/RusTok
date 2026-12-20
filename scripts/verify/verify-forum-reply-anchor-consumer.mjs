@@ -105,6 +105,8 @@ requireText(rustAdapter, "contentPlainText status parentReplyId isSolution creat
 const nativeAdapter = read("crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs");
 requireText(nativeAdapter, "is_solution: value.is_solution", "native reply flag mapping");
 requireText(native, "reply.is_solution.then(", "native badge is gated by the reply flag");
+requireText(native, 'format!("#{number} · {outline_accepted_answer}")', "native outline labels the loaded solution");
+requireText(detail, "forum('replies'), forum('acceptedAnswer')", "Next.js outline uses the localized solution label");
 requireText(threadPanel, "<AcceptedAnswerBadge accepted={reply.isSolution}", "preview shows the accepted reply");
 requireText(detail, "<AcceptedAnswerBadge accepted={reply.isSolution}", "full thread shows the accepted reply");
 const badge = read("apps/next-frontend/packages/rustok-forum/src/components/accepted-answer-badge.tsx");

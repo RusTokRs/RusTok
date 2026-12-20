@@ -405,7 +405,9 @@ function TopicDetailContent({
   }
 
   const canReply = canReplyToTopic(topic);
-  const { items: outline, postNumbers } = forumThreadOutline(replies, topic.title, forum('replies'));
+  const { items: outline, postNumbers } = forumThreadOutline(
+    replies, topic.title, forum('replies'), forum('acceptedAnswer'),
+  );
   const showTimeline = replies.length > 0 || Boolean(repliesCursor) ||
     navigation.pendingPost !== undefined || navigation.postUnavailable;
 

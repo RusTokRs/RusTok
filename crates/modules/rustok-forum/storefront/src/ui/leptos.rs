@@ -1173,6 +1173,11 @@ fn ForumThreadPanel(
         "In this discussion",
     );
     let outline_replies = t(locale.as_deref(), "forum.thread.repliesTitle", "Replies");
+    let outline_accepted_answer = t(
+        locale.as_deref(),
+        "forum.reply.acceptedAnswer",
+        "Accepted answer",
+    );
     let to_top_label = t(
         locale.as_deref(),
         "forum.timeline.toTop",
@@ -1511,7 +1516,13 @@ fn ForumThreadPanel(
             if !page.items.is_empty() {
                 items.push(TocItem::new(FORUM_THREAD_REPLIES_ANCHOR, outline_replies.clone(), 2));
                 items.extend(page.items.iter().enumerate().map(|(index, reply)| {
-                    TocItem::new(thread_reply_anchor(&reply.id), format!("#{}", index + 2), 3)
+                    let number = index + 2;
+                    let label = if reply.is_solution {
+                        format!("#{number} · {outline_accepted_answer}")
+                    } else {
+                        format!("#{number}")
+                    };
+                    TocItem::new(thread_reply_anchor(&reply.id), label, 3)
                 }));
             }
             view! {
