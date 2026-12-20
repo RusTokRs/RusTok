@@ -326,3 +326,24 @@ a missing rule returns 422; an unposted or reversed capture or exceeded
 principal returns 409. An exact replay returns the same committed journal
 UUID and retains the first operator. No inventory or external dispute
 action, automated posting, recovery or fee booking is performed.
+
+### Confirmed chargeback recovery evidence
+
+`POST /api/digital-keys/invoices/{id}/financial-facts/{capture_id}/chargebacks/{chargeback_id}/recoveries`
+records principal already credited back by the provider for that exact
+chargeback. The trusted bridge must own the invoice in the configured store
+and have the `digital_keys:update` scope and permission. Supply the actual
+credit's stable `source_event` and `source_line`, `credited_at` as UTC Unix
+milliseconds, the original chargeback's `currency`, and positive integer
+`principal_minor`. Winning the dispute without an actual credit is not
+evidence. Credit time cannot precede the debit; fee credits are not included.
+
+Partial credit records may share a chargeback. Together they cannot exceed
+its original principal. The source credit and the limit update commit
+together. An identical replay returns the original record; a reused source
+with different evidence or a credit above the remaining principal returns
+409. A direct operator with `digital_keys:read` and `accounting:read` can
+read the record by appending `/{recovery_id}` to this path. Both responses
+are non-cacheable. Intake does not reopen the capture's refund or chargeback
+capacity, alter delivery, send money, or write a journal entry. The separate
+Accounting recovery command is not yet available.

@@ -1505,5 +1505,168 @@ async fn check_chargebacks((db, vault, tenant, other): (DatabaseConnection, Vaul
         .unwrap()
         .unwrap();
     assert_eq!(row.try_get_by::<i64, _>("facts").unwrap(), 2);
+    check_chargeback_recoveries(
+        &db,
+        &vault,
+        tenant,
+        other,
+        client,
+        receipt,
+        (first, accepted.id),
+        (second, next.id),
+        now,
+    )
+    .await;
     assert_eq!(row.try_get_by::<i64, _>("jobs").unwrap(), 0);
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn check_chargeback_recoveries(
+    db: &DatabaseConnection,
+    vault: &Vault,
+    tenant: Uuid,
+    other: Uuid,
+    client: Uuid,
+    invoice: Uuid,
+    other_debit: (Uuid, Uuid),
+    debit: (Uuid, Uuid),
+    now: i64,
+) {
+    use crate::services::chargeback_recoveries::ConfirmedRecovery;
+    let recovery = ConfirmedRecovery {
+        source_event: "credit-10".into(),
+        source_line: "digital-2".into(),
+        credited_at: now + 5,
+        currency: " usd ".into(),
+        principal_minor: 25,
+    };
+    let post = |parent, evidence| {
+        vault.record_chargeback_recovery(tenant, client, "1", invoice, parent, evidence)
+    };
+    for (scope_tenant, scope_client, store, scoped_invoice, parent) in [
+        (other, client, "1", invoice, debit),
+        (tenant, Uuid::new_v4(), "1", invoice, debit),
+        (tenant, client, "other-store", invoice, debit),
+        (tenant, client, "1", Uuid::new_v4(), debit),
+        (tenant, client, "1", invoice, (other_debit.0, debit.1)),
+    ] {
+        assert!(matches!(
+            vault
+                .record_chargeback_recovery(
+                    scope_tenant,
+                    scope_client,
+                    store,
+                    scoped_invoice,
+                    parent,
+                    recovery.clone()
+                )
+                .await,
+            Err(DigitalKeyError::NotFound)
+        ));
+    }
+    for incompatible in [
+        ConfirmedRecovery {
+            currency: "EUR".into(),
+            ..recovery.clone()
+        },
+        ConfirmedRecovery {
+            credited_at: now,
+            ..recovery.clone()
+        },
+        ConfirmedRecovery {
+            principal_minor: 41,
+            ..recovery.clone()
+        },
+    ] {
+        assert!(matches!(
+            post(debit, incompatible).await,
+            Err(DigitalKeyError::Conflict)
+        ));
+    }
+    let competing = ConfirmedRecovery {
+        source_event: "credit-11".into(),
+        ..recovery.clone()
+    };
+    let (a, b) = if db.get_database_backend() == sea_orm::DbBackend::Postgres {
+        tokio::join!(
+            post(debit, recovery.clone()),
+            post(debit, competing.clone())
+        )
+    } else {
+        (
+            post(debit, recovery.clone()).await,
+            post(debit, competing.clone()).await,
+        )
+    };
+    let (accepted, rejected) = match (a, b) {
+        (Ok(accepted), Err(DigitalKeyError::Conflict)) => (accepted, competing),
+        (Err(DigitalKeyError::Conflict), Ok(accepted)) => (accepted, recovery),
+        other => panic!("exactly one credit may consume 25 of the original 40: {other:?}"),
+    };
+    assert_eq!(accepted.evidence.currency, "USD");
+    assert_eq!(
+        accepted,
+        post(debit, accepted.evidence.clone()).await.unwrap()
+    );
+    assert!(matches!(
+        post(other_debit, accepted.evidence.clone()).await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    assert!(matches!(
+        post(
+            debit,
+            ConfirmedRecovery {
+                principal_minor: 24,
+                ..accepted.evidence.clone()
+            }
+        )
+        .await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    assert_eq!(
+        accepted,
+        vault
+            .read_chargeback_recovery(tenant, invoice, debit.0, debit.1, accepted.id)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        vault
+            .read_chargeback_recovery(other, invoice, debit.0, debit.1, accepted.id)
+            .await,
+        Err(DigitalKeyError::NotFound)
+    ));
+    let remainder = post(
+        debit,
+        ConfirmedRecovery {
+            principal_minor: 15,
+            ..rejected
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(remainder.evidence.principal_minor, 15);
+    assert!(matches!(
+        post(
+            debit,
+            ConfirmedRecovery {
+                source_event: "credit-extra".into(),
+                principal_minor: 1,
+                ..accepted.evidence
+            }
+        )
+        .await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    let capture = vault
+        .read_financial_evidence(tenant, invoice, debit.0)
+        .await
+        .unwrap();
+    assert_eq!(capture.charged_back_minor, 40);
+    let row = db.query_one_raw(statement(db,
+        "SELECT recovered_minor,(SELECT COUNT(*) FROM digital_key_chargeback_recoveries) AS records
+         FROM digital_key_chargebacks WHERE tenant_id=$1 AND id=$2", [tenant.into(), debit.1.into()],
+    )).await.unwrap().unwrap();
+    assert_eq!(row.try_get_by::<i64, _>("recovered_minor").unwrap(), 40);
+    assert_eq!(row.try_get_by::<i64, _>("records").unwrap(), 2);
 }

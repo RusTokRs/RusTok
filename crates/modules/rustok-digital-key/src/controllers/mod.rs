@@ -36,6 +36,7 @@ use crate::{
     ports::StockOperation,
     services::{
         AccountingPostingError, Crypto, MAX_IMPORT_BYTES, Vault,
+        chargeback_recoveries::{ConfirmedRecovery, RecordedRecovery},
         chargebacks::{ConfirmedChargeback, RecordedChargeback},
         financial_evidence::{
             FinancialEvidence, FinancialEvidencePage, FinancialEvidenceQuery,
@@ -153,6 +154,14 @@ fn router(state: HttpState) -> Router {
         .route(
             "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}/chargebacks/{chargeback_id}/post",
             post(post_chargeback),
+        )
+        .route(
+            "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}/chargebacks/{chargeback_id}/recoveries",
+            post(record_chargeback_recovery),
+        )
+        .route(
+            "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}/chargebacks/{chargeback_id}/recoveries/{recovery_id}",
+            get(read_chargeback_recovery),
         )
         .route("/api/digital-keys/invoices/{id}/reject", post(reject))
         .route("/api/digital-keys/invoices/{id}/approve", post(approve))
@@ -558,6 +567,68 @@ async fn read_chargeback(
     Ok((
         [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
         Json(chargeback),
+    ))
+}
+
+async fn record_chargeback_recovery(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path((invoice, capture, chargeback)): Path<(Uuid, Uuid, Uuid)>,
+    input: Result<Json<ConfirmedRecovery>, JsonRejection>,
+) -> HttpResult<([(HeaderName, HeaderValue); 1], Json<RecordedRecovery>)> {
+    let client = state
+        .admit(
+            &tenant,
+            &auth,
+            principal,
+            Access::Bridge(Permission::DIGITAL_KEYS_UPDATE),
+            &headers,
+        )
+        .await?;
+    let store = state.stores.get(&client).ok_or_else(deny)?;
+    let Json(evidence) = input.map_err(|_| {
+        error(DigitalKeyError::Invalid(
+            "invalid chargeback recovery request",
+        ))
+    })?;
+    let recovery = state
+        .vault
+        .record_chargeback_recovery(
+            tenant.id,
+            client,
+            &store.store_id,
+            invoice,
+            (capture, chargeback),
+            evidence,
+        )
+        .await
+        .map_err(error)?;
+    Ok((
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        Json(recovery),
+    ))
+}
+
+async fn read_chargeback_recovery(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path((invoice, capture, chargeback, id)): Path<(Uuid, Uuid, Uuid, Uuid)>,
+) -> HttpResult<([(HeaderName, HeaderValue); 1], Json<RecordedRecovery>)> {
+    admit_financial_reader(&state, &tenant, &auth, principal, &headers).await?;
+    let recovery = state
+        .vault
+        .read_chargeback_recovery(tenant.id, invoice, capture, chargeback, id)
+        .await
+        .map_err(error)?;
+    Ok((
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        Json(recovery),
     ))
 }
 

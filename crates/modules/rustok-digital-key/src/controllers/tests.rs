@@ -250,7 +250,50 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     let chargeback: serde_json::Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap()).unwrap();
     let chargeback_path = format!("{chargebacks_path}/{}", chargeback["id"].as_str().unwrap());
+    let recoveries_path = format!("{chargeback_path}/recoveries");
+    let recovery = r#"{"source_event":"credit-15","source_line":"row-1","credited_at":2800,"currency":"USD","principal_minor":80}"#;
+    for (client, grant, scope, expected) in [
+        (bridge.client, true, false, StatusCode::FORBIDDEN),
+        (bridge.other_client, true, true, StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(
+            bridge
+                .request_with_financial_scope(client, &recoveries_path, recovery, grant, scope)
+                .await
+                .status(),
+            expected
+        );
+    }
+    let outcome_only = r#"{"outcome":"won","dispute_id":"dispute-17"}"#;
+    assert_eq!(
+        bridge
+            .request_with_financial_scope(bridge.client, &recoveries_path, outcome_only, true, true)
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let response = bridge
+        .request_with_financial_scope(bridge.client, &recoveries_path, recovery, true, true)
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let recovery: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap()).unwrap();
+    let recovery_path = format!("{recoveries_path}/{}", recovery["id"].as_str().unwrap());
     for (path, field, value, permissions, expected) in [
+        (
+            &recovery_path,
+            "principal_minor",
+            80,
+            vec![Permission::DIGITAL_KEYS_READ],
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            &recovery_path,
+            "principal_minor",
+            80,
+            vec![Permission::DIGITAL_KEYS_READ, Permission::ACCOUNTING_READ],
+            StatusCode::OK,
+        ),
         (
             &chargeback_path,
             "principal_minor",

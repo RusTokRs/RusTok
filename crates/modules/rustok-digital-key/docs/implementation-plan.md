@@ -69,8 +69,9 @@ identity and the current standalone service until the cutover checks pass.
   `m20261212_000002_create_digital_key_unit_disclosures`,
   `m20261219_000002_create_digital_key_posting_queue`,
   `m20261219_000003_create_digital_key_financial_facts`,
-  `m20261220_000002_create_digital_key_settlements`, and
-  `m20261220_000004_create_digital_key_chargebacks` (additive, pre-activation).
+  `m20261220_000002_create_digital_key_settlements`,
+  `m20261220_000004_create_digital_key_chargebacks`, and
+  `m20261220_000006_create_digital_key_chargeback_recoveries` (additive, pre-activation).
 - Rollback eligibility: `DeniedMaintenanceOnly`. Disabling the optional
   feature preserves data. Destructive schema rollback is denied.
 - Recovery invariants: retain the deployment keyring, fingerprint secret,
@@ -101,7 +102,7 @@ identity and the current standalone service until the cutover checks pass.
   | Purchase | Supplier party, supplier document number and date, and a document line reference distinct from the free-text source and import timestamp. |
   | Sale | External product/SKU if different from the pool, payment or capture ID, sale currency, and exact amounts per digital invoice line, including discount and tax when applicable. An order total alone does not identify the digital share of a mixed order. |
   | Settlement | [Intake and read contract](../CRATE_API.md#confirmed-settlement-allocation) for one confirmed same-currency payout line per capture, with exact gross, fees and net. [Explicit journal posting](../CRATE_API.md#explicit-settlement-posting) links to the original capture and writes net and fees atomically. Still open: real statement source, split/FX allocations and deployment acceptance. |
-  | Refund and chargeback | Refunds use the stored original capture. [Confirmed chargeback intake](../CRATE_API.md#confirmed-chargeback-evidence) accepts provider-debited principal for the original capture and shares its refund cap. [Explicit Accounting posting](../CRATE_API.md#explicit-chargeback-posting) shares the refund journal cap. Still open: real provider evidence, recovery and fee-only events. An issued key remains issued. |
+  | Refund and chargeback | Refunds use the stored original capture. [Confirmed chargeback intake](../CRATE_API.md#confirmed-chargeback-evidence) accepts provider-debited principal for the original capture and shares its refund cap. [Explicit Accounting posting](../CRATE_API.md#explicit-chargeback-posting) shares the refund journal cap. [Confirmed recovery evidence](../CRATE_API.md#confirmed-chargeback-recovery-evidence) is bounded by the original debited principal. Still open: real provider evidence, recovery journal posting and fee-only events. An issued key remains issued. |
   | Key exception | A disposition and timestamp for supplier revocation, replacement or quarantine, with the original and replacement unit IDs when applicable. Customer activation requires evidence from the issuer. |
   | Reconciliation | Effective transaction date distinct from journal posting time, linked entries by source event, and the posting or reversal outcome. |
 
@@ -159,8 +160,12 @@ identity and the current standalone service until the cutover checks pass.
   races a refund against a chargeback. The operator posting shares the same
   limit independently in Accounting. The Distribution fixture verifies
   authorization, linked journal, rule retry, exact replay and a PostgreSQL
-  race between the two posting types. Debit recovery and provider import
-  remain open. The stock-cost queue handles
+  race between the two posting types. Confirmed recovery intake separately
+  stores provider credits and checks aggregate principal on the original
+  chargeback. SQLite and PostgreSQL cover exact replay and mismatches;
+  PostgreSQL also races competing partial recovery credits. The source
+  intake neither reopens capture capacity nor posts a journal. Recovery
+  posting and provider import remain open. The stock-cost queue handles
   receipts and issues; neither movement proves revenue, settlement or refund.
 - Rerun the full host pilot for the new posting queue migration and settings
   binding before enabling it in a deployment. Existing SQLite and PostgreSQL
