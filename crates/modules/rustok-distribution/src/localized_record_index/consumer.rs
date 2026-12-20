@@ -4,10 +4,7 @@ use rustok_core::{
     events::{EventHandler, HandlerResult},
 };
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope};
-use rustok_index::{
-    IndexSchema, MutationDelivery, PostgresMutationStore, PostgresSchemaRegistrationStore,
-    SharedIndexSchemaRegistry,
-};
+use rustok_index::{IndexSchema, PostgresMutationStore, SharedIndexSchemaRegistry};
 
 use super::source::{Factory, Source};
 
@@ -18,7 +15,6 @@ pub(super) struct Consumer {
     source: Source,
     schema: Option<IndexSchema>,
     schemas: Option<SharedIndexSchemaRegistry>,
-    registration: PostgresSchemaRegistrationStore,
     mutations: PostgresMutationStore,
 }
 
@@ -39,7 +35,6 @@ impl Consumer {
             source: factory.source(context.db.clone()),
             schema,
             schemas,
-            registration: PostgresSchemaRegistrationStore::new(context.db.clone()),
             mutations: PostgresMutationStore::new(context.db.clone()),
         }
     }
@@ -65,6 +60,7 @@ impl EventHandler for Consumer {
     }
 
     async fn handle_contract(&self, envelope: &ContractEventEnvelope) -> HandlerResult {
+        envelope.validate_registered_schema().map_err(refused)?;
         let ContractEventPayload::LocalizedIndexRefresh(event) =
             envelope.payload().map_err(refused)?
         else {
@@ -82,24 +78,16 @@ impl EventHandler for Consumer {
             .refresh(envelope.tenant_id(), event.record_id, event.source_version)
             .await
             .map_err(refused)?;
-        let deliveries = mutations
-            .into_iter()
-            .map(|mutation| {
-                schemas.validate_mutation(&mutation).map_err(refused)?;
-                MutationDelivery::from_event(&self.name, mutation).map_err(refused)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        self.registration
-            .register(envelope.tenant_id(), schema)
+        self.mutations
+            .persist_source_refresh_batch(
+                schemas,
+                envelope.tenant_id(),
+                schema,
+                &self.name,
+                mutations,
+            )
             .await
-            .map_err(refused)?;
-        for delivery in deliveries {
-            self.mutations
-                .apply(schemas, &delivery)
-                .await
-                .map_err(refused)?;
-        }
-        Ok(())
+            .map_err(refused)
     }
 }
 

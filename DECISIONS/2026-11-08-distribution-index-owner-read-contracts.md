@@ -42,12 +42,15 @@ of membership.
 Native localized-record owners may register the bounded `rustok-api::localized_index`
 replay port. Distribution maps explicitly registered records into the existing
 PostgreSQL Index source and schema catalogs. The owner returns exact locale keys,
-owner revisions and tombstones for unpublished copies. Distribution and Index
-read through the port. Localized record owners also publish a sealed
+owner revisions and tombstones for unpublished copies. A record snapshot can
+contain both a published copy and a locale tombstone at the same revision.
+Distribution and Index read through the port. Localized record owners also
+publish a sealed
 `index.localized_record.refresh_requested` fact with module, entity, record
 and minimum committed revision. The selected Index listener acknowledges only
 after fetching all exact locales in one owner statement and persisting the
-corresponding revisioned mutations. For this published-record schema, the
+corresponding revisioned mutations through the Index-owned refresh batch. For
+this published-record schema, the
 localized owner supplies its PostgreSQL publication and exact-copy freshness
 predicate. The module control plane publishes tenant IDs with explicit
 enablement and an opted-in boolean public setting. Distribution composes both

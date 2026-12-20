@@ -227,6 +227,26 @@ binding only. The standalone ProductVariant replay port is unchanged; neither
 this port nor the embedded tests authorize storefront serving across separate
 owner databases. The next queue item is Localized records → Index.
 
+### Localized records → Index
+
+The owner decides exact locale, revision and publication. Its single-record
+snapshot can contain a published copy and a withdrawn copy at the same
+revision. Distribution binds and maps those rows, combining owner-published
+SQL with Modules discovery policy for embedded queries. Index validates the
+batch, registers the schema and persists the revisioned mutations. The
+listener acknowledges only after that succeeds; a retry keeps the original
+source identities for any copies already committed.
+
+A disposable PostgreSQL 18 test used a fixture owner with real Index and
+Outbox migrations, query runtime and acknowledged relay. An edit and locale
+withdrawal after enqueue made both stale candidates disappear from their
+exact pages and counts. A behind owner was refused. An injected Index failure
+left the event pending after one locale committed; retry persisted the
+tombstone and finished without duplicating inbox receipts. The owner adapter
+also projected only the remaining published copy to Search. This verifies
+the embedded contract, not remote browse, a production rollout or generated
+scaffolding. Next in the queue is Inventory and Pricing → Index.
+
 ### Order and dependencies
 
 P0–P9 coordinate different owners. Stages A–C below describe the engineering

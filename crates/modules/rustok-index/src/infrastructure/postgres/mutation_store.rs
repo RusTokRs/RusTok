@@ -11,6 +11,10 @@ use uuid::Uuid;
 use crate::{EntityKey, IndexMutation, IndexValue, LocaleKey, SchemaRef, SchemaRegistry};
 
 use super::source_job_lease::{live_lease_where, placeholder_prefix};
+use super::{
+    schema_registration::PostgresSchemaRegistrationStore,
+    schema_registration::SchemaRegistrationError,
+};
 
 mod current_delivery;
 
@@ -161,6 +165,16 @@ impl JobMutationFence {
     }
 }
 
+#[derive(Debug, Error)]
+pub enum SourceRefreshBatchError {
+    #[error("source refresh batch is empty or outside its tenant or schema")]
+    InvalidScope,
+    #[error(transparent)]
+    Schema(#[from] SchemaRegistrationError),
+    #[error(transparent)]
+    Mutation(#[from] MutationStorageError),
+}
+
 #[derive(Clone)]
 pub struct PostgresMutationStore {
     db: DatabaseConnection,
@@ -175,6 +189,41 @@ impl PostgresMutationStore {
     pub(super) fn with_job_fence(mut self, fence: JobMutationFence) -> Self {
         self.fence = Some(fence);
         self
+    }
+
+    /// Persists an owner snapshot batch before the caller acknowledges the transport.
+    /// Prevalidate the entire batch; committed keys are safely replayable if a later
+    /// mutation fails. The owner's immutable source event IDs are the inbox identities.
+    pub async fn persist_source_refresh_batch(
+        &self,
+        registry: &SchemaRegistry,
+        tenant_id: Uuid,
+        schema: &crate::IndexSchema,
+        source_name: &str,
+        mutations: Vec<IndexMutation>,
+    ) -> Result<(), SourceRefreshBatchError> {
+        if mutations.is_empty()
+            || mutations.iter().any(|mutation| {
+                let key = mutation.key();
+                key.tenant_id != tenant_id || key.schema != schema.reference
+            })
+        {
+            return Err(SourceRefreshBatchError::InvalidScope);
+        }
+        let deliveries = mutations
+            .into_iter()
+            .map(|mutation| {
+                registry.validate_mutation(&mutation)?;
+                MutationDelivery::from_event(source_name, mutation)
+            })
+            .collect::<Result<Vec<_>, MutationStorageError>>()?;
+        PostgresSchemaRegistrationStore::new(self.db.clone())
+            .register(tenant_id, schema)
+            .await?;
+        for delivery in deliveries {
+            self.apply(registry, &delivery).await?;
+        }
+        Ok(())
     }
 
     pub async fn apply(

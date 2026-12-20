@@ -70,6 +70,8 @@ pub trait LocalizedIndexReader: Send + Sync {
 
     /// Load every exact copy of a single record from one owner snapshot.
     /// Refresh requires at least one copy, all at the same revision.
+    /// Return tombstones for withdrawn copies that were previously indexed;
+    /// other copies in the same snapshot may still be published.
     async fn load_record(
         &self,
         tenant_id: Uuid,

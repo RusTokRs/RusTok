@@ -162,3 +162,6 @@ async fn discovery_allowed(
                 && state.settings.get(key).and_then(serde_json::Value::as_bool) == Some(true)
         }))
 }
+
+#[cfg(test)]
+mod tests;

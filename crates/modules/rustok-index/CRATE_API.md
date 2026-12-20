@@ -146,6 +146,11 @@ over only single-cardinality links remain unsupported.
   registers the tenant schema in that same transaction without committing it.
 - `PostgresMutationStore::apply_in_transaction(&DatabaseTransaction, ...)` joins
   owner effects and source acknowledgements without committing the caller's transaction
+- `PostgresMutationStore::persist_source_refresh_batch` validates the complete
+  snapshot batch, registers its tenant schema, and persists each mutation using
+  the owner's stable event identity. The caller acknowledges its transport only
+  after success; already committed copies are safe to replay after a later
+  mutation fails.
 - `PostgresMutationStore::has_terminal_delivery(&MutationDelivery)` verifies the exact
   tenant/source/delivery ID and mutation payload hash of an applied inbox receipt
 - `PostgresMutationStore::terminal_delivery_identities_after(source, cursor, limit)`

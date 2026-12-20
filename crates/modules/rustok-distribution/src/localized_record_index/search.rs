@@ -147,11 +147,14 @@ impl SearchProjectionSource for Source {
                 "Localized Search owner revision is not ready".into(),
             ));
         }
-        if rows.iter().any(|row| {
-            row.key.id != id
-                || row.revision != first.revision
-                || row.published_title.is_some() != first.published_title.is_some()
-        }) {
+        let mut locales = std::collections::HashSet::new();
+        if rows.len() > rustok_api::localized_index::MAX_LOCALIZED_INDEX_LOAD
+            || rows.iter().any(|row| {
+                row.key.id != id
+                    || row.revision != first.revision
+                    || !locales.insert(&row.key.locale)
+            })
+        {
             return Err(Error::Internal(
                 "Invalid localized Search refresh snapshot".into(),
             ));

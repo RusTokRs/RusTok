@@ -169,7 +169,6 @@ impl Source {
             || rows.iter().any(|row| {
                 row.key.id != id
                     || row.revision != first.revision
-                    || row.published_title.is_some() != first.published_title.is_some()
                     || !locales.insert(&row.key.locale)
             })
         {
