@@ -52,6 +52,10 @@ pub trait EmbeddedTaxonomyOwnerPort: TaxonomyTermNamesReadPort {
         fallback_locale: Option<&str>,
     ) -> TaxonomyResult<HashMap<Uuid, String>>;
 
+    /// Reuse canonical tags in caller order, committing or rolling back with
+    /// the supplied aggregate transaction. Call before locking Taxonomy tag
+    /// rows in that transaction: overlapping PostgreSQL batches serialize
+    /// before resolving module-local or shared global terms.
     async fn ensure_module_tags_in_tx(
         &self,
         txn: &DatabaseTransaction,

@@ -4,8 +4,8 @@ use std::sync::Arc;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait, sea_query::Expr,
+    DatabaseTransaction, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Statement, TransactionTrait, sea_query::Expr,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -629,14 +629,28 @@ impl TaxonomyService {
     ) -> TaxonomyResult<Vec<Uuid>> {
         let locale = normalize_locale(locale)?;
         let module_scope = normalize_scope_value(TaxonomyScopeType::Module, Some(module_slug))?;
+        let labels = labels
+            .iter()
+            .map(|label| label.trim())
+            .filter(|label| !label.is_empty());
+        if kind == TaxonomyTermKind::Tag
+            && labels.clone().next().is_some()
+            && txn.get_database_backend() == DbBackend::Postgres
+        {
+            // Different module scopes may resolve the same global tags (including
+            // aliases). Fence the aggregate before inspecting or locking any
+            // term so opposite input order cannot invert the shared row locks.
+            txn.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                [format!("taxonomy:tag-ensure:{tenant_id}").into()],
+            ))
+            .await?;
+        }
         let mut term_ids = Vec::new();
         let mut seen = HashSet::new();
 
-        for label in labels
-            .iter()
-            .map(|label| label.trim())
-            .filter(|label| !label.is_empty())
-        {
+        for label in labels {
             validate_term_name(label)?;
             let normalized_slug = normalize_non_empty_slug(label)?;
             let term_id = if let Some(term_id) = self
@@ -689,51 +703,16 @@ impl TaxonomyService {
         locale: &str,
         labels: &[String],
     ) -> TaxonomyResult<Vec<Uuid>> {
-        let locale = normalize_locale(locale)?;
-        let module_scope = normalize_scope_value(TaxonomyScopeType::Module, Some(module_slug))?;
-        let mut term_ids = Vec::new();
-        let mut seen = HashSet::new();
-
-        for label in labels
-            .iter()
-            .map(|label| label.trim())
-            .filter(|label| !label.is_empty())
-        {
-            validate_term_name(label)?;
-            let normalized_slug = normalize_non_empty_slug(label)?;
-            let term_id = if let Some(term_id) = self
-                .find_term_id_for_module_in_tx(
-                    txn,
-                    tenant_id,
-                    kind,
-                    &module_scope,
-                    &locale,
-                    &normalized_slug,
-                )
-                .await?
-            {
-                term_id
-            } else {
-                self.create_module_term_record_in_tx(
-                    txn,
-                    ModuleTerm {
-                        tenant_id,
-                        kind,
-                        module_scope: &module_scope,
-                        locale: &locale,
-                        name: label,
-                        canonical_key: &normalized_slug,
-                        normalized_slug: &normalized_slug,
-                    },
-                )
-                .await?
-            };
-            if seen.insert(term_id) {
-                term_ids.push(term_id);
-            }
-        }
-
-        Ok(term_ids)
+        self.ensure_module_terms_for_owner_in_tx(
+            txn,
+            tenant_id,
+            kind,
+            module_slug,
+            locale,
+            labels,
+            true,
+        )
+        .await
     }
 
     #[instrument(skip(self, term_ids))]

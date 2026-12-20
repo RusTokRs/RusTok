@@ -109,11 +109,31 @@ term ID, resolved a provisional tag only in the open transaction, and no
 longer saw it after caller rollback. This is port evidence, not a new
 Groups tag command or proof of a group-level tag mutation.
 
+The [PostgreSQL Taxonomy contention suite](../../crates/modules/rustok-taxonomy/tests/route_registry_contention_postgres.rs)
+verified that an embedded owner call in Product scope and an owner tag
+call in Groups scope share a transaction fence before either can take global-tag row
+locks in a competing order. The waiting caller retained its requested output
+order and resolved the same committed term IDs. This is cross-path tag
+evidence, not a server-based Category hierarchy contention run.
+A source review confirmed that [Product schema policy](../../crates/modules/rustok-product/src/services/catalog_schema_service/policy.rs)
+and the [Taxonomy Category hierarchy](../../crates/modules/rustok-taxonomy/src/category_hierarchy.rs)
+use the same PostgreSQL tenant key; keep runtime hierarchy evidence separate.
+
+The Product → Taxonomy SQLite suite passed again (8/8). For provider
+selection, source review traced [host assembly](../../apps/server/src/services/host_runtime.rs)
+into [commerce composition](../../apps/server/src/services/commerce_provider_runtime.rs):
+a selected host factory wins over the server factory, which in turn wins
+over the in-process fallback. The focused, no-default-features server
+build reached its local time limit before executing the test. The separate
+Category hierarchy contention fixture expects a database prepared by the
+canonical server migrations and was not verified on the empty disposable
+database. Neither gap is covered by the successful tag and SQLite runs.
+
 | Consumer path | Existing boundary | Evidence still needed for this entry |
 | --- | --- | --- |
 | [Product](../../crates/modules/rustok-distribution/src/product_taxonomy_port.rs) | `read_term_names` uses a portable contract. `resolve_term_names_in_tx` and `ensure_product_tags_in_tx` share the caller transaction. | **Verified on SQLite:** [portable reads](../../crates/modules/rustok-taxonomy/tests/owner_read.rs) (6/6), including tenant scope and locale fallback, and [embedded Product binding](../../crates/modules/rustok-distribution/tests/product_taxonomy.rs) (8/8), including repeated tag creation and rollback after tag creation. **Open:** compare the explicit factory with [server selection](../../apps/server/src/services/commerce_provider_runtime.rs); no PostgreSQL or remote claim. |
 | [Groups](../../crates/modules/rustok-distribution/src/groups_taxonomy_port.rs) | `load_categories`, `resolve_term_names` and `ensure_group_tags_in_tx` call the embedded owner. | **Verified on SQLite:** real Groups category admission and directory hydration; direct tag-port reuse, read-your-writes and caller rollback. The current Group commands do not call the tag writer; no new business command is part of this migration. |
-| [Taxonomy](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | The same owner serves both consumers. | Groups category visibility is verified on SQLite. Cross-path lock ordering and PostgreSQL evidence remain open. Keep operations requiring a caller transaction co-located until equivalent guarantees are established. |
+| [Taxonomy](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | The same owner serves both consumers. | Groups category visibility is verified on SQLite. Cross-path tag lock ordering is verified on PostgreSQL. Cross-owner Category hierarchy contention remains a separate runtime check. Keep transaction-bound writes co-located. |
 
 ### Order and dependencies
 
@@ -321,7 +341,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`social_graph`](../../crates/modules/rustok-social-graph/docs/implementation-plan.md) | [`SocialGraphCommandPort`](../../crates/modules/rustok-social-graph/src/ports.rs) | events, index | **R** events, index, outbox | Review | Check blocking against stale Index data and replayed relation events. |
 | [`tasks`](../../crates/modules/rustok-tasks/docs/implementation-plan.md) | [`TasksSearchProjectionSource`](../../crates/modules/rustok-tasks/src/integrations/mod.rs) | — | **P** search | Empty source | Decide whether task records may enter public Search. Verify the approved scope or exclusion. |
 | [`tax`](../../crates/modules/rustok-tax/docs/implementation-plan.md) | [`TaxCalculationPort`](../../crates/modules/rustok-tax/src/ports/calculation.rs) | — | — | Review | Compare rounding and currency across cart and checkout callers. |
-| [`taxonomy`](../../crates/modules/rustok-taxonomy/docs/implementation-plan.md) [ports](../../crates/modules/rustok-taxonomy/ports/Cargo.toml) | [`EmbeddedTaxonomyOwnerPort`](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | events | **P** search | Partial | [Product path](#next-open-binding): portable locale fallback and embedded SQLite tag transactions verified. Groups scope and direct tag-port reuse/rollback are verified on SQLite; Product host factory selection and cross-path lock ordering remain open. |
+| [`taxonomy`](../../crates/modules/rustok-taxonomy/docs/implementation-plan.md) [ports](../../crates/modules/rustok-taxonomy/ports/Cargo.toml) | [`EmbeddedTaxonomyOwnerPort`](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | events | **P** search | Partial | [Product path](#next-open-binding): portable locale fallback and embedded SQLite tag transactions verified. Groups scope and direct tag-port reuse/rollback are verified on SQLite; cross-path tag locking is verified on PostgreSQL. Product host factory execution and cross-owner Category hierarchy contention remain open. |
 | [`workflow`](../../crates/modules/rustok-workflow/docs/implementation-plan.md) | [`WorkflowReadPort`](../../crates/modules/rustok-workflow/src/ports.rs) | — | **R** tenant | Review | Check trigger replay and prevent repeated execution of the same effect. |
 
 #### Digital Case

@@ -2,8 +2,8 @@ use std::{error::Error, io, sync::Arc, time::Duration};
 
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_taxonomy::{
-    CreateTaxonomyTermInput, ModuleTermUpdateInput, TaxonomyError, TaxonomyModule,
-    TaxonomyScopeType, TaxonomyService, TaxonomyTermKind, update_module_term_in_tx,
+    CreateTaxonomyTermInput, ModuleTermCreateInput, ModuleTermUpdateInput, TaxonomyError,
+    TaxonomyModule, TaxonomyScopeType, TaxonomyService, TaxonomyTermKind, update_module_term_in_tx,
 };
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
@@ -99,9 +99,8 @@ async fn concurrent_localized_route_claim_commits_exactly_one_owner() -> TestRes
     };
 
     let tenant_id = Uuid::new_v4();
-    let service = TaxonomyService::new(test_db.db.clone());
-    let first_term = create_module_term(&service, tenant_id, "Rust", "writer-a").await?;
-    let second_term = create_module_term(&service, tenant_id, "Zig", "writer-b").await?;
+    let first_term = create_module_term(&test_db.db, tenant_id, "Rust", "writer-a").await?;
+    let second_term = create_module_term(&test_db.db, tenant_id, "Zig", "writer-b").await?;
 
     // Lock both localized rows before either worker starts. update_module_term_in_tx
     // performs route-key preflight before its translation UPDATE, so both workers
@@ -256,28 +255,28 @@ async fn wait_for_both_workers_to_block(control: &DatabaseConnection) -> TestRes
 }
 
 async fn create_module_term(
-    service: &TaxonomyService,
+    db: &DatabaseConnection,
     tenant_id: Uuid,
     name: &str,
     slug: &str,
-) -> rustok_taxonomy::TaxonomyResult<Uuid> {
-    service
-        .create_term(
+) -> TestResult<Uuid> {
+    let tx = db.begin().await?;
+    let id = TaxonomyService::new(db.clone())
+        .create_module_term_in_tx(
+            &tx,
             tenant_id,
-            admin(),
-            CreateTaxonomyTermInput {
-                kind: TaxonomyTermKind::Tag,
-                scope_type: TaxonomyScopeType::Module,
-                scope_value: Some("blog".to_string()),
-                locale: "en".to_string(),
-                name: name.to_string(),
-                slug: Some(slug.to_string()),
-                canonical_key: Some(slug.to_string()),
-                description: None,
-                aliases: vec![],
+            TaxonomyTermKind::Tag,
+            "blog",
+            ModuleTermCreateInput {
+                locale: "en".into(),
+                name: name.into(),
+                slug: Some(slug.into()),
+                canonical_key: Some(slug.into()),
             },
         )
-        .await
+        .await?;
+    tx.commit().await?;
+    Ok(id)
 }
 
 async fn load_route_owner(
@@ -363,4 +362,104 @@ async fn set_search_path(db: &DatabaseConnection, schema_name: &str) -> TestResu
     db.execute_unprepared(&format!(r#"SET search_path TO "{schema_name}""#))
         .await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn embedded_tag_batches_share_a_fence_before_global_fallback_locks() -> TestResult<()> {
+    use rustok_taxonomy::EmbeddedTaxonomyOwnerPort;
+
+    let Some(test_db) = PostgresTaxonomyRouteContentionDb::setup().await? else {
+        return Ok(());
+    };
+    let tenant = Uuid::new_v4();
+    let service = TaxonomyService::new(test_db.db.clone());
+    let mut globals = Vec::new();
+    for label in ["Outdoor", "Home"] {
+        globals.push(
+            service
+                .create_term(
+                    tenant,
+                    admin(),
+                    CreateTaxonomyTermInput {
+                        kind: TaxonomyTermKind::Tag,
+                        scope_type: TaxonomyScopeType::Global,
+                        scope_value: None,
+                        locale: "en".into(),
+                        name: label.into(),
+                        slug: None,
+                        canonical_key: None,
+                        description: None,
+                        aliases: vec![],
+                    },
+                )
+                .await?,
+        );
+    }
+
+    let product_db = test_db
+        .isolated_connection("rustok_tag_batch_product")
+        .await?;
+    let product = TaxonomyService::new(product_db.clone());
+    let holder = product_db.begin().await?;
+    let product_ids = product
+        .ensure_module_tags_in_tx(
+            &holder,
+            tenant,
+            "product",
+            "en",
+            &["Outdoor".into(), "Home".into()],
+        )
+        .await?;
+    assert_eq!(product_ids, globals);
+
+    let worker_name = format!("rustok_tag_batch_groups_{}", Uuid::new_v4().simple());
+    let groups_db = test_db.isolated_connection(&worker_name).await?;
+    let worker = tokio::spawn(async move {
+        let groups = TaxonomyService::new(groups_db.clone());
+        let txn = groups_db.begin().await?;
+        let ids = groups
+            .ensure_module_terms_for_owner_in_tx(
+                &txn,
+                tenant,
+                TaxonomyTermKind::Tag,
+                "groups",
+                "en",
+                &["Home".into(), "Outdoor".into()],
+                false,
+            )
+            .await?;
+        txn.commit().await?;
+        Ok::<_, rustok_taxonomy::TaxonomyError>(ids)
+    });
+
+    let wait = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let at_fence = test_db
+                .control
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT 1 FROM pg_stat_activity WHERE application_name = $1
+                 AND wait_event_type = 'Lock' AND wait_event = 'advisory'",
+                    [worker_name.as_str().into()],
+                ))
+                .await?
+                .is_some();
+            if at_fence {
+                return Ok::<(), sea_orm::DbErr>(());
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await;
+    holder.commit().await?;
+    let groups_ids = tokio::time::timeout(Duration::from_secs(5), worker).await???;
+    wait.map_err(|_| {
+        io::Error::other("the second tag batch did not wait at the shared advisory fence")
+    })??;
+    assert_eq!(
+        groups_ids,
+        [globals[1], globals[0]],
+        "caller order and global IDs are preserved"
+    );
+    test_db.cleanup().await
 }

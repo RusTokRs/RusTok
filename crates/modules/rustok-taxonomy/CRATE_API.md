@@ -49,7 +49,11 @@
   preserves its ID, and each resolved ID appears once per batch. New terms
   and their localized copies are written in the supplied transaction. The
   consuming owner must roll back on failure; Taxonomy does not commit
-  independently or promise a remote write equivalent.
+  independently or promise a remote write equivalent. PostgreSQL serializes
+  nonempty tag-ensure batches for the same tenant before resolving or locking
+  tag rows. The fence is shared across module scopes because they can resolve
+  the same global tags. The operation retains first-occurrence order; call it
+  before locking Taxonomy tag rows in the aggregate transaction.
 - `TaxonomyOwnerReader::load_scoped_terms_in` and `TaxonomyService::resolve_term_id_for_module_in` read scoped vocabulary in the consuming owner's transaction.
 - `sync_module_category_copy_in_tx` synchronizes localized copy and hierarchy while retaining presentation state and extending owner-managed route history.
 - `TaxonomyOwnerReader::load_terms_for_module_in` and `load_term_ids_for_module_in` read global and module terms on the caller's connection.
