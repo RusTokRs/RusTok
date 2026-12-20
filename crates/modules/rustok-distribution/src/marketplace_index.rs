@@ -6,8 +6,8 @@ use rustok_api::{PortContext, PortError};
 use rustok_index::{
     DomainError, EntityKey, EntityName, FieldCardinality, FieldName, IndexField, IndexMutation,
     IndexRecord, IndexSchema, IndexValue, IndexValueType, LocaleMode, ModuleName,
-    MutationApplyOutcome, MutationDelivery, PostgresMutationStore, PostgresSchemaRegistrationStore,
-    SchemaRef, SchemaRegistry, SchemaVersion, lock_index_storage_identity,
+    MutationApplyOutcome, MutationDelivery, PostgresMutationStore, SchemaRef, SchemaRegistry,
+    SchemaVersion, lock_index_storage_identity,
 };
 use rustok_marketplace_listing::{
     BuyerSellerMatchRequest, BuyerSellerOfferMatch, MarketplaceBuyerSellerMatchPort,
@@ -136,20 +136,16 @@ pub async fn publish_buyer_offers_to_separate_store(
         lock_index_storage_identity(&target, request.index_storage_id)
             .await
             .map_err(|_| E::Index)?;
-        PostgresSchemaRegistrationStore::new(index.clone())
-            .register_in_mutation_transaction(&target, tenant, &schema)
+        let outcomes = PostgresMutationStore::new(index.clone())
+            .apply_projection_batch_in_transaction(
+                &target,
+                &registry,
+                tenant,
+                &schema.reference,
+                &deliveries,
+            )
             .await
             .map_err(|_| E::Index)?;
-        let store = PostgresMutationStore::new(index.clone());
-        let mut outcomes = Vec::with_capacity(deliveries.len());
-        for delivery in &deliveries {
-            outcomes.push(
-                store
-                    .apply_in_transaction(&target, &registry, delivery)
-                    .await
-                    .map_err(|_| E::Index)?,
-            );
-        }
         if !PostgresMutationStore::lock_current_deliveries_in_transaction(
             &target,
             &registry,

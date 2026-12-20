@@ -17,6 +17,9 @@ Status: `in_progress`.
 
 ## Verification
 
+- The [Listing → Index binding](../../../../docs/research/fluid-backend-architecture-unified-plan.md#marketplace-listing--index)
+  has separate PostgreSQL publication and shadow-read evidence. It does not
+  enable a storefront read or change the Listing business lifecycle.
 - `cargo test -p rustok-marketplace-listing`
 - `cargo xtask module validate marketplace_listing`
 

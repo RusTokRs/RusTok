@@ -77,9 +77,10 @@ pub async fn lock_buyer_offers(
     Ok(rows)
 }
 
-/// Read a complete Product-admitted batch as of the caller's repeatable owner
-/// snapshot. A missing listing is a non-match; missing terms for a retained
-/// listing are not. Inactive retained listings still require Index tombstones.
+/// Read a complete Product-admitted batch in a read-write PostgreSQL
+/// repeatable-read or serializable transaction (row locks, no writes).
+/// A missing listing is a non-match; missing terms for a retained listing
+/// are not. Inactive retained listings still require Index tombstones.
 pub async fn lock_buyer_offer_candidates(
     transaction: &DatabaseTransaction,
     context: &PortContext,
@@ -112,6 +113,24 @@ pub async fn lock_buyer_offer_candidates(
             .any(|(variant, product)| variant.is_nil() || product.is_nil())
     {
         return Err(invalid_scope());
+    }
+    let snapshot = transaction
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_setting('transaction_isolation') IN ('repeatable read', 'serializable')
+                    AND NOT current_setting('transaction_read_only')::boolean AS usable",
+        ))
+        .await
+        .map_err(|_| unavailable())?
+        .ok_or_else(unavailable)?;
+    if !snapshot
+        .try_get::<bool>("", "usable")
+        .map_err(|_| unavailable())?
+    {
+        return Err(PortError::validation(
+            "marketplace_listing.buyer_offer_snapshot_required",
+            "Buyer offer verification requires a lockable repeatable owner snapshot",
+        ));
     }
     if candidates.is_empty() {
         return Ok(Vec::new());

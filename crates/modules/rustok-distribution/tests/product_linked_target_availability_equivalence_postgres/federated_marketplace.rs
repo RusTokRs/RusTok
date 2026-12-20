@@ -15,7 +15,7 @@ use rustok_inventory::source_history::{
 use rustok_marketplace_listing::{
     BUYER_SELLER_MATCH_CLAIM, BuyerSellerCandidate, BuyerSellerMatchRequest,
     MarketplaceBuyerSellerMatchPort, MarketplaceBuyerSellerMatcher,
-    buyer_offer_source::{BUYER_OFFER_PUBLISH_CLAIM, BuyerOfferScope},
+    buyer_offer_source::{BUYER_OFFER_PUBLISH_CLAIM, BuyerOfferScope, lock_buyer_offer_candidates},
 };
 use rustok_marketplace_seller::MarketplaceSellerService;
 use rustok_outbox::{OutboxTransport, SysEventsMigration};
@@ -74,6 +74,12 @@ pub(super) async fn exercise_offer_publication(
         publish(buyer_only).await,
         Err(BuyerOfferPublishError::Owner(_))
     ));
+    let mut foreign_tenant = request.clone();
+    foreign_tenant.context.tenant_id = Uuid::new_v4().to_string();
+    assert!(matches!(
+        publish(foreign_tenant).await,
+        Err(BuyerOfferPublishError::Owner(_))
+    ));
     let mut wrong_seller = request.clone();
     wrong_seller.scope.listing_ids.push(OTHER_LISTING);
     assert!(matches!(
@@ -121,6 +127,18 @@ pub(super) async fn exercise_offer_publication(
     );
 
     let writer = &index.mutation;
+    // A correct storage UUID is insufficient when the write tables would
+    // resolve in a different schema on the selected Index connection.
+    writer
+        .execute_unprepared("CREATE TEMP TABLE index_inbox (wrong INTEGER)")
+        .await?;
+    assert!(matches!(
+        publish(request.clone()).await,
+        Err(BuyerOfferPublishError::Index)
+    ));
+    writer
+        .execute_unprepared("DROP TABLE pg_temp.index_inbox")
+        .await?;
     writer
         .execute_unprepared(&format!(
             "ALTER TABLE index_entities ADD CONSTRAINT refuse_second_buyer_offer
@@ -171,6 +189,21 @@ pub(super) async fn exercise_offer_publication(
             },
         ],
     };
+    for settings in [
+        "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+    ] {
+        let unsuitable = owner.begin().await?;
+        unsuitable.execute_unprepared(settings).await?;
+        assert_eq!(
+            lock_buyer_offer_candidates(&unsuitable, &context, &selection)
+                .await
+                .expect_err("owner contract must refuse a nonrepeatable or nonlockable snapshot")
+                .code,
+            "marketplace_listing.buyer_offer_snapshot_required"
+        );
+        unsuitable.rollback().await?;
+    }
     let read = || indexed.match_buyer_seller_offers(context.clone(), selection.clone());
     let assert_unverified = || async {
         let error = read()
@@ -422,6 +455,29 @@ pub(super) async fn exercise_offer_publication(
             .iter()
             .any(|row| { row.variant_id == EXTRA_VARIANT_ID && row.available == Some(4) })
     );
+    agree(&[(LISTING_A, 1), (LISTING_B, 1)]).await?;
+
+    // Retaining the delivery receipt does not make a changed target row
+    // current. Neither duplicate publication nor the shadow read may succeed.
+    writer
+        .execute_unprepared(&format!(
+            "UPDATE index_entities SET source_version = 3
+             WHERE entity_name = 'buyer-offer' AND entity_id = '{LISTING_A}'"
+        ))
+        .await?;
+    assert!(matches!(
+        publish(request.clone()).await,
+        Err(BuyerOfferPublishError::Index)
+    ));
+    assert_unverified().await;
+    assert!(joined_page(query.clone(), prices, None).await.is_err());
+    assert_eq!(inbox().await?, 2);
+    writer
+        .execute_unprepared(&format!(
+            "UPDATE index_entities SET source_version = 2
+             WHERE entity_name = 'buyer-offer' AND entity_id = '{LISTING_A}'"
+        ))
+        .await?;
     agree(&[(LISTING_A, 1), (LISTING_B, 1)]).await?;
 
     // A target update can land after the joined witness. The in-flight page

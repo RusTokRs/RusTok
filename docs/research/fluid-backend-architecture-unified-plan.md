@@ -275,7 +275,39 @@ Restoring the exact copy let retry commit the remaining scope and acknowledge.
 Three PostgreSQL regressions passed for same-Variant price ordering, independent
 store stock/price comparison before pagination, and native Search rebuild and
 events. The server sweep wiring was traced; no live rollout or remote serving
-was enabled. The last open binding is Marketplace Listing → Index.
+was enabled.
+
+### Marketplace Listing → Index
+
+Listing owns buyer eligibility and resolves the exact tenant, seller, market,
+Channel and Product-admitted Variant batch. Seller owns operational
+eligibility. Listing rejects an owner transaction that cannot hold repeatable
+row locks; a missing listing is different from unverifiable current terms
+or a retained withdrawal. Distribution only maps admitted observations to
+Index mutations. Index registers the projection and commits rows or
+tombstones with their original revision-derived inbox identities. A matching
+receipt without the current row or tombstone is not proof of freshness.
+
+The explicit separate-store adapters verify the selected PostgreSQL
+destination before writing or shadow reading. The combined comparison checks
+the whole candidate set in one Index snapshot before page and exact count.
+There is no buyer-facing route or default provider cutover.
+
+A local PostgreSQL 18 run used a separate Listing/Seller database and an
+Index destination with no Listing/Seller tables. It compared native and
+shadow matches and the resulting ordered pages, cursors and exact counts.
+The scenario refused cross-tenant and wrong-scope publication, the wrong
+Index storage or a shadowed Index table, and unsuitable owner snapshots.
+An injected second-row error rolled back the batch and receipts. Duplicate
+publication did not add receipts, and a stale row with an intact old receipt
+could neither publish nor pass the shadow comparison. Seller suspension,
+terms changes and archival refused stale pages until the matching revision
+or tombstone landed. The existing price-order regression passed separately,
+and the Listing owner suite passed all 11 tests, including its native
+PostgreSQL buyer-scope test.
+This closes the owner-binding queue's last row without enabling public
+serving. Generated-consumer acceptance remains in
+[Native scaffolding and public contracts](#native-scaffolding-and-public-contracts).
 
 ### Order and dependencies
 
@@ -499,7 +531,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | --- | --- | --- | --- | --- | --- |
 | [`marketplace`](../../crates/modules/rustok-marketplace/docs/implementation-plan.md) | [`MarketplaceFinancialCommandPort`](../../crates/modules/rustok-marketplace/src/financial_orchestration.rs) | marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller | **R** marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller | Review | Trace orchestration to each financial owner and recover a partial failure. |
 | [`marketplace_seller`](../../crates/modules/rustok-marketplace-seller/docs/implementation-plan.md) | [`MarketplaceSellerReadPort`](../../crates/modules/rustok-marketplace-seller/src/ports.rs) | events | — | Review | Recheck seller eligibility after suspension and membership changes. |
-| [`marketplace_listing`](../../crates/modules/rustok-marketplace-listing/docs/implementation-plan.md) | [`MarketplaceListingReadPort`](../../crates/modules/rustok-marketplace-listing/src/ports.rs) | marketplace_seller, product | **R** marketplace_seller, product | Queued | Verify listing revision and seller eligibility before Index selection. |
+| [`marketplace_listing`](../../crates/modules/rustok-marketplace-listing/docs/implementation-plan.md) | [Buyer offer source](../../crates/modules/rustok-marketplace-listing/src/buyer_offer_source.rs) | marketplace_seller, product | **R** marketplace_seller, product | Partial | [Listing → Index](#marketplace-listing--index) verified for explicit publication and two-store shadow comparisons. Serving and other Listing capabilities remain separate. |
 | [`marketplace_allocation`](../../crates/modules/rustok-marketplace-allocation/docs/implementation-plan.md) | [`MarketplaceAllocationCommandPort`](../../crates/modules/rustok-marketplace-allocation/src/ports.rs) | marketplace_listing, marketplace_seller, order | — | Review | Repeat order-line allocation without changing seller or terms. |
 | [`marketplace_commission`](../../crates/modules/rustok-marketplace-commission/docs/implementation-plan.md) | [`MarketplaceCommissionCommandPort`](../../crates/modules/rustok-marketplace-commission/src/ports.rs) | marketplace_allocation | **R** marketplace_allocation | Review | Replay assessment using the original rule revision and amount. |
 | [`marketplace_balance`](../../crates/modules/rustok-marketplace-balance/docs/implementation-plan.md) | [`MarketplaceLedgerCommandPort`](../../crates/modules/rustok-marketplace-balance/src/ports.rs) | accounting, marketplace_commission | **R** accounting, marketplace_allocation, marketplace_commission | Review | Reconcile holds and Accounting entries after an uncertain commit. |

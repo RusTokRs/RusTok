@@ -61,10 +61,13 @@ For read comparison, `buyer_offer_source::lock_buyer_offer_candidates` uses
 the buyer match claim and the complete, Product-admitted Variant batch, not
 a caller's list of already-matched listings. It includes retained inactive
 listings and distinguishes missing listings in the selected snapshot from
-missing current terms or unverifiable Seller state. The caller must hold a
-repeatable PostgreSQL snapshot for the whole verification. The explicit
-Distribution adapter verifies current rows, payloads and receipts on the
-selected Index before returning matches. This is not a storefront route or
+missing current terms or unverifiable Seller state. Listing rejects a
+transaction that is not PostgreSQL repeatable-read or serializable, or cannot
+acquire locks because it is read-only. The caller keeps that transaction
+open for the whole verification. The explicit Distribution adapter maps
+retained identities, revisions and tombstones; Index persists each batch
+and verifies the exact current rows, payloads and receipts before the
+adapter returns matches. This is not a storefront route or
 a substitute for Product visibility, Pricing or Inventory.
 
 ## Platform Capability Bindings
