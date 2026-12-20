@@ -417,6 +417,8 @@ Expected behavior:
 - `GET /health/runtime` explicitly returns `host_mode="registry_only"` and `runtime_dependencies_enabled=false`;
 - `GET /catalog` returns the current read-only catalog contract with `ETag`, `Cache-Control` and `X-Total-Count`;
 - `GET /catalog/{slug}` is the canonical detail contract for external discovery;
+  both routes use the negotiated locale and, if available, the site default from
+  the same request policy snapshot before applying owner translation fallback;
 - `GET /api/openapi.json` advertises only registry/health/metrics/swagger surface;
 - startup skips default SuperAdmin tenant/user/RBAC provisioning in `registry_only`, preserving the read-only durable-state contract;
 - `POST /v2/catalog/publish`, `POST /v2/catalog/publish/{request_id}/validate`, `POST /v2/catalog/publish/{request_id}/stages`, `POST /v2/catalog/publish/{request_id}/request-changes`, `POST /v2/catalog/publish/{request_id}/hold`, `POST /v2/catalog/publish/{request_id}/resume`, `POST /v2/catalog/runner/claim`, `POST /v2/catalog/owner-transfer` and `POST /v2/catalog/yank` should not be available and normally give `404`;

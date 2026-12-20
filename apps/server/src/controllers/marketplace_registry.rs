@@ -73,7 +73,7 @@ use crate::services::registry_remote_transitions::{
 };
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use rustok_api::context::AuthContextExtension;
-use rustok_api::request::ResolvedRequestLocale;
+use rustok_api::request::{ResolvedRequestLocale, SiteLocaleAdmission};
 use rustok_modules::{
     ModuleCommandContext, ModuleExternalSourceEvidence, ModuleGovernanceError,
     ModuleGovernanceErrorCategory, ModuleGovernanceValidationStageSnapshot,
@@ -126,6 +126,7 @@ struct RegistryCatalogListParams {
 async fn catalog(
     State(ctx): State<ServerRuntimeContext>,
     Extension(resolved_locale): Extension<ResolvedRequestLocale>,
+    site_locales: Option<Extension<SiteLocaleAdmission>>,
     headers: HeaderMap,
     Query(params): Query<RegistryCatalogListParams>,
 ) -> Result<Response<Body>, Error> {
@@ -137,7 +138,12 @@ async fn catalog(
         ..Default::default()
     };
     let first_party_modules = sort_catalog_modules(filter_catalog_modules(
-        first_party_catalog_modules(&ctx, resolved_locale.effective_locale.as_str()).await?,
+        first_party_catalog_modules(
+            &ctx,
+            &resolved_locale.effective_locale,
+            site_locales.as_deref(),
+        )
+        .await?,
         &query,
     ));
     let (first_party_modules, total_count) = paginate_catalog_modules(first_party_modules, &params);
@@ -182,6 +188,7 @@ async fn catalog(
 async fn catalog_module(
     State(ctx): State<ServerRuntimeContext>,
     Extension(resolved_locale): Extension<ResolvedRequestLocale>,
+    site_locales: Option<Extension<SiteLocaleAdmission>>,
     headers: HeaderMap,
     Path(slug): Path<String>,
 ) -> Result<Response<Body>, Error> {
@@ -190,12 +197,16 @@ async fn catalog_module(
         locale = %resolved_locale.effective_locale,
         "Handling marketplace catalog module detail request"
     );
-    let module = first_party_catalog_modules(&ctx, resolved_locale.effective_locale.as_str())
-        .await?
-        .into_iter()
-        .find(|module| module.slug == slug)
-        .map(RegistryCatalogModule::from_catalog_module)
-        .ok_or(Error::NotFound)?;
+    let module = first_party_catalog_modules(
+        &ctx,
+        &resolved_locale.effective_locale,
+        site_locales.as_deref(),
+    )
+    .await?
+    .into_iter()
+    .find(|module| module.slug == slug)
+    .map(RegistryCatalogModule::from_catalog_module)
+    .ok_or(Error::NotFound)?;
 
     build_registry_response(&headers, &module, None)
 }
@@ -2695,7 +2706,8 @@ pub fn read_only_router() -> crate::routes::ServerRouter {
 
 async fn first_party_catalog_modules(
     ctx: &ServerRuntimeContext,
-    locale: &str,
+    preferred_locale: &str,
+    site_locales: Option<&SiteLocaleAdmission>,
 ) -> Result<Vec<CatalogManifestModule>, Error> {
     let manifest = if ctx.settings().runtime.is_registry_only() {
         ManifestManager::load().map_err(|_error| {
@@ -2745,8 +2757,15 @@ async fn first_party_catalog_modules(
         .filter(|module| module.ownership == "first_party")
         .collect::<Vec<_>>();
 
+    // Both values come from the same middleware snapshot. Repeating the
+    // negotiated locale as the fallback skips the site's default translation.
+    let fallback = site_locales.and_then(SiteLocaleAdmission::default_tenant_locale);
     match RegistryGovernanceService::new(ctx.db_clone())
-        .apply_catalog_projection(first_party_modules.clone(), Some(locale), Some(locale))
+        .apply_catalog_projection(
+            first_party_modules.clone(),
+            Some(preferred_locale),
+            fallback.as_ref().map(|locale| locale.as_str()),
+        )
         .await
     {
         Ok(projected) => Ok(projected),
@@ -3739,6 +3758,68 @@ mod marketplace_registry_tests {
     async fn catalog_filter_searches_owner_projected_release_text_in_admin_catalog() {
         crate::services::marketplace_catalog_adapter::assert_release_localized_marketplace_search()
             .await;
+    }
+
+    #[tokio::test]
+    async fn catalog_filter_uses_site_default_for_reference_list_and_detail() {
+        use super::{RegistryCatalogModule, RegistryCatalogResponse, ServerRuntimeContext};
+        use crate::common::settings::{RuntimeHostMode, RustokSettings};
+        use crate::services::marketplace_catalog_adapter::localized_release_fixture;
+        use axum::{body::Body, http::Request};
+        use rustok_api::{ResolvedRequestLocale, SiteLocaleAdmission};
+        use tower::ServiceExt;
+
+        const LOCALIZED_NAME: &str = "Журнал редактора";
+        const ENGLISH_NAME: &str = "Editorial console";
+        let db = localized_release_fixture("blog").await;
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = RuntimeHostMode::RegistryOnly;
+        let router =
+            super::read_only_router().with_state::<()>(ServerRuntimeContext::new(db, settings));
+
+        let get = |path, effective: &str, site_default: Option<&str>| {
+            let mut request = Request::builder().uri(path).body(Body::empty()).unwrap();
+            request.extensions_mut().insert(ResolvedRequestLocale {
+                requested_locale: Some(effective.to_owned()),
+                effective_locale: effective.to_owned(),
+            });
+            if let Some(site_default) = site_default {
+                request.extensions_mut().insert(SiteLocaleAdmission::new(
+                    ["en", "ru", "fr"],
+                    site_default.to_owned(),
+                ));
+            }
+            router.clone().oneshot(request)
+        };
+
+        // French is admitted by the site but no French release text exists.
+        // List filtering must use the Russian text returned by the projection.
+        let response = get(
+            "/catalog?search=%D0%96%D1%83%D1%80%D0%BD%D0%B0%D0%BB",
+            "fr",
+            Some("ru"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["x-total-count"], "1");
+        let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let list: RegistryCatalogResponse = serde_json::from_slice(&body).unwrap();
+        assert_eq!(list.modules.len(), 1);
+        assert_eq!(list.modules[0].slug, "blog");
+        assert_eq!(list.modules[0].name.as_deref(), Some(LOCALIZED_NAME));
+
+        for (effective, site_default, expected) in [
+            ("fr", Some("ru"), LOCALIZED_NAME),
+            ("en", Some("ru"), ENGLISH_NAME),
+            ("fr", None, ENGLISH_NAME),
+        ] {
+            let response = get("/catalog/blog", effective, site_default).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            let detail: RegistryCatalogModule = serde_json::from_slice(&body).unwrap();
+            assert_eq!(detail.name.as_deref(), Some(expected));
+        }
     }
 
     #[test]

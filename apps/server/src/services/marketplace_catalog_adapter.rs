@@ -780,7 +780,7 @@ fn fallback_category(slug: &str) -> &'static str {
 }
 
 #[cfg(test)]
-pub(crate) use tests::assert_release_localized_marketplace_search;
+pub(crate) use tests::{assert_release_localized_marketplace_search, localized_release_fixture};
 
 #[cfg(test)]
 mod tests {
@@ -836,14 +836,13 @@ mod tests {
         }
     }
 
-    async fn catalog_search_database() -> DatabaseConnection {
+    pub(crate) async fn localized_release_fixture(slug: &str) -> DatabaseConnection {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         for sql in [
             "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY, slug TEXT, version TEXT, status TEXT, publisher_principal TEXT, checksum_sha256 TEXT, default_locale TEXT, published_at TEXT)",
             "CREATE TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY, request_id TEXT, artifact TEXT, descriptor TEXT, lineage TEXT)",
             "CREATE TABLE registry_publish_platform_admissions (request_id TEXT PRIMARY KEY, media_type TEXT)",
             "CREATE TABLE registry_module_release_translations (release_id TEXT, locale TEXT, name TEXT, description TEXT, PRIMARY KEY (release_id, locale))",
-            "INSERT INTO registry_module_releases VALUES ('release-1', 'editor_tools', '1.0.0', 'active', '{\"subject\":\"publisher\"}', NULL, 'en', '2026-01-01 00:00:00')",
             "INSERT INTO registry_publish_platform_admissions VALUES ('request-1', 'application/test')",
             "INSERT INTO registry_module_release_translations VALUES ('release-1', 'ru', 'Журнал редактора', 'Управление публикациями и черновиками'), ('release-1', 'en', 'Editorial console', 'Published fallback description')",
         ] {
@@ -851,10 +850,17 @@ mod tests {
                 .await
                 .unwrap();
         }
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO registry_module_releases VALUES ('release-1', ?, '1.0.0', 'active', '{\"subject\":\"publisher\"}', NULL, 'en', '2026-01-01 00:00:00')",
+            vec![slug.to_owned().into()],
+        ))
+        .await
+        .unwrap();
         let digest = format!("sha256:{}", "a".repeat(64));
         let descriptor: rustok_modules::ModuleArtifactDescriptor = serde_json::from_value(json!({
             "schema_version": rustok_modules::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
-            "slug": "editor_tools",
+            "slug": slug,
             "version": "1.0.0",
             "payload_kind": "rhai",
             "module_kind": "optional",
@@ -865,10 +871,10 @@ mod tests {
         }))
         .unwrap();
         let evidence = ["author_signature", "sbom", "provenance", "platform_admission", "marketplace_approval"]
-            .map(|kind| json!({"kind": kind, "reference": format!("evidence://editor-tools/{kind}"), "digest": digest}));
+            .map(|kind| json!({"kind": kind, "reference": format!("evidence://{slug}/{kind}"), "digest": digest}));
         let artifact = json!({
             "registry_id": "local",
-            "repository": "modules/editor_tools",
+            "repository": format!("modules/{slug}"),
             "origin": "alloy_authored",
             "runtime_kind": "rhai",
             "oci_manifest_digest": format!("sha256:{}", "b".repeat(64)),
@@ -889,7 +895,7 @@ mod tests {
     }
 
     pub(crate) async fn assert_release_localized_marketplace_search() {
-        let db = catalog_search_database().await;
+        let db = localized_release_fixture("editor_tools").await;
         let catalog = MarketplaceCatalogService::new(vec![
             Arc::new(CatalogSearchProvider { local: false }),
             Arc::new(CatalogSearchProvider { local: true }),
