@@ -1008,3 +1008,252 @@ async fn check_financial_evidence(
         .unwrap();
     assert_eq!(row.try_get_by::<i64, _>("count").unwrap(), 0);
 }
+
+#[tokio::test]
+async fn settlement_reconciles_exactly_one_confirmed_capture_allocation() {
+    check_settlement(setup().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an empty, disposable PostgreSQL database"]
+async fn postgres_settlement_reconciles_exactly_one_confirmed_capture_allocation() {
+    let url = std::env::var("RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL")
+        .expect("disposable PostgreSQL required");
+    let db = Database::connect(url).await.unwrap();
+    assert_eq!(db.get_database_backend(), sea_orm::DbBackend::Postgres);
+    check_settlement(setup_on(db).await).await;
+}
+
+async fn check_settlement((db, vault, tenant, other): (DatabaseConnection, Vault, Uuid, Uuid)) {
+    use crate::services::{
+        financial_evidence::{FinancialEvidence, FinancialKind},
+        settlements::SettlementEvidence,
+    };
+
+    let client = Uuid::new_v4();
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut paid = invoice("settlement", 1);
+    paid.paid_at = Some(now);
+    paid.lines.extend(["2", "3"].map(|line| InvoiceLine {
+        line_id: line.into(),
+        pool: "GAME-1".into(),
+        quantity: 1,
+    }));
+    let receipt = vault.submit(tenant, client, paid, None).await.unwrap().id;
+    let capture = |line: &'static str| {
+        vault.record_financial_evidence(
+            tenant,
+            client,
+            "1",
+            receipt,
+            FinancialEvidence {
+                kind: FinancialKind::Capture,
+                line_id: line.into(),
+                source_event: "payment-1".into(),
+                source_line: line.into(),
+                occurred_at: now,
+                currency: "USD".into(),
+                amount_minor: 100,
+                quantity: Some(1),
+                capture_id: None,
+            },
+        )
+    };
+    let first = capture("1").await.unwrap();
+    let second = capture("2").await.unwrap();
+    let third = capture("3").await.unwrap();
+    let refund_id = vault
+        .record_financial_evidence(
+            tenant,
+            client,
+            "1",
+            receipt,
+            FinancialEvidence {
+                kind: FinancialKind::Refund,
+                line_id: "1".into(),
+                source_event: "refund-1".into(),
+                source_line: "1".into(),
+                occurred_at: now + 2,
+                currency: "USD".into(),
+                amount_minor: 10,
+                quantity: None,
+                capture_id: Some(first),
+            },
+        )
+        .await
+        .unwrap();
+    let evidence = SettlementEvidence {
+        payout_id: "statement-34".into(),
+        payout_line: "1".into(),
+        settled_at: now + 1,
+        currency: " usd ".into(),
+        gross_minor: 100,
+        provider_fee_minor: 5,
+        marketplace_fee_minor: 6,
+        net_minor: 89,
+    };
+    let post = |capture, evidence| {
+        vault.record_settlement(tenant, client, "1", receipt, capture, evidence)
+    };
+    for invalid in [
+        SettlementEvidence {
+            net_minor: 90,
+            ..evidence.clone()
+        },
+        SettlementEvidence {
+            provider_fee_minor: -1,
+            ..evidence.clone()
+        },
+        SettlementEvidence {
+            provider_fee_minor: i64::MAX,
+            ..evidence.clone()
+        },
+        SettlementEvidence {
+            settled_at: now + 400_000,
+            ..evidence.clone()
+        },
+    ] {
+        assert!(matches!(
+            post(first, invalid).await,
+            Err(DigitalKeyError::Invalid(_))
+        ));
+    }
+    for incompatible in [
+        SettlementEvidence {
+            gross_minor: 99,
+            net_minor: 88,
+            ..evidence.clone()
+        },
+        SettlementEvidence {
+            currency: "EUR".into(),
+            ..evidence.clone()
+        },
+        SettlementEvidence {
+            settled_at: now - 1,
+            ..evidence.clone()
+        },
+    ] {
+        assert!(matches!(
+            post(first, incompatible).await,
+            Err(DigitalKeyError::Conflict)
+        ));
+    }
+    for (scope_tenant, scope_client, store, invoice) in [
+        (other, client, "1", receipt),
+        (tenant, Uuid::new_v4(), "1", receipt),
+        (tenant, client, "wrong", receipt),
+        (tenant, client, "1", Uuid::new_v4()),
+    ] {
+        assert!(matches!(
+            vault
+                .record_settlement(
+                    scope_tenant,
+                    scope_client,
+                    store,
+                    invoice,
+                    first,
+                    evidence.clone()
+                )
+                .await,
+            Err(DigitalKeyError::NotFound)
+        ));
+    }
+    assert!(matches!(
+        vault.read_settlement(tenant, receipt, first).await,
+        Err(DigitalKeyError::NotFound)
+    ));
+    let postgres = db.get_database_backend() == sea_orm::DbBackend::Postgres;
+    assert!(matches!(
+        post(refund_id, evidence.clone()).await,
+        Err(DigitalKeyError::NotFound)
+    ));
+    let accepted = if postgres {
+        let (a, b) = tokio::join!(post(first, evidence.clone()), post(first, evidence.clone()));
+        let accepted = a.unwrap();
+        assert_eq!(accepted, b.unwrap());
+        accepted
+    } else {
+        post(first, evidence.clone()).await.unwrap()
+    };
+    assert_eq!(accepted.evidence.currency, "USD");
+    assert_eq!(accepted.evidence.net_minor, 89);
+    assert_eq!(accepted, post(first, evidence.clone()).await.unwrap());
+    assert_eq!(
+        accepted,
+        vault.read_settlement(tenant, receipt, first).await.unwrap()
+    );
+    assert!(matches!(
+        vault.read_settlement(other, receipt, first).await,
+        Err(DigitalKeyError::NotFound)
+    ));
+    assert!(matches!(
+        post(
+            first,
+            SettlementEvidence {
+                payout_id: "another-payout".into(),
+                ..evidence.clone()
+            }
+        )
+        .await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    assert!(matches!(
+        post(
+            first,
+            SettlementEvidence {
+                provider_fee_minor: 6,
+                net_minor: 88,
+                ..evidence.clone()
+            }
+        )
+        .await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    assert!(matches!(
+        post(second, evidence.clone()).await,
+        Err(DigitalKeyError::Conflict)
+    ));
+
+    // A real batch can include distinct source lines, but one source line
+    // cannot be assigned to two different captures, even concurrently.
+    let shared_line = SettlementEvidence {
+        payout_line: "2".into(),
+        ..evidence.clone()
+    };
+    let a = post(second, shared_line.clone());
+    let b = post(third, shared_line);
+    let (a, b) = if postgres {
+        tokio::join!(a, b)
+    } else {
+        (a.await, b.await)
+    };
+    let rejected = match (a, b) {
+        (Ok(_), Err(DigitalKeyError::Conflict)) => third,
+        (Err(DigitalKeyError::Conflict), Ok(_)) => second,
+        _ => panic!("a source line must have exactly one capture"),
+    };
+    assert!(matches!(
+        vault.read_settlement(tenant, receipt, rejected).await,
+        Err(DigitalKeyError::NotFound)
+    ));
+    post(
+        rejected,
+        SettlementEvidence {
+            payout_line: "3".into(),
+            ..evidence
+        },
+    )
+    .await
+    .unwrap();
+
+    let jobs = db
+        .query_one_raw(statement(
+            &db,
+            "SELECT COUNT(*) AS n FROM digital_key_posting_queue",
+            [],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(jobs.try_get_by::<i64, _>("n").unwrap(), 0);
+}

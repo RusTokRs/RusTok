@@ -6,6 +6,7 @@ pub(crate) mod financial_evidence;
 mod import;
 mod invoices;
 pub(crate) mod posting_queue;
+pub(crate) mod settlements;
 mod stock;
 pub(crate) use accounting::AccountingPostingError;
 

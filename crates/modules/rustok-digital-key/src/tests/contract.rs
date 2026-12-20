@@ -25,6 +25,7 @@ fn native_contract_matches_the_declared_module() {
             "m20261212_000002_create_digital_key_unit_disclosures",
             "m20261219_000002_create_digital_key_posting_queue",
             "m20261219_000003_create_digital_key_financial_facts",
+            "m20261220_000002_create_digital_key_settlements",
         ]
     );
     let dependencies = module.migration_dependencies();

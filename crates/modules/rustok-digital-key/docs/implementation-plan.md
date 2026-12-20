@@ -68,7 +68,8 @@ identity and the current standalone service until the cutover checks pass.
   `m20261210_000002_add_invoice_paid_at`, and
   `m20261212_000002_create_digital_key_unit_disclosures`,
   `m20261219_000002_create_digital_key_posting_queue`, and
-  `m20261219_000003_create_digital_key_financial_facts` (additive, pre-activation).
+  `m20261219_000003_create_digital_key_financial_facts`, and
+  `m20261220_000002_create_digital_key_settlements` (additive, pre-activation).
 - Rollback eligibility: `DeniedMaintenanceOnly`. Disabling the optional
   feature preserves data. Destructive schema rollback is denied.
 - Recovery invariants: retain the deployment keyring, fingerprint secret,
@@ -98,7 +99,7 @@ identity and the current standalone service until the cutover checks pass.
   | --- | --- |
   | Purchase | Supplier party, supplier document number and date, and a document line reference distinct from the free-text source and import timestamp. |
   | Sale | External product/SKU if different from the pool, payment or capture ID, sale currency, and exact amounts per digital invoice line, including discount and tax when applicable. An order total alone does not identify the digital share of a mixed order. |
-  | Settlement | Payout or statement ID, provider and marketplace fee amounts, net settlement, settlement currency and date, and conversion evidence when currencies differ. |
+  | Settlement | [Intake and read contract](../CRATE_API.md#confirmed-settlement-allocation) for one confirmed same-currency payout line per capture, with exact gross, fees and net. Still open: real statement source, split/FX allocations, reconciled payout journal and deployment acceptance. |
   | Refund and chargeback | External event or credit memo ID, original invoice and line, quantity or amount refunded, currency, date and outcome. An issued secret remains issued even when the financial event is reversed. |
   | Key exception | A disposition and timestamp for supplier revocation, replacement or quarantine, with the original and replacement unit IDs when applicable. Customer activation requires evidence from the issuer. |
   | Reconciliation | Effective transaction date distinct from journal posting time, linked entries by source event, and the posting or reversal outcome. |
@@ -140,7 +141,13 @@ identity and the current standalone service until the cutover checks pass.
     references and status only.
 - Reconcile captured minor units against provider documents before admitting
   **financial** facts to Accounting. The owner inbox is not a journal and
-  intentionally does not trigger a posting. The manual linked-refund command
+  intentionally does not trigger a posting. Settlement intake checks exact
+  line, time, currency and gross/fees/net arithmetic; it stores the first
+  allocation and never uses an order total. SQLite and PostgreSQL cover
+  replay, wrong tenant/client/store, conflicting amounts and reused payout
+  lines. PostgreSQL also races duplicate and competing allocations. The
+  intake does not yet have a live statement source or create a journal.
+  The manual linked-refund command
   is verified through the Distribution fixture on SQLite and PostgreSQL:
   permission gates, missing-rule retry, exact amount, replay, cumulative
   balance and incompatible storno. Settlement and chargeback accounting

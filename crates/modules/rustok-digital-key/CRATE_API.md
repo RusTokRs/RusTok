@@ -243,3 +243,31 @@ and retains the first initiator. A missing rule returns 422; a missing or
 reversed capture posting or an exhausted balance returns 409. No receipt,
 source refund balance or stock movement is modified. This command does not
 automate posting, initiate an external refund or add an external source.
+
+
+### Confirmed settlement allocation
+
+`POST /api/digital-keys/invoices/{id}/financial-facts/{capture_id}/settlement`
+records one confirmed payout allocation for an existing capture. The trusted
+bridge must have the `digital_keys:update` scope and permission and own the
+invoice in its bound store. Supply the actual `payout_id` and `payout_line`
+from the source, `settled_at` as UTC epoch milliseconds, a three-letter
+`currency`, and integer minor units `gross_minor`, `provider_fee_minor`,
+`marketplace_fee_minor` and `net_minor`. Zero fees must be supplied explicitly.
+Gross must equal the captured amount in the same currency; both fees plus
+net must equal gross. The settlement cannot precede the capture.
+
+The capture admits one full allocation. An exact replay returns the same
+record and `recorded_at`. An allocation cannot claim another capture with
+the same tenant, bridge, payout and payout-line identity. Conflicting
+evidence returns 409 and never replaces an accepted allocation. A payout
+may cover multiple captures only through distinct source lines; an
+unallocated payout total, split payouts, cross-currency conversions, netted
+refunds and chargebacks are not admitted by this contract.
+
+`GET` on the same path reads the reconciliation record for an operator with
+`digital_keys:read` and `accounting:read`; it does not include unrelated
+statement lines. Both responses are non-cacheable. Intake validates a
+source-supplied allocation; it does not verify the provider independently,
+start a payout, modify stock or call Accounting. Do not send estimated
+amounts drawn from the order or payment total.

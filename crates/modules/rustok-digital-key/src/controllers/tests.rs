@@ -206,14 +206,59 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     let fact: serde_json::Value =
         serde_json::from_slice(&to_bytes(accepted.into_body(), 1024).await.unwrap()).unwrap();
     let fact_path = format!("{path}/{}", fact["id"].as_str().unwrap());
-    for (permissions, expected) in [
-        (vec![Permission::DIGITAL_KEYS_READ], StatusCode::FORBIDDEN),
+    let settlement_path = format!("{fact_path}/settlement");
+    let settlement = r#"{"payout_id":"payout-25","payout_line":"row-1","settled_at":2000,"currency":"USD","gross_minor":1000,"provider_fee_minor":20,"marketplace_fee_minor":30,"net_minor":950}"#;
+    for (client, grant, scope, expected) in [
+        (bridge.client, true, false, StatusCode::FORBIDDEN),
+        (bridge.client, false, true, StatusCode::FORBIDDEN),
+        (bridge.other_client, true, true, StatusCode::NOT_FOUND),
+        (bridge.client, true, true, StatusCode::OK),
+        (bridge.client, true, true, StatusCode::OK),
+    ] {
+        let response = bridge
+            .request_with_financial_scope(client, &settlement_path, settlement, grant, scope)
+            .await;
+        assert_eq!(response.status(), expected);
+        if expected == StatusCode::OK {
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            let body: serde_json::Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap())
+                    .unwrap();
+            assert_eq!(body["capture_id"], fact["id"]);
+            assert_eq!(body["net_minor"], 950);
+        }
+    }
+    for (path, field, value, permissions, expected) in [
         (
+            &settlement_path,
+            "net_minor",
+            950,
+            vec![Permission::DIGITAL_KEYS_READ],
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            &settlement_path,
+            "net_minor",
+            950,
+            vec![Permission::DIGITAL_KEYS_READ, Permission::ACCOUNTING_READ],
+            StatusCode::OK,
+        ),
+        (
+            &fact_path,
+            "amount_minor",
+            1000,
+            vec![Permission::DIGITAL_KEYS_READ],
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            &fact_path,
+            "amount_minor",
+            1000,
             vec![Permission::DIGITAL_KEYS_READ, Permission::ACCOUNTING_READ],
             StatusCode::OK,
         ),
     ] {
-        let req = Request::get(&fact_path)
+        let req = Request::get(path)
             .header(header::AUTHORIZATION, "Bearer fixture")
             .extension(TenantContextExtension(TenantContext {
                 id: tenant,
@@ -245,8 +290,12 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
             let body: serde_json::Value =
                 serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap())
                     .unwrap();
-            assert_eq!(body["line_id"], "A");
-            assert_eq!(body["amount_minor"], 1000);
+            assert_eq!(body[field], value);
+            if field == "amount_minor" {
+                assert_eq!(body["line_id"], "A");
+            } else {
+                assert_eq!(body["capture_id"], fact["id"]);
+            }
         }
     }
 

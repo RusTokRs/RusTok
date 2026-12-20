@@ -40,6 +40,7 @@ use crate::{
             FinancialEvidence, FinancialEvidencePage, FinancialEvidenceQuery,
             RecordedFinancialEvidence,
         },
+        settlements::{RecordedSettlement, SettlementEvidence},
     },
 };
 
@@ -131,6 +132,10 @@ fn router(state: HttpState) -> Router {
         .route(
             "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}/post",
             post(post_financial_fact),
+        )
+        .route(
+            "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}/settlement",
+            post(record_settlement).get(read_settlement),
         )
         .route("/api/digital-keys/invoices/{id}/reject", post(reject))
         .route("/api/digital-keys/invoices/{id}/approve", post(approve))
@@ -412,6 +417,68 @@ async fn read_financial_evidence(
     Ok((
         [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
         Json(evidence),
+    ))
+}
+
+async fn record_settlement(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path((invoice, capture)): Path<(Uuid, Uuid)>,
+    input: Result<Json<SettlementEvidence>, JsonRejection>,
+) -> HttpResult<([(HeaderName, HeaderValue); 1], Json<RecordedSettlement>)> {
+    let client = state
+        .admit(
+            &tenant,
+            &auth,
+            principal,
+            Access::Bridge(Permission::DIGITAL_KEYS_UPDATE),
+            &headers,
+        )
+        .await?;
+    let store = state.stores.get(&client).ok_or_else(deny)?;
+    let Json(evidence) = input.map_err(|_| {
+        error(DigitalKeyError::Invalid(
+            "invalid settlement evidence request",
+        ))
+    })?;
+    let settlement = state
+        .vault
+        .record_settlement(
+            tenant.id,
+            client,
+            &store.store_id,
+            invoice,
+            capture,
+            evidence,
+        )
+        .await
+        .map_err(error)?;
+    Ok((
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        Json(settlement),
+    ))
+}
+
+async fn read_settlement(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path((invoice, capture)): Path<(Uuid, Uuid)>,
+) -> HttpResult<([(HeaderName, HeaderValue); 1], Json<RecordedSettlement>)> {
+    admit_financial_reader(&state, &tenant, &auth, principal, &headers).await?;
+    let settlement = state
+        .vault
+        .read_settlement(tenant.id, invoice, capture)
+        .await
+        .map_err(error)?;
+    Ok((
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        Json(settlement),
     ))
 }
 

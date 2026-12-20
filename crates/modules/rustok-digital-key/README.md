@@ -29,5 +29,7 @@ posting and the journal available. Neither action deletes saved documents.
 The workspace edits shared text, integer and yes/no fields and localized text.
 Operators can post recorded captures and refunds through the
 [financial facts API](./CRATE_API.md#explicit-capture-and-refund-posting).
-Financial posting UI, settlement and chargeback reconciliation, and embedded
-native Commerce fulfilment remain in the implementation plan.
+The bridge can record a [confirmed payout allocation](./CRATE_API.md#confirmed-settlement-allocation)
+against one capture. Live statement imports, settlement posting, financial
+posting UI, chargeback reconciliation and native Commerce fulfilment remain
+in the implementation plan.
