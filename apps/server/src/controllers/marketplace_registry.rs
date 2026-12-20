@@ -25,6 +25,8 @@ const REGISTRY_CATALOG_DEFAULT_PAGE_SIZE: usize = 100;
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use unicase::UniCase;
+use unicode_normalization::UnicodeNormalization;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -2753,55 +2755,63 @@ async fn first_party_catalog_modules(
     }
 }
 
+fn catalog_filter_key(value: &str) -> String {
+    if value.is_ascii() {
+        return value.to_ascii_lowercase();
+    }
+    // Normalize canonically equivalent spellings without removing accents,
+    // and fold Unicode case independently of the server's locale.
+    let decomposed: String = value.nfd().collect();
+    UniCase::unicode(decomposed)
+        .to_folded_case()
+        .nfc()
+        .collect()
+}
+
+fn catalog_filter_term(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(catalog_filter_key)
+}
+
 fn filter_catalog_modules(
     modules: Vec<CatalogManifestModule>,
     params: &RegistryCatalogListParams,
 ) -> Vec<CatalogManifestModule> {
-    let search = params
-        .search
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let category = params
-        .category
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let tag = params
-        .tag
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
+    let search = catalog_filter_term(params.search.as_deref());
+    let category = catalog_filter_term(params.category.as_deref());
+    let tag = catalog_filter_term(params.tag.as_deref());
 
     modules
         .into_iter()
         .filter(|module| {
-            search.is_none_or(|search| {
-                let search = search.to_ascii_lowercase();
-                module.slug.to_ascii_lowercase().contains(&search)
+            search.as_deref().is_none_or(|search| {
+                catalog_filter_key(&module.slug).contains(search)
                     || module
                         .name
                         .as_deref()
-                        .is_some_and(|name| name.to_ascii_lowercase().contains(&search))
-                    || module.description.as_deref().is_some_and(|description| {
-                        description.to_ascii_lowercase().contains(&search)
-                    })
+                        .is_some_and(|name| catalog_filter_key(name).contains(search))
+                    || module
+                        .description
+                        .as_deref()
+                        .is_some_and(|description| catalog_filter_key(description).contains(search))
             })
         })
         .filter(|module| {
-            category.is_none_or(|category| {
+            category.as_deref().is_none_or(|category| {
                 module
                     .category
                     .as_deref()
-                    .is_some_and(|value| value.eq_ignore_ascii_case(category))
+                    .is_some_and(|value| catalog_filter_key(value) == category)
             })
         })
         .filter(|module| {
-            tag.is_none_or(|tag| {
+            tag.as_deref().is_none_or(|tag| {
                 module
                     .tags
                     .iter()
-                    .any(|value| value.eq_ignore_ascii_case(tag))
+                    .any(|value| catalog_filter_key(value) == tag)
             })
         })
         .collect()
@@ -3732,12 +3742,63 @@ mod marketplace_registry_tests {
     }
 
     #[test]
+    fn catalog_filter_searches_localized_text_and_ascii_slug() {
+        let mut localized = module("marketplace");
+        localized.name = Some("Рынок модулей".into());
+        localized.description = Some("Управление заказами и возвратами".into());
+        let modules = vec![module("unrelated"), localized];
+        for query in ["  рЫНОК  ", "ВОЗВРАТАМИ", "MarketPLACE"] {
+            let results = super::filter_catalog_modules(
+                modules.clone(),
+                &RegistryCatalogListParams {
+                    search: Some(query.into()),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(results.len(), 1, "{query}");
+            assert_eq!(results[0].slug, "marketplace");
+        }
+        let no_filter = super::filter_catalog_modules(
+            modules,
+            &RegistryCatalogListParams {
+                search: Some("　 ".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(no_filter.len(), 2);
+    }
+
+    #[test]
+    fn catalog_filter_normalizes_categories_and_matches_whole_tags() {
+        let mut matching = module("matching");
+        matching.category = Some("Café".into());
+        matching.tags = vec!["Straße".into()];
+        let mut other = module("other");
+        other.category = matching.category.clone();
+        other.tags = vec!["Hauptstraße".into()];
+        let mut without_accent = matching.clone();
+        without_accent.slug = "without-accent".into();
+        without_accent.category = Some("Cafe".into());
+
+        let results = super::filter_catalog_modules(
+            vec![other, matching, without_accent],
+            &RegistryCatalogListParams {
+                category: Some("  CAFE\u{0301}  ".into()),
+                tag: Some("STRASSE".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].slug, "matching");
+    }
+
+    #[test]
     fn catalog_cache_matches_all_valid_entity_tag_fields() {
         let etag = "\"abc123\"";
         let mut headers = HeaderMap::new();
         headers.append(
             IF_NONE_MATCH,
-            HeaderValue::from_bytes(b"\"\\xff,other\"").unwrap(),
+            HeaderValue::from_bytes(b"\"\xff,other\"").unwrap(),
         );
         headers.append(IF_NONE_MATCH, HeaderValue::from_static("W/\"abc123\""));
         assert!(request_matches_etag(&headers, etag));

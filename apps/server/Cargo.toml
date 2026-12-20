@@ -322,6 +322,8 @@ async-trait.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
 hex.workspace = true
+unicase = "2.10"
+unicode-normalization.workspace = true
 sha2.workspace = true
 moka = { workspace = true, features = ["future"] }
 once_cell.workspace = true

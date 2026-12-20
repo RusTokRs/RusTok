@@ -76,3 +76,5 @@ jobs:
         run: cargo test --locked -p rustok-server --no-default-features --lib 'controllers::admin_events::tests::dlq_page_snapshot_'
       - name: Test marketplace catalog cache revalidation
         run: cargo test --locked -p rustok-server --no-default-features --lib 'controllers::marketplace_registry::marketplace_registry_tests::catalog_cache_'
+      - name: Test localized marketplace catalog filtering
+        run: cargo test --locked -p rustok-server --no-default-features --lib 'controllers::marketplace_registry::marketplace_registry_tests::catalog_filter_'
