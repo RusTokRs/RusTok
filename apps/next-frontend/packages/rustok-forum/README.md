@@ -40,3 +40,6 @@ already been returned for the current viewer.
 
 
 The localized topic route accepts exactly two owner route segments or the existing single-UUID compatibility path. A missing, hidden or gone owner decision is terminal and does not fall back to an ID read. Canonical path normalization and authorized redirects preserve the reply anchor; extra path segments are rejected.
+
+On a topic card, a nonzero reply count opens the standalone topic at its
+replies section. The ordinary title link still opens the opening post.

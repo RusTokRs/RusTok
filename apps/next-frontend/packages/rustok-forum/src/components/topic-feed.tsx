@@ -21,6 +21,7 @@ import { useTranslations } from '@rustok/next-fluent';
 
 import { hasTopicFeedNarrowing, type TopicFilterTab } from './topic-feed-selection';
 import { forumFeedHref, forumTopicFeedHref } from './category-route';
+import { THREAD_REPLIES } from './thread-outline';
 
 interface TopicFeedProps {
   /** The first page is still in flight; the empty state must not claim there is nothing. */
@@ -277,6 +278,19 @@ export function TopicFeed({
         <div className="space-y-3">
           {topics.map((topic) => {
             const isSelected = selectedTopicId === topic.id;
+            const topicHref = locale ? forumTopicFeedHref(`/${locale}/forum/t/${topic.id}`, {
+              category: selectedCategoryId, tag: tagId, search: searchQuery, tab: activeTab,
+            }) : undefined;
+            const replyCount = (
+              <>
+                <span className="block text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+                  {forum('replies')}
+                </span>
+                <span className="mt-1 block text-2xl font-semibold text-foreground">
+                  {topic.replyCount}
+                </span>
+              </>
+            );
             return (
               <div
                 key={topic.id}
@@ -338,11 +352,9 @@ export function TopicFeed({
 
                     <div>
                       <h4 className="text-lg font-semibold text-foreground">
-                        {locale ? (
+                        {topicHref ? (
                           <Link
-                            href={forumTopicFeedHref(`/${locale}/forum/t/${topic.id}`, {
-                              category: selectedCategoryId, tag: tagId, search: searchQuery, tab: activeTab,
-                            })}
+                            href={topicHref}
                             onClick={event => event.stopPropagation()}
                             className="hover:underline"
                           >{topic.title}</Link>
@@ -381,12 +393,13 @@ export function TopicFeed({
                   </div>
 
                   <div className="text-right">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
-                      {forum('replies')}
-                    </p>
-                    <p className="mt-1 text-2xl font-semibold text-foreground">
-                      {topic.replyCount}
-                    </p>
+                    {topicHref && topic.replyCount > 0 ? (
+                      <a
+                        href={`${topicHref}#${THREAD_REPLIES}`}
+                        onClick={event => event.stopPropagation()}
+                        className="block rounded hover:underline focus-visible:outline-2 focus-visible:outline-primary"
+                      >{replyCount}</a>
+                    ) : replyCount}
                   </div>
                 </div>
               </div>

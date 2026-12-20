@@ -389,6 +389,8 @@ pub fn forum_query_uuid(value: &str) -> Option<Uuid> {
     (!id.is_nil() && id.to_string().eq_ignore_ascii_case(value)).then_some(id)
 }
 
+pub(crate) const FORUM_THREAD_REPLIES_ANCHOR: &str = "forum-thread-replies";
+
 pub(crate) fn thread_reply_anchor(id: &str) -> String {
     format!("forum-reply-{id}")
 }

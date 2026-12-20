@@ -218,3 +218,16 @@ test('preview and standalone parent links target only loaded replies', () => {
   assert.match(component, /if \(!link\) return null/);
   assert.match(component, /href=\{link\.href\}/);
 });
+
+test('a topic card opens its replies without losing the list return query', () => {
+  const category = '550e8400-e29b-41d4-a716-446655440000';
+  const base = '/ru/forum/t/topic#forum-thread-replies';
+  const url = new URL(forumTopicFeedHref(base, { category, search: 'release notes', tab: 'solved' }), 'https://store.invalid');
+  assert.equal(url.hash, '#forum-thread-replies');
+  assert.deepEqual([...url.searchParams], [['feedCategory', category], ['feedSearch', 'release notes'], ['feedTab', 'solved']]);
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /topicHref && topic\.replyCount > 0/);
+  assert.match(feed, /href=\{\`\$\{topicHref\}#\$\{THREAD_REPLIES\}\`\}/);
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  assert.match(detail, /<h2 id=\{THREAD_REPLIES\}[^>]*>[^<]*<\/h2>\s*\{replies\.length > 0 &&/);
+});

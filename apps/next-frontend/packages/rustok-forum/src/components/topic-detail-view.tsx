@@ -580,14 +580,11 @@ function TopicDetailContent({
                 {forum('linkedPostUnavailable')}
               </p>
             ))}
+            <h2 id={THREAD_REPLIES} tabIndex={-1} className="scroll-mt-24 text-lg font-semibold text-foreground">
+              {forum('replies')} ({repliesTotal})
+            </h2>
             {replies.length > 0 && (
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 id={THREAD_REPLIES} tabIndex={-1} className="scroll-mt-24 text-lg font-semibold text-foreground">
-                    {forum('replies')} ({repliesTotal})
-                  </h2>
-                </div>
-
                 {replies.map((reply, idx) => {
                   const permalink = forumReplyHref(topic, reply.id);
                   return (

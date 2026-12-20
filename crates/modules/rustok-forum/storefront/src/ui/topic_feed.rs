@@ -6,7 +6,7 @@ use super::composer::ComposerSignal;
 use super::member_card::ForumAuthorBadge;
 use crate::core::ForumTopicFeedMode;
 use crate::core::{
-    forum_storefront_feed_href, forum_storefront_topic_card_view_model,
+    FORUM_THREAD_REPLIES_ANCHOR, forum_storefront_feed_href, forum_storefront_topic_card_view_model,
     forum_storefront_topic_feed_href,
 };
 use crate::i18n::{count_message, slug_message, t};
@@ -189,6 +189,8 @@ pub fn ForumTopicFeed(
                                     feed_search.as_deref(),
                                     feed_tab,
                                 );
+                                let replies_href = (card.reply_count > 0)
+                                    .then(|| format!("{href}#{FORUM_THREAD_REPLIES_ANCHOR}"));
                                 let content_lang = forum_storefront_content_lang(card.effective_locale.as_str());
                                 let unread_label = if card.unread_count > 0 {
                                     count_message(
@@ -294,10 +296,20 @@ pub fn ForumTopicFeed(
                                                 <ForumAuthorBadge author_id />
                                             </div>
                                             <div class="text-right">
-                                                <p class="text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
-                                                    {replies_label.clone()}
-                                                </p>
-                                                <p class="mt-1 text-2xl font-semibold text-foreground">{card.reply_count}</p>
+                                                {let count = view! {
+                                                    <span class="block text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+                                                        {replies_label.clone()}
+                                                    </span>
+                                                    <span class="mt-1 block text-2xl font-semibold text-foreground">{card.reply_count}</span>
+                                                };
+                                                match replies_href {
+                                                    Some(href) => view! {
+                                                        <a href=href class="relative z-10 block rounded hover:underline focus-visible:outline-2 focus-visible:outline-primary">
+                                                            {count}
+                                                        </a>
+                                                    }.into_any(),
+                                                    None => count.into_any(),
+                                                }}
                                             </div>
                                         </div>
                                     </article>
