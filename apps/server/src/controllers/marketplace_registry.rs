@@ -3765,6 +3765,7 @@ mod marketplace_registry_tests {
         use super::{RegistryCatalogModule, RegistryCatalogResponse, ServerRuntimeContext};
         use crate::common::settings::{RuntimeHostMode, RustokSettings};
         use crate::services::marketplace_catalog_adapter::localized_release_fixture;
+        use crate::services::server_runtime_context::ServerAuthRuntime;
         use axum::{body::Body, http::Request};
         use rustok_api::{ResolvedRequestLocale, SiteLocaleAdmission};
         use tower::ServiceExt;
@@ -3774,8 +3775,10 @@ mod marketplace_registry_tests {
         let db = localized_release_fixture("blog").await;
         let mut settings = RustokSettings::default();
         settings.runtime.host_mode = RuntimeHostMode::RegistryOnly;
+        let runtime = ServerRuntimeContext::new(db, settings);
+        let config = crate::auth::test_auth_config("registry-catalog-test-secret-key".to_owned());
         let router =
-            super::read_only_router().with_state::<()>(ServerRuntimeContext::new(db, settings));
+            super::read_only_router().with_state::<()>(ServerAuthRuntime::new(runtime, config));
 
         let get = |path, effective: &str, site_default: Option<&str>| {
             let mut request = Request::builder().uri(path).body(Body::empty()).unwrap();
