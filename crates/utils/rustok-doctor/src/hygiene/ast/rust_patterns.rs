@@ -1620,6 +1620,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 && item.turbofish.is_none()
                 && matches!(method.as_str(), "into_iter" | "len" | "is_empty")
                 && is_explicit_vec_collect(inner)
+                // Leave the verified literal split/count overlap to
+                // Clippy's opt-in needless_collect. Other consumers are unchanged.
+                && !(method == "len" && is_literal_delimiter_split(&inner.receiver))
             {
                 self.report_intermediate_collect(inner.span().start().line);
             }
@@ -3090,6 +3093,18 @@ fn sort_for_extremum(block: &syn::Block) -> Option<usize> {
     .then(|| sort.span().start().line)
 }
 
+fn is_literal_delimiter_split(expr: &Expr) -> bool {
+    matches!(strip_parens(expr), Expr::MethodCall(split)
+        if split.method == "split"
+            && split.attrs.is_empty()
+            && split.turbofish.is_none()
+            && split.args.len() == 1
+            && matches!(split.args.first(), Some(Expr::Lit(literal))
+                if literal.attrs.is_empty()
+                    && (matches!(literal.lit, Lit::Char(_))
+                        || matches!(&literal.lit, Lit::Str(value) if !value.value().is_empty()))))
+}
+
 fn split_vec_before_fixed_arity(pair: &[syn::Stmt]) -> Option<usize> {
     let [syn::Stmt::Local(local), next] = pair else {
         return None;
@@ -3114,18 +3129,7 @@ fn split_vec_before_fixed_arity(pair: &[syn::Stmt]) -> Option<usize> {
     {
         return None;
     }
-    let Expr::MethodCall(split) = strip_parens(&collect.receiver) else {
-        return None;
-    };
-    if split.method != "split"
-        || !split.attrs.is_empty()
-        || split.turbofish.is_some()
-        || split.args.len() != 1
-        || !matches!(split.args.first(), Some(Expr::Lit(literal))
-            if literal.attrs.is_empty()
-                && (matches!(literal.lit, Lit::Char(_))
-                    || matches!(&literal.lit, Lit::Str(value) if !value.value().is_empty())))
-    {
+    if !is_literal_delimiter_split(&collect.receiver) {
         return None;
     }
     let next_expr = match next {

@@ -1981,6 +1981,41 @@ fn run(items: &[u32]) {
 }
 
 #[test]
+fn intermediate_collect_leaves_literal_split_length_only_to_clippy() {
+    let source = r#"pub fn count_char(input: &str) -> usize {
+    input.split('-').collect::<Vec<_>>().len()
+}
+pub fn count_text(input: &str) -> usize {
+    input.split("--").collect::<Vec<_>>().len()
+}
+pub fn inspect_parts(input: &str) -> bool {
+    let parts: Vec<_> = input.split('-').collect();
+    if parts.len() == 3 && parts[0] == "start" {
+        return parts[2] == "done";
+    }
+    false
+}
+pub fn join_tokens(input: &str) -> String {
+    input.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+pub fn retain_other_shapes(input: &str, delimiter: char) -> (usize, bool) {
+    (
+        input.split(delimiter).collect::<Vec<_>>().len(),
+        input.split('-').collect::<Vec<_>>().is_empty(),
+    )
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/lib.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [8, 15, 19, 20], "{findings:?}");
+}
+
+#[test]
 fn intermediate_collect_reports_split_before_fixed_arity_and_part_use() {
     let source = r#"
 fn sample(value: &str, count: usize) {

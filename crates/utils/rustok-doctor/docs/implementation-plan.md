@@ -169,6 +169,24 @@ unchanged. The scoped Clippy and smoke evidence therefore applies to
 this cut. Keep the existing PR gate and recorded rule limits; no auto-fixes,
 new rules, external publication or claim of full D00–D09 acceptance.
 
+### Post-release: leave literal split length-only to Clippy
+
+The first acceptance packet recorded this overlap, not new native signal.
+A typed replay on pinned Rust 1.100.1 / Clippy 0.1.100 confirmed the two
+direct `split(...).collect::<Vec<_>>().len()` calls with a character and
+a nonempty string delimiter. The default profile did not report them;
+the expanded profile reported both as `clippy::needless_collect`. Neither
+profile reported the fixed-arity split with separate part reads or the
+whitespace join in the same fixture.
+
+Doctor no longer duplicates those two literal length-only shapes under
+`P-RUST-INTERMEDIATE-COLLECT`. Keep the condition narrow: it does not
+remove other consumers or the fixed-arity and whitespace shapes. In a
+standalone JSON replay the original four rows became exactly two: the
+fixed-arity and whitespace findings remained at their original lines.
+Four targeted tests passed. No new compiler adapter, lint level, gate,
+application change or workflow.
+
 ### Deferred, not release blockers
 
 The D01–D03 binding/CFG/data-flow machinery has internal slices and focused
