@@ -129,6 +129,33 @@ for a linked refund or its original capture; it is not a correction workflow
 for this relationship. `GET /api/accounting/journal/{id}` returns
 `refunds_transaction_id` for the refund, with `is_storno: false`.
 
+## Linked financial settlements
+
+`AccountingDocumentPostingPort::post_linked_settlement` accepts one full,
+same-currency allocation against a posted capture from the same authorized
+tenant and service. The capture document UUID and original posting key
+identify the journal; reversed captures are rejected. Net and both fees are
+explicit nonnegative minor units and must sum to the posted gross.
+
+For each nonzero component the owner uses the tenant rule for the capture's
+document type: `settlement_net`, `settlement_provider_fee` or
+`settlement_marketplace_fee`. The debit accounts identify net proceeds and
+expense components; each rule must credit the original capture's debit
+clearing account. Accounting writes those debits and one credit for gross,
+all with the original capture dimensions. Missing or incompatible rules
+leave no journal and do not consume the retry key. Zero components add no
+lines and require no rule.
+
+The receipt, balanced journal and capture link commit together, with one
+settlement allowed per capture. Stable replay returns the original journal
+UUID and initiating user. A second key cannot post another settlement for
+the same capture. The reserved rule operations cannot post independently
+through the generic document method. Providers without the linked command
+return `Unavailable`. Journal detail exposes `settles_transaction_id` and
+`is_storno: false`; its document UUID is the capture fact UUID. Full storno
+of either end of this relationship is rejected. Settlement correction,
+FX, chargebacks and netted refunds require separate evidence and contracts.
+
 ## Digital Keys posting references
 
 `accountingDigitalKeyLinks(receiveIds, issueIds)` is an Accounting GraphQL read

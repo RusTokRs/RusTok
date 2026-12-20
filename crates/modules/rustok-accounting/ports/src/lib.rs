@@ -8,6 +8,11 @@ use uuid::Uuid;
 /// Tenant rule operation reserved for linked refunds.
 pub const LINKED_REFUND_OPERATION: &str = "linked_refund";
 
+/// Tenant rule operations for the nonzero components of a linked settlement.
+pub const SETTLEMENT_NET_RULE: &str = "settlement_net";
+pub const SETTLEMENT_PROVIDER_FEE_RULE: &str = "settlement_provider_fee";
+pub const SETTLEMENT_MARKETPLACE_FEE_RULE: &str = "settlement_marketplace_fee";
+
 #[async_trait]
 pub trait AccountingDocumentPostingPort: Send + Sync {
     /// Apply the tenant rule and return the committed journal ID.
@@ -40,6 +45,22 @@ pub trait AccountingDocumentPostingPort: Send + Sync {
             "The Accounting provider does not support linked refunds",
         ))
     }
+
+    /// Clear a full, same-currency capture using explicit net and fees.
+    /// The matching capture must already be posted by the same tenant and service.
+    /// Use a stable key per capture. The owner writes one linked, balanced journal
+    /// or none, even when several tenant rules are required.
+    async fn post_linked_settlement(
+        &self,
+        _context: PortContext,
+        _request: LinkedSettlementRequest,
+        _initiated_by: Option<Uuid>,
+    ) -> Result<Uuid, PortError> {
+        Err(PortError::unavailable(
+            "accounting.linked_settlement_unavailable",
+            "The Accounting provider does not support linked settlements",
+        ))
+    }
 }
 
 /// A positive refund in minor units. The capture key is the idempotency key
@@ -52,6 +73,20 @@ pub struct LinkedRefundRequest {
     pub refund_document_id: Uuid,
     pub currency_code: String,
     pub amount_minor: i64,
+}
+
+/// A full settlement of one capture. Net and fees are explicit non-negative
+/// minor units; their sum must match the posted gross.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedSettlementRequest {
+    pub document_type: String,
+    pub capture_document_id: Uuid,
+    pub capture_posting_key: String,
+    pub currency_code: String,
+    pub gross_minor: i64,
+    pub net_minor: i64,
+    pub provider_fee_minor: i64,
+    pub marketplace_fee_minor: i64,
 }
 
 /// Operational input for a tenant-configured debit/credit rule. Amounts are positive minor units.

@@ -271,3 +271,17 @@ statement lines. Both responses are non-cacheable. Intake validates a
 source-supplied allocation; it does not verify the provider independently,
 start a payout, modify stock or call Accounting. Do not send estimated
 amounts drawn from the order or payment total.
+
+### Explicit settlement posting
+
+`POST /api/digital-keys/invoices/{id}/financial-facts/{capture_id}/settlement/post`
+takes no posting parameters. A direct operator needs `digital_keys:execute`
+and `accounting:update`, with both modules enabled and a selected provider.
+The command reads the stored payout allocation and passes its gross, net,
+fees and currency to the [linked settlement port](../../rustok-accounting/CRATE_API.md#linked-financial-settlements).
+The original capture must already be posted. The response is the committed
+journal UUID; retry returns the same ID and retains the first operator.
+A missing allocation returns 404, missing or incompatible rules return 422,
+and an unposted or reversed capture returns 409. This is a journal command,
+not a payout initiation or external statement import. The source date and
+payout-line reference stay on the stored allocation.

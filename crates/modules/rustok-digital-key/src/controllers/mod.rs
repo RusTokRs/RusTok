@@ -137,6 +137,10 @@ fn router(state: HttpState) -> Router {
             "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}/settlement",
             post(record_settlement).get(read_settlement),
         )
+        .route(
+            "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}/settlement/post",
+            post(post_settlement),
+        )
         .route("/api/digital-keys/invoices/{id}/reject", post(reject))
         .route("/api/digital-keys/invoices/{id}/approve", post(approve))
         .route("/api/digital-keys/invoices/{id}/disclose", post(disclose))
@@ -1012,6 +1016,39 @@ async fn post_financial_fact(
             tenant.id,
             invoice,
             fact,
+            initiated_by,
+            &tenant.default_locale,
+        )
+        .await
+        .map_err(accounting_post_error)?;
+    Ok(Json(Receipt { id }))
+}
+
+async fn post_settlement(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path((invoice, capture)): Path<(Uuid, Uuid)>,
+) -> HttpResult<Json<Receipt>> {
+    let (initiated_by, view) = state
+        .admit_with_policy(
+            &tenant,
+            &auth,
+            principal,
+            Access::Operator(Permission::DIGITAL_KEYS_EXECUTE),
+            &headers,
+        )
+        .await?;
+    let accounting = accounting_for_post(&state, &auth, &view)?;
+    let id = state
+        .vault
+        .post_settlement_to_accounting(
+            accounting,
+            tenant.id,
+            invoice,
+            capture,
             initiated_by,
             &tenant.default_locale,
         )

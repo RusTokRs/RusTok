@@ -23,11 +23,12 @@ find and inspect a journal, reverse a posting and request trial balance.
   `m20261209_000011_create_accounting_document_fields`,
   `m20261209_000012_index_accounting_journal`,
   `m20261212_000001_add_accounting_journal_initiator`,
-  `m20261219_000001_add_accounting_journal_operation`, and
-  `m20261220_000001_create_accounting_refund_links`.
+  `m20261219_000001_add_accounting_journal_operation`,
+  `m20261220_000001_create_accounting_refund_links`, and
+  `m20261220_000003_create_accounting_settlement_links`.
 - Supported migration policy: additive pre-activation.
 - Recovery invariants: restore chart, rules, journal, posting lines, sequence
-  and request receipts together with refund links and the separate document
+  and request receipts together with refund and settlement links and the separate document
   annotations.
   Receipts preserve the authenticated initiator independently of the service
   replay key. Existing service receipts without an initiator retain that history.

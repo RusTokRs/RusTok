@@ -14,7 +14,9 @@ use axum::{
 use rustok_accounting::{
     AccountType, AccountingDocumentPostingPort, AccountingJournalPort, AccountingJournalService,
     AccountingModule, CreateAccountInput, JournalListQuery, LINKED_REFUND_OPERATION,
-    LinkedRefundRequest, PostingDirection, PostingRule, PostingRuleAmount, PostingRuleRequest,
+    LinkedRefundRequest, LinkedSettlementRequest, PostingDirection, PostingRule, PostingRuleAmount,
+    PostingRuleRequest, SETTLEMENT_MARKETPLACE_FEE_RULE, SETTLEMENT_NET_RULE,
+    SETTLEMENT_PROVIDER_FEE_RULE,
 };
 use rustok_api::{
     HostRuntimeContext, ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
@@ -953,6 +955,240 @@ async fn verify_line_financial_accounting(
     }
 
     verify_owner_refund_invariants(db, journal, tenant, other_tenant, capture, refund, entry).await;
+    verify_settlement_accounting(
+        db, app, journal, tenant, operator, invoice, capture, journal_id,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn verify_settlement_accounting(
+    db: &DatabaseConnection,
+    app: &Router,
+    journal: &AccountingJournalService,
+    tenant: Uuid,
+    operator: Uuid,
+    invoice: Uuid,
+    capture: Uuid,
+    capture_journal: Uuid,
+) {
+    let path =
+        format!("/api/digital-keys/invoices/{invoice}/financial-facts/{capture}/settlement/post");
+    let post = |user, permissions| send(app, tenant, user, permissions, Request::post(&path));
+    let grants = || {
+        vec![
+            Permission::DIGITAL_KEYS_EXECUTE,
+            Permission::ACCOUNTING_UPDATE,
+        ]
+    };
+    let actor = |key: &str| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service("digital_key"),
+            "en",
+            key,
+        )
+        .with_idempotency_key(key)
+        .with_deadline(Duration::from_secs(5))
+    };
+    assert_eq!(post(operator, grants()).await.0, StatusCode::NOT_FOUND);
+    insert_fixture(
+        db,
+        "INSERT INTO digital_key_settlements
+          (tenant_id,capture_id,client_id,payout_id,payout_line,settled_at,recorded_at,currency,
+           gross_minor,net_minor,provider_fee_minor,marketplace_fee_minor)
+         SELECT tenant_id,id,client_id,'payout-1','line-8',3,4,'EUR',731,685,30,16
+         FROM digital_key_financial_facts WHERE tenant_id=$1 AND id=$2",
+        [tenant.into(), capture.into()],
+    )
+    .await;
+    assert_eq!(
+        post(operator, vec![Permission::DIGITAL_KEYS_EXECUTE])
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(operator, vec![Permission::ACCOUNTING_UPDATE]).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let read = || JournalListQuery {
+        document_type: Some("digital_key_financial".into()),
+        document_id: Some(capture),
+        ..Default::default()
+    };
+    assert_eq!(
+        post(operator, grants()).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    for code in ["bank", "provider-expense", "marketplace-expense"] {
+        journal
+            .create_account(
+                actor(code),
+                CreateAccountInput {
+                    code: code.into(),
+                    name: code.into(),
+                    account_type: if code == "bank" {
+                        AccountType::Asset
+                    } else {
+                        AccountType::Expense
+                    },
+                    currency_code: Some("EUR".into()),
+                    track_party: None,
+                    track_contract: None,
+                    track_item: None,
+                    track_warehouse: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let add_rule = |operation: &str, debit: &str| {
+        journal.create_posting_rule(
+            actor(operation),
+            PostingRule {
+                document_type: "digital_key_financial".into(),
+                operation_type: operation.into(),
+                debit_account_code: debit.into(),
+                credit_account_code: "payment-clearing".into(),
+                description_template: None,
+            },
+        )
+    };
+    add_rule(SETTLEMENT_NET_RULE, "bank").await.unwrap();
+    add_rule(SETTLEMENT_PROVIDER_FEE_RULE, "provider-expense")
+        .await
+        .unwrap();
+    // Reject a partially configured payout without committing the net or fee legs.
+    assert_eq!(
+        post(operator, grants()).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        journal
+            .list_transactions(actor("read"), read())
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    add_rule(SETTLEMENT_MARKETPLACE_FEE_RULE, "marketplace-expense")
+        .await
+        .unwrap();
+    let request = LinkedSettlementRequest {
+        document_type: "digital_key_financial".into(),
+        capture_document_id: capture,
+        capture_posting_key: format!("digital_key_financial:capture:{capture}"),
+        currency_code: "EUR".into(),
+        gross_minor: 731,
+        net_minor: 685,
+        provider_fee_minor: 30,
+        marketplace_fee_minor: 16,
+    };
+    assert_eq!(
+        journal
+            .post_linked_settlement(
+                actor("wrong-gross"),
+                LinkedSettlementRequest {
+                    gross_minor: 730,
+                    net_minor: 684,
+                    ..request.clone()
+                },
+                None
+            )
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
+    assert_eq!(
+        journal
+            .post_linked_settlement(
+                actor("missing-capture"),
+                LinkedSettlementRequest {
+                    capture_posting_key: "not-posted".into(),
+                    ..request.clone()
+                },
+                None
+            )
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+
+    let result = if db.get_database_backend() == sea_orm::DbBackend::Postgres {
+        let (one, two) = tokio::join!(post(operator, grants()), post(operator, grants()));
+        assert_eq!(one, two);
+        one
+    } else {
+        post(operator, grants()).await
+    };
+    assert_eq!(result.0, StatusCode::OK);
+    let id = Uuid::parse_str(result.1["id"].as_str().unwrap()).unwrap();
+    assert_eq!(post(Uuid::new_v4(), grants()).await, result);
+    assert_eq!(
+        journal
+            .post_linked_settlement(actor("different-key"), request, None)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let entry = journal.read_transaction(actor("read"), id).await.unwrap();
+    assert_eq!(entry.settles_transaction_id, Some(capture_journal));
+    assert_eq!(entry.initiated_by_user_id, Some(operator));
+    assert!(!entry.is_storno);
+    let (status, data) = send(
+        app,
+        tenant,
+        operator,
+        vec![Permission::ACCOUNTING_READ],
+        Request::get(format!("/api/accounting/journal/{id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(data["settles_transaction_id"], capture_journal.to_string());
+    let lines: Vec<_> = entry
+        .postings
+        .iter()
+        .map(|line| {
+            assert_eq!(line.currency_code, "EUR");
+            (
+                line.account_code.as_str(),
+                line.amount_minor,
+                line.direction,
+            )
+        })
+        .collect();
+    use PostingDirection::{Credit, Debit};
+    assert_eq!(
+        lines,
+        [
+            ("bank", 685, Debit),
+            ("provider-expense", 30, Debit),
+            ("marketplace-expense", 16, Debit),
+            ("payment-clearing", 731, Credit),
+        ]
+    );
+    assert_eq!(
+        journal
+            .list_transactions(actor("read"), read())
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        2
+    );
+    assert_eq!(
+        journal
+            .post_storno_reversal(actor("settlement-storno"), id, None)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
 }
 
 async fn verify_owner_refund_invariants(

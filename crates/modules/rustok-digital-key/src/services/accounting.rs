@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use rustok_accounting_ports::{
-    AccountingDocumentPostingPort, LinkedRefundRequest, PostingRuleAmount, PostingRuleRequest,
+    AccountingDocumentPostingPort, LinkedRefundRequest, LinkedSettlementRequest, PostingRuleAmount,
+    PostingRuleRequest,
 };
 use rustok_api::{PortActor, PortContext, PortError};
 use sea_orm::ConnectionTrait;
@@ -143,6 +144,49 @@ impl Vault {
                         item_id: None,
                         warehouse_id: None,
                     }],
+                },
+                Some(initiated_by),
+            )
+            .await
+            .map_err(AccountingPostingError::Owner)
+    }
+
+    /// One explicitly approved posting using only the stored allocation.
+    pub(crate) async fn post_settlement_to_accounting(
+        &self,
+        provider: &dyn AccountingDocumentPostingPort,
+        tenant: Uuid,
+        invoice_id: Uuid,
+        capture_id: Uuid,
+        initiated_by: Uuid,
+        locale: &str,
+    ) -> Result<Uuid, AccountingPostingError> {
+        let settlement = self
+            .read_settlement(tenant, invoice_id, capture_id)
+            .await
+            .map_err(AccountingPostingError::Source)?;
+        let evidence = settlement.evidence;
+        let key = format!("digital_key_financial:settlement:{capture_id}");
+        let context = PortContext::new(
+            tenant.to_string(),
+            PortActor::service("digital_key"),
+            locale,
+            &key,
+        )
+        .with_idempotency_key(key)
+        .with_deadline(std::time::Duration::from_secs(5));
+        provider
+            .post_linked_settlement(
+                context,
+                LinkedSettlementRequest {
+                    document_type: "digital_key_financial".into(),
+                    capture_document_id: capture_id,
+                    capture_posting_key: format!("digital_key_financial:capture:{capture_id}"),
+                    currency_code: evidence.currency,
+                    gross_minor: evidence.gross_minor,
+                    net_minor: evidence.net_minor,
+                    provider_fee_minor: evidence.provider_fee_minor,
+                    marketplace_fee_minor: evidence.marketplace_fee_minor,
                 },
                 Some(initiated_by),
             )

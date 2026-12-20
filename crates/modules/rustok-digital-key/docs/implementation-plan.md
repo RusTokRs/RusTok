@@ -99,7 +99,7 @@ identity and the current standalone service until the cutover checks pass.
   | --- | --- |
   | Purchase | Supplier party, supplier document number and date, and a document line reference distinct from the free-text source and import timestamp. |
   | Sale | External product/SKU if different from the pool, payment or capture ID, sale currency, and exact amounts per digital invoice line, including discount and tax when applicable. An order total alone does not identify the digital share of a mixed order. |
-  | Settlement | [Intake and read contract](../CRATE_API.md#confirmed-settlement-allocation) for one confirmed same-currency payout line per capture, with exact gross, fees and net. Still open: real statement source, split/FX allocations, reconciled payout journal and deployment acceptance. |
+  | Settlement | [Intake and read contract](../CRATE_API.md#confirmed-settlement-allocation) for one confirmed same-currency payout line per capture, with exact gross, fees and net. [Explicit journal posting](../CRATE_API.md#explicit-settlement-posting) links to the original capture and writes net and fees atomically. Still open: real statement source, split/FX allocations and deployment acceptance. |
   | Refund and chargeback | External event or credit memo ID, original invoice and line, quantity or amount refunded, currency, date and outcome. An issued secret remains issued even when the financial event is reversed. |
   | Key exception | A disposition and timestamp for supplier revocation, replacement or quarantine, with the original and replacement unit IDs when applicable. Customer activation requires evidence from the issuer. |
   | Reconciliation | Effective transaction date distinct from journal posting time, linked entries by source event, and the posting or reversal outcome. |
@@ -146,12 +146,15 @@ identity and the current standalone service until the cutover checks pass.
   allocation and never uses an order total. SQLite and PostgreSQL cover
   replay, wrong tenant/client/store, conflicting amounts and reused payout
   lines. PostgreSQL also races duplicate and competing allocations. The
-  intake does not yet have a live statement source or create a journal.
+  intake does not yet have a live statement source and never creates a journal.
+  A separate operator command posts one linked settlement. The Distribution
+  fixture verifies exact net and fees, permission gates, missing-rule retry,
+  journal detail and replay on SQLite and PostgreSQL.
   The manual linked-refund command
   is verified through the Distribution fixture on SQLite and PostgreSQL:
   permission gates, missing-rule retry, exact amount, replay, cumulative
-  balance and incompatible storno. Settlement and chargeback accounting
-  still need their own evidence and rules. The stock-cost queue handles
+  balance and incompatible storno. Chargeback accounting still needs its own
+  evidence and rules. The stock-cost queue handles
   receipts and issues; neither movement proves revenue, settlement or refund.
 - Rerun the full host pilot for the new posting queue migration and settings
   binding before enabling it in a deployment. Existing SQLite and PostgreSQL

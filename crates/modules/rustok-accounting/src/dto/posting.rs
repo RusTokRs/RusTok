@@ -223,6 +223,9 @@ pub struct JournalTransactionResponse {
     pub is_storno: bool,
     /// Original capture journal entry, present only for a linked refund.
     pub refunds_transaction_id: Option<Uuid>,
+    /// Original capture journal entry, present only for a linked settlement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settles_transaction_id: Option<Uuid>,
     pub postings: Vec<JournalPostingResponse>,
 }
 
@@ -416,6 +419,7 @@ mod tests {
             initiated_by_user_id: None,
             is_storno: false,
             refunds_transaction_id: None,
+            settles_transaction_id: None,
             postings: vec![
                 JournalPostingResponse {
                     id: Uuid::new_v4(),

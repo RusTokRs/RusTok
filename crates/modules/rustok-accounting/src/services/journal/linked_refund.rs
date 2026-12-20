@@ -1,5 +1,4 @@
 use rustok_accounting_ports::PostingRuleAmount;
-use sea_orm::DbBackend;
 
 use super::*;
 
@@ -41,24 +40,11 @@ pub(super) async fn post(
             }
             JournalClaim::New(id) => id,
         };
-        let row = tx.query_one_raw(statement(&tx,
-            "SELECT j.id FROM accounting_journal_receipts r JOIN accounting_journal_transactions j
-             ON j.tenant_id = r.tenant_id AND j.id = r.journal_id
-             WHERE r.tenant_id = $1 AND r.actor_kind = 'service' AND r.actor_id = $2
-               AND r.operation = 'document' AND r.operation_key = $3 AND j.document_type = $4
-               AND j.document_id = $5 AND j.document_operation_type = 'capture' AND j.reverses_id IS NULL",
-            [tenant.into(), context.actor.id.as_str().into(), request.capture_posting_key.into(),
-             request.document_type.as_str().into(), request.capture_document_id.into()],
-        )).await?.ok_or_else(|| AccountingError::Conflict("The matching capture has not been posted".into()))?;
-        let capture_id: Uuid = row.try_get_by("id")?;
-        lock_original(&tx, tenant, capture_id).await?;
-        if tx.query_one_raw(statement(&tx,
-            "SELECT id FROM accounting_journal_transactions WHERE tenant_id = $1 AND reverses_id = $2",
-            [tenant.into(), capture_id.into()],
-        )).await?.is_some() {
-            return Err(AccountingError::Conflict("The capture has already been reversed".into()));
-        }
-        let capture = load_journal(&tx, tenant, capture_id).await?;
+        let capture = linked_capture::load(
+            &tx, tenant, &context.actor.id, &request.document_type,
+            request.capture_document_id, &request.capture_posting_key,
+        ).await?;
+        let capture_id = capture.id;
         let debit = capture.postings.iter().find(|line| line.direction == PostingDirection::Debit)
             .filter(|line| capture.postings.len() == 2 && line.currency_code == request.currency_code)
             .ok_or_else(|| AccountingError::Validation("Refund requires a single-amount capture in the same currency".into()))?;
@@ -94,25 +80,6 @@ pub(super) async fn post(
         tx.commit().await?;
         Ok(journal)
     }).await
-}
-
-/// After claiming a receipt, SQLite already holds the writer lock. In
-/// PostgreSQL lock the immutable original without changing journal history.
-pub(super) async fn lock_original(
-    tx: &DatabaseTransaction,
-    tenant: Uuid,
-    journal: Uuid,
-) -> AccountingResult<()> {
-    let sql = match tx.get_database_backend() {
-        DbBackend::Postgres => {
-            "SELECT id FROM accounting_journal_transactions WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE"
-        }
-        _ => "SELECT id FROM accounting_journal_transactions WHERE tenant_id = $1 AND id = $2",
-    };
-    tx.query_one_raw(statement(tx, sql, [tenant.into(), journal.into()]))
-        .await?
-        .ok_or(AccountingError::TransactionNotFound(journal))?;
-    Ok(())
 }
 
 pub(super) async fn has_refunds(

@@ -30,6 +30,6 @@ The workspace edits shared text, integer and yes/no fields and localized text.
 Operators can post recorded captures and refunds through the
 [financial facts API](./CRATE_API.md#explicit-capture-and-refund-posting).
 The bridge can record a [confirmed payout allocation](./CRATE_API.md#confirmed-settlement-allocation)
-against one capture. Live statement imports, settlement posting, financial
-posting UI, chargeback reconciliation and native Commerce fulfilment remain
+against one capture; an operator can [post it to Accounting](./CRATE_API.md#explicit-settlement-posting).
+Live statement imports, financial posting UI, chargeback reconciliation and native Commerce fulfilment remain
 in the implementation plan.
