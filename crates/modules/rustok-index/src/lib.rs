@@ -156,7 +156,7 @@ pub use infrastructure::postgres::{
     PostgresIndexSchemaReadinessStore, PostgresIndexSourceFactory,
     PostgresIndexSourceFactoryCatalog, PostgresIndexSourceFactoryDescriptor,
     PostgresIndexSourceFactoryError, PostgresMutationStore, PostgresSchemaLeaseStore,
-    PostgresSchemaRegistrationStore, PostgresSecondaryIndexManager,
+    PostgresSchemaRegistrationStore, PostgresSecondaryIndexManager, ProjectionBatchError,
     RecoveryAwareIndexDriftRepairOwner, RecoveryAwareIndexDriftRepairStore, SchemaApplicationLease,
     SchemaApplicationLeaseRequest, SchemaLeaseAcquireOutcome, SchemaLeaseError,
     SchemaRegistrationError, SecondaryIndexClaimOutcome, SecondaryIndexError,

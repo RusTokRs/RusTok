@@ -245,7 +245,37 @@ left the event pending after one locale committed; retry persisted the
 tombstone and finished without duplicating inbox receipts. The owner adapter
 also projected only the remaining published copy to Search. This verifies
 the embedded contract, not remote browse, a production rollout or generated
-scaffolding. Next in the queue is Inventory and Pricing → Index.
+scaffolding.
+
+### Inventory and Pricing → Index
+
+Inventory supplies stock revisions, channel quantities and retained deletions.
+Pricing supplies admitted base prices or explicit absence for the exact tenant,
+Channel and currency. Distribution maps these facts and preserves their source
+identities; Index owns the atomic write of each projection batch and its
+inbox receipts. The scheduled Pricing refresh uses the same apply boundary
+as the explicit refresh. It completes Pricing work only after each configured
+scope verifies and commits the exact current Index rows or tombstones. An
+earlier terminal receipt, by itself, cannot complete a pending refresh.
+The Pricing lease and revision-checked completion remain with Pricing.
+
+These are non-serving projection and comparison contracts. They do not
+replace synchronous owner reads, promote cross-database storefront reads, or
+change stock, pricing, or checkout rules. See the [Inventory bridge](../../crates/modules/rustok-distribution/docs/inventory-index.md)
+for the replay and separate-store publication boundaries.
+
+The local suite passed 17 Inventory tests, including four against disposable
+PostgreSQL 18. Inventory replay resumed after worker restart; delayed changes
+and deletions excluded old stock from pages and exact totals. Nine Pricing
+cases on PostgreSQL covered scoped prices and tombstones, stale prices before
+ordering/counting, the selected storage identity and sweep cursor recovery.
+A failed second price scope left work pending. When the already-applied first
+scope no longer matched its receipt, retry still did not complete that work.
+Restoring the exact copy let retry commit the remaining scope and acknowledge.
+Three PostgreSQL regressions passed for same-Variant price ordering, independent
+store stock/price comparison before pagination, and native Search rebuild and
+events. The server sweep wiring was traced; no live rollout or remote serving
+was enabled. The last open binding is Marketplace Listing → Index.
 
 ### Order and dependencies
 

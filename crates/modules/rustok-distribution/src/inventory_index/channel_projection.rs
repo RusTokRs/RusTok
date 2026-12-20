@@ -9,8 +9,8 @@ use rustok_index::{
     DomainError, EntityKey, EntityName, FieldCardinality, FieldName, IndexField, IndexMutation,
     IndexRecord, IndexSchema, IndexValue, IndexValueType, LocaleMode, ModuleName,
     MutationApplyOutcome, MutationDelivery, PostgresIndexQueryAdmissionCatalog,
-    PostgresMutationStore, PostgresQueryEntityAdmission, PostgresSchemaRegistrationStore,
-    SchemaRef, SchemaRegistry, SchemaVersion, lock_index_storage_identity,
+    PostgresMutationStore, PostgresQueryEntityAdmission, SchemaRef, SchemaRegistry, SchemaVersion,
+    lock_index_storage_identity,
 };
 use rustok_inventory::source_history::{
     InventoryChannelBackfill, InventoryChannelBackfillKey, InventoryChannelBackfillState,
@@ -305,24 +305,28 @@ pub(super) async fn refresh_batch(
             registry
                 .register_batch([schema.clone()])
                 .map_err(|_| E::Index)?;
-            PostgresSchemaRegistrationStore::new(db.clone())
-                .register_in_mutation_transaction(&tx, tenant, &schema)
-                .await
-                .map_err(|_| E::Index)?;
-            let store = PostgresMutationStore::new(db.clone());
-            let mut outcomes = Vec::new();
+            let mut deliveries = Vec::new();
             for (channel_id, channel, observations) in batches {
                 for observation in observations {
-                    let delivery =
-                        stock_delivery(tenant, &schema, channel_id, channel, &observation)?;
-                    outcomes.push(
-                        store
-                            .apply_in_transaction(&tx, &registry, &delivery)
-                            .await
-                            .map_err(|_| E::Index)?,
-                    );
+                    deliveries.push(stock_delivery(
+                        tenant,
+                        &schema,
+                        channel_id,
+                        channel,
+                        &observation,
+                    )?);
                 }
             }
+            let outcomes = PostgresMutationStore::new(db.clone())
+                .apply_projection_batch_in_transaction(
+                    &tx,
+                    &registry,
+                    tenant,
+                    &schema.reference,
+                    &deliveries,
+                )
+                .await
+                .map_err(|_| E::Index)?;
             if let Some(checkpoint) = checkpoint {
                 checkpoint.advance(next).await?;
             }
@@ -424,20 +428,16 @@ pub async fn publish_channel_stock_to_separate_store(
             let index_tx = index.begin().await?;
             let write = async {
                 scope.lock_target(&index_tx).await?;
-                PostgresSchemaRegistrationStore::new(index.clone())
-                    .register_in_mutation_transaction(&index_tx, scope.tenant, &schema)
+                let outcomes = PostgresMutationStore::new(index.clone())
+                    .apply_projection_batch_in_transaction(
+                        &index_tx,
+                        &registry,
+                        scope.tenant,
+                        &schema.reference,
+                        &deliveries,
+                    )
                     .await
                     .map_err(|_| E::Index)?;
-                let store = PostgresMutationStore::new(index.clone());
-                let mut outcomes = Vec::with_capacity(deliveries.len());
-                for delivery in &deliveries {
-                    outcomes.push(
-                        store
-                            .apply_in_transaction(&index_tx, &registry, delivery)
-                            .await
-                            .map_err(|_| E::Index)?,
-                    );
-                }
                 if !PostgresMutationStore::lock_current_deliveries_in_transaction(
                     &index_tx,
                     &registry,

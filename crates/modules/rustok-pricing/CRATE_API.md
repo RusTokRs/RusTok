@@ -49,8 +49,10 @@
   even for an absent price. A reader cannot replace the scope or rows of that
   snapshot before passing it to the non-serving Index adapter.
   The embedded reconciler can intersect that snapshot with pending Pricing work,
-  and complete the exact revisions only after all configured Index contexts
-  commit. The admitted scope set must exactly match preprovisioned PostgreSQL
+  and complete the exact revisions only after every configured Index context
+  verifies and commits the exact current rows or tombstones. Replaying a
+  terminal Index receipt does not prove that the revision is still current.
+  The admitted scope set must exactly match preprovisioned PostgreSQL
   configuration and Index storage identity; completion fences both. These
   methods do not expose global SKU enumeration, a transport port,
   a new claim or an event contract. The embedded discoverer pages the

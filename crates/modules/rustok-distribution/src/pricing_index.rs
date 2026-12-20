@@ -9,8 +9,8 @@ use rustok_index::{
     DomainError, EntityKey, EntityName, FieldCardinality, FieldName, IndexField, IndexMutation,
     IndexRecord, IndexSchema, IndexSourceEventIdError, IndexValue, IndexValueType, LocaleMode,
     ModuleName, MutationApplyOutcome, MutationDelivery, MutationStorageError,
-    PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRef, SchemaRegistry,
-    SchemaVersion, derive_index_schema_source_event_id,
+    PostgresMutationStore, ProjectionBatchError, SchemaRef, SchemaRegistry, SchemaVersion,
+    derive_index_schema_source_event_id,
 };
 use rustok_index::{IndexStorageIdentityError, lock_index_storage_identity};
 use rustok_pricing::{
@@ -74,6 +74,10 @@ pub enum BasePriceIndexApplyError {
     Destination(#[from] IndexStorageIdentityError),
     #[error("base-price Index schema registration failed")]
     Registration(#[source] rustok_index::SchemaRegistrationError),
+    #[error("base-price Index batch is outside the configured tenant or schema")]
+    InvalidProjectionScope,
+    #[error("base-price Index projection is no longer current")]
+    ProjectionNotCurrent,
     #[error("base-price Index transaction failed")]
     Database(#[from] DbErr),
 }
@@ -86,7 +90,9 @@ pub enum BasePriceIndexRefreshError {
     InvalidScope,
     #[error("Pricing scopes disagree on tenant, Variant membership or revision")]
     InconsistentScopes,
-    #[error("an Index scope already has a newer price revision; Pricing was not acknowledged")]
+    #[error(
+        "an Index scope does not contain the exact price revision; Pricing was not acknowledged"
+    )]
     NewerIndexRevision,
     #[error("base-price Index refresh deadline elapsed")]
     Deadline,
@@ -344,18 +350,19 @@ async fn refresh_base_price_index_rows(
     }
     if !pending.is_empty() {
         for snapshot in &snapshots {
-            let outcomes = apply_base_price_index_rows(
+            match apply_base_price_index_rows(
                 db,
                 snapshot,
                 Some(&pending),
                 Some(configuration.index_storage_id()),
             )
-            .await?;
-            if outcomes
-                .iter()
-                .any(|outcome| matches!(outcome, MutationApplyOutcome::StaleIgnored { .. }))
+            .await
             {
-                return Err(BasePriceIndexRefreshError::NewerIndexRevision);
+                Ok(_) => {}
+                Err(BasePriceIndexApplyError::ProjectionNotCurrent) => {
+                    return Err(BasePriceIndexRefreshError::NewerIndexRevision);
+                }
+                Err(error) => return Err(error.into()),
             }
         }
     }
@@ -486,16 +493,33 @@ async fn apply_base_price_index_rows(
         tx.rollback().await?;
         return Err(error.into());
     }
-    match apply_price_deliveries_in_transaction(
-        db,
-        &tx,
-        snapshot.tenant_id(),
-        &schema,
-        &registry,
-        &deliveries,
-    )
-    .await
-    {
+    let result = async {
+        let outcomes = apply_price_deliveries_in_transaction(
+            db,
+            &tx,
+            snapshot.tenant_id(),
+            &schema,
+            &registry,
+            &deliveries,
+        )
+        .await?;
+        // Completion needs current materialization, not just a receipt for
+        // an earlier application. Standalone snapshot apply still returns
+        // duplicate and stale outcomes to its caller without acknowledging work.
+        if pending.is_some()
+            && !PostgresMutationStore::lock_current_deliveries_in_transaction(
+                &tx,
+                &registry,
+                &deliveries,
+            )
+            .await?
+        {
+            return Err(BasePriceIndexApplyError::ProjectionNotCurrent);
+        }
+        Ok(outcomes)
+    }
+    .await;
+    match result {
         Ok(outcomes) => {
             tx.commit().await?;
             Ok(outcomes)
@@ -515,20 +539,20 @@ async fn apply_price_deliveries_in_transaction(
     registry: &SchemaRegistry,
     deliveries: &[MutationDelivery],
 ) -> Result<Vec<MutationApplyOutcome>, BasePriceIndexApplyError> {
-    PostgresSchemaRegistrationStore::new(db.clone())
-        .register_in_mutation_transaction(transaction, tenant_id, schema)
+    PostgresMutationStore::new(db.clone())
+        .apply_projection_batch_in_transaction(
+            transaction,
+            registry,
+            tenant_id,
+            &schema.reference,
+            deliveries,
+        )
         .await
-        .map_err(BasePriceIndexApplyError::Registration)?;
-    let store = PostgresMutationStore::new(db.clone());
-    let mut outcomes = Vec::with_capacity(deliveries.len());
-    for delivery in deliveries {
-        outcomes.push(
-            store
-                .apply_in_transaction(transaction, registry, delivery)
-                .await?,
-        );
-    }
-    Ok(outcomes)
+        .map_err(|error| match error {
+            ProjectionBatchError::InvalidScope => BasePriceIndexApplyError::InvalidProjectionScope,
+            ProjectionBatchError::Schema(error) => BasePriceIndexApplyError::Registration(error),
+            ProjectionBatchError::Mutation(error) => BasePriceIndexApplyError::Mutation(error),
+        })
 }
 
 fn snapshot_price_deliveries(

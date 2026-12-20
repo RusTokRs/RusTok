@@ -120,7 +120,7 @@ pub use drift_snapshot_reader::{
 pub use localized_browse::{LocalizedBrowseCandidate, scan_localized_browse_candidates};
 pub use mutation_store::{
     MutationApplyOutcome, MutationDelivery, MutationStorageError, PostgresMutationStore,
-    SourceRefreshBatchError,
+    ProjectionBatchError, SourceRefreshBatchError,
 };
 pub use partition_admission::{
     PartitionAdmissionError, PartitionAdmissionOutcome, PartitionAdmissionPolicy,

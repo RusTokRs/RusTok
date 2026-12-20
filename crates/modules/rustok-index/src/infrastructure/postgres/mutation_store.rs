@@ -175,6 +175,16 @@ pub enum SourceRefreshBatchError {
     Mutation(#[from] MutationStorageError),
 }
 
+#[derive(Debug, Error)]
+pub enum ProjectionBatchError {
+    #[error("projection batch has an unknown schema or a mutation outside its tenant or schema")]
+    InvalidScope,
+    #[error(transparent)]
+    Schema(#[from] SchemaRegistrationError),
+    #[error(transparent)]
+    Mutation(#[from] MutationStorageError),
+}
+
 #[derive(Clone)]
 pub struct PostgresMutationStore {
     db: DatabaseConnection,
@@ -224,6 +234,45 @@ impl PostgresMutationStore {
             self.apply(registry, &delivery).await?;
         }
         Ok(())
+    }
+
+    /// Registers the selected schema and applies its bounded projection batch
+    /// with inbox receipts in a caller-owned PostgreSQL transaction. The caller
+    /// binds the destination and rolls back on error. Empty batches register
+    /// only the schema. A duplicate receipt is not a freshness proof; callers
+    /// that acknowledge current materialization must also check current deliveries.
+    pub async fn apply_projection_batch_in_transaction(
+        &self,
+        transaction: &DatabaseTransaction,
+        registry: &SchemaRegistry,
+        tenant_id: Uuid,
+        schema_ref: &SchemaRef,
+        deliveries: &[MutationDelivery],
+    ) -> Result<Vec<MutationApplyOutcome>, ProjectionBatchError> {
+        let schema = registry
+            .get(schema_ref)
+            .ok_or(ProjectionBatchError::InvalidScope)?;
+        for delivery in deliveries {
+            let mutation = delivery.mutation();
+            let key = mutation.key();
+            if key.tenant_id != tenant_id || &key.schema != schema_ref {
+                return Err(ProjectionBatchError::InvalidScope);
+            }
+            registry
+                .validate_mutation(mutation)
+                .map_err(MutationStorageError::from)?;
+        }
+        PostgresSchemaRegistrationStore::new(self.db.clone())
+            .register_in_mutation_transaction(transaction, tenant_id, &schema.schema)
+            .await?;
+        let mut outcomes = Vec::with_capacity(deliveries.len());
+        for delivery in deliveries {
+            outcomes.push(
+                self.apply_in_transaction(transaction, registry, delivery)
+                    .await?,
+            );
+        }
+        Ok(outcomes)
     }
 
     pub async fn apply(

@@ -6717,6 +6717,28 @@ mod m8_base_price {
         writer.execute_unprepared(
             "DROP TRIGGER fail_eur_price_refresh ON index_entities; DROP FUNCTION fail_eur_price_refresh()"
         ).await?;
+        // The previous USD scope has a terminal receipt at revision 7.
+        // Model a destination that has since advanced independently: the old
+        // receipt cannot prove that the configured projection is still current.
+        let usd_key = key("USD");
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE index_entities SET source_version = 8 WHERE entity_id = '{usd_key}'"
+            ))
+            .await?;
+        assert!(matches!(
+            refresh().await,
+            Err(BasePriceIndexRefreshError::NewerIndexRevision)
+        ));
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(7)
+        );
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE index_entities SET source_version = 7 WHERE entity_id = '{usd_key}'"
+            ))
+            .await?;
         assert_eq!(
             refresh().await?,
             BasePriceIndexRefreshReport {
