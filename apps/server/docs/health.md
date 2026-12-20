@@ -419,6 +419,13 @@ Expected behavior:
 - `POST /v2/catalog/publish`, `POST /v2/catalog/publish/{request_id}/validate`, `POST /v2/catalog/publish/{request_id}/stages`, `POST /v2/catalog/publish/{request_id}/request-changes`, `POST /v2/catalog/publish/{request_id}/hold`, `POST /v2/catalog/publish/{request_id}/resume`, `POST /v2/catalog/runner/claim`, `POST /v2/catalog/owner-transfer` and `POST /v2/catalog/yank` should not be available and normally give `404`;
 - `GET /api/graphql`, `GET /api/auth/me`, `GET /admin` should not be available and normally give `404`.
 
+Marketplace hosts follow `X-Total-Count` using `limit` and `offset` when
+reading an external catalog. A registry without this header is treated as
+returning a complete, single-page catalog. The entire catalog read shares one
+request deadline and one response byte budget, and is limited to 16 pages.
+Incomplete or inconsistent page sequences are not cached; the host reports
+that provider as degraded and keeps serving its local catalog.
+
 For automated local checking, the same runtime contract is covered in
 `scripts/verify/verify-deployment-profiles.sh` and `scripts/verify/verify-deployment-profiles.ps1`.
 If you need to run the same smoke against an external dedicated host, these same scripts now
