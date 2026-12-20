@@ -231,7 +231,8 @@ test('a topic card opens its replies without losing the list return query', () =
   assert.match(feed, /topicHref && topic\.replyCount > 0/);
   assert.match(feed, /href=\{\`\$\{topicHref\}#\$\{THREAD_REPLIES\}\`\}/);
   const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
-  assert.match(detail, /<h2 id=\{THREAD_REPLIES\}[^>]*>[^<]*<\/h2>\s*\{replies\.length > 0 &&/);
+  assert.match(detail, /<h2 id=\{THREAD_REPLIES\}[^>]*>/);
+  assert.match(detail, /visibleReplies\.map\(\(reply, idx\) =>/);
 });
 
 test('the solved badge opens the accepted reply and preserves the return feed', () => {

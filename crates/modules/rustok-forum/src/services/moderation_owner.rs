@@ -614,9 +614,11 @@ impl ModerationService {
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.clear_solution_with_optional_audience_context(tenant_id, topic_id, security, None, None)
-            .await
-            .map(|_| ())
+        self.clear_solution_with_optional_audience_context(
+            tenant_id, topic_id, security, None, None,
+        )
+        .await
+        .map(|_| ())
     }
 
     #[instrument(skip(self, security, context))]
