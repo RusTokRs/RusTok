@@ -162,6 +162,7 @@ mod m20261214_000333_native_drain_decision_expiry;
 mod m20261214_000334_native_serving_activations;
 mod m20261214_000335_native_activation_continuity;
 mod m20261219_000336_rollout_hold_operation_index;
+mod m20261219_000337_fence_data_object_gc_retention;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -331,6 +332,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261214_000334_native_serving_activations::Migration),
         Box::new(m20261214_000335_native_activation_continuity::Migration),
         Box::new(m20261219_000336_rollout_hold_operation_index::Migration),
+        Box::new(m20261219_000337_fence_data_object_gc_retention::Migration),
     ]
 }
 

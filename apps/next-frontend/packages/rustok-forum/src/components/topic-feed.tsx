@@ -19,8 +19,8 @@ import { useComposer } from '../context/composer-context';
 import { TopicStatusLabel } from './topic-status-label';
 import { useTranslations } from '@rustok/next-fluent';
 
-import type { TopicFilterTab } from './topic-feed-selection';
-import { forumTopicFeedHref } from './category-route';
+import { hasTopicFeedNarrowing, type TopicFilterTab } from './topic-feed-selection';
+import { forumFeedHref, forumTopicFeedHref } from './category-route';
 
 interface TopicFeedProps {
   /** The first page is still in flight; the empty state must not claim there is nothing. */
@@ -33,6 +33,10 @@ interface TopicFeedProps {
   activeTab: TopicFilterTab;
   searchQuery: string;
   searchHref?: string;
+  feedHref: string;
+  clearSearchHref?: string;
+  clearTagHref?: string;
+  resetFiltersHref?: string;
   tagId?: string;
   onSearchChange: (query: string) => void;
   onTabChange: (tab: TopicFilterTab) => void;
@@ -53,6 +57,10 @@ export function TopicFeed({
   activeTab,
   searchQuery,
   searchHref,
+  feedHref,
+  clearSearchHref,
+  clearTagHref,
+  resetFiltersHref,
   tagId,
   onSearchChange,
   onTabChange,
@@ -70,10 +78,19 @@ export function TopicFeed({
   const unreadCountTotal = activeTab === 'unread' ? topics.length : 0;
   const solvedCountTotal = activeTab === 'solved' ? topics.length : 0;
 
+  const hasSearch = Boolean(searchQuery.trim());
+  const canResetLocalFilters = hasTopicFeedNarrowing(activeTab, searchQuery);
+  const hasSpecificMatchFilter = activeTab === 'unread'
+    ? Boolean(hasSearch || tagId)
+    : hasTopicFeedNarrowing(activeTab, searchQuery, tagId);
+
   const handleResetFilters = () => {
     onTabChange('latest');
     onSearchChange('');
   };
+
+  const clearSearchClass = "absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground transition hover:text-foreground";
+  const resetClass = "mt-4 inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted";
 
   return (
     <section className="space-y-4 rounded-[1.75rem] border border-border bg-card p-6 shadow-sm">
@@ -179,14 +196,18 @@ export function TopicFeed({
             onChange={(e) => onSearchChange(e.target.value)}
             aria-label={forum('searchPlaceholder')}
             placeholder={forum('searchPlaceholder')}
-            className="w-full rounded-2xl border border-border bg-background/80 py-1.5 pl-9 pr-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden"
+            className="w-full rounded-2xl border border-border bg-background/80 py-1.5 pl-9 pr-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden [&::-webkit-search-cancel-button]:hidden"
           />
-          {searchQuery && (
+          {clearSearchHref ? (
+            <Link href={clearSearchHref} replace={true} aria-label={forum('clearSearch')} className={clearSearchClass}>
+              <X className="h-3 w-3" />
+            </Link>
+          ) : searchQuery && (
             <button
               type="button"
               aria-label={forum('clearSearch')}
               onClick={() => onSearchChange('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground transition hover:text-foreground"
+              className={clearSearchClass}
             >
               <X className="h-3 w-3" />
             </button>
@@ -213,7 +234,7 @@ export function TopicFeed({
         <div className="rounded-[1.5rem] border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
           {forum('errorLoad')}
         </div>
-      ) : topics.length === 0 && (Boolean(searchQuery.trim()) || activeTab === 'solved') ? (
+      ) : topics.length === 0 && hasSpecificMatchFilter ? (
         <div className="rounded-[1.5rem] border border-dashed border-border p-8 text-center">
           <h4 className="text-base font-semibold text-card-foreground">
             {forum('noMatchingDiscussions')}
@@ -221,13 +242,16 @@ export function TopicFeed({
           <p className="mt-2 text-sm text-muted-foreground">
             {forum('noMatchingDiscussionsHint')}
           </p>
-          <button
-            type="button"
-            onClick={handleResetFilters}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
-          >
-            {forum('clearFilters')}
-          </button>
+          <div className="flex flex-wrap justify-center gap-x-3">
+            {clearTagHref && <Link href={clearTagHref} className={resetClass}>{forum('clearTag')}</Link>}
+            {canResetLocalFilters && (resetFiltersHref ? (
+              <Link href={resetFiltersHref} replace={true} className={resetClass}>{forum('clearFilters')}</Link>
+            ) : (
+              <button type="button" onClick={handleResetFilters} className={resetClass}>
+                {forum('clearFilters')}
+              </button>
+            ))}
+          </div>
         </div>
       ) : activeTab === 'unread' && topics.length === 0 ? (
         <div className="rounded-[1.5rem] border border-dashed border-border p-8 text-center">
@@ -337,6 +361,22 @@ export function TopicFeed({
                       )}
                     </div>
 
+                    {topic.tagTerms.length > 0 && (
+                      <ul lang={locale} className="flex flex-wrap gap-1.5">
+                        {topic.tagTerms.map(({ id, name }) => (
+                          <li key={id} className="min-w-0">
+                            <Link
+                              href={forumFeedHref(feedHref, id, searchQuery, activeTab)}
+                              aria-current={id === tagId ? 'true' : undefined}
+                              onClick={event => event.stopPropagation()}
+                              dir="auto"
+                              title={name}
+                              className="block max-w-40 truncate rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary aria-[current=true]:border-primary aria-[current=true]:text-primary"
+                            >#{name}</Link>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     <AuthorBadge authorId={topic.authorId} />
                   </div>
 

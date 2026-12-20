@@ -11,6 +11,9 @@ import {
   fetchStorefrontReplies,
   forumFeedReturnHref,
   forumTopicFeedHref,
+  normalizeForumFeedTab,
+  normalizeForumSearch,
+  normalizeForumTagId,
   resolveStorefrontTopicRoute,
 } from '@rustok/forum-frontend';
 import { getStorefrontTenantId, getStorefrontTenantSlug } from '@/shared/api/modules';
@@ -115,11 +118,14 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
   // one post; the view validates the id and resolves the anchor.
   const query = await searchParams;
   const replyParam = typeof query.reply === 'string' ? query.reply : null;
+  const categoryFilters = {
+    tag: normalizeForumTagId(typeof query.feedTag === 'string' ? query.feedTag : undefined),
+    search: normalizeForumSearch(typeof query.feedSearch === 'string' ? query.feedSearch : undefined),
+    tab: normalizeForumFeedTab(typeof query.feedTab === 'string' ? query.feedTab : undefined),
+  };
   const feedContext = {
     category: typeof query.feedCategory === 'string' ? query.feedCategory : undefined,
-    tag: typeof query.feedTag === 'string' ? query.feedTag : undefined,
-    search: typeof query.feedSearch === 'string' ? query.feedSearch : undefined,
-    tab: typeof query.feedTab === 'string' ? query.feedTab : undefined,
+    ...categoryFilters,
   };
   const tenantSlug = getStorefrontTenantSlug();
   const tenantId = getStorefrontTenantId();
@@ -181,6 +187,7 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
           locale={locale}
           indexHref={indexHref}
           returnHref={forumFeedReturnHref(indexHref, feedContext)}
+          categoryFilters={categoryFilters}
           topicId={topic.id}
           initialTopic={topic}
           initialReplies={repliesData.items}

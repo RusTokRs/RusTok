@@ -894,8 +894,9 @@ async fn recovery_postgres_acceptance_revision_and_expiry() -> TestResult<()> {
             let events = crate::services::event_bus::transactional_event_bus_from_context(&ctx);
             assert_eq!(
                 events
-                    .publish_contract_once_in_tx(&tx, duplicate_envelope(user.tenant_id, expired)?,)
-                    .await?,
+                    .publish_contract_once_in_tx(&tx, duplicate_envelope(user.tenant_id, expired)?)
+                    .await
+                    .map_err(|error| format!("publish expired recovery email event: {error:?}"))?,
                 expired
             );
             tx.commit().await?;
@@ -933,7 +934,10 @@ async fn recovery_postgres_acceptance_revision_and_expiry() -> TestResult<()> {
                         &tx,
                         duplicate_envelope(user.tenant_id, expired_current)?,
                     )
-                    .await?,
+                    .await
+                    .map_err(|error| format!(
+                        "publish current expired recovery email event: {error:?}"
+                    ))?,
                 expired_current
             );
             tx.commit().await?;

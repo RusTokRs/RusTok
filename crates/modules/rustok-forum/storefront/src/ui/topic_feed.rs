@@ -5,7 +5,10 @@ use rustok_ui_core::UiRouteContext;
 use super::composer::ComposerSignal;
 use super::member_card::ForumAuthorBadge;
 use crate::core::ForumTopicFeedMode;
-use crate::core::{forum_storefront_topic_card_view_model, forum_storefront_topic_feed_href};
+use crate::core::{
+    forum_storefront_feed_href, forum_storefront_topic_card_view_model,
+    forum_storefront_topic_feed_href,
+};
 use crate::i18n::{count_message, slug_message, t};
 use crate::model::{ForumTopicPage, ForumTopicSelection};
 use crate::transport::ForumAuth;
@@ -25,6 +28,9 @@ pub fn ForumTopicFeed(
     on_load_more: Callback<()>,
     selection: RwSignal<ForumTopicSelection>,
     applied_selection: ForumTopicSelection,
+    feed_href: String,
+    clear_tag_href: Option<String>,
+    reset_filters_href: Memo<Option<String>>,
 ) -> impl IntoView {
     let scope = use_context::<ForumAuth>();
     let composer = use_context::<ComposerSignal>();
@@ -37,8 +43,17 @@ pub fn ForumTopicFeed(
         .unwrap_or_else(|| "forum".to_string());
     let module_route_base = route_context.module_route_base(route_segment.as_str());
 
-    let feed_tag = applied_selection.tag_id.map(|id| id.to_string());
-    let feed_tab = applied_selection.mode().query_value();
+    let active_tag = applied_selection.tag_id;
+    let feed_tag = active_tag.map(|id| id.to_string());
+    let mode = applied_selection.mode();
+    let can_reset_local_filters = matches!(
+        mode,
+        ForumTopicFeedMode::Solved | ForumTopicFeedMode::Unread
+    ) || applied_selection
+        .search
+        .as_deref()
+        .is_some_and(|query| !query.trim().is_empty());
+    let feed_tab = mode.query_value();
     let feed_search = applied_selection.search;
     let feed_label = t(locale.as_deref(), "forum.feed.label", "Topic feed");
     let feed_title = t(locale.as_deref(), "forum.feed.title", "Discussions");
@@ -53,6 +68,7 @@ pub fn ForumTopicFeed(
         "No topics match the selected feed or search.",
     );
     let clear_label = t(locale.as_deref(), "forum.feed.clear", "Clear filters");
+    let clear_tag_label = t(locale.as_deref(), "forum.feed.clearTag", "Clear tag");
     let new_topic_label = t(locale.as_deref(), "forum.feed.newTopic", "New topic");
     let pinned_label = t(locale.as_deref(), "forum.topic.pinned", "Pinned");
     let locked_label = t(locale.as_deref(), "forum.topic.locked", "Locked");
@@ -128,18 +144,22 @@ pub fn ForumTopicFeed(
                                 <p class="mt-2 text-sm text-muted-foreground">
                                     {empty_body.clone()}
                                 </p>
-                                <button
-                                    type="button"
-                                    class="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
-                                    on:click=move |_| {
-                                        selection.update(|value| {
-                        value.search = None;
-                        value.set_mode(ForumTopicFeedMode::Latest);
-                    });
-                                    }
-                                >
-                                    {clear_label.clone()}
-                                </button>
+                                <div class="mt-4 flex flex-wrap justify-center gap-3">
+                                    {clear_tag_href.clone().map(|href| view! {
+                                        <a
+                                            href=href
+                                            class="inline-flex items-center rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
+                                        >{clear_tag_label.clone()}</a>
+                                    })}
+                                    {can_reset_local_filters.then(|| view! {
+                                        <ForumFilterReset
+                                            href=reset_filters_href
+                                            label=clear_label.clone()
+                                            class="inline-flex items-center rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
+                                            on_reset=Callback::new(move |_| reset_local_filters(selection))
+                                        />
+                                    })}
+                                </div>
                             </div>
                         }.into_any();
                     }
@@ -148,6 +168,7 @@ pub fn ForumTopicFeed(
                         <div class="space-y-3">
                             {list.into_iter().map(|item| {
                                 let author_id = item.author_id.clone();
+                                let tag_lang = forum_storefront_content_lang(feed_locale.as_deref().unwrap_or_default());
                                 let slug_label = slug_message(
                                     feed_locale.as_deref(),
                                     "forum.topic.slug",
@@ -180,13 +201,10 @@ pub fn ForumTopicFeed(
                                     updated_unread_label.clone()
                                 };
                                 view! {
-                                    <a
-                                        class=format!(
-                                            "block rounded-[1.5rem] border p-5 transition {}",
-                                            card.container_class
-                                        )
-                                        href=href
-                                    >
+                                    <article class=format!(
+                                        "relative isolate rounded-[1.5rem] border p-5 transition {}",
+                                        card.container_class
+                                    )>
                                         <div class="flex flex-wrap items-start justify-between gap-4">
                                             <div class="space-y-3">
                                                 <div class="flex flex-wrap items-center gap-2">
@@ -241,13 +259,38 @@ pub fn ForumTopicFeed(
                                                         lang=content_lang
                                                         dir="auto"
                                                         class="text-lg font-semibold text-foreground"
-                                                    >{card.title}</h4>
+                                                    >
+                                                        // Stretch the topic link to the card, underneath the separate tag links.
+                                                        <a href=href class="hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-primary after:absolute after:inset-0">
+                                                            {card.title}
+                                                        </a>
+                                                    </h4>
                                                     <p
                                                         data-forum-route-identifier=""
                                                         dir="ltr"
                                                         class="mt-1 text-sm text-muted-foreground"
                                                     >{card.slug_label}</p>
                                                 </div>
+                                                {(!item.tag_terms.is_empty()).then(|| view! {
+                                                    <ul lang=tag_lang class="flex flex-wrap gap-1.5">
+                                                        {item.tag_terms.into_iter().map(|tag| {
+                                                            let href = forum_storefront_feed_href(
+                                                                &feed_href, Some(tag.id), feed_search.as_deref(), feed_tab,
+                                                            );
+                                                            view! {
+                                                                <li class="min-w-0">
+                                                                    <a
+                                                                        href=href
+                                                                        aria-current=(active_tag == Some(tag.id)).then_some("true")
+                                                                        dir="auto"
+                                                                        title=tag.name.clone()
+                                                                        class="relative z-10 block max-w-40 truncate rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary aria-[current=true]:border-primary aria-[current=true]:text-primary"
+                                                                    >{format!("#{}", tag.name)}</a>
+                                                                </li>
+                                                            }
+                                                        }).collect_view()}
+                                                    </ul>
+                                                })}
                                                 <ForumAuthorBadge author_id />
                                             </div>
                                             <div class="text-right">
@@ -257,7 +300,7 @@ pub fn ForumTopicFeed(
                                                 <p class="mt-1 text-2xl font-semibold text-foreground">{card.reply_count}</p>
                                             </div>
                                         </div>
-                                    </a>
+                                    </article>
                                 }
                                 .into_any()
                             }).collect_view()}
@@ -321,11 +364,37 @@ pub fn ForumTopicFeed(
     }.into_any()
 }
 
+fn reset_local_filters(selection: RwSignal<ForumTopicSelection>) {
+    selection.update(|value| {
+        value.search = None;
+        value.set_mode(ForumTopicFeedMode::Latest);
+    });
+}
+
+#[component]
+fn ForumFilterReset(
+    href: Memo<Option<String>>,
+    label: String,
+    class: &'static str,
+    on_reset: Callback<()>,
+) -> impl IntoView {
+    move || match href.get() {
+        Some(href) => view! { <a href=href class=class>{label.clone()}</a> }.into_any(),
+        None => view! {
+            <button type="button" class=class on:click=move |_| on_reset.run(())>
+                {label.clone()}
+            </button>
+        }
+        .into_any(),
+    }
+}
+
 /// Kept outside the reloading result subtree so typing never remounts the input.
 #[component]
 pub fn ForumFeedControls(
     selection: RwSignal<ForumTopicSelection>,
     read_state_available: ReadSignal<bool>,
+    reset_filters_href: Memo<Option<String>>,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let search_label = t(locale.as_deref(), "forum.feed.search", "Search discussions");
@@ -378,14 +447,15 @@ pub fn ForumFeedControls(
             />
             <button type="submit" class="rounded-xl border border-border px-3 py-2 text-sm">{search_label}</button>
             </form>
-            <button
-                type="button"
-                on:click=move |_| {
-                    set_search_draft.set(String::new());
-                    selection.set(ForumTopicSelection::default());
-                }
+            <ForumFilterReset
+                href=reset_filters_href
+                label=clear_label
                 class="rounded-xl border border-border px-3 py-2 text-sm"
-            >{clear_label}</button>
+                on_reset=Callback::new(move |_| {
+                    set_search_draft.set(String::new());
+                    reset_local_filters(selection);
+                })
+            />
         </div>
     }
 }

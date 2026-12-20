@@ -13,12 +13,10 @@ use std::time::Duration;
 use thiserror::Error;
 use uuid::Uuid;
 
-use sea_orm::ConnectionTrait;
-
 use crate::{
     ConflictFenceSet, GlobalSecurityEpoch, MigrationPreflightReceipt, ModuleCommandContext,
-    RetentionHoldLedger, RetentionHoldStore, RetentionTarget, SecurityEpochConflictError,
-    SecurityEpochRegistry, UpdateMode,
+    RetentionHoldLedger, RetentionTarget, SecurityEpochConflictError, SecurityEpochRegistry,
+    UpdateMode,
 };
 
 /// Lifecycle states of a durable module transition.
@@ -338,23 +336,6 @@ impl ModuleTransitionCoordinator {
         self.checkpoint.state = ModuleTransitionState::Observing { timeout_at };
         self.checkpoint.updated_at = Utc::now();
         Ok(())
-    }
-
-    /// Advances to activating by asynchronously querying the database for active retention holds.
-    pub async fn advance_to_activating_with_db<C: ConnectionTrait>(
-        &mut self,
-        db: &C,
-        security_registry: &SecurityEpochRegistry,
-        observation_duration: Duration,
-    ) -> Result<(), TransitionCoordinatorError> {
-        let ledger = RetentionHoldStore::load_active_ledger(db)
-            .await
-            .map_err(|e| TransitionCoordinatorError::PreflightFailed(e.to_string()))?;
-        self.advance_to_activating_with_ledger(
-            security_registry,
-            Some(&ledger),
-            observation_duration,
-        )
     }
 
     /// Records a completed direct-predecessor recovery.

@@ -5,17 +5,26 @@ Next.js storefront package for RusToK community forum discussions, topic feeds, 
 ## Features
 
 A tagged feed can be narrowed by category or subcategory. Category links and
-alias redirects retain the validated tag and search query. Clearing the tag
+alias redirects retain the validated tag, search query, and selected tab. Clearing the tag
 leaves the current category and search query intact.
 
-“Link to this search” reopens the query and retains the current category and
-tag, if selected. The URL does not carry the reader's personal read state or
+“Link to this search” reopens the query and retains the current category,
+tag, and feed tab, if selected. The URL does not carry the reader's personal read state or
 a page cursor. Results are filtered for the viewer who opens the link.
+Clearing the link’s search filters removes them from the address and keeps
+the selected category and tag. A filtered list with no matches offers to
+clear the tag separately, leaving the other filters in place. Topic cards
+show up to five localized tag links. Selecting a tag there replaces the current
+tag while keeping the list's category, search, and tab. The topic still shows
+all of its tags. Tags inside an open topic replace the tag in the destination
+used by “Back to discussions”. A topic opened directly uses the forum-wide list.
 
 A topic opened from a filtered list carries the category, tag, search, and
 selected feed tab needed by “Back to discussions”. Unread state is resolved
 for the signed-in viewer, not copied from the original reader. This return context does not select the
-topic or a reply and is not included in the Next.js topic share action.
+topic or a reply and is not included in the Next.js topic share action. Links
+to a topic's category or ancestors switch to that category but keep the
+originating tag, search, and tab.
 
 - **Storefront Slot Registration:** Registers `forum-discussions` into `home:afterHero` slot (`order: 30`) via `@/modules/registry`.
 - **Hierarchical Categories:** Recursive category hierarchy with section total aggregation, category rail, and overview cards (`CategoryOverview`, `CategoryRail`).

@@ -149,6 +149,27 @@ impl PendingReadinessCheck {
         F: FnOnce() -> Fut + Send + 'static,
         Fut: std::future::Future<Output = std::result::Result<(), String>> + Send + 'static,
     {
+        Self::guarded_with_own_budget(circuits, name, kind, criticality, move || async move {
+            match tokio::time::timeout(HEALTH_CHECK_TIMEOUT, check()).await {
+                Ok(result) => result,
+                Err(_) => Err("health check timed out".to_string()),
+            }
+        })
+    }
+
+    /// Keep circuit accounting, but let a multi-stage check enforce its own
+    /// I/O timeouts. The overall readiness deadline still applies.
+    fn guarded_with_own_budget<F, Fut>(
+        circuits: &ReadinessCircuitRegistry,
+        name: impl Into<String>,
+        kind: &'static str,
+        criticality: DependencyCriticality,
+        check: F,
+    ) -> Self
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = std::result::Result<(), String>> + Send + 'static,
+    {
         let circuits = circuits.clone();
         let name = name.into();
         Self::new(name.clone(), kind, criticality, async move {
@@ -416,18 +437,7 @@ async fn collect_readiness(
                 move || async move { crate::services::email::check_email_backend(&ctx).await },
             ));
         }
-        {
-            let ctx = ctx.clone();
-            pending.push(PendingReadinessCheck::guarded(
-                &circuits,
-                "storage",
-                "dependency",
-                DependencyCriticality::NonCritical,
-                move || async move {
-                    crate::services::storage_health_probe::check_storage_backend(&ctx).await
-                },
-            ));
-        }
+        pending.push(pending_storage_check(&circuits, ctx.clone()));
     } else {
         checks.push(ReadinessCheck {
             name: "host_mode".to_string(),
@@ -491,6 +501,22 @@ async fn collect_readiness(
     .await
 }
 
+fn pending_storage_check(
+    circuits: &ReadinessCircuitRegistry,
+    ctx: ServerRuntimeContext,
+) -> PendingReadinessCheck {
+    // The storage probe separately bounds admission, write/read and cleanup.
+    // The standard two-second timer could publish a failure while a healthy
+    // owned probe was still verifying deletion of its staging object.
+    PendingReadinessCheck::guarded_with_own_budget(
+        circuits,
+        "storage",
+        "dependency",
+        DependencyCriticality::NonCritical,
+        move || async move { crate::services::storage_health_probe::check_storage_backend(&ctx).await },
+    )
+}
+
 async fn finish_readiness_checks(
     ctx: &ServerRuntimeContext,
     profile: ReadinessProfile,
@@ -543,11 +569,13 @@ async fn finish_readiness_checks(
 
     checks.push(runtime_shutdown_check(ctx));
 
-    module_checks.extend(
-        host_backed_modules
-            .iter()
-            .map(|slug| project_host_backed_module(slug, ctx.settings(), &checks)),
-    );
+    let active_delivery_profile = ctx
+        .shared_map::<Arc<crate::services::event_transport_factory::EventRuntime>, _>(|runtime| {
+            runtime.delivery_profile
+        });
+    module_checks.extend(host_backed_modules.iter().map(|slug| {
+        project_host_backed_module(slug, ctx.settings(), active_delivery_profile, &checks)
+    }));
 
     // Stable output is useful to operators and avoids completion-order churn.
     checks.sort_by(|left, right| left.name.cmp(&right.name));
@@ -568,8 +596,22 @@ async fn finish_readiness_checks(
 fn project_host_backed_module(
     slug: &str,
     settings: &RustokSettings,
+    active_delivery_profile: Option<EventDeliveryProfile>,
     checks: &[ReadinessCheck],
 ) -> ReadinessCheck {
+    if slug == "outbox" && active_delivery_profile == Some(EventDeliveryProfile::Iggy) {
+        // Only the live standalone Iggy runtime disables the SQL relay. A
+        // desired profile or a missing runtime is not evidence that it is inactive.
+        return ReadinessCheck {
+            name: "module:outbox".to_string(),
+            kind: "module",
+            criticality: DependencyCriticality::NonCritical,
+            status: ReadinessStatus::Ok,
+            latency_ms: 0,
+            reason: Some("outbox inactive on standalone Iggy delivery profile".to_string()),
+        };
+    }
+
     let mut required: Vec<&str> = match slug {
         "email" => vec!["email_backend"],
         "events" => vec!["event_transport"],
@@ -891,7 +933,7 @@ fn required_database_schema_tables(
         }
     }
 
-    if settings.features.search_indexing {
+    if !settings.runtime.is_registry_only() && settings.features.search_indexing {
         required_tables.push("search_documents");
     }
 
@@ -1352,10 +1394,7 @@ where
     {
         result.clone()
     } else {
-        let result = match tokio::time::timeout(HEALTH_CHECK_TIMEOUT, check_fn()).await {
-            Ok(result) => result,
-            Err(_) => Err("health check timed out".to_string()),
-        };
+        let result = check_fn().await;
         circuit.record_observation(&mut state, name, result.clone());
         result
     };
@@ -1959,6 +1998,52 @@ mod tests {
                     "registry-only host does not initialize storage"
                 );
             }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn storage_readiness_observes_cleanup_within_the_overall_deadline() {
+        use object_store::throttle::{ThrottleConfig, ThrottledStore};
+        use rustok_storage::StorageRuntime;
+
+        for (delete_delay, expected_status, expected_reason) in [
+            (Duration::from_millis(1250), ReadinessStatus::Ok, None),
+            (
+                Duration::from_secs(3),
+                ReadinessStatus::Degraded,
+                Some("storage health probe cleanup failed"),
+            ),
+        ] {
+            let ctx = ServerRuntimeContext::new(
+                sea_orm::DatabaseConnection::default(),
+                RustokSettings::default(),
+            );
+            let mut storage = StorageRuntime::in_memory();
+            storage.objects = Arc::new(ThrottledStore::new(
+                storage.objects,
+                ThrottleConfig {
+                    wait_put_per_call: Duration::from_millis(1250),
+                    wait_delete_per_call: delete_delay,
+                    ..ThrottleConfig::default()
+                },
+            ));
+            ctx.shared_insert(storage);
+
+            let start = tokio::time::Instant::now();
+            let checks = run_readiness_checks(
+                vec![pending_storage_check(
+                    &ReadinessCircuitRegistry::default(),
+                    ctx,
+                )],
+                start + READINESS_TIMEOUT,
+            )
+            .await;
+
+            assert_eq!(checks.len(), 1);
+            assert_eq!(checks[0].status, expected_status);
+            assert_eq!(checks[0].reason.as_deref(), expected_reason);
+            assert!(start.elapsed() > HEALTH_CHECK_TIMEOUT);
+            assert!(start.elapsed() < READINESS_TIMEOUT);
         }
     }
 
@@ -2647,19 +2732,17 @@ mod tests {
         assert!(state.open_until.is_none());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn guarded_check_times_out_and_degrades_non_critical_dependency() {
         let circuits = ReadinessCircuitRegistry::default();
-        let result = run_guarded_check(
+        let result = PendingReadinessCheck::guarded(
             &circuits,
             "slow_non_critical",
-            DependencyCriticality::NonCritical,
             "dependency",
-            || async {
-                tokio::time::sleep(HEALTH_CHECK_TIMEOUT + Duration::from_millis(50)).await;
-                Ok(())
-            },
+            DependencyCriticality::NonCritical,
+            std::future::pending,
         )
+        .future
         .await;
 
         assert_eq!(result.status, ReadinessStatus::Degraded);
@@ -2837,7 +2920,7 @@ mod tests {
     fn registry_iggy_schema_does_not_require_outbox_or_consumer_tables() {
         let mut settings = RustokSettings::default();
         settings.runtime.host_mode = crate::common::settings::RuntimeHostMode::RegistryOnly;
-        settings.features.search_indexing = false;
+        settings.features.search_indexing = true;
         assert_eq!(
             required_database_schema_tables(&settings, EventDeliveryProfile::Iggy),
             vec![
@@ -2846,6 +2929,70 @@ mod tests {
                 "iggy_journal_checkpoint",
                 "iggy_event_publications"
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn registry_schema_readiness_ignores_search_but_requires_the_admitted_writer_table() {
+        use crate::common::settings::RuntimeHostMode;
+        use rustok_core::events::EventTransport;
+        use rustok_outbox::OutboxTransport;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        for table in ["tenants", "users", "sys_events"] {
+            db.execute_unprepared(&format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY)"))
+                .await
+                .unwrap();
+        }
+
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = RuntimeHostMode::RegistryOnly;
+        settings.features.search_indexing = true;
+        settings.events.delivery_profile = EventDeliveryProfile::Outbox;
+        let registry_ctx = ServerRuntimeContext::new(db.clone(), settings.clone());
+        registry_ctx
+            .shared_insert(Arc::new(OutboxTransport::new(db.clone())) as Arc<dyn EventTransport>);
+
+        let readiness = collect_readiness(registry_ctx.clone(), ModuleRegistry::new()).await;
+        assert_eq!(readiness_http_status(readiness.status), StatusCode::OK);
+        let schema = readiness
+            .checks
+            .iter()
+            .find(|check| check.name == "database_schema")
+            .unwrap();
+        assert_eq!(schema.status, ReadinessStatus::Ok);
+        assert!(
+            readiness
+                .checks
+                .iter()
+                .all(|check| check.name != "search_index_lag")
+        );
+
+        settings.runtime.host_mode = RuntimeHostMode::Api;
+        let api_ctx = ServerRuntimeContext::new(db.clone(), settings);
+        assert_eq!(
+            check_required_database_schema(&api_ctx, api_ctx.settings())
+                .await
+                .unwrap_err(),
+            "required table `search_documents` is unavailable",
+        );
+
+        db.execute_unprepared("DROP TABLE sys_events")
+            .await
+            .unwrap();
+        let readiness = collect_readiness(registry_ctx, ModuleRegistry::new()).await;
+        let schema = readiness
+            .checks
+            .iter()
+            .find(|check| check.name == "database_schema")
+            .unwrap();
+        assert_eq!(
+            schema.reason.as_deref(),
+            Some("required table `sys_events` is unavailable")
+        );
+        assert_eq!(
+            readiness_http_status(readiness.status),
+            StatusCode::SERVICE_UNAVAILABLE
         );
     }
 
@@ -3025,6 +3172,10 @@ mod tests {
     #[test]
     fn delegated_outbox_requires_its_own_live_queue_evidence() {
         let settings = RustokSettings::default();
+        let module_status = |slug, checks: &[ReadinessCheck]| {
+            project_host_backed_module(slug, &settings, Some(EventDeliveryProfile::Outbox), checks)
+                .status
+        };
         let evidence = |name: &str, status| ReadinessCheck {
             name: name.into(),
             kind: "dependency",
@@ -3034,29 +3185,49 @@ mod tests {
             reason: None,
         };
         let mut checks = vec![evidence("event_transport", ReadinessStatus::Ok)];
-        assert_eq!(
-            project_host_backed_module("events", &settings, &checks).status,
-            ReadinessStatus::Ok
-        );
-        assert_eq!(
-            project_host_backed_module("outbox", &settings, &checks).status,
-            ReadinessStatus::Degraded
-        );
+        assert_eq!(module_status("events", &checks), ReadinessStatus::Ok);
+        assert_eq!(module_status("outbox", &checks), ReadinessStatus::Degraded);
         checks.push(evidence("outbox_pending_lag", ReadinessStatus::Degraded));
-        assert_eq!(
-            project_host_backed_module("outbox", &settings, &checks).status,
-            ReadinessStatus::Degraded
-        );
+        assert_eq!(module_status("outbox", &checks), ReadinessStatus::Degraded);
         checks[1].status = ReadinessStatus::Ok;
-        assert_eq!(
-            project_host_backed_module("outbox", &settings, &checks).status,
-            ReadinessStatus::Ok
-        );
+        assert_eq!(module_status("outbox", &checks), ReadinessStatus::Ok);
         checks.push(evidence("email_backend", ReadinessStatus::Degraded));
-        assert_eq!(
-            project_host_backed_module("email", &settings, &checks).status,
-            ReadinessStatus::Degraded
+        assert_eq!(module_status("email", &checks), ReadinessStatus::Degraded);
+    }
+
+    #[test]
+    fn delegated_outbox_is_inactive_only_on_live_standalone_iggy() {
+        let mut settings = RustokSettings::default();
+        settings.events.delivery_profile = EventDeliveryProfile::Iggy;
+        let transport = check(
+            "event_transport",
+            DependencyCriticality::Critical,
+            ReadinessStatus::Ok,
+            None,
         );
+        let checks = [transport];
+
+        for profile in [
+            None,
+            Some(EventDeliveryProfile::Outbox),
+            Some(EventDeliveryProfile::OutboxIggy),
+        ] {
+            let outbox = project_host_backed_module("outbox", &settings, profile, &checks);
+            assert_eq!(outbox.status, ReadinessStatus::Degraded);
+            assert_eq!(
+                outbox.reason.as_deref(),
+                Some("host readiness check outbox_pending_lag is missing"),
+            );
+        }
+
+        let outbox = project_host_backed_module(
+            "outbox",
+            &settings,
+            Some(EventDeliveryProfile::Iggy),
+            &checks,
+        );
+        assert_eq!(outbox.status, ReadinessStatus::Ok);
+        assert_eq!(aggregate_status(&checks, &[outbox]), ReadinessStatus::Ok);
     }
 
     #[test]

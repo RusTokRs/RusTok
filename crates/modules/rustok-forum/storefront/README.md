@@ -32,24 +32,33 @@ continue from the retained cursor. If the owner cursor is exhausted without
 a match, the linked reply is unavailable; the topic still renders. No reply
 lookup or change to the owner transport is needed.
 
-A topic's tag chips open the forum index with `?tag=<taxonomy UUID>`.
+A topic's tag chips filter discussions with `?tag=<taxonomy UUID>`.
 Both web storefronts forward that ID on the first page and all continuations,
 including the unread feed. The Forum owner filters the existing tenant-scoped
 tag relation before pagination and still applies the current audience policy.
 The displayed label comes from Taxonomy and can change without breaking the link.
-Category links keep the selected tag and applied search across the rail,
+Category links keep the selected tab, tag, and applied search across the rail,
 overview, breadcrumbs, and subcategories. A category alias redirect preserves the validated tag and
 search query on the admitted path. Clearing the tag keeps the current category
 and search query. It returns to the section home when neither is selected.
 
-“Link to this search” reopens the query and retains the current category and
-tag, if selected. The URL does not carry the reader's personal read state or
+“Link to this search” reopens the query and retains the current category,
+tag, and feed tab, if selected. The URL does not carry the reader's personal read state or
 a page cursor. Results are filtered for the viewer who opens the link.
+Clearing the link’s search filters removes them from the address and keeps
+the selected category and tag. A filtered list with no matches offers to
+clear the tag separately, leaving the other filters in place. Topic cards
+show up to five localized tag links. Selecting a tag there replaces the current
+tag while keeping the list's category, search, and tab. The topic still shows
+all of its tags. Tags inside an open topic replace the tag in the destination
+used by “Back to discussions”. A topic opened directly uses the forum-wide list.
 
 A topic opened from a filtered list carries the category, tag, search, and
 selected feed tab needed by “Back to discussions”. Unread state is resolved
 for the signed-in viewer, not copied from the original reader. This return context does not select the
-topic or a reply and is not included in the Next.js topic share action.
+topic or a reply and is not included in the Next.js topic share action. Links
+to a topic's category or ancestors switch to that category but keep the
+originating tag, search, and tab.
 
 The new-topic composer accepts optional comma-separated tag names. Tag text
 follows the same category-scoped draft as the title and body, and a rejected

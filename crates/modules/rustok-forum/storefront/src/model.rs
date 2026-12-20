@@ -226,6 +226,8 @@ pub struct ForumTopicListItem {
     pub author_id: Option<String>,
     pub title: String,
     pub slug: String,
+    #[serde(default, rename = "tagTerms")]
+    pub tag_terms: Vec<ForumTopicTag>,
     pub status: String,
     #[serde(rename = "isPinned")]
     pub is_pinned: bool,

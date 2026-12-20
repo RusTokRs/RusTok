@@ -115,10 +115,13 @@ name, displayed source text, diagnostic message, severity, and confidence in the
 corresponding file. Distinct diagnostic causes on the same source line do not
 cancel each other, including when a manifest changes or a file moves between crates.
 Line number shifts preserve matches. For the lexical sync-lock-across-await
-diagnostic only, the acquisition line embedded in the message is display
-provenance; the guard name is retained in the baseline cause. The full
-message is unchanged in reports. Identical repeated occurrences are
-interchangeable for this comparison. With `--json`, `baseline.commit` identifies
+diagnostic, the acquisition line embedded in the message is display
+provenance; the guard name is retained in the baseline cause. For
+`P-ZERO-INCLUDE`, the message already contains the matched invocation, so
+unrelated code on its line is not part of the match. A changed invocation
+still counts as new. Displayed snippets and messages are unchanged.
+Identical repeated occurrences are interchangeable for this comparison.
+With `--json`, `baseline.commit` identifies
 the exact comparison commit and `baseline.existing_findings` counts the matches
 omitted before severity and ignore filters. Ordinary diff mode lists the full
 findings for the selected files.
@@ -237,8 +240,10 @@ The column-filtered update-trigger heuristic inspects migration SQL literals.
 It cannot establish which migrations are active, whether a BEFORE trigger
 changes a watched column, or whether a rollback definition is currently in use.
 Review the owner migration chain and database dialect before classifying a match.
-The literal-include rule (`P-ZERO-INCLUDE`) reports every direct
-`include!("file.rs")` outside test and build contexts, including the contracted
+The literal-include rule (`P-ZERO-INCLUDE`) checks bare `include!("file.rs")` and
+the `std::include!`/`core::include!` spellings outside test and build contexts.
+It does not treat `local::include!` or other explicitly qualified macros as
+the builtin, and does not resolve macro names. It still reports the contracted
 mounted-facade family (`graphql/mutations/safe_cart.rs`,
 `graphql/mutations/safe_legacy_helpers.rs`,
 `graphql/mutations/safe_checkout.rs`, `graphql/safe_query/source.rs`,
@@ -399,7 +404,9 @@ first 20 physical lines marks a file as generated when it contains
 `@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
 not hide the comment. Text in a string literal, a trailing comment after
 code, or a marker after line 20 does not count. The check uses the selected
-snapshot, including index blobs for `--staged`. JSON reports include the
+snapshot, including index blobs for `--staged`. Staged reads share one Git
+batch; a read failure stops the command before it emits a ranking.
+JSON reports include the
 selected and ranked file counts, exclusion
 counts, and each returned file's path, line count, and source or test label.
 The ranking is advisory and exits with 0 on successful inspection.

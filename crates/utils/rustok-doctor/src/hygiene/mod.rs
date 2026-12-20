@@ -760,7 +760,8 @@ fn scan_crate_source_observed(
     let has_bounded_facts = re!(r"\b\w+_(?:present|length|len|non_nil|kind)\s*=").is_match(syntax)
         || re!(r"(?s)\btracing\s*::\s*(?:trace|debug|info|warn|error)!\s*\([^;]*\b\w+_(?:present|length|len|non_nil|kind)\b")
             .is_match(syntax);
-    let code = if scan.migration || syntax.contains("include") {
+    let has_include = syntax.contains("include");
+    let code = if scan.migration || has_include {
         views.code.as_str()
     } else {
         ""
@@ -768,25 +769,42 @@ fn scan_crate_source_observed(
     // Match the invocation in the syntax view, then parse the original literal
     // from the code view at the same byte offsets. Literal contents cannot
     // introduce fake invocations or closing delimiters.
-    let includes: BTreeMap<_, _> =
-        re!(r"\binclude\s*!\s*(?:\(\s*,?\s*\)|\[\s*,?\s*\]|\{\s*,?\s*\})")
-            .find_iter(syntax)
-            .filter_map(|matched| {
-                let invocation = code.get(matched.range())?;
-                let (_, arguments) = invocation.split_once('!')?;
-                let arguments = arguments.trim();
-                let argument = arguments.get(1..arguments.len().checked_sub(1)?)?.trim();
-                let argument = argument.strip_suffix(',').unwrap_or(argument).trim_end();
-                let literal = syn::parse_str::<syn::LitStr>(argument).ok()?;
-                if !literal.suffix().is_empty() {
+    let mut includes = BTreeMap::new();
+    if has_include {
+        let invocations = re!(r"(?x)
+            (?P<qualifier>
+                (?::: \s*)? (?: \b (?:r\#)? (?:_|\p{XID_Start}) \p{XID_Continue}* \s* :: \s* )+
+                | :: \s*
+            )?
+            (?P<invocation>\b (?:r\#)? include \s* ! \s*
+                (?: \(\s*,?\s*\) | \[\s*,?\s*\] | \{\s*,?\s*\} )
+            )");
+        includes.extend(invocations.captures_iter(syntax).filter_map(|capture| {
+            if let Some(qualifier) = capture.name("qualifier") {
+                let path = qualifier.as_str().trim_end().strip_suffix("::")?.trim();
+                let path = path.strip_prefix("::").unwrap_or(path).trim_start();
+                // A different explicitly named namespace does not identify the
+                // builtin; it may export an unrelated macro called include.
+                if !matches!(path, "std" | "core" | "r#std" | "r#core") {
                     return None;
                 }
-                let included = literal.value();
-                included
-                    .ends_with(".rs")
-                    .then_some((matched.start(), (invocation, included)))
-            })
-            .collect();
+            }
+            let matched = capture.name("invocation")?;
+            let invocation = code.get(matched.range())?;
+            let (_, arguments) = invocation.split_once('!')?;
+            let arguments = arguments.trim();
+            let argument = arguments.get(1..arguments.len().checked_sub(1)?)?.trim();
+            let argument = argument.strip_suffix(',').unwrap_or(argument).trim_end();
+            let literal = syn::parse_str::<syn::LitStr>(argument).ok()?;
+            if !literal.suffix().is_empty() {
+                return None;
+            }
+            let included = literal.value();
+            included
+                .ends_with(".rs")
+                .then_some((matched.start(), (invocation, included)))
+        }));
+    }
     let trigger_candidates = if scan.migration {
         sql::column_update_triggers(code, syntax)
     } else {
@@ -795,6 +813,19 @@ fn scan_crate_source_observed(
     let mut has_shadow_shim = false;
     let mut offset = 0;
     let mut depth = 0usize;
+    let dev_imports = if !dev_only_crates.is_empty()
+        && !scan.test_file
+        && !scan.build_file
+        && !scan.vendored
+        && syntax.contains("use")
+    {
+        parsed
+            .as_ref()
+            .map(|file| ast::DevImports::from_file(content, file, dev_only_crates))
+            .unwrap_or_default()
+    } else {
+        ast::DevImports::default()
+    };
     let test_attribute_lines = parsed.as_ref().map(ast::test_attribute_lines);
     let mut test_scopes = Vec::new();
     let mut pending_test = false;
@@ -1144,6 +1175,7 @@ fn scan_crate_source_observed(
                 has_unprepared_sql,
                 has_bounded_facts,
                 dev_only_crates,
+                dev_imports: &dev_imports,
             },
             &mut sql_bindings,
             &mut observe_occurrence,
@@ -1234,6 +1266,7 @@ struct RuleContext<'a> {
     has_unprepared_sql: bool,
     has_bounded_facts: bool,
     dev_only_crates: &'a BTreeSet<String>,
+    dev_imports: &'a ast::DevImports<'a>,
 }
 
 fn sql_scope_eligible(has_unprepared_sql: bool, test_context: bool, migration: bool) -> bool {
@@ -1266,6 +1299,7 @@ fn check_rules(
         has_unprepared_sql,
         has_bounded_facts,
         dev_only_crates,
+        dev_imports,
     } = context;
     let number = index + 1;
     let lines = scan.lines;
@@ -1970,27 +2004,43 @@ fn check_rules(
             && !scan.vendored
             && !dev_only_crates.is_empty()
         {
-            for dev_crate in dev_only_crates {
-                let is_used = re!(r"\b(?:use|extern\s+crate)\s+([A-Za-z_]\w*)")
-                    .captures_iter(text)
-                    .any(|cap| &cap[1] == dev_crate)
-                    || re!(r"\b([A-Za-z_]\w*)\s*::")
-                        .captures_iter(text)
-                        .any(|cap| &cap[1] == dev_crate);
-                if is_used {
-                    scan.add(
-                        number,
-                        DEV_DEP_PROD_LEAK,
-                        "Production Code Uses Dev-Only Dependency",
-                        Severity::High,
-                        format!(
-                            "Non-test file references '{dev_crate}', which is declared only under [dev-dependencies] in Cargo.toml."
-                        ),
-                        format!(
-                            "Move '{dev_crate}' to [dependencies] (with optional feature gating if needed) or gate the usage behind #[cfg(test)]."
-                        ),
-                    );
-                }
+            // Match a whole simple qualifier chain so names in
+            // `crate::helper::...` or `another_dep::helper::...` are not
+            // mistaken for uses of a dev dependency named `helper`.
+            let roots = re!(
+                r"\b(?:r#)?((?:_|\p{XID_Start})\p{XID_Continue}*)\s*::(?:\s*(?:r#)?(?:_|\p{XID_Start})\p{XID_Continue}*\s*::)*"
+            );
+            let imports = re!(
+                r"\b(?:use|extern\s+crate)\s+(?:::)?\s*(?:r#)?((?:_|\p{XID_Start})\p{XID_Continue}*)"
+            );
+            let start = lines[index].start;
+            let referenced: BTreeSet<_> = roots
+                .captures_iter(syntax)
+                .chain(imports.captures_iter(syntax))
+                .filter_map(|capture| capture.get(1))
+                .filter(|name| !dev_imports.covers(start + name.start()))
+                .map(|name| name.as_str())
+                .filter(|root| dev_only_crates.contains(*root))
+                .chain(
+                    dev_imports
+                        .roots
+                        .range(start..start + syntax.len())
+                        .map(|(_, root)| *root),
+                )
+                .collect();
+            for dev_crate in referenced {
+                scan.add(
+                    number,
+                    DEV_DEP_PROD_LEAK,
+                    "Production Code Uses Dev-Only Dependency",
+                    Severity::High,
+                    format!(
+                        "Non-test file references '{dev_crate}', which is declared only under [dev-dependencies] in Cargo.toml."
+                    ),
+                    format!(
+                        "Move '{dev_crate}' to [dependencies] (with optional feature gating if needed) or gate the usage behind #[cfg(test)]."
+                    ),
+                );
             }
         }
         if publication {

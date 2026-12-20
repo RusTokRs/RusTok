@@ -960,20 +960,52 @@ impl TopicService {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<Vec<crate::dto::TopicTag>> {
-        let term_ids = forum_topic_tag::Entity::find()
-            .filter(forum_topic_tag::Column::TenantId.eq(tenant_id))
-            .filter(forum_topic_tag::Column::TopicId.eq(topic_id))
-            .order_by_asc(forum_topic_tag::Column::CreatedAt)
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|row| row.term_id)
-            .collect::<Vec<_>>();
+        let mut tags = self
+            .load_topic_tag_terms_map(tenant_id, &[topic_id], locale, fallback_locale, None)
+            .await?;
+        Ok(tags.remove(&topic_id).unwrap_or_default())
+    }
 
+    /// The caller supplies only topics already admitted into this result page.
+    /// Bound each preview before name resolution; shared tags resolve only once.
+    async fn load_topic_tag_terms_map(
+        &self,
+        tenant_id: Uuid,
+        topic_ids: &[Uuid],
+        locale: &str,
+        fallback_locale: Option<&str>,
+        per_topic_limit: Option<usize>,
+    ) -> ForumResult<HashMap<Uuid, Vec<crate::dto::TopicTag>>> {
+        let relations = forum_topic_tag::Entity::find()
+            .select_only()
+            .columns([
+                forum_topic_tag::Column::TopicId,
+                forum_topic_tag::Column::TermId,
+            ])
+            .filter(forum_topic_tag::Column::TenantId.eq(tenant_id))
+            .filter(forum_topic_tag::Column::TopicId.is_in(topic_ids.iter().copied()))
+            .order_by_asc(forum_topic_tag::Column::TopicId)
+            .order_by_asc(forum_topic_tag::Column::CreatedAt)
+            .order_by_asc(forum_topic_tag::Column::TermId)
+            .into_tuple::<(Uuid, Uuid)>()
+            .all(&self.db)
+            .await?;
+
+        let mut terms_by_topic: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+        let mut term_ids = HashSet::new();
+        for (topic_id, term_id) in relations {
+            let topic_terms = terms_by_topic.entry(topic_id).or_default();
+            if per_topic_limit.is_none_or(|limit| topic_terms.len() < limit) {
+                topic_terms.push(term_id);
+                term_ids.insert(term_id);
+            }
+        }
         if term_ids.is_empty() {
-            return Ok(Vec::new());
+            return Ok(HashMap::new());
         }
 
+        let mut term_ids = term_ids.into_iter().collect::<Vec<_>>();
+        term_ids.sort_unstable();
         let resolved_names = self
             .taxonomy_port
             .resolve_term_names(
@@ -984,21 +1016,26 @@ impl TopicService {
                 fallback_locale,
             )
             .await?;
-        let mut tags = term_ids
+        Ok(terms_by_topic
             .into_iter()
-            .filter_map(|id| {
-                resolved_names.get(&id).map(|name| crate::dto::TopicTag {
-                    id,
-                    name: name.clone(),
-                })
+            .map(|(topic_id, ids)| {
+                let mut tags = ids
+                    .into_iter()
+                    .filter_map(|id| {
+                        resolved_names.get(&id).map(|name| crate::dto::TopicTag {
+                            id,
+                            name: name.clone(),
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                tags.sort_by(|left, right| {
+                    left.name
+                        .cmp(&right.name)
+                        .then_with(|| left.id.cmp(&right.id))
+                });
+                (topic_id, tags)
             })
-            .collect::<Vec<_>>();
-        tags.sort_by(|left, right| {
-            left.name
-                .cmp(&right.name)
-                .then_with(|| left.id.cmp(&right.id))
-        });
-        Ok(tags)
+            .collect())
     }
 
     pub(super) async fn is_topic_deleted<C: ConnectionTrait>(
@@ -1195,6 +1232,15 @@ impl TopicService {
         }
 
         let topic_ids: Vec<Uuid> = topics.iter().map(|topic| topic.id).collect();
+        let mut tag_terms_by_topic = self
+            .load_topic_tag_terms_map(
+                tenant_id,
+                &topic_ids,
+                locale,
+                fallback_locale,
+                Some(TOPIC_LIST_TAG_PREVIEW_LIMIT),
+            )
+            .await?;
         let translations_by_topic_id = self
             .load_translations_map_for_topics(tenant_id, &topic_ids)
             .await?;
@@ -1278,6 +1324,7 @@ impl TopicService {
                 metadata,
                 status: topic.status.to_string(),
                 is_deleted: deleted_topic_ids.contains(&topic.id),
+                tag_terms: tag_terms_by_topic.remove(&topic.id).unwrap_or_default(),
                 channel_slugs: channels.get(&topic.id).cloned().unwrap_or_default(),
                 vote_score: vote_summaries
                     .get(&topic.id)
@@ -1723,6 +1770,7 @@ use crate::dto::{CreateTopicCommandInput, UpdateTopicCommandInput};
 use rustok_api::PortContext;
 
 pub const MAX_FORUM_TOPIC_TAGS: usize = 100;
+const TOPIC_LIST_TAG_PREVIEW_LIMIT: usize = 5;
 
 impl TopicService {
     // Retained for taxonomy/quote wiring contract checks alongside the audience-authorized path.

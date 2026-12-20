@@ -20,7 +20,7 @@ import { SavedForumQuotes } from './saved-forum-quotes';
 
 interface ThreadPanelProps {
   topic: ForumTopicDetail | null;
-  indexHref: string;
+  feedHref: string;
   replies: ForumReplyDetail[];
   repliesTotal: number;
   tenantId?: string | null;
@@ -42,7 +42,7 @@ interface ThreadPanelProps {
 
 export function ThreadPanel({
   topic,
-  indexHref,
+  feedHref,
   replies,
   repliesTotal,
   tenantId,
@@ -180,7 +180,7 @@ export function ThreadPanel({
           />
 
           {/* Tags */}
-          <TopicTags terms={topic.tagTerms} indexHref={indexHref} locale={topic.effectiveLocale} />
+          <TopicTags terms={topic.tagTerms} feedHref={feedHref} locale={topic.effectiveLocale} />
         </div>
 
         {/* Replies Section */}

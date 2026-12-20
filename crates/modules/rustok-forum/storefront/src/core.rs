@@ -111,6 +111,7 @@ pub fn forum_storefront_category_card_view_model(
     selected_category_id: Option<&str>,
     tag_id: Option<Uuid>,
     search: Option<&str>,
+    tab: Option<&str>,
     labels: &ForumStorefrontCategoryRailLabels,
 ) -> ForumStorefrontCategoryCardViewModel {
     let is_active = selected_category_id == Some(item.id.as_str());
@@ -121,6 +122,7 @@ pub fn forum_storefront_category_card_view_model(
                 .unwrap_or(module_route_base),
             tag_id,
             search,
+            tab,
         ),
         is_active,
         container_class: forum_storefront_category_card_class(is_active),
@@ -199,13 +201,26 @@ pub fn forum_storefront_search_href(href: &str, value: Option<&str>) -> String {
     }
 }
 
+/// Add a recognized feed tab to an already admitted local URL.
+pub fn forum_storefront_feed_tab_href(href: &str, value: Option<&str>) -> String {
+    match value
+        .and_then(ForumTopicFeedMode::from_query)
+        .and_then(ForumTopicFeedMode::query_value)
+    {
+        Some(tab) => apply_ui_query_pairs(href, &[("tab", Some(tab.to_owned()))]),
+        None => href.to_owned(),
+    }
+}
+
 /// Compose the public feed filters without copying cursors or personal state.
 pub(crate) fn forum_storefront_feed_href(
     href: &str,
     tag: Option<Uuid>,
     search: Option<&str>,
+    tab: Option<&str>,
 ) -> String {
-    forum_storefront_search_href(&forum_storefront_tag_href(href, tag), search)
+    let href = forum_storefront_search_href(&forum_storefront_tag_href(href, tag), search);
+    forum_storefront_feed_tab_href(&href, tab)
 }
 
 /// Feed return context is separate from topic admission and the reply anchor.
@@ -619,14 +634,41 @@ mod tests {
         let path = "/ru/forum/c/releases";
         let tag = forum_query_uuid("550e8400-e29b-41d4-a716-446655440000").unwrap();
         assert_eq!(
-            forum_storefront_feed_href(path, Some(tag), Some(" R&D ")),
-            format!("{path}?tag={tag}&search=R%26D")
+            forum_storefront_feed_href(path, Some(tag), Some(" R&D "), Some("solved")),
+            format!("{path}?tag={tag}&search=R%26D&tab=solved")
         );
         assert_eq!(
-            forum_storefront_feed_href(path, None, Some(" release notes ")),
+            forum_storefront_feed_href(path, None, Some(" release notes "), None),
             format!("{path}?search=release+notes")
         );
-        assert_eq!(forum_storefront_feed_href(path, None, None), path);
+        assert_eq!(
+            forum_storefront_feed_href(path, None, None, Some("latest")),
+            path
+        );
+    }
+
+    #[test]
+    fn forum_search_navigation_reset_keeps_category_and_tag_only() {
+        let category = "550e8400-e29b-41d4-a716-446655440000";
+        let tag = "11111111-2222-7333-8444-555555555555";
+        assert_eq!(
+            forum_storefront_feed_return_href("/ru/forum", Some(category), Some(tag), None, None),
+            Some(format!("/ru/forum?category={category}&tag={tag}"))
+        );
+    }
+
+    #[test]
+    fn forum_search_navigation_shares_a_valid_feed_tab() {
+        let href = "/ru/forum/c/general?search=R%26D#feed";
+        assert_eq!(
+            forum_storefront_feed_tab_href(href, Some("solved")),
+            "/ru/forum/c/general?search=R%26D&tab=solved#feed"
+        );
+        assert_eq!(forum_storefront_feed_tab_href(href, Some("latest")), href);
+        assert_eq!(
+            forum_storefront_feed_tab_href(href, Some("top&reply=other")),
+            href
+        );
     }
 
     #[test]
@@ -674,6 +716,52 @@ mod tests {
             format!("{href}?tag={id}&view=topics#feed")
         );
         assert!(forum_query_uuid(&format!("{id}&topic=other")).is_none());
+    }
+
+    #[test]
+    fn forum_tag_navigation_card_replaces_tag_without_leaving_feed_scope() {
+        let category = "550e8400-e29b-41d4-a716-446655440000";
+        let tag = forum_query_uuid("11111111-2222-7333-8444-555555555555").unwrap();
+        let base = forum_storefront_feed_return_href("/ru/forum", Some(category), None, None, None)
+            .unwrap();
+        assert_eq!(
+            forum_storefront_feed_href(&base, Some(tag), Some(" R&D #релиз "), Some("solved")),
+            format!(
+                "/ru/forum?category={category}&tag={tag}&search=R%26D+%23%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&tab=solved"
+            ),
+        );
+        assert_eq!(
+            forum_storefront_feed_href(
+                &format!("/ru/forum/c/releases?tag={category}"),
+                Some(tag),
+                Some(" R&D "),
+                Some("unread"),
+            ),
+            format!("/ru/forum/c/releases?tag={tag}&search=R%26D&tab=unread"),
+        );
+    }
+
+    #[test]
+    fn forum_tag_navigation_thread_replaces_only_the_return_tag() {
+        let index = "/ru/forum";
+        let category = "550e8400-e29b-41d4-a716-446655440000";
+        let tag = forum_query_uuid("11111111-2222-7333-8444-555555555555").unwrap();
+        let scoped = forum_storefront_feed_return_href(
+            index,
+            Some(category),
+            Some(category),
+            Some("release & notes"),
+            Some("unread"),
+        )
+        .unwrap();
+        assert_eq!(
+            forum_storefront_tag_href(&scoped, Some(tag)),
+            format!("{index}?category={category}&tag={tag}&search=release+%26+notes&tab=unread"),
+        );
+        assert_eq!(
+            forum_storefront_tag_href(index, Some(tag)),
+            format!("{index}?tag={tag}"),
+        );
     }
 
     #[test]

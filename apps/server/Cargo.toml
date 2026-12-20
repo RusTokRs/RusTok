@@ -366,6 +366,7 @@ hyper = { workspace = true, features = ["client"] }
 rustok-modules = { workspace = true, features = ["test-support"] }
 jsonwebtoken.workspace = true
 tower = { workspace = true, features = ["util"] }
+tokio = { workspace = true, features = ["test-util"] }
 serial_test = "4.0"
 rustok-test-utils = { workspace = true, features = ["jwt"] }
 rustok-translation-admin = { path = "../../crates/modules/rustok-translation/admin", default-features = false, features = ["ssr"] }

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link, { useStorefrontRouter } from '@/shared/locale/shopper-navigation';
-import { forumCategoryContext, forumCategoryLink, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
+import { forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
 import {
   fetchAllStorefrontCategories,
   fetchStorefrontTopics,
@@ -74,7 +74,7 @@ export function ForumSection({
   const normalizedSearchQuery = searchQuery.trim();
   const selectedCategoryId = initialCategoryId;
   const tagId = normalizeForumTagId(initialTagId);
-  const searchIndexHref = forumSearchHref(forumTagHref(indexHref, tagId), normalizedSearchQuery);
+  const searchIndexHref = forumFeedTabHref(forumSearchHref(forumTagHref(indexHref, tagId), normalizedSearchQuery), activeTab);
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(initialTopicId);
   const feedKey = JSON.stringify([viewerKey, selectedCategoryId, tagId, activeTab, normalizedSearchQuery]);
   const detailKey = `${viewerKey}:${selectedTopicId ?? ''}`;
@@ -84,9 +84,22 @@ export function ForumSection({
   } | null>(null);
   const categories = categoryPage?.key === viewerKey ? categoryPage.items : [];
   const { current: category, ancestors, children } = forumCategoryContext(categories, selectedCategoryId);
-  const categoryHref = category ? forumCategoryLink(category, indexHref) : indexHref;
+  const categoryHref = category
+    ? forumCategoryLink(category, indexHref)
+    : forumFeedReturnHref(indexHref, { category: selectedCategoryId }) ?? indexHref;
+  const clearTagHref = tagId
+    ? forumFeedTabHref(forumSearchHref(categoryHref, normalizedSearchQuery), activeTab)
+    : undefined;
   const searchHref = (!selectedCategoryId || category) && normalizeForumSearch(normalizedSearchQuery)
-    ? forumSearchHref(forumTagHref(categoryHref, tagId), normalizedSearchQuery)
+    ? forumFeedTabHref(forumSearchHref(forumTagHref(categoryHref, tagId), normalizedSearchQuery), activeTab)
+    : undefined;
+  // If the route itself supplied filters, clearing them must also update the address.
+  const resetBase = forumTagHref(categoryHref, tagId);
+  const clearSearchHref = normalizeForumSearch(initialSearch)
+    ? forumFeedTabHref(resetBase, activeTab)
+    : undefined;
+  const resetFiltersHref = clearSearchHref || normalizeForumFeedTab(initialTab) !== 'latest'
+    ? resetBase
     : undefined;
   const categoriesTotal = categoryPage?.key === viewerKey ? categoryPage.total : 0;
   const [topicPage, setTopicPage] = useState<{
@@ -390,7 +403,7 @@ export function ForumSection({
               {category && ancestors.length > 0 && (
                 <nav aria-label={forum('categories')} className="flex flex-wrap gap-2 text-sm text-muted-foreground">
                   {ancestors.map(parent => (
-                    <Link key={parent.id} href={forumCategoryLink(parent, indexHref, tagId, normalizedSearchQuery)} className="hover:underline">
+                    <Link key={parent.id} href={forumCategoryLink(parent, indexHref, tagId, normalizedSearchQuery, activeTab)} className="hover:underline">
                       {parent.name} <span aria-hidden="true">/</span>
                     </Link>
                   ))}
@@ -442,7 +455,7 @@ export function ForumSection({
               <h2 id="forum-subcategories" className="text-sm font-semibold text-foreground">{forum('subcategories')}</h2>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {children.map(child => (
-                  <Link key={child.id} href={forumCategoryLink(child, indexHref, tagId, normalizedSearchQuery)} lang={child.effectiveLocale} dir="auto"
+                  <Link key={child.id} href={forumCategoryLink(child, indexHref, tagId, normalizedSearchQuery, activeTab)} lang={child.effectiveLocale} dir="auto"
                     className="rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
                     <span className="text-sm font-semibold">{child.name}</span>
                     {child.description && <p className="mt-1 text-xs text-muted-foreground">{child.description}</p>}
@@ -452,10 +465,10 @@ export function ForumSection({
             </section>
           )}
 
-          {tagId && (
+          {clearTagHref && (
             <p className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
               <span>{forum('tagFilter')}</span>
-              <Link href={forumSearchHref(categoryHref, normalizedSearchQuery)} className="text-primary underline">{forum('clearTag')}</Link>
+              <Link href={clearTagHref} className="text-primary underline">{forum('clearTag')}</Link>
             </p>
           )}
 
@@ -482,6 +495,7 @@ export function ForumSection({
                 indexHref={indexHref}
                 tagId={tagId}
                 search={normalizedSearchQuery}
+                tab={activeTab}
               />
             </div>
           ) : (
@@ -493,6 +507,7 @@ export function ForumSection({
                 indexHref={indexHref}
                 tagId={tagId}
                 search={normalizedSearchQuery}
+                tab={activeTab}
                 onSwitchToOverview={() => setActiveView('categories')}
               />
 
@@ -504,6 +519,10 @@ export function ForumSection({
                 activeTab={activeTab}
                 searchQuery={searchQuery}
                 searchHref={searchHref}
+                feedHref={categoryHref}
+                clearSearchHref={clearSearchHref}
+                clearTagHref={clearTagHref}
+                resetFiltersHref={resetFiltersHref}
                 tagId={tagId}
                 onSearchChange={setSearchQuery}
                 onTabChange={setActiveTab}
@@ -520,7 +539,7 @@ export function ForumSection({
               />
 
               <ThreadPanel
-                indexHref={indexHref}
+                feedHref={forumFeedHref(categoryHref, tagId, normalizedSearchQuery, activeTab)}
                 key={detailKey}
                 topic={selectedTopic}
                 replies={replies}

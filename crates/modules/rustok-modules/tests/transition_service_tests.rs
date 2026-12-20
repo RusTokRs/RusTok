@@ -120,6 +120,118 @@ fn transition_owner_projects_the_canonical_browser_safe_contract() {
 }
 
 #[tokio::test]
+async fn tenant_retention_reads_only_active_rollout_holds_across_operation_batches() {
+    use std::collections::BTreeSet;
+
+    let db = setup_db().await;
+    let tenant = Uuid::new_v4();
+    let other_tenant = Uuid::new_v4();
+    let now = Utc::now();
+    let mut expected = BTreeSet::new();
+    let mut foreign_hold = None;
+    let shared_target = RetentionTarget::AdmittedPayloadCas {
+        digest: format!("sha256:{}", "a".repeat(64)),
+    };
+    for index in 0..103 {
+        let operation_id = Uuid::new_v4();
+        let mut state = checkpoint(operation_id);
+        state.module_slug = format!("checkout_{index}");
+        state.tenant_id = Some(if index == 101 { other_tenant } else { tenant });
+        if index == 102 {
+            state.state = ModuleTransitionState::Converged { finalized_at: now };
+        }
+        TransitionCheckpointStore::save_checkpoint_for_test(&db, &state)
+            .await
+            .expect("seed scoped operation");
+        let hold_id = Uuid::new_v4();
+        RetentionHoldStore::insert_hold(
+            &db,
+            &RetentionHoldRecord {
+                hold_id,
+                target: shared_target.clone(),
+                kind: RetentionHoldKind::ActiveRolloutWindow {
+                    operation_id,
+                    expires_at: now + Duration::minutes(5),
+                },
+                created_at: now,
+            },
+        )
+        .await
+        .expect("seed rollout hold on shared content");
+        if index < 101 {
+            expected.insert(hold_id);
+        } else if index == 101 {
+            foreign_hold = Some(hold_id);
+        }
+        if index == 0 {
+            RetentionHoldStore::insert_hold(
+                &db,
+                &RetentionHoldRecord {
+                    hold_id: Uuid::new_v4(),
+                    target: shared_target.clone(),
+                    kind: RetentionHoldKind::ActiveRolloutWindow {
+                        operation_id,
+                        expires_at: now - Duration::minutes(1),
+                    },
+                    created_at: now,
+                },
+            )
+            .await
+            .expect("seed elapsed hold on an unresolved operation");
+        }
+    }
+
+    RetentionHoldStore::insert_hold(
+        &db,
+        &RetentionHoldRecord {
+            hold_id: Uuid::new_v4(),
+            target: RetentionTarget::RecoveryPoint {
+                snapshot_id: Uuid::new_v4(),
+            },
+            kind: RetentionHoldKind::LegalHold {
+                reference: "unrelated legal protection".into(),
+            },
+            created_at: now,
+        },
+    )
+    .await
+    .expect("seed unrelated hold");
+    db.execute_unprepared(
+        "UPDATE module_retention_holds SET kind = 'unreadable fixture' WHERE target_type = 'recovery_point'",
+    ).await.expect("simulate unrelated unreadable hold");
+    assert!(RetentionHoldStore::list_active_holds(&db).await.is_err());
+
+    let control = ModuleControlPlane::new(db);
+    let transitions = control.transitions();
+    let own = transitions
+        .retention_holds(Some(tenant))
+        .await
+        .expect("own scoped holds");
+    assert_eq!(own.len(), expected.len());
+    assert_eq!(
+        own.into_iter()
+            .map(|hold| hold.hold_id)
+            .collect::<BTreeSet<_>>(),
+        expected
+    );
+    let other = transitions
+        .retention_holds(Some(other_tenant))
+        .await
+        .expect("other scope");
+    assert_eq!(
+        other.iter().map(|hold| hold.hold_id).collect::<Vec<_>>(),
+        vec![foreign_hold.unwrap()]
+    );
+    assert!(
+        transitions
+            .retention_holds(None)
+            .await
+            .expect("platform scope")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn finalize_is_revision_guarded_idempotent_and_releases_holds_atomically() {
     let db = setup_db().await;
     let operation_id = Uuid::new_v4();

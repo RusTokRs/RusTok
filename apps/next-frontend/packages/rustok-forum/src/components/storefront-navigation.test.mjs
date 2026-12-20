@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedReturnHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
+import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
+import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadOutline, threadReplyAnchor } from './thread-outline.ts';
 
@@ -57,6 +58,8 @@ test('category links keep a validated tag separate from canonical identity', () 
   const path = '/ru/forum/c/releases';
   assert.equal(forumCategoryLink(category, base, id), `${path}?tag=${id}`);
   assert.equal(forumCategoryLink(category, base, id, ' R&D '), `${path}?tag=${id}&search=R%26D`);
+  assert.equal(forumCategoryLink(category, base, id, ' R&D ', 'solved'), `${path}?tag=${id}&search=R%26D&tab=solved`);
+  assert.equal(forumCategoryLink(category, base, undefined, undefined, 'top'), `${path}?tab=top`);
   assert.equal(forumCategoryLink(category, base, undefined, ' release notes '), `${path}?search=release+notes`);
   assert.equal(forumCategoryLink(category, base), path);
   assert.equal(forumCategoryLink({ ...category, slug: '' }, base, id), `${base}?category=my-category&tag=${id}`);
@@ -70,7 +73,8 @@ test('the category host forwards tag selection through render and canonical redi
   assert.match(source, /normalizeForumTagId\(typeof tag === 'string'/);
   assert.match(source, /forumTagHref\(href, tagId\)/);
   assert.match(source, /forumSearchHref\(forumTagHref\(href, tagId\), query\)/);
-  assert.match(source, /renderForumIndex\(locale, \{ category: canonical\.categoryId, tag: tagId, search: query \}\)/);
+  assert.match(source, /forumFeedTabHref\(.+, activeTab\)/);
+  assert.match(source, /renderForumIndex\(locale, \{ category: canonical\.categoryId, tag: tagId, search: query, tab: activeTab \}\)/);
 });
 
 test('search links keep category and tag scope without interpreting user text as query parameters', () => {
@@ -80,6 +84,8 @@ test('search links keep category and tag scope without interpreting user text as
   assert.equal(result.pathname, '/ru/forum/c/releases');
   assert.equal(result.hash, '#feed');
   assert.deepEqual([...result.searchParams], [['tag', id], ['search', 'R&D + #релиз']]);
+  assert.equal(forumFeedTabHref(base, 'solved'), `/ru/forum/c/releases?tag=${id}&search=old&search=stale&tab=solved#feed`);
+  assert.equal(forumFeedTabHref(base, 'top&reply=other'), base);
   assert.equal(forumSearchHref('/ru/forum/c/releases', '  '), '/ru/forum/c/releases');
   assert.equal(normalizeForumSearch('İ'.repeat(100)), 'İ'.repeat(100));
   assert.equal(normalizeForumSearch('İ'.repeat(101)), undefined);
@@ -107,6 +113,84 @@ test('topic feed context cannot replace the topic or reply identity', () => {
   assert.equal(normalizeForumFeedTab('top'), 'top');
   assert.equal(normalizeForumFeedTab('unread&topic=other'), 'latest');
   assert.equal(forumTopicShareHref(target.href), `https://store.invalid${topicHref}`);
+});
+
+test('clearing URL-backed search keeps the current category and tag', () => {
+  const category = '550e8400-e29b-41d4-a716-446655440000';
+  const tag = '11111111-2222-7333-8444-555555555555';
+  const href = forumFeedReturnHref('/ru/modules/forum', { category, tag });
+  assert.equal(href, `/ru/modules/forum?category=${category}&tag=${tag}`);
+  assert.equal(forumFeedTabHref(href, 'top'), `${href}&tab=top`);
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /href=\{clearSearchHref\} replace=\{true\}/);
+  assert.match(feed, /href=\{resetFiltersHref\} replace=\{true\}/);
+});
+
+test('an empty tag selection is not an empty forum and has its own recovery link', () => {
+  const tag = '550e8400-e29b-41d4-a716-446655440000';
+  assert.equal(hasTopicFeedNarrowing('latest', '', tag), true);
+  assert.equal(hasTopicFeedNarrowing('latest', ''), false);
+  assert.equal(hasTopicFeedNarrowing('top', ' '), false);
+  assert.equal(hasTopicFeedNarrowing('solved', ''), true);
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /topics\.length === 0 && hasSpecificMatchFilter/);
+  assert.match(feed, /href=\{clearTagHref\}/);
+});
+
+test('both read-only and personalized feeds request the card tag preview', () => {
+  const api = readFileSync(new URL('../api/forum.ts', import.meta.url), 'utf8');
+  for (const name of ['STOREFRONT_TOPICS_QUERY', 'STOREFRONT_UNREAD_TOPICS_QUERY']) {
+    const operation = api.split(`const ${name} = \``)[1]?.split('`')[0];
+    assert.match(operation ?? '', /tagTerms \{ id name \}/);
+  }
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /topic\.tagTerms\.map/);
+});
+
+test('card tag links replace the tag and preserve the applied feed scope without opening preview', () => {
+  const prior = '550e8400-e29b-41d4-a716-446655440000';
+  const tag = '11111111-2222-7333-8444-555555555555';
+  const url = new URL(forumFeedHref(`/ru/forum/c/releases?tag=${prior}`, tag, ' R&D #релиз ', 'solved'), 'https://store.invalid');
+  assert.equal(url.pathname, '/ru/forum/c/releases');
+  assert.deepEqual([...url.searchParams], [['tag', tag], ['search', 'R&D #релиз'], ['tab', 'solved']]);
+  const category = forumFeedReturnHref('/ru/modules/forum', { category: prior });
+  assert.equal(forumFeedHref(category, tag), `/ru/modules/forum?category=${prior}&tag=${tag}`);
+  const section = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
+  assert.match(section, /feedHref=\{categoryHref\}/);
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /href=\{forumFeedHref\(feedHref, id, searchQuery, activeTab\)\}[\s\S]*?onClick=\{event => event\.stopPropagation\(\)\}/);
+});
+
+test('tag links in preview and standalone topics keep the original feed when known', () => {
+  const prior = '550e8400-e29b-41d4-a716-446655440000';
+  const tag = '11111111-2222-7333-8444-555555555555';
+  const index = '/ru/modules/forum';
+  const returnHref = forumFeedReturnHref(index, { category: prior, tag: prior, search: 'release & notes', tab: 'unread' });
+  assert.equal(forumTagHref(returnHref ?? index, tag), `${index}?category=${prior}&tag=${tag}&search=release+%26+notes&tab=unread`);
+  assert.equal(forumTagHref(index, tag), `${index}?tag=${tag}`);
+  const section = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
+  assert.match(section, /<ThreadPanel\s+feedHref=\{forumFeedHref\(categoryHref, tagId, normalizedSearchQuery, activeTab\)\}/);
+  const preview = readFileSync(new URL('./thread-panel.tsx', import.meta.url), 'utf8');
+  assert.match(preview, /<TopicTags[^>]+feedHref=\{feedHref\}/);
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  assert.match(detail, /<TopicTags[^>]+feedHref=\{returnHref \?\? indexHref\}/);
+  const tags = readFileSync(new URL('./topic-tags.tsx', import.meta.url), 'utf8');
+  assert.match(tags, /href=\{forumTagHref\(feedHref, id\)\}/);
+});
+
+test('topic breadcrumbs switch categories without discarding the originating filters', () => {
+  const tag = '11111111-2222-7333-8444-555555555555';
+  const base = '/ru/modules/forum';
+  const category = { id: '550e8400-e29b-41d4-a716-446655440000', effectiveLocale: 'ru', slug: 'releases' };
+  const path = '/ru/forum/c/releases';
+  assert.equal(forumCategoryLink(category, base, tag, 'release & notes', 'solved'), `${path}?tag=${tag}&search=release+%26+notes&tab=solved`);
+  assert.equal(forumCategoryLink(category, base), path);
+  const host = readFileSync(new URL('../../../../src/app/[locale]/forum/t/[...slug]/page.tsx', import.meta.url), 'utf8');
+  assert.match(host, /<TopicDetailView[\s\S]*?categoryFilters=\{categoryFilters\}/);
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  assert.match(detail, /forumCategoryLink\(\s*target, indexHref, categoryFilters\?\.tag, categoryFilters\?\.search, categoryFilters\?\.tab,/);
+  assert.match(detail, /href=\{categoryLink\(parent\)\}/);
+  assert.match(detail, /href=\{categoryLink\(category\)\}/);
 });
 
 test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {

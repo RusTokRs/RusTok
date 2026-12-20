@@ -478,6 +478,83 @@ fn is_non_unwind_abi(signature: &Signature) -> bool {
     }
 }
 
+#[derive(Default)]
+pub(super) struct DevImports<'source> {
+    items: BTreeMap<usize, usize>,
+    pub roots: BTreeMap<usize, &'source str>,
+}
+
+impl<'source> DevImports<'source> {
+    pub fn from_file(source: &'source str, file: &syn::File, dev_only: &BTreeSet<String>) -> Self {
+        use crate::dataflow::SourceMap;
+        struct Imports<'source, 'names> {
+            source: &'source str,
+            spans: SourceMap<'source>,
+            dev_only: &'names BTreeSet<String>,
+            result: DevImports<'source>,
+        }
+
+        impl<'ast> Visit<'ast> for Imports<'_, '_> {
+            fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+                let (Some(first), Some(last)) = (
+                    self.spans.range(item.use_token.span()),
+                    self.spans.range(item.semi_token.span()),
+                ) else {
+                    return;
+                };
+                self.result.items.insert(first.start, last.end);
+                if is_test_item(&item.attrs) {
+                    return;
+                }
+
+                // Only a group at the beginning of a branch starts multiple
+                // roots. Once a path segment names the root, its whole
+                // subtree is relative to that segment.
+                let mut pending = vec![&item.tree];
+                while let Some(tree) = pending.pop() {
+                    let ident = match tree {
+                        syn::UseTree::Path(path) => &path.ident,
+                        syn::UseTree::Name(name) => &name.ident,
+                        syn::UseTree::Rename(rename) => &rename.ident,
+                        syn::UseTree::Group(group) => {
+                            pending.extend(&group.items);
+                            continue;
+                        }
+                        syn::UseTree::Glob(_) => continue,
+                    };
+                    if let Some(range) = self.spans.range(ident.span())
+                        && let Some(raw) = self.source.get(range.clone())
+                    {
+                        let name = raw.strip_prefix("r#").unwrap_or(raw);
+                        if self.dev_only.contains(name) {
+                            self.result.roots.insert(range.start, name);
+                        }
+                    }
+                }
+            }
+        }
+
+        let Some(spans) = SourceMap::new(source, file) else {
+            return Self::default();
+        };
+        let mut visitor = Imports {
+            source,
+            spans,
+            dev_only,
+            result: Self::default(),
+        };
+        visitor.visit_file(file);
+        visitor.result
+    }
+
+    pub fn covers(&self, offset: usize) -> bool {
+        self.items
+            .range(..=offset)
+            .next_back()
+            .is_some_and(|(_, end)| offset < *end)
+    }
+}
+
 /// The lexical pass starts a test-only scope after the complete outer attribute.
 pub(super) fn test_attribute_lines(file: &syn::File) -> BTreeSet<usize> {
     #[derive(Default)]

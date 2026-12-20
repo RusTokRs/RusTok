@@ -291,36 +291,3 @@ fn object_upload_derives_owner_verified_metadata() {
         Err(ArtifactDataError::InvalidIdempotencyKey)
     );
 }
-
-#[tokio::test]
-async fn object_retention_snapshot_requires_explicit_eligible_rule() {
-    let now = chrono::Utc::now();
-    let scope = test_scope(Uuid::new_v4(), "sample_module");
-    let storage_key = "module-artifact-data/retained";
-    let policy = SnapshotArtifactDataObjectRetentionPolicy::new(now, HashMap::new());
-    assert!(
-        !policy
-            .may_delete(&scope, storage_key)
-            .await
-            .expect("missing rule fails closed")
-    );
-
-    let policy = SnapshotArtifactDataObjectRetentionPolicy::new(
-        now,
-        HashMap::from([(
-            storage_key.to_string(),
-            ArtifactDataObjectRetentionRule {
-                delete_after: now,
-                legal_hold: false,
-                audit_hold: false,
-                rollback_hold: false,
-            },
-        )]),
-    );
-    assert!(
-        policy
-            .may_delete(&scope, storage_key)
-            .await
-            .expect("eligible rule")
-    );
-}

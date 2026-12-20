@@ -1115,6 +1115,80 @@ mod tests {
 }
 
 #[test]
+fn dev_dependency_review_distinguishes_roots_from_nested_path_segments() {
+    let source = r#"
+use crate::wiremock::Local;
+use self::wiremock::Local as Other;
+use super::wiremock::Local as Parent;
+use project::wiremock::Local as External;
+use mód::r#wiremock::Local as Raw;
+use ::wiremock::Mock;
+use r#wiremock::MockServer;
+use wiremock as fixtures;
+extern crate wiremock as legacy_fixtures;
+type Sample = project::Wrapper<wiremock::Mock>;
+fn mixed() { crate::wiremock::local(); wiremock::remote(); }
+#[cfg(all(test, feature = "extra"))]
+use wiremock::TestOnly;
+#[cfg(any(test, feature = "extra"))]
+use wiremock::Feature;
+"#;
+    let dev_only =
+        rustok_doctor::parse_dev_only_crates("[dev-dependencies]\nwiremock = '0.6'").unwrap();
+    let findings = rustok_doctor::scan_crate_source(Path::new("src/lib.rs"), source, &dev_only);
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-DEV-DEP-PROD-LEAK")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>(),
+        [7, 8, 9, 10, 11, 12, 16],
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn dev_dependency_review_preserves_roots_of_grouped_and_multiline_imports() {
+    let source = "\u{feff}#!/usr/bin/env rustx\r\n";
+    let source = format!(
+        "{source}{}",
+        r#"
+use crate::{helper::Local, other::One};
+use crate::modules::
+    helper::Nested;
+use {
+    crate::modules::helper::{One, Two},
+    other::{helper::Three, Four},
+    {r#helper as real},
+    helper::Remote,
+};
+use
+    helper::Multiline;
+#[cfg(all(test, feature = "extra"))]
+use {
+    helper::TestOnly,
+};
+#[cfg(any(test, feature = "extra"))]
+use helper::Feature;
+fn mixed() { use crate::{helper::Local}; mód::ok(); helper::remote(); }
+"#
+        .replace('\n', "\r\n")
+    );
+    let dev_only =
+        rustok_doctor::parse_dev_only_crates("[dev-dependencies]\nhelper = '1'").unwrap();
+    let findings = rustok_doctor::scan_crate_source(Path::new("src/lib.rs"), &source, &dev_only);
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-DEV-DEP-PROD-LEAK")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>(),
+        [9, 10, 13, 19, 20],
+        "{findings:?}"
+    );
+}
+
+#[test]
 fn honors_file_level_test_cfg_in_lexical_and_ast_checks() {
     let source = r#"#![cfg(all(test, feature = "simulation"))]
 use my_helper::Fixture;
@@ -3869,6 +3943,44 @@ include!(c"c-string.rs");
             assert!(fix.contains(&format!("Declare mod {module};")));
         }
         assert_eq!(finding.confidence, rustok_doctor::Confidence::High);
+    }
+}
+
+#[test]
+fn include_scan_distinguishes_standard_macros_from_explicit_custom_paths() {
+    let source = r#"
+mod local {
+    macro_rules! include { ($name:literal) => {const LABEL: &str = $name;}; }
+    pub(crate) use include;
+}
+local::include!("report_name.rs");
+crate::local /* qualifier */ ::
+    include!("local_multiline.rs");
+other::std::include!("nested_custom.rs");
+mód::r#include!("unicode_custom.rs");
+::third_party::include!("external.rs");
+std::include!("actual_std.rs");
+::core /* qualifier */ ::
+    include!("actual_core.rs");
+include!("actual_bare.rs");
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/macros.rs"), source);
+    let includes = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-ZERO-INCLUDE")
+        .map(|finding| (finding.line, finding.message.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        includes.iter().map(|(line, _)| *line).collect::<Vec<_>>(),
+        [12, 14, 15],
+        "{includes:?}"
+    );
+    for ((_, message), filename) in
+        includes
+            .iter()
+            .zip(["actual_std.rs", "actual_core.rs", "actual_bare.rs"])
+    {
+        assert!(message.contains(filename), "{message}");
     }
 }
 

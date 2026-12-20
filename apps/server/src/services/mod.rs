@@ -130,6 +130,9 @@ pub mod module_event_dispatcher {
         forum_search_category_scope, forum_search_owner_revision, forum_search_result_eligibility,
     };
 
+    #[cfg(test)]
+    pub(super) use super::module_event_dispatcher_base::install_configured_recovery_email_binding;
+
     // Core Auth recovery uses the same registration gate as optional workers.
     pub(crate) use super::module_event_dispatcher_base::take_dispatcher_started_worker_for_shutdown;
     pub(crate) use super::module_event_dispatcher_base::take_module_dispatcher_for_shutdown;
@@ -768,6 +771,7 @@ pub mod rbac_repair;
 pub mod rbac_request_scope;
 pub mod rbac_runtime;
 pub mod rbac_service;
+pub(crate) mod read_snapshot;
 pub mod redis_runtime;
 pub mod registry_governance;
 pub mod registry_principal;
@@ -797,6 +801,7 @@ pub mod tenant_generation_delivery_gate;
 pub mod tenant_locale_generation;
 pub mod topic_field_service;
 pub mod user_admin_guard;
+pub(crate) mod user_directory;
 pub mod user_field_service;
 mod worker_service_context;
 #[cfg(test)]

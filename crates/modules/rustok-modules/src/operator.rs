@@ -29,7 +29,7 @@ use crate::installation::sha256_digest;
 use crate::transition_store::RetentionHoldStore;
 use crate::{
     ConflictFenceSet, ModuleArtifactDescriptor, ModuleInstallationScope, RetentionHoldRecord,
-    UpdateMode,
+    RetentionTarget, UpdateMode,
 };
 
 /// Canonical presentation state tokens.
@@ -566,9 +566,19 @@ impl ModuleOperatorService {
         slug: &str,
         scope: &ModuleInstallationScope,
     ) -> Result<ModuleStatusProjection, ModuleOperatorError> {
+        self.project_status_with_holds(slug, scope)
+            .await
+            .map(|(status, _)| status)
+    }
+
+    async fn project_status_with_holds(
+        &self,
+        slug: &str,
+        scope: &ModuleInstallationScope,
+    ) -> Result<(ModuleStatusProjection, Vec<RetentionHoldRecord>), ModuleOperatorError> {
         let chain = self.load_installation_chain(slug, scope).await?;
         let Some(latest) = chain.first() else {
-            return Ok(ModuleStatusProjection {
+            let status = ModuleStatusProjection {
                 module_slug: slug.to_string(),
                 scope: scope.clone(),
                 installation_id: None,
@@ -585,7 +595,8 @@ impl ModuleOperatorService {
                 active_retention_holds_count: 0,
                 diagnostics: vec!["No installation found".to_string()],
                 recovery_action: Some("Install module".to_string()),
-            });
+            };
+            return Ok((status, Vec::new()));
         };
 
         // The serving release is the newest `active` installation; the
@@ -711,9 +722,10 @@ impl ModuleOperatorService {
             Some(index) => Some(self.dynamic_coordinate(slug, &chain[index], scope).await?),
             None => None,
         };
-        let active_retention_holds_count = self.active_holds_for(basis).await?.len();
+        let active_retention_holds = self.active_holds_for(basis).await?;
+        let active_retention_holds_count = active_retention_holds.len();
 
-        Ok(ModuleStatusProjection {
+        let status = ModuleStatusProjection {
             module_slug: slug.to_string(),
             scope: scope.clone(),
             installation_id: Some(latest.installation_id),
@@ -728,7 +740,8 @@ impl ModuleOperatorService {
             active_retention_holds_count,
             diagnostics,
             recovery_action,
-        })
+        };
+        Ok((status, active_retention_holds))
     }
 
     /// Assembles a support bundle with redacted diagnostic evidence. The
@@ -738,12 +751,7 @@ impl ModuleOperatorService {
         slug: &str,
         scope: &ModuleInstallationScope,
     ) -> Result<ModuleSupportBundle, ModuleOperatorError> {
-        let status = self.get_status(slug, scope).await?;
-        let chain = self.load_installation_chain(slug, scope).await?;
-        let active_retention_holds = match chain.first() {
-            Some(row) => self.active_holds_for(row).await?,
-            None => Vec::new(),
-        };
+        let (status, active_retention_holds) = self.project_status_with_holds(slug, scope).await?;
         let operation_id = self.latest_operation_id(slug, scope).await?;
 
         Ok(ModuleSupportBundle {
@@ -1067,17 +1075,19 @@ impl ModuleOperatorService {
         &self,
         row: &InstallationRow,
     ) -> Result<Vec<RetentionHoldRecord>, ModuleOperatorError> {
-        let holds = RetentionHoldStore::list_active_holds(&self.db)
-            .await
-            .map_err(database_error)?;
-        Ok(holds
-            .into_iter()
-            .filter(|hold| {
-                let (target_type, target_identity) = hold.target.identity_key();
-                (target_type == "oci_manifest" && target_identity == row.manifest_digest)
-                    || (target_type == "payload_cas" && target_identity == row.payload_digest)
-            })
-            .collect())
+        RetentionHoldStore::list_active_holds_for_targets(
+            &self.db,
+            &[
+                RetentionTarget::OciManifest {
+                    digest: row.manifest_digest.clone(),
+                },
+                RetentionTarget::AdmittedPayloadCas {
+                    digest: row.payload_digest.clone(),
+                },
+            ],
+        )
+        .await
+        .map_err(database_error)
     }
 
     /// Most recent transition operation for the slug in the scope, from the

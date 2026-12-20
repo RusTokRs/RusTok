@@ -1133,10 +1133,19 @@ fn staged_batch_invalid_utf8_fails_without_a_partial_report() {
     fs::write(root.join("c.rs"), "fn still_valid() {}").unwrap();
     git(root, &["add", "--", "a.rs", "b.rs", "c.rs"]);
 
-    let output = doctor(root, &["--staged", "--strict", "--json"]);
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert!(output.stdout.is_empty(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("b.rs: invalid utf-8"));
+    for args in [
+        &["--staged", "--strict", "--json"][..],
+        &["hotspots", "--staged", "--json"][..],
+    ] {
+        let output = doctor(root, args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        let error = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        assert!(
+            error.contains("b.rs:") && error.contains("utf-8"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -1144,23 +1153,53 @@ fn staged_scan_uses_index_manifests() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     git(root, &["init", "-q", "--template="]);
-    fs::create_dir_all(root.join("owner/src")).unwrap();
-    fs::write(root.join("owner/src/lib.rs"), "use helper::Fixture;\n").unwrap();
-    let manifest = root.join("owner/Cargo.toml");
+    for owner in ["first", "second"] {
+        fs::create_dir_all(root.join(owner).join("src")).unwrap();
+        fs::write(
+            root.join(owner).join("src/lib.rs"),
+            "use helper::Fixture;\n",
+        )
+        .unwrap();
+    }
+    let manifests = ["first", "second"].map(|owner| root.join(owner).join("Cargo.toml"));
     let prod = "[dependencies]\nhelper = \"1\"\n";
     let dev = "[dev-dependencies]\nhelper = \"1\"\n";
-    for (staged, working_tree, expected) in [(dev, prod, 1), (prod, dev, 0)] {
-        fs::write(&manifest, staged).unwrap();
-        git(root, &["add", "owner"]);
-        fs::write(&manifest, working_tree).unwrap();
+    for (staged, working, expected_file) in [
+        ([dev, prod], [prod, dev], Some("first/src/lib.rs")),
+        ([prod, dev], [dev, prod], Some("second/src/lib.rs")),
+        ([prod, prod], [dev, dev], None),
+    ] {
+        for (path, content) in manifests.iter().zip(staged) {
+            fs::write(path, content).unwrap();
+        }
+        git(root, &["add", "--all"]);
+        for (path, content) in manifests.iter().zip(working) {
+            fs::write(path, content).unwrap();
+        }
         let output = doctor(root, &["--staged", "--strict", "--json"]);
+        let expected = i32::from(expected_file.is_some());
         assert_eq!(output.status.code(), Some(expected), "{output:?}");
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["scanned_files"], 2);
         assert_eq!(report["total_findings"], expected);
-        if expected == 1 {
+        if let Some(file) = expected_file {
             assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+            assert_eq!(report["findings"][0]["file"], file);
         }
     }
+
+    // One bad staged manifest stops the entire scan, even with a valid
+    // working-tree version and already-loaded manifests in the same batch.
+    fs::write(&manifests[1], [0xff]).unwrap();
+    git(root, &["add", "--", "second/Cargo.toml"]);
+    fs::write(&manifests[1], prod).unwrap();
+    let output = doctor(root, &["--staged", "--strict", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains(&format!(
+        "{}: invalid utf-8",
+        Path::new("second").join("Cargo.toml").display()
+    )));
 }
 
 #[test]
@@ -2061,6 +2100,186 @@ fn rule_filter_requires_executable_ids_and_cannot_narrow_gates() {
 }
 
 #[test]
+fn include_baseline_matches_the_invocation_not_its_neighbors() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let path = root.join("source.rs");
+    let existing = r#"include!("existing.rs");"#;
+    let added = r#"include!("added.rs");"#;
+    fs::write(&path, format!("{existing}\n")).unwrap();
+    git(root, &["add", "--", "source.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for (source, previous, new) in [
+        (format!("{existing} fn helper() {{}}\n"), 1, None),
+        (format!("{existing} {added}\n"), 1, Some(added)),
+        (format!("{existing} {existing}\n"), 1, Some(existing)),
+        (format!("{added}\n"), 0, Some(added)),
+    ] {
+        fs::write(&path, &source).unwrap();
+        for selector in [&["--changed"][..], &["--diff", "HEAD"][..]] {
+            let args = [
+                selector,
+                &["--only-new", "--strict", "--json", "--patch", "notes.patch"],
+            ]
+            .concat();
+            let output = doctor(root, &args);
+            let count = usize::from(new.is_some());
+            assert_eq!(output.status.code(), Some(count as i32), "{output:?}");
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["baseline"]["existing_findings"], previous);
+            assert_eq!(report["total_findings"], count);
+            assert_eq!(report["ast_parse_failures"], json!([]));
+            let patch = fs::read_to_string(root.join("notes.patch")).unwrap();
+            assert_eq!(patch.matches("+// REMEDIATION").count(), count);
+            if let Some(new) = new {
+                let finding = &report["findings"][0];
+                assert_eq!(finding["pattern_id"], "P-ZERO-INCLUDE");
+                assert!(
+                    finding["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains(new.trim_end_matches(';'))
+                );
+                git(root, &["apply", "--check", "notes.patch"]);
+            }
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    }
+}
+
+#[test]
+fn baseline_skips_unused_history_without_losing_untracked_predecessors() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = '1'\n",
+    )
+    .unwrap();
+    fs::write(root.join("old.rs"), "include!(\"legacy.rs\");\n").unwrap();
+    fs::write(root.join("README.md"), "# Baseline\n").unwrap();
+    git(root, &["add", "--", "Cargo.toml", "old.rs", "README.md"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    let head = command(root, "git", &["rev-parse", "HEAD"]);
+    assert!(head.status.success(), "{head:?}");
+    let head = String::from_utf8(head.stdout).unwrap();
+    let run = |selector: &[&str], code| {
+        let args = [selector, &["--only-new", "--strict", "--json"]].concat();
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(code), "{selector:?}: {output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["ast_parse_failures"], json!([]));
+        assert_eq!(report["baseline"]["commit"], head.trim());
+        report
+    };
+
+    let selectors = [&["--diff", "HEAD"][..], &["--changed"][..]];
+    fs::write(root.join("README.md"), "# Updated docs\n").unwrap();
+    for selector in selectors {
+        let report = run(selector, 0);
+        assert_eq!(report["scanned_files"], 0);
+        assert_eq!(report["total_findings"], 0);
+        assert_eq!(report["baseline"]["existing_findings"], 0);
+    }
+
+    fs::write(root.join("added.rs"), "use helper::Fixture;\n").unwrap();
+    git(root, &["add", "--", "added.rs"]);
+    for selector in selectors {
+        let report = run(selector, 1);
+        assert_eq!(report["scanned_files"], 1);
+        assert_eq!(report["total_findings"], 1);
+        assert_eq!(report["baseline"]["existing_findings"], 0);
+        assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+        assert_eq!(report["findings"][0]["file"], "added.rs");
+    }
+
+    git(root, &["rm", "--cached", "--", "old.rs"]);
+    let diff = run(&["--diff", "HEAD"], 1);
+    assert_eq!(diff["scanned_files"], 1);
+    assert_eq!(diff["baseline"]["existing_findings"], 0);
+    let changed = run(&["--changed"], 1);
+    assert_eq!(changed["scanned_files"], 2);
+    assert_eq!(changed["baseline"]["existing_findings"], 1);
+    assert_eq!(changed["findings"], diff["findings"]);
+}
+
+#[test]
+fn targeted_baseline_uses_the_old_manifest_for_literal_renamed_paths() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let old = "nested [旧]/src/old file.rs";
+    let new = "src/new file.rs";
+    fs::create_dir_all(root.join("nested [旧]/src")).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = '1'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("nested [旧]/Cargo.toml"),
+        "[dependencies]\nhelper = '1'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(old),
+        "include!(\"legacy.rs\");\nuse helper::Fixture;\n",
+    )
+    .unwrap();
+    git(root, &["add", "--all"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    git(root, &["mv", "--", old, new]);
+    for selector in [&["--diff", "HEAD"][..], &["--changed"][..]] {
+        let args = [selector, &["--only-new", "--strict", "--json"]].concat();
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["scanned_files"], 1);
+        assert_eq!(report["baseline"]["existing_findings"], 1);
+        assert_eq!(report["ast_parse_failures"], json!([]));
+        assert_eq!(report["total_findings"], 1);
+        assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+        assert_eq!(report["findings"][0]["file"], new);
+    }
+}
+
+#[test]
 fn only_new_follows_renames_and_uses_the_base_manifest() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -2252,6 +2471,90 @@ fn manifest_only_baseline_skips_removed_directories_replaced_with_files() {
     assert_report(&["--diff", "HEAD"]);
     commit("replace retired directories with plain files");
     assert_report(&["--diff", "HEAD^"]);
+}
+
+#[test]
+fn manifest_only_gate_does_not_confuse_a_local_module_with_a_dev_dependency() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let manifest = root.join("Cargo.toml");
+    let source = root.join("source.rs");
+    let local =
+        "mod helper { pub struct Local; }\npub fn local() { let _ = crate::helper::Local; }\n";
+    fs::write(&manifest, "[dependencies]\nhelper = '1'\n").unwrap();
+    fs::write(&source, local).unwrap();
+    git(root, &["add", "--", "source.rs", "Cargo.toml"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    fs::write(&manifest, "[dev-dependencies]\nhelper = '1'\n").unwrap();
+
+    let run = || {
+        doctor(
+            root,
+            &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+        )
+    };
+    let local_import = run();
+    assert_eq!(local_import.status.code(), Some(0), "{local_import:?}");
+    let report: Value = serde_json::from_slice(&local_import.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 1);
+    assert_eq!(report["total_findings"], 0);
+    assert_eq!(report["ast_parse_failures"], json!([]));
+
+    fs::write(&source, format!("{local}use ::helper::Remote;\n")).unwrap();
+    let external_import = run();
+    assert_eq!(
+        external_import.status.code(),
+        Some(1),
+        "{external_import:?}"
+    );
+    let report: Value = serde_json::from_slice(&external_import.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+    assert_eq!(report["findings"][0]["line"], 3);
+}
+
+#[test]
+fn strict_dev_dependency_gate_distinguishes_grouped_imports_from_nested_modules() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = '1'\n",
+    )
+    .unwrap();
+    let source = root.join("source.rs");
+    let local = "mod local { pub mod helper { pub struct Local; } }\nuse crate::local::{\n    helper::Local,\n};\n";
+    let run = || doctor(root, &["--path", "source.rs", "--strict", "--json"]);
+    fs::write(&source, local).unwrap();
+    let accepted = run();
+    assert_eq!(accepted.status.code(), Some(0), "{accepted:?}");
+    let report: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert_eq!(report["total_findings"], 0);
+    assert_eq!(report["ast_parse_failures"], json!([]));
+
+    fs::write(
+        &source,
+        format!("{local}use {{\n    helper as genuine,\n}};\n"),
+    )
+    .unwrap();
+    let rejected = run();
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    let report: Value = serde_json::from_slice(&rejected.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+    assert_eq!(report["findings"][0]["line"], 6);
 }
 
 #[test]
@@ -2741,6 +3044,35 @@ fn pr_gate_keeps_notices_visible_and_separates_blockers_from_incomplete_results(
 }
 
 #[test]
+fn strict_gate_distinguishes_custom_include_from_builtin() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = r#"
+mod local {
+    macro_rules! include { ($name:literal) => {const LABEL: &str = $name;}; }
+    pub(crate) use include;
+}
+local::include!("report_name.rs");
+"#;
+    let path = root.join("source.rs");
+    let run = || doctor(root, &["--path", "source.rs", "--strict", "--json"]);
+    fs::write(&path, source).unwrap();
+    let custom = run();
+    assert_eq!(custom.status.code(), Some(0), "{custom:?}");
+    let report: Value = serde_json::from_slice(&custom.stdout).unwrap();
+    assert_eq!(report["total_findings"], 0);
+    assert_eq!(report["ast_parse_failures"], json!([]));
+
+    fs::write(&path, source.replace("local::include!", "std::include!")).unwrap();
+    let builtin = run();
+    assert_eq!(builtin.status.code(), Some(1), "{builtin:?}");
+    let report: Value = serde_json::from_slice(&builtin.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], "P-ZERO-INCLUDE");
+    assert_eq!(report["findings"][0]["line"], 6);
+}
+
+#[test]
 fn strict_mode_rejects_multiline_include() {
     let dir = TempDir::new().unwrap();
     fs::write(
@@ -2893,21 +3225,90 @@ fn hotspots_use_lexical_headers_with_the_selected_snapshot() {
 }
 
 #[test]
+fn hotspots_validate_working_file_bodies_and_count_physical_lines() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let ordinary = root.join("ordinary.rs");
+    let generated = root.join("generated.rs");
+    fs::write(
+        &ordinary,
+        format!("{}последняя строка", "\r\n".repeat(8193)),
+    )
+    .unwrap();
+    fs::write(
+        &generated,
+        format!("\u{feff}// @generated\r\n{}", "// body\r\n".repeat(48)),
+    )
+    .unwrap();
+    fs::write(root.join("empty.rs"), "").unwrap();
+    let run = || doctor(root, &["hotspots", "--path", ".", "--json"]);
+    let output = run();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["selected_files"], 3);
+    assert_eq!(report["excluded_generated"], 1);
+    assert_eq!(
+        report["files"],
+        json!([
+            {"file": "ordinary.rs", "lines": 8194, "kind": "source"},
+            {"file": "empty.rs", "lines": 0, "kind": "source"}
+        ])
+    );
+
+    let mut broken = fs::read(&generated).unwrap();
+    broken.push(0xff);
+    fs::write(&generated, broken).unwrap();
+    let output = run();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("generated.rs:"));
+}
+
+#[test]
 fn hotspots_measure_staged_contents() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     git(root, &["init", "-q", "--template="]);
-    fs::write(root.join("source.rs"), b"a\nb\nc\n").unwrap();
-    git(root, &["add", "--", "source.rs"]);
-    fs::write(root.join("source.rs"), b"a\n").unwrap();
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::create_dir(root.join("vendored_fixture")).unwrap();
+    let source = "// Данные\r\nfn example() {}\r\n// no final newline";
+    for file in ["a.rs", "b.rs"] {
+        fs::write(root.join(file), source).unwrap();
+    }
+    fs::write(
+        root.join("aaa.rs"),
+        format!("{}fn end() {{}}", "// Данные\r\n".repeat(8193)),
+    )
+    .unwrap();
+    fs::write(root.join("tests/example.rs"), "fn test_fixture() {}\n").unwrap();
+    fs::write(root.join("empty.rs"), "").unwrap();
+    fs::write(
+        root.join("generated.rs"),
+        "\u{feff}// @generated\r\nfn generated() {}\n",
+    )
+    .unwrap();
+    fs::write(root.join("vendored_fixture/ignored.rs"), [0xff]).unwrap();
+    git(root, &["add", "--all"]);
+    fs::write(root.join("a.rs"), "fn working_only() {}\n").unwrap();
+    fs::remove_file(root.join("b.rs")).unwrap();
+
     let output = doctor(root, &["hotspots", "--staged", "--json"]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["files"][0]["lines"], 3);
+    assert_eq!(report["selected_files"], 7);
+    assert_eq!(report["ranked_files"], 5);
+    assert_eq!(report["excluded_generated"], 1);
+    assert_eq!(report["excluded_vendor"], 1);
+    assert_eq!(
+        report["files"],
+        json!([
+            {"file": "aaa.rs", "lines": 8194, "kind": "source"},
+        {"file": "a.rs", "lines": 3, "kind": "source"},
+            {"file": "b.rs", "lines": 3, "kind": "source"},
+            {"file": "tests/example.rs", "lines": 1, "kind": "test"},
+            {"file": "empty.rs", "lines": 0, "kind": "source"}
+        ])
+    );
 }
 
 #[test]

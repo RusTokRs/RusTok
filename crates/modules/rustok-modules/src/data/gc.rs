@@ -13,26 +13,68 @@ use super::objects_persistence::*;
 use super::types::*;
 use super::*;
 
-/// Point-in-time set of artifact-data namespace instances protected by
-/// active retention holds. It is deliberately just the held namespace
-/// identities, not a general retention policy: which queued objects become
-/// deletable, and when, is still derived per tenant by the GC service from
-/// candidate queue timestamps and the fixed grace window.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ArtifactDataObjectLedgerRetentionSnapshot {
-    held_namespace_instances: HashSet<Uuid>,
+/// Worker-local position in one finite round of a tenant's candidate queue.
+/// This is only scheduling state; dropping it restarts the scan, not deletion.
+#[derive(Default)]
+pub struct ArtifactDataObjectGcCursor {
+    round: Option<ArtifactDataObjectGcRound>,
 }
 
-impl ArtifactDataObjectLedgerRetentionSnapshot {
-    /// Number of namespace instances retained by this snapshot.
-    pub fn held_namespace_count(&self) -> usize {
-        self.held_namespace_instances.len()
+impl ArtifactDataObjectGcCursor {
+    /// Whether this cursor is ready to start a fresh round.
+    pub fn is_idle(&self) -> bool {
+        self.round.is_none()
     }
 }
 
-/// Deletes only object bytes that an owner transaction has explicitly marked
-/// unreferenced and an external retention snapshot permits. It is tenant-scoped
-/// so PostgreSQL RLS remains active during candidate discovery and completion.
+struct ArtifactDataObjectGcRound {
+    tenant_id: Uuid,
+    through: CandidateOrderKey,
+    after: Option<CandidateOrderKey>,
+}
+
+// Preserve the database's exact ordering values. In particular, re-encoding
+// a parsed SQLite timestamp can move the page boundary for equal timestamps.
+struct CandidateOrderKey {
+    queued_at: SqlValue,
+    candidate_id: SqlValue,
+}
+
+impl CandidateOrderKey {
+    fn from_row(row: &QueryResult, backend: SupportedBackend) -> Result<Self, ArtifactDataError> {
+        let (queued_at, candidate_id) = match backend {
+            SupportedBackend::Postgres => (
+                backend.datetime_value(
+                    backend
+                        .datetime_from_row(row, "queued_at")
+                        .map_err(storage_error)?,
+                ),
+                backend.uuid_value(uuid_from_row(row, "candidate_id", backend)?),
+            ),
+            SupportedBackend::Sqlite => (
+                row.try_get::<String>("", "queued_at")
+                    .map_err(storage_error)?
+                    .into(),
+                match row.try_get::<String>("", "candidate_id") {
+                    Ok(id) => id.into(),
+                    Err(_) => row
+                        .try_get::<Vec<u8>>("", "candidate_id")
+                        .map_err(storage_error)?
+                        .into(),
+                },
+            ),
+        };
+        Ok(Self {
+            queued_at,
+            candidate_id,
+        })
+    }
+}
+
+/// Deletes only unreferenced object bytes explicitly queued by the owner
+/// in namespaces without persisted holds. The durable claim fences hold
+/// admission in the database; a scheduling read alone cannot authorize
+/// deletion. Candidate discovery and completion remain tenant-scoped.
 ///
 /// Each deletion uses the durable order required for external effects:
 ///
@@ -56,47 +98,150 @@ impl SeaOrmArtifactDataObjectGcService {
         Self { db, storage }
     }
 
+    /// Examine one bounded page in queue order. Retained rows and failures
+    /// after a row has been read do not pin the head of the queue. A round
+    /// ends at the tail observed when it starts, even if writes continue.
+    /// The cursor grants no deletion authority and must not be shared across tenants.
     pub async fn sweep_tenant(
         &self,
         tenant_id: Uuid,
         limit: u32,
-        retention: &dyn ArtifactDataObjectRetentionPolicy,
+        cursor: &mut ArtifactDataObjectGcCursor,
     ) -> Result<ArtifactDataObjectGcResult, ArtifactDataError> {
-        if tenant_id.is_nil() || limit == 0 || limit > MAX_ARTIFACT_OBJECT_GC_BATCH_SIZE {
+        if tenant_id.is_nil()
+            || limit == 0
+            || limit > MAX_ARTIFACT_OBJECT_GC_BATCH_SIZE
+            || cursor
+                .round
+                .as_ref()
+                .is_some_and(|round| round.tenant_id != tenant_id)
+        {
             return Err(ArtifactDataError::InvalidObject);
         }
+        let checked_at = Utc::now();
         let transaction = self.db.begin().await.map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id).await?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
-        let candidates = transaction
+        let p = |index| backend.placeholder(index);
+        let new_round = if cursor.round.is_none() {
+            let tail = transaction
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT queued_at, candidate_id
+                         FROM module_artifact_data_object_gc_candidates
+                         WHERE tenant_id = {}
+                         ORDER BY queued_at DESC, candidate_id DESC LIMIT 1",
+                        p(1),
+                    ),
+                    [backend.uuid_value(tenant_id)],
+                ))
+                .await
+                .map_err(storage_error)?;
+            let Some(tail) = tail else {
+                transaction.commit().await.map_err(storage_error)?;
+                return Ok(ArtifactDataObjectGcResult::default());
+            };
+            Some(ArtifactDataObjectGcRound {
+                tenant_id,
+                through: CandidateOrderKey::from_row(&tail, backend)?,
+                after: None,
+            })
+        } else {
+            None
+        };
+        let mut values = vec![backend.uuid_value(tenant_id)];
+        let round = cursor
+            .round
+            .as_ref()
+            .or(new_round.as_ref())
+            .ok_or(ArtifactDataError::InvalidObject)?;
+        let after_clause = match &round.after {
+            Some(after) => {
+                values.push(after.queued_at.clone());
+                values.push(after.candidate_id.clone());
+                format!(
+                    "AND (candidate.queued_at, candidate.candidate_id) > ({}, {})",
+                    p(2),
+                    p(3)
+                )
+            }
+            None => String::new(),
+        };
+        let tail = &round.through;
+        values.push(tail.queued_at.clone());
+        let tail_time = p(values.len());
+        values.push(tail.candidate_id.clone());
+        let tail_id = p(values.len());
+        values.push((i64::from(limit) + 1).into());
+        let page_limit = p(values.len());
+        // Use the namespace index and the same persisted-hold predicate as the
+        // delete-claim triggers. Elapsed holds still protect until reaped.
+        // This is a scheduling hint only; the claim rechecks under its fence.
+        let hold_predicate = match backend {
+            SupportedBackend::Postgres => {
+                "target->>'target_type' = 'ArtifactDataObject'
+                 AND target #>> '{identity,namespace_instance_id}' = candidate.namespace_instance_id::text"
+            }
+            SupportedBackend::Sqlite => {
+                "json_extract(target, '$.target_type') = 'ArtifactDataObject'
+                 AND replace(lower(json_extract(target, '$.identity.namespace_instance_id')), '-', '') =
+                     CASE WHEN typeof(candidate.namespace_instance_id) = 'blob'
+                          THEN lower(hex(candidate.namespace_instance_id))
+                          ELSE replace(lower(candidate.namespace_instance_id), '-', '') END"
+            }
+        };
+        let rows = transaction
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
                     "SELECT candidate.candidate_id, candidate.tenant_id, candidate.data_owner_id,
                             candidate.namespace_instance_id, candidate.policy_revision, candidate.storage_key,
-                            namespace.module_slug, namespace.data_contract_revision, namespace.data_contract_digest
+                            candidate.queued_at, namespace.module_slug, namespace.data_contract_revision,
+                            namespace.data_contract_digest,
+                            EXISTS (SELECT 1 FROM module_retention_holds
+                                    WHERE {hold_predicate}) AS namespace_held
                      FROM module_artifact_data_object_gc_candidates candidate
                      JOIN module_artifact_data_namespaces namespace
                        ON namespace.tenant_id = candidate.tenant_id AND namespace.data_owner_id = candidate.data_owner_id
                       AND namespace.namespace_instance_id = candidate.namespace_instance_id
-                     WHERE candidate.tenant_id = {} ORDER BY candidate.queued_at ASC, candidate.candidate_id ASC LIMIT {}",
-                    backend.placeholder(1),
-                    backend.placeholder(2),
+                     WHERE candidate.tenant_id = {} {after_clause}
+                       AND (candidate.queued_at, candidate.candidate_id) <= ({tail_time}, {tail_id})
+                     ORDER BY candidate.queued_at, candidate.candidate_id LIMIT {page_limit}",
+                    p(1),
                 ),
-                vec![backend.uuid_value(tenant_id), i64::from(limit).into()],
+                values,
             ))
             .await
             .map_err(storage_error)?;
         transaction.commit().await.map_err(storage_error)?;
 
+        let has_more = rows.len() > limit as usize;
         let mut result = ArtifactDataObjectGcResult::default();
-        for row in candidates {
+        if let Some(new_round) = new_round {
+            cursor.round = Some(new_round);
+        }
+        let round = cursor
+            .round
+            .as_mut()
+            .ok_or(ArtifactDataError::InvalidObject)?;
+        for row in rows.into_iter().take(limit as usize) {
+            round.after = Some(CandidateOrderKey::from_row(&row, backend)?);
+
+            let queued_at = backend
+                .datetime_from_row(&row, "queued_at")
+                .map_err(storage_error)?;
+            let namespace_held = backend
+                .bool_from_row(&row, "namespace_held")
+                .map_err(storage_error)?;
             let candidate = artifact_data_object_gc_candidate_from_row(row, backend)?;
-            if !retention
-                .may_delete(&candidate.scope, &candidate.storage_key)
-                .await?
-            {
+            let grace_elapsed = queued_at
+                .checked_add_signed(Duration::seconds(
+                    ARTIFACT_DATA_OBJECT_GC_RETENTION_WINDOW_SECONDS,
+                ))
+                .is_some_and(|delete_after| delete_after <= checked_at);
+            if !grace_elapsed || namespace_held {
                 result.retained = result
                     .retained
                     .checked_add(1)
@@ -136,18 +281,10 @@ impl SeaOrmArtifactDataObjectGcService {
                 .checked_add(1)
                 .ok_or(ArtifactDataError::Storage("GC result overflow".to_string()))?;
         }
+        if !has_more {
+            cursor.round = None;
+        }
         Ok(result)
-    }
-
-    /// Lists the first bounded page of tenants that hold queued object-GC
-    /// candidates. This convenience entry point preserves the original
-    /// first-page behavior; maintenance workers should use
-    /// `tenants_with_candidates_after` and retain its cursor across passes.
-    pub async fn tenants_with_candidates(
-        &self,
-        limit: u32,
-    ) -> Result<Vec<Uuid>, ArtifactDataError> {
-        self.tenants_with_candidates_after(None, limit).await
     }
 
     /// Lists a bounded keyset page of tenants with queued object-GC candidates.
@@ -212,133 +349,6 @@ impl SeaOrmArtifactDataObjectGcService {
         }
         transaction.commit().await.map_err(storage_error)?;
         Ok(tenant_ids)
-    }
-
-    /// Loads the namespace instances protected by active data-object
-    /// retention holds. Production callers that sweep several tenants in
-    /// one maintenance pass load this snapshot once and reuse it for each
-    /// tenant, rather than reloading and reparsing the whole durable hold
-    /// ledger per tenant. A load failure is an error: callers must skip
-    /// deletion for the pass instead of treating unknown hold state as no
-    /// holds.
-    pub async fn load_ledger_retention_snapshot(
-        &self,
-    ) -> Result<ArtifactDataObjectLedgerRetentionSnapshot, ArtifactDataError> {
-        let hold_records = crate::RetentionHoldStore::list_active_holds(&self.db)
-            .await
-            .map_err(storage_error)?;
-        let mut held_namespace_instances = HashSet::new();
-        for record in hold_records {
-            if let crate::RetentionTarget::ArtifactDataObject {
-                namespace_instance_id,
-                ..
-            } = record.target
-            {
-                held_namespace_instances.insert(namespace_instance_id);
-            }
-        }
-        Ok(ArtifactDataObjectLedgerRetentionSnapshot {
-            held_namespace_instances,
-        })
-    }
-
-    /// Convenience one-tenant production sweep that loads a fresh
-    /// retention-hold snapshot for this call. Multi-tenant maintenance
-    /// passes should use [`Self::load_ledger_retention_snapshot`] plus
-    /// [`Self::sweep_tenant_with_ledger_retention_snapshot`] so the hold
-    /// ledger is read once per pass, not once per tenant.
-    pub async fn sweep_tenant_with_ledger_retention(
-        &self,
-        tenant_id: Uuid,
-        limit: u32,
-    ) -> Result<ArtifactDataObjectGcResult, ArtifactDataError> {
-        let snapshot = self.load_ledger_retention_snapshot().await?;
-        self.sweep_tenant_with_ledger_retention_snapshot(tenant_id, limit, &snapshot)
-            .await
-    }
-
-    /// Production sweep: derives per-object retention from a loaded
-    /// retention-hold snapshot and a fixed post-queue grace window, then
-    /// runs the claim/complete pipeline of [`Self::sweep_tenant`].
-    ///
-    /// A candidate becomes deletable
-    /// `ARTIFACT_DATA_OBJECT_GC_RETENTION_WINDOW_SECONDS` after it was
-    /// queued (its bytes became unreferenced before queueing, so the
-    /// window is pure operator/undo grace). Any namespace with an active
-    /// data-object hold is retained wholesale for the pass: hold identity
-    /// is object-scoped while queued candidates address stored bytes, and
-    /// over-retaining a namespace under investigation is the safe failure
-    /// direction. Candidates queued after the snapshot simply get no rule
-    /// and are retained until the next pass.
-    pub async fn sweep_tenant_with_ledger_retention_snapshot(
-        &self,
-        tenant_id: Uuid,
-        limit: u32,
-        retention: &ArtifactDataObjectLedgerRetentionSnapshot,
-    ) -> Result<ArtifactDataObjectGcResult, ArtifactDataError> {
-        if tenant_id.is_nil() || limit == 0 || limit > MAX_ARTIFACT_OBJECT_GC_BATCH_SIZE {
-            return Err(ArtifactDataError::InvalidObject);
-        }
-        let held_namespace_instances = &retention.held_namespace_instances;
-
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, tenant_id).await?;
-        let backend =
-            SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
-        let rows = transaction
-            .query_all_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "SELECT candidate.storage_key AS storage_key, \
-                     namespace.namespace_instance_id AS namespace_instance_id, \
-                     candidate.queued_at AS queued_at \
-                     FROM module_artifact_data_object_gc_candidates candidate \
-                     JOIN module_artifact_data_namespaces namespace \
-                       ON namespace.tenant_id = candidate.tenant_id \
-                      AND namespace.data_owner_id = candidate.data_owner_id \
-                      AND namespace.namespace_instance_id = candidate.namespace_instance_id \
-                     WHERE candidate.tenant_id = {} \
-                     ORDER BY candidate.queued_at, candidate.candidate_id \
-                     LIMIT {}",
-                    backend.placeholder(1),
-                    backend.placeholder(2),
-                ),
-                vec![backend.uuid_value(tenant_id), i64::from(limit).into()],
-            ))
-            .await
-            .map_err(storage_error)?;
-        transaction.commit().await.map_err(storage_error)?;
-
-        let mut rules: HashMap<String, ArtifactDataObjectRetentionRule> = HashMap::new();
-        for row in rows {
-            let namespace_instance_id = uuid_from_row(&row, "namespace_instance_id", backend)?;
-            if held_namespace_instances.contains(&namespace_instance_id) {
-                continue;
-            }
-            let storage_key: String = row.try_get("", "storage_key").map_err(storage_error)?;
-            let queued_at = backend
-                .datetime_from_row(&row, "queued_at")
-                .map_err(storage_error)?;
-            let Some(delete_after) = queued_at.checked_add_signed(Duration::seconds(
-                ARTIFACT_DATA_OBJECT_GC_RETENTION_WINDOW_SECONDS,
-            )) else {
-                // An out-of-range eligibility instant retains the object;
-                // the collector never guesses a deletion time.
-                continue;
-            };
-            rules.insert(
-                storage_key,
-                ArtifactDataObjectRetentionRule {
-                    delete_after,
-                    legal_hold: false,
-                    audit_hold: false,
-                    rollback_hold: false,
-                },
-            );
-        }
-
-        let policy = SnapshotArtifactDataObjectRetentionPolicy::new(Utc::now(), rules);
-        self.sweep_tenant(tenant_id, limit, &policy).await
     }
 
     async fn claim_candidate(

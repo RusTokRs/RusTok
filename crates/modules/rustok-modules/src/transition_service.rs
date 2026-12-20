@@ -290,25 +290,26 @@ impl SeaOrmModuleTransitionService {
         &self,
         tenant_id: Option<Uuid>,
     ) -> Result<Vec<crate::RetentionHoldRecord>, ModuleTransitionServiceError> {
-        let operation_ids = self
-            .active_checkpoints(tenant_id)
-            .await?
-            .into_iter()
-            .map(|checkpoint| checkpoint.operation_id)
-            .collect::<std::collections::HashSet<_>>();
-        let holds = RetentionHoldStore::list_active_holds(&self.db)
+        // A hold's global CAS digest does not establish tenant authority.
+        // Derive the operation IDs from this scope in the same read snapshot.
+        let transaction = crate::backend::begin_snapshot_transaction(&self.db)
             .await
-            .map_err(store_error)?;
-        Ok(holds
-            .into_iter()
-            .filter(|hold| {
-                matches!(
-                    hold.kind,
-                    crate::RetentionHoldKind::ActiveRolloutWindow { operation_id, .. }
-                        if operation_ids.contains(&operation_id)
-                )
-            })
-            .collect())
+            .map_err(database_error)?;
+        let operation_ids =
+            TransitionCheckpointStore::list_active_checkpoints_for_tenant(&transaction, tenant_id)
+                .await
+                .map_err(store_error)?
+                .into_iter()
+                .map(|checkpoint| checkpoint.operation_id)
+                .collect::<Vec<_>>();
+        let holds = RetentionHoldStore::list_active_rollout_holds_for_operations(
+            &transaction,
+            &operation_ids,
+        )
+        .await
+        .map_err(store_error)?;
+        transaction.commit().await.map_err(database_error)?;
+        Ok(holds)
     }
 
     /// Starts one governed automatic artifact transition and drives it

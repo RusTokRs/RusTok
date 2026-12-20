@@ -7,8 +7,8 @@ use rustok_events::DomainEvent;
 use crate::backend::SupportedBackend;
 use crate::{
     ModuleArtifactDescriptor, ModuleTransitionCoordinator, ModuleTransitionState,
-    RetentionHoldKind, RetentionHoldRecord, RetentionHoldStore, RetentionTarget,
-    SeaOrmSecurityEpochStore, SecurityEpochRegistry, TransitionCheckpointStore,
+    RetentionHoldKind, RetentionHoldLedger, RetentionHoldRecord, RetentionHoldStore,
+    RetentionTarget, SeaOrmSecurityEpochStore, SecurityEpochRegistry, TransitionCheckpointStore,
 };
 
 use super::super::commands::{
@@ -565,6 +565,9 @@ async fn apply_governed_activation_fence(
         ModuleInstallationError::Store("governed activation has no retained security epoch".into())
     })?;
     let mut coordinator = ModuleTransitionCoordinator::new(checkpoint);
+    // Only holds written by this transition under the serving fence are
+    // activation evidence. Do not scan unrelated retention records.
+    let mut ledger = RetentionHoldLedger::new();
     if let (Some(payload_digest), Some(manifest_digest)) =
         (predecessor_digest, predecessor_manifest_digest)
     {
@@ -590,29 +593,35 @@ async fn apply_governed_activation_fence(
                 digest: manifest_digest.clone(),
             },
         ] {
-            RetentionHoldStore::insert_hold(
-                transaction,
-                &RetentionHoldRecord {
-                    hold_id: Uuid::new_v4(),
-                    target,
-                    kind: RetentionHoldKind::ActiveRolloutWindow {
-                        operation_id: governed.operation_id,
-                        expires_at,
-                    },
-                    created_at: now,
+            let hold = RetentionHoldRecord {
+                hold_id: Uuid::new_v4(),
+                target,
+                kind: RetentionHoldKind::ActiveRolloutWindow {
+                    operation_id: governed.operation_id,
+                    expires_at,
                 },
-            )
-            .await
-            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+                created_at: now,
+            };
+            let persisted = RetentionHoldStore::insert_hold(transaction, &hold)
+                .await
+                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            if persisted.hold_id != hold.hold_id
+                || persisted.target != hold.target
+                || persisted.kind != hold.kind
+            {
+                return Err(ModuleInstallationError::Store(
+                    "stored predecessor retention hold differs from the activation".into(),
+                ));
+            }
+            ledger
+                .insert_record(persisted)
+                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         }
     } else if predecessor_digest.is_some() {
         return Err(ModuleInstallationError::Store(
             "serving predecessor manifest digest is missing for the governed retention hold".into(),
         ));
     }
-    let ledger = RetentionHoldStore::load_active_ledger(transaction)
-        .await
-        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
     coordinator
         .advance_to_activating_with_ledger(
             security_registry,

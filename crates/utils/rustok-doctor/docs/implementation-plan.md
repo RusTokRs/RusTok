@@ -674,6 +674,26 @@ one and four workers and checks every finding location. Markdown prose,
 incomplete AST reporting and failed final flush were verified separately.
 Full CI and broader D09 acceptance remain open.
 
+#### Production rollout: stream large CSV reports
+
+Input main: `4a3e04f0878de33d9fa0d7fd3220a2603914bce3`. CSV previously
+encoded every row into an in-memory byte vector before writing the file.
+Use the CSV encoder's buffered writer directly and propagate final
+flush errors. Destination validation and CSV bytes (including an empty
+report's header) are unchanged; findings are still held for sorting and
+other output formats.
+
+A synthetic workspace with 72 Rust files, each containing 350 functions
+with one `Option::expect` finding, produced 25,200 rows and 8,174,401 bytes.
+On the same machine and pinned debug toolchain, three interleaved runs
+per build and worker count gave byte-identical CSV and console summaries.
+Median peak RSS went from 46.4 to 38.8 MiB with one worker and from 56.4
+to 48.8 MiB with four. This validates the memory effect on the fixture,
+not a release performance budget; no latency claim was made. Six
+targeted tests covered output bytes, Git snapshot/report parity,
+finding projection and final flush errors. No application source or CI
+configuration changed.
+
 #### Production rollout: stream advisory patches after preflight
 
 Input main: `9c9681ccdf71d8f440fbc2cf7ccc358beb590a20`. The advisory
@@ -805,6 +825,195 @@ five selections, both in structured-report mode and with GitHub
 annotations. The new fixture and three related CLI regressions passed.
 No application source was scanned or changed. Rules, gates and CI
 configuration are unchanged; broader D09 acceptance remains open.
+
+#### Production rollout: distinguish the builtin include from named macros
+
+Input main: `af6b1ad026ebfb2837cb6f6d99fece155a53d4a7`. A standalone
+Rust fixture exports `local::include!` that records a label rather than
+reading a file. The pinned compiler accepted it, but Doctor matched the
+last segment of its path and returned exit 1 in strict mode. Match the
+whole qualifier in the lexical view. Keep bare and standard-qualified
+literal includes; skip other explicit namespaces. This does not resolve
+imports or local names and does not add a lint.
+
+The fixture now returns exit 0 for the local macro and exit 1 for the
+builtin. Tests cover comments and newlines in qualified paths, Unicode
+and raw identifiers, nested namespaces, and the previous positive
+controls. Seven targeted tests passed. A comparison over Doctor's own
+38 Rust source files was byte-identical (28 findings, none for this rule,
+zero incomplete parses). No application source was scanned or changed,
+and full CI was not run.
+
+#### Production rollout: match literal include occurrences, not surrounding code
+
+Input main: `28662a214dd5865dbde274711a3f310896f48939`. In an isolated
+Git fixture an unchanged literal `include!` appeared new to
+`--only-new --strict` after a helper was added on the same line. Adding
+another include on that line also reported both invocations as new.
+For lexical `P-ZERO-INCLUDE` only, compare the exact invocation already
+in the diagnostic message rather than also comparing its surrounding
+source line. Keep the existing per-file occurrence counts, diagnostic
+identity and displayed source snippet.
+
+The fixture verifies both `--changed` and `--diff HEAD`: an unrelated
+edit now exits 0; a different or additional invocation exits 1 with
+exactly one finding. Adding an identical invocation also produces one
+new occurrence. Advisory patches carry only the new note, apply in
+check-only mode, and leave the source untouched. Five targeted CLI
+tests passed. No rules, gate thresholds, application code or CI
+workflow changed; full CI was not run.
+
+#### Production rollout: match dev dependencies at the root of simple paths
+
+Input main: `480c1161592cdbfdb8f986f98e8c27dc370aafaf`. In an isolated
+fixture, the pinned Rust compiler accepts `crate::wiremock::Local`
+without an external dependency, but Doctor matched the nested
+`wiremock` segment against a same-named dev dependency and blocked the
+scan. Inspect the root of each simple same-line qualifier chain, not
+every segment. Direct `use` and `extern crate` declarations still count,
+as do absolute external paths. This remains a lexical check, not name
+resolution for grouped imports or multiline paths.
+
+The fixture separates five nested local/qualified paths from actual
+dependency path roots, including a real use on a line that also contains
+a local lookalike. The manifest-only strict gate now reports no blocker
+for local code, while adding an external reference still produces one.
+Seven targeted tests passed. A comparison of this rule over Doctor's
+38 Rust source files was byte-identical with no findings or parse
+failures. No application source was scanned or changed. No new rule,
+gate threshold or CI workflow was added.
+
+#### Production rollout: read grouped and multiline import roots from the AST
+
+Input main: `fd88f1a148018edb529d1f985c74c80541870988`. On an isolated
+fixture, the line-based check reported a local module in
+`use crate::local::{ helper::Local };` but missed a real dependency in
+`use { helper as genuine };`. Use the parsed import tree to recognize
+roots of each top-level branch, and exclude verified import ranges
+from the older lexical pass. The original source map supplies byte
+ranges, so a nearby reference on the same line remains eligible.
+Malformed source and non-import paths keep their existing fallback.
+
+Regressions cover nested groups, aliases, multiline paths, test-only
+and feature-enabled imports, BOM, shebang, Unicode and CRLF. Strict
+mode accepts the local-only fixture and reports only the external
+alias when it is added. Seven targeted tests passed. Doctor's own
+38 Rust source files produced no findings for this rule and no AST
+failures. No application source or CI configuration changed.
+
+#### Production rollout: skip unused Git baseline trees
+
+Input main: `63f9c12270c3e19367c29ba077bb415352e83898`. In
+`--only-new`, classify the delta before loading the baseline tree.
+Documentation-only changes and known Rust additions with no changed
+Cargo manifest need no baseline tree; current files still use their
+working-tree manifests. Modified and renamed Rust, relevant manifest
+changes, and paths made untracked again can still need old snapshots.
+Unmerged-index checks run before this optimization.
+
+On a synthetic repository with 19,200 tracked Rust files, five
+interleaved debug runs per build preserved exact JSON. Median
+`--diff HEAD --only-new --strict --threads 1` time was 135 to 22 ms
+for a documentation edit and 166 to 63 ms for a staged Rust addition.
+In both cases Git tracing confirmed the base-tree listing went from
+one call to zero. A modified-file control still listed the tree and
+gave the same report. These are local fixture measurements, not
+release targets. Six targeted CLI tests passed; no application source
+was scanned or changed and full CI was not run.
+
+#### Production rollout: look up only the necessary base paths for small diffs
+
+Input main: `636993e083f3ab4c031accda938dfc3cf98470b4`. For
+`--only-new` with no changed Cargo manifest, a bounded request reads
+only the prior Rust paths and their ancestor manifests from Git. The
+lookup uses literal paths and filters results to the exact requested
+entries. Renames use the old path and its manifest for the base scan.
+Changes with altered manifests or more than 128 paths or 8 KiB of path
+arguments retain the existing full-tree listing.
+
+On the synthetic repository with 19,200 tracked Rust files, five
+interleaved debug runs on the same machine preserved byte-identical
+JSON. The median for a one-file modification fell from 319 to 118 ms,
+and for ten files from 341 to 97 ms. The tree listing for one file fell
+from 1,536,127 to 144 bytes. Git tracing verified targeted lookup for
+the small cases and full-tree fallback for 130 files; output matched
+for that fallback too. Seven focused tests passed, including a rename
+from a nested crate with brackets, spaces and Unicode in the path. No
+application source was scanned or changed, and full CI was not run.
+
+#### Production rollout: batch staged hotspot reads
+
+Input main: `23b6054f7dc7fec508d1c81dc084034d7389b4b5`. The
+`hotspots --staged` path started a separate `git cat-file` for each
+source. Reuse the existing lazy source reader and finish the batch
+before rendering. Vendored paths are still excluded before reads.
+The ranking, selected snapshot, and working-tree I/O remain unchanged.
+
+On an isolated fixture with 320 staged Rust files and one vendored
+exclusion, Git tracing showed 320 blob readers reduced to one.
+Five interleaved debug runs on the same machine reduced median
+`hotspots --staged --top 1000 --json` time from 1,162 to 85 ms.
+JSON was byte-identical before and after in `--staged`, `--changed`,
+`--diff HEAD`, and `--path` modes. Five targeted CLI tests covered
+identical blobs, empty files, CRLF and missing final newline,
+index-only files, generated and vendored exclusions, and unreadable
+UTF-8 returning exit 2 without a partial ranking. Neither application
+source nor CI configuration changed.
+
+#### Production rollout: batch reads of Cargo manifests from Git
+
+Input main: `526093ca5f279b25ede9ba75e2d822b04e681d44`. Source files
+already shared Git batch readers, but staged and base manifests still
+started one process per blob. Reuse a lazy batch when loading manifest
+contexts and when comparing changed manifests to the base. Current
+working-tree manifests are still read directly. Each batch is finished
+before scanning with the resulting dependency context.
+
+In an isolated 96-crate fixture, JSON was byte-identical for staged
+changes, source-only baseline comparisons, and manifest-only baseline
+comparisons. With one worker, Git tracing counted 97 to 2 `cat-file`
+processes for staged and source-only scans, and 193 to 3 for
+manifest-only scans. Three interleaved debug runs per case gave median
+staged times of 805 and 389 ms, and manifest-only times of 1,777 and
+453 ms. These are fixture observations, not a release budget. Seven
+focused tests passed, including opposite staged and working manifests
+in two crates and an invalid staged manifest that emits no partial
+report. Application sources and CI configuration were not changed.
+
+#### Production rollout: stream working-tree files in hotspots
+
+Input main: `73e8411be6afa2302182fdb4d55cd1e5b36b5af1`. The ranking
+used to load complete working-tree files into memory. Keep the first
+20 physical lines for generated-header detection, then reuse a line
+buffer for the remaining UTF-8 input. Even a generated file is
+validated through EOF before reporting. The staged Git batch reader
+and ranking rules are unchanged.
+
+On an isolated 40,894,483-byte Rust fixture (524,289 physical lines
+with CRLF and no final newline), five interleaved debug runs produced
+byte-identical JSON. Median peak RSS fell from 46.6 to 8.0 MiB and
+median wall time from 128 to 69 ms in this fixture. Five focused CLI
+tests passed. The added regression verifies empty files and rejects
+invalid UTF-8 after a generated header without publishing a partial
+ranking. No application sources were scanned or changed.
+
+#### Production rollout: stream staged blobs in hotspots
+
+Input main: `5491a429eab4ed67f4cb31b9935946be953f37f8`. Reuse the
+working-tree line counter for staged blobs, passing it a buffered
+reader capped at the declared blob length. A read must consume the
+whole blob before verifying its separator and moving on. The other
+callers still read full strings using the same Git framing checks.
+
+An isolated staged snapshot contained a 40,894,483-byte Rust file
+with CRLF and no final newline, an empty file, and a short file.
+The large working-tree file had been replaced with a one-line file.
+Five interleaved debug runs produced identical JSON. Doctor's
+median peak RSS fell from 46.9 to 8.0 MiB and median wall time went
+from 152 to 126 ms; the RSS figures do not include the Git child.
+Seven focused CLI tests passed, including frame boundaries,
+invalid UTF-8 before any report, and unchanged staged and baseline
+hygiene output. No application source or CI configuration changed.
 
 #### Executable report scope
 

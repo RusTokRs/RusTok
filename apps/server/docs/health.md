@@ -114,8 +114,10 @@ their selected surface.
   last completed backend sample.
 - `email_backend` — non-critical configuration check of email transport: `smtp` must be enabled;
   `none` is explicitly reflected as degraded.
-- `outbox_pending_lag` — non-critical check of the age of the oldest pending event, enabled for
-  the active delivery profile uses the transactional outbox;
+- `outbox_pending_lag` — non-critical check of the age of the oldest pending event, enabled
+  when the active delivery profile uses the transactional outbox. The standalone
+  Iggy profile marks the Outbox module inactive instead of degrading readiness
+  for missing SQL queue evidence;
 - `search_index_lag` — non-critical check of maximum lag between `search_documents.updated_at`
   and `search_documents.indexed_at`.
 
@@ -252,7 +254,8 @@ In `settings.rustok.runtime.host_mode = "registry_only"` readiness aligns with a
 
 - `database_schema` checks the admitted writer: Outbox requires `sys_events`;
   Iggy requires its journal checkpoint and publication ledger, not Outbox
-  or the Iggy consumer completion table;
+  or the Iggy consumer completion table. The search table is not required
+  even when the shared configuration enables search indexing;
 - database connectivity, cache, marketplace provider, shutdown, and
   host-level lease checks still apply;
 - `tenant_cache_invalidation`, `event_transport`, `search_backend`, rate-limit runtime and module runtime are not checked;
@@ -543,4 +546,8 @@ For readiness checks, the following are used:
 - in-process circuit breaker;
 - fail-fast behavior on open circuit.
 
-This prevents `/health/ready` from hanging on problematic dependency.
+Most checks have a two-second execution timeout. Storage instead uses the
+shared probe's separate admission, write/read, and cleanup timeouts. That lets
+readiness report the actual cleanup result rather than timing out a healthy
+probe after two seconds. The five-second overall readiness deadline still
+applies; an admitted storage probe can finish cleanup after the response.

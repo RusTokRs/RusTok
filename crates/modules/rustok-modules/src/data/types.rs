@@ -370,57 +370,6 @@ pub struct ArtifactDataObjectPage {
     pub next_after_name: Option<String>,
 }
 
-/// Durable retention facts for a no-longer-referenced private object. Missing
-/// rules are deliberately retained: physical deletion is never age-only.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArtifactDataObjectRetentionRule {
-    pub delete_after: chrono::DateTime<chrono::Utc>,
-    pub legal_hold: bool,
-    pub audit_hold: bool,
-    pub rollback_hold: bool,
-}
-
-#[async_trait]
-pub trait ArtifactDataObjectRetentionPolicy: Send + Sync {
-    async fn may_delete(
-        &self,
-        scope: &ArtifactDataScope,
-        storage_key: &str,
-    ) -> Result<bool, ArtifactDataError>;
-}
-
-/// Snapshot-backed policy for a bounded GC pass. A production caller supplies
-/// this from its legal-hold, audit, rollback, and expiry projections.
-pub struct SnapshotArtifactDataObjectRetentionPolicy {
-    now: chrono::DateTime<chrono::Utc>,
-    rules: HashMap<String, ArtifactDataObjectRetentionRule>,
-}
-
-impl SnapshotArtifactDataObjectRetentionPolicy {
-    pub fn new(
-        now: chrono::DateTime<chrono::Utc>,
-        rules: HashMap<String, ArtifactDataObjectRetentionRule>,
-    ) -> Self {
-        Self { now, rules }
-    }
-}
-
-#[async_trait]
-impl ArtifactDataObjectRetentionPolicy for SnapshotArtifactDataObjectRetentionPolicy {
-    async fn may_delete(
-        &self,
-        _scope: &ArtifactDataScope,
-        storage_key: &str,
-    ) -> Result<bool, ArtifactDataError> {
-        Ok(self.rules.get(storage_key).is_some_and(|rule| {
-            !rule.legal_hold
-                && !rule.audit_hold
-                && !rule.rollback_hold
-                && rule.delete_after <= self.now
-        }))
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactDataObjectGcResult {
     pub deleted: u64,

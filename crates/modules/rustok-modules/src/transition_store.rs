@@ -559,11 +559,11 @@ impl RetentionHoldStore {
         target.identity_key()
     }
 
-    /// Persists a new retention hold record to the database.
+    /// Persists a retention hold and returns the record accepted by storage.
     pub async fn insert_hold<C: ConnectionTrait>(
         db: &C,
         record: &RetentionHoldRecord,
-    ) -> Result<(), TransitionStoreError> {
+    ) -> Result<RetentionHoldRecord, TransitionStoreError> {
         let (target_type, target_identity) = Self::target_identity_key(&record.target);
         let target_json = serde_json::to_value(&record.target)?;
         let kind_json = serde_json::to_value(&record.kind)?;
@@ -577,8 +577,7 @@ impl RetentionHoldStore {
             created_at: Set(record.created_at),
         };
 
-        model.insert(db).await?;
-        Ok(())
+        retention_hold_from_model(model.insert(db).await?)
     }
 
     /// Deletes a retention hold record from the database upon hold release.
@@ -600,8 +599,8 @@ impl RetentionHoldStore {
     }
 
     /// Loads retention holds that still protect their targets now. Expired
-    /// rollout-window rows are durable until the reaper deletes them, but
-    /// they are not active and must not block collection or projections.
+    /// rollout-window rows are excluded from this active-only projection.
+    /// A persisted row can still fence a destructive claim until reaped.
     pub async fn list_active_holds<C: ConnectionTrait>(
         db: &C,
     ) -> Result<Vec<RetentionHoldRecord>, TransitionStoreError> {
@@ -611,6 +610,94 @@ impl RetentionHoldStore {
             .into_iter()
             .filter(|record| record.is_active_at(now))
             .collect())
+    }
+
+    /// Reads only the exact target keys used by an operator projection.
+    /// The indexed columns narrow the read; the stored target remains the
+    /// authoritative identity and must agree with those columns.
+    pub(crate) async fn list_active_holds_for_targets<C: ConnectionTrait>(
+        db: &C,
+        targets: &[RetentionTarget],
+    ) -> Result<Vec<RetentionHoldRecord>, TransitionStoreError> {
+        use retention_hold_entity::Column;
+
+        if targets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let target_filter = targets
+            .iter()
+            .fold(sea_orm::Condition::any(), |filter, target| {
+                let (kind, identity) = target.identity_key();
+                filter.add(
+                    sea_orm::Condition::all()
+                        .add(Column::TargetType.eq(kind))
+                        .add(Column::TargetIdentity.eq(identity)),
+                )
+            });
+        let now = Utc::now();
+        let models = retention_hold_entity::Entity::find()
+            .filter(target_filter)
+            .all(db)
+            .await?;
+        let mut active = models
+            .into_iter()
+            .map(retention_hold_with_matching_target_key)
+            .collect::<Result<Vec<_>, _>>()?;
+        active.retain(|hold| hold.is_active_at(now));
+        active.sort_unstable_by_key(|hold| hold.hold_id);
+        Ok(active)
+    }
+
+    /// Reads only the rollout holds of the already scoped checkpoint IDs.
+    /// Batch SQL bindings to stay within both database parameter limits.
+    pub(crate) async fn list_active_rollout_holds_for_operations<C: ConnectionTrait>(
+        db: &C,
+        operation_ids: &[Uuid],
+    ) -> Result<Vec<RetentionHoldRecord>, TransitionStoreError> {
+        const OPERATIONS_PER_QUERY: usize = 100;
+
+        if operation_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let backend =
+            SupportedBackend::new(db.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+        let operation = rollout_hold_operation_expression(backend);
+        let now = Utc::now();
+        let mut holds = Vec::new();
+        for ids in operation_ids.chunks(OPERATIONS_PER_QUERY) {
+            let placeholders = (1..=ids.len())
+                .map(|index| backend.placeholder(index))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let rows = db
+                .query_all_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT hold_id, target_type, target_identity, target, kind, created_at \
+                         FROM module_retention_holds WHERE ({operation}) IN ({placeholders})"
+                    ),
+                    ids.iter().map(|id| id.to_string().into()),
+                ))
+                .await?;
+            for row in rows {
+                let model = retention_hold_entity::Model::from_query_result(&row, "")?;
+                let hold = retention_hold_with_matching_target_key(model)?;
+                if !matches!(
+                    hold.kind,
+                    RetentionHoldKind::ActiveRolloutWindow { operation_id, .. }
+                        if ids.contains(&operation_id)
+                ) {
+                    return Err(TransitionStoreError::CorruptData(
+                        "Retention hold did not match a selected rollout operation".into(),
+                    ));
+                }
+                if hold.is_active_at(now) {
+                    holds.push(hold);
+                }
+            }
+        }
+        holds.sort_unstable_by_key(|hold| hold.hold_id);
+        Ok(holds)
     }
 
     /// Loads all active retention holds from the database and constructs a
@@ -763,7 +850,7 @@ impl RetentionHoldStore {
     ) -> Result<u64, TransitionStoreError> {
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(sea_orm::DbErr::from)?;
-        let (operation, row_lock) = match backend {
+        let row_lock = match backend {
             SupportedBackend::Postgres => {
                 // A policy-filtered result cannot prove every hold was released.
                 // The table reference retains a relation lock until commit.
@@ -782,18 +869,11 @@ impl RetentionHoldStore {
                     )
                     .into());
                 }
-                (
-                    "CASE WHEN kind ->> 'kind' = 'ActiveRolloutWindow' \
-                     THEN kind #>> '{details,operation_id}' END",
-                    " FOR UPDATE",
-                )
+                " FOR UPDATE"
             }
-            SupportedBackend::Sqlite => (
-                "CASE WHEN json_valid(kind) THEN CASE WHEN json_extract(kind, '$.kind') = 'ActiveRolloutWindow' \
-                 THEN json_extract(kind, '$.details.operation_id') END END",
-                "",
-            ),
+            SupportedBackend::Sqlite => "",
         };
+        let operation = rollout_hold_operation_expression(backend);
         // The expression matches the owner index and the serde writer's stable
         // tag and canonical UUID text. It never interprets unrelated rows as
         // release candidates, even when their JSON cannot be decoded.
@@ -842,6 +922,34 @@ impl RetentionHoldStore {
         }
         Ok(deleted)
     }
+}
+
+// Keep this expression aligned with the durable rollout-operation index.
+fn rollout_hold_operation_expression(backend: SupportedBackend) -> &'static str {
+    match backend {
+        SupportedBackend::Postgres => {
+            "CASE WHEN kind ->> 'kind' = 'ActiveRolloutWindow' \
+             THEN kind #>> '{details,operation_id}' END"
+        }
+        SupportedBackend::Sqlite => {
+            "CASE WHEN json_valid(kind) THEN CASE WHEN json_extract(kind, '$.kind') = 'ActiveRolloutWindow' \
+             THEN json_extract(kind, '$.details.operation_id') END END"
+        }
+    }
+}
+
+fn retention_hold_with_matching_target_key(
+    model: retention_hold_entity::Model,
+) -> Result<RetentionHoldRecord, TransitionStoreError> {
+    let key = (model.target_type.clone(), model.target_identity.clone());
+    let record = retention_hold_from_model(model)?;
+    let (kind, identity) = record.target.identity_key();
+    if kind != key.0 || identity != key.1 {
+        return Err(TransitionStoreError::CorruptData(
+            "Retention hold target does not match its stored target key".into(),
+        ));
+    }
+    Ok(record)
 }
 
 fn retention_hold_from_model(

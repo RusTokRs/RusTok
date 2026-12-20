@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
@@ -13,7 +13,7 @@ pub(crate) struct Target {
     pub blob: Option<String>,
 }
 
-pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn git(root: &Path, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, String> {
     let output = Command::new("git")
         .current_dir(root)
         .args(args)
@@ -22,7 +22,10 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     if !output.status.success() {
         return Err(format!(
             "git {} failed: {}",
-            args.join(" "),
+            args.iter()
+                .map(|arg| arg.as_ref().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(" "),
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
@@ -232,10 +235,9 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
             "--",
         ],
     )?;
-    let mut tree = source_and_manifests_at(root, &commit)?;
     let mut records = nul_records(&changes);
     let mut selected = BTreeSet::new();
-    let mut previous = BTreeMap::new();
+    let mut previous_paths = Vec::new();
     let mut manifests = BTreeSet::new();
 
     while let Some(status) = records.next() {
@@ -259,10 +261,8 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
         if !is_working_file(root, &current)? {
             continue;
         }
-        if is_rust_file(&path)
-            && let Some(base_file) = tree.remove(&path)
-        {
-            previous.insert(current.clone(), base_file);
+        if status != b"A" && is_rust_file(&path) {
+            previous_paths.push((current.clone(), path));
         }
         selected.insert(current);
     }
@@ -278,13 +278,31 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
                 manifests.insert(path);
                 continue;
             }
-            if is_rust_file(&path)
-                && is_working_file(root, &path)?
-                && selected.insert(path.clone())
-                && let Some(base_file) = tree.remove(&path)
+            if is_rust_file(&path) && is_working_file(root, &path)? && selected.insert(path.clone())
             {
-                previous.insert(path, base_file);
+                // A path removed from the index can be untracked again
+                // while still having a source in the comparison commit.
+                previous_paths.push((path.clone(), path));
             }
+        }
+    }
+
+    // With only unrelated changes or known additions, there is nothing to
+    // read from the base. Current files still get their working manifests.
+    let mut tree = if previous_paths.is_empty() && manifests.is_empty() {
+        BTreeMap::new()
+    } else {
+        let paths = if manifests.is_empty() {
+            baseline_tree_paths(previous_paths.iter().map(|(_, path)| path.as_path()))
+        } else {
+            None
+        };
+        source_and_manifests_at(root, &commit, paths.as_ref())?
+    };
+    let mut previous = BTreeMap::new();
+    for (current, base_path) in previous_paths {
+        if let Some(base_file) = tree.remove(&base_path) {
+            previous.insert(current, base_file);
         }
     }
 
@@ -338,12 +356,13 @@ fn changed_manifest_dirs(
     tree: &BTreeMap<PathBuf, Target>,
     manifests: BTreeSet<PathBuf>,
 ) -> Result<BTreeSet<PathBuf>, String> {
+    let mut reader = SourceReader::new(root);
     let mut changed = BTreeSet::new();
     for path in manifests {
         let current = read_manifest(root, &path)?;
         let previous = tree
             .get(&path)
-            .map(|target| read(root, target))
+            .map(|target| reader.read(target))
             .transpose()?;
         let dev_only = |manifest: Option<&str>| {
             manifest
@@ -357,6 +376,7 @@ fn changed_manifest_dirs(
             changed.insert(parent.to_path_buf());
         }
     }
+    reader.finish()?;
     Ok(changed)
 }
 
@@ -370,15 +390,70 @@ pub(crate) fn read_manifest(root: &Path, path: &Path) -> Result<Option<String>, 
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn source_and_manifests_at(root: &Path, commit: &str) -> Result<BTreeMap<PathBuf, Target>, String> {
-    let tree = git(root, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
+fn baseline_tree_paths<'a>(sources: impl Iterator<Item = &'a Path>) -> Option<BTreeSet<PathBuf>> {
+    // Limit both command-line size and the amount of pathspec matching that
+    // Git needs to do. Large changes use the existing full-tree listing.
+    const MAX_PATHS: usize = 128;
+    const MAX_ARGUMENT_BYTES: usize = 8 * 1024;
+    let mut paths = BTreeSet::new();
+    let mut bytes = 0;
+    for source in sources {
+        let ancestors = source
+            .ancestors()
+            .skip(1)
+            .map(|path| path.join("Cargo.toml"));
+        for path in std::iter::once(source.to_path_buf()).chain(ancestors) {
+            let len = path.as_os_str().len() + 1;
+            if paths.insert(path) {
+                bytes += len;
+                if paths.len() > MAX_PATHS || bytes > MAX_ARGUMENT_BYTES {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(paths)
+}
+
+fn source_and_manifests_at(
+    root: &Path,
+    commit: &str,
+    paths: Option<&BTreeSet<PathBuf>>,
+) -> Result<BTreeMap<PathBuf, Target>, String> {
+    let tree = if let Some(paths) = paths {
+        let mut args = [
+            "--literal-pathspecs",
+            "ls-tree",
+            "-r",
+            "-z",
+            "--full-tree",
+            commit,
+            "--",
+        ]
+        .map(OsString::from)
+        .to_vec();
+        args.extend(paths.iter().map(|path| {
+            if cfg!(windows) {
+                OsString::from(crate::source::report_path(path))
+            } else {
+                path.as_os_str().to_os_string()
+            }
+        }));
+        git(root, &args)?
+    } else {
+        git(root, &["ls-tree", "-r", "-z", "--full-tree", commit])?
+    };
     let mut entries = BTreeMap::new();
     for record in nul_records(&tree) {
         let Some(separator) = record.iter().position(|byte| *byte == b'\t') else {
             return Err("invalid Git tree record".to_owned());
         };
         let path = path_from_bytes(&record[separator + 1..])?;
-        if !is_rust_file(&path) && !path.ends_with("Cargo.toml") {
+        // A path that used to be a directory can match descendants in
+        // ls-tree. Only the exact requested paths are relevant here.
+        if paths.is_some_and(|paths| !paths.contains(&path))
+            || (!is_rust_file(&path) && !path.ends_with("Cargo.toml"))
+        {
             continue;
         }
         let metadata =
@@ -593,17 +668,7 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
     Ok(selected.into_iter().collect())
 }
 
-pub(crate) fn read(root: &Path, target: &Target) -> Result<String, String> {
-    let bytes = if let Some(blob) = &target.blob {
-        git(root, &["cat-file", "blob", blob])?
-    } else {
-        fs::read(root.join(&target.path))
-            .map_err(|error| format!("{}: {error}", target.path.display()))?
-    };
-    String::from_utf8(bytes).map_err(|error| format!("{}: {error}", target.path.display()))
-}
-
-/// One lazy batch per scan worker. Working-tree reads never start Git.
+/// One lazy batch per reader. Working-tree reads never start Git.
 pub(crate) struct SourceReader<'a> {
     root: &'a Path,
     batch: Option<GitBlobBatch>,
@@ -615,21 +680,48 @@ impl<'a> SourceReader<'a> {
     }
 
     pub(crate) fn read(&mut self, target: &Target) -> Result<String, String> {
-        let Some(blob) = &target.blob else {
-            return read(self.root, target);
-        };
         let result = (|| {
-            if self.batch.is_none() {
-                self.batch = Some(GitBlobBatch::start(self.root)?);
-            }
-            let bytes = self
-                .batch
-                .as_mut()
-                .ok_or("missing Git batch reader")?
-                .read(blob)?;
+            let bytes = if let Some(blob) = &target.blob {
+                self.read_blob(blob, |input| {
+                    let mut bytes = Vec::new();
+                    input.read_to_end(&mut bytes)?;
+                    Ok(bytes)
+                })?
+            } else {
+                fs::read(self.root.join(&target.path)).map_err(|error| error.to_string())?
+            };
             String::from_utf8(bytes).map_err(|error| error.to_string())
         })();
         result.map_err(|error| format!("{}: {error}", target.path.display()))
+    }
+
+    pub(crate) fn with_source<T>(
+        &mut self,
+        target: &Target,
+        consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
+    ) -> Result<T, String> {
+        let result = if let Some(blob) = &target.blob {
+            self.read_blob(blob, consume)
+        } else {
+            fs::File::open(self.root.join(&target.path))
+                .and_then(|file| consume(&mut BufReader::new(file)))
+                .map_err(|error| error.to_string())
+        };
+        result.map_err(|error| format!("{}: {error}", target.path.display()))
+    }
+
+    fn read_blob<T>(
+        &mut self,
+        blob: &str,
+        consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
+    ) -> Result<T, String> {
+        if self.batch.is_none() {
+            self.batch = Some(GitBlobBatch::start(self.root)?);
+        }
+        self.batch
+            .as_mut()
+            .ok_or("missing Git batch reader")?
+            .read(blob, consume)
     }
 
     pub(crate) fn finish(self) -> Result<(), String> {
@@ -663,7 +755,11 @@ impl GitBlobBatch {
         })
     }
 
-    fn read(&mut self, oid: &str) -> Result<Vec<u8>, String> {
+    fn read<T>(
+        &mut self,
+        oid: &str,
+        consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
+    ) -> Result<T, String> {
         // Only full object IDs from the index/tree go on the batch request stream.
         if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("invalid Git blob object ID".to_owned());
@@ -689,22 +785,19 @@ impl GitBlobBatch {
             }
             _ => return Err(format!("unexpected Git batch header for blob {oid}")),
         };
-        // Size, rather than a line separator, frames the content. Do not
-        // reserve from the header; grow the buffer only as bytes arrive.
-        let mut bytes = Vec::new();
-        let len = (&mut self.output)
-            .take(size)
-            .read_to_end(&mut bytes)
-            .map_err(io_error)?;
-        let mut separator = [0];
-        if len as u64 != size {
+        // A consumer sees only this blob. Require its entire declared payload
+        // before consuming the separator or allowing another request.
+        let mut frame = (&mut self.output).take(size);
+        let value = consume(&mut frame).map_err(io_error)?;
+        if frame.limit() != 0 {
             return Err(format!("incomplete Git blob {oid}"));
         }
+        let mut separator = [0];
         self.output.read_exact(&mut separator).map_err(io_error)?;
         if separator != [b'\n'] {
             return Err(format!("invalid Git batch separator for blob {oid}"));
         }
-        Ok(bytes)
+        Ok(value)
     }
 
     fn finish(mut self) -> Result<(), String> {
@@ -728,5 +821,36 @@ impl Drop for GitBlobBatch {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targeted_baseline_paths_are_bounded_and_include_all_manifest_ancestors() {
+        let sources = [
+            Path::new("outer/nested/src/first.rs"),
+            Path::new("outer/nested/src/second.rs"),
+        ];
+        let paths = baseline_tree_paths(sources.into_iter()).unwrap();
+        let expected = [
+            "Cargo.toml",
+            "outer/Cargo.toml",
+            "outer/nested/Cargo.toml",
+            "outer/nested/src/Cargo.toml",
+            "outer/nested/src/first.rs",
+            "outer/nested/src/second.rs",
+        ]
+        .map(PathBuf::from);
+        assert_eq!(paths, BTreeSet::from(expected));
+
+        let many: Vec<_> = (0..128)
+            .map(|i| PathBuf::from(format!("src/{i}.rs")))
+            .collect();
+        assert!(baseline_tree_paths(many.iter().map(PathBuf::as_path)).is_none());
+        let long = PathBuf::from("a".repeat(8192) + ".rs");
+        assert!(baseline_tree_paths(std::iter::once(long.as_path())).is_none());
     }
 }

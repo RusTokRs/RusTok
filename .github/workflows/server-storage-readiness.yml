@@ -1,0 +1,72 @@
+name: Server runtime regressions
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/server/Cargo.toml"
+      - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/controllers/admin_events.rs"
+      - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/controllers/users.rs"
+      - "apps/server/src/graphql/queries.rs"
+      - "apps/server/src/services/user_directory.rs"
+      - "apps/server/src/services/storage_health_probe.rs"
+      - "apps/server/src/services/settings_service.rs"
+      - "apps/server/src/services/email/recovery_delivery/postgres_tests.rs"
+      - ".github/workflows/server-storage-readiness.yml"
+  pull_request:
+    paths:
+      - "apps/server/Cargo.toml"
+      - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/controllers/admin_events.rs"
+      - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/controllers/users.rs"
+      - "apps/server/src/graphql/queries.rs"
+      - "apps/server/src/services/user_directory.rs"
+      - "apps/server/src/services/storage_health_probe.rs"
+      - "apps/server/src/services/settings_service.rs"
+      - "apps/server/src/services/email/recovery_delivery/postgres_tests.rs"
+      - ".github/workflows/server-storage-readiness.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Test storage, registry and event readiness
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::storage_readiness_'
+          cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::guarded_check_times_out'
+          cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::registry_schema_readiness_'
+          cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::registry_iggy_schema_'
+          cargo test --locked -p rustok-server --no-default-features --lib 'controllers::health::tests::delegated_outbox_'
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::storage_health_probe::tests'
+      - name: Test SQLite settings write admission
+        run: cargo test --locked -p rustok-server --no-default-features --lib 'services::settings_service::tests::sqlite_settings_cas_'
+      - name: Test consistent user directory pagination
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::user_directory::tests'
+          cargo test --locked -p rustok-server --no-default-features --lib 'controllers::users::tests'
+      - name: Test consistent failed delivery pagination
+        run: cargo test --locked -p rustok-server --no-default-features --lib 'controllers::admin_events::tests::dlq_page_snapshot_'

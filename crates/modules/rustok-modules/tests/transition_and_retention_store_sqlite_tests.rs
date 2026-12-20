@@ -643,6 +643,140 @@ async fn release_rollout_holds_is_scoped_validated_and_transactional() {
 }
 
 #[tokio::test]
+async fn artifact_data_gc_and_namespace_hold_are_mutually_exclusive() {
+    use rustok_modules::ArtifactObjectState;
+    use sea_orm::{DbBackend, Statement};
+
+    let db = setup_db().await;
+    let namespace = Uuid::new_v4();
+    let candidate = Uuid::new_v4();
+    let now = Utc::now();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO module_artifact_data_object_gc_candidates
+         (candidate_id, tenant_id, data_owner_id, namespace_instance_id,
+          policy_revision, storage_key, queued_at)
+         VALUES (?1, ?2, ?3, ?4, 1, 'fixture/retired-object', ?5)",
+        vec![
+            candidate.to_string().into(),
+            Uuid::new_v4().to_string().into(),
+            Uuid::new_v4().to_string().into(),
+            namespace.to_string().into(),
+            now.into(),
+        ],
+    ))
+    .await
+    .expect("queued delete candidate");
+
+    let new_hold = |namespace_instance_id| RetentionHoldRecord {
+        hold_id: Uuid::new_v4(),
+        target: RetentionTarget::ArtifactDataObject {
+            object_id: Uuid::new_v4(),
+            namespace_instance_id,
+            state: ArtifactObjectState::LogicallyDeleted,
+        },
+        kind: RetentionHoldKind::LegalHold {
+            reference: "fixture hold".into(),
+        },
+        created_at: now,
+    };
+    let mut held = new_hold(namespace);
+    held.kind = RetentionHoldKind::ActiveRolloutWindow {
+        operation_id: Uuid::new_v4(),
+        expires_at: now - Duration::minutes(1),
+    };
+    RetentionHoldStore::insert_hold(&db, &held)
+        .await
+        .expect("queued candidate does not grant deletion authority");
+    let claim = || {
+        Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_object_gc_candidates
+         SET state='deleting', revision=revision+1, delete_started_at=?1
+         WHERE candidate_id=?2 AND state='queued'",
+            vec![now.into(), candidate.to_string().into()],
+        )
+    };
+    let blocked = db
+        .execute_raw(claim())
+        .await
+        .expect_err("persisted hold blocks claim");
+    assert!(
+        blocked
+            .to_string()
+            .contains("Data-object delete claim conflicts")
+    );
+    let state: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT state FROM module_artifact_data_object_gc_candidates",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "state")
+        .unwrap();
+    assert_eq!(state, "queued");
+
+    assert!(
+        RetentionHoldStore::delete_hold(&db, held.hold_id)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        db.execute_raw(claim())
+            .await
+            .expect("unheld claim")
+            .rows_affected(),
+        1
+    );
+    let rebound = db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_object_gc_candidates SET namespace_instance_id=?1
+         WHERE candidate_id=?2",
+            [
+                Uuid::new_v4().to_string().into(),
+                candidate.to_string().into(),
+            ],
+        ))
+        .await
+        .expect_err("an in-flight claim cannot move to another namespace");
+    assert!(
+        rebound
+            .to_string()
+            .contains("Data-object delete claim identity is immutable")
+    );
+    let late = RetentionHoldStore::insert_hold(&db, &new_hold(namespace))
+        .await
+        .expect_err("durable claim blocks late hold in same namespace");
+    assert!(
+        late.to_string()
+            .contains("Data-object retention hold conflicts")
+    );
+    RetentionHoldStore::insert_hold(&db, &new_hold(Uuid::new_v4()))
+        .await
+        .expect("independent namespace can still be protected");
+    let resumed = db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_object_gc_candidates
+             SET revision=revision+1, delete_started_at=?1 WHERE candidate_id=?2",
+            vec![
+                (now + Duration::minutes(10)).into(),
+                candidate.to_string().into(),
+            ],
+        ))
+        .await
+        .expect("the same claim can renew its lease");
+    assert_eq!(resumed.rows_affected(), 1);
+    let invalid = RetentionHoldStore::insert_hold(&db, &new_hold(Uuid::nil()))
+        .await
+        .expect_err("unknown namespace cannot become a durable hold");
+    assert!(invalid.to_string().contains("requires a valid namespace"));
+}
+
+#[tokio::test]
 async fn test_release_admission_intent_journal_lifecycle_sqlite() {
     let db = setup_db().await;
     let actor_id = Uuid::new_v4();

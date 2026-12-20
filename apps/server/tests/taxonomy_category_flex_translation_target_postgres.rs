@@ -1,5 +1,7 @@
 #![cfg(all(feature = "mod-taxonomy", feature = "mod-flex"))]
 
+#[path = "support/flex_journal_order.rs"]
+mod flex_journal_order;
 mod support;
 use support::test_auth_config;
 
@@ -99,6 +101,26 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     }
 
     let seed_provider = registered_provider(seed_connection.clone(), auth_config.clone())?;
+    let commit_order_tenant = Uuid::new_v4();
+    seed_tenant(&seed_connection, commit_order_tenant).await?;
+    flex_journal_order::assert_flex_value_journal_commit_order(
+        &seed_connection,
+        seed_provider.as_ref(),
+        read_context(commit_order_tenant, "commit-order-poll"),
+        |id| {
+            Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT rustok_flex_bump_attached_translation_resource($1, $2, $3)",
+                [
+                    commit_order_tenant.into(),
+                    TAXONOMY_CATEGORY_ENTITY_TYPE.into(),
+                    id.into(),
+                ],
+            )
+        },
+    )
+    .await?;
+
     let listed = seed_provider
         .list_resources(
             read_context(tenant_id, "seed-list"),

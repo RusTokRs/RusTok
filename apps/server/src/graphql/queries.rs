@@ -5,8 +5,7 @@ use rustok_api::Permission;
 use rustok_core::ModuleRegistry;
 use rustok_telemetry::metrics;
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
     sea_query::{Expr, LikeExpr},
 };
 use std::fmt::Display;
@@ -37,6 +36,7 @@ use crate::services::module_lifecycle::{ModuleLifecycleService, ModuleOperationR
 use crate::services::platform_composition::PlatformCompositionService;
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
+use crate::services::user_directory;
 use rustok_api::graphql::GraphQLError;
 use rustok_api::graphql::{PageInfo, PaginationInput, encode_cursor};
 use rustok_api::module_registry_contract::{
@@ -1389,37 +1389,28 @@ impl RootQuery {
                 query = query.filter(user_directory_search_condition(search));
             }
         }
-        let count_started_at = Instant::now();
-        let total = query
-            .clone()
-            .count(db)
+        let snapshot = user_directory::load_page(db, query, offset as u64, limit as u64)
             .await
-            .map_err(|err| graphql_internal_error("GraphQL query failed", err))?
-            as i64;
+            .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
+        let total = i64::try_from(snapshot.total)
+            .map_err(|err| graphql_internal_error("GraphQL user count is out of range", err))?;
         metrics::record_read_path_query(
             "graphql",
             "root.users",
             "count",
-            count_started_at.elapsed().as_secs_f64(),
-            total.max(0) as u64,
+            snapshot.count_elapsed.as_secs_f64(),
+            snapshot.total,
         );
-
-        let page_started_at = Instant::now();
-        let users = query
-            .offset(offset as u64)
-            .limit(limit as u64)
-            .all(db)
-            .await
-            .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
         metrics::record_read_path_query(
             "graphql",
             "root.users",
             "users_page",
-            page_started_at.elapsed().as_secs_f64(),
-            users.len() as u64,
+            snapshot.page_elapsed.as_secs_f64(),
+            snapshot.rows.len() as u64,
         );
 
-        let edges = users
+        let edges = snapshot
+            .rows
             .iter()
             .enumerate()
             .map(|(index, user)| UserEdge {

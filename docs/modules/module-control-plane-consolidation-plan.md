@@ -104,10 +104,10 @@ below wherever they differ.
 - Pre-production completion (2026-10-25, same uncompiled caveat): the
   previously unwired owners now run in production composition — the server
   `module_artifact_maintenance` worker drives published-blob GC (retention
-  decided per pass from the durable hold ledger via
+  decided per pass from the durable CAS digest projection via
   `SeaOrmArtifactBlobRetentionPolicy`), tenant data-object GC
-  (one `ArtifactDataObjectLedgerRetentionSnapshot` per non-empty pass is
-  reused by `sweep_tenant_with_ledger_retention_snapshot` across tenants;
+  (indexed hold-existence checks in each bounded tenant candidate page;
+  each tenant uses a candidate cursor before wrapping back to the queue head;
   7-day post-queue grace, namespace holds retain wholesale), and, when the
   `RUSTOK_MODULE_MAINTENANCE_VERIFICATION_*` environment contract is
   configured in this snapshot, current-policy reverification of stale

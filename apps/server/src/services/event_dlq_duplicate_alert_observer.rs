@@ -65,7 +65,7 @@ mod tests {
             sea_orm::DatabaseConnection::default(),
             RustokSettings::default(),
         );
-        register_observer(&ctx, |stop| start(None, || None, stop));
+        register_observer(&ctx, |stop| start(None, stop));
         assert!(ctx.shared_contains::<EventDlqDuplicateAlertObserverHandle>());
         register_observer(&ctx, |_| panic!("existing observer must remain supervised"));
     }

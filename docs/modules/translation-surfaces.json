@@ -706,6 +706,7 @@
         "crates/modules/flex/src/graphql/mutation.rs",
         "crates/modules/flex/src/graphql/types.rs",
         "crates/modules/flex/src/migrations/m20260909_000003_add_attached_translation_change_journal.rs",
+        "crates/modules/flex/src/migrations/m20261219_000003_order_flex_value_translation_change_commits.rs",
         "crates/modules/flex/src/migrations/m20260910_000004_add_attached_field_policies.rs",
         "apps/server/src/services/flex_attached_translation_owner.rs",
         "apps/server/src/services/flex_attached_translation_progress_owner.rs",
@@ -739,6 +740,7 @@
         "crates/modules/flex/src/standalone_translation_target.rs",
         "crates/modules/flex/src/standalone_translation_progress_target.rs",
         "crates/modules/flex/src/standalone_translation_changes.rs",
+        "crates/modules/flex/src/migrations/m20261219_000003_order_flex_value_translation_change_commits.rs",
         "crates/modules/flex/src/standalone_field_policy.rs",
         "crates/modules/flex/src/standalone_translation_policy_target.rs",
         "apps/server/src/services/module_event_dispatcher.rs"

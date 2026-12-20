@@ -8,7 +8,8 @@ use chrono::{DateTime, Utc};
 use rustok_api::{Action, Permission, PortError, Resource, has_effective_permission};
 use rustok_core::events::{ReliabilityLevel, TransactionalEventBus};
 use rustok_events_module::outbox_dlq::{
-    DlqEvent, DlqFilter, DlqReplayAuthority, DlqReplayRequest, list_failed_events, replay_dlq,
+    DlqEvent, DlqFilter, DlqPage, DlqReplayAuthority, DlqReplayRequest, list_failed_events,
+    replay_dlq,
 };
 use rustok_telemetry::metrics;
 use serde::{Deserialize, Serialize};
@@ -20,10 +21,11 @@ use crate::extractors::{auth::CurrentUser, rbac::RequireLogsRead, tenant::Curren
 use crate::services::{
     auth_admin_mutation_provider::ServerAuthAdminMutationProvider,
     rbac_request_scope::{bind_admin_context, credential_for_admin},
+    read_snapshot::begin_read_snapshot,
     server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext},
 };
 use rustok_auth::{AuthAdminMutationContext, AuthAdminMutationError};
-use sea_orm::DatabaseTransaction;
+use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
 
 #[derive(Debug, Deserialize)]
 pub struct DlqQuery {
@@ -106,7 +108,7 @@ pub async fn list_dlq(
     let limit = query.limit.clamp(1, 200);
 
     let query_started_at = Instant::now();
-    let page = list_failed_events(
+    let page = load_dlq_page(
         ctx.db(),
         tenant.id,
         DlqFilter {
@@ -140,6 +142,17 @@ pub async fn list_dlq(
     );
 
     Ok(Json(DlqListResponse { total, items }))
+}
+
+async fn load_dlq_page(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    filter: DlqFilter,
+) -> std::result::Result<DlqPage, DbErr> {
+    let tx = begin_read_snapshot(db).await?;
+    let page = list_failed_events(&tx, tenant_id, filter).await?;
+    tx.commit().await?;
+    Ok(page)
 }
 
 #[derive(Debug, Deserialize)]
@@ -414,6 +427,51 @@ mod tests {
         assert_eq!(saved.status, SysEventStatus::Failed);
         assert_eq!(saved.retry_count, 1);
         id
+    }
+
+    #[tokio::test]
+    async fn dlq_page_snapshot_preserves_tenant_scope_and_filtered_total() {
+        use rustok_outbox::SysEventsMigration;
+        use sea_orm::Database;
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        let tenant_id = Uuid::new_v4();
+        let other_tenant_id = Uuid::new_v4();
+        for (tenant, event_type) in [
+            (tenant_id, "fixture.failed"),
+            (tenant_id, "fixture.failed"),
+            (tenant_id, "fixture.other"),
+            (other_tenant_id, "fixture.failed"),
+        ] {
+            seed_failed_event(
+                &db,
+                Some(tenant),
+                event_type,
+                serde_json::json!({"tenant_id": tenant}),
+            )
+            .await;
+        }
+
+        let result = super::load_dlq_page(
+            &db,
+            tenant_id,
+            super::DlqFilter {
+                event_type: Some("fixture.failed".into()),
+                created_after: None,
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.total, 2);
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].event_type, "fixture.failed");
+        assert_eq!(result.items[0].replay_generation, 0);
     }
 
     #[test]

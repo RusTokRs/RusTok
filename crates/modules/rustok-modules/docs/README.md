@@ -112,7 +112,7 @@ a confirmed successful put still follows the existing owner effect protocol.
 Ambiguous writes can leave orphan bytes for offline reconciliation rather
 than risk deleting another owner's object.
 
-Private-object GC now takes a read-committed owner transaction, requires
+Private-object GC takes a read-committed owner transaction, requires
 the namespace root to exist, revalidates the candidate's owner, namespace
 and policy identity, and checks current live object references in addition
 to staging snapshot references before claiming deletion. This prevents a
@@ -120,8 +120,9 @@ premature queue row from authorizing deletion of currently referenced bytes.
 The new regression test covers a deterministic generated-key collision and
 an injected premature GC intent. Tests and PostgreSQL concurrency have
 not been executed. This is not a permanent physical-key non-reuse ledger:
-other storage paths, old keys after deletion, independent retention holds
-and interrupted private-object deletes still require stronger fencing.
+other storage paths, old keys after deletion, and interrupted private-object
+deletes still require stronger fencing. Namespace data-object holds and
+durable delete claims have their own mutual exclusion (see below).
 Published digest-addressed CAS still has no generation-conditioned delete.
 
 ### Permanent private upload key authority
@@ -2017,9 +2018,10 @@ checkpoint operation identity and, under the activation lock, revalidates
 the checkpoint's candidate/predecessor pair and the current security epoch,
 records predecessor payload/manifest rollout-window retention holds, advances
 the checkpoint to `Observing`, and changes serving selection in the same
-transaction. A retry discovers and resumes the staged checkpoint; a staged
-pair or epoch that has gone stale is moved to `InterventionRequired` instead
-of activating.
+transaction. Activation takes its retention evidence from those exact stored
+records, not from an inventory of other operations' holds. A retry discovers
+and resumes the staged checkpoint; a staged pair or epoch that has gone stale
+is moved to `InterventionRequired` instead of activating.
 
 Executor-pool generations are durable deployment facts owned by
 `SeaOrmExecutorPoolRegistry` (`module_executor_pools`): a host registers
@@ -2086,30 +2088,32 @@ path can trigger. Each leg is fail-isolated per pass and fail-closed
 inside its crate owner:
 
 - **Published-blob GC.** Every pass reloads
-  `SeaOrmArtifactBlobRetentionPolicy` from the durable retention-hold
-  ledger (the single owner of "these bytes must survive" facts) and runs
-  `ArtifactAdmissionReconciler::reconcile_published_blobs`. A digest
-  under any active CAS hold (rollout window, predecessor standby,
-  investigation, audit, legal) is retained; a snapshot load failure
-  aborts the pass with no deletions. Policy eligibility is only one
-  gate — deletion still requires the reconciler's two-phase
-  mark/grace/claim over the admission reference set.
+  `SeaOrmArtifactBlobRetentionPolicy` from the persisted CAS digest
+  projection also used by the claim fence. It reads distinct digests, not
+  whole hold records. A referrer hold protects both its digest and its
+  subject. Elapsed rollout holds still protect their bytes until reaped.
+  If the projection cannot be read, the pass admits no deletions. The
+  reconciler still has to mark, wait for the grace period, and commit a
+  claim after rechecking live admission references and persisted holds.
 - **Tenant data-object GC.** `tenants_with_candidates_after` discovers a
   bounded page of tenants holding queued candidates in ascending UUID order.
   The host retains the exclusive cursor across maintenance passes and wraps
   after a short or empty page, so persistent retention-held candidates or a
-  large backlog in early tenants cannot starve later tenants. A discovery or
-  retention-snapshot failure preserves the cursor and retries that page;
-  an individual tenant-sweep failure does not block later tenants and is
-  retried after the cursor wraps. The cursor is process-local, while candidate
-  rows remain durable across restart. When a page has work, the worker loads
-  one `ArtifactDataObjectLedgerRetentionSnapshot` and
-  `sweep_tenant_with_ledger_retention_snapshot` reuses it for every tenant in
-  that page (a snapshot load failure deletes nothing). The sweep derives
-  per-object rules from the queue timestamp plus a fixed 7-day grace window
-  and retains any namespace under an active data-object hold wholesale
-  (over-retention is the safe direction while a namespace is under
-  investigation).
+  large backlog in early tenants cannot starve later tenants. Discovery
+  failures preserve the tenant cursor. A tenant-page read failure admits no
+  deletes for that page and does not block later tenants. Within each tenant,
+  one bounded keyset page provides both candidate identities and indexed
+  namespace-hold existence, including elapsed holds pending reaping. The
+  scan does not decode payloads or load unrelated ledger entries. A
+  worker-local cursor advances in `(queued_at,
+  candidate_id)` order past retained candidates and retries failed effects
+  on the next round. Each round is bounded by the queue tail observed on its
+  first page, so new arrivals cannot indefinitely defer a return to the head.
+  The worker drops finished positions and prunes tenants no longer in the
+  queue. Restarts lose only scan positions, not durable candidates or claims.
+  Each candidate must pass the fixed 7-day grace period and namespace
+  retention check before the durable claim independently enforces the hold
+  fence and rechecks live references.
 
 - **Admission reverification.** Enabled only when
   `RUSTOK_MODULE_MAINTENANCE_VERIFICATION_ENDPOINT` (https, mTLS via the
@@ -2257,6 +2261,33 @@ later rows. A full non-deleting page still advances; a short page or worker
 restart returns to the start. Insertion behind the cursor is picked up on a
 later cycle. This maintenance does not delete the underlying artifact bytes
 or change which holds are active during an owner collection check.
+
+### Operator retention projection
+
+The internal operator status and support bundle use the same retention basis:
+the serving installation, or the newest installation when nothing serves.
+The hold store selects only its exact manifest and admitted-payload keys.
+Unrelated rows are not decoded; an unreadable or mismatched selected row
+still fails the projection. These read models are not wired into a transport
+and do not authorize callers.
+
+The GraphQL retention lookup instead follows the caller's unresolved transition
+operations. Modules reads those checkpoint IDs and their active rollout holds in
+one database snapshot, using only the indexed operation keys. Shared CAS
+digests do not grant access to another tenant's rollout holds.
+
+### Data-object GC retention admission
+
+The candidate page checks indexed hold existence for scheduling only.
+Before granting a durable data-object delete claim, the database protects
+the whole namespace if it has a persisted data-object hold, including an
+elapsed hold awaiting reaping. A hold arriving after a durable delete claim
+cannot be admitted while the claim is outstanding. The PostgreSQL writers
+share a nonblocking namespace fence at read-committed isolation, and SQLite
+serializes their trigger checks in its writer. The fenced hold-side check
+reads candidate existence across tenant policies without exposing records.
+The cutover refuses conflicting persisted holds and claims rather than
+guessing which external storage effects have happened.
 
 ## Verification
 

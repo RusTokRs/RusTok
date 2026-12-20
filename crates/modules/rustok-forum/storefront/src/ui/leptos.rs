@@ -26,8 +26,8 @@ pub enum ForumViewMode {
 use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels, category_context,
     category_href, forum_query_uuid, forum_storefront_category_card_view_model,
-    forum_storefront_feed_href, forum_storefront_feed_return_href, forum_storefront_quote_revision,
-    forum_storefront_search_href, forum_storefront_search_query,
+    forum_storefront_feed_href, forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
+    forum_storefront_quote_revision, forum_storefront_search_href, forum_storefront_search_query,
     forum_storefront_status_badge_class, forum_storefront_tag_href,
     forum_storefront_topic_accepts_reply, saved_quote_request, thread_post_numbers,
     thread_reply_anchor, thread_reply_index, topic_href, topic_status_class,
@@ -190,6 +190,24 @@ fn ScopedForumView(
         selection,
     );
     let resource_key = Memo::new(move |_| source());
+    let reset_index_href = route_context.module_route_base("forum");
+    let route_has_search_filters = read_route_query_value(&route_context, "search").is_some()
+        || read_route_query_value(&route_context, "tab").is_some();
+    let reset_filters_href = Memo::new(move |_| {
+        route_has_search_filters.then(|| {
+            resource_key.with(|(category_id, _, _, _, selection)| {
+                let tag_id = selection.tag_id.map(|id| id.to_string());
+                forum_storefront_feed_return_href(
+                    &reset_index_href,
+                    category_id.as_deref(),
+                    tag_id.as_deref(),
+                    None,
+                    None,
+                )
+                .unwrap_or_else(|| reset_index_href.clone())
+            })
+        })
+    });
     let forum_resource = Resource::new_blocking(
         move || resource_key.get(),
         move |requested_key| async move {
@@ -268,7 +286,7 @@ fn ScopedForumView(
                         {format!("{}: {error}", mutation_error_label)}
                     </div>
                 })}
-                {(!full_topic).then(|| view! { <ForumFeedControls selection read_state_available /> })}
+                {(!full_topic).then(|| view! { <ForumFeedControls selection read_state_available reset_filters_href /> })}
                 <Suspense fallback=|| view! {
                     <div class="grid gap-4 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]">
                         <div class="h-80 animate-pulse rounded-[1.5rem] bg-muted"></div>
@@ -295,6 +313,7 @@ fn ScopedForumView(
                                         <ForumShowcase
                                             resource_key
                                             page_key
+                                            reset_filters_href
                                             full_topic
                                             data
                                             selection
@@ -323,6 +342,7 @@ fn ScopedForumView(
 fn ForumShowcase(
     resource_key: Memo<ForumResourceKey>,
     page_key: ForumResourceKey,
+    reset_filters_href: Memo<Option<String>>,
     full_topic: bool,
     data: StorefrontForumData,
     selection: RwSignal<crate::model::ForumTopicSelection>,
@@ -355,47 +375,92 @@ fn ForumShowcase(
                 .cloned()
         })
         .flatten();
-    let category_links = selected_category_id
-        .as_ref()
-        .or_else(|| selected_topic.as_ref().map(|topic| &topic.category_id))
-        .map(|id| {
-            let (mut ancestors, children) = category_context(&categories.items, id);
-            if full_topic {
-                ancestors.extend(categories.items.iter().find(|item| &item.id == id));
-            }
-            ForumCategoryLinks {
-                ancestors: ancestors.into_iter().cloned().collect(),
-                children: if full_topic {
-                    Vec::new()
-                } else {
-                    children.into_iter().cloned().collect()
-                },
-            }
-        });
+    let breadcrumb_category = if full_topic {
+        selected_topic.as_ref().map(|topic| &topic.category_id)
+    } else {
+        selected_category_id
+            .as_ref()
+            .or_else(|| selected_topic.as_ref().map(|topic| &topic.category_id))
+    };
+    let category_links = breadcrumb_category.map(|id| {
+        let (mut ancestors, children) = category_context(&categories.items, id);
+        if full_topic {
+            ancestors.extend(categories.items.iter().find(|item| &item.id == id));
+        }
+        ForumCategoryLinks {
+            ancestors: ancestors.into_iter().cloned().collect(),
+            children: if full_topic {
+                Vec::new()
+            } else {
+                children.into_iter().cloned().collect()
+            },
+        }
+    });
     let category_locale = showcase_locale.clone();
     let index_href = route_context.module_route_base("forum");
-    let feed_return_href = full_topic
-        .then(|| {
-            forum_storefront_feed_return_href(
-                &index_href,
-                read_route_query_value(&route_context, "feedCategory").as_deref(),
-                read_route_query_value(&route_context, "feedTag").as_deref(),
-                read_route_query_value(&route_context, "feedSearch").as_deref(),
-                read_route_query_value(&route_context, "feedTab").as_deref(),
-            )
-        })
-        .flatten();
+    // The full thread's return filters affect navigation only, not its owner reads.
+    let (return_category, return_tag, return_search, return_tab) = if full_topic {
+        (
+            read_route_query_value(&route_context, "feedCategory"),
+            read_route_query_value(&route_context, "feedTag"),
+            read_route_query_value(&route_context, "feedSearch"),
+            read_route_query_value(&route_context, "feedTab"),
+        )
+    } else {
+        (None, None, None, None)
+    };
+    let feed_return_href = forum_storefront_feed_return_href(
+        &index_href,
+        return_category.as_deref(),
+        return_tag.as_deref(),
+        return_search.as_deref(),
+        return_tab.as_deref(),
+    );
     let back_label = t(
         showcase_locale.as_deref(),
         "forum.feed.backToDiscussions",
         "Back to discussions",
     );
     let tag_id = topic_selection.tag_id;
+    let feed_tab = topic_selection.mode().query_value();
     let search = StoredValue::new(topic_selection.search.clone());
+    let (breadcrumb_tag, breadcrumb_search, breadcrumb_tab) = if full_topic {
+        (
+            return_tag.as_deref().and_then(forum_query_uuid),
+            StoredValue::new(return_search),
+            return_tab
+                .as_deref()
+                .and_then(ForumTopicFeedMode::from_query)
+                .and_then(ForumTopicFeedMode::query_value),
+        )
+    } else {
+        (tag_id, search, feed_tab)
+    };
     let category_href = category_header
         .as_ref()
         .and_then(|category| category_href(&category.effective_locale, &category.slug));
-    let feed_href = category_href.as_deref().unwrap_or(&index_href);
+    let feed_href = category_href.clone().unwrap_or_else(|| {
+        forum_storefront_feed_return_href(
+            &index_href,
+            selected_category_id.as_deref(),
+            None,
+            None,
+            None,
+        )
+        .unwrap_or_else(|| index_href.clone())
+    });
+    let tag_feed_href = if full_topic {
+        feed_return_href
+            .clone()
+            .unwrap_or_else(|| index_href.clone())
+    } else {
+        forum_storefront_feed_href(
+            &feed_href,
+            tag_id,
+            topic_selection.search.as_deref(),
+            feed_tab,
+        )
+    };
     let search_link = if full_topic || (selected_category_id.is_some() && category_href.is_none()) {
         None
     } else {
@@ -404,7 +469,7 @@ fn ForumShowcase(
             .as_deref()
             .and_then(forum_storefront_search_query)
             .map(|query| {
-                let href = forum_storefront_feed_href(feed_href, tag_id, Some(query));
+                let href = forum_storefront_feed_href(&feed_href, tag_id, Some(query), feed_tab);
                 let label = t(
                     showcase_locale.as_deref(),
                     "forum.feed.searchLink",
@@ -415,7 +480,13 @@ fn ForumShowcase(
                 }
             })
     };
-    let tag_filter = tag_id.map(|_| {
+    let clear_tag_href = tag_id.map(|_| {
+        forum_storefront_feed_tab_href(
+            &forum_storefront_search_href(&feed_href, topic_selection.search.as_deref()),
+            feed_tab,
+        )
+    });
+    let tag_filter = clear_tag_href.clone().map(|href| {
         let title = t(
             showcase_locale.as_deref(),
             "forum.feed.tagFilter",
@@ -426,7 +497,6 @@ fn ForumShowcase(
             "forum.feed.clearTag",
             "Clear tag",
         );
-        let href = forum_storefront_search_href(feed_href, topic_selection.search.as_deref());
         view! {
             <p class="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
                 <span>{title}</span>
@@ -715,7 +785,11 @@ fn ForumShowcase(
             {feed_return_href.map(|href| view! {
                 <a href=href class="inline-flex text-sm text-primary underline">{back_label}</a>
             })}
-            <ForumCategoryContext header=category_header links=category_links index_href tag_id search locale=category_locale />
+            <ForumCategoryContext
+                header=category_header links=category_links index_href
+                tag_id=breadcrumb_tag search=breadcrumb_search feed_tab=breadcrumb_tab
+                locale=category_locale
+            />
             {tag_filter}
             {search_link}
             // View Mode Switcher
@@ -763,6 +837,7 @@ fn ForumShowcase(
                             total=overview_total
                             tag_id
                             search
+                            feed_tab
                             on_select_category=Callback::new(move |category_id: String| {
                                 set_view_mode.set(ForumViewMode::Topics);
                                 on_select_category.run(category_id);
@@ -778,6 +853,7 @@ fn ForumShowcase(
                                 total=categories.total
                                 tag_id
                                 search
+                                feed_tab
                                 selected_category_id=selected_category_id.clone()
                                 on_switch_to_overview=Callback::new(move |_| set_view_mode.set(ForumViewMode::Categories))
                             />
@@ -785,6 +861,9 @@ fn ForumShowcase(
                                 topics=topics_page
                                 selection
                                 applied_selection=topic_selection.clone()
+                                feed_href=feed_href.clone()
+                                clear_tag_href=clear_tag_href.clone()
+                                reset_filters_href
                                 total=selected_category_topic_count(&categories.items, selected_category_id.as_deref())
                                 selected_category_id=selected_category_id.clone()
                                 selected_topic_id=selected_topic_id.clone()
@@ -794,6 +873,7 @@ fn ForumShowcase(
                             /> })}
                             <ForumThreadPanel
                                 full_topic
+                                tag_feed_href=tag_feed_href.clone()
                                 topic=selected_topic.clone()
                                 replies=replies_page
                                 paging_busy=replies_busy
@@ -838,6 +918,7 @@ fn ForumCategoryContext(
     index_href: String,
     tag_id: Option<uuid::Uuid>,
     search: StoredValue<Option<String>>,
+    feed_tab: Option<&'static str>,
     locale: Option<String>,
 ) -> impl IntoView {
     let Some(ForumCategoryLinks {
@@ -849,8 +930,9 @@ fn ForumCategoryContext(
     };
     let categories_label = t(locale.as_deref(), "forum.categories.label", "Categories");
     let index_label = t(locale.as_deref(), "forum.badge", "Forum");
-    let filtered_index_href = search
-        .with_value(|query| forum_storefront_feed_href(&index_href, tag_id, query.as_deref()));
+    let filtered_index_href = search.with_value(|query| {
+        forum_storefront_feed_href(&index_href, tag_id, query.as_deref(), feed_tab)
+    });
     let children_label = t(
         locale.as_deref(),
         "forum.categories.subcategories",
@@ -862,7 +944,7 @@ fn ForumCategoryContext(
                 <a href=filtered_index_href class="hover:underline">{index_label}</a>
                 {ancestors.into_iter().filter_map(|category| {
                     let href = category_href(&category.effective_locale, &category.slug)?;
-                    let href = search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref()));
+                    let href = search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref(), feed_tab));
                     Some(view! {
                         <span aria-hidden="true">"/"</span>
                         <a href=href lang=category.effective_locale dir="auto" class="hover:underline">{category.name}</a>
@@ -881,7 +963,7 @@ fn ForumCategoryContext(
                     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         {children.into_iter().filter_map(|category| {
                             let href = category_href(&category.effective_locale, &category.slug)?;
-                            let href = search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref()));
+                            let href = search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref(), feed_tab));
                             Some(view! {
                                 <a href=href lang=category.effective_locale dir="auto" class="rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
                                     <span class="text-sm font-semibold">{category.name}</span>
@@ -903,6 +985,7 @@ fn ForumCategoryRail(
     selected_category_id: Option<String>,
     tag_id: Option<uuid::Uuid>,
     search: StoredValue<Option<String>>,
+    feed_tab: Option<&'static str>,
     on_switch_to_overview: Callback<()>,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
@@ -974,6 +1057,7 @@ fn ForumCategoryRail(
                         selected_category_id.as_deref(),
                         tag_id,
                         query.as_deref(),
+                        feed_tab,
                         &labels,
                     ));
                     view! {
@@ -1028,6 +1112,7 @@ fn ForumCategoryRail(
 #[component]
 fn ForumThreadPanel(
     full_topic: bool,
+    tag_feed_href: String,
     topic: Option<ForumTopicDetail>,
     replies: RwSignal<ForumReplyPage>,
     replies_total: u64,
@@ -1045,7 +1130,6 @@ fn ForumThreadPanel(
     on_load_more: Callback<ForumReplyNavigation>,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
-    let tag_index_href = route_context.module_route_base("forum");
     let locale = route_context.locale;
     let open_thread_title = t(locale.as_deref(), "forum.thread.openTitle", "Open a thread");
     let open_thread_body = t(
@@ -1266,7 +1350,7 @@ fn ForumThreadPanel(
                     <div class="flex flex-wrap gap-2">
                         {topic.tag_terms.into_iter().map(|tag| view! {
                             <a
-                                href=forum_storefront_tag_href(&tag_index_href, Some(tag.id))
+                                href=forum_storefront_tag_href(&tag_feed_href, Some(tag.id))
                                 data-forum-target-localized=""
                                 lang=content_lang.clone()
                                 dir="auto"

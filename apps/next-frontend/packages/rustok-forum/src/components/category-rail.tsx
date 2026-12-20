@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from '@/shared/locale/shopper-navigation';
 import { forumCategoryLink } from './category-route';
+import type { TopicFilterTab } from './topic-feed-selection';
 import type { ForumCategoryListItem } from '../api/forum';
 import { useTranslations } from '@rustok/next-fluent';
 
@@ -14,6 +15,7 @@ interface CategoryRailProps {
   indexHref: string;
   tagId?: string;
   search?: string;
+  tab?: TopicFilterTab;
 }
 
 function colorToBgClass(color?: string | null): string {
@@ -40,6 +42,7 @@ export function CategoryRail({
   indexHref,
   tagId,
   search,
+  tab,
 }: CategoryRailProps) {
   const forum = useTranslations('Forum');
   return (
@@ -98,7 +101,7 @@ export function CategoryRail({
           return (
             <Link
               key={category.id}
-              href={forumCategoryLink(category, indexHref, tagId, search)}
+              href={forumCategoryLink(category, indexHref, tagId, search, tab)}
               aria-current={isSelected ? 'page' : undefined}
               className={`relative block w-full text-left overflow-hidden rounded-[1.35rem] border p-4 transition ${
                 isSubcategory ? 'ml-3 w-[calc(100%-0.75rem)] border-dashed' : ''

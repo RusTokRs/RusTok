@@ -304,39 +304,11 @@ impl FlexStandaloneTranslationOwnerPort for ServerFlexStandaloneTranslationOwner
             )
             .await
             .map_err(database_error)?;
-        let mut query = flex_entries::Entity::find()
-            .filter(flex_entries::Column::TenantId.eq(tenant_id))
-            .order_by_asc(flex_entries::Column::Id)
-            .limit(u64::from(limit));
-        if let Some(after) = after {
-            query = query.filter(flex_entries::Column::Id.gt(after));
-        }
-        let rows = query.all(&txn).await.map_err(database_error)?;
-        let next_after = (rows.len() == usize::from(limit))
-            .then(|| rows.last().map(|row| row.id))
-            .flatten();
-        let mut resources = Vec::with_capacity(rows.len());
-        for row in rows {
-            match build_snapshot_in(
-                &txn,
-                tenant_id,
-                row.schema_id,
-                row.id,
-                source_locale,
-                target_locale,
-            )
-            .await
-            {
-                Ok(snapshot) => resources.push(snapshot),
-                Err(FlexStandaloneTranslationError::SourceLocaleNotFound { .. }) => {}
-                Err(error) => return Err(error),
-            }
-        }
+        let page =
+            list_exact_resources_in(&txn, tenant_id, source_locale, target_locale, after, limit)
+                .await?;
         txn.commit().await.map_err(database_error)?;
-        Ok(FlexStandaloneTranslationResourcePage {
-            resources,
-            next_after,
-        })
+        Ok(page)
     }
 
     async fn read_exact_locale(
@@ -452,18 +424,28 @@ impl FlexStandaloneTranslationProgressOwnerPort for ServerFlexStandaloneTranslat
         validate_flex_standalone_translation_locale_pair(source_locale, target_locale)?;
         ensure_postgres(&self.db)?;
 
+        // Progress is a single owner observation, even when inventory spans
+        // multiple pages. Do not mix pages from different database snapshots.
+        let txn = self
+            .db
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await
+            .map_err(database_error)?;
         let mut progress = FlexStandaloneTranslationExactProgress::default();
         let mut after = None;
         loop {
-            let page = self
-                .list_exact_resources(
-                    tenant_id,
-                    source_locale,
-                    target_locale,
-                    after,
-                    PROGRESS_PAGE_SIZE,
-                )
-                .await?;
+            let page = list_exact_resources_in(
+                &txn,
+                tenant_id,
+                source_locale,
+                target_locale,
+                after,
+                PROGRESS_PAGE_SIZE,
+            )
+            .await?;
             for snapshot in &page.resources {
                 observe_snapshot(&mut progress, snapshot)?;
             }
@@ -473,8 +455,51 @@ impl FlexStandaloneTranslationProgressOwnerPort for ServerFlexStandaloneTranslat
             after = Some(next_after);
         }
         progress.validate()?;
+        txn.commit().await.map_err(database_error)?;
         Ok(progress)
     }
+}
+
+async fn list_exact_resources_in<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    source_locale: &str,
+    target_locale: &str,
+    after: Option<Uuid>,
+    limit: u16,
+) -> FlexStandaloneTranslationResult<FlexStandaloneTranslationResourcePage> {
+    let mut query = flex_entries::Entity::find()
+        .filter(flex_entries::Column::TenantId.eq(tenant_id))
+        .order_by_asc(flex_entries::Column::Id)
+        .limit(u64::from(limit));
+    if let Some(after) = after {
+        query = query.filter(flex_entries::Column::Id.gt(after));
+    }
+    let rows = query.all(db).await.map_err(database_error)?;
+    let next_after = (rows.len() == usize::from(limit))
+        .then(|| rows.last().map(|row| row.id))
+        .flatten();
+    let mut resources = Vec::with_capacity(rows.len());
+    for row in rows {
+        match build_snapshot_in(
+            db,
+            tenant_id,
+            row.schema_id,
+            row.id,
+            source_locale,
+            target_locale,
+        )
+        .await
+        {
+            Ok(snapshot) => resources.push(snapshot),
+            Err(FlexStandaloneTranslationError::SourceLocaleNotFound { .. }) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(FlexStandaloneTranslationResourcePage {
+        resources,
+        next_after,
+    })
 }
 
 async fn build_snapshot_in<C: ConnectionTrait>(
