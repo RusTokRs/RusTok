@@ -2095,6 +2095,10 @@ inside its crate owner:
   If the projection cannot be read, the pass admits no deletions. The
   reconciler still has to mark, wait for the grace period, and commit a
   claim after rechecking live admission references and persisted holds.
+  The legacy adapter records a terminal delete return (success or
+  NotFound) before probing the exact key. Only confirmed absence permits
+  completion at the claimed revision. Inconclusive readback leaves the
+  claim unresolved and does not authorize replay of a reusable-key delete.
 - **Tenant data-object GC.** `tenants_with_candidates_after` discovers a
   bounded page of tenants holding queued candidates in ascending UUID order.
   The host retains the exclusive cursor across maintenance passes and wraps
