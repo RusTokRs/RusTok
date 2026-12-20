@@ -13,3 +13,10 @@ test('the unread tab requests the owner-filtered page, not every read-state-enri
   assert.match(feed, /activeTab === 'unread' && topics.length === 0 \? \(/);
   assert.match(feed, /forum\('noUnreadTopics'\)/);
 });
+
+test('unread topic cards retain the solution link selected by the owner', () => {
+  const api = readFileSync(new URL('./forum.ts', import.meta.url), 'utf8');
+  const query = api.match(/const STOREFRONT_UNREAD_TOPICS_QUERY = `([^`]+)`;/)?.[1];
+  assert.ok(query);
+  assert.match(query, /\bsolutionReplyId\b/);
+});

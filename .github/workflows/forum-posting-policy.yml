@@ -80,7 +80,7 @@ jobs:
           node scripts/verify/verify-forum-reply-anchor-consumer.mjs
           node scripts/verify/verify-forum-category-route-storefront-mount.mjs
       - name: Test forum tag selection forwarding
-        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,components/topic-feed-selection}.test.mjs
+        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,api/forum-unread,components/topic-feed-selection}.test.mjs
 
       - name: Test forum topic composer drafts and tags
         run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/context/draft-storage.test.mjs

@@ -176,7 +176,7 @@ const STOREFRONT_UNREAD_TOPICS_QUERY = `
       nextCursor
       items {
         id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt
-        readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread tagTerms { id name }
+        readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread solutionReplyId tagTerms { id name }
       }
     }
   }
