@@ -850,9 +850,9 @@ fn scan_crate_source_observed(
         let statement_offset = line_start + syntax_line.len() - syntax_line.trim_start().len();
         offset += syntax_line.len() + 1;
 
-        let in_test_module = lexical_test
+        let in_test_item = lexical_test
             .as_ref()
-            .is_some_and(|context| context.in_test_module(line_number));
+            .is_some_and(|context| context.in_test_item(line_number));
         let test_attribute = lexical_test.as_ref().map_or_else(
             || {
                 re!(r"#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|(?:tokio::)?test(?:\s*\([^]]*\))?)\s*\]")
@@ -862,7 +862,7 @@ fn scan_crate_source_observed(
             |context| context.finishes_test_attribute(line_number),
         );
         let test_context = scan.test_file
-            || in_test_module
+            || in_test_item
             || !test_scopes.is_empty()
             || pending_test
             || test_attribute;

@@ -1061,6 +1061,17 @@ per-occurrence or full Cargo feature evaluator. The fixture returned three
 findings at the expected lines, with identical standalone and xtask JSON.
 Verification was synthetic only; no new rule, product scan, or full CI run.
 
+#### Production rollout: bound lexical test function context
+
+Extend parsed test-item bounds to free functions, impl methods and trait
+methods. In the regression fixture the old brace heuristic interpreted
+the semicolon in a multiline array return type as the end of the item,
+reporting three test-only unwraps. Two adjacent production bodies went
+unreported when they started on the same line as the preceding test's
+closing brace. The corrected report contains only the two production
+findings. The fixture compiles in normal and test modes; the coverage
+remains line-level, with no change to malformed-source fallbacks.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

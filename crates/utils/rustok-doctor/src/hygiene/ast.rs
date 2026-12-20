@@ -559,7 +559,7 @@ impl<'source> DevImports<'source> {
 #[derive(Default)]
 pub(super) struct LexicalTestContext {
     attribute_ends: BTreeSet<usize>,
-    modules: Vec<(usize, usize)>,
+    items: Vec<(usize, usize)>,
 }
 
 impl LexicalTestContext {
@@ -573,9 +573,15 @@ impl LexicalTestContext {
         self.attribute_ends.contains(&line)
     }
 
-    pub fn in_test_module(&self, line: usize) -> bool {
-        let index = self.modules.partition_point(|&(start, _)| start <= line);
-        index > 0 && line <= self.modules[index - 1].1
+    pub fn in_test_item(&self, line: usize) -> bool {
+        let index = self.items.partition_point(|&(start, _)| start <= line);
+        index > 0 && line <= self.items[index - 1].1
+    }
+
+    fn record_item(&mut self, span: proc_macro2::Span) {
+        // Skip children after recording a complete item. This keeps intervals
+        // ordered and prevents nested test attributes from changing outer state.
+        self.items.push((span.start().line, span.end().line));
     }
 }
 
@@ -592,13 +598,33 @@ impl<'ast> Visit<'ast> for LexicalTestContext {
         let named_test_module = (module.ident == "test" || module.ident == "tests")
             && !crate::syntax::conditional_attributes(&module.attrs);
         if is_test_item(&module.attrs) || named_test_module {
-            // The complete item includes its attributes and either the closing
-            // brace or declaration semicolon. Skipping nested visits keeps these
-            // intervals ordered and prevents pending test attrs from escaping.
-            let span = module.span();
-            self.modules.push((span.start().line, span.end().line));
+            self.record_item(module.span());
         } else {
             visit::visit_item_mod(self, module);
+        }
+    }
+
+    fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+        if is_test_item(&function.attrs) {
+            self.record_item(function.span());
+        } else {
+            visit::visit_item_fn(self, function);
+        }
+    }
+
+    fn visit_impl_item_fn(&mut self, function: &'ast syn::ImplItemFn) {
+        if is_test_item(&function.attrs) {
+            self.record_item(function.span());
+        } else {
+            visit::visit_impl_item_fn(self, function);
+        }
+    }
+
+    fn visit_trait_item_fn(&mut self, function: &'ast syn::TraitItemFn) {
+        if is_test_item(&function.attrs) {
+            self.record_item(function.span());
+        } else {
+            visit::visit_trait_item_fn(self, function);
         }
     }
 }

@@ -934,6 +934,65 @@ mod tests {
 }
 
 #[test]
+fn lexical_test_functions_keep_their_full_bodies_without_hiding_production_siblings() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = r#"#[cfg(test)]
+fn array_fixture() -> [u8; 1]
+{
+    [Some(1).unwrap()]
+}
+#[test]
+fn smoke() {} pub fn shipped() {
+    Some(2).unwrap();
+}
+pub struct Sample;
+impl Sample {
+    #[cfg(test)]
+    fn helper() -> [u8; 1]
+    {
+        [Some(3).unwrap()]
+    }
+}
+pub trait Review {
+    #[cfg(test)]
+    fn helper() -> [u8; 1]
+    {
+        [Some(4).unwrap()]
+    }
+    #[cfg(test)]
+    fn empty() {} fn shipped() {
+        Some(5).unwrap();
+    }
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    fs::write(root.join("source.rs"), source).unwrap();
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "source.rs",
+            "--rule",
+            "P-ZERO-PANIC-PROD",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(
+        findings
+            .iter()
+            .map(|finding| finding["line"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [8, 26],
+        "{report}"
+    );
+}
+
+#[test]
 fn conflicting_targets_and_failure_thresholds_are_rejected() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

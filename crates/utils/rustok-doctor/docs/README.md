@@ -41,12 +41,12 @@ selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
 
-For parsed Rust, line-oriented checks use the bounds of test-only module items.
-A `test` or `tests` module without conditional attributes retains its
-conventional test treatment. With `cfg` or `cfg_attr`, the name alone no
-longer suppresses production findings: a test-only declaration must be
-established from its attributes. Lines shared with a test module still use
-line-level suppression; adjacent lines are not part of that module.
+For parsed Rust, line-oriented checks use the bounds of test-only modules,
+functions, and methods. A `test` or `tests` module without conditional
+attributes retains its conventional test treatment. With `cfg` or `cfg_attr`,
+the name alone does not establish a test-only declaration. A line shared
+with a test item still uses line-level suppression, but independent lines
+of a sibling item are not part of that test scope.
 
 ## Reviewing specific rules
 
