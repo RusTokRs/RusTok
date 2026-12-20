@@ -18,3 +18,14 @@ See the [native source integration guide](../docs/module-source-integration.md)
 and the [M9.6 independent supplier requirements](../docs/implementation-plan.md#public-index-and-query-graph-contracts).
 Query Graph consumer admission and a separate-repository release remain
 open. This source package does not publish the planner or a general query API.
+
+## Embedded public localized browse
+
+`public_localized_browse::PublicLocalizedBrowsePort` returns the ID and title
+page for one registered public schema, trusted tenant and exact locale. The
+host caller admits the Channel before invoking it. The selected Index runtime
+applies the source's publication, revision and discovery rule in the same
+snapshot as pagination. Unknown or unselected schemas fail closed. A selected
+schema not yet present for the tenant returns an empty page. Invalid windows
+and invalid continuations are separate errors. Tokens stay opaque to callers.
+This is not a general query endpoint or a remote transport.

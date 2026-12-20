@@ -185,6 +185,7 @@ pub use replay_dry_run::{
     IndexReplayDryRunRuntimeCompositionError, IndexReplayDryRunStatus,
     SharedIndexReplayDryRunRuntime, materialize_index_replay_dry_run_runtime,
 };
+pub use rustok_index_ports::public_localized_browse;
 
 #[cfg(test)]
 mod contract_tests;

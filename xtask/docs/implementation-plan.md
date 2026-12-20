@@ -57,7 +57,7 @@ Apply the following checks within gates 2–4 as affected contracts change.
 | --- | --- | --- |
 | Identity and `--local-records` | Neither preview creates a ports package or a service. | Keep these controls minimal. No fictitious consumer, permission, endpoint or empty contract. |
 | Embedded owner publishing a typed operation | At this baseline, the [renderer](../src/scaffold/fba.rs) emitted the record contract together with the service. | P1 localized records: `--local-records --fba-resource <Variant> --fba-embedded` emits only the portable contract and embedded adapter. DTOs, errors, checks and owner logic are shared with the service profile. No duplicate module identity. |
-| Embedded publication | The [manifest renderer](../src/scaffold/backend.rs) links Cache and Search implementation packages. Storefront wiring also declares optional Index. | Migrate the [public reader](../src/scaffold/persistence/public_list.rs.in) to selected owner contracts. Verify exact authorized browse pages, ranked Search and cache isolation. Record missing operations with their owners. |
+| Embedded publication | The [manifest renderer](../src/scaffold/backend.rs) links Cache and Search implementation packages. At the baseline it also linked the Index runtime for storefronts. | The [public reader](../src/scaffold/persistence/public_list.rs.in) now uses the Index-owned port for exact-locale title pages. Verified 1/1 public Index browse profile on local PostgreSQL; the generated owner does not depend directly on the Index runtime. The ranked Search and cache isolation migrations remain open; the portable browse port does not replace them. |
 | Transactional publication | At the baseline the [template](../src/scaffold/persistence/publication.rs.in) called `OutboxEventWriter` directly. | The embedded publication profile now receives the [selected Events writer](../../docs/architecture/event-flow-contract.md) from the host and appends the distinct Index and Search refreshes in the owner transaction. Standalone publication still selects Outbox explicitly. PostgreSQL Iggy execution, including zero new `sys_events` rows, remains open. Keep operation receipts distinct. |
 | Existing `--fba-resource` profiles | Local records and publication both generate `ports/`, opt-in gRPC adapters and `src/bin/service.rs`. | Retain service coverage. Compare the same embedded and remote cases, including actor and tenant denial, revision conflicts, timeout after commit and replay. No silent local retry on remote failure. |
 
@@ -69,8 +69,9 @@ and a distinct consumer that resolves only the portable contract. The
 private profile does not publish ports. The service and embedded profiles
 use the same actor, tenant, deadline, revision and retry checks. The
 fixture is not independent package release or publication evidence.
-Cache, Search, Index and Events consumer migration and selected lifecycle
-composition remain open.
+Cache, Search, broader Index and Events consumer migration and selected
+lifecycle composition remain open. The public Index browse slice below is
+separate from the P1 RecordPort fixture.
 
 **Local P1 evidence, 2026-12-19.** `cargo xtask module verify-scaffold
 --offline --record-ports-only` passed 3/3 affected profiles in disposable
@@ -84,6 +85,34 @@ pinned Fluent inputs; the resolved dependency tree excluded the owner runtime,
 the listed storage drivers and gRPC. No generated source required manual repair.
 The separate-process PostgreSQL RPC case was skipped (two empty disposable
 PostgreSQL databases required). This is not a full matrix or deployment result.
+
+**Public localized Index browse.** The
+[owner contract](../../crates/modules/rustok-index/ports/README.md#embedded-public-localized-browse)
+admits only explicitly public localized schemas and preserves exact-locale
+freshness under the tenant discovery predicate. It does not expose a generic
+Index query or authorize the Channel on the caller's behalf. The
+`--public-index-only` matrix mode uses real PostgreSQL and a newly generated
+dual storefront owner; it never certifies Search, Cache, WASM or an
+independent deployment.
+
+**Index owner-contract evidence, 2026-12-20.** The focused Index runtime,
+query window and cursor suites passed 43 tests. A regular query registration
+does not publish the public port; an unmarked schema or an invalid page is
+refused before touching storage. PostgreSQL-specific cursor tests outside the
+scaffold case were not run.
+
+**Generated Index consumer evidence, 2026-12-20.** `cargo xtask module
+verify-scaffold --offline --public-index-only` passed 1/1 selected PostgreSQL
+18 profile (source snapshot
+`2c8ceecb53391be60a234a974e4b4de0415afa9a3c56911374d8bce9b6d17acc`).
+Both aliases produced identical, non-mutating previews. Native and publish
+validation passed after apply. Cargo confirmed the generated storefront's
+direct normal dependency on `rustok-index-ports`, not `rustok-index`. The real
+Distribution registration and generated GraphQL operation passed without
+manual changes to the generated module. The scenario checked exact locale,
+foreign tenant isolation, disabled Channel, invalid cursor, no Index
+provider, delayed refresh, and tombstones with the selected transactional
+writer. The broader scaffold and independent package gates stay open.
 
 **Events owner-contract evidence, 2026-12-19.**
 `cargo test --locked --offline -p rustok-core --lib --features

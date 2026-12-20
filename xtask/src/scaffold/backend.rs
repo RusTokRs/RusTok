@@ -63,11 +63,11 @@ pub(crate) fn render_backend(
     };
     let (graphql_dependency, graphql_feature) = if opts.has_record_graphql() {
         (
-            "async-graphql = { workspace = true, optional = true }\nrustok-channel-ports = { workspace = true, optional = true }\nrustok-index = { workspace = true, optional = true }\n",
+            "async-graphql = { workspace = true, optional = true }\nrustok-channel-ports = { workspace = true, optional = true }\nrustok-index-ports = { workspace = true, optional = true }\n",
             if opts.admin_resource.is_some() {
-                "admin = [\"rustok-api/server\"]\nstorefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"admin\", \"rustok-search/graphql\"]\n"
+                "admin = [\"rustok-api/server\"]\nstorefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index-ports\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"admin\", \"rustok-search/graphql\"]\n"
             } else {
-                "storefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"rustok-api/server\", \"rustok-search/graphql\"]\n"
+                "storefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index-ports\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"rustok-api/server\", \"rustok-search/graphql\"]\n"
             },
         )
     } else if opts.has_fba_public_graphql() {

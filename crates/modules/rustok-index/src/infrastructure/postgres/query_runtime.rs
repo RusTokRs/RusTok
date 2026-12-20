@@ -1,11 +1,22 @@
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
+
+use async_trait::async_trait;
+use rustok_index_ports::public_localized_browse::{
+    PublicLocalizedBrowseError, PublicLocalizedBrowsePage, PublicLocalizedBrowsePort,
+    PublicLocalizedBrowseRequest, PublicLocalizedTitle, SharedPublicLocalizedBrowsePort,
+    validate_cursor_window,
+};
 
 use rustok_core::ModuleRuntimeExtensions;
 use sea_orm::{DatabaseConnection, DbBackend};
 use thiserror::Error;
 
 use crate::application::{SharedIndexQueryRuntime, SharedIndexSchemaRegistry};
-use crate::domain::SchemaRef;
+use crate::{
+    FieldName, FieldPath, IndexQuery, IndexQueryExecutionError, IndexQueryPort, IndexQueryScope,
+    IndexValue, Pagination, PersistedSchemaReadinessFailure, PostgresQueryBuildError,
+    PostgresQueryDecodeError, PostgresQueryPageBuildError, SchemaRef,
+};
 
 use super::{
     PostgresIndexQueryAdmissionCatalog, PostgresIndexQueryAdmissionError, PostgresIndexQueryPort,
@@ -50,7 +61,9 @@ pub fn materialize_postgres_index_query_runtime(
     extensions: &mut ModuleRuntimeExtensions,
     db: DatabaseConnection,
 ) -> Result<Option<SharedIndexQueryRuntime>, IndexQueryRuntimeCompositionError> {
-    if extensions.contains::<SharedIndexQueryRuntime>() {
+    if extensions.contains::<SharedIndexQueryRuntime>()
+        || extensions.contains::<SharedPublicLocalizedBrowsePort>()
+    {
         return Err(IndexQueryRuntimeCompositionError::AlreadyMaterialized);
     }
 
@@ -85,19 +98,105 @@ pub fn materialize_postgres_index_query_runtime(
         }
     }
 
-    if db.get_database_backend() == DbBackend::Postgres {
+    let postgres = db.get_database_backend() == DbBackend::Postgres;
+    if postgres {
         extensions.insert(SharedIndexSecondaryIndexRuntime::new(
             db.clone(),
             registry.clone(),
         ));
     }
+    let public_schemas: BTreeSet<_> = admissions
+        .iter()
+        .filter(|entry| entry.allows_public_localized_browse())
+        .map(|entry| entry.schema().clone())
+        .collect();
     let runtime = SharedIndexQueryRuntime::new(Arc::new(PostgresIndexQueryPort::with_admissions(
         db,
         registry.shared(),
         admissions,
     )));
+    if postgres && !public_schemas.is_empty() {
+        let port: SharedPublicLocalizedBrowsePort = Arc::new(PublicLocalizedBrowse {
+            runtime: runtime.clone(),
+            schemas: public_schemas,
+        });
+        extensions.insert(port);
+    }
     extensions.insert(runtime.clone());
     Ok(Some(runtime))
+}
+
+struct PublicLocalizedBrowse {
+    runtime: SharedIndexQueryRuntime,
+    schemas: BTreeSet<SchemaRef>,
+}
+
+#[async_trait]
+impl PublicLocalizedBrowsePort for PublicLocalizedBrowse {
+    async fn browse(
+        &self,
+        request: PublicLocalizedBrowseRequest,
+    ) -> Result<PublicLocalizedBrowsePage, PublicLocalizedBrowseError> {
+        use PublicLocalizedBrowseError as E;
+        validate_cursor_window(request.first, request.after.as_deref())?;
+        if request.tenant_id.is_nil() || !self.schemas.contains(&request.schema) {
+            return Err(E::Unavailable);
+        }
+        let query = IndexQuery {
+            scope: IndexQueryScope {
+                tenant_id: request.tenant_id,
+                locale: Some(request.locale),
+            },
+            schema: request.schema,
+            fields: vec![FieldPath::new(
+                FieldName::new("title").expect("static Index field"),
+            )],
+            filter: None,
+            order_by: Vec::new(),
+            pagination: Pagination::Cursor {
+                first: request.first,
+                after: request.after,
+            },
+            include_exact_count: false,
+        };
+        match self.runtime.execute_query(query).await {
+            Ok(page) => {
+                let items = page
+                    .items
+                    .into_iter()
+                    .map(|item| {
+                        let mut fields = item.fields.into_iter();
+                        match (fields.next().map(|field| field.value), fields.next()) {
+                            (Some(IndexValue::String(title)), None) => Ok(PublicLocalizedTitle {
+                                id: item.entity_id,
+                                title,
+                            }),
+                            _ => Err(E::Unavailable),
+                        }
+                    })
+                    .collect::<Result<_, _>>()?;
+                Ok(PublicLocalizedBrowsePage {
+                    items,
+                    has_more: page.has_more,
+                    next_cursor: page.next_cursor,
+                })
+            }
+            Err(IndexQueryExecutionError::SchemaNotReady {
+                reason: PersistedSchemaReadinessFailure::Missing,
+                ..
+            }) => Ok(PublicLocalizedBrowsePage::default()),
+            Err(IndexQueryExecutionError::Build(PostgresQueryPageBuildError::Query(
+                PostgresQueryBuildError::Cursor(_),
+            )))
+            | Err(IndexQueryExecutionError::Decode(PostgresQueryDecodeError::Cursor(_))) => {
+                Err(E::InvalidCursor)
+            }
+            Err(error) => {
+                tracing::error!(%error, "Public localized Index query failed");
+                Err(E::Unavailable)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -143,6 +242,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn public_localized_browse_denies_unmarked_schema_and_invalid_window() {
+        use super::{
+            IndexQuery, IndexQueryExecutionError, IndexQueryPort, PublicLocalizedBrowse,
+            PublicLocalizedBrowseError, PublicLocalizedBrowsePort, PublicLocalizedBrowseRequest,
+        };
+
+        struct NoQuery;
+        #[async_trait::async_trait]
+        impl IndexQueryPort for NoQuery {
+            async fn execute_query(
+                &self,
+                _: IndexQuery,
+            ) -> Result<crate::IndexQueryPage, IndexQueryExecutionError> {
+                panic!("denied browse must not query storage")
+            }
+        }
+        let browse = PublicLocalizedBrowse {
+            runtime: SharedIndexQueryRuntime::new(std::sync::Arc::new(NoQuery)),
+            schemas: Default::default(),
+        };
+        let request = |first| PublicLocalizedBrowseRequest {
+            tenant_id: uuid::Uuid::new_v4(),
+            schema: schema().reference,
+            locale: crate::LocaleKey::new("ru").unwrap(),
+            first,
+            after: None,
+        };
+        assert!(matches!(
+            browse.browse(request(1)).await,
+            Err(PublicLocalizedBrowseError::Unavailable)
+        ));
+        assert!(matches!(
+            browse.browse(request(0)).await,
+            Err(PublicLocalizedBrowseError::InvalidPage(_))
+        ));
+    }
+
+    #[tokio::test]
     async fn missing_source_registry_does_not_publish_false_runtime() {
         let mut extensions = ModuleRuntimeExtensions::default();
         let runtime = materialize_postgres_index_query_runtime(&mut extensions, connection().await)
@@ -167,6 +304,7 @@ mod tests {
             .expect("registry should produce a runtime");
 
         assert!(extensions.contains::<SharedIndexQueryRuntime>());
+        assert!(!extensions.contains::<super::SharedPublicLocalizedBrowsePort>());
         assert!(std::sync::Arc::ptr_eq(
             &runtime.shared_port(),
             &extensions

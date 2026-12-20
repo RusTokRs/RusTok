@@ -4,7 +4,7 @@ mod index_graphql {
         HostRuntimeContext, RequestContext, TenantContext, graphql::GraphqlRuntimeInputs,
     };
     use rustok_core::MigrationSource;
-    use rustok_index::SharedIndexQueryRuntime;
+    use rustok_index::public_localized_browse::SharedPublicLocalizedBrowsePort;
     use rustok_modules::DatabaseStaticModuleSettingsReader;
     use rustok_scaffold_matrix_localized::graphql::{
         ScaffoldMatrixLocalizedAdminMutation, ScaffoldMatrixLocalizedQuery, attach_schema_data,
@@ -30,6 +30,7 @@ mod index_graphql {
         for name in [
             "m20260325_000001_create_channels",
             "m20260325_000003_create_channel_module_bindings",
+            "m20260730_000010_add_channel_index_revision",
         ] {
             let at = migrations
                 .iter()
@@ -43,13 +44,21 @@ mod index_graphql {
         db: &DatabaseConnection,
         tenant: Uuid,
         foreign: Uuid,
-        index: &SharedIndexQueryRuntime,
+        index: &SharedPublicLocalizedBrowsePort,
         record: Uuid,
     ) {
         let allowed = insert_channel(db, tenant, true).await;
         let inactive = insert_channel(db, tenant, false).await;
         let foreign_channel = insert_channel(db, foreign, true).await;
-        let schema = schema(db, index, true);
+        let schema = schema(db, Some(index), true);
+        assert_eq!(
+            page(
+                schema
+                    .execute(request(foreign, foreign, Some(foreign_channel), "ru"))
+                    .await
+            )["items"],
+            json!([]),
+        );
         assert_eq!(
             page(
                 schema
@@ -91,13 +100,22 @@ mod index_graphql {
                 .errors
                 .is_empty()
         );
-        let without_provider = self::schema(db, index, false);
+        let without_provider = self::schema(db, Some(index), false);
         assert!(
             !without_provider
                 .execute(request(tenant, tenant, Some(allowed), "ru"))
                 .await
                 .errors
                 .is_empty()
+        );
+
+        let without_index = self::schema(db, None, true);
+        let missing = without_index
+            .execute(request(tenant, tenant, Some(allowed), "ru"))
+            .await;
+        assert_eq!(
+            missing.errors[0].message,
+            "Public records are temporarily unavailable"
         );
 
         db.execute_raw(Statement::from_sql_and_values(
@@ -118,14 +136,36 @@ mod index_graphql {
         );
     }
 
+    pub(super) async fn expect_current_title(
+        db: &DatabaseConnection,
+        tenant: Uuid,
+        index: &SharedPublicLocalizedBrowsePort,
+        record: Uuid,
+        title: Option<&str>,
+    ) {
+        let channel = insert_channel(db, tenant, true).await;
+        let response = schema(db, Some(index), true)
+            .execute(request(tenant, tenant, Some(channel), "ru"))
+            .await;
+        assert_eq!(
+            page(response)["items"],
+            title.map_or_else(
+                || json!([]),
+                |title| json!([{ "id": record, "title": title }])
+            ),
+        );
+    }
+
     fn schema(
         db: &DatabaseConnection,
-        index: &SharedIndexQueryRuntime,
+        index: Option<&SharedPublicLocalizedBrowsePort>,
         with_channel: bool,
     ) -> PublicSchema {
         let mut host = HostRuntimeContext::new(db.clone())
-            .with_shared_value(DatabaseStaticModuleSettingsReader::shared(db.clone()))
-            .with_shared_value(index.clone());
+            .with_shared_value(DatabaseStaticModuleSettingsReader::shared(db.clone()));
+        if let Some(index) = index {
+            host = host.with_shared_value(index.clone());
+        }
         if with_channel {
             host = host.with_shared_value(rustok_channel::in_process_public_module_read_port(
                 db.clone(),
@@ -168,9 +208,17 @@ mod index_graphql {
         let id = Uuid::new_v4();
         db.execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
-            "INSERT INTO channels (id, tenant_id, slug, is_active) VALUES ($1, $2, $3, $4)",
-            [id.into(), tenant.into(), id.to_string().into(), active.into()],
-        )).await.unwrap();
+            "INSERT INTO channels (id, tenant_id, slug, name, is_active)
+                 VALUES ($1, $2, $3, 'Scaffold Fixture', $4)",
+            [
+                id.into(),
+                tenant.into(),
+                id.to_string().into(),
+                active.into(),
+            ],
+        ))
+        .await
+        .unwrap();
         id
     }
 

@@ -287,6 +287,13 @@ and run `cargo test -p rustok-knowledge-base --test record
 lifecycle::postgres_localized_publication_reaches_search -- --ignored --exact`. The test
 creates and drops its private database.
 
+To verify the generated, embedded Index browse profile separately, set
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a disposable PostgreSQL role/database
+that can create a test database, then run
+`cargo xtask module verify-scaffold --offline --public-index-only`. This
+compares both aliases, applies the scaffold, checks the normal dependencies
+and exercises the generated storefront GraphQL query.
+
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,
 the localized record admin API, CLI attachment, and selected distribution registration.

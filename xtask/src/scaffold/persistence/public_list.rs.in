@@ -9,11 +9,12 @@ use rustok_channel_ports::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
     ReadChannelPublicModule,
 };
-use rustok_index::{
-    EntityName, FieldName, FieldPath, IndexQuery, IndexQueryExecutionError, IndexQueryPage,
-    IndexQueryPort, IndexQueryScope, IndexValue, LocaleKey, ModuleName, Pagination,
-    PersistedSchemaReadinessFailure, PostgresQueryBuildError, PostgresQueryDecodeError,
-    PostgresQueryPageBuildError, SchemaRef, SchemaVersion, SharedIndexQueryRuntime,
+use rustok_index_ports::{
+    EntityName, LocaleKey, ModuleName, SchemaRef, SchemaVersion,
+    public_localized_browse::{
+        PublicLocalizedBrowseError, PublicLocalizedBrowseRequest, SharedPublicLocalizedBrowsePort,
+        validate_cursor_window,
+    },
 };
 use rustok_search::{
     PgSearchEngine, SearchAudienceRegistry, SearchDictionaryService, SearchQuery,
@@ -23,8 +24,8 @@ use rustok_search::{
 use uuid::Uuid;
 
 use super::{queries::read_published, resolve_public_discovery};
-use crate::integrations::cache::PublicRecordCache;
 use crate::RecordError;
+use crate::integrations::cache::PublicRecordCache;
 
 const MODULE: &str = "__SLUG__";
 const USE_HOST_CACHE: bool = __PUBLIC_CACHE_ENABLED__;
@@ -35,7 +36,7 @@ pub struct PublicRecordReader {
     runtime: HostRuntimeContext,
     settings: SharedStaticModuleSettingsReader,
     channel: Option<Arc<dyn ChannelPublicModuleReadPort>>,
-    index: Option<SharedIndexQueryRuntime>,
+    index: Option<SharedPublicLocalizedBrowsePort>,
     cache_runtime: Option<CacheRuntime>,
 }
 
@@ -49,7 +50,11 @@ impl PublicRecordReader {
             settings,
             channel: runtime.shared_get(),
             index: runtime.shared_get(),
-            cache_runtime: if USE_HOST_CACHE { runtime.shared_get() } else { None },
+            cache_runtime: if USE_HOST_CACHE {
+                runtime.shared_get()
+            } else {
+                None
+            },
         }
     }
 
@@ -65,8 +70,7 @@ impl PublicRecordReader {
         transport: StorefrontSearchTransport,
     ) -> Result<PublicRecordPage, PortError> {
         let has_cursor = after.is_some();
-        let pagination = Pagination::Cursor { first, after };
-        pagination.validate().map_err(|error| {
+        validate_cursor_window(first, after.as_deref()).map_err(|error| {
             PortError::validation("__SLUG__.public_records.invalid_page", error.to_string())
         })?;
         if !self.available(tenant, request).await? {
@@ -91,41 +95,41 @@ impl PublicRecordReader {
         }
 
         let index = self.index.as_ref().ok_or_else(unavailable)?;
-        let query = IndexQuery {
-            scope: IndexQueryScope {
+        let page = index
+            .browse(PublicLocalizedBrowseRequest {
                 tenant_id: request.tenant_id,
-                locale: Some(LocaleKey::new(&request.locale).map_err(operation_error)?),
-            },
-            schema: SchemaRef {
-                module: ModuleName::new(env!("CARGO_PKG_NAME")).map_err(operation_error)?,
-                entity: EntityName::new("__ENTITY_SLUG__").map_err(operation_error)?,
-                version: SchemaVersion::INITIAL,
-            },
-            fields: vec![FieldPath::new(
-                FieldName::new("title").map_err(operation_error)?,
-            )],
-            filter: None,
-            order_by: Vec::new(),
-            pagination,
-            include_exact_count: false,
-        };
-        match index.execute_query(query).await {
-            Ok(page) => PublicRecordPage::from_index(page),
-            Err(IndexQueryExecutionError::SchemaNotReady {
-                reason: PersistedSchemaReadinessFailure::Missing,
-                ..
-            }) => Ok(PublicRecordPage::default()),
-            Err(IndexQueryExecutionError::Build(PostgresQueryPageBuildError::Query(
-                PostgresQueryBuildError::Cursor(_),
-            )))
-            | Err(IndexQueryExecutionError::Decode(PostgresQueryDecodeError::Cursor(_))) => {
-                Err(PortError::validation(
+                locale: LocaleKey::new(&request.locale).map_err(operation_error)?,
+                schema: SchemaRef {
+                    module: ModuleName::new(env!("CARGO_PKG_NAME")).map_err(operation_error)?,
+                    entity: EntityName::new("__ENTITY_SLUG__").map_err(operation_error)?,
+                    version: SchemaVersion::INITIAL,
+                },
+                first,
+                after,
+            })
+            .await
+            .map_err(|error| match error {
+                PublicLocalizedBrowseError::InvalidCursor => PortError::validation(
                     "__SLUG__.public_records.invalid_cursor",
                     "Invalid continuation cursor",
-                ))
-            }
-            Err(error) => Err(operation_error(error)),
-        }
+                ),
+                PublicLocalizedBrowseError::InvalidPage(error) => {
+                    PortError::validation("__SLUG__.public_records.invalid_page", error.to_string())
+                }
+                PublicLocalizedBrowseError::Unavailable => unavailable(),
+            })?;
+        Ok(PublicRecordPage {
+            items: page
+                .items
+                .into_iter()
+                .map(|item| PublicRecord {
+                    id: item.id,
+                    title: item.title,
+                })
+                .collect(),
+            has_more: page.has_more,
+            next_cursor: page.next_cursor,
+        })
     }
 
     pub async fn get(
@@ -159,7 +163,8 @@ impl PublicRecordReader {
 
     async fn cache(&self) -> Option<PublicRecordCache> {
         let runtime = self.cache_runtime.as_ref()?;
-        let backend = runtime.service
+        let backend = runtime
+            .service
             .backend_weighted("__SLUG__-public-record", CACHE_TTL, MAX_CACHE_BYTES)
             .await;
         match PublicRecordCache::new(runtime.service.clone(), backend, &runtime.environment) {
@@ -301,32 +306,6 @@ pub struct PublicRecordPage {
     pub items: Vec<PublicRecord>,
     pub has_more: bool,
     pub next_cursor: Option<String>,
-}
-
-impl PublicRecordPage {
-    fn from_index(page: IndexQueryPage) -> Result<Self, PortError> {
-        let items = page
-            .items
-            .into_iter()
-            .map(|item| {
-                let mut fields = item.fields.into_iter();
-                match (fields.next().map(|field| field.value), fields.next()) {
-                    (Some(IndexValue::String(title)), None) => Ok(PublicRecord {
-                        id: item.entity_id,
-                        title,
-                    }),
-                    _ => Err(operation_error(
-                        "Index returned an invalid public title projection",
-                    )),
-                }
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(Self {
-            items,
-            has_more: page.has_more,
-            next_cursor: page.next_cursor,
-        })
-    }
 }
 
 fn unavailable() -> PortError {

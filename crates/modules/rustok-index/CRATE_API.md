@@ -152,6 +152,11 @@ over only single-cardinality links remain unsupported.
   destination and owns commit/rollback. For current-materialization
   acknowledgement, also use `lock_current_deliveries_in_transaction`: an
   applied or duplicate receipt proves delivery, not current stored content.
+- PostgreSQL publishes the portable
+  [public localized browse port](ports/README.md#embedded-public-localized-browse)
+  only for schemas with explicit public admission. Generic query registration
+  alone does not grant this capability. Distribution selects the native owner
+  freshness and tenant discovery predicate; callers still admit the Channel.
 - `PostgresMutationStore::persist_source_refresh_batch` validates the complete
   snapshot batch, registers its tenant schema, and persists each mutation using
   the owner's stable event identity. The caller acknowledges its transport only

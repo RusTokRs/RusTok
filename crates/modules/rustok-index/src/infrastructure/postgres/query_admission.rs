@@ -21,6 +21,7 @@ const AVAILABILITY_TARGET_ALIAS: &str = "availability_target";
 pub struct PostgresIndexQueryAdmissionDescriptor {
     owner_module: String,
     schema: SchemaRef,
+    public_localized_browse: bool,
     rule: Option<PostgresQueryEntityAdmission>,
     admission: PostgresQueryEntityAdmission,
 }
@@ -36,6 +37,10 @@ impl PostgresIndexQueryAdmissionDescriptor {
 
     pub fn admission(&self) -> &PostgresQueryEntityAdmission {
         &self.admission
+    }
+
+    pub(super) fn allows_public_localized_browse(&self) -> bool {
+        self.public_localized_browse
     }
 
     pub fn is_governed(&self) -> bool {
@@ -98,7 +103,27 @@ impl PostgresIndexQueryAdmissionCatalog {
         schema: SchemaRef,
         admission: PostgresQueryEntityAdmission,
     ) -> Result<(), PostgresIndexQueryAdmissionError> {
-        let owner_module = owner_module.into();
+        self.register_rule(owner_module.into(), schema, admission, false)
+    }
+
+    /// The caller attests that the rule checks exact-locale publication,
+    /// owner revision and tenant discovery for this public title projection.
+    pub fn register_public_localized_browse(
+        &mut self,
+        owner_module: impl Into<String>,
+        schema: SchemaRef,
+        admission: PostgresQueryEntityAdmission,
+    ) -> Result<(), PostgresIndexQueryAdmissionError> {
+        self.register_rule(owner_module.into(), schema, admission, true)
+    }
+
+    fn register_rule(
+        &mut self,
+        owner_module: String,
+        schema: SchemaRef,
+        admission: PostgresQueryEntityAdmission,
+        public_localized_browse: bool,
+    ) -> Result<(), PostgresIndexQueryAdmissionError> {
         validate_owner_module(&owner_module)?;
         if let Some(existing) = self.entries.get(&schema) {
             return Err(PostgresIndexQueryAdmissionError::DuplicateSchema {
@@ -110,6 +135,7 @@ impl PostgresIndexQueryAdmissionCatalog {
         self.insert_with_owner_composite(PostgresIndexQueryAdmissionDescriptor {
             owner_module,
             schema,
+            public_localized_browse,
             rule: Some(admission.clone()),
             admission,
         })
@@ -174,6 +200,7 @@ impl PostgresIndexQueryAdmissionCatalog {
         self.insert_with_owner_composite(PostgresIndexQueryAdmissionDescriptor {
             owner_module: RUNTIME_PASSTHROUGH_OWNER.to_owned(),
             schema,
+            public_localized_browse: false,
             rule: None,
             admission,
         })

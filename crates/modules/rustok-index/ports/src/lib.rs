@@ -7,6 +7,7 @@ pub mod admin_http;
 mod error;
 mod identifiers;
 mod mutation;
+pub mod public_localized_browse;
 mod record;
 mod schema;
 mod source;

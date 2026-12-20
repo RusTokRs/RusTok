@@ -11,9 +11,8 @@ use rustok_api::{
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_index::{
     DomainError, EntityName, FieldCardinality, FieldName, IndexField, IndexSchema, IndexValueType,
-    LocaleMode, ModuleName, PostgresQueryEntityAdmission, SchemaRef, SchemaVersion,
-    register_index_schema_source, register_postgres_index_query_admission,
-    register_postgres_index_source_factory,
+    LocaleMode, ModuleName, PostgresIndexQueryAdmissionCatalog, PostgresQueryEntityAdmission,
+    SchemaRef, SchemaVersion, register_index_schema_source, register_postgres_index_source_factory,
 };
 use std::sync::Arc;
 
@@ -89,12 +88,23 @@ pub(super) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core:
         };
         let admission = PostgresQueryEntityAdmission::new(predicate).map_err(invalid)?;
         register_index_schema_source(extensions, source.module_slug, schema).map_err(invalid)?;
-        register_postgres_index_query_admission(
-            extensions,
-            source.module_slug,
-            reference.clone(),
-            admission,
-        )
+        let catalog = extensions
+            .get_or_insert_with::<PostgresIndexQueryAdmissionCatalog, _>(Default::default);
+        if matches!(
+            &source.binding,
+            LocalizedIndexBinding::Embedded {
+                publication: Some(_),
+                ..
+            }
+        ) {
+            catalog.register_public_localized_browse(
+                source.module_slug,
+                reference.clone(),
+                admission,
+            )
+        } else {
+            catalog.register(source.module_slug, reference.clone(), admission)
+        }
         .map_err(invalid)?;
         register_postgres_index_source_factory(
             extensions,

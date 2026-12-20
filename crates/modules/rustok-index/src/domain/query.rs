@@ -4,8 +4,8 @@ use uuid::Uuid;
 use super::{DomainError, FieldPath, IndexValue, LinkName, LocaleKey, SchemaRef};
 
 // Encoded request continuation tokens are bounded before Base64 decoding.
-pub(crate) const MAX_QUERY_CURSOR_BYTES: usize = 64 * 1024;
-const MAX_CURSOR_PAGE_SIZE: u32 = 500;
+pub(crate) use rustok_index_ports::public_localized_browse::MAX_QUERY_CURSOR_BYTES;
+use rustok_index_ports::public_localized_browse::validate_cursor_window;
 const MAX_OFFSET_LIMIT: u32 = 100;
 const MAX_OFFSET_DEPTH: u64 = 10_000;
 const MAX_SELECTED_FIELDS: usize = 100;
@@ -189,20 +189,7 @@ pub enum Pagination {
 impl Pagination {
     pub fn validate(&self) -> Result<(), DomainError> {
         match self {
-            Self::Cursor { first, after } => {
-                if *first == 0 {
-                    Err(DomainError::EmptyPage)
-                } else if *first > MAX_CURSOR_PAGE_SIZE {
-                    Err(DomainError::PageTooLarge)
-                } else if after
-                    .as_ref()
-                    .is_some_and(|cursor| cursor.len() > MAX_QUERY_CURSOR_BYTES)
-                {
-                    Err(DomainError::CursorTooLarge)
-                } else {
-                    Ok(())
-                }
-            }
+            Self::Cursor { first, after } => validate_cursor_window(*first, after.as_deref()),
             Self::Offset { limit, offset } => {
                 if *limit == 0 {
                     Err(DomainError::EmptyPage)

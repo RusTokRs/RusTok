@@ -132,7 +132,10 @@ async fn assert_index_replay(db: DatabaseConnection) {
     let running = dispatcher.start_with_contract_delivery().unwrap();
     let relay = OutboxRelay::new(db.clone(), Arc::new(transport));
 
-    let owner = ProductService::new(db.clone(), Resource::Posts);
+    let writer = rustok_core::events::TransactionalEventBus::new(Arc::new(
+        rustok_outbox_storage::OutboxTransport::new(db.clone()),
+    ));
+    let owner = ProductService::new(db.clone(), Resource::Posts, writer);
     let security = SecurityContext::system();
     let title = |locale: &str, title: &str| SaveProductTitle {
         locale: locale.into(),
@@ -233,7 +236,10 @@ async fn assert_index_replay(db: DatabaseConnection) {
     public.expect("ru", Some("Русский")).await;
     public.expect("de", None).await;
     public.expect_fallback("de", "ru", Some("Русский")).await;
-    index_graphql::verify(&db, tenant, foreign, &queries, draft.id).await;
+    let browse = extensions
+        .get::<rustok_index::public_localized_browse::SharedPublicLocalizedBrowsePort>()
+        .expect("Index owner publishes the selected public browse port");
+    index_graphql::verify(&db, tenant, foreign, browse, draft.id).await;
 
     for (scope, revision) in [
         (foreign, published.revision),
@@ -338,9 +344,11 @@ async fn assert_index_replay(db: DatabaseConnection) {
         .await
         .unwrap();
     public.expect("ru", None).await;
+    index_graphql::expect_current_title(&db, tenant, browse, draft.id, None).await;
     assert_eq!(relay.process_pending_once(None).await.unwrap(), 2);
     assert_projected_copies(&db, tenant, draft.id, edited.revision, false).await;
     public.expect("ru", Some("Обновлено")).await;
+    index_graphql::expect_current_title(&db, tenant, browse, draft.id, Some("Обновлено")).await;
     public
         .set_discovery(Some(true), serde_json::json!(false))
         .await;
