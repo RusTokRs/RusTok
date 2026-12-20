@@ -10,6 +10,8 @@ on:
       - "apps/server/src/controllers/marketplace_registry.rs"
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/services/dashboard_user_activity.rs"
+      - "apps/server/tests/module_surface_boundary_guard.rs"
       - "apps/server/src/controllers/users.rs"
       - "apps/server/src/graphql/queries.rs"
       - "apps/server/src/services/user_directory.rs"
@@ -25,6 +27,8 @@ on:
       - "apps/server/src/controllers/marketplace_registry.rs"
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/services/dashboard_user_activity.rs"
+      - "apps/server/tests/module_surface_boundary_guard.rs"
       - "apps/server/src/controllers/users.rs"
       - "apps/server/src/graphql/queries.rs"
       - "apps/server/src/services/user_directory.rs"
@@ -78,3 +82,8 @@ jobs:
         run: cargo test --locked -p rustok-server --no-default-features --lib 'controllers::marketplace_registry::marketplace_registry_tests::catalog_cache_'
       - name: Test localized marketplace catalog filtering
         run: cargo test --locked -p rustok-server --no-default-features --lib 'controllers::marketplace_registry::marketplace_registry_tests::catalog_filter_'
+      - name: Test consistent dashboard snapshots
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::dashboard_user_activity::tests'
+          CARGO_MANIFEST_DIR="$PWD/apps/server" rustc --edition 2024 --test apps/server/tests/module_surface_boundary_guard.rs -o "$RUNNER_TEMP/rustok-dashboard-guards"
+          "$RUNNER_TEMP/rustok-dashboard-guards" dashboard_

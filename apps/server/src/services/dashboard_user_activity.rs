@@ -26,12 +26,15 @@ pub struct DashboardActivityUser {
     pub created_at: DateTimeWithTimeZone,
 }
 
-pub async fn load_user_stats_snapshot(
-    db: &DatabaseConnection,
+pub async fn load_user_stats_snapshot<C>(
+    db: &C,
     tenant_id: Uuid,
     current_period_start: DateTime<Utc>,
     previous_period_start: DateTime<Utc>,
-) -> Result<DashboardUserStatsSnapshot, DbErr> {
+) -> Result<DashboardUserStatsSnapshot, DbErr>
+where
+    C: ConnectionTrait + StreamTrait,
+{
     if tenant_id.is_nil() || current_period_start < previous_period_start {
         return Err(DbErr::Custom(
             "invalid user dashboard statistics scope or periods".into(),
@@ -177,6 +180,101 @@ mod tests {
         assert!(order.contains("\"created_at\" DESC"), "{sql}");
         assert!(order.contains("\"id\" DESC"), "{sql}");
         assert!(order.find("created_at") < order.find("\"id\""), "{sql}");
+    }
+
+    #[tokio::test]
+    async fn dashboard_snapshot_does_not_mix_cross_owner_commits() {
+        use crate::services::read_snapshot::begin_read_snapshot;
+        use sea_orm::{ConnectOptions, Database, TransactionTrait};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("dashboard.sqlite");
+        let mut options = ConnectOptions::new(format!("sqlite://{}?mode=rwc", path.display()));
+        options.max_connections(1);
+        let writer = Database::connect(options.clone()).await.unwrap();
+        writer
+            .execute_unprepared("PRAGMA journal_mode = WAL")
+            .await
+            .unwrap();
+        for table in ["users", "blog_posts"] {
+            writer
+                .execute_unprepared(&format!(
+                    "CREATE TABLE {table} (tenant_id BLOB NOT NULL, created_at TEXT NOT NULL)"
+                ))
+                .await
+                .unwrap();
+        }
+        let reader = Database::connect(options).await.unwrap();
+        let tenant = Uuid::from_u128(10);
+        let current = "2026-01-02T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let previous = "2026-01-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
+
+        // The lean CI profile does not mount Blog. Still exercise a second
+        // owner's query on the same connection in that profile.
+        async fn post_count(
+            db: &impl ConnectionTrait,
+            tenant: Uuid,
+            current: DateTime<Utc>,
+            previous: DateTime<Utc>,
+        ) -> i64 {
+            #[cfg(feature = "mod-blog")]
+            {
+                rustok_blog::load_blog_post_stats_snapshot(db, tenant, current, previous)
+                    .await
+                    .unwrap()
+                    .total_count
+            }
+            #[cfg(not(feature = "mod-blog"))]
+            {
+                let _ = (current, previous);
+                db.query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "SELECT COUNT(*) AS total_count FROM blog_posts WHERE tenant_id = ?1",
+                    [tenant.into()],
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get("", "total_count")
+                .unwrap()
+            }
+        }
+
+        let snapshot = begin_read_snapshot(&reader).await.unwrap();
+        assert_eq!(
+            load_user_stats_snapshot(&snapshot, tenant, current, previous)
+                .await
+                .unwrap()
+                .total_count,
+            0
+        );
+
+        // A separate writer commits both owner mutations together while the
+        // report is open. An autocommit read would expose the new post next
+        // to the old user count, a state that was never committed.
+        let mutation = writer.begin().await.unwrap();
+        for table in ["users", "blog_posts"] {
+            mutation
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    format!("INSERT INTO {table} (tenant_id, created_at) VALUES (?1, ?2)"),
+                    [tenant.into(), current.into()],
+                ))
+                .await
+                .unwrap();
+        }
+        mutation.commit().await.unwrap();
+        assert_eq!(post_count(&snapshot, tenant, current, previous).await, 0);
+        snapshot.commit().await.unwrap();
+
+        assert_eq!(post_count(&reader, tenant, current, previous).await, 1);
+        assert_eq!(
+            load_user_stats_snapshot(&reader, tenant, current, previous)
+                .await
+                .unwrap()
+                .total_count,
+            1
+        );
     }
 
     #[tokio::test]

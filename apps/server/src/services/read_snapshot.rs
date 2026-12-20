@@ -1,9 +1,9 @@
 use sea_orm::{
-    AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
-    IsolationLevel, TransactionTrait,
+    AccessMode, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, IsolationLevel,
+    TransactionTrait,
 };
 
-/// Hold one consistent read view across a list count and its bounded page.
+/// Hold one consistent read view across related queries in a response.
 /// Keep writes and unrelated I/O out of the transaction.
 pub(crate) async fn begin_read_snapshot(
     db: &DatabaseConnection,

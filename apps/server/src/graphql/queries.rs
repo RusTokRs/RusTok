@@ -35,6 +35,7 @@ use crate::services::effective_module_policy::EffectiveModulePolicyService;
 use crate::services::module_lifecycle::{ModuleLifecycleService, ModuleOperationRecoveryError};
 use crate::services::platform_composition::PlatformCompositionService;
 use crate::services::rbac_service::RbacService;
+use crate::services::read_snapshot::begin_read_snapshot;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::user_directory;
 use rustok_api::graphql::GraphQLError;
@@ -1443,9 +1444,16 @@ impl RootQuery {
         let current_period_start = now - Duration::days(30);
         let previous_period_start = current_period_start - Duration::days(30);
 
+        // The dashboard combines independently owned aggregates. Read them
+        // through the same snapshot so one response cannot mix pre- and
+        // post-commit values from different owner queries.
+        let snapshot = begin_read_snapshot(db)
+            .await
+            .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
+
         let user_stats_started_at = Instant::now();
         let user_stats = dashboard_user_activity::load_user_stats_snapshot(
-            db,
+            &snapshot,
             tenant.id,
             current_period_start,
             previous_period_start,
@@ -1464,7 +1472,7 @@ impl RootQuery {
         let (total_posts, current_posts, previous_posts) = {
             let post_stats_started_at = Instant::now();
             let post_stats = rustok_blog::load_blog_post_stats_snapshot(
-                db,
+                &snapshot,
                 tenant.id,
                 current_period_start,
                 previous_period_start,
@@ -1498,7 +1506,7 @@ impl RootQuery {
         ) = {
             let order_stats_started_at = Instant::now();
             let order_stats = rustok_order::load_order_stats_snapshot(
-                db,
+                &snapshot,
                 tenant.id,
                 current_period_start,
                 previous_period_start,
@@ -1530,6 +1538,11 @@ impl RootQuery {
             current_revenue,
             previous_revenue,
         ) = (0, 0, 0, 0, 0, 0);
+
+        snapshot
+            .commit()
+            .await
+            .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
 
         Ok(DashboardStats {
             total_users: user_stats.total_count,

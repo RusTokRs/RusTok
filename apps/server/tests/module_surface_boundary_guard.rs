@@ -407,6 +407,33 @@ fn dashboard_post_snapshot_is_owned_by_blog_crate() {
 }
 
 #[test]
+fn dashboard_aggregates_share_one_read_snapshot() {
+    let source = source("apps/server/src/graphql/queries.rs");
+    let dashboard = source
+        .split_once("async fn dashboard_stats")
+        .unwrap()
+        .1
+        .split_once("async fn recent_activity")
+        .unwrap()
+        .0;
+    let compact: String = dashboard.chars().filter(|ch| !ch.is_whitespace()).collect();
+    let begin = compact.find("letsnapshot=begin_read_snapshot(db)").unwrap();
+    let commit = compact.find("snapshot.commit()").unwrap();
+    assert!(begin < commit);
+    let read = &compact[begin..commit];
+    for helper in [
+        "dashboard_user_activity::load_user_stats_snapshot",
+        "rustok_blog::load_blog_post_stats_snapshot",
+        "rustok_order::load_order_stats_snapshot",
+    ] {
+        assert!(
+            read.contains(&format!("{helper}(&snapshot,")),
+            "{helper} must read through the shared snapshot before commit"
+        );
+    }
+}
+
+#[test]
 fn server_dashboard_user_activity_logic_stays_out_of_graphql_root() {
     let repo = repo_root();
     let root_queries = std::fs::read_to_string(repo.join("apps/server/src/graphql/queries.rs"))
