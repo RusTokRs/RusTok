@@ -442,7 +442,7 @@ async fn registered_binding_saves_localized_drafts_and_rejects_stale_or_public_t
     };
     assert_eq!(
         port.save(
-            request,
+            request.clone(),
             PERMISSIONS,
             copy(Some(published_target), "must not overwrite")
         )
@@ -450,5 +450,26 @@ async fn registered_binding_saves_localized_drafts_and_rejects_stale_or_public_t
         .unwrap_err()
         .kind,
         PortErrorKind::Conflict
+    );
+    // A prepared request does not retain write permission after persisted grants are removed.
+    assert!(
+        port.prepare(request.clone(), PERMISSIONS, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    fixtures::execute(
+        &db,
+        "DELETE FROM role_permissions WHERE role_id IN
+           (SELECT role_id FROM user_roles WHERE user_id = ?)",
+        [user_id.into()],
+    )
+    .await;
+    assert_eq!(
+        port.save(request, PERMISSIONS, copy(None, "Revoked"))
+            .await
+            .unwrap_err()
+            .code,
+        "ai_integration.permission_denied"
     );
 }

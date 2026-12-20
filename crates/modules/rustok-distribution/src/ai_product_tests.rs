@@ -135,7 +135,10 @@ async fn registered_factory_preserves_owner_profiles_and_enforces_tenant_permiss
     let factory = extensions.get::<SharedAiProductCatalogFactory>().unwrap();
     let db = Database::connect("sqlite::memory:").await.unwrap();
     fixtures::prepare(&db, "product", "ai.product_catalog").await;
-    let host = fixtures::owner_readers(HostRuntimeContext::new(db.clone()), &db);
+    let host = fixtures::owner_readers(
+        extensions.apply_to_host_runtime(HostRuntimeContext::new(db.clone())),
+        &db,
+    );
     let policy = Arc::new(TenantPolicy {
         product: AtomicBool::new(true),
     });
@@ -237,6 +240,15 @@ async fn registered_factory_preserves_owner_profiles_and_enforces_tenant_permiss
 
     let write = [Permission::PRODUCTS_READ, Permission::PRODUCTS_UPDATE];
     writer.check_copy_admission(&context, &write).await.unwrap();
+    // AI admission is not a substitute for the Product owner's write contract.
+    assert_eq!(
+        writer
+            .update_product_copy(context.clone(), &write, update(product))
+            .await
+            .unwrap_err()
+            .code,
+        "port.idempotency_key_required"
+    );
     for enabled in [&policy.product] {
         enabled.store(false, Ordering::SeqCst);
         let denied_read = access
@@ -291,6 +303,17 @@ async fn registered_factory_preserves_owner_profiles_and_enforces_tenant_permiss
     fixtures::set_intent(&db, tenant, "product_catalog", "enabled").await;
     writer.check_copy_admission(&context, &write).await.unwrap();
     fixtures::execute(&db, "DELETE FROM role_permissions", []).await;
+    let read_count = fixture.calls.load(Ordering::SeqCst);
+    assert_eq!(
+        access
+            .reader
+            .read_product_projection(context.clone(), &read_only, read())
+            .await
+            .unwrap_err()
+            .code,
+        "ai_integration.permission_denied"
+    );
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), read_count);
     assert_eq!(
         writer
             .update_product_copy(

@@ -187,6 +187,21 @@ async fn binding_checks_owner_policy_and_persists_a_localized_asset() {
         "ai_integration.disabled"
     );
     fixtures::set_intent(&db, operator.tenant_id, "media_images", "enabled").await;
+    let invalid_locale_run = GeneratedImageActor {
+        run_id: Uuid::new_v4(),
+        ..operator
+    };
+    let mut invalid_locale = asset();
+    invalid_locale.locale = "bad/locale".into();
+    assert_eq!(
+        sink.save(&invalid_locale_run, invalid_locale)
+            .await
+            .err()
+            .unwrap()
+            .kind,
+        rustok_api::PortErrorKind::Validation
+    );
+    assert_eq!(media.list(operator.tenant_id, 10, 0).await.unwrap().1, 0);
     let receipt = sink.save(&operator, asset()).await.unwrap();
     assert_eq!(receipt.translation.locale, "ru");
     // Simulate the first response being lost before the caller recorded it.

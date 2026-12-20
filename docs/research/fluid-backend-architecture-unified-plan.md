@@ -168,7 +168,28 @@ read, opt-out, disabled owners and unresolved legacy integration intent.
 The Order scope regression also passed: a tenant-wide result requires both
 authority snapshots to support it. Only the six documented fields reached
 the status consumer; no model was called. This closes the embedded read boundary, not deployment or remote
-transport. Next is AI integration admission in the Distribution queue.
+transport.
+
+### AI integration admission
+
+The embedded Distribution host mounts the registered Blog, Product and
+Media factories. Admission combines the selected Modules profile, effective
+tenant policy, AI intent and current persisted RBAC grants. A successful
+prepare or preflight does not authorize a later write by itself.
+
+Binding acceptance covers inherited defaults, tenant opt-out and revocation
+without replacing the admitted request. Blog enforces editorial scope and
+draft state; Product preserves its write-call requirements and rejects a
+projection outside the expected tenant and product; Media rejects invalid
+localized input without storing an asset. The tests use real SQLite settings,
+composition and grants with a fixture effective-policy reader. Blog and
+Media use their embedded owner services. Product uses a controlled read
+projection and its embedded command port for the write admission check.
+On 2026-12-20 the scoped Distribution test run passed 6/6: four tests
+for Blog, Product and Media, plus both Order regressions. These checks do
+not qualify a remote endpoint, an old installation's cutover, or provider
+execution and billing. The next queue item is standalone Blog scheduled
+writes.
 
 ### Order and dependencies
 
