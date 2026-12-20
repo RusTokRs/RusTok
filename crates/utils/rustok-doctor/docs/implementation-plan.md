@@ -5,6 +5,62 @@ maintainer on 2026-12-15. This is the single living implementation plan.
 The [owner contract](README.md) describes shipped behavior; this plan describes
 target work and evidence, not functionality that already exists.
 
+## First internal release: code quality only
+
+The shipped scanner and the long-term redesign have separate exit criteria.
+The first internal release means a reproducible code-quality report and the
+existing PR gate. It does not mean finishing all D00–D09, shipping Code
+Security, or publishing to an external package registry. The existing
+[scope decision](#scope-decision-code-quality-only) still governs.
+
+### What already works
+
+- Standalone, library and xtask use the same scanner. The default CLI reports
+  code-quality findings without editing source. Existing CI checks new findings
+  on PRs: high-confidence blockers, advisory findings and incomplete scans
+  have separate outcomes.
+- The [historical PR replay](#production-rollout-replay-actual-pr-shaped-diffs)
+  covered 16 diffs. The [snapshot and report matrix](#production-rollout-verify-report-parity-across-git-snapshots)
+  covered staged and working sources, baseline filtering, report formats and
+  entry-point parity. The [batch checkpoint](#production-rollout-verify-rule-batches-not-every-catalog-entry)
+  distinguishes executable checks from owner guidance and records worker parity.
+  Those results are evidence for their recorded revisions, not a release pass
+  on the latest revision. No fresh Product run is required for this cut.
+- The original verification and redesign notes below are historical. The
+  toolchain subsequently ran both package suites and local focused checks.
+  Do not read old environment blockers as the current status.
+
+### Release gate, in order
+
+1. **Freeze the default rule set.** Stop adding speculative checks, duplicates
+   of Clippy and formatting, and isolated polish. Until the release decision,
+   fix only confirmed defects that materially affect finding accuracy,
+   reporting, reliability or a repeatedly observed performance bottleneck.
+2. **Collect one acceptance packet on a named revision.** The maintainer runs
+   the Doctor package suite; do not trigger full repository CI for this.
+   Run a small Doctor-only or synthetic smoke covering catalog coverage,
+   CLI/xtask parity, one- versus multi-worker output, Git selection and PR
+   exit codes (0/1/2), malformed input and a representative wide source.
+   Reuse existing fixtures and historical evidence instead of replaying every
+   case or touching Product. Record the scoped format/Clippy/remediation
+   results required by the [verification contract](#verification-contract) or
+   the exact outstanding gap. Record one comparable release-build measurement
+   (wall time and peak RSS by worker count); set a threshold only if supported
+   by the data. Keep work at the level of release blockers.
+3. **Make the go/no-go decision.** If the package suite and smoke pass, there
+   is no known blocker in scope and remaining limits are explicit, mark the
+   code-quality cut ready for internal use. Keep the existing PR gate; no
+   automatic fixes or new blocking rules. Do not mark the full redesign done.
+
+### Deferred, not release blockers
+
+The D01–D03 binding/CFG/data-flow machinery has internal slices and focused
+evidence, not a complete replacement for the shipped scanner. D04–D05 rule
+migrations and product-contract checks remain deferred absent the required
+evidence and stable owner contracts. D06–D08 Code Security is a separate
+initiative. D00.3 and D09 track broader acceptance and performance evidence;
+close only the parts actually verified, not the entire phases by implication.
+
 ## Resume here
 
 - Active scope: **code quality only**. Apply the
