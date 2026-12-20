@@ -17,8 +17,10 @@ Security, or publishing to an external package registry. The existing
 
 Doctor finds costly or risky shortcuts in code changes, including agent-written
 changes, that make a build or a review look clean without solving the underlying
-problem. Working, safe, efficient code is not a finding just because it looks
-rough. Prioritize three kinds of evidence:
+problem. Review any code, regardless of how polished it looks or whether it
+already runs. Style alone is neither a reason to flag it nor a reason to
+exempt it. Hold Doctor itself to the same correctness, safety and cost
+standard. Prioritize three kinds of evidence:
 
 - **Correctness:** a change discards an error or meaningful result, substitutes
   a success or default value for a failure, or removes a check the surrounding
@@ -83,6 +85,54 @@ what pinned rustc, Clippy, or formatting already report.
    is no known blocker in scope and remaining limits are explicit, mark the
    code-quality cut ready for internal use. Keep the existing PR gate; no
    automatic fixes or new blocking rules. Do not mark the full redesign done.
+
+### First acceptance packet — 2026-12-20
+
+Input main: `8d5622911d0432ae06d76224215cc65bd482ed59`. Rust 1.100.1 /
+Clippy 0.1.100. This is a scoped acceptance step, not a release pass.
+
+- **Real findings beyond Clippy:** in Forms `validation.rs` at
+  `e34e8cd836c16f17b124d0d1e7872bca8981c698` the release scanner reports
+  four fixed-arity validators that collect an unbounded split first. In
+  Index admin `src/core.rs` at `8c065f548eaceb4e581e0989fcce0409afe0b639`
+  it reports two filters that normalize the same search term inside the
+  row predicate. No AST failures. The typed replay preserves the exact
+  Forms date validator and Index table filter, with only the error and
+  table-filter surroundings stubbed. Doctor reports both original shapes
+  and neither paired control (bounded split and hoisted normalization).
+  Default Clippy and the expanded `all/pedantic/nursery` profile with
+  `needless_collect`, `manual_split_once`, `iter_count`,
+  `manual_ignore_case_cmp`, `unnecessary_to_owned` and
+  `iter_overeager_cloned` did not report the same costs. The length-only
+  split/collect control still reports in Doctor and in expanded Clippy;
+  that is the [already recorded overlap](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap),
+  not new signal. No application files were edited.
+- **Cost, not style:** both pairs returned identical results for the
+  sampled inputs. Release-mode isolated medians (nine interleaved rounds)
+  on date input with 32 delimiters: 0.749 → 0.145 µs; with 4,096:
+  76.796 → 0.143 µs. A 5,000-row Index fixture with no query matches:
+  672 → 429 µs. These are local input-specific measurements, not
+  whole-application speedups. No new correctness or safety rule was
+  validated by this cost-only replay.
+- **Doctor itself:** release catalog coverage passed (220 source, 10 compiler,
+  579 owner-review entries). A synthetic 72-file, 25,200-finding report
+  produced identical JSON and Markdown with 1, 2 and 4 workers. Three runs
+  per setting recorded Doctor-only median wall time / peak RSS of
+  1.10 s / 34.7 MiB, 1.05 s / 38.0 MiB and 1.48 s / 44.5 MiB.
+  Timing varied on the shared machine; these are observations, not a
+  performance budget or evidence that more workers are slower in general.
+- **Targeted smoke:** four CLI regressions passed: PR exit codes (0/1/2),
+  Git snapshot and report parity, malformed staged UTF-8, and catalog
+  completeness. Standalone and xtask JSON matched for the typed replay.
+  The docs change passed the remediation diff and dependency checks with
+  Cargo test/Clippy steps skipped. This is not a full package-suite result.
+- **Release blockers:** Doctor-only fmt passed, but scoped Clippy with
+  warnings denied returned five errors in `discovery.rs`: four ignored
+  Git child-process cleanup results and one byte-slice lint. Review failure
+  cleanup and preserve the primary error; do not make the gate green by
+  disguising ignored results. The maintainer's full Doctor package suite
+  on the release revision is unconfirmed. Keep the rule set frozen; this
+  is a no-go for declaring acceptance complete.
 
 ### Deferred, not release blockers
 
