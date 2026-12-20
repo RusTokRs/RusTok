@@ -2623,19 +2623,21 @@ source contention regressions are authored, not executed.
 
 Security epoch advancement now requires a transaction-capable connection: the owner reserves the exclusive singleton fence, observes the predecessor, and validates both UPDATE RETURNING and the persisted exact successor, reason and storage-normalized timestamp before committing its transaction/savepoint. A suppressed or rewritten effect rolls back the attempted advancement; enclosing quarantine/revocation transactions must still roll back on error. SQLite's shared and exclusive fence reserve the writer with a zero-row UPDATE, avoiding row-trigger effects during validation. PostgreSQL retains READ COMMITTED, complete visibility, NOWAIT relation admission and intentionally blocking canonical singleton row serialization. Source regressions cover SQLite and opt-in PostgreSQL; execution remains pending. This does not prove the registry/activation/RBAC/Outbox cross-owner lock hierarchy.
 
-### Collection completion evidence (source only)
+### Collection completion evidence
 
 Modules CAS generation GC, legacy CAS delete, artifact-data object GC and
 snapshot collection now require HEAD NotFound after an accepted DELETE before
 reporting success or completing the exact durable collection claim. A visible
 object or any other HEAD error preserves unresolved collection evidence.
-The legacy CAS effect receipt still records the actual DELETE response before
-readback; a failed readback does not authorize a second unconditional DELETE
-of a reusable digest key. Existing NotFound admission rules are unchanged:
-retired permanent keys may accept it, legacy paths may not. No new retry or
-writer fence is introduced. HEAD is point-in-time evidence, not proof of
-physical reclamation (including versions), durable deletion after power loss,
-or external quiescence. Regression sources are not executed.
+The legacy CAS effect receipt still records the actual terminal DELETE
+response, including NotFound, before readback. A failed provider DELETE or
+readback leaves the exact claim pending without replay. The digest-path
+collector continues with independently authorized digests and returns the
+first unconfirmed collection error. A second unconfirmed effect stops the
+pass rather than potentially stranding the whole inventory during a storage
+outage. Owner, policy, and journal errors still stop immediately. No new retry or writer fence is introduced. HEAD is
+point-in-time evidence, not proof of physical reclamation (including versions),
+durable deletion after power loss, or external quiescence.
 
 ### Registry publish-artifact download integrity (source only)
 

@@ -1899,6 +1899,213 @@ async fn owner_legacy_effects_register_exact_keys_and_stop_dispatch_after_drain(
 }
 
 #[tokio::test]
+async fn legacy_gc_storage_failure_allows_progress_without_replaying_delete() {
+    let db = setup_test_db().await;
+    let owner = ModuleControlPlane::new(db.clone());
+    let store = owner.installation();
+    let dir = tempfile::tempdir().unwrap();
+    let storage = StorageRuntime::local(&rustok_storage::LocalStorageConfig {
+        base_dir: dir.path().to_str().unwrap().into(),
+        base_url: "/private".into(),
+        fsync: false,
+    })
+    .unwrap();
+    let failed = format!("sha256:{}", "0".repeat(64));
+    let payload = b"independent legacy GC object";
+    let healthy = format!(
+        "sha256:{}",
+        hex::encode(<sha2::Sha256 as sha2::Digest>::digest(payload))
+    );
+    let key = |digest: &str| {
+        format!(
+            "module-artifact/objects/platform/sha256/{}/{}/{}",
+            &digest[7..9],
+            &digest[9..11],
+            &digest[7..]
+        )
+    };
+    assert!(failed < healthy, "the failed claim must sort first");
+    // Make DELETE fail for one exact key without breaking its neighbors;
+    // a directory is not a published object in the local storage listing.
+    std::fs::create_dir_all(dir.path().join(key(&failed))).unwrap();
+    owner
+        .artifact_blob_store(storage.clone())
+        .put_verified(&healthy, payload)
+        .await
+        .unwrap();
+    let now = Utc::now();
+    for digest in [&failed, &healthy] {
+        assert!(matches!(
+            store
+                .mark_unreferenced_blob(digest, now - Duration::days(2), now - Duration::days(1))
+                .await
+                .unwrap(),
+            ArtifactBlobGcMarkOutcome::Marked(_)
+        ));
+    }
+    let reconciler = owner.artifact_blob_reconciler(storage.clone());
+    let policy = owner.artifact_blob_retention_policy().await.unwrap();
+
+    assert!(matches!(
+        reconciler.reconcile_published_blobs(&policy).await,
+        Err(ModuleInstallationError::BlobCollectionUnconfirmed {
+            operation: "delete",
+            ..
+        })
+    ));
+    assert!(
+        matches!(
+            storage.objects.head(&Path::from(key(&healthy))).await,
+            Err(object_store::Error::NotFound { .. })
+        ),
+        "the first storage error must not strand the other legacy claim"
+    );
+
+    let next = owner
+        .artifact_blob_reconciler(storage)
+        .reconcile_published_blobs(&policy)
+        .await
+        .unwrap();
+    assert_eq!(next.claim_in_progress, 1);
+    assert_eq!(next.deleted, 0);
+    let remaining = store.blob_gc_candidates().await.unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].digest, failed);
+    assert_eq!(remaining[0].state, ArtifactBlobGcCandidateState::Deleting);
+    let effects = db
+        .query_all_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT digest, outcome FROM module_artifact_legacy_cas_effects
+         WHERE kind='delete' ORDER BY digest",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(effects.len(), 2, "exactly one DELETE per claim");
+    assert_eq!(effects[0].try_get::<String>("", "digest").unwrap(), failed);
+    assert_eq!(
+        effects[0].try_get::<Option<String>>("", "outcome").unwrap(),
+        None
+    );
+    assert_eq!(effects[1].try_get::<String>("", "digest").unwrap(), healthy);
+    assert_eq!(
+        effects[1].try_get::<String>("", "outcome").unwrap(),
+        "success"
+    );
+}
+
+#[tokio::test]
+async fn legacy_gc_stops_after_two_unconfirmed_provider_effects() {
+    let db = setup_test_db().await;
+    let owner = ModuleControlPlane::new(db.clone());
+    let store = owner.installation();
+    let dir = tempfile::tempdir().unwrap();
+    let storage = StorageRuntime::local(&rustok_storage::LocalStorageConfig {
+        base_dir: dir.path().to_str().unwrap().into(),
+        base_url: "/private".into(),
+        fsync: false,
+    })
+    .unwrap();
+    let now = Utc::now();
+    for shard in ['a', 'b', 'c'] {
+        let hash = shard.to_string().repeat(64);
+        let digest = format!("sha256:{hash}");
+        if shard != 'c' {
+            let path = format!(
+                "module-artifact/objects/platform/sha256/{}/{}/{hash}",
+                &hash[..2],
+                &hash[2..4]
+            );
+            std::fs::create_dir_all(dir.path().join(path)).unwrap();
+        }
+        assert!(matches!(
+            store
+                .mark_unreferenced_blob(&digest, now - Duration::days(2), now - Duration::days(1))
+                .await
+                .unwrap(),
+            ArtifactBlobGcMarkOutcome::Marked(_)
+        ));
+    }
+    let policy = owner.artifact_blob_retention_policy().await.unwrap();
+    let reconciler = owner.artifact_blob_reconciler(storage);
+    assert!(reconciler.reconcile_published_blobs(&policy).await.is_err());
+    let remaining = store.blob_gc_candidates().await.unwrap();
+    assert_eq!(
+        remaining
+            .iter()
+            .map(|candidate| candidate.state)
+            .collect::<Vec<_>>(),
+        [
+            ArtifactBlobGcCandidateState::Deleting,
+            ArtifactBlobGcCandidateState::Deleting,
+            ArtifactBlobGcCandidateState::Marked,
+        ],
+        "a provider outage must not acquire more destructive claims this pass"
+    );
+    let next = reconciler.reconcile_published_blobs(&policy).await.unwrap();
+    assert_eq!(next.claim_in_progress, 2);
+    assert_eq!(next.deleted, 1, "the untouched claim progresses next pass");
+    assert_eq!(
+        owner
+            .artifact_storage_cutover()
+            .status()
+            .await
+            .unwrap()
+            .unresolved_legacy_effects,
+        2
+    );
+}
+
+#[tokio::test]
+async fn legacy_gc_journal_failure_stops_before_other_deletes() {
+    let db = setup_test_db().await;
+    let owner = ModuleControlPlane::new(db.clone());
+    let store = owner.installation();
+    let first = format!("sha256:{}", "a".repeat(64));
+    let later = format!("sha256:{}", "b".repeat(64));
+    let now = Utc::now();
+    for digest in [&first, &later] {
+        assert!(matches!(
+            store
+                .mark_unreferenced_blob(digest, now - Duration::days(2), now - Duration::days(1))
+                .await
+                .unwrap(),
+            ArtifactBlobGcMarkOutcome::Marked(_)
+        ));
+    }
+    // Both keys are absent, so a terminal DELETE must attempt to settle
+    // its journal receipt. Inject a DB failure at that exact boundary.
+    db.execute_unprepared(
+        "CREATE TRIGGER test_fail_delete_receipt
+         BEFORE UPDATE OF returned_at ON module_artifact_legacy_cas_effects
+         WHEN OLD.kind='delete'
+         BEGIN SELECT RAISE(ABORT, 'injected terminal receipt failure'); END",
+    )
+    .await
+    .unwrap();
+    let reconciler = owner.artifact_blob_reconciler(StorageRuntime::in_memory());
+    let policy = owner.artifact_blob_retention_policy().await.unwrap();
+    assert!(matches!(
+        reconciler.reconcile_published_blobs(&policy).await,
+        Err(ModuleInstallationError::Store(message)) if message.contains("injected terminal receipt failure")
+    ));
+    let remaining = store.blob_gc_candidates().await.unwrap();
+    assert_eq!(remaining.len(), 2);
+    assert_eq!(remaining[0].digest, first);
+    assert_eq!(remaining[0].state, ArtifactBlobGcCandidateState::Deleting);
+    assert_eq!(remaining[1].digest, later);
+    assert_eq!(remaining[1].state, ArtifactBlobGcCandidateState::Marked);
+    assert_eq!(
+        owner
+            .artifact_storage_cutover()
+            .status()
+            .await
+            .unwrap()
+            .unresolved_legacy_effects,
+        1
+    );
+}
+
+#[tokio::test]
 async fn legacy_gc_completes_not_found_only_after_logical_absence() {
     let db = setup_test_db().await;
     let owner = ModuleControlPlane::new(db.clone());

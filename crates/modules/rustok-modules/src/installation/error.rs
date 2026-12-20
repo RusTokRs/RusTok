@@ -38,6 +38,12 @@ pub enum ModuleInstallationError {
     Store(String),
     #[error("artifact blob store error: {0}")]
     Blob(String),
+    #[error("artifact blob collection could not be confirmed during {operation}: {source}")]
+    BlobCollectionUnconfirmed {
+        operation: &'static str,
+        #[source]
+        source: object_store::Error,
+    },
     #[error("artifact admission outbox error: {0}")]
     Outbox(String),
     #[error("artifact admission revision conflict: {0}")]

@@ -77,6 +77,11 @@ pub trait DurableArtifactBlobStore: ArtifactBlobStore {
     /// Returns only digests that have crossed the durable publish boundary.
     /// The reconciler compares this set with committed control-plane references.
     async fn published_digests(&self) -> Result<Vec<String>, ModuleInstallationError>;
+    /// Delete one claimed object and observe absence before reporting success.
+    /// Only provider delete/readback failures may return
+    /// `BlobCollectionUnconfirmed`; authorization, identity and journal
+    /// errors must retain their original semantics. An unconfirmed result
+    /// does not authorize replay at a reusable digest key.
     async fn delete(&self, digest: &str) -> Result<(), ModuleInstallationError>;
 }
 

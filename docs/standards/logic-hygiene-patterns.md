@@ -6386,8 +6386,13 @@ retired key first on every pass; a delete or absence-read failure prevented
 other candidates from progressing. Keep the failing exact claim, continue
 independently authorized targets, and return a storage error after the pass.
 Owner authority errors must still stop the pass. This does not authorize
-replaying deletes on reusable keys. Detect with
-`rg -n 'reconcile_generation_blobs|confirm_absence' crates/modules/rustok-modules/src/artifact_cas.rs`.
+replaying deletes on reusable keys. In the legacy collector, distinguish
+unconfirmed provider effects from authority or journal errors at the adapter
+boundary. Preserve the reusable-key claim without replay and continue only
+independently authorized digests. Bound unconfirmed effects per pass because
+unlike retired generation keys, reusable keys cannot automatically recover
+from a provider outage. Detect with
+`rg -n 'reconcile_generation_blobs|confirm_absence|BlobCollectionUnconfirmed' crates/modules/rustok-modules/src`.
 
 ### P-STORAGE-WRITE-INTENT-PUBLICATION — persist external object identity before PUT
 

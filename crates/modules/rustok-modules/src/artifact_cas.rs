@@ -888,11 +888,21 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
         // place; never retry the delete of a reusable digest key here.
         match result {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
-            Err(error) => return Err(Self::storage_error(error)),
+            Err(source) => {
+                return Err(ModuleInstallationError::BlobCollectionUnconfirmed {
+                    operation: "delete",
+                    source,
+                });
+            }
         }
         crate::collection_absence::confirm_absence(&self.storage, &path)
             .await
-            .map_err(Self::storage_error)
+            .map_err(
+                |source| ModuleInstallationError::BlobCollectionUnconfirmed {
+                    operation: "confirm_absence",
+                    source,
+                },
+            )
     }
 }
 
