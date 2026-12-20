@@ -26,8 +26,8 @@ pub enum ForumViewMode {
 use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, FORUM_THREAD_REPLIES_ANCHOR,
     ForumStorefrontCategoryRailLabels, category_context, category_href, forum_query_uuid,
-    forum_storefront_category_card_view_model, forum_storefront_feed_href,
-    forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
+    forum_storefront_category_card_view_model, forum_storefront_discussion_return_href,
+    forum_storefront_feed_href, forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
     forum_storefront_linked_reply_href, forum_storefront_quote_revision, forum_storefront_search_href,
     forum_storefront_search_query, forum_storefront_status_badge_class, forum_storefront_tag_href,
     forum_storefront_topic_accepts_reply, forum_storefront_topic_feed_href, saved_quote_request,
@@ -410,13 +410,16 @@ fn ForumShowcase(
     } else {
         (None, None, None, None)
     };
-    let feed_return_href = forum_storefront_feed_return_href(
-        &index_href,
-        return_category.as_deref(),
-        return_tag.as_deref(),
-        return_search.as_deref(),
-        return_tab.as_deref(),
-    );
+    let discussion_href = full_topic.then(|| {
+        forum_storefront_discussion_return_href(
+            &index_href,
+            &categories.items,
+            return_category.as_deref(),
+            return_tag.as_deref(),
+            return_search.as_deref(),
+            return_tab.as_deref(),
+        )
+    });
     let tag_id = topic_selection.tag_id;
     let feed_tab = topic_selection.mode().query_value();
     let solution_route = selected_topic.as_ref().and_then(|topic| {
@@ -474,7 +477,7 @@ fn ForumShowcase(
         .unwrap_or_else(|| index_href.clone())
     });
     let tag_feed_href = if full_topic {
-        feed_return_href
+        discussion_href
             .clone()
             .unwrap_or_else(|| index_href.clone())
     } else {
@@ -806,7 +809,7 @@ fn ForumShowcase(
 
     view! {
         <div class="space-y-6">
-            {feed_return_href.map(|href| view! {
+            {discussion_href.map(|href| view! {
                 <a href=href class="inline-flex text-sm text-primary underline">{back_label}</a>
             })}
             <ForumCategoryContext

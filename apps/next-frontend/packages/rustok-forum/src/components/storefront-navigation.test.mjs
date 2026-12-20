@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
-import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
+import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
 
@@ -175,7 +175,7 @@ test('tag links in preview and standalone topics keep the original feed when kno
   const preview = readFileSync(new URL('./thread-panel.tsx', import.meta.url), 'utf8');
   assert.match(preview, /<TopicTags[^>]+feedHref=\{feedHref\}/);
   const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
-  assert.match(detail, /<TopicTags[^>]+feedHref=\{returnHref \?\? indexHref\}/);
+  assert.match(detail, /<TopicTags[^>]+feedHref=\{discussionHref\}/);
   const tags = readFileSync(new URL('./topic-tags.tsx', import.meta.url), 'utf8');
   assert.match(tags, /href=\{forumTagHref\(feedHref, id\)\}/);
 });
@@ -246,4 +246,17 @@ test('the solved badge opens the accepted reply and preserves the return feed', 
   assert.match(feed, /isForumReplyId\(topic\.solutionReplyId\)/);
   assert.match(feed, /forumTopicFeedHref\(solutionRoute, feedContext\)/);
   assert.match(feed, /<Link href=\{solutionHref\}[^>]*jumpToSolution/);
+});
+
+test('back to discussions uses the visible source category’s current route', () => {
+  const index = '/ru/forum';
+  const category = '550e8400-e29b-41d4-a716-446655440000';
+  const tag = '11111111-2222-7333-8444-555555555555';
+  const feed = { category, tag, search: 'R&D', tab: 'unread' };
+  const visible = [{ id: category, effectiveLocale: 'ru', slug: 'release-notes' }];
+  assert.equal(forumDiscussionReturnHref(index, visible, feed),
+    `${index}/c/release-notes?tag=${tag}&search=R%26D&tab=unread`);
+  assert.equal(forumDiscussionReturnHref(index, [], feed),
+    `${index}?category=${category}&tag=${tag}&search=R%26D&tab=unread`);
+  assert.equal(forumDiscussionReturnHref(index, visible, {}), index);
 });

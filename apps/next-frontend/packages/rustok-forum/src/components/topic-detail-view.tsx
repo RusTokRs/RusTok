@@ -8,7 +8,7 @@ import { TopicSolutionLink } from './topic-solution-link';
 import { ThreadParentLink } from './thread-parent-link';
 import { AcceptedAnswerBadge } from './accepted-answer-badge';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
-import { forumCategoryContext, forumCategoryLink, forumReplyHref, forumTopicShareHref } from './category-route';
+import { forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumReplyHref, forumTopicShareHref } from './category-route';
 import type { TopicFilterTab } from './topic-feed-selection';
 import { forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
 import {
@@ -403,6 +403,9 @@ function TopicDetailContent({
     }
   };
 
+  const discussionHref = forumDiscussionReturnHref(
+    indexHref, categories, { ...categoryFilters, category: feedCategory }, returnHref,
+  );
   const { current: category, ancestors } = forumCategoryContext(categories, topic?.categoryId ?? null);
   const categoryLink = (target: ForumCategoryListItem) => forumCategoryLink(
     target, indexHref, categoryFilters?.tag, categoryFilters?.search, categoryFilters?.tab,
@@ -440,7 +443,7 @@ function TopicDetailContent({
           {forum('topicNotFoundHint')}
         </p>
         <Link
-          href={returnHref ?? indexHref}
+          href={discussionHref}
           className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -482,11 +485,11 @@ function TopicDetailContent({
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/60 pb-4">
           <nav aria-label={forum('categories')} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Link
-              href={returnHref ?? indexHref}
+              href={discussionHref}
               className="inline-flex items-center gap-1.5 font-medium transition hover:text-foreground"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              {returnHref ? forum('backToDiscussions') : forum('forumIndex')}
+              {forum('backToDiscussions')}
             </Link>
             <span>/</span>
             {ancestors.map(parent => (
@@ -564,7 +567,7 @@ function TopicDetailContent({
                 {topic.title}
               </h1>
 
-              <TopicTags terms={topic.tagTerms} feedHref={returnHref ?? indexHref} locale={topic.effectiveLocale} />
+              <TopicTags terms={topic.tagTerms} feedHref={discussionHref} locale={topic.effectiveLocale} />
               <TopicSolutionLink topic={{ ...topic, solutionReplyId }} replies={visibleReplies} feedContext={{ ...categoryFilters, category: feedCategory }} />
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2">

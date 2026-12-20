@@ -37,6 +37,21 @@ export function forumFeedReturnHref(indexHref: string, context: ForumFeedContext
   return forumFeedHref(href, tag, search, tab);
 }
 
+/** Prefer the originating category's current route, not the topic's own category. */
+export function forumDiscussionReturnHref(
+  indexHref: string,
+  categories: ForumCategoryListItem[],
+  context: ForumFeedContext,
+  fallbackHref?: string,
+): string {
+  const id = normalizeForumQueryUuid(context.category);
+  const source = id ? categories.find((category) => category.id === id) : undefined;
+  const path = source ? forumCategoryHref(source.effectiveLocale, source.slug) : undefined;
+  return path
+    ? forumFeedHref(path, normalizeForumTagId(context.tag), normalizeForumSearch(context.search), context.tab ?? undefined)
+    : fallbackHref ?? forumFeedReturnHref(indexHref, context) ?? indexHref;
+}
+
 export function forumFeedTabHref(href: string, value: string | null | undefined): string {
   const tab = normalizeForumFeedTab(value);
   return tab === 'latest' ? href : setForumQueryParam(href, 'tab', tab);
