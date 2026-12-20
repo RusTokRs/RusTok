@@ -555,16 +555,22 @@ impl<'source> DevImports<'source> {
     }
 }
 
-/// Syntax-backed test context for the line-oriented pass.
-#[derive(Default)]
-pub(super) struct LexicalTestContext {
+/// Syntax-backed scope and statement facts for the line-oriented pass.
+pub(super) struct LexicalContext<'source> {
+    spans: Option<crate::dataflow::SourceMap<'source>>,
+    propagating_wildcards: BTreeSet<usize>,
     attribute_ends: BTreeSet<usize>,
     items: Vec<(usize, usize)>,
 }
 
-impl LexicalTestContext {
-    pub fn from_file(file: &syn::File) -> Self {
-        let mut context = Self::default();
+impl<'source> LexicalContext<'source> {
+    pub fn from_file(source: &'source str, file: &syn::File) -> Self {
+        let mut context = Self {
+            spans: crate::dataflow::SourceMap::new(source, file),
+            propagating_wildcards: BTreeSet::new(),
+            attribute_ends: BTreeSet::new(),
+            items: Vec::new(),
+        };
         context.visit_file(file);
         context
     }
@@ -578,6 +584,10 @@ impl LexicalTestContext {
         index > 0 && line <= self.items[index - 1].1
     }
 
+    pub fn wildcard_propagates(&self, offset: usize) -> bool {
+        self.propagating_wildcards.contains(&offset)
+    }
+
     fn record_item(&mut self, span: proc_macro2::Span) {
         // Skip children after recording a complete item. This keeps intervals
         // ordered and prevents nested test attributes from changing outer state.
@@ -585,7 +595,22 @@ impl LexicalTestContext {
     }
 }
 
-impl<'ast> Visit<'ast> for LexicalTestContext {
+impl<'ast> Visit<'ast> for LexicalContext<'_> {
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        if matches!(local.pat, Pat::Wild(_))
+            && let Some(init) = &local.init
+            && init.diverge.is_none()
+            && propagates_at_tail(&init.expr)
+            && let Some(range) = self
+                .spans
+                .as_ref()
+                .and_then(|map| map.range(local.let_token.span))
+        {
+            self.propagating_wildcards.insert(range.start);
+        }
+        visit::visit_local(self, local);
+    }
+
     fn visit_attribute(&mut self, attribute: &'ast Attribute) {
         if matches!(attribute.style, syn::AttrStyle::Outer)
             && is_test_item(std::slice::from_ref(attribute))
@@ -627,6 +652,26 @@ impl<'ast> Visit<'ast> for LexicalTestContext {
             visit::visit_trait_item_fn(self, function);
         }
     }
+}
+
+// Only follow wrappers that preserve the tail's value and the enclosing
+// error context. A labeled block can yield a different value via break.
+fn propagates_at_tail(mut expr: &Expr) -> bool {
+    for _ in 0..64 {
+        expr = match expr {
+            Expr::Try(try_expr) if try_expr.attrs.is_empty() => return true,
+            Expr::Paren(paren) if paren.attrs.is_empty() => &paren.expr,
+            Expr::Group(group) if group.attrs.is_empty() => &group.expr,
+            Expr::Block(block) if block.label.is_none() && block.attrs.is_empty() => {
+                match block.block.stmts.last() {
+                    Some(Stmt::Expr(tail, None)) => tail,
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        };
+    }
+    false
 }
 
 fn derives_error(attrs: &[Attribute]) -> bool {

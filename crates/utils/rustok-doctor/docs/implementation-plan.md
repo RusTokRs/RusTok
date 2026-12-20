@@ -187,6 +187,26 @@ fixed-arity and whitespace findings remained at their original lines.
 Four targeted tests passed. No new compiler adapter, lint level, gate,
 application change or workflow.
 
+### Post-release: distinguish propagated errors from discarded values
+
+Input main: `ccb141408606ef46e0f8c74ad3348ba04f2a9090`. A compiled Rust fixture reproduced two false
+`P-ANTI-SWALLOW` findings: an unlabeled block whose tail propagates
+a parse error and a parenthesized propagating expression. Project the
+exact wildcard statement's offset from the AST, then recognize a tail
+`?` through only transparent wrappers. An earlier `?` followed by
+a separate fallible tail still reports. So do the first discarded call
+when a second statement shares its line, closure calls, and labeled
+blocks with alternative exits. This is not type resolution or general
+flow analysis; the malformed-source lexical fallback is unchanged.
+
+Pinned Clippy with `let_underscore_must_use` enabled reported the four
+actual `Result` discards, not the two propagating tails. That typed
+overlap is recorded in the catalog; the purpose of this change is to
+remove misleading reports, not to claim an uncovered typed check.
+Standalone JSON went from six to four findings. Six targeted tests
+(including BOM/CRLF and shared-line controls), Doctor-only formatting,
+and strict Doctor Clippy passed.
+
 ### Deferred, not release blockers
 
 The D01–D03 binding/CFG/data-flow machinery has internal slices and focused

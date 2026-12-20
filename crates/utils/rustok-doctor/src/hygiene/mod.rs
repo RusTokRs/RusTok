@@ -826,7 +826,9 @@ fn scan_crate_source_observed(
     } else {
         ast::DevImports::default()
     };
-    let lexical_test = parsed.as_ref().map(ast::LexicalTestContext::from_file);
+    let lexical = parsed
+        .as_ref()
+        .map(|file| ast::LexicalContext::from_file(content, file));
     let mut test_scopes = Vec::new();
     let mut pending_test = false;
     let mut loop_depths = Vec::new();
@@ -850,10 +852,10 @@ fn scan_crate_source_observed(
         let statement_offset = line_start + syntax_line.len() - syntax_line.trim_start().len();
         offset += syntax_line.len() + 1;
 
-        let in_test_item = lexical_test
+        let in_test_item = lexical
             .as_ref()
             .is_some_and(|context| context.in_test_item(line_number));
-        let test_attribute = lexical_test.as_ref().map_or_else(
+        let test_attribute = lexical.as_ref().map_or_else(
             || {
                 re!(r"#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|(?:tokio::)?test(?:\s*\([^]]*\))?)\s*\]")
                     .is_match(code_part)
@@ -1162,6 +1164,7 @@ fn scan_crate_source_observed(
                 async_depth,
                 depth,
                 statement_offset,
+                lexical: lexical.as_ref(),
                 reactive: &reactive,
                 publication: has_offset(&publications, line_start, offset),
                 includes: &includes,
@@ -1253,6 +1256,7 @@ struct RuleContext<'a> {
     async_depth: Option<usize>,
     depth: usize,
     statement_offset: usize,
+    lexical: Option<&'a ast::LexicalContext<'a>>,
     reactive: &'a OnceCell<Vec<usize>>,
     publication: bool,
     includes: &'a BTreeMap<usize, (&'a str, String)>,
@@ -1286,6 +1290,7 @@ fn check_rules(
         async_depth,
         depth,
         statement_offset,
+        lexical,
         reactive,
         publication,
         includes,
@@ -1396,7 +1401,9 @@ fn check_rules(
                     }
                 }
             }
-            let propagates = discarded_result_propagates(&statement).unwrap_or(false);
+            let propagates = lexical
+                .is_some_and(|facts| facts.wildcard_propagates(statement_offset))
+                || discarded_result_propagates(&statement).unwrap_or(false);
             if !propagates {
                 if let Some(capture) = re!(r"\blet\s+_\s*=\s*(?:\w+\.)?(?:transaction|txn|tx)\s*\.\s*(rollback|commit)\s*\(\s*\)\s*\.\s*await\b").captures(&statement) {
                 let operation = &capture[1];

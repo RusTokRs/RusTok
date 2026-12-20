@@ -150,6 +150,41 @@ fn propagated_errors_are_not_reported_as_discarded() {
 }
 
 #[test]
+fn discard_review_distinguishes_propagated_tails_from_discarded_results() {
+    let source = r#"fn read(input: &str) -> Result<u8, std::num::ParseIntError> {
+    input.parse()
+}
+pub fn review(input: &str) -> Result<(), std::num::ParseIntError> {
+    let _ = {
+        read(input)?;
+        read(input)?
+    };
+    let _ = { read(input)?; read(input) };
+    let _ = read(input); let _ = { read(input)? };
+    let _ = (
+        read(input)?
+    );
+    let _ = (|| read(input))();
+    let _ = 'value: { if input.is_empty() { break 'value read(input); } Ok(read(input)?) };
+    Ok(())
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    for text in [
+        source.to_owned(),
+        format!("\u{feff}{}", source.replace('\n', "\r\n")),
+    ] {
+        let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), &text);
+        let lines: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-ANTI-SWALLOW")
+            .map(|finding| finding.line)
+            .collect();
+        assert_eq!(lines, [9, 10, 14, 15], "{findings:?}");
+    }
+}
+
+#[test]
 fn reviews_column_filtered_triggers_in_migration_literals() {
     let source = r##"
 // CREATE TRIGGER ignored AFTER UPDATE OF revision ON products;
