@@ -134,6 +134,24 @@ Clippy 0.1.100. This is a scoped acceptance step, not a release pass.
   on the release revision is unconfirmed. Keep the rule set frozen; this
   is a no-go for declaring acceptance complete.
 
+### Acceptance follow-up: Git batch cleanup
+
+Input main: `6e3edfb7ecb1dd26cbff74fe5f6712389d74f4ff`. Read and UTF-8 errors keep the source path and
+original cause. The failed batch is discarded; a cleanup error augments
+rather than replaces the primary error. Doctor stops the child before a
+blocking wait so that unread stdout cannot stall the failure path. If
+termination fails, a nonblocking exit check distinguishes an already
+exited child from a process that could not be stopped. Normal completion
+still closes stdin and checks the exit status before publishing a report.
+No rule, gate, application code or CI workflow changed.
+
+The five scoped Clippy failures in the packet above are resolved without
+lint suppressions. Three unit tests check live/already-exited subprocesses,
+a consumer error with a partially unread frame and preservation of the
+primary error. Three CLI regressions check staged invalid UTF-8 (no partial
+report), snapshot/report parity and staged hotspots. The maintainer's full Doctor package-suite result is
+still outstanding; this is not a release declaration.
+
 ### Deferred, not release blockers
 
 The D01–D03 binding/CFG/data-flow machinery has internal slices and focused
