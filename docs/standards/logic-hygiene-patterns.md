@@ -6358,6 +6358,18 @@ Regression source authored, unrun.
   fenced check in the finalizing command.
 - **Detect:** `rg -n 'watchdog_candidates|load_registry' crates/modules/rustok-modules/src/transition_service.rs`.
 
+### P-JOURNAL-REAPER-ELIGIBLE-STATES — filter before locking and limiting
+
+- **Category:** bounded maintenance and operation state integrity.
+- **Observed defect:** the static module journal reaper loaded completed and
+  already-failed rows that it cannot mutate. Those rows consumed pages, and an
+  unrelated historical identity error could stop the active operation sweep.
+- **Correction:** select only states with a legal automatic transition before
+  applying the limit, acquiring locks, or decoding rows. Preserve history,
+  claims, and the full identity checks for eligible rows, even when those
+  checks consult history to detect a collision.
+- **Detect:** `rg -n 'reap_stale_page|committed_hook_pending' crates/modules/rustok-modules/src/operation_store.rs`.
+
 ### P-WATCHDOG-CHECKPOINT-ISOLATION — do not abort unrelated reconciliation
 
 Category: module lifecycle. Dimensions: transactional evidence and failure isolation.

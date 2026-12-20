@@ -946,16 +946,20 @@ until external quiescence is established and the operation is reconciled. No
 safe automated reconciliation procedure exists yet; an operator flag or lease
 expiry is not proof of quiescence. Other node actions, existing deployments
 running older writers, and external effects remain outside this guarantee.
-PostgreSQL concurrency tests are still required. The server lifecycle reaper now retains an ID-ordered page
-cursor across polls, including no-op pages, and wraps at the end. This avoids
-repeatedly scanning the same full batch of live or non-releasable rows; the
-one-shot `reap_stale` API does not retain a cursor. Each page still locks journal
-rows before claims and performs SQLite identity checks. The cursor is process-local
+PostgreSQL concurrency tests are still required. The server lifecycle reaper
+retains an ID-ordered page cursor across polls, including no-op pages, and
+wraps at the end. Only stale `Validated`, `Running`, and
+`CommittedHookPending` operations enter the bounded query. Historical
+operations, including failures already requiring operator reconciliation,
+remain visible to the journal but cannot use the page budget or block
+unrelated eligible rows. Their claims are not released. The one-shot
+`reap_stale` API does not retain a cursor. Each page still locks eligible
+journal rows before claims and performs SQLite identity checks. The cursor is process-local
 and advances only after commit; restarts begin at the first page, errors retry the
 same page, and persistently locked or corrupt rows can still impede progress.
 The page limit bounds returned rows, not database scan/sort cost; SQLite also
-performs per-candidate identity validation. ID ordering no longer prioritizes
-the oldest or nonterminal journal entries. Eventual coverage
+performs per-candidate identity validation. ID ordering does not prioritize the oldest
+eligible journal entries. Eventual coverage
 assumes successful scans, unlocked rows, a running worker and a finite traversal
 (not an indefinitely growing tail). Rust and real PostgreSQL concurrency tests
 remain unrun. Event and schedule
