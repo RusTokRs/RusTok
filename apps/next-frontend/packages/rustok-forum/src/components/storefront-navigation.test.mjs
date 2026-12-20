@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
 import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
-import { forumThreadOutline, threadReplyAnchor } from './thread-outline.ts';
+import { forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
 
 test('category links use the owner route and reject non-canonical segments', () => {
   assert.equal(forumCategoryHref('en-US', 'platform-news'), '/en-US/forum/c/platform-news');
@@ -199,4 +199,22 @@ test('a tag URL carries a taxonomy UUID rather than the displayed label', () => 
   for (const invalid of ['rust', id + '&topic=other', '00000000-0000-0000-0000-000000000000']) {
     assert.equal(normalizeForumTagId(invalid), undefined);
   }
+});
+
+test('preview and standalone parent links target only loaded replies', () => {
+  const loaded = [{ id: 'a' }, { id: 'b' }];
+  const link = { href: '#forum-reply-a', number: 2 };
+  assert.deepEqual(forumThreadParentLink('a', forumThreadPostNumbers(loaded)), link);
+  const outline = forumThreadOutline([...loaded, { id: 'c' }], 'Design', 'Replies');
+  assert.deepEqual(forumThreadParentLink('a', outline.postNumbers), link);
+  assert.equal(forumThreadParentLink('unavailable', outline.postNumbers), undefined);
+  assert.equal(forumThreadParentLink(null, outline.postNumbers), undefined);
+  for (const component of ['thread-panel.tsx', 'topic-detail-view.tsx']) {
+    const source = readFileSync(new URL(component, import.meta.url), 'utf8');
+    assert.match(source, /<ThreadParentLink parentId=\{reply\.parentReplyId\} postNumbers=\{postNumbers\}/);
+    assert.match(source, /id=\{threadReplyAnchor\(reply\.id\)\}/);
+  }
+  const component = readFileSync(new URL('./thread-parent-link.tsx', import.meta.url), 'utf8');
+  assert.match(component, /if \(!link\) return null/);
+  assert.match(component, /href=\{link\.href\}/);
 });

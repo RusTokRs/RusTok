@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from '@/shared/locale/shopper-navigation';
 import { TopicTags } from './topic-tags';
+import { ThreadParentLink } from './thread-parent-link';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
 import { forumCategoryContext, forumCategoryLink, forumReplyHref, forumTopicShareHref } from './category-route';
 import type { TopicFilterTab } from './topic-feed-selection';
@@ -588,7 +589,6 @@ function TopicDetailContent({
                 </div>
 
                 {replies.map((reply, idx) => {
-                  const parentNumber = reply.parentReplyId ? postNumbers.get(reply.parentReplyId) : undefined;
                   const permalink = forumReplyHref(topic, reply.id);
                   return (
                   <article
@@ -620,13 +620,7 @@ function TopicDetailContent({
                       ) : <span className="text-xs text-muted-foreground">#{idx + 2}</span>}
                     </div>
 
-                    {reply.parentReplyId && parentNumber !== undefined && (
-                      <a href={`#${threadReplyAnchor(reply.parentReplyId)}`}
-                        className="mt-3 inline-flex items-center gap-1 text-xs text-muted-foreground hover:underline">
-                        <ReplyIcon className="h-3 w-3" aria-hidden="true" />
-                        {forum('inReplyToPost', { number: parentNumber })}
-                      </a>
-                    )}
+                    <ThreadParentLink parentId={reply.parentReplyId} postNumbers={postNumbers} />
                     <div data-forum-quote-body className="prose prose-sm mt-4 max-w-none text-foreground dark:prose-invert">
                       <RichTextHtml view={reply.content} contentLocale={reply.effectiveLocale} />
                     </div>
