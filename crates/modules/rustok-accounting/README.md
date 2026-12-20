@@ -7,6 +7,9 @@ source-document reference and exact amounts in currency minor units.
 
 The embedded journal persists each entry, its lines and its replay receipt
 atomically. Storno posts one inverse entry and retains the original journal.
+[Linked financial refunds](./CRATE_API.md#linked-financial-refunds) use a
+separate rule and reduce the remaining captured amount without reversing the
+original entry.
 Trial-balance totals are scoped to a currency, with opening and closing
 balances and turnover for the requested period.
 

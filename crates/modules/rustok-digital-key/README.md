@@ -26,6 +26,8 @@ posting and the journal available. Neither action deletes saved documents.
 
 ## Known limitations
 
-The workspace edits shared text, integer and yes/no fields and localized text. Stock postings
-are initiated by an operator. The embedded native
-Commerce fulfilment flow remains in the implementation plan.
+The workspace edits shared text, integer and yes/no fields and localized text.
+Operators can post recorded captures and refunds through the
+[financial facts API](./CRATE_API.md#explicit-capture-and-refund-posting).
+Financial posting UI, settlement and chargeback reconciliation, and embedded
+native Commerce fulfilment remain in the implementation plan.

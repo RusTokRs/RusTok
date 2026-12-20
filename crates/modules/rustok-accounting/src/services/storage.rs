@@ -89,6 +89,7 @@ pub(super) fn journal_from_row(
         is_storno: row
             .try_get_by::<Option<uuid::Uuid>, _>("reverses_id")?
             .is_some(),
+        refunds_transaction_id: row.try_get_by("capture_journal_id")?,
         postings,
     })
 }

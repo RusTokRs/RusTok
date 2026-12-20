@@ -130,7 +130,7 @@ fn router(state: HttpState) -> Router {
         )
         .route(
             "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}/post",
-            post(post_financial_capture),
+            post(post_financial_fact),
         )
         .route("/api/digital-keys/invoices/{id}/reject", post(reject))
         .route("/api/digital-keys/invoices/{id}/approve", post(approve))
@@ -920,7 +920,7 @@ async fn stock_posting_status(
     Ok(Json(status))
 }
 
-async fn post_financial_capture(
+async fn post_financial_fact(
     State(state): State<HttpState>,
     tenant: TenantContext,
     auth: AuthContext,
@@ -940,7 +940,7 @@ async fn post_financial_capture(
     let accounting = accounting_for_post(&state, &auth, &view)?;
     let id = state
         .vault
-        .post_capture_to_accounting(
+        .post_financial_fact_to_accounting(
             accounting,
             tenant.id,
             invoice,

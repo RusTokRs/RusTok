@@ -223,23 +223,23 @@ adapter that has verified its source documents should receive the write scope.
 Recording evidence does not enqueue a financial posting. Tax, discounts,
 settlements and chargebacks need their own source evidence and acceptance.
 
-### Explicit capture posting
+### Explicit capture and refund posting
 
 `POST /api/digital-keys/invoices/{id}/financial-facts/{fact_id}/post` takes
 no posting parameters. A direct operator needs `digital_keys:execute` and
 `accounting:update`, with both modules enabled and a selected Accounting
-provider. The route reads the tenant's capture from the exact receipt and
-sends the stored gross minor units and currency to Accounting's published
-document port. The tenant must provision a separate
-`digital_key_financial / capture` clearing rule. No stock, revenue,
-tax, or settlement rule is substituted. Accounting owns the posting time;
-the source occurrence timestamp remains on the evidence.
+provider. The route reads the exact tenant, invoice and fact. It posts the
+stored gross capture with the `digital_key_financial / capture` tenant rule.
+A refund uses its own stored amount and currency, the original capture
+fact, and the `digital_key_financial / linked_refund` tenant rule. Accounting
+requires the original capture posting, preserves its journal link without
+storno, and independently enforces the remaining amount. No stock, revenue,
+tax or settlement rule is substituted. Accounting owns the journal time;
+the occurrence timestamp stays on the source evidence.
 
 The request returns the committed journal UUID. Accounting records the
-financial fact UUID as the document ID. Replaying a request, including after
-a lost response, returns the same journal UUID and retains the first
-initiator. A missing rule does not commit a journal. The capture posts its
-original amount; refunds, including partial refunds, are not netted into
-it and cannot use this endpoint. No receipt, refund balance or stock
-movement is modified. No automation or external source integration is
-enabled by this route.
+financial fact UUID as the document ID. A retry returns the same journal UUID
+and retains the first initiator. A missing rule returns 422; a missing or
+reversed capture posting or an exhausted balance returns 409. No receipt,
+source refund balance or stock movement is modified. This command does not
+automate posting, initiate an external refund or add an external source.

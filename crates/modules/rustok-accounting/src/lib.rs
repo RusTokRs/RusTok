@@ -64,7 +64,8 @@ pub use module::AccountingModule;
 #[cfg(feature = "server")]
 pub use ports::{AccountingBalanceReadPort, AccountingJournalPort};
 pub use rustok_accounting_ports::{
-    AccountingDocumentPostingPort, PostingRuleAmount, PostingRuleRequest,
+    AccountingDocumentPostingPort, LINKED_REFUND_OPERATION, LinkedRefundRequest, PostingRuleAmount,
+    PostingRuleRequest,
 };
 #[cfg(feature = "server")]
 pub use services::{AccountingJournalService, document_fields, in_process_document_posting_port};

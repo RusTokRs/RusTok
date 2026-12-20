@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use rustok_accounting_ports::{
-    AccountingDocumentPostingPort, PostingRuleAmount, PostingRuleRequest,
+    AccountingDocumentPostingPort, LinkedRefundRequest, PostingRuleAmount, PostingRuleRequest,
 };
 use rustok_api::{PortActor, PortContext, PortError};
 use sea_orm::ConnectionTrait;
@@ -82,8 +82,8 @@ pub(crate) enum AccountingPostingError {
 }
 
 impl Vault {
-    /// One explicitly approved clearing posting per stored capture fact.
-    pub(crate) async fn post_capture_to_accounting(
+    /// One explicitly approved clearing posting per stored financial fact.
+    pub(crate) async fn post_financial_fact_to_accounting(
         &self,
         provider: &dyn AccountingDocumentPostingPort,
         tenant: Uuid,
@@ -96,12 +96,7 @@ impl Vault {
             .read_financial_evidence(tenant, invoice_id, fact_id)
             .await
             .map_err(AccountingPostingError::Source)?;
-        if fact.kind != "capture" {
-            return Err(AccountingPostingError::Source(DigitalKeyError::Invalid(
-                "only a recorded capture can be posted by this operation",
-            )));
-        }
-        let key = format!("digital_key_financial:capture:{}", fact.id);
+        let key = format!("digital_key_financial:{}:{}", fact.kind, fact.id);
         let context = PortContext::new(
             tenant.to_string(),
             PortActor::service("digital_key"),
@@ -110,6 +105,29 @@ impl Vault {
         )
         .with_idempotency_key(key)
         .with_deadline(std::time::Duration::from_secs(5));
+        if fact.kind == "refund" {
+            let capture_id = fact
+                .capture_id
+                .ok_or(AccountingPostingError::Source(DigitalKeyError::Storage))?;
+            return provider
+                .post_linked_refund(
+                    context,
+                    LinkedRefundRequest {
+                        document_type: "digital_key_financial".into(),
+                        capture_document_id: capture_id,
+                        capture_posting_key: format!("digital_key_financial:capture:{capture_id}"),
+                        refund_document_id: fact.id,
+                        currency_code: fact.currency,
+                        amount_minor: fact.amount_minor,
+                    },
+                    Some(initiated_by),
+                )
+                .await
+                .map_err(AccountingPostingError::Owner);
+        }
+        if fact.kind != "capture" {
+            return Err(AccountingPostingError::Source(DigitalKeyError::Storage));
+        }
         provider
             .post_document(
                 context,

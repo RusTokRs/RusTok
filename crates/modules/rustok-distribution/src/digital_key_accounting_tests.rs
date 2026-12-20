@@ -12,12 +12,13 @@ use axum::{
     http::{Request, StatusCode, header::AUTHORIZATION},
 };
 use rustok_accounting::{
-    AccountType, AccountingDocumentPostingPort, AccountingJournalService, AccountingModule,
-    CreateAccountInput, JournalListQuery, PostingDirection, PostingRule, PostingRuleRequest,
+    AccountType, AccountingDocumentPostingPort, AccountingJournalPort, AccountingJournalService,
+    AccountingModule, CreateAccountInput, JournalListQuery, LINKED_REFUND_OPERATION,
+    LinkedRefundRequest, PostingDirection, PostingRule, PostingRuleAmount, PostingRuleRequest,
 };
 use rustok_api::{
     HostRuntimeContext, ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
-    ModuleEffectivePolicyView, Permission, PortActor, PortContext, PortError,
+    ModuleEffectivePolicyView, Permission, PortActor, PortContext, PortError, PortErrorKind,
     context::{
         AuthContext, AuthContextExtension, AuthPrincipalContext, AuthPrincipalContextExtension,
         AuthPrincipalKind, TenantContext, TenantContextExtension,
@@ -166,7 +167,9 @@ fn policy_router(
     let host = build_runtime_extensions(registry)
         .unwrap()
         .apply_to_host_runtime(host);
-    axum_router(&host).unwrap()
+    axum_router(&host)
+        .unwrap()
+        .merge(rustok_accounting::controllers::axum_router(&host).unwrap())
 }
 
 async fn post_stock(
@@ -646,11 +649,11 @@ async fn verify_posting(db: DatabaseConnection) {
             .unwrap();
         assert_eq!(summary.entries.len(), 1);
     }
-    verify_line_capture_accounting(&db, &app, &journal, tenant, other_tenant, operator, invoice)
+    verify_line_financial_accounting(&db, &app, &journal, tenant, other_tenant, operator, invoice)
         .await;
 }
 
-async fn verify_line_capture_accounting(
+async fn verify_line_financial_accounting(
     db: &DatabaseConnection,
     app: &Router,
     journal: &AccountingJournalService,
@@ -734,13 +737,13 @@ async fn verify_line_capture_accounting(
     );
     assert_eq!(
         post(tenant, operator, invoice, refund, grants()).await.0,
-        StatusCode::BAD_REQUEST
+        StatusCode::CONFLICT
     );
     assert_eq!(
         post(tenant, operator, invoice, capture, grants()).await.0,
         StatusCode::UNPROCESSABLE_ENTITY
     );
-    let context = |key| {
+    let context = |key: &str| {
         PortContext::new(tenant.to_string(), PortActor::service("fixture"), "en", key)
             .with_idempotency_key(key)
             .with_deadline(Duration::from_secs(5))
@@ -842,6 +845,302 @@ async fn verify_line_capture_accounting(
             .entries
             .len(),
         1
+    );
+
+    // The failed refund does not create a journal or consume its retry key.
+    assert_eq!(
+        post(tenant, operator, invoice, refund, grants()).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        journal
+            .list_transactions(context("read"), query())
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    journal
+        .create_posting_rule(
+            context("digital-refund-rule"),
+            PostingRule {
+                document_type: "digital_key_financial".into(),
+                operation_type: LINKED_REFUND_OPERATION.into(),
+                debit_account_code: "digital-clearing".into(),
+                credit_account_code: "payment-clearing".into(),
+                description_template: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        post(
+            tenant,
+            operator,
+            invoice,
+            refund,
+            vec![Permission::DIGITAL_KEYS_EXECUTE]
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(other_tenant, operator, invoice, refund, grants())
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let (refund_status, refund_body) = if db.get_database_backend() == sea_orm::DbBackend::Postgres
+    {
+        let (one, two) = tokio::join!(
+            post(tenant, operator, invoice, refund, grants()),
+            post(tenant, operator, invoice, refund, grants())
+        );
+        assert_eq!(one, two);
+        one
+    } else {
+        post(tenant, operator, invoice, refund, grants()).await
+    };
+    assert_eq!(refund_status, StatusCode::OK);
+    let refund_id = Uuid::parse_str(refund_body["id"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        post(tenant, Uuid::new_v4(), invoice, refund, grants()).await,
+        (refund_status, refund_body)
+    );
+    let refund_entry = journal
+        .read_transaction(context("read"), refund_id)
+        .await
+        .unwrap();
+    let (read_status, read_body) = send(
+        app,
+        tenant,
+        operator,
+        vec![Permission::ACCOUNTING_READ],
+        Request::get(format!("/api/accounting/journal/{refund_id}")),
+    )
+    .await;
+    assert_eq!(read_status, StatusCode::OK);
+    assert_eq!(read_body["refunds_transaction_id"], journal_id.to_string());
+    assert_eq!(refund_entry.document_id, Some(refund));
+    assert_eq!(refund_entry.refunds_transaction_id, Some(journal_id));
+    assert_eq!(refund_entry.initiated_by_user_id, Some(operator));
+    assert!(!refund_entry.is_storno);
+    assert_eq!(refund_entry.postings.len(), 2);
+    assert!(
+        refund_entry
+            .postings
+            .iter()
+            .all(|line| line.amount_minor == 100 && line.currency_code == "EUR")
+    );
+    assert!(
+        refund_entry
+            .postings
+            .iter()
+            .any(|line| line.account_code == "digital-clearing"
+                && line.direction == PostingDirection::Debit)
+    );
+    for id in [journal_id, refund_id] {
+        assert_eq!(
+            journal
+                .post_storno_reversal(context(&format!("storno-{id}")), id, None)
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Conflict
+        );
+    }
+
+    verify_owner_refund_invariants(db, journal, tenant, other_tenant, capture, refund, entry).await;
+}
+
+async fn verify_owner_refund_invariants(
+    db: &DatabaseConnection,
+    journal: &AccountingJournalService,
+    tenant: Uuid,
+    other_tenant: Uuid,
+    capture: Uuid,
+    refund: Uuid,
+    entry: rustok_accounting::JournalTransactionResponse,
+) {
+    // Digital Keys intake is not the only guard against overspending a capture.
+    let journal_id = entry.id;
+    let query = || JournalListQuery {
+        document_type: Some("digital_key_financial".into()),
+        ..Default::default()
+    };
+    let caller = |tenant: Uuid, actor: &str, key: &str| {
+        PortContext::new(tenant.to_string(), PortActor::service(actor), "en", key)
+            .with_idempotency_key(key)
+            .with_deadline(Duration::from_secs(5))
+    };
+    let request = |amount_minor| LinkedRefundRequest {
+        document_type: "digital_key_financial".into(),
+        capture_document_id: capture,
+        capture_posting_key: format!("digital_key_financial:capture:{capture}"),
+        refund_document_id: Uuid::new_v4(),
+        currency_code: "EUR".into(),
+        amount_minor,
+    };
+    for (tenant_id, actor) in [(other_tenant, "digital_key"), (tenant, "another_service")] {
+        assert_eq!(
+            journal
+                .post_linked_refund(caller(tenant_id, actor, "isolated"), request(1), None)
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Conflict
+        );
+    }
+    let mut wrong_currency = request(1);
+    wrong_currency.currency_code = "USD".into();
+    assert_eq!(
+        journal
+            .post_linked_refund(
+                caller(tenant, "digital_key", "currency"),
+                wrong_currency,
+                None
+            )
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
+    let mut duplicate = request(1);
+    duplicate.refund_document_id = refund;
+    assert_eq!(
+        journal
+            .post_linked_refund(caller(tenant, "digital_key", "new-key"), duplicate, None)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let a = journal.post_linked_refund(
+        caller(tenant, "digital_key", "competing-a"),
+        request(400),
+        None,
+    );
+    let b = journal.post_linked_refund(
+        caller(tenant, "digital_key", "competing-b"),
+        request(400),
+        None,
+    );
+    let (a, b) = if db.get_database_backend() == sea_orm::DbBackend::Postgres {
+        tokio::join!(a, b)
+    } else {
+        (a.await, b.await)
+    };
+    let (Ok(second), Err(over_limit)) = (if a.is_ok() { (a, b) } else { (b, a) }) else {
+        panic!("one refund must succeed and only one");
+    };
+    assert_eq!(over_limit.kind, PortErrorKind::Conflict);
+    let second = journal
+        .read_transaction(caller(tenant, "fixture", "read"), second)
+        .await
+        .unwrap();
+    assert_eq!(second.refunds_transaction_id, Some(journal_id));
+    let last = request(231);
+    let confirm = caller(tenant, "digital_key", "last");
+    let last_id = journal
+        .post_linked_refund(confirm.clone(), last.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        journal
+            .post_linked_refund(confirm.clone(), last.clone(), None)
+            .await
+            .unwrap(),
+        last_id
+    );
+    assert_eq!(
+        journal
+            .post_linked_refund(
+                confirm,
+                LinkedRefundRequest {
+                    amount_minor: 230,
+                    ..last
+                },
+                None
+            )
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    assert_eq!(
+        journal
+            .post_linked_refund(caller(tenant, "digital_key", "over"), request(1), None)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    assert_eq!(
+        journal
+            .read_transaction(caller(tenant, "fixture", "read"), journal_id)
+            .await
+            .unwrap(),
+        entry
+    );
+    assert_eq!(
+        journal
+            .list_transactions(caller(tenant, "fixture", "read"), query())
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        4
+    );
+
+    // Check the opposite conflict ordering: an already-reversed capture
+    // cannot acquire its first linked refund.
+    let reversed_capture = Uuid::new_v4();
+    let reversed_key = format!("digital_key_financial:capture:{reversed_capture}");
+    let reversed = journal
+        .post_document(
+            caller(tenant, "digital_key", &reversed_key),
+            PostingRuleRequest {
+                document_type: "digital_key_financial".into(),
+                operation_type: "capture".into(),
+                document_id: reversed_capture,
+                amounts: vec![PostingRuleAmount {
+                    amount_minor: 20,
+                    currency_code: "EUR".into(),
+                    party_id: None,
+                    contract_id: None,
+                    item_id: None,
+                    warehouse_id: None,
+                }],
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    journal
+        .post_storno_reversal(
+            caller(tenant, "fixture", "reverse-first"),
+            reversed.id,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        journal
+            .post_linked_refund(
+                caller(tenant, "digital_key", "refund-after-storno"),
+                LinkedRefundRequest {
+                    capture_document_id: reversed_capture,
+                    capture_posting_key: reversed_key,
+                    ..request(5)
+                },
+                None,
+            )
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
     );
 }
 

@@ -28,11 +28,13 @@ provided and applies the chart's dimension requirements.
 - `AccountingJournalPort::{post_transaction,post_storno_reversal}`
 - `rustok_accounting_ports::AccountingDocumentPostingPort::post_document`
   applies the tenant rule and returns the committed journal UUID.
+- `AccountingDocumentPostingPort::post_linked_refund` posts a refund against a
+  previous service capture and returns the refund journal UUID.
 - `AccountingBalanceReadPort::{read_trial_balance,read_account_balance}`
 - `AccountingJournalService::{create_account,create_posting_rule,post_document,read_transaction}`
 - `AccountingJournalService::list_transactions` returns tenant-scoped journal
   headers ordered by posting time and journal ID, both descending.
-- `PostingRuleRequest`, `PostingRuleAmount`, `PostingRule`
+- `PostingRuleRequest`, `PostingRuleAmount`, `PostingRule`, `LinkedRefundRequest`
 - `CreateAccountInput`, `PostJournalTransactionInput`, `JournalPostingItem`,
   `JournalTransactionResponse`, `TrialBalanceQuery`, `TrialBalanceResponse`
 
@@ -104,6 +106,28 @@ direct operators, with camelCase arguments and the response fields
 user was recorded. Historical service entries without recorded user evidence
 return null. Direct user journal operations derive attribution from their
 existing receipt actor.
+
+## Linked financial refunds
+
+Supply an authorized service actor, a stable refund idempotency key distinct
+from the capture key, and a `LinkedRefundRequest`. Accounting matches the
+capture's document type, document UUID and the original `capture` posting
+key within the same tenant and service. Only a committed single-amount
+capture in the same currency is eligible. The refund inherits the capture's
+analytical dimensions and uses the tenant rule for the same document type
+with operation `linked_refund`. This operation is reserved for the linked
+method and cannot be requested through `post_document`.
+
+The journal, receipt and immutable capture link commit together. Separate
+refunds may share a capture, but their total cannot exceed its original
+amount. An identical request returns the first journal ID and initiator;
+a second key cannot repost the same refund document. A missing rule leaves
+no posting or consumed retry key. An unposted or reversed capture, a
+conflicting replay or an exceeded balance returns `Conflict`. Providers
+without the linked command return `Unavailable`. Full storno is rejected
+for a linked refund or its original capture; it is not a correction workflow
+for this relationship. `GET /api/accounting/journal/{id}` returns
+`refunds_transaction_id` for the refund, with `is_storno: false`.
 
 ## Digital Keys posting references
 

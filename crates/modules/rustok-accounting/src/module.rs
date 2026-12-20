@@ -89,6 +89,7 @@ mod tests {
                 "m20261209_000012_index_accounting_journal",
                 "m20261212_000001_add_accounting_journal_initiator",
                 "m20261219_000001_add_accounting_journal_operation",
+                "m20261220_000001_create_accounting_refund_links",
             ],
         );
 

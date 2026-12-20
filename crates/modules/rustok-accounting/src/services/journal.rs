@@ -6,7 +6,9 @@ use std::{
 
 use async_trait::async_trait;
 use chrono::Utc;
-use rustok_accounting_ports::AccountingDocumentPostingPort;
+use rustok_accounting_ports::{
+    AccountingDocumentPostingPort, LINKED_REFUND_OPERATION, LinkedRefundRequest,
+};
 use rustok_api::{PortActorKind, PortContext, PortError, manifest_hash::hash_manifest};
 use rustok_core::money::normalize_currency_code;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait, Value};
@@ -18,6 +20,8 @@ use crate::{
     JournalTransactionResponse, PostJournalTransactionInput, PostingDirection, PostingRule,
     PostingRuleRequest, domain::MAX_TRANSACTION_LINES,
 };
+
+mod linked_refund;
 
 use super::storage::{
     account_type_from_row, account_type_name, direction_name, journal_from_row, journal_initiator,
@@ -252,6 +256,7 @@ impl AccountingJournalService {
             || request.document_type.len() > 64
             || request.operation_type.is_empty()
             || request.operation_type.len() > 64
+            || request.operation_type == LINKED_REFUND_OPERATION
             || request.document_id.is_nil()
             || request.amounts.is_empty()
             || request.amounts.len() > MAX_TRANSACTION_LINES / 2
@@ -282,35 +287,12 @@ impl AccountingJournalService {
                 &request.operation_type,
             )
             .await?;
-            let lines = request
-                .amounts
-                .into_iter()
-                .flat_map(|amount| {
-                    [
-                        (&rule.debit_account_code, PostingDirection::Debit),
-                        (&rule.credit_account_code, PostingDirection::Credit),
-                    ]
-                    .map(|(code, direction)| JournalPostingItem {
-                        account_code: code.clone(),
-                        direction,
-                        amount_minor: amount.amount_minor,
-                        currency_code: amount.currency_code.clone(),
-                        party_id: amount.party_id,
-                        contract_id: amount.contract_id,
-                        item_id: amount.item_id,
-                        warehouse_id: amount.warehouse_id,
-                        description: rule.description_template.clone(),
-                    })
-                })
-                .collect();
-            let input = PostJournalTransactionInput {
-                transaction_number: None,
-                document_type: request.document_type,
-                document_id: Some(request.document_id),
-                description: None,
-                posted_at: None,
-                lines,
-            };
+            let input = rule_input(
+                request.document_type,
+                request.document_id,
+                request.amounts,
+                &rule,
+            );
             let result = write_journal(
                 &tx,
                 tenant_id,
@@ -354,6 +336,15 @@ impl AccountingDocumentPostingPort for AccountingJournalService {
         let journal =
             AccountingJournalService::post_document(self, context, request, initiated_by).await?;
         Ok(journal.id)
+    }
+
+    async fn post_linked_refund(
+        &self,
+        context: PortContext,
+        request: LinkedRefundRequest,
+        initiated_by: Option<Uuid>,
+    ) -> Result<Uuid, PortError> {
+        linked_refund::post(self, context, request, initiated_by).await
     }
 }
 
@@ -426,7 +417,15 @@ impl AccountingJournalPort for AccountingJournalService {
                 }
                 JournalClaim::New(id) => id,
             };
+            linked_refund::lock_original(&tx, tenant_id, original_transaction_id).await?;
             let original = load_journal(&tx, tenant_id, original_transaction_id).await?;
+            if original.refunds_transaction_id.is_some()
+                || linked_refund::has_refunds(&tx, tenant_id, original_transaction_id).await?
+            {
+                return Err(AccountingError::Conflict(
+                    "A linked refund or its capture cannot be fully reversed".into(),
+                ));
+            }
             if original.is_storno {
                 return Err(AccountingError::Conflict(
                     "A reversal cannot itself be reversed".into(),
@@ -598,6 +597,42 @@ async fn claim(
     Ok(JournalClaim::Replay(result))
 }
 
+fn rule_input(
+    document_type: String,
+    document_id: Uuid,
+    amounts: impl IntoIterator<Item = rustok_accounting_ports::PostingRuleAmount>,
+    rule: &PostingRule,
+) -> PostJournalTransactionInput {
+    let lines = amounts
+        .into_iter()
+        .flat_map(|amount| {
+            [
+                (&rule.debit_account_code, PostingDirection::Debit),
+                (&rule.credit_account_code, PostingDirection::Credit),
+            ]
+            .map(|(code, direction)| JournalPostingItem {
+                account_code: code.clone(),
+                direction,
+                amount_minor: amount.amount_minor,
+                currency_code: amount.currency_code.clone(),
+                party_id: amount.party_id,
+                contract_id: amount.contract_id,
+                item_id: amount.item_id,
+                warehouse_id: amount.warehouse_id,
+                description: rule.description_template.clone(),
+            })
+        })
+        .collect();
+    PostJournalTransactionInput {
+        transaction_number: None,
+        document_type,
+        document_id: Some(document_id),
+        description: None,
+        posted_at: None,
+        lines,
+    }
+}
+
 async fn load_rule(
     db: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -673,9 +708,10 @@ async fn load_journal(
 ) -> AccountingResult<JournalTransactionResponse> {
     let header = db.query_one_raw(statement(db,
         "SELECT j.id, j.tenant_id, j.transaction_number, j.document_type, j.document_id, j.description,
-                j.posted_at, j.reverses_id, r.initiated_by_user_id, r.actor_kind, r.actor_id
+                j.posted_at, j.reverses_id, f.capture_journal_id, r.initiated_by_user_id, r.actor_kind, r.actor_id
          FROM accounting_journal_transactions j
          LEFT JOIN accounting_journal_receipts r ON r.tenant_id = j.tenant_id AND r.journal_id = j.id
+         LEFT JOIN accounting_refund_links f ON f.tenant_id = j.tenant_id AND f.journal_id = j.id
          WHERE j.tenant_id = $1 AND j.id = $2",
         [tenant_id.into(), id.into()],
     )).await?.ok_or(AccountingError::TransactionNotFound(id))?;
@@ -732,6 +768,7 @@ async fn write_journal(
         None => next_transaction_number(tx, tenant_id).await?,
     };
     let posted_at = input.posted_at.unwrap_or_else(Utc::now);
+    let is_linked_refund = document_operation_type.as_deref() == Some(LINKED_REFUND_OPERATION);
     let insert = tx.execute_raw(statement(tx,
         "INSERT INTO accounting_journal_transactions
          (tenant_id, id, transaction_number, document_type, document_id, description, posted_at, reverses_id, document_operation_type)
@@ -746,6 +783,8 @@ async fn write_journal(
     if insert.rows_affected() == 0 {
         return Err(AccountingError::Conflict(if reverses_id.is_some() {
             "The original journal entry already has a reversal".into()
+        } else if is_linked_refund {
+            "The refund source already has a journal entry".into()
         } else {
             "The journal transaction number already exists".into()
         }));

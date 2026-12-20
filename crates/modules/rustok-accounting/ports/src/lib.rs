@@ -5,6 +5,9 @@ use rustok_api::{PortContext, PortError};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// Tenant rule operation reserved for linked refunds.
+pub const LINKED_REFUND_OPERATION: &str = "linked_refund";
+
 #[async_trait]
 pub trait AccountingDocumentPostingPort: Send + Sync {
     /// Apply the tenant rule and return the committed journal ID.
@@ -20,6 +23,35 @@ pub trait AccountingDocumentPostingPort: Send + Sync {
         request: PostingRuleRequest,
         initiated_by: Option<Uuid>,
     ) -> Result<Uuid, PortError>;
+
+    /// Apply the linked-refund rule against a committed, single-amount capture
+    /// posted by this service and tenant. The original is not reversed. The
+    /// owner atomically limits cumulative refunds to the captured amount.
+    /// Use a stable key per refund; replay preserves the first journal ID and
+    /// initiator. Providers without this capability must fail closed.
+    async fn post_linked_refund(
+        &self,
+        _context: PortContext,
+        _request: LinkedRefundRequest,
+        _initiated_by: Option<Uuid>,
+    ) -> Result<Uuid, PortError> {
+        Err(PortError::unavailable(
+            "accounting.linked_refund_unavailable",
+            "The Accounting provider does not support linked refunds",
+        ))
+    }
+}
+
+/// A positive refund in minor units. The capture key is the idempotency key
+/// originally used for `post_document` with operation `capture`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedRefundRequest {
+    pub document_type: String,
+    pub capture_document_id: Uuid,
+    pub capture_posting_key: String,
+    pub refund_document_id: Uuid,
+    pub currency_code: String,
+    pub amount_minor: i64,
 }
 
 /// Operational input for a tenant-configured debit/credit rule. Amounts are positive minor units.

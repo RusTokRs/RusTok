@@ -221,6 +221,8 @@ pub struct JournalTransactionResponse {
     pub posted_at: DateTime<Utc>,
     pub initiated_by_user_id: Option<Uuid>,
     pub is_storno: bool,
+    /// Original capture journal entry, present only for a linked refund.
+    pub refunds_transaction_id: Option<Uuid>,
     pub postings: Vec<JournalPostingResponse>,
 }
 
@@ -413,6 +415,7 @@ mod tests {
             posted_at: now,
             initiated_by_user_id: None,
             is_storno: false,
+            refunds_transaction_id: None,
             postings: vec![
                 JournalPostingResponse {
                     id: Uuid::new_v4(),

@@ -3,6 +3,7 @@ mod m20261209_000011_create_accounting_document_fields;
 mod m20261209_000012_index_accounting_journal;
 mod m20261212_000001_add_accounting_journal_initiator;
 mod m20261219_000001_add_accounting_journal_operation;
+mod m20261220_000001_create_accounting_refund_links;
 
 use rustok_core::{
     MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
@@ -17,6 +18,8 @@ const JOURNAL_INITIATOR: &str = "m20261212_000001_add_accounting_journal_initiat
 
 const JOURNAL_OPERATION: &str = "m20261219_000001_add_accounting_journal_operation";
 
+const REFUND_LINKS: &str = "m20261220_000001_create_accounting_refund_links";
+
 pub struct AccountingMigrationSource;
 
 impl MigrationSource for AccountingMigrationSource {
@@ -27,6 +30,7 @@ impl MigrationSource for AccountingMigrationSource {
             Box::new(m20261209_000012_index_accounting_journal::Migration),
             Box::new(m20261212_000001_add_accounting_journal_initiator::Migration),
             Box::new(m20261219_000001_add_accounting_journal_operation::Migration),
+            Box::new(m20261220_000001_create_accounting_refund_links::Migration),
         ]
     }
 
@@ -37,6 +41,7 @@ impl MigrationSource for AccountingMigrationSource {
             MigrationDependencyDescriptor::new(JOURNAL_INDEXES, vec![JOURNAL]),
             MigrationDependencyDescriptor::new(JOURNAL_INITIATOR, vec![JOURNAL]),
             MigrationDependencyDescriptor::new(JOURNAL_OPERATION, vec![JOURNAL_INITIATOR]),
+            MigrationDependencyDescriptor::new(REFUND_LINKS, vec![JOURNAL_OPERATION]),
         ]
     }
 
@@ -47,6 +52,7 @@ impl MigrationSource for AccountingMigrationSource {
             JOURNAL_INDEXES,
             JOURNAL_INITIATOR,
             JOURNAL_OPERATION,
+            REFUND_LINKS,
         ]
         .into_iter()
         .map(|migration| {
