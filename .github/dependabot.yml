@@ -1,8 +1,8 @@
 version: 2
 
-# Batch routine version updates. Security-update PR creation is not disabled by
-# these version-update schedules or open-PR limits. Automatic rebasing is disabled
-# to avoid repeated CI churn; update stale branches manually before merging.
+# Routine Dependabot version updates are temporarily disabled to reduce CI load.
+# To resume them, restore the open PR limits to 3 for Cargo and 1 for every other entry.
+# Security updates use a separate limit. Update stale branches manually before merging.
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -11,7 +11,7 @@ updates:
       day: "monday"
       time: "04:00"
       timezone: "Europe/Minsk"
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 0
     rebase-strategy: "disabled"
     groups:
       all-updates:
@@ -24,7 +24,7 @@ updates:
       day: "monday"
       time: "04:00"
       timezone: "Europe/Minsk"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     rebase-strategy: "disabled"
     groups:
       minor-and-patch:
@@ -57,7 +57,7 @@ updates:
       day: "monday"
       time: "04:00"
       timezone: "Europe/Minsk"
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 0
     rebase-strategy: "disabled"
     groups:
       all-updates:
@@ -70,7 +70,7 @@ updates:
       day: "monday"
       time: "04:00"
       timezone: "Europe/Minsk"
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 0
     rebase-strategy: "disabled"
     groups:
       all-updates:
@@ -83,7 +83,7 @@ updates:
       day: "monday"
       time: "04:00"
       timezone: "Europe/Minsk"
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 0
     rebase-strategy: "disabled"
     groups:
       all-updates:
@@ -96,7 +96,7 @@ updates:
       day: "monday"
       time: "04:00"
       timezone: "Europe/Minsk"
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 0
     rebase-strategy: "disabled"
     groups:
       all-updates:
@@ -109,7 +109,7 @@ updates:
       day: "monday"
       time: "04:00"
       timezone: "Europe/Minsk"
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 0
     rebase-strategy: "disabled"
     groups:
       all-updates:
