@@ -58,6 +58,9 @@ substitute for the target owner's checks or commit-time authorization.
 `order_status_reader::order_status_enabled` resolves the AI setting against
 `ORDER_STATUS_DEFAULT` in the active composition. It returns an error on
 malformed intent. The existing `SharedAiOrderStatusReaderFactory` is optional.
+The Order-owned port requires tenant-wide scope in both the admitted
+permission ceiling and current persisted authority. An authorization
+failure does not turn into a partial status response.
 Only a complete, authorized batch reaches structured provider input.
 Run diagnostics contain the source, count, deadline and sanitized errors.
 Model output remains sensitive and requires human review.

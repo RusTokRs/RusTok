@@ -17,6 +17,11 @@ embedded persistence remain outside the contract crate.
   `InProcessOrderStatusReader` is a tenant-scoped read-only projection of
   order ID, saved status, payment/shipping/delivery flags and total. It does
   not need the checkout authority, an event bus, or the full order response.
+  `TenantOrderStatusReadPort` wraps that projection for trusted callers.
+  Its authenticated actor and exact tenant are required, and the admitted
+  ceiling and current persisted grants must each permit tenant-wide Order
+  reads under the persisted role. Own-row access never qualifies. The
+  operation does not accept a role inferred from request grants.
 - `services`: Order domain services and checkout identity recording.
 - `status`: Typed order, change, and return status state machines.
 

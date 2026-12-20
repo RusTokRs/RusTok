@@ -148,6 +148,28 @@ not qualify remote transport, a generated consumer, or full deployment.
 | [Groups](../../crates/modules/rustok-distribution/src/groups_taxonomy_port.rs) | `load_categories`, `resolve_term_names` and `ensure_group_tags_in_tx` call the embedded owner. | **Verified on SQLite:** real Groups category admission and directory hydration; direct tag-port reuse, read-your-writes and caller rollback. The current Group commands do not call the tag writer; no new business command is part of this migration. |
 | [Taxonomy](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | The same owner serves both consumers. | Groups category visibility is verified on SQLite. Cross-path tag lock ordering is verified on PostgreSQL. The embedded cross-owner Category hierarchy contention case also passed on PostgreSQL. Keep transaction-bound writes co-located. |
 
+### AI → Order
+
+[Distribution](../../crates/modules/rustok-distribution/src/ai_order.rs)
+selects the embedded Order reader only for an admitted AI/Order composition
+and enabled tenant intent. [The Order port](../../crates/modules/rustok-order/ports/src/tenant_status.rs)
+owns the tenant-wide read check and the six-field status projection. The
+request ceiling and persisted authority must independently allow tenant-wide
+access; current role and grants are resolved before the Order query. The
+contract does not add an order mutation, remote transport or a generated
+consumer.
+
+On 2026-12-20 the [embedded binding tests](../../crates/modules/rustok-distribution/src/ai_order_tests.rs)
+passed on SQLite (2/2). They use the actual Order status query, persisted RBAC
+and composition/settings readers, with a test tenant-policy reader. Test
+cases cover required owners, current tenant-wide access, own-row denial,
+cross-tenant isolation, role downgrade and revoked grants on a subsequent
+read, opt-out, disabled owners and unresolved legacy integration intent.
+The Order scope regression also passed: a tenant-wide result requires both
+authority snapshots to support it. Only the six documented fields reached
+the status consumer; no model was called. This closes the embedded read boundary, not deployment or remote
+transport. Next is AI integration admission in the Distribution queue.
+
 ### Order and dependencies
 
 P0–P9 coordinate different owners. Stages A–C below describe the engineering

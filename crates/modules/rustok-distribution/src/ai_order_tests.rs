@@ -311,6 +311,22 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
     assert_eq!(read().await.unwrap_err().code, "ai_order.status_disabled");
     set_intent("enabled").await;
     assert!(read().await.is_ok());
+    let request_actor = Uuid::parse_str(&actor.id).unwrap();
+    let change_role = |slug: &str| {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE roles SET slug = ? WHERE id IN (SELECT role_id FROM user_roles WHERE user_id = ?)",
+            [slug.to_owned().into(), request_actor.into()],
+        ))
+    };
+    change_role("customer").await.unwrap();
+    assert_eq!(
+        read().await.unwrap_err().code,
+        "ai_order.status_permission_denied",
+        "the live role restriction applies even if the request still carries read permission"
+    );
+    change_role("manager").await.unwrap();
+    assert!(read().await.is_ok());
     db.execute_unprepared("DELETE FROM role_permissions")
         .await
         .unwrap();

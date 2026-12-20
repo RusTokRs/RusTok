@@ -64,23 +64,67 @@ impl TenantOrderStatusReadPort for EmbeddedTenantOrderStatusReader {
                 PortError::validation("order.invalid_tenant", "A valid tenant is required")
             })?;
         let authority = self.authority.0.read(tenant, user, true).await?;
-        if !has_effective_permission(&authority.permissions, &required) {
-            return Err(deny());
-        }
         let role = authority
             .role_slug
             .as_deref()
             .and_then(|slug| slug.parse::<UserRole>().ok())
             .unwrap_or(UserRole::Customer);
-        let scope = SecurityContext::from_permissions(
-            role,
-            Some(user),
-            admitted_permissions.iter().copied(),
-        )
-        .get_scope(required.resource, required.action);
-        if scope != PermissionScope::All {
+        if !has_tenant_wide_order_scope(role, user, admitted_permissions, &authority.permissions) {
             return Err(deny());
         }
         self.status.read_order_status(context, request).await
+    }
+}
+
+fn has_tenant_wide_order_scope(
+    role: UserRole,
+    user: Uuid,
+    admitted: &[Permission],
+    persisted: &[Permission],
+) -> bool {
+    let required = Permission::ORDERS_READ;
+    // A caller's ceiling and current RBAC must each independently authorize
+    // tenant-wide access. A revoked staff grant must not survive as scope.
+    [admitted, persisted].into_iter().all(|permissions| {
+        SecurityContext::from_permissions(role.clone(), Some(user), permissions.iter().copied())
+            .get_scope(required.resource, required.action)
+            == PermissionScope::All
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_permission_snapshots_must_support_tenant_wide_scope() {
+        let user = Uuid::new_v4();
+        let own = [Permission::ORDERS_READ];
+        let all = [Permission::new(
+            Permission::ORDERS_READ.resource,
+            rustok_api::Action::Manage,
+        )];
+        for (admitted, persisted, expected) in [
+            (&own[..], &all[..], false),
+            (&all[..], &own[..], false),
+            (&all[..], &all[..], true),
+        ] {
+            assert_eq!(
+                has_tenant_wide_order_scope(UserRole::Customer, user, admitted, persisted),
+                expected
+            );
+        }
+        assert!(has_tenant_wide_order_scope(
+            UserRole::Manager,
+            user,
+            &own,
+            &own
+        ));
+        assert!(!has_tenant_wide_order_scope(
+            UserRole::Manager,
+            user,
+            &own,
+            &[]
+        ));
     }
 }
