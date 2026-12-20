@@ -35,7 +35,9 @@ fn all_topic_list_fields_expose_the_same_typed_owner_selection() {
             .0;
         assert!(fields.contains("tagTerms: [GqlForumTopicTag!]!"), "{name}");
         assert!(
-            fields.lines().any(|line| line.trim() == "solutionReplyId: UUID"),
+            fields
+                .lines()
+                .any(|line| line.trim() == "solutionReplyId: UUID"),
             "{name} must expose an optional solution link"
         );
     }
