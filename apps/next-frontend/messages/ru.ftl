@@ -489,6 +489,7 @@ Forum-statusArchived = В архиве
 Forum-statusPending = На модерации
 Forum-solved = Решено
 Forum-jumpToSolution = К принятому ответу
+Forum-acceptedAnswer = Принятый ответ
 Forum-startDiscussion = Начать обсуждение
 Forum-subcategories = Подкатегории
 Forum-threads = тем

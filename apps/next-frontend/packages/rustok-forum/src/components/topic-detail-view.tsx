@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from '@/shared/locale/shopper-navigation';
 import { TopicTags } from './topic-tags';
 import { ThreadParentLink } from './thread-parent-link';
+import { AcceptedAnswerBadge } from './accepted-answer-badge';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
 import { forumCategoryContext, forumCategoryLink, forumReplyHref, forumTopicShareHref } from './category-route';
 import type { TopicFilterTab } from './topic-feed-selection';
@@ -617,6 +618,7 @@ function TopicDetailContent({
                       ) : <span className="text-xs text-muted-foreground">#{idx + 2}</span>}
                     </div>
 
+                    <AcceptedAnswerBadge accepted={reply.isSolution} />
                     <ThreadParentLink parentId={reply.parentReplyId} postNumbers={postNumbers} />
                     <div data-forum-quote-body className="prose prose-sm mt-4 max-w-none text-foreground dark:prose-invert">
                       <RichTextHtml view={reply.content} contentLocale={reply.effectiveLocale} />

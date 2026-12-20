@@ -97,6 +97,19 @@ requireText(detail, "focusForumReplyPost", "topic view scrolls to the linked pos
 requireText(detail, "linkedPostUnavailable", "topic view reports an unreachable linked post after exhaustion");
 requireText(detail, "continueToLinkedPost", "topic view can resume the reply walk");
 
+// Both storefronts display the owner flag only on replies they actually receive.
+const nextApi = read("apps/next-frontend/packages/rustok-forum/src/api/forum.ts");
+requireText(nextApi, "contentPlainText status parentReplyId isSolution createdAt", "Next.js reply flag selection");
+const rustAdapter = read("crates/modules/rustok-forum/storefront/src/transport/graphql_adapter.rs");
+requireText(rustAdapter, "contentPlainText status parentReplyId isSolution createdAt", "Leptos GraphQL reply flag selection");
+const nativeAdapter = read("crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs");
+requireText(nativeAdapter, "is_solution: value.is_solution", "native reply flag mapping");
+requireText(native, "reply.is_solution.then(", "native badge is gated by the reply flag");
+requireText(threadPanel, "<AcceptedAnswerBadge accepted={reply.isSolution}", "preview shows the accepted reply");
+requireText(detail, "<AcceptedAnswerBadge accepted={reply.isSolution}", "full thread shows the accepted reply");
+const badge = read("apps/next-frontend/packages/rustok-forum/src/components/accepted-answer-badge.tsx");
+requireText(badge, "if (!accepted) return null", "regular replies have no badge");
+
 const feed = read(paths.feed);
 requireText(feed, "/forum/t/${topic.id}", "topic feed links use the canonical route prefix");
 forbidText(feed, "modules/forum/t/", "topic feed must not link a prefix the owner does not publish");

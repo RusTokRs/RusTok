@@ -73,6 +73,7 @@ export interface ForumReplyDetail {
   contentPlainText: string;
   status: string;
   parentReplyId: string | null;
+  isSolution: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -196,7 +197,7 @@ const STOREFRONT_REPLIES_QUERY = `
       items {
         id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId
         content { document html }
-        contentPlainText status parentReplyId createdAt updatedAt
+        contentPlainText status parentReplyId isSolution createdAt updatedAt
       }
     }
   }
@@ -237,7 +238,7 @@ const CREATE_REPLY_MUTATION = `
     createForumReplyWithQuotes(tenantId: $tenantId, topicId: $topicId, input: $input) {
       id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId
       content { document html }
-      contentPlainText status parentReplyId createdAt updatedAt
+      contentPlainText status parentReplyId isSolution createdAt updatedAt
     }
   }
 `;

@@ -1589,6 +1589,13 @@ fn ReplyCard(
         "forum.thread.reply",
         "Reply",
     );
+    let accepted_answer_label = reply.is_solution.then(|| {
+        t(
+            route_context.locale.as_deref(),
+            "forum.reply.acceptedAnswer",
+            "Accepted answer",
+        )
+    });
     let parent_link = reply
         .parent_reply_id
         .as_ref()
@@ -1726,6 +1733,14 @@ fn ReplyCard(
             <div class="mt-3">
                 <ForumAuthorBadge author_id />
             </div>
+            {accepted_answer_label.map(|label| view! {
+                <div class="mt-3">
+                    <span class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                        <span aria-hidden="true">"✓"</span>
+                        {label}
+                    </span>
+                </div>
+            })}
             {parent_link.map(|(href, label)| view! {
                 <a href=href class="mt-2 inline-flex text-xs text-muted-foreground hover:underline">{label}</a>
             })}

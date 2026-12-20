@@ -14,6 +14,7 @@ import { forumReplyHref } from './category-route';
 import { TopicTags } from './topic-tags';
 import { forumThreadPostNumbers, threadReplyAnchor } from './thread-outline';
 import { ThreadParentLink } from './thread-parent-link';
+import { AcceptedAnswerBadge } from './accepted-answer-badge';
 import { useTranslations } from '@rustok/next-fluent';
 import { threadPostTotal, type ThreadJump, type ThreadPostTarget } from './thread-navigation';
 import { useThreadNavigation } from './use-thread-navigation';
@@ -252,6 +253,7 @@ export function ThreadPanel({
                     </div>
                   </div>
 
+                  <AcceptedAnswerBadge accepted={reply.isSolution} />
                   <ThreadParentLink parentId={reply.parentReplyId} postNumbers={postNumbers} />
                   <div data-forum-quote-body className="mt-3">
                     <RichTextHtml

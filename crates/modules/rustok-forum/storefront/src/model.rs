@@ -315,6 +315,8 @@ pub struct ForumReplyDetail {
     pub status: String,
     #[serde(rename = "parentReplyId")]
     pub parent_reply_id: Option<String>,
+    #[serde(rename = "isSolution")]
+    pub is_solution: bool,
     #[serde(rename = "createdAt")]
     pub created_at: String,
     #[serde(rename = "updatedAt")]

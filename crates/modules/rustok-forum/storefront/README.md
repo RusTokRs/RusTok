@@ -199,3 +199,7 @@ replies section. The ordinary title link still opens the opening post.
 
 The Solved badge opens the accepted reply using the same viewer-scoped
 reply navigation and preserves the originating feed filters.
+
+The accepted reply carries a localized badge in the full thread and its
+preview. The badge follows the reply owner's flag without changing chronology
+or displaying a reply outside the current viewer's result page.

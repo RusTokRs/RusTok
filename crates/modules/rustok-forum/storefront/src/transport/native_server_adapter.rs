@@ -1044,6 +1044,7 @@ pub(super) fn map_reply(value: rustok_forum::ReplyResponse) -> ForumReplyDetail 
         content_plain_text: value.content_plain_text,
         status: value.status,
         parent_reply_id: value.parent_reply_id.map(|id| id.to_string()),
+        is_solution: value.is_solution,
         created_at: value.created_at,
         updated_at: value.updated_at,
     }
