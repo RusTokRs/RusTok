@@ -149,8 +149,25 @@ The five scoped Clippy failures in the packet above are resolved without
 lint suppressions. Three unit tests check live/already-exited subprocesses,
 a consumer error with a partially unread frame and preservation of the
 primary error. Three CLI regressions check staged invalid UTF-8 (no partial
-report), snapshot/report parity and staged hotspots. The maintainer's full Doctor package-suite result is
-still outstanding; this is not a release declaration.
+report), snapshot/report parity and staged hotspots. At this checkpoint
+the full Doctor package suite still needed verification; see the
+[release decision](#first-internal-release-decision--2026-12-20) below.
+
+### First internal release decision — 2026-12-20
+
+**Ready for internal use: code-quality scope only.** Accepted source:
+`f2fb4367c634e0893f7e6d0e08abb3f0411d60d8`. The [existing RusToK Doctor job](https://github.com/RusTokRs/RusTok/actions/runs/50614113440/job/156177052225)
+passed the full `cargo test --locked -p rustok-doctor` step and the
+separate observation-only corpus step. No workflow was triggered for this
+decision. The PR-only step was skipped on this push as expected; its
+0/1/2 behavior was exercised by the targeted PR fixture above.
+
+The accepted source contains the tested Git cleanup change
+`59fcb338aff2125895682e2b8d41b933bd9c80e2`. Between those revisions,
+Doctor, Cargo.toml, Cargo.lock, the toolchain and workflow files were
+unchanged. The scoped Clippy and smoke evidence therefore applies to
+this cut. Keep the existing PR gate and recorded rule limits; no auto-fixes,
+new rules, external publication or claim of full D00–D09 acceptance.
 
 ### Deferred, not release blockers
 
