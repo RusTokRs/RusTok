@@ -65,11 +65,12 @@ identity and the current standalone service until the cutover checks pass.
 - Data boundary owner: `digital_key`.
 - Native migrations: `m20261209_000001_create_digital_key_stock`,
   `m20261210_000001_add_invoice_sales_channel`,
-  `m20261210_000002_add_invoice_paid_at`, and
+  `m20261210_000002_add_invoice_paid_at`,
   `m20261212_000002_create_digital_key_unit_disclosures`,
-  `m20261219_000002_create_digital_key_posting_queue`, and
-  `m20261219_000003_create_digital_key_financial_facts`, and
-  `m20261220_000002_create_digital_key_settlements` (additive, pre-activation).
+  `m20261219_000002_create_digital_key_posting_queue`,
+  `m20261219_000003_create_digital_key_financial_facts`,
+  `m20261220_000002_create_digital_key_settlements`, and
+  `m20261220_000004_create_digital_key_chargebacks` (additive, pre-activation).
 - Rollback eligibility: `DeniedMaintenanceOnly`. Disabling the optional
   feature preserves data. Destructive schema rollback is denied.
 - Recovery invariants: retain the deployment keyring, fingerprint secret,
@@ -100,7 +101,7 @@ identity and the current standalone service until the cutover checks pass.
   | Purchase | Supplier party, supplier document number and date, and a document line reference distinct from the free-text source and import timestamp. |
   | Sale | External product/SKU if different from the pool, payment or capture ID, sale currency, and exact amounts per digital invoice line, including discount and tax when applicable. An order total alone does not identify the digital share of a mixed order. |
   | Settlement | [Intake and read contract](../CRATE_API.md#confirmed-settlement-allocation) for one confirmed same-currency payout line per capture, with exact gross, fees and net. [Explicit journal posting](../CRATE_API.md#explicit-settlement-posting) links to the original capture and writes net and fees atomically. Still open: real statement source, split/FX allocations and deployment acceptance. |
-  | Refund and chargeback | External event or credit memo ID, original invoice and line, quantity or amount refunded, currency, date and outcome. An issued secret remains issued even when the financial event is reversed. |
+  | Refund and chargeback | Refunds use the stored original capture. [Confirmed chargeback intake](../CRATE_API.md#confirmed-chargeback-evidence) accepts provider-debited principal for the original capture and shares its refund cap. Still open: real provider evidence, Accounting posting, recovery and fee-only events. An issued key remains issued. |
   | Key exception | A disposition and timestamp for supplier revocation, replacement or quarantine, with the original and replacement unit IDs when applicable. Customer activation requires evidence from the issuer. |
   | Reconciliation | Effective transaction date distinct from journal posting time, linked entries by source event, and the posting or reversal outcome. |
 
@@ -153,8 +154,10 @@ identity and the current standalone service until the cutover checks pass.
   The manual linked-refund command
   is verified through the Distribution fixture on SQLite and PostgreSQL:
   permission gates, missing-rule retry, exact amount, replay, cumulative
-  balance and incompatible storno. Chargeback accounting still needs its own
-  evidence and rules. The stock-cost queue handles
+  balance and incompatible storno. Chargeback evidence is stored separately;
+  SQLite and PostgreSQL cover exact replay and the shared limit, and PostgreSQL
+  races a refund against a chargeback. Chargeback journal posting, debit
+  recovery and provider import remain open. The stock-cost queue handles
   receipts and issues; neither movement proves revenue, settlement or refund.
 - Rerun the full host pilot for the new posting queue migration and settings
   binding before enabling it in a deployment. Existing SQLite and PostgreSQL

@@ -1257,3 +1257,253 @@ async fn check_settlement((db, vault, tenant, other): (DatabaseConnection, Vault
         .unwrap();
     assert_eq!(jobs.try_get_by::<i64, _>("n").unwrap(), 0);
 }
+
+#[tokio::test]
+async fn chargeback_and_refund_share_the_captured_principal() {
+    check_chargebacks(setup().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an empty, disposable PostgreSQL database"]
+async fn postgres_chargeback_and_refund_share_the_captured_principal() {
+    let url = std::env::var("RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL")
+        .expect("disposable PostgreSQL required");
+    let db = Database::connect(url).await.unwrap();
+    assert_eq!(db.get_database_backend(), sea_orm::DbBackend::Postgres);
+    check_chargebacks(setup_on(db).await).await;
+}
+
+async fn check_chargebacks((db, vault, tenant, other): (DatabaseConnection, Vault, Uuid, Uuid)) {
+    use crate::services::{
+        chargebacks::ConfirmedChargeback,
+        financial_evidence::{FinancialEvidence, FinancialKind},
+    };
+
+    let client = Uuid::new_v4();
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut paid = invoice("chargebacks", 1);
+    paid.paid_at = Some(now);
+    paid.lines.push(InvoiceLine {
+        line_id: "2".into(),
+        pool: "GAME-2".into(),
+        quantity: 1,
+    });
+    let receipt = vault.submit(tenant, client, paid, None).await.unwrap().id;
+    let capture = |line: &'static str| {
+        vault.record_financial_evidence(
+            tenant,
+            client,
+            "1",
+            receipt,
+            FinancialEvidence {
+                kind: FinancialKind::Capture,
+                line_id: line.into(),
+                source_event: "payment-1".into(),
+                source_line: line.into(),
+                occurred_at: now,
+                currency: "USD".into(),
+                amount_minor: 100,
+                quantity: Some(1),
+                capture_id: None,
+            },
+        )
+    };
+    let first = capture("1").await.unwrap();
+    let second = capture("2").await.unwrap();
+    let cb = ConfirmedChargeback {
+        dispute_id: "dispute-1".into(),
+        source_line: "digital-1".into(),
+        debited_at: now + 1,
+        currency: " usd ".into(),
+        principal_minor: 65,
+    };
+    let post = |capture, evidence| {
+        vault.record_chargeback(tenant, client, "1", receipt, capture, evidence)
+    };
+    let refund = |amount_minor| {
+        vault.record_financial_evidence(
+            tenant,
+            client,
+            "1",
+            receipt,
+            FinancialEvidence {
+                kind: FinancialKind::Refund,
+                line_id: "1".into(),
+                source_event: "refund-1".into(),
+                source_line: "digital-1".into(),
+                occurred_at: now + 2,
+                currency: "USD".into(),
+                amount_minor,
+                quantity: None,
+                capture_id: Some(first),
+            },
+        )
+    };
+    for (scope_tenant, scope_client, store, invoice) in [
+        (other, client, "1", receipt),
+        (tenant, Uuid::new_v4(), "1", receipt),
+        (tenant, client, "wrong", receipt),
+        (tenant, client, "1", Uuid::new_v4()),
+    ] {
+        assert!(matches!(
+            vault
+                .record_chargeback(
+                    scope_tenant,
+                    scope_client,
+                    store,
+                    invoice,
+                    first,
+                    cb.clone()
+                )
+                .await,
+            Err(DigitalKeyError::NotFound)
+        ));
+    }
+    for incompatible in [
+        ConfirmedChargeback {
+            currency: "EUR".into(),
+            ..cb.clone()
+        },
+        ConfirmedChargeback {
+            debited_at: now - 1,
+            ..cb.clone()
+        },
+        ConfirmedChargeback {
+            principal_minor: i64::MAX,
+            ..cb.clone()
+        },
+    ] {
+        assert!(matches!(
+            post(first, incompatible).await,
+            Err(DigitalKeyError::Conflict)
+        ));
+    }
+    let postgres = db.get_database_backend() == sea_orm::DbBackend::Postgres;
+    let (a, b) = if postgres {
+        tokio::join!(post(first, cb.clone()), refund(65))
+    } else {
+        (post(first, cb.clone()).await, refund(65).await)
+    };
+    let accepted = match (a, b) {
+        (Ok(accepted), Err(DigitalKeyError::Conflict)) => {
+            refund(35).await.unwrap();
+            accepted
+        }
+        (Err(DigitalKeyError::Conflict), Ok(_)) => post(
+            first,
+            ConfirmedChargeback {
+                principal_minor: 35,
+                ..cb.clone()
+            },
+        )
+        .await
+        .unwrap(),
+        results => panic!("a refund and chargeback cannot both consume 65 of 100: {results:?}"),
+    };
+    let capture = vault
+        .read_financial_evidence(tenant, receipt, first)
+        .await
+        .unwrap();
+    assert_eq!(capture.charged_back_minor + capture.refunded_minor, 100);
+    assert_eq!(
+        capture.charged_back_minor,
+        accepted.evidence.principal_minor
+    );
+    assert_eq!(accepted.evidence.currency, "USD");
+    assert_eq!(
+        accepted,
+        post(first, accepted.evidence.clone()).await.unwrap()
+    );
+    assert_eq!(
+        accepted,
+        vault
+            .read_chargeback(tenant, receipt, first, accepted.id)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        vault
+            .read_chargeback(other, receipt, first, accepted.id)
+            .await,
+        Err(DigitalKeyError::NotFound)
+    ));
+    assert!(matches!(
+        vault
+            .read_chargeback(tenant, receipt, second, accepted.id)
+            .await,
+        Err(DigitalKeyError::NotFound)
+    ));
+    assert!(matches!(
+        post(second, accepted.evidence.clone()).await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    assert!(matches!(
+        post(
+            first,
+            ConfirmedChargeback {
+                dispute_id: "another".into(),
+                principal_minor: 1,
+                ..cb.clone()
+            }
+        )
+        .await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    let next_line = ConfirmedChargeback {
+        source_line: "digital-2".into(),
+        principal_minor: 40,
+        ..cb
+    };
+    let next = if postgres {
+        let (a, b) = tokio::join!(
+            post(second, next_line.clone()),
+            post(second, next_line.clone())
+        );
+        let a = a.unwrap();
+        assert_eq!(a, b.unwrap());
+        a
+    } else {
+        post(second, next_line.clone()).await.unwrap()
+    };
+    assert!(matches!(
+        post(
+            second,
+            ConfirmedChargeback {
+                source_line: "changed".into(),
+                ..next_line.clone()
+            }
+        )
+        .await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    assert!(matches!(
+        post(
+            second,
+            ConfirmedChargeback {
+                principal_minor: 50,
+                ..next_line
+            }
+        )
+        .await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    assert_eq!(
+        next,
+        vault
+            .read_chargeback(tenant, receipt, second, next.id)
+            .await
+            .unwrap()
+    );
+    let row = db
+        .query_one_raw(statement(
+            &db,
+            "SELECT (SELECT COUNT(*) FROM digital_key_chargebacks) AS facts,
+                (SELECT COUNT(*) FROM digital_key_posting_queue) AS jobs",
+            [],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get_by::<i64, _>("facts").unwrap(), 2);
+    assert_eq!(row.try_get_by::<i64, _>("jobs").unwrap(), 0);
+}

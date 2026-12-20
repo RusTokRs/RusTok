@@ -5,6 +5,7 @@ mod m20261212_000002_create_digital_key_unit_disclosures;
 mod m20261219_000002_create_digital_key_posting_queue;
 mod m20261219_000003_create_digital_key_financial_facts;
 mod m20261220_000002_create_digital_key_settlements;
+mod m20261220_000004_create_digital_key_chargebacks;
 
 use rustok_core::{MigrationDependencyDescriptor, MigrationSource};
 use sea_orm_migration::MigrationTrait;
@@ -22,6 +23,7 @@ impl MigrationSource for DigitalKeyMigrationSource {
             Box::new(m20261219_000002_create_digital_key_posting_queue::Migration),
             Box::new(m20261219_000003_create_digital_key_financial_facts::Migration),
             Box::new(m20261220_000002_create_digital_key_settlements::Migration),
+            Box::new(m20261220_000004_create_digital_key_chargebacks::Migration),
         ]
     }
 
@@ -55,6 +57,10 @@ impl MigrationSource for DigitalKeyMigrationSource {
                 "m20261220_000002_create_digital_key_settlements",
                 vec!["m20261219_000003_create_digital_key_financial_facts"],
             ),
+            MigrationDependencyDescriptor::new(
+                "m20261220_000004_create_digital_key_chargebacks",
+                vec!["m20261220_000002_create_digital_key_settlements"],
+            ),
         ]
     }
     fn migration_safety_metadata(&self) -> Vec<rustok_core::MigrationSafetyMetadata> {
@@ -66,6 +72,7 @@ impl MigrationSource for DigitalKeyMigrationSource {
             "m20261219_000002_create_digital_key_posting_queue",
             "m20261219_000003_create_digital_key_financial_facts",
             "m20261220_000002_create_digital_key_settlements",
+            "m20261220_000004_create_digital_key_chargebacks",
         ]
         .into_iter()
         .map(|name| {

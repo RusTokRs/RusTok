@@ -228,7 +228,43 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
             assert_eq!(body["net_minor"], 950);
         }
     }
+    let chargebacks_path = format!("{fact_path}/chargebacks");
+    let chargeback = r#"{"dispute_id":"dispute-17","source_line":"row-1","debited_at":2500,"currency":"USD","principal_minor":200}"#;
+    for (client, grant, scope, expected) in [
+        (bridge.client, true, false, StatusCode::FORBIDDEN),
+        (bridge.client, false, true, StatusCode::FORBIDDEN),
+        (bridge.other_client, true, true, StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(
+            bridge
+                .request_with_financial_scope(client, &chargebacks_path, chargeback, grant, scope)
+                .await
+                .status(),
+            expected
+        );
+    }
+    let response = bridge
+        .request_with_financial_scope(bridge.client, &chargebacks_path, chargeback, true, true)
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let chargeback: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap()).unwrap();
+    let chargeback_path = format!("{chargebacks_path}/{}", chargeback["id"].as_str().unwrap());
     for (path, field, value, permissions, expected) in [
+        (
+            &chargeback_path,
+            "principal_minor",
+            200,
+            vec![Permission::DIGITAL_KEYS_READ],
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            &chargeback_path,
+            "principal_minor",
+            200,
+            vec![Permission::DIGITAL_KEYS_READ, Permission::ACCOUNTING_READ],
+            StatusCode::OK,
+        ),
         (
             &settlement_path,
             "net_minor",
@@ -293,6 +329,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
             assert_eq!(body[field], value);
             if field == "amount_minor" {
                 assert_eq!(body["line_id"], "A");
+                assert_eq!(body["charged_back_minor"], 200);
             } else {
                 assert_eq!(body["capture_id"], fact["id"]);
             }

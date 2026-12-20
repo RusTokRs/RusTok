@@ -80,6 +80,7 @@ pub(crate) struct RecordedFinancialEvidence {
     pub quantity: Option<i32>,
     pub capture_id: Option<Uuid>,
     pub refunded_minor: i64,
+    pub charged_back_minor: i64,
     pub recorded_at: i64,
 }
 
@@ -121,6 +122,7 @@ impl RecordedFinancialEvidence {
             quantity: row.try_get_by("quantity")?,
             capture_id: row.try_get_by("capture_id")?,
             refunded_minor: row.try_get_by("refunded_minor")?,
+            charged_back_minor: row.try_get_by("charged_back_minor")?,
             recorded_at: row.try_get_by("recorded_at")?,
         })
     }
@@ -174,7 +176,7 @@ impl Vault {
                 return Err(DigitalKeyError::NotFound);
             }
             let previous = tx.query_one_raw(statement(&tx,
-                "SELECT id,invoice_id,line_id,kind,source_event,source_line,occurred_at,currency,amount_minor,quantity,capture_id,refunded_minor,recorded_at
+                "SELECT id,invoice_id,line_id,kind,source_event,source_line,occurred_at,currency,amount_minor,quantity,capture_id,refunded_minor,charged_back_minor,recorded_at
                  FROM digital_key_financial_facts WHERE tenant_id=$1 AND client_id=$2 AND kind=$3 AND source_event=$4 AND source_line=$5",
                 [tenant.into(),client.into(),evidence.kind.name().into(),
                  evidence.source_event.clone().into(),evidence.source_line.clone().into()],
@@ -188,16 +190,14 @@ impl Vault {
             return Err(DigitalKeyError::Conflict);
         }
         if let Some(capture_id) = evidence.capture_id {
-            // The guard is evaluated while updating the original row: two
-            // independent refunds cannot both spend the same captured amount.
-            let updated = tx.execute_raw(statement(&tx,
-                "UPDATE digital_key_financial_facts SET refunded_minor=refunded_minor+$1
-                 WHERE tenant_id=$2 AND id=$3 AND kind='capture' AND refunded_minor <= amount_minor-$1",
-                [evidence.amount_minor.into(),tenant.into(),capture_id.into()],
-            )).await?;
-            if updated.rows_affected() != 1 {
-                return Err(DigitalKeyError::Conflict);
-            }
+            reserve_capture_debit(
+                &tx,
+                tenant,
+                capture_id,
+                evidence.amount_minor,
+                CaptureDebit::Refund,
+            )
+            .await?;
         }
         tx.commit().await?;
         Ok(id)
@@ -213,7 +213,7 @@ impl Vault {
         if !(1..=100).contains(&limit) || query.before_id.is_some_and(|id| id.is_nil()) {
             return Err(DigitalKeyError::Invalid("invalid financial evidence page"));
         }
-        let mut sql = "SELECT id,invoice_id,line_id,kind,source_event,source_line,occurred_at,currency,amount_minor,quantity,capture_id,refunded_minor,recorded_at
+        let mut sql = "SELECT id,invoice_id,line_id,kind,source_event,source_line,occurred_at,currency,amount_minor,quantity,capture_id,refunded_minor,charged_back_minor,recorded_at
                       FROM digital_key_financial_facts WHERE tenant_id=$1 AND invoice_id=$2".to_string();
         let mut values = vec![tenant.into(), invoice.into(), (i64::from(limit) + 1).into()];
         if let Some(cursor) = query.before_id {
@@ -247,10 +247,46 @@ impl Vault {
         id: Uuid,
     ) -> Result<RecordedFinancialEvidence, DigitalKeyError> {
         let row = self.db.query_one_raw(statement(&self.db,
-            "SELECT id,invoice_id,line_id,kind,source_event,source_line,occurred_at,currency,amount_minor,quantity,capture_id,refunded_minor,recorded_at
+            "SELECT id,invoice_id,line_id,kind,source_event,source_line,occurred_at,currency,amount_minor,quantity,capture_id,refunded_minor,charged_back_minor,recorded_at
              FROM digital_key_financial_facts WHERE tenant_id=$1 AND invoice_id=$2 AND id=$3",
             [tenant.into(),invoice.into(),id.into()],
         )).await?.ok_or(DigitalKeyError::NotFound)?;
         RecordedFinancialEvidence::from_row(row)
     }
+}
+
+pub(super) enum CaptureDebit {
+    Refund,
+    Chargeback,
+}
+
+/// Both kinds of debit compete on the same captured row. The insert of the
+/// source fact and this conditional update must commit or roll back together.
+pub(super) async fn reserve_capture_debit(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant: Uuid,
+    capture_id: Uuid,
+    amount_minor: i64,
+    debit: CaptureDebit,
+) -> Result<(), DigitalKeyError> {
+    let column = match debit {
+        CaptureDebit::Refund => "refunded_minor",
+        CaptureDebit::Chargeback => "charged_back_minor",
+    };
+    let sql = format!(
+        "UPDATE digital_key_financial_facts SET {column}={column}+$1
+         WHERE tenant_id=$2 AND id=$3 AND kind='capture'
+           AND $1 <= amount_minor - refunded_minor - charged_back_minor"
+    );
+    let updated = tx
+        .execute_raw(statement(
+            tx,
+            &sql,
+            [amount_minor.into(), tenant.into(), capture_id.into()],
+        ))
+        .await?;
+    if updated.rows_affected() != 1 {
+        return Err(DigitalKeyError::Conflict);
+    }
+    Ok(())
 }

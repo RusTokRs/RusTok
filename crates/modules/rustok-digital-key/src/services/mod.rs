@@ -1,6 +1,7 @@
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, Value};
 
 mod accounting;
+pub(crate) mod chargebacks;
 mod crypto;
 pub(crate) mod financial_evidence;
 mod import;

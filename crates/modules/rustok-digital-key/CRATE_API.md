@@ -205,7 +205,8 @@ the exact total for the referenced digital line, not a whole-order amount.
   across several payments or allocate charges for physical items.
 - `kind: "refund"` takes the recorded `capture_id`, not a quantity. It must
   be on the same line and currency and cannot predate the capture. Concurrent
-  partial refunds share the captured balance and cannot exceed it.
+  refunds and confirmed chargebacks share the captured balance and cannot
+  consume more than the capture in total.
 - Repeating the same kind and source event/line pair for the same bridge
   returns the original UUID if the fact is unchanged. Changed evidence is a
   conflict, not an update. Refunds do not return issued keys to stock.
@@ -215,8 +216,9 @@ A direct operator with `digital_keys:read` and `accounting:read` can read
 `GET /api/digital-keys/invoices/{id}/financial-facts/{fact_id}`. The list
 accepts `before_id` and `limit` (default 50, maximum 100). Responses are
 tenant-scoped and not cacheable. Source occurrence time and local receipt
-time are distinct. A capture's `refunded_minor` is an aggregate of accepted
-refunds, not a mutable source amount.
+time are distinct. A capture separately reports accepted refund principal
+(`refunded_minor`) and chargeback principal (`charged_back_minor`); neither
+is a mutable source amount.
 
 This API does not independently query a payment provider. Only a trusted
 adapter that has verified its source documents should receive the write scope.
@@ -285,3 +287,28 @@ A missing allocation returns 404, missing or incompatible rules return 422,
 and an unposted or reversed capture returns 409. This is a journal command,
 not a payout initiation or external statement import. The source date and
 payout-line reference stay on the stored allocation.
+
+### Confirmed chargeback evidence
+
+`POST /api/digital-keys/invoices/{id}/financial-facts/{capture_id}/chargebacks`
+records principal already debited by the payment provider for a single
+digital line. The bridge needs the `digital_keys:update` scope and permission
+and must own the invoice in its bound store. Supply the provider's stable
+`dispute_id`, a stable precise `source_line`, `debited_at` as UTC Unix
+milliseconds, the capture's `currency`, and the positive `principal_minor`
+from the provider's confirmed debit. A debit cannot predate the capture.
+Only one confirmed debit per dispute and capture is supported. A dispute
+covering multiple captures needs a distinct source allocation for each one.
+
+An identical source replay returns the same record; a changed amount or
+source identity conflict returns 409. The evidence and the capture's debit
+counter commit together. Refund and chargeback principal share the same
+cap, so neither command can consume principal that the other has already
+used. The endpoint does not admit opened disputes, recoveries, fee-only
+adjustments or a guessed share of an order total.
+
+A direct operator with `digital_keys:read` and `accounting:read` can read an
+accepted record with
+`GET /api/digital-keys/invoices/{id}/financial-facts/{capture_id}/chargebacks/{chargeback_id}`.
+Both responses are non-cacheable. Recording evidence does not reverse
+delivery, move stock, create a journal entry, or contact the payment provider.
