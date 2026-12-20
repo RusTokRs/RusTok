@@ -13,6 +13,33 @@ existing PR gate. It does not mean finishing all D00–D09, shipping Code
 Security, or publishing to an external package registry. The existing
 [scope decision](#scope-decision-code-quality-only) still governs.
 
+### What Doctor is for
+
+Doctor finds costly or risky shortcuts in code changes, including agent-written
+changes, that make a build or a review look clean without solving the underlying
+problem. Working, safe, efficient code is not a finding just because it looks
+rough. Prioritize three kinds of evidence:
+
+- **Correctness:** a change discards an error or meaningful result, substitutes
+  a success or default value for a failure, or removes a check the surrounding
+  code relies on. Show the lost behavior, not just the presence of
+  `unwrap`, `let _`, a fallback, or a lint allowance.
+- **Performance:** a change shifts avoidable work into a hot path, repeats
+  I/O or computation, or materializes much more data than the caller uses.
+  Look for needless order-of-magnitude slowdowns (including 10–100× cases),
+  not style polish or an assumed multiplier. Claim a slowdown only from a
+  representative before/after measurement with the same inputs and equivalent
+  required behavior. Without that measurement, report the extra work as a
+  review lead, not as a timing claim.
+- **Safety:** flag concrete, locally supported evidence that an existing
+  protection or language/library guarantee was lost. Do not infer business
+  policy, claim an application is safe from a clean report, or make the separate
+  Code Security redesign a prerequisite for this release.
+
+Report what changed, where it matters, and the supporting evidence. The
+reviewer decides what to fix. Do not auto-rewrite scanned code or duplicate
+what pinned rustc, Clippy, or formatting already report.
+
 ### What already works
 
 - Standalone, library and xtask use the same scanner. The default CLI reports
@@ -42,7 +69,12 @@ Security, or publishing to an external package registry. The existing
    CLI/xtask parity, one- versus multi-worker output, Git selection and PR
    exit codes (0/1/2), malformed input and a representative wide source.
    Reuse existing fixtures and historical evidence instead of replaying every
-   case or touching Product. Record the scoped format/Clippy/remediation
+   case or touching Product. Replay a small batch of real historical changes
+   outside Product: pair a confirmed shortcut with an equivalent valid fix or
+   intentional exception. Record what Doctor caught or missed beyond pinned
+   rustc/Clippy, what it left alone, and which claims are unverified. Keep
+   no-signal results in the plan rather than repeating the same search.
+   Record the scoped format/Clippy/remediation
    results required by the [verification contract](#verification-contract) or
    the exact outstanding gap. Record one comparable release-build measurement
    (wall time and peak RSS by worker count); set a threshold only if supported
