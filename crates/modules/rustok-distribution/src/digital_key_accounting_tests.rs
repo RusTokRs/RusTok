@@ -646,6 +646,203 @@ async fn verify_posting(db: DatabaseConnection) {
             .unwrap();
         assert_eq!(summary.entries.len(), 1);
     }
+    verify_line_capture_accounting(&db, &app, &journal, tenant, other_tenant, operator, invoice)
+        .await;
+}
+
+async fn verify_line_capture_accounting(
+    db: &DatabaseConnection,
+    app: &Router,
+    journal: &AccountingJournalService,
+    tenant: Uuid,
+    other_tenant: Uuid,
+    operator: Uuid,
+    invoice: Uuid,
+) {
+    let capture = Uuid::new_v4();
+    let refund = Uuid::new_v4();
+    insert_fixture(db,
+        "INSERT INTO digital_key_financial_facts
+          (tenant_id,id,client_id,invoice_id,line_id,kind,source_event,source_line,
+           occurred_at,recorded_at,currency,amount_minor,quantity,refunded_minor)
+         SELECT tenant_id,$1,client_id,id,'1','capture','capture-001','digital-line',1,2,'EUR',731,1,100
+         FROM digital_key_invoices WHERE tenant_id=$2 AND id=$3",
+        [capture.into(),tenant.into(),invoice.into()],
+    ).await;
+    insert_fixture(
+        db,
+        "INSERT INTO digital_key_financial_facts
+          (tenant_id,id,client_id,invoice_id,line_id,kind,source_event,source_line,
+           occurred_at,recorded_at,currency,amount_minor,capture_id)
+         SELECT tenant_id,$1,client_id,id,'1','refund','refund-001','digital-line',2,3,'EUR',100,$2
+         FROM digital_key_invoices WHERE tenant_id=$3 AND id=$4",
+        [refund.into(), capture.into(), tenant.into(), invoice.into()],
+    )
+    .await;
+    let post = |tenant, actor, invoice, fact, permissions| {
+        send(
+            app,
+            tenant,
+            actor,
+            permissions,
+            Request::post(format!(
+                "/api/digital-keys/invoices/{invoice}/financial-facts/{fact}/post"
+            )),
+        )
+    };
+    let grants = || {
+        vec![
+            Permission::DIGITAL_KEYS_EXECUTE,
+            Permission::ACCOUNTING_UPDATE,
+        ]
+    };
+    assert_eq!(
+        post(
+            tenant,
+            operator,
+            invoice,
+            capture,
+            vec![Permission::DIGITAL_KEYS_EXECUTE]
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(
+            tenant,
+            operator,
+            invoice,
+            capture,
+            vec![Permission::ACCOUNTING_UPDATE]
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(other_tenant, operator, invoice, capture, grants())
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        post(tenant, operator, Uuid::new_v4(), capture, grants())
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        post(tenant, operator, invoice, refund, grants()).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        post(tenant, operator, invoice, capture, grants()).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let context = |key| {
+        PortContext::new(tenant.to_string(), PortActor::service("fixture"), "en", key)
+            .with_idempotency_key(key)
+            .with_deadline(Duration::from_secs(5))
+    };
+    let query = || JournalListQuery {
+        document_type: Some("digital_key_financial".into()),
+        ..Default::default()
+    };
+    assert!(
+        journal
+            .list_transactions(context("read"), query())
+            .await
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    for (code, account_type) in [
+        ("payment-clearing", AccountType::Asset),
+        ("digital-clearing", AccountType::Liability),
+    ] {
+        journal
+            .create_account(
+                context(code),
+                CreateAccountInput {
+                    code: code.into(),
+                    name: code.into(),
+                    account_type,
+                    currency_code: None,
+                    track_party: None,
+                    track_contract: None,
+                    track_item: None,
+                    track_warehouse: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    journal
+        .create_posting_rule(
+            context("digital-capture-rule"),
+            PostingRule {
+                document_type: "digital_key_financial".into(),
+                operation_type: "capture".into(),
+                debit_account_code: "payment-clearing".into(),
+                credit_account_code: "digital-clearing".into(),
+                description_template: None,
+            },
+        )
+        .await
+        .unwrap();
+    let (status, body) = if db.get_database_backend() == sea_orm::DbBackend::Postgres {
+        let (one, two) = tokio::join!(
+            post(tenant, operator, invoice, capture, grants()),
+            post(tenant, operator, invoice, capture, grants())
+        );
+        assert_eq!(one, two);
+        one
+    } else {
+        post(tenant, operator, invoice, capture, grants()).await
+    };
+    assert_eq!(status, StatusCode::OK);
+    let journal_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        post(tenant, Uuid::new_v4(), invoice, capture, grants()).await,
+        (status, body)
+    );
+    let entry = journal
+        .read_transaction(context("read"), journal_id)
+        .await
+        .unwrap();
+    assert_eq!(entry.document_id, Some(capture));
+    assert_eq!(entry.initiated_by_user_id, Some(operator));
+    assert_eq!(entry.postings.len(), 2);
+    assert!(
+        entry
+            .postings
+            .iter()
+            .all(|line| line.amount_minor == 731 && line.currency_code == "EUR")
+    );
+    assert!(
+        entry
+            .postings
+            .iter()
+            .any(|line| line.account_code == "payment-clearing"
+                && line.direction == PostingDirection::Debit)
+    );
+    assert!(
+        entry
+            .postings
+            .iter()
+            .any(|line| line.account_code == "digital-clearing"
+                && line.direction == PostingDirection::Credit)
+    );
+    assert_eq!(
+        journal
+            .list_transactions(context("read"), query())
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
 }
 
 struct AutoStockSettings(AtomicBool);

@@ -35,7 +35,7 @@ use crate::{
     integrations::DocumentPostingProvider,
     ports::StockOperation,
     services::{
-        Crypto, MAX_IMPORT_BYTES, StockPostingError, Vault,
+        AccountingPostingError, Crypto, MAX_IMPORT_BYTES, Vault,
         financial_evidence::{
             FinancialEvidence, FinancialEvidencePage, FinancialEvidenceQuery,
             RecordedFinancialEvidence,
@@ -127,6 +127,10 @@ fn router(state: HttpState) -> Router {
         .route(
             "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}",
             get(read_financial_evidence),
+        )
+        .route(
+            "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}/post",
+            post(post_financial_capture),
         )
         .route("/api/digital-keys/invoices/{id}/reject", post(reject))
         .route("/api/digital-keys/invoices/{id}/approve", post(approve))
@@ -916,6 +920,39 @@ async fn stock_posting_status(
     Ok(Json(status))
 }
 
+async fn post_financial_capture(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path((invoice, fact)): Path<(Uuid, Uuid)>,
+) -> HttpResult<Json<Receipt>> {
+    let (initiated_by, view) = state
+        .admit_with_policy(
+            &tenant,
+            &auth,
+            principal,
+            Access::Operator(Permission::DIGITAL_KEYS_EXECUTE),
+            &headers,
+        )
+        .await?;
+    let accounting = accounting_for_post(&state, &auth, &view)?;
+    let id = state
+        .vault
+        .post_capture_to_accounting(
+            accounting,
+            tenant.id,
+            invoice,
+            fact,
+            initiated_by,
+            &tenant.default_locale,
+        )
+        .await
+        .map_err(accounting_post_error)?;
+    Ok(Json(Receipt { id }))
+}
+
 async fn post_stock(
     State(state): State<HttpState>,
     tenant: TenantContext,
@@ -933,6 +970,27 @@ async fn post_stock(
             &headers,
         )
         .await?;
+    let accounting = accounting_for_post(&state, &auth, &view)?;
+    let journal_id = state
+        .vault
+        .post_stock_document(
+            accounting,
+            tenant.id,
+            operation,
+            id,
+            Some(initiated_by),
+            &tenant.default_locale,
+        )
+        .await
+        .map_err(accounting_post_error)?;
+    Ok(Json(Receipt { id: journal_id }))
+}
+
+fn accounting_for_post<'a>(
+    state: &'a HttpState,
+    auth: &AuthContext,
+    view: &ModuleEffectivePolicyView,
+) -> HttpResult<&'a dyn AccountingDocumentPostingPort> {
     if !has_effective_permission(&auth.permissions, &Permission::ACCOUNTING_UPDATE) {
         return Err(deny());
     }
@@ -943,42 +1001,32 @@ async fn post_stock(
             "Accounting is not selected",
         )
     })?;
-    if !enabled(&view, "accounting") {
+    if !enabled(view, "accounting") {
         return Err(deny());
     }
-    let journal_id = state
-        .vault
-        .post_stock_document(
-            accounting.as_ref(),
-            tenant.id,
-            operation,
-            id,
-            Some(initiated_by),
-            &tenant.default_locale,
-        )
-        .await
-        .map_err(|failure| {
-            let failure = match failure {
-                StockPostingError::Source(failure) => return error(failure),
-                StockPostingError::Owner(failure) => failure,
-            };
-            let (status, message) = match failure.kind {
-                PortErrorKind::NotFound | PortErrorKind::Validation => (
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Accounting could not apply the tenant posting rule",
-                ),
-                PortErrorKind::Conflict => (
-                    StatusCode::CONFLICT,
-                    "The accounting posting conflicts with the existing journal",
-                ),
-                _ => (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Accounting could not complete the posting",
-                ),
-            };
-            HttpError::new(status, "DIGITAL_KEYS_ACCOUNTING", message)
-        })?;
-    Ok(Json(Receipt { id: journal_id }))
+    Ok(accounting.as_ref())
+}
+
+fn accounting_post_error(failure: AccountingPostingError) -> HttpError {
+    let failure = match failure {
+        AccountingPostingError::Source(failure) => return error(failure),
+        AccountingPostingError::Owner(failure) => failure,
+    };
+    let (status, message) = match failure.kind {
+        PortErrorKind::NotFound | PortErrorKind::Validation => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Accounting could not apply the tenant posting rule",
+        ),
+        PortErrorKind::Conflict => (
+            StatusCode::CONFLICT,
+            "The accounting posting conflicts with the existing journal",
+        ),
+        _ => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Accounting could not complete the posting",
+        ),
+    };
+    HttpError::new(status, "DIGITAL_KEYS_ACCOUNTING", message)
 }
 
 fn deny() -> HttpError {

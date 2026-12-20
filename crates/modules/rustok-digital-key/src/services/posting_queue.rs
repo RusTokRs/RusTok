@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{error::DigitalKeyError, integrations::DocumentPostingProvider, ports::StockOperation};
 
-use super::{StockPostingError, Vault, statement};
+use super::{AccountingPostingError, Vault, statement};
 
 const WORKER: &str = "digital_key_stock_posting";
 const SETTING: &str = "auto_post_stock";
@@ -398,15 +398,15 @@ impl PostingWorker {
             .await
         {
             Ok(journal) => journal,
-            Err(StockPostingError::Source(DigitalKeyError::Invalid(
+            Err(AccountingPostingError::Source(DigitalKeyError::Invalid(
                 "this stock movement has no accounting amount",
             ))) => {
                 return Ok(ModuleWorkOutcome::Rejected {
                     message: "no_accounting_amount".into(),
                 });
             }
-            Err(StockPostingError::Source(_)) => return Ok(retry("stock_unavailable")),
-            Err(StockPostingError::Owner(error)) => {
+            Err(AccountingPostingError::Source(_)) => return Ok(retry("stock_unavailable")),
+            Err(AccountingPostingError::Owner(error)) => {
                 return Ok(match error.kind {
                     PortErrorKind::Conflict => ModuleWorkOutcome::Rejected {
                         message: "posting_conflict".into(),

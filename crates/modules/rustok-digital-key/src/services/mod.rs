@@ -7,7 +7,7 @@ mod import;
 mod invoices;
 pub(crate) mod posting_queue;
 mod stock;
-pub(crate) use accounting::StockPostingError;
+pub(crate) use accounting::AccountingPostingError;
 
 pub(crate) use crypto::Crypto;
 pub(crate) use import::MAX_IMPORT_BYTES;

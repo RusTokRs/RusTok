@@ -82,7 +82,10 @@ identity and the current standalone service until the cutover checks pass.
   [line evidence API](../CRATE_API.md#sale-and-refund-evidence). It accepts a
   paid digital line's exact capture and partial refunds, validates tenant,
   store and OAuth client, and stores them without touching inventory or
-  Accounting. Both PostgreSQL and SQLite exercise source replay, line and
+  Accounting on intake. A separate [explicit capture posting command](../CRATE_API.md#explicit-capture-posting)
+  uses a tenant-configured financial clearing rule and the stored capture UUID.
+  No external adapter is needed to exercise that contract.
+  Both PostgreSQL and SQLite exercise source replay, line and
   currency isolation, and the total refunded bound; the PostgreSQL scenario
   races two partial refunds. The existing fulfillment payload does not supply
   these facts. Magento's current adapter records a paid timestamp only in its
@@ -136,7 +139,9 @@ identity and the current standalone service until the cutover checks pass.
     references and status only.
 - Reconcile captured minor units against provider documents before admitting
   **financial** facts to Accounting. The owner inbox is not a journal and
-  intentionally does not trigger a posting. The stock-cost queue already handles receipts
+  intentionally does not trigger a posting. Refund and settlement postings
+  need separate rules and, for refunds, an explicit link to the original
+  posted capture; do not treat a partial refund as a full reversal. The stock-cost queue already handles receipts
   and issues; neither movement proves revenue, settlement or refund.
 - Rerun the full host pilot for the new posting queue migration and settings
   binding before enabling it in a deployment. Existing SQLite and PostgreSQL

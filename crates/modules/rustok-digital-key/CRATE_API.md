@@ -220,5 +220,26 @@ refunds, not a mutable source amount.
 
 This API does not independently query a payment provider. Only a trusted
 adapter that has verified its source documents should receive the write scope.
-It does not enqueue a financial posting; tax, discounts, settlements and
-chargebacks need their own source evidence and acceptance.
+Recording evidence does not enqueue a financial posting. Tax, discounts,
+settlements and chargebacks need their own source evidence and acceptance.
+
+### Explicit capture posting
+
+`POST /api/digital-keys/invoices/{id}/financial-facts/{fact_id}/post` takes
+no posting parameters. A direct operator needs `digital_keys:execute` and
+`accounting:update`, with both modules enabled and a selected Accounting
+provider. The route reads the tenant's capture from the exact receipt and
+sends the stored gross minor units and currency to Accounting's published
+document port. The tenant must provision a separate
+`digital_key_financial / capture` clearing rule. No stock, revenue,
+tax, or settlement rule is substituted. Accounting owns the posting time;
+the source occurrence timestamp remains on the evidence.
+
+The request returns the committed journal UUID. Accounting records the
+financial fact UUID as the document ID. Replaying a request, including after
+a lost response, returns the same journal UUID and retains the first
+initiator. A missing rule does not commit a journal. The capture posts its
+original amount; refunds, including partial refunds, are not netted into
+it and cannot use this endpoint. No receipt, refund balance or stock
+movement is modified. No automation or external source integration is
+enabled by this route.

@@ -76,12 +76,62 @@ impl Vault {
     }
 }
 
-pub(crate) enum StockPostingError {
+pub(crate) enum AccountingPostingError {
     Source(DigitalKeyError),
     Owner(PortError),
 }
 
 impl Vault {
+    /// One explicitly approved clearing posting per stored capture fact.
+    pub(crate) async fn post_capture_to_accounting(
+        &self,
+        provider: &dyn AccountingDocumentPostingPort,
+        tenant: Uuid,
+        invoice_id: Uuid,
+        fact_id: Uuid,
+        initiated_by: Uuid,
+        locale: &str,
+    ) -> Result<Uuid, AccountingPostingError> {
+        let fact = self
+            .read_financial_evidence(tenant, invoice_id, fact_id)
+            .await
+            .map_err(AccountingPostingError::Source)?;
+        if fact.kind != "capture" {
+            return Err(AccountingPostingError::Source(DigitalKeyError::Invalid(
+                "only a recorded capture can be posted by this operation",
+            )));
+        }
+        let key = format!("digital_key_financial:capture:{}", fact.id);
+        let context = PortContext::new(
+            tenant.to_string(),
+            PortActor::service("digital_key"),
+            locale,
+            &key,
+        )
+        .with_idempotency_key(key)
+        .with_deadline(std::time::Duration::from_secs(5));
+        provider
+            .post_document(
+                context,
+                PostingRuleRequest {
+                    document_type: "digital_key_financial".into(),
+                    operation_type: "capture".into(),
+                    document_id: fact.id,
+                    amounts: vec![PostingRuleAmount {
+                        amount_minor: fact.amount_minor,
+                        currency_code: fact.currency,
+                        party_id: None,
+                        contract_id: None,
+                        item_id: None,
+                        warehouse_id: None,
+                    }],
+                },
+                Some(initiated_by),
+            )
+            .await
+            .map_err(AccountingPostingError::Owner)
+    }
+
     /// Manual and automatic posting use the same owner request and replay identity.
     pub(crate) async fn post_stock_document(
         &self,
@@ -91,11 +141,11 @@ impl Vault {
         id: Uuid,
         initiated_by: Option<Uuid>,
         locale: &str,
-    ) -> Result<Uuid, StockPostingError> {
+    ) -> Result<Uuid, AccountingPostingError> {
         let amounts = self
             .posting_amounts(tenant, operation, id)
             .await
-            .map_err(StockPostingError::Source)?;
+            .map_err(AccountingPostingError::Source)?;
         let operation = operation.operation_type();
         let key = format!("digital_key:{operation}:{id}");
         let context = PortContext::new(
@@ -125,6 +175,6 @@ impl Vault {
         provider
             .post_document(context, request, initiated_by)
             .await
-            .map_err(StockPostingError::Owner)
+            .map_err(AccountingPostingError::Owner)
     }
 }
