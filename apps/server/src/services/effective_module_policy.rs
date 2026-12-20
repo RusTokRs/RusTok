@@ -438,7 +438,7 @@ impl rustok_product::services::catalog::ProductAttachedValuesWriteAdmission
     }
 }
 
-#[cfg(all(test, feature = "mod-product"))]
+#[cfg(all(test, feature = "mod-product", feature = "mod-flex"))]
 #[tokio::test]
 async fn product_flex_write_admission_checks_both_live_module_decisions() {
     use crate::models::{_entities::tenant_modules, tenants};

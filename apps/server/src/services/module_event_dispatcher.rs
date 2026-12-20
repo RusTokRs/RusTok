@@ -2444,6 +2444,7 @@ mod lifecycle_tests {
         ctx.shared_insert(Arc::new(EventRuntime {
             delivery_profile: EventDeliveryProfile::Outbox,
             iggy_mode: None,
+            iggy_consumer_runtime: None,
             transport,
             listener_bus: MemoryTransport::with_capacity(8).event_bus(),
             relay_config: None,
