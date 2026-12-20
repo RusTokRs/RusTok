@@ -1140,7 +1140,11 @@ fn staged_batch_invalid_utf8_fails_without_a_partial_report() {
         let output = doctor(root, args);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
         assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains("b.rs: invalid utf-8"));
+        let error = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        assert!(
+            error.contains("b.rs:") && error.contains("utf-8"),
+            "{error}"
+        );
     }
 }
 
@@ -3271,6 +3275,11 @@ fn hotspots_measure_staged_contents() {
     for file in ["a.rs", "b.rs"] {
         fs::write(root.join(file), source).unwrap();
     }
+    fs::write(
+        root.join("aaa.rs"),
+        format!("{}fn end() {{}}", "// Данные\r\n".repeat(8193)),
+    )
+    .unwrap();
     fs::write(root.join("tests/example.rs"), "fn test_fixture() {}\n").unwrap();
     fs::write(root.join("empty.rs"), "").unwrap();
     fs::write(
@@ -3286,14 +3295,15 @@ fn hotspots_measure_staged_contents() {
     let output = doctor(root, &["hotspots", "--staged", "--json"]);
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["selected_files"], 6);
-    assert_eq!(report["ranked_files"], 4);
+    assert_eq!(report["selected_files"], 7);
+    assert_eq!(report["ranked_files"], 5);
     assert_eq!(report["excluded_generated"], 1);
     assert_eq!(report["excluded_vendor"], 1);
     assert_eq!(
         report["files"],
         json!([
-            {"file": "a.rs", "lines": 3, "kind": "source"},
+            {"file": "aaa.rs", "lines": 8194, "kind": "source"},
+        {"file": "a.rs", "lines": 3, "kind": "source"},
             {"file": "b.rs", "lines": 3, "kind": "source"},
             {"file": "tests/example.rs", "lines": 1, "kind": "test"},
             {"file": "empty.rs", "lines": 0, "kind": "source"}

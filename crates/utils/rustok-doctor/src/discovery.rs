@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
@@ -682,19 +682,46 @@ impl<'a> SourceReader<'a> {
     pub(crate) fn read(&mut self, target: &Target) -> Result<String, String> {
         let result = (|| {
             let bytes = if let Some(blob) = &target.blob {
-                if self.batch.is_none() {
-                    self.batch = Some(GitBlobBatch::start(self.root)?);
-                }
-                self.batch
-                    .as_mut()
-                    .ok_or("missing Git batch reader")?
-                    .read(blob)?
+                self.read_blob(blob, |input| {
+                    let mut bytes = Vec::new();
+                    input.read_to_end(&mut bytes)?;
+                    Ok(bytes)
+                })?
             } else {
                 fs::read(self.root.join(&target.path)).map_err(|error| error.to_string())?
             };
             String::from_utf8(bytes).map_err(|error| error.to_string())
         })();
         result.map_err(|error| format!("{}: {error}", target.path.display()))
+    }
+
+    pub(crate) fn with_source<T>(
+        &mut self,
+        target: &Target,
+        consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
+    ) -> Result<T, String> {
+        let result = if let Some(blob) = &target.blob {
+            self.read_blob(blob, consume)
+        } else {
+            fs::File::open(self.root.join(&target.path))
+                .and_then(|file| consume(&mut BufReader::new(file)))
+                .map_err(|error| error.to_string())
+        };
+        result.map_err(|error| format!("{}: {error}", target.path.display()))
+    }
+
+    fn read_blob<T>(
+        &mut self,
+        blob: &str,
+        consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
+    ) -> Result<T, String> {
+        if self.batch.is_none() {
+            self.batch = Some(GitBlobBatch::start(self.root)?);
+        }
+        self.batch
+            .as_mut()
+            .ok_or("missing Git batch reader")?
+            .read(blob, consume)
     }
 
     pub(crate) fn finish(self) -> Result<(), String> {
@@ -728,7 +755,11 @@ impl GitBlobBatch {
         })
     }
 
-    fn read(&mut self, oid: &str) -> Result<Vec<u8>, String> {
+    fn read<T>(
+        &mut self,
+        oid: &str,
+        consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
+    ) -> Result<T, String> {
         // Only full object IDs from the index/tree go on the batch request stream.
         if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("invalid Git blob object ID".to_owned());
@@ -754,22 +785,19 @@ impl GitBlobBatch {
             }
             _ => return Err(format!("unexpected Git batch header for blob {oid}")),
         };
-        // Size, rather than a line separator, frames the content. Do not
-        // reserve from the header; grow the buffer only as bytes arrive.
-        let mut bytes = Vec::new();
-        let len = (&mut self.output)
-            .take(size)
-            .read_to_end(&mut bytes)
-            .map_err(io_error)?;
-        let mut separator = [0];
-        if len as u64 != size {
+        // A consumer sees only this blob. Require its entire declared payload
+        // before consuming the separator or allowing another request.
+        let mut frame = (&mut self.output).take(size);
+        let value = consume(&mut frame).map_err(io_error)?;
+        if frame.limit() != 0 {
             return Err(format!("incomplete Git blob {oid}"));
         }
+        let mut separator = [0];
         self.output.read_exact(&mut separator).map_err(io_error)?;
         if separator != [b'\n'] {
             return Err(format!("invalid Git batch separator for blob {oid}"));
         }
-        Ok(bytes)
+        Ok(value)
     }
 
     fn finish(mut self) -> Result<(), String> {

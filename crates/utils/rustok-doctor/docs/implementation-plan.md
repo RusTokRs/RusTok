@@ -997,6 +997,24 @@ tests passed. The added regression verifies empty files and rejects
 invalid UTF-8 after a generated header without publishing a partial
 ranking. No application sources were scanned or changed.
 
+#### Production rollout: stream staged blobs in hotspots
+
+Input main: `5491a429eab4ed67f4cb31b9935946be953f37f8`. Reuse the
+working-tree line counter for staged blobs, passing it a buffered
+reader capped at the declared blob length. A read must consume the
+whole blob before verifying its separator and moving on. The other
+callers still read full strings using the same Git framing checks.
+
+An isolated staged snapshot contained a 40,894,483-byte Rust file
+with CRLF and no final newline, an empty file, and a short file.
+The large working-tree file had been replaced with a one-line file.
+Five interleaved debug runs produced identical JSON. Doctor's
+median peak RSS fell from 46.9 to 8.0 MiB and median wall time went
+from 152 to 126 ms; the RSS figures do not include the Git child.
+Seven focused CLI tests passed, including frame boundaries,
+invalid UTF-8 before any report, and unchanged staged and baseline
+hygiene output. No application source or CI configuration changed.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

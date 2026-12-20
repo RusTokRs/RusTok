@@ -1,5 +1,4 @@
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use crate::{discovery, report};
@@ -48,8 +47,7 @@ fn generated_header(source: &str) -> bool {
     })
 }
 
-fn measure_working_file(path: &Path) -> io::Result<(usize, bool)> {
-    let mut reader = BufReader::new(File::open(path)?);
+fn measure_source(reader: &mut dyn BufRead) -> io::Result<(usize, bool)> {
     let mut header = String::new();
     let mut lines = 0;
     while lines < GENERATED_HEADER_LINES && reader.read_line(&mut header)? != 0 {
@@ -90,15 +88,7 @@ pub(crate) fn run(
             excluded_vendor += 1;
             continue;
         }
-        let (lines, generated) = if target.blob.is_some() {
-            let source = source_reader.read(target)?;
-            let generated = generated_header(&source);
-            let lines = if generated { 0 } else { source.lines().count() };
-            (lines, generated)
-        } else {
-            measure_working_file(&root.join(&target.path))
-                .map_err(|error| format!("{}: {error}", target.path.display()))?
-        };
+        let (lines, generated) = source_reader.with_source(target, measure_source)?;
         if generated {
             excluded_generated += 1;
             continue;
