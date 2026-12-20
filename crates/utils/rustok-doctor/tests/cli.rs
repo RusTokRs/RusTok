@@ -3170,6 +3170,35 @@ fn hotspots_keeps_only_the_requested_prefix_with_stable_ties() {
 }
 
 #[test]
+fn hotspots_json_keeps_the_existing_pretty_report_bytes() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(root.join("tests/данные fixture.rs"), "fn sample() {}\n").unwrap();
+    fs::write(root.join("generated.rs"), "// @generated\n").unwrap();
+    let output = doctor(root, &["hotspots", "--path", ".", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        r#"{
+  "excluded_generated": 1,
+  "excluded_vendor": 0,
+  "files": [
+    {
+      "file": "tests/данные fixture.rs",
+      "kind": "test",
+      "lines": 1
+    }
+  ],
+  "ranked_files": 1,
+  "selected_files": 2,
+  "target": "path: ."
+}
+"#
+    );
+}
+
+#[test]
 fn hotspots_use_lexical_headers_with_the_selected_snapshot() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

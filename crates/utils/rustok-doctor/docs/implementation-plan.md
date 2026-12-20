@@ -1033,6 +1033,20 @@ Six focused CLI tests passed, including ties at the cutoff and a
 limit larger than the available list. No application source or CI
 configuration changed.
 
+#### Production rollout: stream hotspot JSON to stdout
+
+Input main: `035d2b76e3792cd9fd59053aa773e5da29bb0273`. Serialize
+the existing ranking to the buffered output using borrowed records.
+Do not build a second JSON object for every file or a complete JSON
+string. Keep field order, escaping, indentation and the final newline.
+
+On the synthetic 19,200-file repository, JSON matched byte-for-byte
+at limits of 20, 1,000 and 20,000. For the full ranking, five
+interleaved debug runs reduced median peak RSS from 44.2 to 11.3 MiB
+and median time from 398 to 296 ms on this fixture. Seven targeted
+CLI tests passed, including exact JSON bytes and output-write errors.
+No application code was scanned or changed and full CI was not run.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working
