@@ -11,8 +11,10 @@ use rustok_core::{
 };
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, SalesChannelIndexRefreshEvent};
 use rustok_index::{
-    IndexModule, PostgresSchemaRegistrationStore, SharedIndexSchemaRegistry,
-    materialize_index_source_registry, materialize_postgres_index_sources,
+    EntityName, FieldName, FieldPath, IndexModule, IndexQuery, IndexQueryPort, IndexQueryScope,
+    ModuleName, OrderDirection, OrderExpr, Pagination, PostgresSchemaRegistrationStore, SchemaRef,
+    SchemaVersion, SharedIndexSchemaRegistry, materialize_index_source_registry,
+    materialize_postgres_index_query_runtime, materialize_postgres_index_sources,
 };
 use rustok_outbox::{
     OutboxModule, OutboxRelay, OutboxTransport, SysEvents,
@@ -64,6 +66,8 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
     extensions.insert(
         materialize_index_source_registry(&extensions)?.ok_or("Index source registry missing")?,
     );
+    let query_runtime = materialize_postgres_index_query_runtime(&mut extensions, db.clone())?
+        .ok_or("Index query runtime missing")?;
     let context = ModuleEventListenerContext {
         db: db.clone(),
         extensions: &extensions,
@@ -197,8 +201,47 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
             },
         )
         .await?;
+    // The old beta revision still exists in Index and sorts first, but the
+    // current Channel snapshot must exclude it before page and exact count.
+    assert_eq!(indexed(&db, tenant, b.id).await?, Some((2, false)));
+    let name = FieldPath::new(FieldName::new("name")?);
+    let page = IndexQuery {
+        scope: IndexQueryScope {
+            tenant_id: tenant,
+            locale: None,
+        },
+        schema: SchemaRef {
+            module: ModuleName::new("rustok-channel")?,
+            entity: EntityName::new("sales_channel")?,
+            version: SchemaVersion::INITIAL,
+        },
+        fields: vec![name.clone()],
+        filter: None,
+        order_by: vec![OrderExpr {
+            field: name,
+            direction: OrderDirection::Desc,
+        }],
+        pagination: Pagination::Cursor {
+            first: 1,
+            after: None,
+        },
+        include_exact_count: true,
+    };
+    let stale = query_runtime.execute_query(page.clone()).await?;
+    assert_eq!(stale.items.len(), 1);
+    assert_eq!(stale.items[0].entity_id, a.id);
+    assert_eq!(stale.exact_count, Some(1));
+    assert!(!stale.has_more);
+    assert!(stale.next_cursor.is_none());
+
     assert_eq!(relay.process_pending_once(Some(10)).await?, 1);
     assert_eq!(indexed(&db, tenant, b.id).await?, Some((3, false)));
+    let fresh = query_runtime.execute_query(page.clone()).await?;
+    assert_eq!(fresh.items.len(), 1);
+    assert_eq!(fresh.items[0].entity_id, b.id);
+    assert_eq!(fresh.exact_count, Some(2));
+    assert!(fresh.has_more);
+    assert!(fresh.next_cursor.is_some());
 
     service.set_channel_active(tenant, b.id, false).await?;
     assert_eq!(relay.process_pending_once(Some(10)).await?, 2);
@@ -254,6 +297,9 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
         .await?;
     service.delete_channel(tenant, b.id).await?;
     assert_eq!(indexed(&db, tenant, b.id).await?, Some((4, false)));
+    let deleted_before_refresh = query_runtime.execute_query(page).await?;
+    assert!(deleted_before_refresh.items.is_empty());
+    assert_eq!(deleted_before_refresh.exact_count, Some(0));
 
     let pending = SysEvents::find()
         .filter(OutboxColumn::Status.eq(SysEventStatus::Pending))

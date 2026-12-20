@@ -207,6 +207,26 @@ both host adapters (four Distribution tests and one integrated-server test on
 2026-12-20). It does not certify PostgreSQL lock contention or a live
 deployment. Next in the queue is Product and Channel → Index.
 
+### Product and Channel → Index
+
+Product owns record and locale revisions, replay and absence. Channel owns
+channel revisions, tombstones and the generation behind identity snapshots.
+Distribution composes the owner contracts for the shared PostgreSQL snapshot;
+Index owns derived rows, query execution and delivery acknowledgement. The
+SalesChannel bridge registers its owner freshness predicate even when Product
+is not selected. A stale or deleted Channel does not affect a page or exact
+count while its old projection still exists, and a refreshed row is visible
+again once its revision matches.
+
+On 2026-12-20, two composition tests and seven disposable PostgreSQL 18 tests
+passed: Channel outbox retry and tombstone replay, same-snapshot Channel
+identity and Product convergence (including restart), Product locale absence
+under an owner change, root freshness, and linked-target filter/order/count
+parity after restarting the query runtime. This closes the embedded owner
+binding only. The standalone ProductVariant replay port is unchanged; neither
+this port nor the embedded tests authorize storefront serving across separate
+owner databases. The next queue item is Localized records → Index.
+
 ### Order and dependencies
 
 P0–P9 coordinate different owners. Stages A–C below describe the engineering

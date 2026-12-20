@@ -1,4 +1,3 @@
-use rustok_channel_ports::postgres_projection::SALES_CHANNEL_QUERY_MATERIALIZED_FRESHNESS;
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_index::{
     EntityName, ModuleName, PostgresQueryEntityAdmission, SchemaRef, SchemaVersion,
@@ -38,15 +37,6 @@ pub(crate) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core:
         "ProductVariant",
     )?;
 
-    if extensions.contains::<rustok_channel::ChannelRuntimeSelected>() {
-        register_rule(
-            extensions,
-            "channel",
-            sales_channel_schema_ref()?,
-            SALES_CHANNEL_QUERY_MATERIALIZED_FRESHNESS,
-            "SalesChannel",
-        )?;
-    }
     Ok(())
 }
 
@@ -89,15 +79,6 @@ fn product_variant_schema_ref() -> rustok_core::Result<SchemaRef> {
     )
 }
 
-fn sales_channel_schema_ref() -> rustok_core::Result<SchemaRef> {
-    schema_ref(
-        "rustok-channel",
-        "sales_channel",
-        SchemaVersion::INITIAL,
-        "SalesChannel",
-    )
-}
-
 fn schema_ref(
     module: &str,
     entity: &str,
@@ -118,6 +99,7 @@ fn schema_ref(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustok_channel_ports::postgres_projection::SALES_CHANNEL_QUERY_MATERIALIZED_FRESHNESS;
 
     #[test]
     fn product_materialized_freshness_predicate_fences_owner_and_locale_state() {

@@ -1,7 +1,7 @@
 use rustok_distribution::{build_registry, build_runtime_extensions};
 use rustok_index::{
-    EntityName, ModuleName, PostgresIndexSourceFactoryCatalog, SchemaRef, SchemaVersion,
-    SharedIndexSchemaRegistry,
+    EntityName, ModuleName, PostgresIndexQueryAdmissionCatalog, PostgresIndexSourceFactoryCatalog,
+    SchemaRef, SchemaVersion, SharedIndexSchemaRegistry,
 };
 
 #[test]
@@ -27,4 +27,23 @@ fn selected_channel_bridge_publishes_schema_and_source_factory() {
         factory.owner_module() == "channel"
             && factory.factory_name() == "sales-channel-postgres-primary"
     }));
+}
+
+#[test]
+fn channel_admission_does_not_depend_on_product_selection() {
+    let registry = rustok_core::ModuleRegistry::new()
+        .register(rustok_channel::ChannelModule)
+        .register(rustok_index::IndexModule);
+    let extensions = build_runtime_extensions(&registry).unwrap();
+    let schema = SchemaRef {
+        module: ModuleName::new("rustok-channel").unwrap(),
+        entity: EntityName::new("sales_channel").unwrap(),
+        version: SchemaVersion::INITIAL,
+    };
+    let admission = extensions
+        .get::<PostgresIndexQueryAdmissionCatalog>()
+        .and_then(|catalog| catalog.get(&schema))
+        .expect("Channel and Index must register the freshness rule without Product");
+    assert_eq!(admission.owner_module(), "channel");
+    assert!(admission.is_governed());
 }

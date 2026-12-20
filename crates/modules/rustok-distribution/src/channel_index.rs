@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use rustok_channel_ports::postgres_projection::SALES_CHANNEL_QUERY_MATERIALIZED_FRESHNESS;
 use rustok_core::events::{
     ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope, EventHandler,
     HandlerResult,
@@ -9,9 +10,10 @@ use rustok_core::{
 use rustok_events::SALES_CHANNEL_INDEX_REFRESH_EVENT_TYPE;
 use rustok_index::{
     IndexSourceRefreshEventDelivery, IndexSourceRegistrationError, PostgresIndexSourceFactory,
-    PostgresMutationStore, SharedIndexMutationEventRegistry, SharedIndexSchemaRegistry,
-    SharedIndexSourceRegistry, persist_index_source_refresh, register_index_mutation_event,
-    register_index_schema_source, register_index_source, register_postgres_index_source_factory,
+    PostgresMutationStore, PostgresQueryEntityAdmission, SharedIndexMutationEventRegistry,
+    SharedIndexSchemaRegistry, SharedIndexSourceRegistry, persist_index_source_refresh,
+    register_index_mutation_event, register_index_schema_source, register_index_source,
+    register_postgres_index_query_admission, register_postgres_index_source_factory,
 };
 use rustok_index_ports::EntityKey;
 use sea_orm::DatabaseConnection;
@@ -49,13 +51,26 @@ pub(crate) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core:
             "selected SalesChannel Index source factory registration failed: {error}"
         ))
     })?;
+    let admission = PostgresQueryEntityAdmission::new(SALES_CHANNEL_QUERY_MATERIALIZED_FRESHNESS)
+        .map_err(|error| {
+        rustok_core::Error::Validation(format!(
+            "selected SalesChannel Index query admission construction failed: {error}"
+        ))
+    })?;
+    let schema = sales_channel_schema_ref()
+        .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+    register_postgres_index_query_admission(extensions, "channel", schema.clone(), admission)
+        .map_err(|error| {
+            rustok_core::Error::Validation(format!(
+                "selected SalesChannel Index query admission registration failed: {error}"
+            ))
+        })?;
     register_index_mutation_event(
         extensions,
         "channel",
         SALES_CHANNEL_INDEX_REFRESH_EVENT_TYPE,
         SALES_CHANNEL_INDEX_SOURCE,
-        sales_channel_schema_ref()
-            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?,
+        schema,
     )
     .map_err(|error| rustok_core::Error::Validation(error.to_string()))
 }

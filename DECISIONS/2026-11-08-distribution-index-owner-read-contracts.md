@@ -33,8 +33,10 @@ identity and can replay without a live Channel witness.
 Channel exposes a tenant-scoped identity snapshot. A single Channel statement
 returns the current generation and the matching UUIDs in canonical order. The
 embedded resolver uses that statement inside its existing Product/Channel
-snapshot. An independent caller can request the same snapshot through Channel's
-read port. A generation read and a later list read cannot be paired as evidence
+snapshot. Channel's Index bridge also registers its owner revision predicate
+for SalesChannel page and count queries without requiring Product to be
+selected. An independent caller can request the identity snapshot through
+Channel's read port. A generation read and a later list read cannot be paired as evidence
 of membership.
 
 Native localized-record owners may register the bounded `rustok-api::localized_index`
