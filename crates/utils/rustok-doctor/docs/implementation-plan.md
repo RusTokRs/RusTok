@@ -1047,6 +1047,20 @@ and median time from 398 to 296 ms on this fixture. Seven targeted
 CLI tests passed, including exact JSON bytes and output-write errors.
 No application code was scanned or changed and full CI was not run.
 
+#### Production rollout: bound lexical test module context
+
+A valid Rust fixture reproduced two misses in existing source checks: a
+`mod tests` reachable via an ordinary feature, and a production module
+opening on the same line as a preceding empty `mod test {}`. The old
+name-led brace counter collected zero panic findings. Use parsed module
+bounds for the line-oriented checks and require positive test evidence for
+a conditionally compiled module, rather than relying on its name. The
+conventional unconditioned name heuristic and malformed-source fallback
+remain. A shared physical line stays conservative; this is not a
+per-occurrence or full Cargo feature evaluator. The fixture returned three
+findings at the expected lines, with identical standalone and xtask JSON.
+Verification was synthetic only; no new rule, product scan, or full CI run.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

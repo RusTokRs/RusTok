@@ -826,7 +826,7 @@ fn scan_crate_source_observed(
     } else {
         ast::DevImports::default()
     };
-    let test_attribute_lines = parsed.as_ref().map(ast::test_attribute_lines);
+    let lexical_test = parsed.as_ref().map(ast::LexicalTestContext::from_file);
     let mut test_scopes = Vec::new();
     let mut pending_test = false;
     let mut loop_depths = Vec::new();
@@ -850,19 +850,23 @@ fn scan_crate_source_observed(
         let statement_offset = line_start + syntax_line.len() - syntax_line.trim_start().len();
         offset += syntax_line.len() + 1;
 
-        let test_attribute = test_attribute_lines.as_ref().map_or_else(
+        let in_test_module = lexical_test
+            .as_ref()
+            .is_some_and(|context| context.in_test_module(line_number));
+        let test_attribute = lexical_test.as_ref().map_or_else(
             || {
                 re!(r"#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|(?:tokio::)?test(?:\s*\([^]]*\))?)\s*\]")
                     .is_match(code_part)
+                    || re!(r"\bmod\s+tests?\b").is_match(code_part)
             },
-            |lines| lines.contains(&line_number),
-        ) || re!(r"\bmod\s+tests?\b").is_match(code_part);
-        if !scan.test_file
-            && !scan.build_file
-            && test_scopes.is_empty()
-            && !pending_test
-            && !test_attribute
-            && has_offset(&trigger_candidates, line_start, offset)
+            |context| context.finishes_test_attribute(line_number),
+        );
+        let test_context = scan.test_file
+            || in_test_module
+            || !test_scopes.is_empty()
+            || pending_test
+            || test_attribute;
+        if !test_context && !scan.build_file && has_offset(&trigger_candidates, line_start, offset)
         {
             scan.add(line_number, TRIGGER_ROW_CHANGE, "Column-Filtered Update Trigger", Severity::High,
                 "Column-filtered AFTER UPDATE trigger may miss changes made by a BEFORE trigger. Check the active migration chain and database semantics.",
@@ -871,10 +875,7 @@ fn scan_crate_source_observed(
 
         if scan.migration
             && !scan.cli_file
-            && !scan.test_file
-            && test_scopes.is_empty()
-            && !pending_test
-            && !test_attribute
+            && !test_context
             && re!(r"\b(?:unreachable|panic)!\s*\(").is_match(code_part)
         {
             scan.add(
@@ -887,13 +888,7 @@ fn scan_crate_source_observed(
             );
         }
 
-        if !scan.test_file
-            && !scan.build_file
-            && !scan.vendored
-            && test_scopes.is_empty()
-            && !pending_test
-            && !test_attribute
-        {
+        if !test_context && !scan.build_file && !scan.vendored {
             let marker = re!(r"\b(?:todo|unimplemented)\s*!\s*[(\[{]")
                 .find(code_part)
                 .or_else(|| {
@@ -940,7 +935,6 @@ fn scan_crate_source_observed(
         if test_attribute {
             pending_test = true;
         }
-        let test_context = scan.test_file || !test_scopes.is_empty() || pending_test;
         observe_line(
             line_number,
             sql_scope_eligible(has_unprepared_sql, test_context, scan.migration),
