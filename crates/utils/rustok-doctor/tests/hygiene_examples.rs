@@ -185,6 +185,63 @@ pub fn review(input: &str) -> Result<(), std::num::ParseIntError> {
 }
 
 #[test]
+fn discard_review_requires_propagation_in_every_branch() {
+    let source = r#"use std::num::ParseIntError;
+
+fn read(text: &str) -> Result<u8, ParseIntError> {
+    text.parse()
+}
+
+pub fn review(first: &str, second: &str, pick: bool) -> Result<(), ParseIntError> {
+    let _ = if pick {
+        read(first)?
+    } else {
+        read(second)?
+    };
+    let _ = match pick {
+        true => read(first)?,
+        false => read(second)?,
+    };
+    let _ = if pick { read(first) } else { Ok(read(second)?) };
+    let _ = match pick {
+        true => read(first),
+        false => Ok(read(second)?),
+    };
+    let _ = match pick {
+        true => if first.is_empty() { read(second)? } else { read(first)? },
+        false => read(second)?,
+    };
+    Ok(())
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-ANTI-SWALLOW")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [17, 18], "{findings:?}");
+}
+
+#[test]
+fn discard_review_bounds_the_total_work_across_match_arms() {
+    let arms = (0..80)
+        .map(|index| format!("{index} => read()?,\n"))
+        .collect::<String>();
+    let source = format!(
+        "fn review(choice: u8) -> Result<(), Error> {{\n    let _ = match choice {{\n{arms}_ => read()?,\n    }};\n    Ok(())\n}}"
+    );
+    syn::parse_file(&source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), &source);
+    assert!(
+        findings
+            .iter()
+            .any(|finding| { finding.pattern_id == "P-ANTI-SWALLOW" && finding.line == 2 })
+    );
+}
+
+#[test]
 fn reviews_column_filtered_triggers_in_migration_literals() {
     let source = r##"
 // CREATE TRIGGER ignored AFTER UPDATE OF revision ON products;

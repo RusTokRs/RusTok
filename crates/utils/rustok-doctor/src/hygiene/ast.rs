@@ -654,24 +654,45 @@ impl<'ast> Visit<'ast> for LexicalContext<'_> {
     }
 }
 
-// Only follow wrappers that preserve the tail's value and the enclosing
-// error context. A labeled block can yield a different value via break.
-fn propagates_at_tail(mut expr: &Expr) -> bool {
-    for _ in 0..64 {
-        expr = match expr {
-            Expr::Try(try_expr) if try_expr.attrs.is_empty() => return true,
-            Expr::Paren(paren) if paren.attrs.is_empty() => &paren.expr,
-            Expr::Group(group) if group.attrs.is_empty() => &group.expr,
-            Expr::Block(block) if block.label.is_none() && block.attrs.is_empty() => {
-                match block.block.stmts.last() {
-                    Some(Stmt::Expr(tail, None)) => tail,
-                    _ => return false,
-                }
-            }
-            _ => return false,
-        };
+// Follow only tails that preserve the enclosing error context, and
+// require every possible value branch to have a propagating tail.
+fn propagates_at_tail(expr: &Expr) -> bool {
+    fn block_tail(block: &Block) -> Option<&Expr> {
+        match block.stmts.last()? {
+            Stmt::Expr(tail, None) => Some(tail),
+            _ => None,
+        }
     }
-    false
+
+    fn check(expr: &Expr, remaining: &mut usize) -> bool {
+        let Some(next) = remaining.checked_sub(1) else {
+            return false;
+        };
+        *remaining = next;
+        match expr {
+            Expr::Try(try_expr) => try_expr.attrs.is_empty(),
+            Expr::Paren(paren) if paren.attrs.is_empty() => check(&paren.expr, remaining),
+            Expr::Group(group) if group.attrs.is_empty() => check(&group.expr, remaining),
+            // A labeled block can yield a different value via break.
+            Expr::Block(block) if block.label.is_none() && block.attrs.is_empty() => {
+                block_tail(&block.block).is_some_and(|tail| check(tail, remaining))
+            }
+            Expr::If(branch) if branch.attrs.is_empty() => {
+                branch.else_branch.as_ref().is_some_and(|(_, otherwise)| {
+                    block_tail(&branch.then_branch).is_some_and(|tail| check(tail, remaining))
+                        && check(otherwise, remaining)
+                })
+            }
+            Expr::Match(branch) if branch.attrs.is_empty() && !branch.arms.is_empty() => branch
+                .arms
+                .iter()
+                .all(|arm| arm.attrs.is_empty() && check(&arm.body, remaining)),
+            _ => false,
+        }
+    }
+
+    // One bound for the whole expression, not a fresh budget per arm.
+    check(expr, &mut 64)
 }
 
 fn derives_error(attrs: &[Attribute]) -> bool {

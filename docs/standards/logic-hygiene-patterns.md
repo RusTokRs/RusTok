@@ -2143,9 +2143,9 @@ let category = self.taxonomy()?
      ```
   3. Check the discarded expression’s type and its failure contract. The scanner
      flags discarded calls for review and skips plain values. It recognizes
-     a trailing `?` through parentheses and an unlabeled block tail in parsed
-     Rust; a `?` earlier in a block does not handle a separate result returned
-     at the end. Verify the remaining value type and failure contract at the
+     a trailing `?` through parentheses and unlabeled block tails, or across
+     an explicit `if/else` or `match` when every branch propagates. A `?`
+     earlier in a block does not handle a separate result returned at the end. Verify the remaining value type and failure contract at the
      owner boundary.
   4. For batch or adapter outcomes, inspect both typed errors and successful
      return values containing failure counts or error details. In the installer

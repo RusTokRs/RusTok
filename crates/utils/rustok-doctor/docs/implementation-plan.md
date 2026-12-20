@@ -227,6 +227,20 @@ and measure representative input; do not introduce a new native rule on
 a synthetic-only witness. Do not reopen known compiler overlaps, no-signal
 checks, or deferred contract migrations. No fresh Product run is needed.
 
+### Maintenance: preserve the branch boundary in discard review
+
+Input main: `9ea75e4ccebeb74d628df19320d2e1882e7d1a42`. A compiled Rust
+replay showed false `P-ANTI-SWALLOW` findings on `if/else`, `match`,
+and nested mixed branches whose every tail propagates. Apply the existing
+syntax-backed tail check to every explicit branch, with a shared budget
+of 64 expression visits; absent else branches, unsupported or attributed
+shapes, and exhausted budgets do not suppress a finding. If one branch
+returns a separate unhandled `Result`, the finding stays. The existing
+malformed-source fallback, compiler-overlap decision and report gates are
+unchanged. JSON went from five findings to the two actual typed discards,
+which opt-in Clippy already reports. Six targeted tests passed, including
+the shared-budget case. No application source or CI configuration changed.
+
 ### Deferred, not release blockers
 
 The D01–D03 binding/CFG/data-flow machinery has internal slices and focused
