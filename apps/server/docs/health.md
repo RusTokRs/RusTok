@@ -87,8 +87,11 @@ their selected surface.
 - `marketplace_providers` — non-critical snapshot of configured catalog
   providers. Local-only operation composes no synthetic remote provider; every
   registry in `RUSTOK_MARKETPLACE_REGISTRIES` is unknown until its first
-  successful fetch and degraded after any failed fetch. The check performs no
-  network request itself. Operator detail is exposed separately through the
+  successful outbound fetch and degraded after a failed outbound fetch.
+  Cache hits do not update last-success time or clear failures. Local admission
+  failures, such as a filter outside cache-key limits or all fetch permits
+  being in use, do not report the remote registry as degraded. The check
+  performs no network request itself. Operator detail is exposed through the
   owner-backed `marketplaceRegistryFreshness` GraphQL query and matching native
   admin transport. Both require `modules.manage` and return logical registry
   ID, typed status, last-success time, and consecutive failures without

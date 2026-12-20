@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -36,10 +36,6 @@ const MAX_REGISTRY_CATALOG_PAGES: usize = 16;
 const REGISTRY_CATALOG_TOTAL_COUNT_HEADER: &str = "x-total-count";
 const MAX_REGISTRY_CACHE_KEY_COMPONENT_BYTES: usize = 4 * 1024;
 const REGISTRY_CACHE_KEY_PREFIX: &str = "registry-catalog";
-const PROVIDER_HEALTH_DISABLED: u64 = 0;
-const PROVIDER_HEALTH_UNKNOWN: u64 = 1;
-const PROVIDER_HEALTH_READY: u64 = 2;
-const PROVIDER_HEALTH_DEGRADED: u64 = 3;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,6 +72,12 @@ struct RegistryReadBudget {
     max_response_bytes: usize,
 }
 
+struct RegistryProviderHealth {
+    status: MarketplaceProviderHealthStatus,
+    last_success_unix_ms: Option<u64>,
+    consecutive_failures: u64,
+}
+
 /// Registry-backed marketplace provider with bounded keys, response bodies and cache weight.
 pub struct HardenedRegistryMarketplaceProvider {
     registry_id: String,
@@ -85,9 +87,7 @@ pub struct HardenedRegistryMarketplaceProvider {
     read_budget: RegistryReadBudget,
     fetch_permits: Arc<Semaphore>,
     saturated_fetches: Arc<AtomicU64>,
-    health: Arc<AtomicU64>,
-    last_success_unix_ms: Arc<AtomicU64>,
-    consecutive_failures: Arc<AtomicU64>,
+    health: Mutex<RegistryProviderHealth>,
 }
 
 impl HardenedRegistryMarketplaceProvider {
@@ -188,11 +188,15 @@ impl HardenedRegistryMarketplaceProvider {
             });
         Self {
             registry_id,
-            health: Arc::new(AtomicU64::new(if registry_url.is_some() {
-                PROVIDER_HEALTH_UNKNOWN
-            } else {
-                PROVIDER_HEALTH_DISABLED
-            })),
+            health: Mutex::new(RegistryProviderHealth {
+                status: if registry_url.is_some() {
+                    MarketplaceProviderHealthStatus::Unknown
+                } else {
+                    MarketplaceProviderHealthStatus::Disabled
+                },
+                last_success_unix_ms: None,
+                consecutive_failures: 0,
+            }),
             registry_url,
             client,
             catalog_cache,
@@ -202,40 +206,48 @@ impl HardenedRegistryMarketplaceProvider {
             },
             fetch_permits: Arc::new(Semaphore::new(max_concurrent_fetches.max(1))),
             saturated_fetches: Arc::new(AtomicU64::new(0)),
-            last_success_unix_ms: Arc::new(AtomicU64::new(0)),
-            consecutive_failures: Arc::new(AtomicU64::new(0)),
         }
     }
 
-    fn mark_success(&self) {
+    fn health_state(&self) -> MutexGuard<'_, RegistryProviderHealth> {
+        // No I/O or callbacks run under the lock; the snapshot is safe to read
+        // even if another task panicked while holding it.
         self.health
-            .store(PROVIDER_HEALTH_READY, AtomicOrdering::Relaxed);
-        self.last_success_unix_ms.store(
-            Utc::now().timestamp_millis().max(0) as u64,
-            AtomicOrdering::Relaxed,
-        );
-        self.consecutive_failures.store(0, AtomicOrdering::Relaxed);
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn mark_success(&self) {
+        let mut health = self.health_state();
+        health.status = MarketplaceProviderHealthStatus::Ready;
+        health.last_success_unix_ms = u64::try_from(Utc::now().timestamp_millis())
+            .ok()
+            .filter(|timestamp| *timestamp > 0);
+        health.consecutive_failures = 0;
     }
 
     fn mark_failure(&self) {
-        self.health
-            .store(PROVIDER_HEALTH_DEGRADED, AtomicOrdering::Relaxed);
-        self.consecutive_failures
-            .fetch_add(1, AtomicOrdering::Relaxed);
+        let mut health = self.health_state();
+        health.status = MarketplaceProviderHealthStatus::Degraded;
+        health.consecutive_failures = health.consecutive_failures.saturating_add(1);
+    }
+
+    fn record_fetch<T>(&self, result: anyhow::Result<T>) -> anyhow::Result<T> {
+        if result.is_ok() {
+            self.mark_success();
+        } else {
+            self.mark_failure();
+        }
+        result
     }
 
     pub(super) fn provider_health(&self) -> MarketplaceProviderHealthSnapshot {
-        let last_success_unix_ms = self.last_success_unix_ms.load(AtomicOrdering::Relaxed);
+        let health = self.health_state();
         MarketplaceProviderHealthSnapshot {
             provider: self.provider_key().to_string(),
-            status: match self.health.load(AtomicOrdering::Relaxed) {
-                PROVIDER_HEALTH_DISABLED => MarketplaceProviderHealthStatus::Disabled,
-                PROVIDER_HEALTH_READY => MarketplaceProviderHealthStatus::Ready,
-                PROVIDER_HEALTH_DEGRADED => MarketplaceProviderHealthStatus::Degraded,
-                _ => MarketplaceProviderHealthStatus::Unknown,
-            },
-            last_success_unix_ms: (last_success_unix_ms > 0).then_some(last_success_unix_ms),
-            consecutive_failures: self.consecutive_failures.load(AtomicOrdering::Relaxed),
+            status: health.status,
+            last_success_unix_ms: health.last_success_unix_ms,
+            consecutive_failures: health.consecutive_failures,
         }
     }
 
@@ -245,31 +257,29 @@ impl HardenedRegistryMarketplaceProvider {
         query: &MarketplaceCatalogQuery,
     ) -> anyhow::Result<Arc<CachedRegistryCatalog>> {
         let cache_key = registry_catalog_cache_key(&self.registry_id, registry_url, query)?;
-        let client = self.client.clone();
-        let registry_id = self.registry_id.clone();
-        let registry_url = registry_url.to_string();
-        let query = query.clone();
-        let budget = self.read_budget;
-        let fetch_permits = Arc::clone(&self.fetch_permits);
-        let saturated_fetches = Arc::clone(&self.saturated_fetches);
-
         self.catalog_cache
-            .try_get_with(cache_key, async move {
-                let _permit = try_acquire_fetch_permit(fetch_permits, &saturated_fetches)?;
-                // Share the original request budget across all pages, and
-                // retain the fetch permit until the entire catalog resolves.
-                tokio::time::timeout(
-                    budget.timeout,
+            .try_get_with(cache_key, async {
+                let _permit = try_acquire_fetch_permit(
+                    Arc::clone(&self.fetch_permits),
+                    &self.saturated_fetches,
+                )?;
+                // Cache hits/coalesced waiters do not independently observe the
+                // registry. Record exactly one outcome after the admitted load.
+                // Keep one permit and deadline for the entire paged read.
+                let result = tokio::time::timeout(
+                    self.read_budget.timeout,
                     fetch_catalog(
-                        &client,
-                        &registry_id,
-                        &registry_url,
-                        &query,
-                        budget.max_response_bytes,
+                        &self.client,
+                        &self.registry_id,
+                        registry_url,
+                        query,
+                        self.read_budget.max_response_bytes,
                     ),
                 )
                 .await
-                .map_err(|_| anyhow::anyhow!("marketplace registry catalog fetch timed out"))?
+                .map_err(|_| anyhow::anyhow!("marketplace registry catalog fetch timed out"))
+                .flatten();
+                self.record_fetch(result)
             })
             .await
             .map_err(|error| anyhow::anyhow!(error.to_string()))
@@ -287,7 +297,7 @@ impl HardenedRegistryMarketplaceProvider {
 
         let _permit =
             try_acquire_fetch_permit(Arc::clone(&self.fetch_permits), &self.saturated_fetches)?;
-        fetch_module_from_path(
+        let result = fetch_module_from_path(
             &self.client,
             &self.registry_id,
             registry_url,
@@ -295,7 +305,8 @@ impl HardenedRegistryMarketplaceProvider {
             &slug,
             self.read_budget.max_response_bytes,
         )
-        .await
+        .await;
+        self.record_fetch(result)
     }
 
     #[cfg(test)]
@@ -325,15 +336,11 @@ impl MarketplaceCatalogProvider for HardenedRegistryMarketplaceProvider {
         };
 
         match self.load_catalog(registry_url, query).await {
-            Ok(catalog) => {
-                self.mark_success();
-                Ok(catalog.modules.as_ref().clone())
-            }
+            Ok(catalog) => Ok(catalog.modules.as_ref().clone()),
             Err(error) => {
-                self.mark_failure();
                 tracing::warn!(
                     error = %error,
-                    "Bounded marketplace registry fetch failed; falling back to local catalog only"
+                    "Remote marketplace catalog unavailable for this request; falling back to local catalog"
                 );
                 Ok(Vec::new())
             }
@@ -352,12 +359,8 @@ impl MarketplaceCatalogProvider for HardenedRegistryMarketplaceProvider {
         };
 
         match self.fetch_module(registry_url, slug).await {
-            Ok(module) => {
-                self.mark_success();
-                Ok(module)
-            }
+            Ok(module) => Ok(module),
             Err(error) => {
-                self.mark_failure();
                 tracing::error!(
                     error = %error,
                     "Bounded marketplace registry detail fetch failed closed"
@@ -1212,6 +1215,96 @@ mod tests {
         let refreshed = provider.load_catalog(&base, &filter).await.unwrap();
         assert_eq!(refreshed.modules.len(), 2);
         assert_eq!(calls.load(AtomicOrdering::SeqCst), 4);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn catalog_paging_health_ignores_cache_hits_and_local_admission_failure() {
+        use axum::extract::Query;
+        use std::collections::HashMap;
+
+        async fn list(
+            provider: &HardenedRegistryMarketplaceProvider,
+            filter: &MarketplaceCatalogQuery,
+        ) -> Vec<CatalogManifestModule> {
+            provider
+                .list_modules(&ModulesManifest::default(), &ModuleRegistry::new(), filter)
+                .await
+                .unwrap()
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handler_calls = calls.clone();
+        let app = Router::new().route(
+            registry_catalog_path(),
+            get(move |Query(params): Query<HashMap<String, String>>| {
+                let calls = handler_calls.clone();
+                async move {
+                    calls.fetch_add(1, AtomicOrdering::SeqCst);
+                    let search = params["search"].as_str();
+                    let continuation = params.contains_key("offset");
+                    let slug = if continuation && search != "broken" {
+                        "beta"
+                    } else {
+                        "alpha"
+                    };
+                    (
+                        [(REGISTRY_CATALOG_TOTAL_COUNT_HEADER, "2")],
+                        Json(catalog_paging_payload(&[slug])),
+                    )
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let provider = HardenedRegistryMarketplaceProvider::new(
+            Some(base),
+            test_client(),
+            Duration::from_secs(60),
+            1024 * 1024,
+            64 * 1024,
+            1,
+        );
+        let cached = query("cached", "", "");
+        assert_eq!(list(&provider, &cached).await.len(), 2);
+        let ready = provider.provider_health();
+        assert_eq!(ready.status, MarketplaceProviderHealthStatus::Ready);
+        assert!(ready.last_success_unix_ms.is_some());
+
+        let oversized = query(
+            &"x".repeat(MAX_REGISTRY_CACHE_KEY_COMPONENT_BYTES + 1),
+            "",
+            "",
+        );
+        assert!(list(&provider, &oversized).await.is_empty());
+        let permit = provider.fetch_permits.clone().try_acquire_owned().unwrap();
+        assert!(
+            list(&provider, &query("saturated", "", ""))
+                .await
+                .is_empty()
+        );
+        assert_eq!(provider.saturated_fetches(), 1);
+        assert_eq!(provider.provider_health(), ready);
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 2);
+        drop(permit);
+
+        assert!(list(&provider, &query("broken", "", "")).await.is_empty());
+        let degraded = provider.provider_health();
+        assert_eq!(degraded.status, MarketplaceProviderHealthStatus::Degraded);
+        assert_eq!(degraded.consecutive_failures, 1);
+        assert_eq!(degraded.last_success_unix_ms, ready.last_success_unix_ms);
+
+        assert_eq!(list(&provider, &cached).await.len(), 2);
+        assert_eq!(provider.provider_health(), degraded);
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 4);
+
+        assert_eq!(list(&provider, &query("recovered", "", "")).await.len(), 2);
+        let recovered = provider.provider_health();
+        assert_eq!(recovered.status, MarketplaceProviderHealthStatus::Ready);
+        assert_eq!(recovered.consecutive_failures, 0);
+        assert!(recovered.last_success_unix_ms.is_some());
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 6);
         server.abort();
     }
 
