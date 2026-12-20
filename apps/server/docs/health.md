@@ -434,6 +434,8 @@ The host sends the caller's resolved language and fallback as a normalized
 `Accept-Language` preference on every catalog page and module detail request.
 List, detail and not-found cache entries are scoped to that preference, and
 the host never forwards raw browser headers or cookies to the registry.
+A successful detail response must identify the exact requested module. A
+mismatch is a provider failure, not a cacheable card or not-found response.
 
 For automated local checking, the same runtime contract is covered in
 `scripts/verify/verify-deployment-profiles.sh` and `scripts/verify/verify-deployment-profiles.ps1`.

@@ -558,6 +558,10 @@ async fn fetch_module_from_path(
     let response = response.error_for_status()?;
     let bytes = read_bounded_response(response, max_response_bytes).await?;
     let module = serde_json::from_slice::<RegistryCatalogModule>(&bytes)?;
+    anyhow::ensure!(
+        module.slug == slug,
+        "marketplace registry detail did not match the requested module slug"
+    );
     Ok(Some(registry_module_into_catalog(module, registry_id)?))
 }
 
@@ -1319,6 +1323,80 @@ mod tests {
         }
         assert_eq!(list_calls.load(AtomicOrdering::SeqCst), 4);
         assert_eq!(detail_calls.load(AtomicOrdering::SeqCst), 4);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn catalog_paging_rejects_mismatched_detail_without_caching_it() {
+        use axum::extract::Path;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handler_calls = calls.clone();
+        let app = Router::new().route(
+            registry_catalog_module_path(),
+            get(move |Path(slug): Path<String>| {
+                let calls = handler_calls.clone();
+                async move {
+                    assert_eq!(slug, "alpha");
+                    let response_slug = match calls.fetch_add(1, AtomicOrdering::SeqCst) {
+                        0 => "unrelated",
+                        1 => "alpha",
+                        _ => panic!("a valid detail should be cached"),
+                    };
+                    Json(catalog_paging_payload(&[response_slug]).modules.remove(0))
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let ttl = Duration::from_secs(60);
+        let provider = super::super::HardenedRegistryMarketplaceProvider::with_inner(
+            HardenedRegistryMarketplaceProvider::new(
+                Some(base),
+                test_client(),
+                ttl,
+                1024 * 1024,
+                64 * 1024,
+                1,
+            ),
+            ttl,
+            ttl,
+            1024 * 1024,
+        );
+        let (manifest, registry, query) = (
+            ModulesManifest::default(),
+            ModuleRegistry::new(),
+            MarketplaceCatalogQuery::default(),
+        );
+
+        let error = provider
+            .get_module(&manifest, &registry, &query, "alpha")
+            .await
+            .expect_err("another module's card is a failed response, not a miss");
+        assert!(
+            error
+                .to_string()
+                .contains("did not match the requested module slug"),
+            "{error}"
+        );
+        assert_eq!(
+            provider.health_snapshot().status,
+            MarketplaceProviderHealthStatus::Degraded
+        );
+        for _ in 0..2 {
+            let module = provider
+                .get_module(&manifest, &registry, &query, "alpha")
+                .await
+                .unwrap()
+                .expect("valid detail");
+            assert_eq!(module.slug, "alpha");
+        }
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 2);
+        assert_eq!(
+            provider.health_snapshot().status,
+            MarketplaceProviderHealthStatus::Ready
+        );
         server.abort();
     }
 
