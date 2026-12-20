@@ -243,12 +243,15 @@ holds, publication reservations and grace, advances the claim revision, and
 retires the exact generation in the claim transaction before any external
 delete. A resumed worker must match the bound UUID and retired revision.
 Repeated deletes of that immutable key, including NotFound, are safe; only
-the exact binding/revision may complete. Old digest-only APIs cannot claim
-or complete a generation-bound candidate. No reserved orphan is authorized
-by this path. Production composition remains unchanged: drain old workers,
-migrate verified legacy bytes and coordinate publication/read/worker cutover.
-Provider and PostgreSQL concurrency verification, migration execution and
-regression execution remain pending.
+the exact binding/revision may complete after a separate absence read.
+A delete or absence-read failure leaves that generation pending, but the
+pass still processes other authorized generations and returns the first
+storage error unless an authority failure stops it sooner. Old digest-only
+APIs cannot claim or complete a generation-bound candidate. No reserved
+orphan is authorized by this path. Production composition remains unchanged:
+drain old workers, migrate verified legacy bytes and coordinate
+publication/read/worker cutover. Live provider and PostgreSQL concurrency
+verification remain pending.
 
 ### Legacy CAS byte preparation (not activation)
 

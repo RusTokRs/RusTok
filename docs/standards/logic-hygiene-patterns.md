@@ -6381,6 +6381,14 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
 - **Remediation:** Rotate eligible rows by persisted observation time and stable identity; condition result mutations on the observed row identity, lifecycle and progress. Preserve the asset transaction for unavailable-source propagation. Require HEAD NotFound after DELETE before recording absence; a point-in-time observation is not a provider-side durability or late-writer fence. Source regression authored, unrun.
 - **Detect:** `rg -n 'reconciliation_snapshot|delete_and_confirm_absence|reconciliation_rows|reconcile_upload_sessions' crates/modules/rustok-media/src/service.rs`.
 
+The Modules generation CAS collector also retried the same permanently
+retired key first on every pass; a delete or absence-read failure prevented
+other candidates from progressing. Keep the failing exact claim, continue
+independently authorized targets, and return a storage error after the pass.
+Owner authority errors must still stop the pass. This does not authorize
+replaying deletes on reusable keys. Detect with
+`rg -n 'reconcile_generation_blobs|confirm_absence' crates/modules/rustok-modules/src/artifact_cas.rs`.
+
 ### P-STORAGE-WRITE-INTENT-PUBLICATION — persist external object identity before PUT
 
 - **Category:** external side effects, cancellation, and atomic publication.

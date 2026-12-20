@@ -1125,6 +1125,149 @@ async fn generation_gc_collects_exact_key_and_never_touches_a_republished_digest
 }
 
 #[tokio::test]
+async fn generation_gc_storage_failure_does_not_block_other_claims() {
+    use rustok_modules::{
+        ControlPlaneClock, ControlPlaneIdGenerator, ControlPlaneInfrastructure,
+        SeaOrmArtifactBlobRetentionPolicy,
+    };
+    use std::sync::{Arc, Mutex};
+
+    struct Clock(Mutex<DateTime<Utc>>);
+    impl ControlPlaneClock for Clock {
+        fn now(&self) -> DateTime<Utc> {
+            *self.0.lock().unwrap()
+        }
+    }
+    struct Ids;
+    impl ControlPlaneIdGenerator for Ids {
+        fn new_id(&self) -> Uuid {
+            Uuid::new_v4()
+        }
+    }
+
+    let db = setup_test_db().await;
+    let clock = Arc::new(Clock(Mutex::new(fixed_time())));
+    let owner = ModuleControlPlane::with_infrastructure(
+        db.clone(),
+        ControlPlaneInfrastructure::new(clock.clone(), Arc::new(Ids)),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let storage = StorageRuntime::local(&rustok_storage::LocalStorageConfig {
+        base_dir: dir.path().to_str().unwrap().into(),
+        base_url: "/private".into(),
+        fsync: false,
+    })
+    .unwrap();
+    let blobs = owner.artifact_blob_generation_store(storage.clone());
+    let store = owner.installation();
+    let policy = SeaOrmArtifactBlobRetentionPolicy::default();
+    let mut generations = Vec::new();
+    for payload in [b"first fixture".as_slice(), b"second fixture".as_slice()] {
+        let digest = format!(
+            "sha256:{}",
+            hex::encode(<sha2::Sha256 as sha2::Digest>::digest(payload))
+        );
+        let staged = blobs
+            .stage(&digest, "application/octet-stream", payload)
+            .await
+            .unwrap();
+        store
+            .reserve_blob_publication(&staged, clock.now())
+            .await
+            .unwrap();
+        blobs.publish(&staged).await.unwrap();
+        store
+            .release_blob_publication_reservation(&staged)
+            .await
+            .unwrap();
+        let key = format!(
+            "module-artifact/objects/platform/generations/{}",
+            staged.stage_id
+        );
+        assert!(
+            storage
+                .objects
+                .head(&Path::from(key.as_str()))
+                .await
+                .is_ok()
+        );
+        generations.push((digest, key));
+    }
+
+    // Inventory orders by digest. Force the first exact provider delete to
+    // fail persistently; remove_file cannot delete a directory.
+    generations.sort_unstable();
+    let (failed_digest, failed_key) = &generations[0];
+    let healthy_key = Path::from(generations[1].1.as_str());
+    let blocked_path = dir.path().join(failed_key);
+    assert_eq!(
+        blobs
+            .reconcile_generation_blobs(&policy)
+            .await
+            .unwrap()
+            .newly_marked,
+        2
+    );
+    std::fs::remove_file(&blocked_path).unwrap();
+    std::fs::create_dir(&blocked_path).unwrap();
+    *clock.0.lock().unwrap() =
+        fixed_time() + Duration::seconds(ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS);
+
+    for _ in 0..2 {
+        assert!(matches!(
+            blobs.reconcile_generation_blobs(&policy).await,
+            Err(ModuleInstallationError::Blob(_))
+        ));
+        assert!(
+            matches!(
+                storage.objects.head(&healthy_key).await,
+                Err(object_store::Error::NotFound { .. })
+            ),
+            "the first storage error must not strand the later generation"
+        );
+        let remaining = db
+            .query_all_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT candidate.digest, candidate.state, generation.state AS generation_state
+                 FROM module_artifact_blob_gc_candidates candidate
+                 JOIN module_artifact_blob_generations generation
+                   ON generation.generation_id=candidate.generation_id",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(
+            &remaining[0].try_get::<String>("", "digest").unwrap(),
+            failed_digest
+        );
+        assert_eq!(
+            remaining[0].try_get::<String>("", "state").unwrap(),
+            "deleting"
+        );
+        assert_eq!(
+            remaining[0]
+                .try_get::<String>("", "generation_state")
+                .unwrap(),
+            "retired"
+        );
+    }
+
+    // Repair only the disposable provider fault. The exact retired claim
+    // must finish through NotFound plus the independent absence read.
+    std::fs::remove_dir(blocked_path).unwrap();
+    let recovered = blobs.reconcile_generation_blobs(&policy).await.unwrap();
+    assert_eq!(recovered.deleted, 1);
+    assert_eq!(
+        blobs
+            .reconcile_generation_blobs(&policy)
+            .await
+            .unwrap()
+            .scanned,
+        0
+    );
+}
+
+#[tokio::test]
 async fn legacy_copy_receipt_is_nonserving_and_replay_rehashes_both_objects() {
     let db = setup_test_db().await;
     let owner = ModuleControlPlane::new(db.clone());

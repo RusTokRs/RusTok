@@ -149,7 +149,11 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   Its `reconcile_generation_blobs` operation
   requires a retention policy, scans owner ledger identities, commits the
   bound claim and irreversible retirement before external deletion, and
-  completes only the same generation and revision. This maintenance path
+  completes only the same generation and revision after observing absence.
+  Per-generation storage failures keep the claim pending and do not prevent
+  other authorized generations from progressing. The pass returns the first
+  storage error after processing the inventory unless an authority error
+  stops it sooner. This maintenance path
   does not activate the production digest-path worker or publication cutover;
   drain old effects, reconcile legacy claims, migrate verified bytes, and
   verify both backends and storage providers before switching the fleet.

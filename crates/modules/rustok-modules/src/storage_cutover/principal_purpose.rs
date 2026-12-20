@@ -38,7 +38,6 @@ async fn purpose(
     )).await?;
     row.map(|row| row.try_get::<String>("", "purpose"))
         .transpose()
-        .map_err(DbErr::from)
 }
 
 pub(super) async fn claim(
