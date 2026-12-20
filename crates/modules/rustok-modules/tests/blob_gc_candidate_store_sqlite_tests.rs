@@ -4,8 +4,9 @@ use rustok_core::MigrationSource;
 use rustok_modules::{
     ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS, ArtifactAdmissionStore, ArtifactBlobGcCandidateState,
     ArtifactBlobGcCandidateStore, ArtifactBlobGcClaimOutcome, ArtifactBlobGcMarkOutcome,
-    ModuleControlPlane, ModuleInstallationError, RetentionHoldKind, RetentionHoldRecord,
-    RetentionHoldStore, RetentionTarget, SeaOrmArtifactInstallationStore, StagedArtifactBlob,
+    ArtifactBlobRetentionPolicy, ModuleControlPlane, ModuleInstallationError, RetentionHoldKind,
+    RetentionHoldRecord, RetentionHoldStore, RetentionTarget, SeaOrmArtifactInstallationStore,
+    StagedArtifactBlob,
 };
 use rustok_modules::{ArtifactBlobStore, DurableArtifactBlobStore, StorageArtifactBlobStore};
 use rustok_storage::StorageRuntime;
@@ -364,6 +365,88 @@ async fn blob_gc_and_durable_retention_hold_admission_are_mutually_exclusive() {
             .await
             .unwrap()
     );
+}
+
+#[tokio::test]
+async fn published_blob_gc_uses_the_persisted_cas_hold_projection() {
+    let db = setup_test_db().await;
+    let owner = ModuleControlPlane::new(db.clone());
+    let store = owner.installation();
+    let subject = format!("sha256:{}", "a".repeat(64));
+    let referrer = format!("sha256:{}", "b".repeat(64));
+    let unrelated = format!("sha256:{}", "c".repeat(64));
+    let now = Utc::now();
+    for (digest, grace) in [
+        (&subject, now - Duration::days(1)),
+        (&unrelated, now + Duration::days(1)),
+    ] {
+        assert!(matches!(
+            store
+                .mark_unreferenced_blob(digest, now - Duration::days(2), grace)
+                .await
+                .unwrap(),
+            ArtifactBlobGcMarkOutcome::Marked(_)
+        ));
+    }
+    let hold = RetentionHoldRecord {
+        hold_id: Uuid::new_v4(),
+        target: RetentionTarget::OciReferrer {
+            digest: referrer.clone(),
+            subject_digest: subject.clone(),
+        },
+        kind: RetentionHoldKind::ActiveRolloutWindow {
+            operation_id: Uuid::new_v4(),
+            expires_at: now - Duration::hours(1),
+        },
+        created_at: now - Duration::days(2),
+    };
+    RetentionHoldStore::insert_hold(&db, &hold).await.unwrap();
+    db.execute_unprepared(
+        r#"INSERT INTO module_retention_holds
+           (hold_id, target_type, target_identity, target, kind, created_at)
+           VALUES ('c0030510-b393-40d0-8622-f2343eeec544', 'diagnostic_log', 'unrelated',
+                   '{"target_type":"DiagnosticLog"}', '{"unknown_kind":{}}',
+                   '2024-01-01T00:00:00.000+00:00')"#,
+    )
+    .await
+    .unwrap();
+
+    let policy = owner.artifact_blob_retention_policy().await.unwrap();
+    assert_eq!(policy.held_digest_count(), 2);
+    assert!(!policy.may_delete(&subject).await.unwrap());
+    assert!(!policy.may_delete(&referrer).await.unwrap());
+    let report = owner
+        .artifact_blob_reconciler(StorageRuntime::in_memory())
+        .reconcile_published_blobs(&policy)
+        .await
+        .unwrap();
+    assert_eq!(report.retained_by_policy, 1);
+    assert_eq!(report.pending_grace, 1);
+    assert_eq!(report.revoked, 0);
+    assert_eq!(report.deleted, 0);
+    assert_eq!(store.blob_gc_candidates().await.unwrap().len(), 2);
+
+    assert!(
+        RetentionHoldStore::delete_hold(&db, hold.hold_id)
+            .await
+            .unwrap()
+    );
+    let refreshed = owner.artifact_blob_retention_policy().await.unwrap();
+    assert!(refreshed.may_delete(&subject).await.unwrap());
+    assert!(refreshed.may_delete(&referrer).await.unwrap());
+
+    // A recognized CAS target with an incomplete identity must not grant an
+    // empty or partially decoded retention policy.
+    db.execute_unprepared(
+        r#"INSERT INTO module_retention_holds
+           (hold_id, target_type, target_identity, target, kind, created_at)
+           VALUES ('1f4e3bac-b1f2-4c95-9015-6d3ad99cf895', 'oci_referrer', 'incomplete',
+                   '{"target_type":"OciReferrer","identity":{}}', '{"unknown_kind":{}}',
+                   '2024-01-01T00:00:00.000+00:00')"#,
+    )
+    .await
+    .unwrap();
+    assert!(owner.artifact_blob_retention_policy().await.is_err());
 }
 
 #[tokio::test]

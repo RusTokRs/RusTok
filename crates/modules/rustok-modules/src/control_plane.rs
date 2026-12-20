@@ -638,13 +638,13 @@ impl ModuleControlPlane {
     }
 
     /// Loads the production blob-retention snapshot from the durable
-    /// retention-hold ledger. Reload per reconciliation pass; a load
+    /// persisted CAS digest projection. Reload per reconciliation pass; a load
     /// failure must abort the pass rather than delete on partial hold
     /// knowledge.
     pub async fn artifact_blob_retention_policy(
         &self,
     ) -> Result<crate::SeaOrmArtifactBlobRetentionPolicy, crate::ModuleInstallationError> {
-        crate::SeaOrmArtifactBlobRetentionPolicy::load_active(&self.db).await
+        crate::SeaOrmArtifactBlobRetentionPolicy::load_persisted(&self.db).await
     }
 
     /// Returns the owner-scoped structured-data capability resolver for exact

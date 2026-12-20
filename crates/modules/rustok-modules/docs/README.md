@@ -2088,14 +2088,13 @@ path can trigger. Each leg is fail-isolated per pass and fail-closed
 inside its crate owner:
 
 - **Published-blob GC.** Every pass reloads
-  `SeaOrmArtifactBlobRetentionPolicy` from the durable retention-hold
-  ledger (the single owner of "these bytes must survive" facts) and runs
-  `ArtifactAdmissionReconciler::reconcile_published_blobs`. A digest
-  under any active CAS hold (rollout window, predecessor standby,
-  investigation, audit, legal) is retained; a snapshot load failure
-  aborts the pass with no deletions. Policy eligibility is only one
-  gate — deletion still requires the reconciler's two-phase
-  mark/grace/claim over the admission reference set.
+  `SeaOrmArtifactBlobRetentionPolicy` from the persisted CAS digest
+  projection also used by the claim fence. It reads distinct digests, not
+  whole hold records. A referrer hold protects both its digest and its
+  subject. Elapsed rollout holds still protect their bytes until reaped.
+  If the projection cannot be read, the pass admits no deletions. The
+  reconciler still has to mark, wait for the grace period, and commit a
+  claim after rechecking live admission references and persisted holds.
 - **Tenant data-object GC.** `tenants_with_candidates_after` discovers a
   bounded page of tenants holding queued candidates in ascending UUID order.
   The host retains the exclusive cursor across maintenance passes and wraps

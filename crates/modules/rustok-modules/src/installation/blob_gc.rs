@@ -1,10 +1,8 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, Statement};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-
-use crate::{RetentionHoldStore, RetentionTarget};
 
 use super::error::ModuleInstallationError;
 use super::traits::{
@@ -125,54 +123,39 @@ impl ArtifactBlobRetentionPolicy for SnapshotArtifactBlobRetentionPolicy {
 
 /// Production retention policy backed by the durable retention-hold ledger.
 ///
-/// The hold ledger is the single owner of "these bytes must survive" facts
-/// for CAS content: transitions record rollout-window and predecessor
-/// standby holds against admitted payload digests, and operators record
-/// investigation, audit, and legal holds against the same identities. A
-/// digest with no active hold is retention-eligible; physical deletion
-/// still requires the reconciler's own gates on top of this answer (the
-/// blob is unreferenced by every live admission on two independent
-/// checks, the durable grace period has elapsed, and a final `deleting`
-/// claim commits). Loading the snapshot fails the whole pass on any
-/// storage error, so a collector never deletes on partial hold knowledge.
+/// The snapshot reads the same persisted CAS digest projection as the write
+/// fence. Elapsed holds still protect their digests until reaped. This is a
+/// scheduling filter; only a committed claim after the final reference and
+/// retention checks can authorize deletion.
 #[derive(Debug, Clone, Default)]
 pub struct SeaOrmArtifactBlobRetentionPolicy {
     held_digests: BTreeSet<String>,
 }
 
 impl SeaOrmArtifactBlobRetentionPolicy {
-    /// Loads the digest set protected by currently active retention holds.
-    /// Callers reload per reconciliation pass so holds recorded between
-    /// passes take effect before any further deletion.
-    pub async fn load_active<C: ConnectionTrait>(db: &C) -> Result<Self, ModuleInstallationError> {
-        let records = RetentionHoldStore::list_active_holds(db)
+    /// Reload the persisted CAS digest set before each reconciliation pass.
+    /// A read or decode error leaves the whole snapshot unavailable.
+    pub async fn load_persisted<C: ConnectionTrait>(
+        db: &C,
+    ) -> Result<Self, ModuleInstallationError> {
+        let rows = db
+            .query_all_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT DISTINCT digest FROM module_retention_cas_digest_refs".to_string(),
+            ))
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         let mut held_digests = BTreeSet::new();
-        for record in records {
-            match record.target {
-                RetentionTarget::SourceCasBlob { digest }
-                | RetentionTarget::AdmittedPayloadCas { digest }
-                | RetentionTarget::OciManifest { digest }
-                | RetentionTarget::OciLayer { digest }
-                | RetentionTarget::PlatformExecutableCas { digest }
-                | RetentionTarget::OperationsToolPackage {
-                    package_digest: digest,
-                } => {
-                    held_digests.insert(digest);
-                }
-                RetentionTarget::OciReferrer {
-                    digest,
-                    subject_digest,
-                } => {
-                    // The hold protects the referrer binding, so retain
-                    // both the referrer artifact and its subject if either
-                    // digest appears in the published-blob inventory.
-                    held_digests.insert(digest);
-                    held_digests.insert(subject_digest);
-                }
-                _ => {}
+        for row in rows {
+            let digest: String = row
+                .try_get("", "digest")
+                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            if digest.is_empty() || digest.trim() != digest {
+                return Err(ModuleInstallationError::Store(
+                    "CAS retention projection returned an empty or noncanonical digest".into(),
+                ));
             }
+            held_digests.insert(digest);
         }
         Ok(Self { held_digests })
     }
