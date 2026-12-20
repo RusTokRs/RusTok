@@ -3734,6 +3734,12 @@ mod marketplace_registry_tests {
         assert_eq!(results[0].slug, "matching");
     }
 
+    #[tokio::test]
+    async fn catalog_filter_searches_owner_projected_release_text_in_admin_catalog() {
+        crate::services::marketplace_catalog_adapter::assert_release_localized_marketplace_search()
+            .await;
+    }
+
     #[test]
     fn catalog_cache_matches_all_valid_entity_tag_fields() {
         let etag = "\"abc123\"";

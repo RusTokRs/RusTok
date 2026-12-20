@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 use async_trait::async_trait;
 use rustok_api::{
@@ -21,8 +24,8 @@ use semver::{Version, VersionReq};
 
 use crate::modules::{CatalogManifestModule, ManifestManager};
 use crate::services::marketplace_catalog::{
-    MarketplaceCatalogQuery, MarketplaceCatalogService, MarketplaceProviderHealthStatus,
-    marketplace_catalog_from_context,
+    CatalogTextSearch, MarketplaceCatalogQuery, MarketplaceCatalogService,
+    MarketplaceProviderHealthStatus, marketplace_catalog_from_context,
 };
 use crate::services::platform_composition::PlatformCompositionService;
 use crate::services::registry_principal::RegistryPrincipalRef;
@@ -81,19 +84,31 @@ pub(super) async fn project_entries(
     fallback_locale: Option<&str>,
 ) -> Result<Vec<ModuleMarketplaceEntry>, ModuleMarketplaceError> {
     let installed = ManifestManager::installed_modules(manifest);
-    let modules = catalog
-        .list_modules(manifest, registry, query)
+    let candidates = catalog
+        .list_candidates(manifest, registry, query)
         .await
         .map_err(|_| ModuleMarketplaceError::Unavailable)?;
-    let entries = modules
-        .into_iter()
-        .map(|module| map_catalog_entry(module, registry, &installed))
-        .collect::<Result<Vec<_>, _>>()?;
-    rustok_modules::ModuleControlPlane::new(db.clone())
+    let search = CatalogTextSearch::new(query.search.as_deref());
+    let mut local_slugs = HashSet::new();
+    let mut entries = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        if search.is_active() && candidate.local_manifest {
+            local_slugs.insert(candidate.module.slug.clone());
+        }
+        entries.push(map_catalog_entry(candidate.module, registry, &installed)?);
+    }
+    let mut projected = rustok_modules::ModuleControlPlane::new(db.clone())
         .publication()
         .apply_marketplace_projection(entries, preferred_locale, fallback_locale)
         .await
-        .map_err(|_| ModuleMarketplaceError::Unavailable)
+        .map_err(|_| ModuleMarketplaceError::Unavailable)?;
+    // The local term must match the text this caller will see. Remote providers
+    // retain their own search semantics and already received the original term.
+    projected.retain(|entry| {
+        !local_slugs.contains(&entry.slug)
+            || search.matches(&entry.slug, Some(&entry.name), Some(&entry.description))
+    });
+    Ok(projected)
 }
 
 #[async_trait]
@@ -755,9 +770,164 @@ fn fallback_category(slug: &str) -> &'static str {
 }
 
 #[cfg(test)]
+pub(crate) use tests::assert_release_localized_marketplace_search;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::services::marketplace_catalog::MarketplaceProviderHealthSnapshot;
+
+    use crate::modules::ModulesManifest;
+    use crate::services::marketplace_catalog::{MarketplaceCatalogProvider, catalog_test_module};
+    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+    use serde_json::json;
+
+    struct CatalogSearchProvider {
+        local: bool,
+    }
+
+    #[async_trait]
+    impl MarketplaceCatalogProvider for CatalogSearchProvider {
+        fn provider_key(&self) -> &str {
+            if self.local {
+                "local-manifest"
+            } else {
+                "example-registry"
+            }
+        }
+
+        fn is_local_manifest(&self) -> bool {
+            self.local
+        }
+
+        async fn list_modules(
+            &self,
+            _manifest: &ModulesManifest,
+            _registry: &ModuleRegistry,
+            query: &MarketplaceCatalogQuery,
+        ) -> anyhow::Result<Vec<CatalogManifestModule>> {
+            if self.local {
+                assert!(query.search.is_none());
+                let mut module = catalog_test_module("editor_tools", "path", "editor-tools");
+                module.name = Some("Manifest only name".into());
+                return Ok(vec![module]);
+            }
+
+            // Model a registry with its own search aliases and a same-slug entry.
+            // Neither should override local authority or cause a second local match.
+            if query.search.as_deref() == Some("  жУРНАЛ  ") {
+                Ok(vec![
+                    catalog_test_module("editor_tools", "registry", "remote-editor-tools"),
+                    catalog_test_module("remote_alias", "registry", "remote-alias"),
+                ])
+            } else {
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    async fn catalog_search_database() -> DatabaseConnection {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        for sql in [
+            "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY, slug TEXT, version TEXT, status TEXT, publisher_principal TEXT, checksum_sha256 TEXT, default_locale TEXT, published_at TEXT)",
+            "CREATE TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY, request_id TEXT, artifact TEXT, descriptor TEXT, lineage TEXT)",
+            "CREATE TABLE registry_publish_platform_admissions (request_id TEXT PRIMARY KEY, media_type TEXT)",
+            "CREATE TABLE registry_module_release_translations (release_id TEXT, locale TEXT, name TEXT, description TEXT, PRIMARY KEY (release_id, locale))",
+            "INSERT INTO registry_module_releases VALUES ('release-1', 'editor_tools', '1.0.0', 'active', '{\"subject\":\"publisher\"}', NULL, 'en', '2026-01-01 00:00:00')",
+            "INSERT INTO registry_publish_platform_admissions VALUES ('request-1', 'application/test')",
+            "INSERT INTO registry_module_release_translations VALUES ('release-1', 'ru', 'Журнал редактора', 'Управление публикациями и черновиками'), ('release-1', 'en', 'Editorial console', 'Published fallback description')",
+        ] {
+            db.execute_raw(Statement::from_string(DbBackend::Sqlite, sql))
+                .await
+                .unwrap();
+        }
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let descriptor: rustok_modules::ModuleArtifactDescriptor = serde_json::from_value(json!({
+            "schema_version": rustok_modules::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
+            "slug": "editor_tools",
+            "version": "1.0.0",
+            "payload_kind": "rhai",
+            "module_kind": "optional",
+            "runtime_abi": "rustok:module/runtime@1",
+            "platform_compatibility": "^0.1",
+            "artifact_digest": digest,
+            "entrypoint": "main",
+        }))
+        .unwrap();
+        let evidence = ["author_signature", "sbom", "provenance", "platform_admission", "marketplace_approval"]
+            .map(|kind| json!({"kind": kind, "reference": format!("evidence://editor-tools/{kind}"), "digest": digest}));
+        let artifact = json!({
+            "registry_id": "local",
+            "repository": "modules/editor_tools",
+            "origin": "alloy_authored",
+            "runtime_kind": "rhai",
+            "oci_manifest_digest": format!("sha256:{}", "b".repeat(64)),
+            "descriptor_digest": rustok_modules::canonical_artifact_descriptor_digest(&descriptor),
+            "payload_digest": digest,
+            "source_reference": "alloy://tenant/script/1",
+            "source_digest": digest,
+            "evidence": evidence,
+        });
+        let lineage =
+            json!({"origin": "marketplace", "source_digest": digest, "parent_release": null});
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO registry_module_release_artifacts VALUES ('release-1', 'request-1', ?, ?, ?)",
+            vec![artifact.to_string().into(), serde_json::to_string(&descriptor).unwrap().into(), lineage.to_string().into()],
+        )).await.unwrap();
+        db
+    }
+
+    pub(crate) async fn assert_release_localized_marketplace_search() {
+        let db = catalog_search_database().await;
+        let catalog = MarketplaceCatalogService::new(vec![
+            Arc::new(CatalogSearchProvider { local: false }),
+            Arc::new(CatalogSearchProvider { local: true }),
+        ]);
+        let manifest = ModulesManifest::default();
+        let registry = ModuleRegistry::new();
+
+        for (locale, term, expected_name, includes_remote) in [
+            ("ru-RU", "  жУРНАЛ  ", Some("Журнал редактора"), true),
+            ("ru", "ЧЕРНОВИКАМИ", Some("Журнал редактора"), false),
+            (
+                "fr",
+                "fallback description",
+                Some("Editorial console"),
+                false,
+            ),
+            ("ru", "EDITOR_TOOLS", Some("Журнал редактора"), false),
+            ("ru", "Manifest only name", None, false),
+        ] {
+            let entries = project_entries(
+                &db,
+                &catalog,
+                &manifest,
+                &registry,
+                &MarketplaceCatalogQuery {
+                    search: Some(term.into()),
+                    ..Default::default()
+                },
+                Some(locale),
+                Some("en"),
+            )
+            .await
+            .unwrap();
+            let local = entries.iter().find(|entry| entry.slug == "editor_tools");
+            assert_eq!(
+                local.map(|entry| entry.name.as_str()),
+                expected_name,
+                "{term}"
+            );
+            if let Some(local) = local {
+                assert_eq!(local.crate_name, "editor-tools");
+            }
+            assert_eq!(
+                entries.iter().any(|entry| entry.slug == "remote_alias"),
+                includes_remote
+            );
+        }
+    }
 
     fn snapshot(
         provider: &str,

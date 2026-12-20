@@ -1032,6 +1032,12 @@ pub struct RegistryUnyankRequest {
 #[derive(Clone)]
 pub struct SharedMarketplaceCatalogService(pub Arc<MarketplaceCatalogService>);
 
+#[derive(Debug)]
+pub(super) struct MarketplaceCatalogCandidate {
+    pub(super) module: CatalogManifestModule,
+    pub(super) local_manifest: bool,
+}
+
 pub struct MarketplaceCatalogService {
     providers: Vec<Arc<dyn MarketplaceCatalogProvider>>,
 }
@@ -1045,12 +1051,12 @@ impl MarketplaceCatalogService {
         Self::new(vec![Arc::new(LocalManifestMarketplaceProvider)])
     }
 
-    pub async fn list_modules(
+    pub(super) async fn list_candidates(
         &self,
         manifest: &ModulesManifest,
         registry: &ModuleRegistry,
         query: &MarketplaceCatalogQuery,
-    ) -> anyhow::Result<Vec<CatalogManifestModule>> {
+    ) -> anyhow::Result<Vec<MarketplaceCatalogCandidate>> {
         let mut modules_by_slug = HashMap::<String, (Option<&str>, CatalogManifestModule)>::new();
         let unfiltered = MarketplaceCatalogQuery::default();
         for provider in self.local_providers() {
@@ -1085,16 +1091,22 @@ impl MarketplaceCatalogService {
             }
         }
 
-        // Even a local module that does not match the query owns its slug.
-        // Remote providers still receive the original query for bounded discovery.
-        let filter = CatalogModuleFilter::new(query);
+        // Local ownership is settled before filtering. Keep locally owned
+        // candidates for the name/description search after release projection.
+        let facets = CatalogFacets::new(query);
         let mut modules = modules_by_slug
             .into_values()
             .filter_map(|(provider, module)| {
-                (provider.is_some() || filter.matches(&module)).then_some(module)
+                let local_manifest = provider.is_none();
+                (!local_manifest || facets.matches(&module)).then_some(
+                    MarketplaceCatalogCandidate {
+                        module,
+                        local_manifest,
+                    },
+                )
             })
             .collect::<Vec<_>>();
-        modules.sort_by(|left, right| left.slug.cmp(&right.slug));
+        modules.sort_by(|left, right| left.module.slug.cmp(&right.module.slug));
         Ok(modules)
     }
 
@@ -1288,29 +1300,48 @@ fn catalog_filter_term(value: Option<&str>) -> Option<String> {
         .map(catalog_filter_key)
 }
 
-struct CatalogModuleFilter {
-    search: Option<String>,
+pub(super) struct CatalogTextSearch(Option<String>);
+
+impl CatalogTextSearch {
+    pub(super) fn new(term: Option<&str>) -> Self {
+        Self(catalog_filter_term(term))
+    }
+
+    pub(super) fn is_active(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(super) fn matches(
+        &self,
+        slug: &str,
+        name: Option<&str>,
+        description: Option<&str>,
+    ) -> bool {
+        self.0.as_deref().is_none_or(|search| {
+            catalog_filter_key(slug).contains(search)
+                || [name, description]
+                    .into_iter()
+                    .flatten()
+                    .any(|value| catalog_filter_key(value).contains(search))
+        })
+    }
+}
+
+struct CatalogFacets {
     category: Option<String>,
     tag: Option<String>,
 }
 
-impl CatalogModuleFilter {
+impl CatalogFacets {
     fn new(query: &MarketplaceCatalogQuery) -> Self {
         Self {
-            search: catalog_filter_term(query.search.as_deref()),
             category: catalog_filter_term(query.category.as_deref()),
             tag: catalog_filter_term(query.tag.as_deref()),
         }
     }
 
     fn matches(&self, module: &CatalogManifestModule) -> bool {
-        self.search.as_deref().is_none_or(|search| {
-            catalog_filter_key(&module.slug).contains(search)
-                || [&module.name, &module.description]
-                    .into_iter()
-                    .flatten()
-                    .any(|value| catalog_filter_key(value).contains(search))
-        }) && self.category.as_deref().is_none_or(|category| {
+        self.category.as_deref().is_none_or(|category| {
             module
                 .category
                 .as_deref()
@@ -1328,10 +1359,18 @@ pub(crate) fn filter_catalog_modules(
     modules: Vec<CatalogManifestModule>,
     query: &MarketplaceCatalogQuery,
 ) -> Vec<CatalogManifestModule> {
-    let filter = CatalogModuleFilter::new(query);
+    let search = CatalogTextSearch::new(query.search.as_deref());
+    let facets = CatalogFacets::new(query);
     modules
         .into_iter()
-        .filter(|module| filter.matches(module))
+        .filter(|module| {
+            facets.matches(module)
+                && search.matches(
+                    &module.slug,
+                    module.name.as_deref(),
+                    module.description.as_deref(),
+                )
+        })
         .collect()
 }
 
@@ -1434,6 +1473,46 @@ fn normalize_registry_versions(
 
     versions.sort_by(compare_registry_versions);
     versions
+}
+
+#[cfg(test)]
+pub(super) fn catalog_test_module(
+    slug: &str,
+    source: &str,
+    crate_name: &str,
+) -> CatalogManifestModule {
+    CatalogManifestModule {
+        slug: slug.to_string(),
+        source: source.to_string(),
+        crate_name: crate_name.to_string(),
+        name: None,
+        category: None,
+        tags: Vec::new(),
+        icon_url: None,
+        banner_url: None,
+        screenshots: Vec::new(),
+        version: None,
+        description: None,
+        git: None,
+        rev: None,
+        path: None,
+        required: false,
+        depends_on: Vec::new(),
+        ownership: "third_party".to_string(),
+        trust_level: "unverified".to_string(),
+        rustok_min_version: None,
+        rustok_max_version: None,
+        publisher: None,
+        checksum_sha256: None,
+        signature: None,
+        versions: Vec::new(),
+        has_admin_ui: false,
+        has_storefront_ui: false,
+        ui_classification: "no-ui".to_string(),
+        recommended_admin_surfaces: Vec::new(),
+        showcase_admin_surfaces: Vec::new(),
+        settings_schema: HashMap::new(),
+    }
 }
 
 #[cfg(test)]
@@ -1593,41 +1672,6 @@ mod tests {
         }
     }
 
-    fn catalog_module(slug: &str, source: &str, crate_name: &str) -> CatalogManifestModule {
-        CatalogManifestModule {
-            slug: slug.to_string(),
-            source: source.to_string(),
-            crate_name: crate_name.to_string(),
-            name: None,
-            category: None,
-            tags: Vec::new(),
-            icon_url: None,
-            banner_url: None,
-            screenshots: Vec::new(),
-            version: None,
-            description: None,
-            git: None,
-            rev: None,
-            path: None,
-            required: false,
-            depends_on: Vec::new(),
-            ownership: "third_party".to_string(),
-            trust_level: "unverified".to_string(),
-            rustok_min_version: None,
-            rustok_max_version: None,
-            publisher: None,
-            checksum_sha256: None,
-            signature: None,
-            versions: Vec::new(),
-            has_admin_ui: false,
-            has_storefront_ui: false,
-            ui_classification: "no-ui".to_string(),
-            recommended_admin_surfaces: Vec::new(),
-            showcase_admin_surfaces: Vec::new(),
-            settings_schema: HashMap::new(),
-        }
-    }
-
     #[tokio::test]
     async fn provider_order_keeps_first_provider_as_canonical_slug_source() {
         let service = MarketplaceCatalogService::new(vec![
@@ -1635,22 +1679,22 @@ mod tests {
                 key: "local-manifest",
                 local: true,
                 modules: vec![
-                    catalog_module("blog", "path", "rustok-blog"),
-                    catalog_module("forum", "path", "rustok-forum"),
+                    catalog_test_module("blog", "path", "rustok-blog"),
+                    catalog_test_module("forum", "path", "rustok-forum"),
                 ],
             }),
             Arc::new(TestProvider {
                 key: "registry",
                 local: false,
                 modules: vec![
-                    catalog_module("blog", "registry", "community-blog"),
-                    catalog_module("seo", "registry", "rustok-seo"),
+                    catalog_test_module("blog", "registry", "community-blog"),
+                    catalog_test_module("seo", "registry", "rustok-seo"),
                 ],
             }),
         ]);
 
         let modules = service
-            .list_modules(
+            .list_candidates(
                 &ModulesManifest::default(),
                 &ModuleRegistry::new(),
                 &MarketplaceCatalogQuery::default(),
@@ -1661,12 +1705,13 @@ mod tests {
         assert_eq!(
             modules
                 .iter()
-                .map(|module| module.slug.as_str())
+                .map(|candidate| candidate.module.slug.as_str())
                 .collect::<Vec<_>>(),
             vec!["blog", "forum", "seo"]
         );
-        assert_eq!(modules[0].source, "path");
-        assert_eq!(modules[0].crate_name, "rustok-blog");
+        assert!(modules[0].local_manifest);
+        assert_eq!(modules[0].module.source, "path");
+        assert_eq!(modules[0].module.crate_name, "rustok-blog");
     }
 
     #[tokio::test]
@@ -1675,12 +1720,12 @@ mod tests {
             Arc::new(TestProvider {
                 key: LOCAL_MANIFEST_PROVIDER_KEY,
                 local: false,
-                modules: vec![catalog_module("shared", "registry", "alpha-shared")],
+                modules: vec![catalog_test_module("shared", "registry", "alpha-shared")],
             }),
             Arc::new(TestProvider {
                 key: "registry-beta",
                 local: false,
-                modules: vec![catalog_module("shared", "registry", "beta-shared")],
+                modules: vec![catalog_test_module("shared", "registry", "beta-shared")],
             }),
             Arc::new(TestProvider {
                 key: LOCAL_MANIFEST_PROVIDER_KEY,
@@ -1697,7 +1742,7 @@ mod tests {
             [LOCAL_MANIFEST_PROVIDER_KEY, "registry-beta"],
         );
         let error = service
-            .list_modules(
+            .list_candidates(
                 &ModulesManifest::default(),
                 &ModuleRegistry::new(),
                 &MarketplaceCatalogQuery::default(),
@@ -1731,12 +1776,12 @@ mod tests {
             Arc::new(TestProvider {
                 key: "local-manifest",
                 local: true,
-                modules: vec![catalog_module("blog", "path", "rustok-blog")],
+                modules: vec![catalog_test_module("blog", "path", "rustok-blog")],
             }),
             Arc::new(TestProvider {
                 key: "registry",
                 local: false,
-                modules: vec![catalog_module("blog", "registry", "community-blog")],
+                modules: vec![catalog_test_module("blog", "registry", "community-blog")],
             }),
         ]);
 
@@ -1757,9 +1802,9 @@ mod tests {
 
     #[tokio::test]
     async fn catalog_list_keeps_local_slug_authority_when_only_remotes_match() {
-        let local = catalog_module("blog", "path", "rustok-blog");
+        let local = catalog_test_module("blog", "path", "rustok-blog");
         let matches = |slug, crate_name| {
-            let mut module = catalog_module(slug, "registry", crate_name);
+            let mut module = catalog_test_module(slug, "registry", crate_name);
             module.name = Some("Community translations".into());
             module
         };
@@ -1770,7 +1815,7 @@ mod tests {
                 modules: vec![
                     matches("blog", "alpha-blog"),
                     matches("seo", "community-seo"),
-                    catalog_module("stats", "registry", "community-stats"),
+                    catalog_test_module("stats", "registry", "community-stats"),
                 ],
             }),
             Arc::new(TestProvider {
@@ -1791,16 +1836,18 @@ mod tests {
             ..Default::default()
         };
         let modules = service
-            .list_modules(&manifest, &registry, &query)
+            .list_candidates(&manifest, &registry, &query)
             .await
             .unwrap();
         assert_eq!(
             modules
                 .iter()
-                .map(|module| module.slug.as_str())
+                .map(|candidate| candidate.module.slug.as_str())
                 .collect::<Vec<_>>(),
-            ["seo"]
+            ["blog", "seo"]
         );
+        assert!(modules[0].local_manifest);
+        assert!(!modules[1].local_manifest);
         let module = service
             .get_module(&manifest, &registry, &query, "blog")
             .await
@@ -1810,8 +1857,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn catalog_list_matches_unicode_metadata_with_exact_category_and_tag() {
-        let mut matching = catalog_module("blog", "path", "rustok-blog");
+    async fn catalog_list_matches_unicode_facets_without_prefiltering_local_text() {
+        let mut matching = catalog_test_module("blog", "path", "rustok-blog");
         matching.name = Some("Журнал".into());
         matching.category = Some("Café".into());
         matching.tags = vec!["Straße".into()];
@@ -1825,11 +1872,11 @@ mod tests {
         })]);
 
         let modules = service
-            .list_modules(
+            .list_candidates(
                 &ModulesManifest::default(),
                 &ModuleRegistry::new(),
                 &MarketplaceCatalogQuery {
-                    search: Some("  жУРНАЛ  ".into()),
+                    search: Some("Metadata from the release projection".into()),
                     category: Some("CAFE\u{0301}".into()),
                     tag: Some("STRASSE".into()),
                 },
@@ -1837,7 +1884,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(modules.len(), 1);
-        assert_eq!(modules[0].slug, "blog");
+        assert_eq!(modules[0].module.slug, "blog");
+        assert!(modules[0].local_manifest);
     }
 
     #[test]

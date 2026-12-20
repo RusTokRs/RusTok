@@ -2678,9 +2678,11 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
   remote providers. The configured remote registry ID does not determine
   provider type or exclude it from freshness reporting. Remote list filters
   still run at the external provider.
-  Local provider metadata and the reference HTTP catalog share Unicode
-  case-folding with canonical normalization: search matches substrings in the
-  slug, name, or description, while categories and tags match whole values.
+  Local module search uses the name and description in the caller's release
+  projection, including locale fallback, not the pre-projection manifest text.
+  The reference HTTP catalog uses the same Unicode case-folding with canonical
+  normalization. Search matches substrings in the slug, name, or description;
+  categories and tags match whole values.
   Active registry-governed versions receive their immutable installable
   artifact contract only from the module owner projection. The adapter fails
   the catalog read when an active release lacks that contract; it never
