@@ -2068,8 +2068,12 @@ completed receipt still replays after expiry; an expired fresh command changes
 neither checkpoint nor holds. The watchdog never treats elapsed time as
 convergence evidence: stale-epoch and expired-window checkpoints that have
 not crossed the point of no return move to `InterventionRequired` without
-changing serving selection or reusing an obsolete capability grant. Each
-checkpoint change and its event remain one transaction. A failed checkpoint
+changing serving selection or reusing an obsolete capability grant. It loads
+the candidate page before reading the monotonic security epoch, so a fresh
+checkpoint cannot be preempted by an older observation. An epoch advance
+after that read is picked up on a later pass; finalization still checks the
+current epoch inside its own transaction. Each checkpoint change and its
+event remain one transaction. A failed checkpoint
 write or event append leaves that transition pending and does not stop the
 watchdog from processing the other loaded checkpoints. The sweep still reports
 the failure. If a newer owner revision wins the CAS, the watchdog leaves its

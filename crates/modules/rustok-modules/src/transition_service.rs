@@ -914,19 +914,20 @@ impl SeaOrmModuleTransitionService {
         if !may_admit() {
             return Ok(page);
         }
-        // The epoch is durable and shared across processes; a snapshot taken
-        // at sweep start is sufficient because a racing advancement is then
-        // picked up by the next sweep, and `finalize` re-reads the epoch
-        // inside its own transaction.
-        let security_registry = SeaOrmSecurityEpochStore::load_registry(&self.db)
-            .await
-            .map_err(database_error)?;
-        if !may_admit() {
-            return Ok(page);
-        }
         let candidates = TransitionCheckpointStore::watchdog_candidates(&self.db, after)
             .await
             .map_err(store_error)?;
+        if !may_admit() {
+            return Ok(page);
+        }
+        // Read the monotonic epoch after the candidate page. Governed
+        // checkpoints are committed under an epoch fence, so a newer page
+        // must never be compared with an older epoch snapshot. Advances
+        // after this read can be handled on a later pass: finalization
+        // still checks the current epoch in its own transaction.
+        let security_registry = SeaOrmSecurityEpochStore::load_registry(&self.db)
+            .await
+            .map_err(database_error)?;
         for candidate in candidates.rows {
             if !may_admit() {
                 return Ok(page);

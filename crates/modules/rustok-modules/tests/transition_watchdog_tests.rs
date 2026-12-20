@@ -318,6 +318,93 @@ async fn test_watchdog_epoch_preemption_requires_intervention_without_claiming_r
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn watchdog_does_not_preempt_checkpoint_committed_after_epoch_advance() {
+    let db = setup_test_db().await;
+    let now = Utc::now();
+    let older = ModuleTransitionCheckpoint {
+        operation_id: Uuid::new_v4(),
+        revision: 1,
+        module_slug: "payments".to_string(),
+        tenant_id: None,
+        predecessor_digest: None,
+        candidate_digest: "sha256:candidate".to_string(),
+        state: ModuleTransitionState::Observing {
+            timeout_at: now + Duration::minutes(10),
+        },
+        security_epoch: SeaOrmSecurityEpochStore::current(&db).await.unwrap(),
+        fences: ConflictFenceSet::new(vec![]),
+        recovery_attempt_count: 0,
+        created_at: now,
+        updated_at: now,
+    };
+    TransitionCheckpointStore::save_checkpoint_for_test(&db, &older)
+        .await
+        .unwrap();
+    let fresh_id = Uuid::new_v4();
+    let mut admission_checks = 0;
+    let first = evaluate_transition_watchdog(&db, None, || {
+        admission_checks += 1;
+        if admission_checks == 2 {
+            // Commit a valid fresh checkpoint between the watchdog reads.
+            // Use the existing admission hook to force this interleaving
+            // without timers or concurrent writes to the same checkpoint.
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    let security_epoch =
+                        SeaOrmSecurityEpochStore::advance(&db, "quarantine fixture", now)
+                            .await
+                            .unwrap();
+                    TransitionCheckpointStore::save_checkpoint_for_test(
+                        &db,
+                        &ModuleTransitionCheckpoint {
+                            operation_id: fresh_id,
+                            module_slug: "media".to_string(),
+                            security_epoch,
+                            ..older.clone()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                });
+            });
+        }
+        true
+    })
+    .await
+    .unwrap();
+    assert!(first.first_failure.is_none());
+    let fresh = TransitionCheckpointStore::load_checkpoint(&db, fresh_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fresh.revision, 1,
+        "an older observation must not preempt a checkpoint at the current epoch"
+    );
+    assert!(matches!(
+        fresh.state,
+        ModuleTransitionState::Observing { .. }
+    ));
+    assert_eq!(
+        first.scanned, 1,
+        "the fresh checkpoint arrived after this page"
+    );
+    assert_eq!(first.updated.len(), 1);
+    assert_eq!(first.updated[0].operation_id, older.operation_id);
+    assert!(matches!(
+        first.updated[0].state,
+        ModuleTransitionState::InterventionRequired { .. }
+    ));
+
+    let next = evaluate_transition_watchdog(&db, first.next_cursor, || true)
+        .await
+        .unwrap();
+    assert!(next.first_failure.is_none());
+    assert_eq!(next.scanned, 1);
+    assert!(next.updated.is_empty());
+}
+
 #[tokio::test]
 async fn watchdog_reports_one_failed_append_and_still_commits_the_other_checkpoint() {
     struct FailFirstAppend {

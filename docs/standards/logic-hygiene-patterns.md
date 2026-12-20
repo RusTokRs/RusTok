@@ -6340,6 +6340,18 @@ before judging current state. See [transition service](../../crates/modules/rust
 and [service regression](../../crates/modules/rustok-modules/tests/transition_service_tests.rs).
 Regression source authored, unrun.
 
+### P-WATCHDOG-MONOTONIC-READ-ORDER — compare against an epoch observed after the page
+
+- **Category:** concurrent reconciliation and observation ordering.
+- **Observed defect:** the watchdog read the security epoch before its
+  checkpoint page. An advance and a valid new checkpoint could commit
+  between the reads, then the old epoch falsely preempted the new checkpoint.
+- **Correction:** read the page before the monotonic epoch when every
+  checkpoint is written under that epoch fence. This only classifies
+  watchdog intervention; it does not grant authority or replace the live
+  fenced check in the finalizing command.
+- **Detect:** `rg -n 'watchdog_candidates|load_registry' crates/modules/rustok-modules/src/transition_service.rs`.
+
 ### P-WATCHDOG-CHECKPOINT-ISOLATION — do not abort unrelated reconciliation
 
 Category: module lifecycle. Dimensions: transactional evidence and failure isolation.
