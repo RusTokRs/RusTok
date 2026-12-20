@@ -207,6 +207,26 @@ Standalone JSON went from six to four findings. Six targeted tests
 (including BOM/CRLF and shared-line controls), Doctor-only formatting,
 and strict Doctor Clippy passed.
 
+### Post-release verification checkpoint — 2026-12-20
+
+The [existing Doctor job](https://github.com/RusTokRs/RusTok/actions/runs/50617831803/job/156188721614)
+ran on `d249c0cc60bacd94cfb0da5792dd5e527ad81994` after both post-release fixes above.
+The full package suite passed: **562 passed, zero failed, six ignored**.
+Both new regressions passed by name, and the separate selected-corpus
+step passed. The PR-only step was skipped on push; this verifies the
+Doctor package, not the overall repository workflow. Nothing was rerun
+for this checkpoint. The original internal release decision remains
+pinned to `f2fb4367`.
+
+**Next step: maintain the released scope.** Reuse this evidence when the
+Doctor sources, dependency inputs and workflow are unchanged. Fix confirmed
+wrong findings, missed material findings, or reliability regressions in
+batches, each with a concrete case and a negative control. For uncovered
+performance candidates, compare equivalent behavior under pinned Clippy
+and measure representative input; do not introduce a new native rule on
+a synthetic-only witness. Do not reopen known compiler overlaps, no-signal
+checks, or deferred contract migrations. No fresh Product run is needed.
+
 ### Deferred, not release blockers
 
 The D01–D03 binding/CFG/data-flow machinery has internal slices and focused
@@ -220,10 +240,13 @@ close only the parts actually verified, not the entire phases by implication.
 
 - Active scope: **code quality only**. Apply the
   [current scope decision](#scope-decision-code-quality-only) before choosing
-  work from this plan. Keep existing historical evidence. Contract-dependent
-  migrations and experiments are deferred; this does not close their gates.
-- D00.1, D00.2 and D00.4 recorded; D00.3 remains blocked on a checkout/toolchain
-  for real report and performance evidence. D00 is not fully verified.
+  work from this plan. The default scanner is in internal maintenance;
+  start with the [post-release verification checkpoint](#post-release-verification-checkpoint--2026-12-20).
+  Contract-dependent migrations and experiments remain deferred.
+- D00.1, D00.2 and D00.4 are recorded. The internal release has scoped
+  parity and benchmark evidence above, but the wider D00.3 acceptance
+  remains incomplete. The older execution-environment blockers below are
+  historical; they are not the current release status.
 - D01.1 implementation slice: binding table and bounded single-root Syn
   traversal implemented with unit fixtures (not executed). Local paths,
   parameters, receiver, let/let-else, for/match/if-let/while-let and conditional
