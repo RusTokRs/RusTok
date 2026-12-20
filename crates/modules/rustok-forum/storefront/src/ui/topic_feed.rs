@@ -6,8 +6,8 @@ use super::composer::ComposerSignal;
 use super::member_card::ForumAuthorBadge;
 use crate::core::ForumTopicFeedMode;
 use crate::core::{
-    forum_storefront_feed_href, forum_storefront_topic_card_view_model,
-    forum_storefront_topic_feed_href,
+    FORUM_THREAD_REPLIES_ANCHOR, forum_storefront_feed_href, forum_storefront_topic_card_view_model,
+    forum_storefront_linked_reply_href, forum_storefront_topic_feed_href,
 };
 use crate::i18n::{count_message, slug_message, t};
 use crate::model::{ForumTopicPage, ForumTopicSelection};
@@ -73,6 +73,7 @@ pub fn ForumTopicFeed(
     let pinned_label = t(locale.as_deref(), "forum.topic.pinned", "Pinned");
     let locked_label = t(locale.as_deref(), "forum.topic.locked", "Locked");
     let solved_label = t(locale.as_deref(), "forum.topic.solved", "Solved");
+    let solution_label = t(locale.as_deref(), "forum.topic.jumpToSolution", "Go to accepted answer");
     let updated_unread_label = t(locale.as_deref(), "forum.topic.updatedUnread", "Updated");
     let replies_label = t(locale.as_deref(), "forum.topic.replies", "Replies");
     let load_more_label = t(locale.as_deref(), "forum.feed.loadMore", "Load more topics");
@@ -189,6 +190,10 @@ pub fn ForumTopicFeed(
                                     feed_search.as_deref(),
                                     feed_tab,
                                 );
+                                let solution_href = item.solution_reply_id.as_deref()
+                                    .and_then(|id| forum_storefront_linked_reply_href(&href, id));
+                                let replies_href = (card.reply_count > 0)
+                                    .then(|| format!("{href}#{FORUM_THREAD_REPLIES_ANCHOR}"));
                                 let content_lang = forum_storefront_content_lang(card.effective_locale.as_str());
                                 let unread_label = if card.unread_count > 0 {
                                     count_message(
@@ -219,11 +224,20 @@ pub fn ForumTopicFeed(
                                                     </span>
 
                                                     // Solved Badge
-                                                    {card.is_solved.then(|| view! {
-                                                        <span class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                                                            <span>"✓"</span>
+                                                    {card.is_solved.then(|| {
+                                                        let class = "inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300";
+                                                        let badge = view! {
+                                                            <span aria-hidden="true">"✓"</span>
                                                             <span>{solved_label.clone()}</span>
-                                                        </span>
+                                                        };
+                                                        match solution_href {
+                                                            Some(href) => view! {
+                                                                <a href=href aria-label=solution_label.clone() title=solution_label.clone()
+                                                                    class=format!("{class} relative z-10 hover:underline focus-visible:outline-2 focus-visible:outline-primary")
+                                                                >{badge}</a>
+                                                            }.into_any(),
+                                                            None => view! { <span class=class>{badge}</span> }.into_any(),
+                                                        }
                                                     })}
 
                                                     // Unread Badge
@@ -294,10 +308,20 @@ pub fn ForumTopicFeed(
                                                 <ForumAuthorBadge author_id />
                                             </div>
                                             <div class="text-right">
-                                                <p class="text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
-                                                    {replies_label.clone()}
-                                                </p>
-                                                <p class="mt-1 text-2xl font-semibold text-foreground">{card.reply_count}</p>
+                                                {let count = view! {
+                                                    <span class="block text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+                                                        {replies_label.clone()}
+                                                    </span>
+                                                    <span class="mt-1 block text-2xl font-semibold text-foreground">{card.reply_count}</span>
+                                                };
+                                                match replies_href {
+                                                    Some(href) => view! {
+                                                        <a href=href class="relative z-10 block rounded hover:underline focus-visible:outline-2 focus-visible:outline-primary">
+                                                            {count}
+                                                        </a>
+                                                    }.into_any(),
+                                                    None => count.into_any(),
+                                                }}
                                             </div>
                                         </div>
                                     </article>

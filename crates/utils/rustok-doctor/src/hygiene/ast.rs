@@ -555,24 +555,78 @@ impl<'source> DevImports<'source> {
     }
 }
 
-/// The lexical pass starts a test-only scope after the complete outer attribute.
-pub(super) fn test_attribute_lines(file: &syn::File) -> BTreeSet<usize> {
-    #[derive(Default)]
-    struct TestAttributes(BTreeSet<usize>);
+/// Syntax-backed test context for the line-oriented pass.
+#[derive(Default)]
+pub(super) struct LexicalTestContext {
+    attribute_ends: BTreeSet<usize>,
+    items: Vec<(usize, usize)>,
+}
 
-    impl<'ast> Visit<'ast> for TestAttributes {
-        fn visit_attribute(&mut self, attribute: &'ast Attribute) {
-            if matches!(attribute.style, syn::AttrStyle::Outer)
-                && is_test_item(std::slice::from_ref(attribute))
-            {
-                self.0.insert(attribute.span().end().line);
-            }
+impl LexicalTestContext {
+    pub fn from_file(file: &syn::File) -> Self {
+        let mut context = Self::default();
+        context.visit_file(file);
+        context
+    }
+
+    pub fn finishes_test_attribute(&self, line: usize) -> bool {
+        self.attribute_ends.contains(&line)
+    }
+
+    pub fn in_test_item(&self, line: usize) -> bool {
+        let index = self.items.partition_point(|&(start, _)| start <= line);
+        index > 0 && line <= self.items[index - 1].1
+    }
+
+    fn record_item(&mut self, span: proc_macro2::Span) {
+        // Skip children after recording a complete item. This keeps intervals
+        // ordered and prevents nested test attributes from changing outer state.
+        self.items.push((span.start().line, span.end().line));
+    }
+}
+
+impl<'ast> Visit<'ast> for LexicalTestContext {
+    fn visit_attribute(&mut self, attribute: &'ast Attribute) {
+        if matches!(attribute.style, syn::AttrStyle::Outer)
+            && is_test_item(std::slice::from_ref(attribute))
+        {
+            self.attribute_ends.insert(attribute.span().end().line);
         }
     }
 
-    let mut visitor = TestAttributes::default();
-    visitor.visit_file(file);
-    visitor.0
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        let named_test_module = (module.ident == "test" || module.ident == "tests")
+            && !crate::syntax::conditional_attributes(&module.attrs);
+        if is_test_item(&module.attrs) || named_test_module {
+            self.record_item(module.span());
+        } else {
+            visit::visit_item_mod(self, module);
+        }
+    }
+
+    fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+        if is_test_item(&function.attrs) {
+            self.record_item(function.span());
+        } else {
+            visit::visit_item_fn(self, function);
+        }
+    }
+
+    fn visit_impl_item_fn(&mut self, function: &'ast syn::ImplItemFn) {
+        if is_test_item(&function.attrs) {
+            self.record_item(function.span());
+        } else {
+            visit::visit_impl_item_fn(self, function);
+        }
+    }
+
+    fn visit_trait_item_fn(&mut self, function: &'ast syn::TraitItemFn) {
+        if is_test_item(&function.attrs) {
+            self.record_item(function.span());
+        } else {
+            visit::visit_trait_item_fn(self, function);
+        }
+    }
 }
 
 fn derives_error(attrs: &[Attribute]) -> bool {

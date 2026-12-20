@@ -1,5 +1,9 @@
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
+
+use serde::{Serialize, Serializer};
 
 use crate::{discovery, report};
 
@@ -64,6 +68,38 @@ fn measure_source(reader: &mut dyn BufRead) -> io::Result<(usize, bool)> {
     Ok((lines, generated_header(&header)))
 }
 
+type RankedFile = (Reverse<usize>, String, bool);
+
+struct RankedFiles<'a>(&'a [RankedFile]);
+
+impl Serialize for RankedFiles<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Entry<'a> {
+            file: &'a str,
+            kind: &'static str,
+            lines: usize,
+        }
+
+        serializer.collect_seq(self.0.iter().map(|(Reverse(lines), path, test)| Entry {
+            file: path,
+            kind: if *test { "test" } else { "source" },
+            lines: *lines,
+        }))
+    }
+}
+
+// Keep the existing alphabetical JSON field order, including for streamed files.
+#[derive(Serialize)]
+struct HotspotsReport<'a> {
+    excluded_generated: usize,
+    excluded_vendor: usize,
+    files: RankedFiles<'a>,
+    ranked_files: usize,
+    selected_files: usize,
+    target: &'a str,
+}
+
 pub(crate) fn run(
     root: &Path,
     targets: &[discovery::Target],
@@ -73,7 +109,12 @@ pub(crate) fn run(
     stdout: &mut impl Write,
 ) -> Result<i32, String> {
     let mut source_reader = discovery::SourceReader::new(root);
+    // Rank by descending line count and ascending path. The heap keeps
+    // the worst retained entry at its root, ready to be replaced.
+    let keep_all = top >= targets.len();
     let mut files = Vec::new();
+    let mut best = BinaryHeap::new();
+    let mut total = 0;
     let mut excluded_generated = 0usize;
     let mut excluded_vendor = 0usize;
     for target in targets {
@@ -108,25 +149,39 @@ pub(crate) fn run(
                     || name.ends_with("_test.rs")
                     || name.ends_with("_tests.rs")
             });
-        files.push((crate::source::report_path(&target.path), lines, test));
+        total += 1;
+        let file = (
+            Reverse(lines),
+            crate::source::report_path(&target.path),
+            test,
+        );
+        if keep_all {
+            files.push(file);
+        } else if best.len() < top {
+            best.push(file);
+        } else if let Some(mut worst) = best.peek_mut()
+            && file < *worst
+        {
+            *worst = file;
+        }
     }
     source_reader.finish()?;
-    files.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let total = files.len();
-    files.truncate(top);
+    if keep_all {
+        files.sort_unstable();
+    } else {
+        files = best.into_sorted_vec();
+    }
     if json {
-        let files: Vec<_> = files
-            .iter()
-            .map(|(path, lines, test)| {
-                serde_json::json!({
-                    "file": path, "lines": lines, "kind": if *test { "test" } else { "source" }
-                })
-            })
-            .collect();
-        writeln!(stdout, "{}", serde_json::to_string_pretty(&serde_json::json!({
-            "target": description, "selected_files": targets.len(), "ranked_files": total,
-            "excluded_generated": excluded_generated, "excluded_vendor": excluded_vendor, "files": files
-        })).map_err(|error| error.to_string())?).map_err(report::output_error)?;
+        let payload = HotspotsReport {
+            excluded_generated,
+            excluded_vendor,
+            files: RankedFiles(&files),
+            ranked_files: total,
+            selected_files: targets.len(),
+            target: description,
+        };
+        serde_json::to_writer_pretty(&mut *stdout, &payload).map_err(report::output_error)?;
+        stdout.write_all(b"\n").map_err(report::output_error)?;
     } else {
         writeln!(
             stdout,
@@ -139,7 +194,7 @@ pub(crate) fn run(
             "Ranked {total} files, excluded {excluded_generated} generated and {excluded_vendor} vendored files."
         )
         .map_err(report::output_error)?;
-        for (path, lines, test) in files {
+        for (Reverse(lines), path, test) in files {
             writeln!(
                 stdout,
                 "{lines:>7}  {}  {}",

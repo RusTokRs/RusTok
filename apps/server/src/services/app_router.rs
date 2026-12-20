@@ -21,6 +21,10 @@ use rustok_admin as _;
 #[cfg(feature = "embed-storefront")]
 use rustok_storefront as _;
 
+#[cfg(feature = "embed-admin-assets")]
+use crate::common::http_entity_tags::entity_tag_condition_matches;
+#[cfg(feature = "embed-admin")]
+use crate::common::http_entity_tags::entity_tag_field;
 use crate::common::settings::RustokSettings;
 use crate::error::{Error, Result};
 use crate::middleware;
@@ -198,24 +202,6 @@ fn admin_spa_fallback(
 }
 
 #[cfg(feature = "embed-admin")]
-fn admin_entity_tag_field(
-    headers: &axum::http::HeaderMap,
-    name: axum::http::HeaderName,
-) -> Option<std::borrow::Cow<'_, [u8]>> {
-    // Repeated field lines form one list. Entity tags are opaque bytes, not
-    // text: a valid tag can contain obs-text alongside a matching ASCII tag.
-    let values = headers.get_all(name);
-    let mut values = values.iter();
-    let mut combined = std::borrow::Cow::Borrowed(values.next()?.as_bytes());
-    for value in values {
-        let combined = combined.to_mut();
-        combined.push(b',');
-        combined.extend_from_slice(value.as_bytes());
-    }
-    Some(combined)
-}
-
-#[cfg(feature = "embed-admin")]
 fn admin_asset_http_response(
     path: &str,
     asset: AdminAsset,
@@ -226,13 +212,13 @@ fn admin_asset_http_response(
     // If-Match is evaluated first and requires a strong validator. Admin
     // assets only expose weak validators, so only "*" can match an existing
     // representation. A malformed field is ignored rather than matched.
-    let if_match_failed = admin_entity_tag_field(request_headers, IF_MATCH)
-        .and_then(|value| admin_entity_tag_condition_matches(&value, None))
+    let if_match_failed = entity_tag_field(request_headers, IF_MATCH)
+        .and_then(|value| entity_tag_condition_matches(&value, None))
         == Some(false);
     let condition = if if_match_failed {
         None
     } else {
-        admin_entity_tag_field(request_headers, IF_NONE_MATCH)
+        entity_tag_field(request_headers, IF_NONE_MATCH)
     };
     let mut response = admin_asset_response(path, asset, csp_nonce, condition.as_deref(), is_head);
     if if_match_failed && response.status().is_success() {
@@ -257,41 +243,7 @@ fn admin_asset_http_response(
 
 #[cfg(feature = "embed-admin-assets")]
 fn admin_if_none_match_matches(value: &[u8], opaque_tag: &[u8]) -> bool {
-    admin_entity_tag_condition_matches(value, Some(opaque_tag)).unwrap_or(false)
-}
-
-#[cfg(feature = "embed-admin-assets")]
-fn admin_entity_tag_condition_matches(value: &[u8], opaque_tag: Option<&[u8]>) -> Option<bool> {
-    let mut remaining = value.trim_ascii();
-    if remaining == b"*" {
-        return Some(true);
-    }
-
-    let mut matched = false;
-    while !remaining.is_empty() {
-        if let Some(rest) = remaining.strip_prefix(b",") {
-            // Ignore empty list entries as required by HTTP list parsing.
-            remaining = rest.trim_ascii_start();
-            continue;
-        }
-
-        let quoted = remaining.strip_prefix(b"W/").unwrap_or(remaining);
-        let content = quoted.strip_prefix(b"\"")?;
-        let closing = content.iter().position(|byte| *byte == b'"')?;
-        if !content[..closing]
-            .iter()
-            .all(|byte| matches!(*byte, 0x21 | 0x23..=0x7e | 0x80..=0xff))
-        {
-            return None;
-        }
-        matched |= opaque_tag.is_some_and(|tag| &quoted[..closing + 2] == tag);
-
-        remaining = content[closing + 1..].trim_ascii_start();
-        if !remaining.is_empty() && !remaining.starts_with(b",") {
-            return None;
-        }
-    }
-    Some(matched)
+    entity_tag_condition_matches(value, Some(opaque_tag)).unwrap_or(false)
 }
 
 #[cfg(feature = "embed-admin-assets")]
@@ -1743,11 +1695,11 @@ mod tests {
         use axum::http::{HeaderMap, HeaderValue, header::IF_NONE_MATCH};
 
         let mut headers = HeaderMap::new();
-        assert!(super::admin_entity_tag_field(&headers, IF_NONE_MATCH).is_none());
+        assert!(super::entity_tag_field(&headers, IF_NONE_MATCH).is_none());
         headers.append(IF_NONE_MATCH, HeaderValue::from_static("\"old\""));
         headers.append(IF_NONE_MATCH, HeaderValue::from_static("W/\"current\""));
         assert_eq!(
-            super::admin_entity_tag_field(&headers, IF_NONE_MATCH).as_deref(),
+            super::entity_tag_field(&headers, IF_NONE_MATCH).as_deref(),
             Some(b"\"old\",W/\"current\"".as_slice())
         );
     }
@@ -1768,7 +1720,7 @@ mod tests {
             HeaderValue::from_bytes(b"\"\xff,other\"").unwrap(),
         );
         headers.append(IF_NONE_MATCH, current.headers()[ETAG].clone());
-        let condition = super::admin_entity_tag_field(&headers, IF_NONE_MATCH);
+        let condition = super::entity_tag_field(&headers, IF_NONE_MATCH);
 
         let response =
             super::admin_asset_response("asset.js", content, None, condition.as_deref(), false);

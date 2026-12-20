@@ -1756,6 +1756,65 @@ async fn owner_legacy_effects_register_exact_keys_and_stop_dispatch_after_drain(
 }
 
 #[tokio::test]
+async fn legacy_gc_completes_not_found_only_after_logical_absence() {
+    let db = setup_test_db().await;
+    let owner = ModuleControlPlane::new(db.clone());
+    let store = owner.installation();
+    let dir = tempfile::tempdir().unwrap();
+    let storage = StorageRuntime::local(&rustok_storage::LocalStorageConfig {
+        base_dir: dir.path().to_str().unwrap().into(),
+        base_url: "/private".into(),
+        fsync: false,
+    })
+    .unwrap();
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let now = Utc::now();
+    assert!(matches!(
+        store
+            .mark_unreferenced_blob(&digest, now - Duration::days(2), now - Duration::days(1))
+            .await
+            .unwrap(),
+        ArtifactBlobGcMarkOutcome::Marked(_)
+    ));
+
+    let reconciler = owner.artifact_blob_reconciler(storage);
+    let policy = owner.artifact_blob_retention_policy().await.unwrap();
+    let report = reconciler.reconcile_published_blobs(&policy).await.unwrap();
+    assert_eq!(report.deleted, 1, "an absent key completes the exact claim");
+    assert!(store.blob_gc_candidates().await.unwrap().is_empty());
+    assert_eq!(
+        reconciler
+            .reconcile_published_blobs(&policy)
+            .await
+            .unwrap()
+            .scanned,
+        0
+    );
+
+    let effects = db
+        .query_all_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT kind,digest,outcome,returned_at FROM module_artifact_legacy_cas_effects",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(effects.len(), 1, "no repeat delete was issued");
+    let effect = &effects[0];
+    assert_eq!(effect.try_get::<String>("", "kind").unwrap(), "delete");
+    assert_eq!(effect.try_get::<String>("", "digest").unwrap(), digest);
+    assert_eq!(
+        effect.try_get::<String>("", "outcome").unwrap(),
+        "not_found"
+    );
+    assert!(
+        effect
+            .try_get::<Option<String>>("", "returned_at")
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
 async fn unresolved_legacy_effect_blocks_drain_and_cannot_be_reset_or_replaced() {
     let db = setup_test_db().await;
     let owner = ModuleControlPlane::new(db.clone());

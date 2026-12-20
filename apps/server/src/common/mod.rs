@@ -1,5 +1,6 @@
 pub mod access_jwt_status;
 pub mod context;
+pub(crate) mod http_entity_tags;
 pub(crate) mod idempotency;
 pub mod pagination;
 pub mod request_trust;

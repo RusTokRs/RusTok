@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
 import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
-import { forumThreadOutline, threadReplyAnchor } from './thread-outline.ts';
+import { forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
 
 test('category links use the owner route and reject non-canonical segments', () => {
   assert.equal(forumCategoryHref('en-US', 'platform-news'), '/en-US/forum/c/platform-news');
@@ -199,4 +199,48 @@ test('a tag URL carries a taxonomy UUID rather than the displayed label', () => 
   for (const invalid of ['rust', id + '&topic=other', '00000000-0000-0000-0000-000000000000']) {
     assert.equal(normalizeForumTagId(invalid), undefined);
   }
+});
+
+test('preview and standalone parent links target only loaded replies', () => {
+  const loaded = [{ id: 'a' }, { id: 'b' }];
+  const link = { href: '#forum-reply-a', number: 2 };
+  assert.deepEqual(forumThreadParentLink('a', forumThreadPostNumbers(loaded)), link);
+  const outline = forumThreadOutline([...loaded, { id: 'c' }], 'Design', 'Replies');
+  assert.deepEqual(forumThreadParentLink('a', outline.postNumbers), link);
+  assert.equal(forumThreadParentLink('unavailable', outline.postNumbers), undefined);
+  assert.equal(forumThreadParentLink(null, outline.postNumbers), undefined);
+  for (const component of ['thread-panel.tsx', 'topic-detail-view.tsx']) {
+    const source = readFileSync(new URL(component, import.meta.url), 'utf8');
+    assert.match(source, /<ThreadParentLink parentId=\{reply\.parentReplyId\} postNumbers=\{postNumbers\}/);
+    assert.match(source, /id=\{threadReplyAnchor\(reply\.id\)\}/);
+  }
+  const component = readFileSync(new URL('./thread-parent-link.tsx', import.meta.url), 'utf8');
+  assert.match(component, /if \(!link\) return null/);
+  assert.match(component, /href=\{link\.href\}/);
+});
+
+test('a topic card opens its replies without losing the list return query', () => {
+  const category = '550e8400-e29b-41d4-a716-446655440000';
+  const base = '/ru/forum/t/topic#forum-thread-replies';
+  const url = new URL(forumTopicFeedHref(base, { category, search: 'release notes', tab: 'solved' }), 'https://store.invalid');
+  assert.equal(url.hash, '#forum-thread-replies');
+  assert.deepEqual([...url.searchParams], [['feedCategory', category], ['feedSearch', 'release notes'], ['feedTab', 'solved']]);
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /topicHref && topic\.replyCount > 0/);
+  assert.match(feed, /href=\{\`\$\{topicHref\}#\$\{THREAD_REPLIES\}\`\}/);
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  assert.match(detail, /<h2 id=\{THREAD_REPLIES\}[^>]*>[^<]*<\/h2>\s*\{replies\.length > 0 &&/);
+});
+
+test('the solved badge opens the accepted reply and preserves the return feed', () => {
+  const thread = { id: '550e8400-e29b-41d4-a716-446655440000', slug: 'releases', effectiveLocale: 'ru' };
+  const accepted = '11111111-2222-7333-8444-555555555555';
+  const route = forumReplyHref(thread, accepted);
+  assert.equal(route, `/ru/forum/t/550e8400e29b41d4/releases?reply=${accepted}`);
+  const url = new URL(forumTopicFeedHref(route, { category: thread.id, tab: 'solved' }), 'https://store.invalid');
+  assert.deepEqual([...url.searchParams], [['reply', accepted], ['feedCategory', thread.id], ['feedTab', 'solved']]);
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /isForumReplyId\(topic\.solutionReplyId\)/);
+  assert.match(feed, /forumTopicFeedHref\(solutionRoute, feedContext\)/);
+  assert.match(feed, /<Link href=\{solutionHref\}[^>]*jumpToSolution/);
 });

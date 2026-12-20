@@ -488,6 +488,7 @@ Forum-statusClosed = Закрыта
 Forum-statusArchived = В архиве
 Forum-statusPending = На модерации
 Forum-solved = Решено
+Forum-jumpToSolution = К принятому ответу
 Forum-startDiscussion = Начать обсуждение
 Forum-subcategories = Подкатегории
 Forum-threads = тем

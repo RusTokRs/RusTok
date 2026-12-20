@@ -12,7 +12,8 @@ import { canReplyToTopic } from './topic-reply-availability';
 import { focusForumReplyPost } from './reply-anchor';
 import { forumReplyHref } from './category-route';
 import { TopicTags } from './topic-tags';
-import { threadReplyAnchor } from './thread-outline';
+import { forumThreadPostNumbers, threadReplyAnchor } from './thread-outline';
+import { ThreadParentLink } from './thread-parent-link';
 import { useTranslations } from '@rustok/next-fluent';
 import { threadPostTotal, type ThreadJump, type ThreadPostTarget } from './thread-navigation';
 import { useThreadNavigation } from './use-thread-navigation';
@@ -67,6 +68,7 @@ export function ThreadPanel({
     hasMore: hasMoreReplies, loadReplies: onNavigateReplies,
   });
 
+  const postNumbers = forumThreadPostNumbers(replies);
   const focusReplyMissing = focusReplyId !== null && !replies.some((reply) => reply.id === focusReplyId);
   useEffect(() => {
     if (focusReplyId && focusForumReplyPost(focusReplyId, navigation.postsRef.current)) {
@@ -223,7 +225,7 @@ export function ThreadPanel({
                   data-quote-revision-id={reply.quoteRevisionId ?? undefined}
                     data-quote-document={JSON.stringify(reply.content.document)}
                   data-author-handle={reply.authorId ? memberCards.get(reply.authorId)?.profile.handle : undefined}
-                        className="rounded-[1.25rem] border border-border bg-card p-4 transition hover:border-border/80 data-[focused=true]:border-primary/60 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/40"
+                        className="scroll-mt-24 rounded-[1.25rem] border border-border bg-card p-4 transition hover:border-border/80 target:ring-2 target:ring-primary/40 data-[focused=true]:border-primary/60 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/40"
                 >
                   <div className="flex items-center justify-between gap-3">
                     <AuthorBadge authorId={reply.authorId} />
@@ -250,6 +252,7 @@ export function ThreadPanel({
                     </div>
                   </div>
 
+                  <ThreadParentLink parentId={reply.parentReplyId} postNumbers={postNumbers} />
                   <div data-forum-quote-body className="mt-3">
                     <RichTextHtml
                       view={reply.content}

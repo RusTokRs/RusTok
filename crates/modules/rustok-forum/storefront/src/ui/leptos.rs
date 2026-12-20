@@ -24,9 +24,11 @@ pub enum ForumViewMode {
     Categories,
 }
 use crate::core::{
-    FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels, category_context,
-    category_href, forum_query_uuid, forum_storefront_category_card_view_model,
-    forum_storefront_feed_href, forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
+    FORUM_STOREFRONT_REPORT_REASON_CODES, FORUM_THREAD_REPLIES_ANCHOR,
+    ForumStorefrontCategoryRailLabels, category_context, category_href, forum_query_uuid,
+    forum_storefront_category_card_view_model, forum_storefront_feed_href,
+    forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
+    forum_storefront_linked_reply_href,
     forum_storefront_quote_revision, forum_storefront_search_href, forum_storefront_search_query,
     forum_storefront_status_badge_class, forum_storefront_tag_href,
     forum_storefront_topic_accepts_reply, saved_quote_request, thread_post_numbers,
@@ -1365,7 +1367,7 @@ fn ForumThreadPanel(
 
             <div class="rounded-[1.35rem] border border-border bg-background p-4">
                 <div class="flex items-center justify-between gap-3">
-                    <h2 id="forum-thread-replies" tabindex="-1" class="scroll-mt-24 text-sm font-semibold text-foreground">{replies_title}</h2>
+                    <h2 id=FORUM_THREAD_REPLIES_ANCHOR tabindex="-1" class="scroll-mt-24 text-sm font-semibold text-foreground">{replies_title}</h2>
                     <span class="text-xs text-muted-foreground">{replies_total_label}</span>
                 </div>
                 {move || {
@@ -1507,7 +1509,7 @@ fn ForumThreadPanel(
             };
             let mut items = vec![TocItem::new("forum-thread-top", outline_title.clone(), 2)];
             if !page.items.is_empty() {
-                items.push(TocItem::new("forum-thread-replies", outline_replies.clone(), 2));
+                items.push(TocItem::new(FORUM_THREAD_REPLIES_ANCHOR, outline_replies.clone(), 2));
                 items.extend(page.items.iter().enumerate().map(|(index, reply)| {
                     TocItem::new(thread_reply_anchor(&reply.id), format!("#{}", index + 2), 3)
                 }));
@@ -1559,7 +1561,7 @@ fn ReplyCard(
     let rendered_document = content.document.clone();
     let node = NodeRef::<leptos::html::Article>::new();
     let permalink = permalink_base
-        .and_then(|path| forum_query_uuid(&reply_id).map(|id| format!("{path}?reply={id}")));
+        .and_then(|path| forum_storefront_linked_reply_href(&path, &reply_id));
     let anchor_id = forum_query_uuid(&reply_id);
     Effect::new(move |_| {
         if anchor_id.is_some() && focus_reply.get() == anchor_id {

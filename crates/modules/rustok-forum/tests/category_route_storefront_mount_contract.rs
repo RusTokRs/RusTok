@@ -167,3 +167,14 @@ fn topic_breadcrumbs_use_owner_category_and_return_filters() {
         );
     }
 }
+
+#[test]
+fn topic_card_reply_count_targets_the_standalone_replies_heading() {
+    let feed = read("crates/modules/rustok-forum/storefront/src/ui/topic_feed.rs");
+    assert!(feed.contains("forum_storefront_topic_feed_href("));
+    assert!(feed.contains("format!(\"{href}#{FORUM_THREAD_REPLIES_ANCHOR}\")"));
+    let normalized_feed = feed.split_whitespace().collect::<String>();
+    assert!(normalized_feed.contains("letreplies_href=(card.reply_count>0)"));
+    let thread = read("crates/modules/rustok-forum/storefront/src/ui/leptos.rs");
+    assert!(thread.contains("<h2 id=FORUM_THREAD_REPLIES_ANCHOR"));
+}

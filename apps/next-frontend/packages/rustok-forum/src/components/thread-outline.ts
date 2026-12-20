@@ -8,12 +8,22 @@ export function threadReplyAnchor(id: string): string {
 }
 
 /** Outline and parent links refer only to posts the owner has returned. */
+export function forumThreadPostNumbers(replies: readonly Pick<ForumReplyDetail, 'id'>[]) {
+  return new Map(replies.map((reply, index) => [reply.id, index + 2]));
+}
+
+export function forumThreadParentLink(parentId: string | null | undefined, postNumbers: ReadonlyMap<string, number>) {
+  if (!parentId) return undefined;
+  const number = postNumbers.get(parentId);
+  return number === undefined ? undefined : { href: `#${threadReplyAnchor(parentId)}`, number };
+}
+
 export function forumThreadOutline(
   replies: readonly Pick<ForumReplyDetail, 'id'>[],
   topicTitle: string,
   repliesTitle: string,
 ) {
-  const postNumbers = new Map(replies.map((reply, index) => [reply.id, index + 2]));
+  const postNumbers = forumThreadPostNumbers(replies);
   const items = [{ id: THREAD_START, text: topicTitle, level: 2 }];
   if (replies.length > 0) {
     items.push({ id: THREAD_REPLIES, text: repliesTitle, level: 2 });

@@ -1015,6 +1015,63 @@ Seven focused CLI tests passed, including frame boundaries,
 invalid UTF-8 before any report, and unchanged staged and baseline
 hygiene output. No application source or CI configuration changed.
 
+#### Production rollout: bound ranking entries by the hotspot limit
+
+Input main: `dbcbb56238d05eccb1fd68cf25f843ae0af575da`. For a capped
+ranking, retain at most `--top` entries while still reading and
+counting every eligible file. Preserve ties by path. For requests
+covering the whole selection, keep the direct sort. Read errors and
+generated/vendor totals are unchanged.
+
+On the synthetic 19,200-file repository, JSON matched before and
+after at limits of 20, 1,000 and 20,000, and text matched at 20.
+Five interleaved debug runs at the default limit used 20 retained
+ranking records instead of 19,200; median peak RSS was 11.5 versus
+10.5 MiB. The ranking still performs all selected filesystem reads;
+these measurements do not establish a general latency improvement.
+Six focused CLI tests passed, including ties at the cutoff and a
+limit larger than the available list. No application source or CI
+configuration changed.
+
+#### Production rollout: stream hotspot JSON to stdout
+
+Input main: `035d2b76e3792cd9fd59053aa773e5da29bb0273`. Serialize
+the existing ranking to the buffered output using borrowed records.
+Do not build a second JSON object for every file or a complete JSON
+string. Keep field order, escaping, indentation and the final newline.
+
+On the synthetic 19,200-file repository, JSON matched byte-for-byte
+at limits of 20, 1,000 and 20,000. For the full ranking, five
+interleaved debug runs reduced median peak RSS from 44.2 to 11.3 MiB
+and median time from 398 to 296 ms on this fixture. Seven targeted
+CLI tests passed, including exact JSON bytes and output-write errors.
+No application code was scanned or changed and full CI was not run.
+
+#### Production rollout: bound lexical test module context
+
+A valid Rust fixture reproduced two misses in existing source checks: a
+`mod tests` reachable via an ordinary feature, and a production module
+opening on the same line as a preceding empty `mod test {}`. The old
+name-led brace counter collected zero panic findings. Use parsed module
+bounds for the line-oriented checks and require positive test evidence for
+a conditionally compiled module, rather than relying on its name. The
+conventional unconditioned name heuristic and malformed-source fallback
+remain. A shared physical line stays conservative; this is not a
+per-occurrence or full Cargo feature evaluator. The fixture returned three
+findings at the expected lines, with identical standalone and xtask JSON.
+Verification was synthetic only; no new rule, product scan, or full CI run.
+
+#### Production rollout: bound lexical test function context
+
+Extend parsed test-item bounds to free functions, impl methods and trait
+methods. In the regression fixture the old brace heuristic interpreted
+the semicolon in a multiline array return type as the end of the item,
+reporting three test-only unwraps. Two adjacent production bodies went
+unreported when they started on the same line as the preceding test's
+closing brace. The corrected report contains only the two production
+findings. The fixture compiles in normal and test modes; the coverage
+remains line-level, with no change to malformed-source fallbacks.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

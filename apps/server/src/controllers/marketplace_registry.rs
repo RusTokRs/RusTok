@@ -5,7 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{
         HeaderMap, HeaderName, HeaderValue, Response, StatusCode,
-        header::{CACHE_CONTROL, ETAG, IF_NONE_MATCH},
+        header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH, VARY},
     },
     response::IntoResponse,
     routing::{get, post, put},
@@ -25,9 +25,12 @@ const REGISTRY_CATALOG_DEFAULT_PAGE_SIZE: usize = 100;
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use unicase::UniCase;
+use unicode_normalization::UnicodeNormalization;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::common::http_entity_tags::{entity_tag_condition_matches, entity_tag_field};
 use crate::error::{Error, http_error};
 use crate::middleware::registry_artifact_access::VerifiedRegistryRunnerAccess;
 use crate::modules::{CatalogManifestModule, ManifestManager};
@@ -2752,55 +2755,63 @@ async fn first_party_catalog_modules(
     }
 }
 
+fn catalog_filter_key(value: &str) -> String {
+    if value.is_ascii() {
+        return value.to_ascii_lowercase();
+    }
+    // Normalize canonically equivalent spellings without removing accents,
+    // and fold Unicode case independently of the server's locale.
+    let decomposed: String = value.nfd().collect();
+    UniCase::unicode(decomposed)
+        .to_folded_case()
+        .nfc()
+        .collect()
+}
+
+fn catalog_filter_term(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(catalog_filter_key)
+}
+
 fn filter_catalog_modules(
     modules: Vec<CatalogManifestModule>,
     params: &RegistryCatalogListParams,
 ) -> Vec<CatalogManifestModule> {
-    let search = params
-        .search
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let category = params
-        .category
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let tag = params
-        .tag
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
+    let search = catalog_filter_term(params.search.as_deref());
+    let category = catalog_filter_term(params.category.as_deref());
+    let tag = catalog_filter_term(params.tag.as_deref());
 
     modules
         .into_iter()
         .filter(|module| {
-            search.is_none_or(|search| {
-                let search = search.to_ascii_lowercase();
-                module.slug.to_ascii_lowercase().contains(&search)
+            search.as_deref().is_none_or(|search| {
+                catalog_filter_key(&module.slug).contains(search)
                     || module
                         .name
                         .as_deref()
-                        .is_some_and(|name| name.to_ascii_lowercase().contains(&search))
-                    || module.description.as_deref().is_some_and(|description| {
-                        description.to_ascii_lowercase().contains(&search)
-                    })
+                        .is_some_and(|name| catalog_filter_key(name).contains(search))
+                    || module
+                        .description
+                        .as_deref()
+                        .is_some_and(|description| catalog_filter_key(description).contains(search))
             })
         })
         .filter(|module| {
-            category.is_none_or(|category| {
+            category.as_deref().is_none_or(|category| {
                 module
                     .category
                     .as_deref()
-                    .is_some_and(|value| value.eq_ignore_ascii_case(category))
+                    .is_some_and(|value| catalog_filter_key(value) == category)
             })
         })
         .filter(|module| {
-            tag.is_none_or(|tag| {
+            tag.as_deref().is_none_or(|tag| {
                 module
                     .tags
                     .iter()
-                    .any(|value| value.eq_ignore_ascii_case(tag))
+                    .any(|value| catalog_filter_key(value) == tag)
             })
         })
         .collect()
@@ -2843,37 +2854,36 @@ fn build_registry_response<T>(
 where
     T: serde::Serialize,
 {
-    let etag = registry_etag(payload)?;
-    let etag_header = HeaderValue::from_str(&etag).map_err(|_| {
+    let body = serde_json::to_vec(payload).map_err(|_| {
+        tracing::error!("Failed to serialize registry payload for ETag");
+        Error::InternalServerError
+    })?;
+    let opaque_tag = format!("\"{}\"", hex::encode(Sha256::digest(&body)));
+    // The edge can gzip these same bytes. Identity and gzip can share a weak
+    // validator, but not a strong validator.
+    let etag = HeaderValue::from_str(&format!("W/{opaque_tag}")).map_err(|_| {
         tracing::error!("Failed to build registry ETag header");
         Error::InternalServerError
     })?;
-    let total_count_header = total_count.map(registry_total_count_header).transpose()?;
-    if request_matches_etag(headers, &etag) {
-        let mut builder = Response::builder()
-            .status(StatusCode::NOT_MODIFIED)
-            .header(CACHE_CONTROL, registry_cache_control())
-            .header("vary", registry_cache_vary())
-            .header(ETAG, etag_header.clone());
-        if let Some(total_count_header) = total_count_header.as_ref() {
-            builder = builder.header(registry_total_count_header_name(), total_count_header);
-        }
-        return builder.body(Body::empty()).map_err(|_| {
-            tracing::error!("Failed to build registry 304 response");
-            Error::InternalServerError
-        });
-    }
 
-    let mut response = Json(payload).into_response();
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, registry_cache_control());
-    response.headers_mut().insert("vary", registry_cache_vary());
-    response.headers_mut().insert(ETAG, etag_header);
-    if let Some(total_count_header) = total_count_header {
+    let mut response = if request_matches_etag(headers, &opaque_tag) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        let mut response = Response::new(Body::from(body));
         response
             .headers_mut()
-            .insert(registry_total_count_header_name(), total_count_header);
+            .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        response
+    };
+    let response_headers = response.headers_mut();
+    response_headers.insert(CACHE_CONTROL, registry_cache_control());
+    response_headers.insert(VARY, registry_cache_vary());
+    response_headers.insert(ETAG, etag);
+    if let Some(total_count) = total_count {
+        response_headers.insert(
+            registry_total_count_header_name(),
+            registry_total_count_header(total_count)?,
+        );
     }
 
     Ok(response)
@@ -2884,7 +2894,9 @@ fn registry_cache_control() -> HeaderValue {
 }
 
 fn registry_cache_vary() -> HeaderValue {
-    HeaderValue::from_static("Accept-Language, Cookie, X-Medusa-Locale, X-Tenant-ID, X-Tenant-Slug")
+    HeaderValue::from_static(
+        "Accept-Encoding, Accept-Language, Cookie, X-Medusa-Locale, X-Tenant-ID, X-Tenant-Slug",
+    )
 }
 
 fn registry_total_count_header_name() -> HeaderName {
@@ -2898,27 +2910,9 @@ fn registry_total_count_header(total_count: usize) -> Result<HeaderValue, Error>
     })
 }
 
-fn registry_etag<T>(payload: &T) -> Result<String, Error>
-where
-    T: serde::Serialize,
-{
-    let body = serde_json::to_vec(payload).map_err(|_| {
-        tracing::error!("Failed to serialize registry payload for ETag");
-        Error::InternalServerError
-    })?;
-    let hash = Sha256::digest(body);
-    Ok(format!("\"{}\"", hex::encode(hash)))
-}
-
-fn request_matches_etag(headers: &HeaderMap, etag: &str) -> bool {
-    headers
-        .get(IF_NONE_MATCH)
-        .and_then(|value| value.to_str().ok())
-        .map(|value| {
-            value.split(',').map(str::trim).any(|candidate| {
-                candidate == "*" || candidate.strip_prefix("W/").unwrap_or(candidate) == etag
-            })
-        })
+fn request_matches_etag(headers: &HeaderMap, opaque_tag: &str) -> bool {
+    entity_tag_field(headers, IF_NONE_MATCH)
+        .and_then(|field| entity_tag_condition_matches(&field, Some(opaque_tag.as_bytes())))
         .unwrap_or(false)
 }
 
@@ -3748,43 +3742,196 @@ mod marketplace_registry_tests {
     }
 
     #[test]
-    fn if_none_match_accepts_weak_etags() {
+    fn catalog_filter_searches_localized_text_and_ascii_slug() {
+        let mut localized = module("marketplace");
+        localized.name = Some("Рынок модулей".into());
+        localized.description = Some("Управление заказами и возвратами".into());
+        let modules = vec![module("unrelated"), localized];
+        for query in ["  рЫНОК  ", "ВОЗВРАТАМИ", "MarketPLACE"] {
+            let results = super::filter_catalog_modules(
+                modules.clone(),
+                &RegistryCatalogListParams {
+                    search: Some(query.into()),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(results.len(), 1, "{query}");
+            assert_eq!(results[0].slug, "marketplace");
+        }
+        let no_filter = super::filter_catalog_modules(
+            modules,
+            &RegistryCatalogListParams {
+                search: Some("　 ".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(no_filter.len(), 2);
+    }
+
+    #[test]
+    fn catalog_filter_normalizes_categories_and_matches_whole_tags() {
+        let mut matching = module("matching");
+        matching.category = Some("Café".into());
+        matching.tags = vec!["Straße".into()];
+        let mut other = module("other");
+        other.category = matching.category.clone();
+        other.tags = vec!["Hauptstraße".into()];
+        let mut without_accent = matching.clone();
+        without_accent.slug = "without-accent".into();
+        without_accent.category = Some("Cafe".into());
+
+        let results = super::filter_catalog_modules(
+            vec![other, matching, without_accent],
+            &RegistryCatalogListParams {
+                category: Some("  CAFE\u{0301}  ".into()),
+                tag: Some("STRASSE".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].slug, "matching");
+    }
+
+    #[test]
+    fn catalog_cache_matches_all_valid_entity_tag_fields() {
         let etag = "\"abc123\"";
         let mut headers = HeaderMap::new();
+        headers.append(
+            IF_NONE_MATCH,
+            HeaderValue::from_bytes(b"\"\xff,other\"").unwrap(),
+        );
+        headers.append(IF_NONE_MATCH, HeaderValue::from_static("W/\"abc123\""));
+        assert!(request_matches_etag(&headers, etag));
+
+        headers.append(IF_NONE_MATCH, HeaderValue::from_static("*"));
+        assert!(!request_matches_etag(&headers, etag));
+
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("\"tag,*,other\""));
+        assert!(!request_matches_etag(&headers, etag));
         headers.insert(
             IF_NONE_MATCH,
-            HeaderValue::from_static("W/\"abc123\", \"other\""),
+            HeaderValue::from_static("\"abc123\" \"junk\""),
         );
-
+        assert!(!request_matches_etag(&headers, etag));
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("*"));
         assert!(request_matches_etag(&headers, etag));
     }
 
     #[tokio::test]
-    async fn registry_response_declares_presentation_vary() {
-        let headers = HeaderMap::new();
-        let response =
-            build_registry_response(&headers, &serde_json::json!({"modules": []}), Some(0))
-                .expect("registry response should build");
+    async fn catalog_cache_revalidation_preserves_headers_without_a_body() {
+        use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, VARY};
 
+        let payload = serde_json::json!({"modules": []});
+        let mut request = HeaderMap::new();
+        let initial = build_registry_response(&request, &payload, Some(0)).unwrap();
+        assert_eq!(initial.status(), StatusCode::OK);
+        assert_eq!(initial.headers()[CONTENT_TYPE], "application/json");
+        let validator = initial.headers()[ETAG].clone();
+        assert!(validator.as_bytes().starts_with(b"W/"));
+
+        // Older clients may send the previous strong spelling of the same
+        // validator. This comparison is weak, and the total can change even
+        // though this page's response body did not.
+        request.append(IF_NONE_MATCH, HeaderValue::from_static("\"old\""));
+        request.append(
+            IF_NONE_MATCH,
+            HeaderValue::from_bytes(&validator.as_bytes()[2..]).unwrap(),
+        );
+        let revalidated = build_registry_response(&request, &payload, Some(1)).unwrap();
+        assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+        for name in [ETAG, CACHE_CONTROL, VARY] {
+            assert_eq!(initial.headers()[&name], revalidated.headers()[&name]);
+        }
+        assert_eq!(initial.headers()[CACHE_CONTROL], "public, max-age=60");
         assert_eq!(
-            response
-                .headers()
-                .get("cache-control")
-                .and_then(|value| value.to_str().ok()),
-            Some("public, max-age=60")
+            initial.headers()[VARY],
+            "Accept-Encoding, Accept-Language, Cookie, X-Medusa-Locale, X-Tenant-ID, X-Tenant-Slug"
+        );
+        assert_eq!(initial.headers()["x-total-count"], "0");
+        assert_eq!(revalidated.headers()["x-total-count"], "1");
+        assert!(
+            to_bytes(revalidated.into_body(), 1024)
+                .await
+                .unwrap()
+                .is_empty()
         );
         assert_eq!(
-            response
-                .headers()
-                .get("vary")
-                .and_then(|value| value.to_str().ok()),
-            Some("Accept-Language, Cookie, X-Medusa-Locale, X-Tenant-ID, X-Tenant-Slug")
+            to_bytes(initial.into_body(), 1024).await.unwrap().as_ref(),
+            b"{\"modules\":[]}"
         );
+    }
 
-        let body = to_bytes(response.into_body(), usize::MAX)
+    #[tokio::test]
+    async fn catalog_cache_validator_is_weak_across_content_encodings() {
+        use axum::http::{
+            Request,
+            header::{ACCEPT_ENCODING, CONTENT_ENCODING, ETAG, VARY},
+        };
+        use tower::ServiceExt;
+        use tower_http::compression::CompressionLayer;
+
+        async fn catalog_fixture(headers: HeaderMap) -> axum::response::Response {
+            build_registry_response(
+                &headers,
+                &serde_json::json!({"modules": ["catalog".repeat(256)]}),
+                Some(1),
+            )
+            .unwrap()
+        }
+        let router = axum::Router::new()
+            .route("/catalog", axum::routing::get(catalog_fixture))
+            .layer(CompressionLayer::new());
+        let identity = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/catalog")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
             .await
-            .expect("response body should be readable");
-        assert!(!body.is_empty());
+            .unwrap();
+        let gzip = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/catalog")
+                    .header(ACCEPT_ENCODING, "gzip")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let revalidated = router
+            .oneshot(
+                Request::builder()
+                    .uri("/catalog")
+                    .header(ACCEPT_ENCODING, "gzip")
+                    .header(IF_NONE_MATCH, identity.headers()[ETAG].clone())
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(!identity.headers().contains_key(CONTENT_ENCODING));
+        assert_eq!(gzip.headers()[CONTENT_ENCODING], "gzip");
+        assert!(identity.headers()[ETAG].as_bytes().starts_with(b"W/"));
+        assert_eq!(identity.headers()[ETAG], gzip.headers()[ETAG]);
+        assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(revalidated.headers()[ETAG], gzip.headers()[ETAG]);
+        for response in [&identity, &gzip, &revalidated] {
+            assert!(
+                response.headers().get_all(VARY).iter().any(|value| {
+                    value
+                        .to_str()
+                        .unwrap()
+                        .split(',')
+                        .any(|name| name.trim().eq_ignore_ascii_case("accept-encoding"))
+                }),
+                "missing encoding dimension in {:?}",
+                response.headers()
+            );
+        }
     }
 
     #[test]

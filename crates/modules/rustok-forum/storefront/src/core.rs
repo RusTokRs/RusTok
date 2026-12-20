@@ -389,6 +389,17 @@ pub fn forum_query_uuid(value: &str) -> Option<Uuid> {
     (!id.is_nil() && id.to_string().eq_ignore_ascii_case(value)).then_some(id)
 }
 
+/// Link a validated reply without replacing the topic's return filters.
+pub(crate) fn forum_storefront_linked_reply_href(href: &str, reply_id: &str) -> Option<String> {
+    let reply = forum_query_uuid(reply_id)?;
+    Some(apply_ui_query_pairs(
+        href,
+        &[("reply", Some(reply.to_string()))],
+    ))
+}
+
+pub(crate) const FORUM_THREAD_REPLIES_ANCHOR: &str = "forum-thread-replies";
+
 pub(crate) fn thread_reply_anchor(id: &str) -> String {
     format!("forum-reply-{id}")
 }
@@ -627,6 +638,17 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn forum_topic_feed_return_solution_link_preserves_context() {
+        let href = "/ru/forum/t/550e8400e29b41d4/releases?feedTab=solved&feedSearch=notes";
+        let reply = "11111111-2222-7333-8444-555555555555";
+        assert_eq!(
+            forum_storefront_linked_reply_href(href, reply),
+            Some(format!("{href}&reply={reply}")),
+        );
+        assert_eq!(forum_storefront_linked_reply_href(href, "not-a-reply"), None);
     }
 
     #[test]

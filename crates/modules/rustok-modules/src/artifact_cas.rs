@@ -868,10 +868,13 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
                 .record_legacy_effect_returned(effect, outcome)
                 .await?;
         }
-        // Preserve the legacy terminal-effect evidence independently of
-        // readback. An inconclusive HEAD leaves the GC claim unresolved;
-        // it does not authorize a second delete of a reusable digest key.
-        result.map_err(Self::storage_error)?;
+        // A terminal delete response, including NotFound, is not absence
+        // evidence on its own. If HEAD is inconclusive, leave the claim in
+        // place; never retry the delete of a reusable digest key here.
+        match result {
+            Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+            Err(error) => return Err(Self::storage_error(error)),
+        }
         crate::collection_absence::confirm_absence(&self.storage, &path)
             .await
             .map_err(Self::storage_error)

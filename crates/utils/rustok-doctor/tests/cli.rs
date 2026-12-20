@@ -883,6 +883,116 @@ fn cargo_diagnostics_fail_closed_and_keep_findings_from_failed_builds() {
 }
 
 #[test]
+fn lexical_test_modules_do_not_hide_feature_or_adjacent_production_code() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = r#"pub mod feature_path {
+    #[cfg(any(test, feature = "extra"))]
+    mod tests {
+        pub fn from_feature() { Some(3).unwrap(); }
+    }
+}
+mod test {} pub mod shipped {
+    pub fn adjacent() { Some(3).unwrap(); }
+}
+#[cfg(all(test, feature = "extra"))]
+mod mixed_test {
+    mod nested { pub fn fixture() { Some(3).unwrap(); } }
+}
+pub mod conventional {
+    mod tests { pub fn fixture() { Some(3).unwrap(); } }
+}
+#[cfg_attr(feature = "extra", cfg(test))]
+mod tests {
+    pub fn conditional() { Some(3).unwrap(); }
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    fs::write(root.join("source.rs"), source).unwrap();
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "source.rs",
+            "--rule",
+            "P-ZERO-PANIC-PROD",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(
+        findings
+            .iter()
+            .map(|finding| finding["line"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [4, 8, 19],
+        "{report}"
+    );
+}
+
+#[test]
+fn lexical_test_functions_keep_their_full_bodies_without_hiding_production_siblings() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = r#"#[cfg(test)]
+fn array_fixture() -> [u8; 1]
+{
+    [Some(1).unwrap()]
+}
+#[test]
+fn smoke() {} pub fn shipped() {
+    Some(2).unwrap();
+}
+pub struct Sample;
+impl Sample {
+    #[cfg(test)]
+    fn helper() -> [u8; 1]
+    {
+        [Some(3).unwrap()]
+    }
+}
+pub trait Review {
+    #[cfg(test)]
+    fn helper() -> [u8; 1]
+    {
+        [Some(4).unwrap()]
+    }
+    #[cfg(test)]
+    fn empty() {} fn shipped() {
+        Some(5).unwrap();
+    }
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    fs::write(root.join("source.rs"), source).unwrap();
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "source.rs",
+            "--rule",
+            "P-ZERO-PANIC-PROD",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(
+        findings
+            .iter()
+            .map(|finding| finding["line"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [8, 26],
+        "{report}"
+    );
+}
+
+#[test]
 fn conflicting_targets_and_failure_thresholds_are_rejected() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -3116,6 +3226,85 @@ fn hotspots_rank_selected_files_and_exclude_generated_and_vendored() {
     assert_eq!(
         doctor(root, &["hotspots", "--top", "0"]).status.code(),
         Some(2)
+    );
+}
+
+#[test]
+fn hotspots_keeps_only_the_requested_prefix_with_stable_ties() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    for index in (0..64).rev() {
+        let path = root.join(format!("file {index:02}.rs"));
+        fs::write(path, "// fixture\n".repeat(index % 4 + 1)).unwrap();
+    }
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(root.join("tests/example.rs"), "// fixture\n".repeat(4)).unwrap();
+    fs::write(
+        root.join("generated.rs"),
+        format!("// @generated\n{}", "// body\n".repeat(100)),
+    )
+    .unwrap();
+    let run = |limit: Option<&str>| {
+        let mut args = vec!["hotspots", "--path", ".", "--json"];
+        if let Some(limit) = limit {
+            args.extend(["--top", limit]);
+        }
+        let output = doctor(root, &args);
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+
+    let expected = (0..4)
+        .rev()
+        .flat_map(|count| {
+            let entries = (count..64).step_by(4).map(move |index| {
+                json!({"file": format!("file {index:02}.rs"), "lines": count + 1, "kind": "source"})
+            });
+            let fixture = (count == 3)
+                .then(|| json!({"file": "tests/example.rs", "lines": 4, "kind": "test"}));
+            entries.chain(fixture)
+        })
+        .collect::<Vec<_>>();
+    for (limit, length) in [
+        (Some("1"), 1),
+        (Some("16"), 16),
+        (None, 20),
+        (Some("200"), 65),
+    ] {
+        let report = run(limit);
+        assert_eq!(report["selected_files"], 66);
+        assert_eq!(report["ranked_files"], 65);
+        assert_eq!(report["excluded_generated"], 1);
+        assert_eq!(report["files"], json!(expected[..length]));
+    }
+}
+
+#[test]
+fn hotspots_json_keeps_the_existing_pretty_report_bytes() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(root.join("tests/данные fixture.rs"), "fn sample() {}\n").unwrap();
+    fs::write(root.join("generated.rs"), "// @generated\n").unwrap();
+    let output = doctor(root, &["hotspots", "--path", ".", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        r#"{
+  "excluded_generated": 1,
+  "excluded_vendor": 0,
+  "files": [
+    {
+      "file": "tests/данные fixture.rs",
+      "kind": "test",
+      "lines": 1
+    }
+  ],
+  "ranked_files": 1,
+  "selected_files": 2,
+  "target": "path: ."
+}
+"#
     );
 }
 

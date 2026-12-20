@@ -29,6 +29,10 @@ originating tag, search, and tab.
 - **Storefront Slot Registration:** Registers `forum-discussions` into `home:afterHero` slot (`order: 30`) via `@/modules/registry`.
 - **Hierarchical Categories:** Recursive category hierarchy with section total aggregation, category rail, and overview cards (`CategoryOverview`, `CategoryRail`).
 - **Topic Feeds & Read States:** Feeds (`TopicFeed`) supporting unread filtering, status badge labels (`TopicStatusLabel`), and automated read receipts (`markForumTopicRead`).
+In both the topic page and the inline preview, “In reply to #…” jumps to
+the parent in the current thread. The link only appears if that post has
+already been returned for the current viewer.
+
 - **Interactive Thread Panel:** Virtualized timeline scrolling (`TimelineScroller`), bidirectional cursor paging, and jump-to-reply deep linking (`?reply=<uuid>`).
 - **Rich Text Composer & Quotes:** Multi-target rich text authoring (`Composer`) with quote tooltips (`QuoteTooltip`) that verify the ID delivered atomically with the rendered document against its exact published snapshot before creating a pinned relation; stale, inaccessible, missing or unsafe revision IDs safely fall back to a text-only quote. No latest-revision lookup is performed during selection quoting.
 - **Topic tags:** Enter comma-separated tag names when creating a topic. Names stay with the viewer's category-scoped draft and are resolved by the Forum owner on submit.
@@ -36,3 +40,9 @@ originating tag, search, and tab.
 
 
 The localized topic route accepts exactly two owner route segments or the existing single-UUID compatibility path. A missing, hidden or gone owner decision is terminal and does not fall back to an ID read. Canonical path normalization and authorized redirects preserve the reply anchor; extra path segments are rejected.
+
+On a topic card, a nonzero reply count opens the standalone topic at its
+replies section. The ordinary title link still opens the opening post.
+
+The Solved badge opens the accepted reply using the same viewer-scoped
+reply navigation and preserves the originating feed filters.

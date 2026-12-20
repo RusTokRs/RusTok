@@ -479,6 +479,7 @@ Forum-statusClosed = Fermé
 Forum-statusArchived = Archivé
 Forum-statusPending = En attente
 Forum-solved = Résolu
+Forum-jumpToSolution = Aller à la réponse acceptée
 Forum-startDiscussion = Lancer une discussion
 Forum-subcategories = Sous-catégories
 Forum-threads = discussions

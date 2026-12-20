@@ -129,6 +129,7 @@ forum-feed-noMatches = No matching discussions found
 forum-feed-noMatchesBody = No topics match the selected feed or search.
 forum-feed-newTopic = New topic
 forum-topic-solved = Solved
+forum-topic-jumpToSolution = Go to accepted answer
 
 forum-thread-openHistoricalQuote = Open historical quote
 forum-thread-closeHistoricalQuote = Close historical quote
