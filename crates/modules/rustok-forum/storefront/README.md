@@ -203,4 +203,6 @@ reply navigation and preserves the originating feed filters.
 The accepted reply carries a localized badge in the full thread and its
 preview. The badge follows the reply owner's flag without changing chronology
 or displaying a reply outside the current viewer's result page. Once loaded,
-the accepted reply is also labeled in the full thread's table of contents.
+the accepted reply is also labeled in the full thread's table of contents. The
+full topic offers a shortcut near the opening post: loaded solutions use a page
+anchor; other solutions follow the existing authorized reply cursor.

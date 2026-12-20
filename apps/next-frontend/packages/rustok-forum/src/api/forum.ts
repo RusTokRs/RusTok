@@ -54,6 +54,7 @@ export interface ForumTopicDetail {
   body: RichTextView;
   bodyPlainText: string;
   status: string;
+  solutionReplyId: string | null;
   tagTerms: Array<{ id: string; name: string }>;
   isPinned: boolean;
   isLocked: boolean;
@@ -185,7 +186,7 @@ const STOREFRONT_TOPIC_QUERY = `
     forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) {
       id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug
       body { document html }
-      bodyPlainText status tagTerms { id name } isPinned isLocked replyCount createdAt updatedAt
+      bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId createdAt updatedAt
     }
   }
 `;

@@ -1003,6 +1003,7 @@ fn map_topic_detail(value: rustok_forum::TopicResponse) -> ForumTopicDetail {
         slug: value.slug,
         body: value.body,
         body_plain_text: value.body_plain_text,
+        solution_reply_id: value.solution_reply_id.map(|id| id.to_string()),
         status: value.status,
         tag_terms: value
             .tag_terms

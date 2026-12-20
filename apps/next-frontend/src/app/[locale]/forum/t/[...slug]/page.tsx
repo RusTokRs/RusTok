@@ -12,6 +12,7 @@ import {
   forumFeedReturnHref,
   forumTopicFeedHref,
   normalizeForumFeedTab,
+  normalizeForumQueryUuid,
   normalizeForumSearch,
   normalizeForumTagId,
   resolveStorefrontTopicRoute,
@@ -124,7 +125,7 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
     tab: normalizeForumFeedTab(typeof query.feedTab === 'string' ? query.feedTab : undefined),
   };
   const feedContext = {
-    category: typeof query.feedCategory === 'string' ? query.feedCategory : undefined,
+    category: normalizeForumQueryUuid(typeof query.feedCategory === 'string' ? query.feedCategory : undefined),
     ...categoryFilters,
   };
   const tenantSlug = getStorefrontTenantSlug();
@@ -188,6 +189,7 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
           indexHref={indexHref}
           returnHref={forumFeedReturnHref(indexHref, feedContext)}
           categoryFilters={categoryFilters}
+          feedCategory={feedContext.category}
           topicId={topic.id}
           initialTopic={topic}
           initialReplies={repliesData.items}

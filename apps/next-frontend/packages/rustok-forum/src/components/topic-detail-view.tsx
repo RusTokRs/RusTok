@@ -6,7 +6,7 @@ import { TopicTags } from './topic-tags';
 import { ThreadParentLink } from './thread-parent-link';
 import { AcceptedAnswerBadge } from './accepted-answer-badge';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
-import { forumCategoryContext, forumCategoryLink, forumReplyHref, forumTopicShareHref } from './category-route';
+import { forumCategoryContext, forumCategoryLink, forumReplyHref, forumTopicFeedHref, forumTopicShareHref } from './category-route';
 import type { TopicFilterTab } from './topic-feed-selection';
 import { forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
 import {
@@ -55,6 +55,7 @@ interface TopicDetailViewProps {
   locale: string;
   indexHref?: string;
   returnHref?: string;
+  feedCategory?: string;
   categoryFilters?: { tag?: string; search?: string; tab?: TopicFilterTab };
   topicId: string;
   initialTopic?: ForumTopicDetail | null;
@@ -72,6 +73,7 @@ function TopicDetailContent({
   locale,
   indexHref = `/${locale}/modules/forum`,
   returnHref,
+  feedCategory,
   categoryFilters,
   topicId,
   initialTopic,
@@ -405,6 +407,11 @@ function TopicDetailContent({
   }
 
   const canReply = canReplyToTopic(topic);
+  const solutionId = isForumReplyId(topic.solutionReplyId) ? topic.solutionReplyId.toLowerCase() : undefined;
+  const solutionRoute = solutionId ? forumReplyHref(topic, solutionId) : undefined;
+  const solutionHref = solutionId && replies.some(reply => reply.id === solutionId)
+    ? `#${threadReplyAnchor(solutionId)}`
+    : solutionRoute ? forumTopicFeedHref(solutionRoute, { ...categoryFilters, category: feedCategory }) : undefined;
   const { items: outline, postNumbers } = forumThreadOutline(
     replies, topic.title, forum('replies'), forum('acceptedAnswer'),
   );
@@ -513,6 +520,11 @@ function TopicDetailContent({
               </h1>
 
               <TopicTags terms={topic.tagTerms} feedHref={returnHref ?? indexHref} locale={topic.effectiveLocale} />
+              {solutionHref && (
+                <a href={solutionHref} className="inline-flex rounded-full border border-primary/30 px-3 py-1 text-xs font-medium text-primary hover:underline">
+                  {forum('jumpToSolution')}
+                </a>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
                 <div className="flex items-center gap-3">

@@ -28,11 +28,10 @@ use crate::core::{
     ForumStorefrontCategoryRailLabels, category_context, category_href, forum_query_uuid,
     forum_storefront_category_card_view_model, forum_storefront_feed_href,
     forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
-    forum_storefront_linked_reply_href,
-    forum_storefront_quote_revision, forum_storefront_search_href, forum_storefront_search_query,
-    forum_storefront_status_badge_class, forum_storefront_tag_href,
-    forum_storefront_topic_accepts_reply, saved_quote_request, thread_post_numbers,
-    thread_reply_anchor, thread_reply_index, topic_href, topic_status_class,
+    forum_storefront_linked_reply_href, forum_storefront_quote_revision, forum_storefront_search_href,
+    forum_storefront_search_query, forum_storefront_status_badge_class, forum_storefront_tag_href,
+    forum_storefront_topic_accepts_reply, forum_storefront_topic_feed_href, saved_quote_request,
+    thread_post_numbers, thread_reply_anchor, thread_reply_index, topic_href, topic_status_class,
     verified_reply_quote_revision, verified_saved_quote_view,
 };
 use crate::i18n::{count_message, reply_parent_label, slug_message, t};
@@ -418,6 +417,22 @@ fn ForumShowcase(
         return_search.as_deref(),
         return_tab.as_deref(),
     );
+    let solution_route = selected_topic
+        .as_ref()
+        .filter(|_| full_topic)
+        .and_then(|topic| {
+            let id = forum_query_uuid(topic.solution_reply_id.as_deref()?)?;
+            let base = topic_href(&topic.id, &topic.effective_locale, &topic.slug)?;
+            let scoped = forum_storefront_topic_feed_href(
+                &base,
+                return_category.as_deref(),
+                return_tag.as_deref(),
+                return_search.as_deref(),
+                return_tab.as_deref(),
+            );
+            let href = forum_storefront_linked_reply_href(&scoped, &id.to_string())?;
+            Some((id, href))
+        });
     let back_label = t(
         showcase_locale.as_deref(),
         "forum.feed.backToDiscussions",
@@ -876,6 +891,7 @@ fn ForumShowcase(
                             <ForumThreadPanel
                                 full_topic
                                 tag_feed_href=tag_feed_href.clone()
+                                solution_route=solution_route.clone()
                                 topic=selected_topic.clone()
                                 replies=replies_page
                                 paging_busy=replies_busy
@@ -1115,6 +1131,7 @@ fn ForumCategoryRail(
 fn ForumThreadPanel(
     full_topic: bool,
     tag_feed_href: String,
+    solution_route: Option<(uuid::Uuid, String)>,
     topic: Option<ForumTopicDetail>,
     replies: RwSignal<ForumReplyPage>,
     replies_total: u64,
@@ -1173,6 +1190,11 @@ fn ForumThreadPanel(
         "In this discussion",
     );
     let outline_replies = t(locale.as_deref(), "forum.thread.repliesTitle", "Replies");
+    let solution_label = t(
+        locale.as_deref(),
+        "forum.topic.jumpToSolution",
+        "Go to accepted answer",
+    );
     let outline_accepted_answer = t(
         locale.as_deref(),
         "forum.reply.acceptedAnswer",
@@ -1370,6 +1392,21 @@ fn ForumThreadPanel(
                 }.into_any()
             }}
 
+            {solution_route.map(|(id, href)| {
+                let id = id.to_string();
+                let target = move || {
+                    if replies.with(|page| page.items.iter().any(|reply| reply.id == id)) {
+                        format!("#{}", thread_reply_anchor(&id))
+                    } else {
+                        href.clone()
+                    }
+                };
+                view! {
+                    <a href=target class="inline-flex rounded-full border border-primary/30 px-3 py-1 text-xs font-medium text-primary hover:underline">
+                        {solution_label}
+                    </a>
+                }
+            })}
             <div class="rounded-[1.35rem] border border-border bg-background p-4">
                 <div class="flex items-center justify-between gap-3">
                     <h2 id=FORUM_THREAD_REPLIES_ANCHOR tabindex="-1" class="scroll-mt-24 text-sm font-semibold text-foreground">{replies_title}</h2>

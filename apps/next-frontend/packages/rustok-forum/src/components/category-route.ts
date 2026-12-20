@@ -4,7 +4,7 @@ import type { TopicFilterTab } from './topic-feed-selection';
 const ROUTE_LOCALE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
 const ROUTE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function normalizeForumQueryUuid(value: string | null | undefined): string | undefined {
+export function normalizeForumQueryUuid(value: string | null | undefined): string | undefined {
   return value?.length === 36 && ROUTE_UUID.test(value) && value !== '00000000-0000-0000-0000-000000000000'
     ? value.toLowerCase() : undefined;
 }

@@ -109,6 +109,13 @@ requireText(native, 'format!("#{number} · {outline_accepted_answer}")', "native
 requireText(detail, "forum('replies'), forum('acceptedAnswer')", "Next.js outline uses the localized solution label");
 requireText(threadPanel, "<AcceptedAnswerBadge accepted={reply.isSolution}", "preview shows the accepted reply");
 requireText(detail, "<AcceptedAnswerBadge accepted={reply.isSolution}", "full thread shows the accepted reply");
+requireText(nextApi, "replyCount solutionReplyId createdAt updatedAt", "Next.js reads the topic solution pointer");
+requireText(rustAdapter, "replyCount solutionReplyId createdAt updatedAt", "Leptos GraphQL reads the topic solution pointer");
+requireText(nativeAdapter, "solution_reply_id: value.solution_reply_id.map", "native topic solution pointer mapping");
+requireText(native, "forum_query_uuid(topic.solution_reply_id.as_deref()?)", "native shortcut uses the validated topic solution");
+requireText(native, "forum_storefront_linked_reply_href(&scoped, &id.to_string())", "native shortcut keeps the topic return filters");
+requireText(detail, "forumTopicFeedHref(solutionRoute, { ...categoryFilters, category: feedCategory })", "Next.js solution shortcut keeps the return filters");
+requireText(detail, "reply.id === solutionId", "a loaded solution keeps its in-page anchor");
 const badge = read("apps/next-frontend/packages/rustok-forum/src/components/accepted-answer-badge.tsx");
 requireText(badge, "if (!accepted) return null", "regular replies have no badge");
 
