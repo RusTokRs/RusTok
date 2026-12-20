@@ -81,6 +81,11 @@ identity and the current standalone service until the cutover checks pass.
 
 ## Remaining delivery work
 
+The current Digital Case behavior is the MVP reference for the public-contract
+plan. The feature work below remains backlog, not a prerequisite for the next
+owner binding. Scope this migration to contract validation and compatibility;
+do not add business operations or adapters as part of it.
+
 - Connect verified financial sources to the
   [line evidence API](../CRATE_API.md#sale-and-refund-evidence). It accepts a
   paid digital line's exact capture and partial refunds, validates tenant,

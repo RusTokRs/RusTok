@@ -26,6 +26,12 @@ Use the [Distribution queue](../modules/module-presets-plan.md#89-distribution-o
 for migration order and the [optional UI checks](../modules/module-presets-plan.md#810-optional-integrations-in-owner-editors)
 for affected surfaces. Neither depends on a new remote service or package catalog.
 
+**Scope of this phase: stabilize public contracts for existing behavior.**
+Treat the delivered functionality as the MVP baseline. Work only on the
+operations already named by the plan and repair contract defects found by
+the checks; do not make new business features a prerequisite for migration.
+Owner and consumer evidence comes before any scaffolding changes.
+
 ### First command through the selected provider
 
 Digital Keys → Accounting is the embedded reference. The
@@ -59,10 +65,12 @@ checks, replay, and a forced journal-write failure rolling back its receipt,
 sequence, header and postings without changing stock. The Digital Keys
 server feature resolves the Accounting ports package, not the owner runtime.
 
-The queue checkmark covers the embedded posting pilot only. Complete the
-[Digital Case and Accounting acceptance](../modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table)
-before using it as a reference for the next binding. The inventory grid and
-its journal disclosure are separate from the posting command.
+**Digital Case is the functional MVP for this plan.** Use the existing
+[embedded pilot](../modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table)
+as contract evidence, not as a feature-expansion milestone. Keep existing
+behavior; defer new business scenarios and provider integrations. Any
+remaining checks are for the existing boundary and do not block resuming the
+public-contract queue. The checkmark is not full deployment acceptance.
 
 ### Next open binding
 
@@ -92,11 +100,20 @@ tag-link insert after Taxonomy created a term preserved the predecessor
 Product revision and link while removing the new term. This closes those
 SQLite transaction cases, not server factory selection or the Groups path.
 
+On 2026-12-20 the [Groups embedded binding tests](../../crates/modules/rustok-distribution/tests/groups_taxonomy.rs)
+verified the existing directory and creation path against the selected host
+provider on SQLite: foreign-tenant and foreign-module categories are
+rejected, and a valid Groups category is hydrated. The existing tag port
+was exercised directly through the selected factory: it reused the committed
+term ID, resolved a provisional tag only in the open transaction, and no
+longer saw it after caller rollback. This is port evidence, not a new
+Groups tag command or proof of a group-level tag mutation.
+
 | Consumer path | Existing boundary | Evidence still needed for this entry |
 | --- | --- | --- |
 | [Product](../../crates/modules/rustok-distribution/src/product_taxonomy_port.rs) | `read_term_names` uses a portable contract. `resolve_term_names_in_tx` and `ensure_product_tags_in_tx` share the caller transaction. | **Verified on SQLite:** [portable reads](../../crates/modules/rustok-taxonomy/tests/owner_read.rs) (6/6), including tenant scope and locale fallback, and [embedded Product binding](../../crates/modules/rustok-distribution/tests/product_taxonomy.rs) (8/8), including repeated tag creation and rollback after tag creation. **Open:** compare the explicit factory with [server selection](../../apps/server/src/services/commerce_provider_runtime.rs); no PostgreSQL or remote claim. |
-| [Groups](../../crates/modules/rustok-distribution/src/groups_taxonomy_port.rs) | `load_categories`, `resolve_term_names` and `ensure_group_tags_in_tx` call the embedded owner. | Exclude categories outside the requested scope. Repeat the same tag request and verify stable term IDs. Roll back the group write and check the owner state. |
-| [Taxonomy](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | The same owner serves both consumers. | Verify lock order and category visibility on both paths. Keep operations requiring a caller transaction co-located until equivalent guarantees are established. |
+| [Groups](../../crates/modules/rustok-distribution/src/groups_taxonomy_port.rs) | `load_categories`, `resolve_term_names` and `ensure_group_tags_in_tx` call the embedded owner. | **Verified on SQLite:** real Groups category admission and directory hydration; direct tag-port reuse, read-your-writes and caller rollback. The current Group commands do not call the tag writer; no new business command is part of this migration. |
+| [Taxonomy](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | The same owner serves both consumers. | Groups category visibility is verified on SQLite. Cross-path lock ordering and PostgreSQL evidence remain open. Keep operations requiring a caller transaction co-located until equivalent guarantees are established. |
 
 ### Order and dependencies
 
@@ -280,7 +297,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`forms`](../../crates/modules/rustok-forms/docs/implementation-plan.md) | [Submission intake](../../crates/modules/rustok-forms/docs/README.md) | email | **P** email | Review | Check persisted submission and Email retry without duplicate intake. |
 | [`forum`](../../crates/modules/rustok-forum/docs/implementation-plan.md) | [`ForumModerationReportPort`](../../crates/modules/rustok-forum/src/moderation_report.rs) | content, events, media, taxonomy | **P** channel, media, profiles, search / **R** content, flex, moderation, notifications, reactions | Review | Test report authorization and preservation of private topic visibility. |
 | [`fulfillment`](../../crates/modules/rustok-fulfillment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-fulfillment/ports/Cargo.toml) | [`ShippingOptionReadPort`](../../crates/modules/rustok-fulfillment/ports/src/lib.rs) | — | — | Review | Compare eligible options and refusal after a shipping method changes. |
-| [`groups`](../../crates/modules/rustok-groups/docs/implementation-plan.md) | [`GroupTaxonomyPort`](../../crates/modules/rustok-groups/src/ports/taxonomy.rs) | — | **R** moderation, notifications | Queued | Verify scoped term selection and rollback on a failed group write. |
+| [`groups`](../../crates/modules/rustok-groups/docs/implementation-plan.md) | [`GroupTaxonomyPort`](../../crates/modules/rustok-groups/src/ports/taxonomy.rs) | — | **R** moderation, notifications | Queued | Category scope and direct tag-port rollback verified on SQLite; no group-level tag mutation claim. |
 | [`inventory`](../../crates/modules/rustok-inventory/docs/implementation-plan.md) [ports](../../crates/modules/rustok-inventory/ports/Cargo.toml) | [`POSTGRES_CURRENT_STOCK`](../../crates/modules/rustok-inventory/src/source_history/index_projection.rs) | events, product | **R** product | Queued | Test stale stock and variant ownership in the Index comparison. Check [reservation replay](#71-steps) separately. |
 | [`media`](../../crates/modules/rustok-media/docs/implementation-plan.md) [ports](../../crates/modules/rustok-media/ports/Cargo.toml) | [`LocalizedMediaImportPort`](../../crates/modules/rustok-media/ports/src/localized_import.rs) | — | — | Queued | Revoke AI intent before import and retry a committed import by identity. |
 | [`messenger`](../../crates/modules/rustok-messenger/docs/implementation-plan.md) | [`MessengerPort`](../../crates/modules/rustok-messenger/src/ports/messenger_port.rs) | — | **R** notifications | Review | Check channel membership before message reads and notification delivery. |
@@ -304,7 +321,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`social_graph`](../../crates/modules/rustok-social-graph/docs/implementation-plan.md) | [`SocialGraphCommandPort`](../../crates/modules/rustok-social-graph/src/ports.rs) | events, index | **R** events, index, outbox | Review | Check blocking against stale Index data and replayed relation events. |
 | [`tasks`](../../crates/modules/rustok-tasks/docs/implementation-plan.md) | [`TasksSearchProjectionSource`](../../crates/modules/rustok-tasks/src/integrations/mod.rs) | — | **P** search | Empty source | Decide whether task records may enter public Search. Verify the approved scope or exclusion. |
 | [`tax`](../../crates/modules/rustok-tax/docs/implementation-plan.md) | [`TaxCalculationPort`](../../crates/modules/rustok-tax/src/ports/calculation.rs) | — | — | Review | Compare rounding and currency across cart and checkout callers. |
-| [`taxonomy`](../../crates/modules/rustok-taxonomy/docs/implementation-plan.md) [ports](../../crates/modules/rustok-taxonomy/ports/Cargo.toml) | [`EmbeddedTaxonomyOwnerPort`](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | events | **P** search | Partial | [Product path](#next-open-binding): portable locale fallback and embedded SQLite tag transactions verified. Groups scope, reuse and rollback, host factory selection and cross-path lock ordering remain open. |
+| [`taxonomy`](../../crates/modules/rustok-taxonomy/docs/implementation-plan.md) [ports](../../crates/modules/rustok-taxonomy/ports/Cargo.toml) | [`EmbeddedTaxonomyOwnerPort`](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | events | **P** search | Partial | [Product path](#next-open-binding): portable locale fallback and embedded SQLite tag transactions verified. Groups scope and direct tag-port reuse/rollback are verified on SQLite; Product host factory selection and cross-path lock ordering remain open. |
 | [`workflow`](../../crates/modules/rustok-workflow/docs/implementation-plan.md) | [`WorkflowReadPort`](../../crates/modules/rustok-workflow/src/ports.rs) | — | **R** tenant | Review | Check trigger replay and prevent repeated execution of the same effect. |
 
 #### Digital Case

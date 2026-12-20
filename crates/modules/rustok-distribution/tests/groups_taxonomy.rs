@@ -7,26 +7,18 @@ use rustok_core::{MigrationSource, ModuleRegistry};
 use rustok_distribution::{build_registry, build_runtime_extensions};
 use rustok_groups::{
     CreateGroupInput, GroupCommandPort, GroupJoinPolicy, GroupSummaryReadPort, GroupVisibility,
-    GroupsModule, GroupsService, ListGroupsRequest,
+    GroupsModule, GroupsService, ListGroupsRequest, ports::GroupTaxonomyPortFactory,
 };
 use rustok_outbox::OutboxModule;
 use rustok_taxonomy::{SyncModuleCategoryInput, TaxonomyModule, sync_module_category_in_tx};
-use sea_orm::{ConnectionTrait, Database, TransactionTrait};
+use sea_orm::{ConnectionTrait, Database, DatabaseConnection, TransactionTrait};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
 #[tokio::test]
 async fn selected_groups_uses_taxonomy_from_the_host_runtime() {
     let db = Database::connect("sqlite::memory:").await.unwrap();
-    let schema = SchemaManager::new(&db);
-    for migration in OutboxModule
-        .migrations()
-        .into_iter()
-        .chain(GroupsModule.migrations())
-        .chain(TaxonomyModule.migrations())
-    {
-        migration.up(&schema).await.unwrap();
-    }
+    migrate(&db).await;
 
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
@@ -76,28 +68,20 @@ async fn selected_groups_uses_taxonomy_from_the_host_runtime() {
     assert_eq!(error.kind, PortErrorKind::Validation);
 
     let category_id = input.category_id.unwrap();
-    let transaction = db.begin().await.unwrap();
-    sync_module_category_in_tx(
-        &transaction,
-        tenant_id,
-        SyncModuleCategoryInput {
-            category_id,
-            module_scope: "groups".into(),
-            canonical_key: "local-groups".into(),
-            locale: "en".into(),
-            name: "Local groups".into(),
-            slug: "local-groups".into(),
-            aliases: vec![],
-            description: None,
-            parent_id: None,
-            position: 0,
-            icon_key: None,
-            color: None,
-        },
-    )
-    .await
-    .unwrap();
-    transaction.commit().await.unwrap();
+    let product_category = Uuid::new_v4();
+    seed_category(&db, tenant_id, product_category, "product", "Retail").await;
+    let wrong_module = groups
+        .create_group(
+            context.clone().with_idempotency_key("group"),
+            CreateGroupInput {
+                category_id: Some(product_category),
+                ..input.clone()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(wrong_module.kind, PortErrorKind::Validation);
+    seed_category(&db, tenant_id, category_id, "groups", "Local groups").await;
 
     let foreign_context = PortContext::new(
         Uuid::new_v4().to_string(),
@@ -141,4 +125,102 @@ async fn selected_groups_uses_taxonomy_from_the_host_runtime() {
     assert_eq!(error.kind, PortErrorKind::Unavailable);
     let replay = groups.create_group(command, input).await.unwrap();
     assert_eq!(replay, created);
+}
+
+async fn migrate(db: &DatabaseConnection) {
+    let schema = SchemaManager::new(db);
+    for migration in OutboxModule
+        .migrations()
+        .into_iter()
+        .chain(GroupsModule.migrations())
+        .chain(TaxonomyModule.migrations())
+    {
+        migration.up(&schema).await.unwrap();
+    }
+}
+
+async fn seed_category(db: &DatabaseConnection, tenant: Uuid, id: Uuid, module: &str, name: &str) {
+    let tx = db.begin().await.unwrap();
+    let slug = name.to_ascii_lowercase().replace(' ', "-");
+    sync_module_category_in_tx(
+        &tx,
+        tenant,
+        SyncModuleCategoryInput {
+            category_id: id,
+            module_scope: module.into(),
+            canonical_key: slug.clone(),
+            locale: "en".into(),
+            name: name.into(),
+            slug,
+            aliases: vec![],
+            description: None,
+            parent_id: None,
+            position: 0,
+            icon_key: None,
+            color: None,
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn embedded_groups_tags_reuse_owner_identity_and_share_the_caller_rollback() {
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    migrate(&db).await;
+    let tenant = Uuid::new_v4();
+    let registry = ModuleRegistry::new()
+        .register(GroupsModule)
+        .register(TaxonomyModule);
+    let host = build_runtime_extensions(&registry)
+        .unwrap()
+        .apply_to_host_runtime(HostRuntimeContext::new(db.clone()));
+    let factory = host.shared_get::<GroupTaxonomyPortFactory>().unwrap();
+    let port = (factory.0)(db.clone());
+    let committed = ["Neighborhood".into()];
+    let tx = db.begin().await.unwrap();
+    let first = port
+        .ensure_group_tags_in_tx(&tx, tenant, "en", &committed)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(first.len(), 1);
+    let tx = db.begin().await.unwrap();
+    assert_eq!(
+        port.ensure_group_tags_in_tx(&tx, tenant, "en", &committed)
+            .await
+            .unwrap(),
+        first
+    );
+    let provisional = port
+        .ensure_group_tags_in_tx(&tx, tenant, "en", &["Provisional".into()])
+        .await
+        .unwrap();
+    assert_eq!(provisional.len(), 1);
+    let ids = [first[0], provisional[0]];
+    let during = port
+        .resolve_term_names((&tx).into(), tenant, &ids, "en", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        during.get(&provisional[0]).map(String::as_str),
+        Some("Provisional")
+    );
+    tx.rollback().await.unwrap();
+    let after = port
+        .resolve_term_names((&db).into(), tenant, &ids, "en", None)
+        .await
+        .unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(
+        after.get(&first[0]).map(String::as_str),
+        Some("Neighborhood")
+    );
+    assert!(
+        port.resolve_term_names((&db).into(), Uuid::new_v4(), &ids, "en", None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

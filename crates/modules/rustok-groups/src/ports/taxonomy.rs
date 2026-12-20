@@ -22,7 +22,10 @@ use uuid::Uuid;
 
 use crate::error::GroupsError;
 
-/// Either an open database transaction, a connection pool handle, or an unconstrained connection.
+/// The caller's snapshot, or the selected provider's default connection.
+///
+/// Pass the transaction when a read must see the caller's uncommitted changes.
+/// The default connection does not join that transaction.
 #[derive(Copy, Clone)]
 pub enum GroupTaxonomyConnection<'a> {
     Connection(&'a DatabaseConnection),
@@ -78,7 +81,8 @@ pub struct GroupTaxonomyCategorySnapshot {
 /// Transactional and projection port for Groups taxonomy operations.
 #[async_trait]
 pub trait GroupTaxonomyPort: Send + Sync {
-    /// Loads localized category snapshots for a batch of category IDs.
+    /// Loads localized snapshots for the requested categories in this tenant
+    /// and the Groups module scope. Missing or out-of-scope IDs are omitted.
     async fn load_categories(
         &self,
         conn: GroupTaxonomyConnection<'_>,
@@ -88,7 +92,7 @@ pub trait GroupTaxonomyPort: Send + Sync {
         fallback_locale: Option<&str>,
     ) -> Result<HashMap<Uuid, GroupTaxonomyCategorySnapshot>, GroupsError>;
 
-    /// Resolves term names (e.g. for tags) by IDs.
+    /// Resolves readable localized term names by ID in the supplied tenant and snapshot.
     async fn resolve_term_names(
         &self,
         conn: GroupTaxonomyConnection<'_>,
@@ -98,7 +102,9 @@ pub trait GroupTaxonomyPort: Send + Sync {
         fallback_locale: Option<&str>,
     ) -> Result<HashMap<Uuid, String>, GroupsError>;
 
-    /// Ensures tags exist for groups module in transaction.
+    /// Ensures Groups tags within the caller's existing transaction and
+    /// returns their IDs. The caller owns commit and rollback; rolling back
+    /// discards terms created by this call. Reuse an existing canonical tag.
     async fn ensure_group_tags_in_tx(
         &self,
         txn: &DatabaseTransaction,
