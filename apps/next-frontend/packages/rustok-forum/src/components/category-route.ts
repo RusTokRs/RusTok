@@ -13,7 +13,7 @@ export function normalizeForumTagId(value: string | null | undefined): string | 
   return normalizeForumQueryUuid(value);
 }
 
-type ForumFeedContext = { category?: string | null; tag?: string | null; search?: string | null; tab?: string | null };
+export type ForumFeedContext = { category?: string | null; tag?: string | null; search?: string | null; tab?: string | null };
 
 export function normalizeForumFeedTab(value: string | null | undefined): TopicFilterTab {
   return value === 'top' || value === 'solved' || value === 'unread' ? value : 'latest';

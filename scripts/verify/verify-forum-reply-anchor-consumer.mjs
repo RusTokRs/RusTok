@@ -114,8 +114,13 @@ requireText(rustAdapter, "replyCount solutionReplyId createdAt updatedAt", "Lept
 requireText(nativeAdapter, "solution_reply_id: value.solution_reply_id.map", "native topic solution pointer mapping");
 requireText(native, "forum_query_uuid(topic.solution_reply_id.as_deref()?)", "native shortcut uses the validated topic solution");
 requireText(native, "forum_storefront_linked_reply_href(&scoped, &id.to_string())", "native shortcut keeps the topic return filters");
-requireText(detail, "forumTopicFeedHref(solutionRoute, { ...categoryFilters, category: feedCategory })", "Next.js solution shortcut keeps the return filters");
-requireText(detail, "reply.id === solutionId", "a loaded solution keeps its in-page anchor");
+const solution = read("apps/next-frontend/packages/rustok-forum/src/components/topic-solution-link.tsx");
+requireText(solution, "forumTopicFeedHref(solutionRoute, feedContext)", "Next.js solution shortcut keeps the return filters");
+requireText(solution, "reply.id === solutionId", "a loaded solution keeps its in-page anchor");
+requireText(detail, "<TopicSolutionLink topic={topic} replies={replies}", "full thread uses the shared solution shortcut");
+requireText(threadPanel, "<TopicSolutionLink topic={topic} replies={replies} feedContext={feedContext}", "preview uses the shared solution shortcut");
+requireText(section, "feedContext={{ category: selectedCategoryId, tag: tagId, search: normalizedSearchQuery, tab: activeTab }}", "preview passes the current feed filters");
+requireText(native, "let scoped = forum_storefront_topic_feed_href(&base, category, tag, search, tab)", "Leptos solution shortcut uses the active or originating filters");
 const badge = read("apps/next-frontend/packages/rustok-forum/src/components/accepted-answer-badge.tsx");
 requireText(badge, "if (!accepted) return null", "regular replies have no badge");
 

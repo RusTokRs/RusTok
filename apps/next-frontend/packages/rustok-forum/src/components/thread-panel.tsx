@@ -10,8 +10,9 @@ import { useComposer } from '../context/composer-context';
 import { TopicStatusLabel } from './topic-status-label';
 import { canReplyToTopic } from './topic-reply-availability';
 import { focusForumReplyPost } from './reply-anchor';
-import { forumReplyHref } from './category-route';
+import { forumReplyHref, type ForumFeedContext } from './category-route';
 import { TopicTags } from './topic-tags';
+import { TopicSolutionLink } from './topic-solution-link';
 import { forumThreadPostNumbers, threadReplyAnchor } from './thread-outline';
 import { ThreadParentLink } from './thread-parent-link';
 import { AcceptedAnswerBadge } from './accepted-answer-badge';
@@ -23,6 +24,7 @@ import { SavedForumQuotes } from './saved-forum-quotes';
 interface ThreadPanelProps {
   topic: ForumTopicDetail | null;
   feedHref: string;
+  feedContext: ForumFeedContext;
   replies: ForumReplyDetail[];
   repliesTotal: number;
   tenantId?: string | null;
@@ -45,6 +47,7 @@ interface ThreadPanelProps {
 export function ThreadPanel({
   topic,
   feedHref,
+  feedContext,
   replies,
   repliesTotal,
   tenantId,
@@ -184,6 +187,7 @@ export function ThreadPanel({
 
           {/* Tags */}
           <TopicTags terms={topic.tagTerms} feedHref={feedHref} locale={topic.effectiveLocale} />
+          <TopicSolutionLink topic={topic} replies={replies} feedContext={feedContext} />
         </div>
 
         {/* Replies Section */}

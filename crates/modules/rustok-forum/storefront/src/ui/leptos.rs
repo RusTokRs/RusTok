@@ -417,29 +417,36 @@ fn ForumShowcase(
         return_search.as_deref(),
         return_tab.as_deref(),
     );
-    let solution_route = selected_topic
-        .as_ref()
-        .filter(|_| full_topic)
-        .and_then(|topic| {
-            let id = forum_query_uuid(topic.solution_reply_id.as_deref()?)?;
-            let base = topic_href(&topic.id, &topic.effective_locale, &topic.slug)?;
-            let scoped = forum_storefront_topic_feed_href(
-                &base,
+    let tag_id = topic_selection.tag_id;
+    let feed_tab = topic_selection.mode().query_value();
+    let solution_route = selected_topic.as_ref().and_then(|topic| {
+        let id = forum_query_uuid(topic.solution_reply_id.as_deref()?)?;
+        let base = topic_href(&topic.id, &topic.effective_locale, &topic.slug)?;
+        let selected_tag = tag_id.map(|id| id.to_string());
+        let (category, tag, search, tab) = if full_topic {
+            (
                 return_category.as_deref(),
                 return_tag.as_deref(),
                 return_search.as_deref(),
                 return_tab.as_deref(),
-            );
-            let href = forum_storefront_linked_reply_href(&scoped, &id.to_string())?;
-            Some((id, href))
-        });
+            )
+        } else {
+            (
+                selected_category_id.as_deref(),
+                selected_tag.as_deref(),
+                topic_selection.search.as_deref(),
+                feed_tab,
+            )
+        };
+        let scoped = forum_storefront_topic_feed_href(&base, category, tag, search, tab);
+        let href = forum_storefront_linked_reply_href(&scoped, &id.to_string())?;
+        Some((id, href))
+    });
     let back_label = t(
         showcase_locale.as_deref(),
         "forum.feed.backToDiscussions",
         "Back to discussions",
     );
-    let tag_id = topic_selection.tag_id;
-    let feed_tab = topic_selection.mode().query_value();
     let search = StoredValue::new(topic_selection.search.clone());
     let (breadcrumb_tag, breadcrumb_search, breadcrumb_tab) = if full_topic {
         (
