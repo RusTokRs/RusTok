@@ -7,8 +7,8 @@ use std::{
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_accounting_ports::{
-    AccountingDocumentPostingPort, LINKED_REFUND_OPERATION, LinkedRefundRequest,
-    LinkedSettlementRequest,
+    AccountingDocumentPostingPort, LINKED_CHARGEBACK_OPERATION, LINKED_REFUND_OPERATION,
+    LinkedChargebackRequest, LinkedRefundRequest, LinkedSettlementRequest,
 };
 use rustok_api::{PortActorKind, PortContext, PortError, manifest_hash::hash_manifest};
 use rustok_core::money::normalize_currency_code;
@@ -23,7 +23,7 @@ use crate::{
 };
 
 mod linked_capture;
-mod linked_refund;
+mod linked_debit;
 mod linked_settlement;
 
 use super::storage::{
@@ -259,7 +259,10 @@ impl AccountingJournalService {
             || request.document_type.len() > 64
             || request.operation_type.is_empty()
             || request.operation_type.len() > 64
-            || request.operation_type == LINKED_REFUND_OPERATION
+            || matches!(
+                request.operation_type.as_str(),
+                LINKED_REFUND_OPERATION | LINKED_CHARGEBACK_OPERATION
+            )
             || linked_settlement::reserved(&request.operation_type)
             || request.document_id.is_nil()
             || request.amounts.is_empty()
@@ -348,7 +351,16 @@ impl AccountingDocumentPostingPort for AccountingJournalService {
         request: LinkedRefundRequest,
         initiated_by: Option<Uuid>,
     ) -> Result<Uuid, PortError> {
-        linked_refund::post(self, context, request, initiated_by).await
+        linked_debit::post(self, context, request.into(), initiated_by).await
+    }
+
+    async fn post_linked_chargeback(
+        &self,
+        context: PortContext,
+        request: LinkedChargebackRequest,
+        initiated_by: Option<Uuid>,
+    ) -> Result<Uuid, PortError> {
+        linked_debit::post(self, context, request.into(), initiated_by).await
     }
 
     async fn post_linked_settlement(
@@ -433,10 +445,11 @@ impl AccountingJournalPort for AccountingJournalService {
             linked_capture::lock_original(&tx, tenant_id, original_transaction_id).await?;
             let original = load_journal(&tx, tenant_id, original_transaction_id).await?;
             if original.refunds_transaction_id.is_some()
-                || linked_refund::has_refunds(&tx, tenant_id, original_transaction_id).await?
+                || original.chargeback_of_transaction_id.is_some()
+                || linked_debit::has_debits(&tx, tenant_id, original_transaction_id).await?
             {
                 return Err(AccountingError::Conflict(
-                    "A linked refund or its capture cannot be fully reversed".into(),
+                    "A linked refund, chargeback or its capture cannot be fully reversed".into(),
                 ));
             }
             if original.settles_transaction_id.is_some()
@@ -729,11 +742,13 @@ async fn load_journal(
 ) -> AccountingResult<JournalTransactionResponse> {
     let header = db.query_one_raw(statement(db,
         "SELECT j.id, j.tenant_id, j.transaction_number, j.document_type, j.document_id, j.description,
-                j.posted_at, j.reverses_id, f.capture_journal_id, s.capture_journal_id AS settlement_capture_id, r.initiated_by_user_id, r.actor_kind, r.actor_id
+                j.posted_at, j.reverses_id, f.capture_journal_id, s.capture_journal_id AS settlement_capture_id, c.capture_journal_id AS chargeback_capture_id,
+                r.initiated_by_user_id, r.actor_kind, r.actor_id
          FROM accounting_journal_transactions j
          LEFT JOIN accounting_journal_receipts r ON r.tenant_id = j.tenant_id AND r.journal_id = j.id
          LEFT JOIN accounting_refund_links f ON f.tenant_id = j.tenant_id AND f.journal_id = j.id
          LEFT JOIN accounting_settlement_links s ON s.tenant_id = j.tenant_id AND s.journal_id = j.id
+         LEFT JOIN accounting_chargeback_links c ON c.tenant_id = j.tenant_id AND c.journal_id = j.id
          WHERE j.tenant_id = $1 AND j.id = $2",
         [tenant_id.into(), id.into()],
     )).await?.ok_or(AccountingError::TransactionNotFound(id))?;
@@ -793,7 +808,7 @@ async fn write_journal(
     let source_operation = document_operation_type.as_deref();
     let source_is_unique = matches!(
         source_operation,
-        Some(LINKED_REFUND_OPERATION | linked_settlement::OPERATION)
+        Some(LINKED_REFUND_OPERATION | LINKED_CHARGEBACK_OPERATION | linked_settlement::OPERATION)
     );
     let insert = tx.execute_raw(statement(tx,
         "INSERT INTO accounting_journal_transactions

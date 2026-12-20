@@ -312,3 +312,17 @@ accepted record with
 `GET /api/digital-keys/invoices/{id}/financial-facts/{capture_id}/chargebacks/{chargeback_id}`.
 Both responses are non-cacheable. Recording evidence does not reverse
 delivery, move stock, create a journal entry, or contact the payment provider.
+
+### Explicit chargeback posting
+
+`POST /api/digital-keys/invoices/{id}/financial-facts/{capture_id}/chargebacks/{chargeback_id}/post`
+takes no posting parameters. A direct operator needs `digital_keys:execute`
+and `accounting:update`, with both modules enabled and a selected provider.
+It uses only the stored chargeback principal and currency via Accounting's
+[linked chargeback contract](../../rustok-accounting/CRATE_API.md#linked-financial-chargebacks)
+and the tenant's `digital_key_financial / linked_chargeback` rule. The
+original capture must be posted already. A missing source returns 404;
+a missing rule returns 422; an unposted or reversed capture or exceeded
+principal returns 409. An exact replay returns the same committed journal
+UUID and retains the first operator. No inventory or external dispute
+action, automated posting, recovery or fee booking is performed.

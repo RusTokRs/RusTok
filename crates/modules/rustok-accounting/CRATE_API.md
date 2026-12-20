@@ -119,8 +119,8 @@ with operation `linked_refund`. This operation is reserved for the linked
 method and cannot be requested through `post_document`.
 
 The journal, receipt and immutable capture link commit together. Separate
-refunds may share a capture, but their total cannot exceed its original
-amount. An identical request returns the first journal ID and initiator;
+refunds and chargebacks may share a capture, but their combined principal
+cannot exceed its original amount. An identical request returns the first journal ID and initiator;
 a second key cannot repost the same refund document. A missing rule leaves
 no posting or consumed retry key. An unposted or reversed capture, a
 conflicting replay or an exceeded balance returns `Conflict`. Providers
@@ -128,6 +128,25 @@ without the linked command return `Unavailable`. Full storno is rejected
 for a linked refund or its original capture; it is not a correction workflow
 for this relationship. `GET /api/accounting/journal/{id}` returns
 `refunds_transaction_id` for the refund, with `is_storno: false`.
+
+## Linked financial chargebacks
+
+`AccountingDocumentPostingPort::post_linked_chargeback` applies a separate
+`linked_chargeback` tenant rule to confirmed debited principal. It matches
+the posted capture by document type, ID and original posting key for the
+same authorized tenant and service. The currency must match. The owner
+serializes refunds and chargebacks against the same capture; their combined
+posted principal cannot exceed the original amount. The rule, receipt and
+journal link are applied atomically. A missing rule leaves no journal and
+does not consume the retry key. Reusing the same key with the same request
+returns the original journal UUID and initiator; a new key cannot repost the
+same chargeback document. Providers without the linked command return
+`Unavailable` and the generic document method cannot use the reserved rule.
+
+Journal detail exposes `chargeback_of_transaction_id` and
+`is_storno: false`; its document UUID identifies the chargeback fact. Full
+storno is rejected for a linked debit or its capture. This command does not
+admit dispute fees, recoveries, or unconfirmed debits.
 
 ## Linked financial settlements
 

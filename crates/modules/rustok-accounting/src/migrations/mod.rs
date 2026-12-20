@@ -5,6 +5,7 @@ mod m20261212_000001_add_accounting_journal_initiator;
 mod m20261219_000001_add_accounting_journal_operation;
 mod m20261220_000001_create_accounting_refund_links;
 mod m20261220_000003_create_accounting_settlement_links;
+mod m20261220_000005_create_accounting_chargeback_links;
 
 use rustok_core::{
     MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
@@ -23,6 +24,8 @@ const REFUND_LINKS: &str = "m20261220_000001_create_accounting_refund_links";
 
 const SETTLEMENT_LINKS: &str = "m20261220_000003_create_accounting_settlement_links";
 
+const CHARGEBACK_LINKS: &str = "m20261220_000005_create_accounting_chargeback_links";
+
 pub struct AccountingMigrationSource;
 
 impl MigrationSource for AccountingMigrationSource {
@@ -35,6 +38,7 @@ impl MigrationSource for AccountingMigrationSource {
             Box::new(m20261219_000001_add_accounting_journal_operation::Migration),
             Box::new(m20261220_000001_create_accounting_refund_links::Migration),
             Box::new(m20261220_000003_create_accounting_settlement_links::Migration),
+            Box::new(m20261220_000005_create_accounting_chargeback_links::Migration),
         ]
     }
 
@@ -47,6 +51,7 @@ impl MigrationSource for AccountingMigrationSource {
             MigrationDependencyDescriptor::new(JOURNAL_OPERATION, vec![JOURNAL_INITIATOR]),
             MigrationDependencyDescriptor::new(REFUND_LINKS, vec![JOURNAL_OPERATION]),
             MigrationDependencyDescriptor::new(SETTLEMENT_LINKS, vec![REFUND_LINKS]),
+            MigrationDependencyDescriptor::new(CHARGEBACK_LINKS, vec![SETTLEMENT_LINKS]),
         ]
     }
 
@@ -59,6 +64,7 @@ impl MigrationSource for AccountingMigrationSource {
             JOURNAL_OPERATION,
             REFUND_LINKS,
             SETTLEMENT_LINKS,
+            CHARGEBACK_LINKS,
         ]
         .into_iter()
         .map(|migration| {

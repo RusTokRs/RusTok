@@ -91,6 +91,7 @@ mod tests {
                 "m20261219_000001_add_accounting_journal_operation",
                 "m20261220_000001_create_accounting_refund_links",
                 "m20261220_000003_create_accounting_settlement_links",
+                "m20261220_000005_create_accounting_chargeback_links",
             ],
         );
 

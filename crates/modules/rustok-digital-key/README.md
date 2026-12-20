@@ -32,5 +32,6 @@ Operators can post recorded captures and refunds through the
 The bridge can record a [confirmed payout allocation](./CRATE_API.md#confirmed-settlement-allocation)
 against one capture; an operator can [post it to Accounting](./CRATE_API.md#explicit-settlement-posting).
 The bridge also accepts [confirmed chargeback principal](./CRATE_API.md#confirmed-chargeback-evidence) against the shared refund limit.
-Live statement imports, financial posting UI, chargeback posting and recovery, and native Commerce fulfilment remain
+Operators can [post the recorded chargeback](./CRATE_API.md#explicit-chargeback-posting) through the linked Accounting rule.
+Live statement imports, financial posting UI, chargeback recovery, and native Commerce fulfilment remain
 in the implementation plan.

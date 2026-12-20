@@ -8,6 +8,9 @@ use uuid::Uuid;
 /// Tenant rule operation reserved for linked refunds.
 pub const LINKED_REFUND_OPERATION: &str = "linked_refund";
 
+/// Tenant rule operation reserved for confirmed linked chargeback principal.
+pub const LINKED_CHARGEBACK_OPERATION: &str = "linked_chargeback";
+
 /// Tenant rule operations for the nonzero components of a linked settlement.
 pub const SETTLEMENT_NET_RULE: &str = "settlement_net";
 pub const SETTLEMENT_PROVIDER_FEE_RULE: &str = "settlement_provider_fee";
@@ -31,7 +34,7 @@ pub trait AccountingDocumentPostingPort: Send + Sync {
 
     /// Apply the linked-refund rule against a committed, single-amount capture
     /// posted by this service and tenant. The original is not reversed. The
-    /// owner atomically limits cumulative refunds to the captured amount.
+    /// owner atomically limits cumulative refunds and chargebacks to the captured amount.
     /// Use a stable key per refund; replay preserves the first journal ID and
     /// initiator. Providers without this capability must fail closed.
     async fn post_linked_refund(
@@ -43,6 +46,21 @@ pub trait AccountingDocumentPostingPort: Send + Sync {
         Err(PortError::unavailable(
             "accounting.linked_refund_unavailable",
             "The Accounting provider does not support linked refunds",
+        ))
+    }
+
+    /// Post a confirmed provider debit against the original capture. The owner
+    /// shares its principal limit with linked refunds and writes one linked
+    /// journal. Stable replay returns the original journal UUID.
+    async fn post_linked_chargeback(
+        &self,
+        _context: PortContext,
+        _request: LinkedChargebackRequest,
+        _initiated_by: Option<Uuid>,
+    ) -> Result<Uuid, PortError> {
+        Err(PortError::unavailable(
+            "accounting.linked_chargeback_unavailable",
+            "The Accounting provider does not support linked chargebacks",
         ))
     }
 
@@ -73,6 +91,17 @@ pub struct LinkedRefundRequest {
     pub refund_document_id: Uuid,
     pub currency_code: String,
     pub amount_minor: i64,
+}
+
+/// Confirmed debited principal, excluding fees or recoveries, in minor units.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedChargebackRequest {
+    pub document_type: String,
+    pub capture_document_id: Uuid,
+    pub capture_posting_key: String,
+    pub chargeback_document_id: Uuid,
+    pub currency_code: String,
+    pub principal_minor: i64,
 }
 
 /// A full settlement of one capture. Net and fees are explicit non-negative

@@ -150,6 +150,10 @@ fn router(state: HttpState) -> Router {
             "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}/chargebacks/{chargeback_id}",
             get(read_chargeback),
         )
+        .route(
+            "/api/digital-keys/invoices/{id}/financial-facts/{fact_id}/chargebacks/{chargeback_id}/post",
+            post(post_chargeback),
+        )
         .route("/api/digital-keys/invoices/{id}/reject", post(reject))
         .route("/api/digital-keys/invoices/{id}/approve", post(approve))
         .route("/api/digital-keys/invoices/{id}/disclose", post(disclose))
@@ -1087,6 +1091,39 @@ async fn post_financial_fact(
             tenant.id,
             invoice,
             fact,
+            initiated_by,
+            &tenant.default_locale,
+        )
+        .await
+        .map_err(accounting_post_error)?;
+    Ok(Json(Receipt { id }))
+}
+
+async fn post_chargeback(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path((invoice, capture, chargeback)): Path<(Uuid, Uuid, Uuid)>,
+) -> HttpResult<Json<Receipt>> {
+    let (initiated_by, view) = state
+        .admit_with_policy(
+            &tenant,
+            &auth,
+            principal,
+            Access::Operator(Permission::DIGITAL_KEYS_EXECUTE),
+            &headers,
+        )
+        .await?;
+    let accounting = accounting_for_post(&state, &auth, &view)?;
+    let id = state
+        .vault
+        .post_chargeback_to_accounting(
+            accounting,
+            tenant.id,
+            invoice,
+            (capture, chargeback),
             initiated_by,
             &tenant.default_locale,
         )

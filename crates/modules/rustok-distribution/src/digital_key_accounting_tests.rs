@@ -13,10 +13,10 @@ use axum::{
 };
 use rustok_accounting::{
     AccountType, AccountingDocumentPostingPort, AccountingJournalPort, AccountingJournalService,
-    AccountingModule, CreateAccountInput, JournalListQuery, LINKED_REFUND_OPERATION,
-    LinkedRefundRequest, LinkedSettlementRequest, PostingDirection, PostingRule, PostingRuleAmount,
-    PostingRuleRequest, SETTLEMENT_MARKETPLACE_FEE_RULE, SETTLEMENT_NET_RULE,
-    SETTLEMENT_PROVIDER_FEE_RULE,
+    AccountingModule, CreateAccountInput, JournalListQuery, LINKED_CHARGEBACK_OPERATION,
+    LINKED_REFUND_OPERATION, LinkedChargebackRequest, LinkedRefundRequest, LinkedSettlementRequest,
+    PostingDirection, PostingRule, PostingRuleAmount, PostingRuleRequest,
+    SETTLEMENT_MARKETPLACE_FEE_RULE, SETTLEMENT_NET_RULE, SETTLEMENT_PROVIDER_FEE_RULE,
 };
 use rustok_api::{
     HostRuntimeContext, ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
@@ -653,6 +653,232 @@ async fn verify_posting(db: DatabaseConnection) {
     }
     verify_line_financial_accounting(&db, &app, &journal, tenant, other_tenant, operator, invoice)
         .await;
+    verify_chargeback_accounting(&db, &app, &journal, tenant, other_tenant, operator).await;
+}
+
+async fn verify_chargeback_accounting(
+    db: &DatabaseConnection,
+    app: &Router,
+    journal: &AccountingJournalService,
+    tenant: Uuid,
+    other_tenant: Uuid,
+    operator: Uuid,
+) {
+    let (_, invoice) = pending_stock_fixture(db, tenant, operator).await;
+    let capture = Uuid::new_v4();
+    let chargeback = Uuid::new_v4();
+    insert_fixture(db,
+        "INSERT INTO digital_key_financial_facts
+          (tenant_id,id,client_id,invoice_id,line_id,kind,source_event,source_line,
+           occurred_at,recorded_at,currency,amount_minor,quantity,charged_back_minor)
+         SELECT tenant_id,$1,client_id,id,'1','capture','chargeback-payment','digital-line',1,2,'EUR',100,1,35
+         FROM digital_key_invoices WHERE tenant_id=$2 AND id=$3",
+        [capture.into(),tenant.into(),invoice.into()],
+    ).await;
+    let path = format!(
+        "/api/digital-keys/invoices/{invoice}/financial-facts/{capture}/chargebacks/{chargeback}/post"
+    );
+    let post =
+        |tenant, user, permissions| send(app, tenant, user, permissions, Request::post(&path));
+    let grants = || {
+        vec![
+            Permission::DIGITAL_KEYS_EXECUTE,
+            Permission::ACCOUNTING_UPDATE,
+        ]
+    };
+    let actor = |key: &str| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service("digital_key"),
+            "en",
+            key,
+        )
+        .with_idempotency_key(key)
+        .with_deadline(Duration::from_secs(5))
+    };
+    assert_eq!(
+        post(tenant, operator, grants()).await.0,
+        StatusCode::NOT_FOUND
+    );
+    insert_fixture(db,
+        "INSERT INTO digital_key_chargebacks
+          (tenant_id,id,client_id,capture_id,dispute_id,source_line,debited_at,recorded_at,currency,principal_minor)
+         SELECT tenant_id,$1,client_id,id,'dispute-17','digital-line',3,4,'EUR',35
+         FROM digital_key_financial_facts WHERE tenant_id=$2 AND id=$3",
+        [chargeback.into(),tenant.into(),capture.into()],
+    ).await;
+    assert_eq!(
+        post(other_tenant, operator, grants()).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        post(tenant, operator, vec![Permission::DIGITAL_KEYS_EXECUTE])
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(tenant, operator, grants()).await.0,
+        StatusCode::CONFLICT
+    );
+    let capture_result = send(
+        app,
+        tenant,
+        operator,
+        grants(),
+        Request::post(format!(
+            "/api/digital-keys/invoices/{invoice}/financial-facts/{capture}/post"
+        )),
+    )
+    .await;
+    assert_eq!(capture_result.0, StatusCode::OK);
+    let capture_journal = Uuid::parse_str(capture_result.1["id"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        post(tenant, operator, grants()).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let search = || JournalListQuery {
+        document_type: Some("digital_key_financial".into()),
+        document_id: Some(chargeback),
+        ..Default::default()
+    };
+    assert!(
+        journal
+            .list_transactions(actor("read"), search())
+            .await
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    journal
+        .create_posting_rule(
+            actor("chargeback-rule"),
+            PostingRule {
+                document_type: "digital_key_financial".into(),
+                operation_type: LINKED_CHARGEBACK_OPERATION.into(),
+                debit_account_code: "digital-clearing".into(),
+                credit_account_code: "payment-clearing".into(),
+                description_template: None,
+            },
+        )
+        .await
+        .unwrap();
+    let postgres = db.get_database_backend() == sea_orm::DbBackend::Postgres;
+    let posted = if postgres {
+        let (one, two) = tokio::join!(
+            post(tenant, operator, grants()),
+            post(tenant, operator, grants())
+        );
+        assert_eq!(one, two);
+        one
+    } else {
+        post(tenant, operator, grants()).await
+    };
+    assert_eq!(posted.0, StatusCode::OK);
+    let journal_id = Uuid::parse_str(posted.1["id"].as_str().unwrap()).unwrap();
+    assert_eq!(post(tenant, Uuid::new_v4(), grants()).await, posted);
+    let entry = journal
+        .read_transaction(actor("read"), journal_id)
+        .await
+        .unwrap();
+    assert_eq!(entry.chargeback_of_transaction_id, Some(capture_journal));
+    assert_eq!(entry.refunds_transaction_id, None);
+    assert_eq!(entry.initiated_by_user_id, Some(operator));
+    assert!(!entry.is_storno);
+    assert_eq!(entry.postings.len(), 2);
+    assert!(
+        entry
+            .postings
+            .iter()
+            .all(|line| line.amount_minor == 35 && line.currency_code == "EUR")
+    );
+    assert_eq!(
+        journal
+            .list_transactions(actor("read"), search())
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    let (status, body) = send(
+        app,
+        tenant,
+        operator,
+        vec![Permission::ACCOUNTING_READ],
+        Request::get(format!("/api/accounting/journal/{journal_id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["chargeback_of_transaction_id"],
+        capture_journal.to_string()
+    );
+    for id in [capture_journal, journal_id] {
+        assert_eq!(
+            journal
+                .post_storno_reversal(actor("blocked-storno"), id, None)
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Conflict
+        );
+    }
+
+    // Exercise the Accounting port independently of Digital Keys intake:
+    // neither sibling debit may reuse principal consumed by the other.
+    let key = format!("digital_key_financial:capture:{capture}");
+    let dispute = |id, minor| LinkedChargebackRequest {
+        document_type: "digital_key_financial".into(),
+        capture_document_id: capture,
+        capture_posting_key: key.clone(),
+        chargeback_document_id: id,
+        currency_code: "EUR".into(),
+        principal_minor: minor,
+    };
+    assert_eq!(
+        journal
+            .post_linked_chargeback(actor("changed-key"), dispute(chargeback, 35), None)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let refund = journal.post_linked_refund(
+        actor("racing-refund"),
+        LinkedRefundRequest {
+            document_type: "digital_key_financial".into(),
+            capture_document_id: capture,
+            capture_posting_key: key.clone(),
+            refund_document_id: Uuid::new_v4(),
+            currency_code: "EUR".into(),
+            amount_minor: 40,
+        },
+        None,
+    );
+    let other_dispute = journal.post_linked_chargeback(
+        actor("racing-chargeback"),
+        dispute(Uuid::new_v4(), 40),
+        None,
+    );
+    let (a, b) = if postgres {
+        tokio::join!(refund, other_dispute)
+    } else {
+        (refund.await, other_dispute.await)
+    };
+    let conflict = match (a, b) {
+        (Ok(_), Err(error)) | (Err(error), Ok(_)) => error,
+        result => panic!("exactly one competing debit must fit: {result:?}"),
+    };
+    assert_eq!(conflict.kind, PortErrorKind::Conflict);
+    assert_eq!(
+        journal
+            .post_linked_chargeback(actor("above-cap"), dispute(Uuid::new_v4(), 26), None)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
 }
 
 async fn verify_line_financial_accounting(

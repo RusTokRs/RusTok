@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use rustok_accounting_ports::{
-    AccountingDocumentPostingPort, LinkedRefundRequest, LinkedSettlementRequest, PostingRuleAmount,
-    PostingRuleRequest,
+    AccountingDocumentPostingPort, LinkedChargebackRequest, LinkedRefundRequest,
+    LinkedSettlementRequest, PostingRuleAmount, PostingRuleRequest,
 };
 use rustok_api::{PortActor, PortContext, PortError};
 use sea_orm::ConnectionTrait;
@@ -144,6 +144,46 @@ impl Vault {
                         item_id: None,
                         warehouse_id: None,
                     }],
+                },
+                Some(initiated_by),
+            )
+            .await
+            .map_err(AccountingPostingError::Owner)
+    }
+
+    pub(crate) async fn post_chargeback_to_accounting(
+        &self,
+        provider: &dyn AccountingDocumentPostingPort,
+        tenant: Uuid,
+        invoice_id: Uuid,
+        (capture_id, chargeback_id): (Uuid, Uuid),
+        initiated_by: Uuid,
+        locale: &str,
+    ) -> Result<Uuid, AccountingPostingError> {
+        let chargeback = self
+            .read_chargeback(tenant, invoice_id, capture_id, chargeback_id)
+            .await
+            .map_err(AccountingPostingError::Source)?;
+        let capture_id = chargeback.capture_id;
+        let key = format!("digital_key_financial:chargeback:{}", chargeback.id);
+        let context = PortContext::new(
+            tenant.to_string(),
+            PortActor::service("digital_key"),
+            locale,
+            &key,
+        )
+        .with_idempotency_key(key)
+        .with_deadline(std::time::Duration::from_secs(5));
+        provider
+            .post_linked_chargeback(
+                context,
+                LinkedChargebackRequest {
+                    document_type: "digital_key_financial".into(),
+                    capture_document_id: capture_id,
+                    capture_posting_key: format!("digital_key_financial:capture:{capture_id}"),
+                    chargeback_document_id: chargeback.id,
+                    currency_code: chargeback.evidence.currency,
+                    principal_minor: chargeback.evidence.principal_minor,
                 },
                 Some(initiated_by),
             )

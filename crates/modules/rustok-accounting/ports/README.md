@@ -14,3 +14,7 @@ unlinked posting.
 journal for net and fees. See [linked financial settlements](../CRATE_API.md#linked-financial-settlements)
 for required tenant rules and replay behavior. Providers without this
 capability return `Unavailable`; do not split the posting into generic calls.
+
+`post_linked_chargeback` books confirmed principal against the posted capture
+under a distinct rule. It shares the [capture limit](../CRATE_API.md#linked-financial-chargebacks)
+with refunds; providers without this capability fail closed.

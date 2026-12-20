@@ -90,6 +90,7 @@ pub(super) fn journal_from_row(
             .try_get_by::<Option<uuid::Uuid>, _>("reverses_id")?
             .is_some(),
         refunds_transaction_id: row.try_get_by("capture_journal_id")?,
+        chargeback_of_transaction_id: row.try_get_by("chargeback_capture_id")?,
         settles_transaction_id: row.try_get_by("settlement_capture_id")?,
         postings,
     })
