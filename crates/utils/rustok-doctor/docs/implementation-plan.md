@@ -980,6 +980,23 @@ focused tests passed, including opposite staged and working manifests
 in two crates and an invalid staged manifest that emits no partial
 report. Application sources and CI configuration were not changed.
 
+#### Production rollout: stream working-tree files in hotspots
+
+Input main: `73e8411be6afa2302182fdb4d55cd1e5b36b5af1`. The ranking
+used to load complete working-tree files into memory. Keep the first
+20 physical lines for generated-header detection, then reuse a line
+buffer for the remaining UTF-8 input. Even a generated file is
+validated through EOF before reporting. The staged Git batch reader
+and ranking rules are unchanged.
+
+On an isolated 40,894,483-byte Rust fixture (524,289 physical lines
+with CRLF and no final newline), five interleaved debug runs produced
+byte-identical JSON. Median peak RSS fell from 46.6 to 8.0 MiB and
+median wall time from 128 to 69 ms in this fixture. Five focused CLI
+tests passed. The added regression verifies empty files and rejects
+invalid UTF-8 after a generated header without publishing a partial
+ranking. No application sources were scanned or changed.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

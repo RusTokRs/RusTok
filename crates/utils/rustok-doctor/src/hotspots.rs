@@ -1,7 +1,10 @@
-use std::io::Write;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 
 use crate::{discovery, report};
+
+const GENERATED_HEADER_LINES: usize = 20;
 
 fn generated_marker(comment: &str) -> bool {
     let comment = comment.to_ascii_lowercase();
@@ -16,7 +19,11 @@ fn comment_start(text: &str) -> bool {
 
 fn generated_header(source: &str) -> bool {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let len = source.split_inclusive('\n').take(20).map(str::len).sum();
+    let len = source
+        .split_inclusive('\n')
+        .take(GENERATED_HEADER_LINES)
+        .map(str::len)
+        .sum();
     let header = &source[..len];
     // Ordinary headers need neither lexical views nor scanning the body.
     if !header
@@ -39,6 +46,24 @@ fn generated_header(source: &str) -> bool {
                 .get(start..)
                 .is_some_and(|comment| comment_start(comment) && generated_marker(comment))
     })
+}
+
+fn measure_working_file(path: &Path) -> io::Result<(usize, bool)> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let mut header = String::new();
+    let mut lines = 0;
+    while lines < GENERATED_HEADER_LINES && reader.read_line(&mut header)? != 0 {
+        lines += 1;
+    }
+
+    // Validate UTF-8 through EOF, including generated files, without keeping
+    // the body in memory. Reuse the same allocation for every remaining line.
+    let mut line = String::new();
+    while reader.read_line(&mut line)? != 0 {
+        lines += 1;
+        line.clear();
+    }
+    Ok((lines, generated_header(&header)))
 }
 
 pub(crate) fn run(
@@ -65,8 +90,16 @@ pub(crate) fn run(
             excluded_vendor += 1;
             continue;
         }
-        let source = source_reader.read(target)?;
-        if generated_header(&source) {
+        let (lines, generated) = if target.blob.is_some() {
+            let source = source_reader.read(target)?;
+            let generated = generated_header(&source);
+            let lines = if generated { 0 } else { source.lines().count() };
+            (lines, generated)
+        } else {
+            measure_working_file(&root.join(&target.path))
+                .map_err(|error| format!("{}: {error}", target.path.display()))?
+        };
+        if generated {
             excluded_generated += 1;
             continue;
         }
@@ -85,11 +118,7 @@ pub(crate) fn run(
                     || name.ends_with("_test.rs")
                     || name.ends_with("_tests.rs")
             });
-        files.push((
-            crate::source::report_path(&target.path),
-            source.lines().count(),
-            test,
-        ));
+        files.push((crate::source::report_path(&target.path), lines, test));
     }
     source_reader.finish()?;
     files.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));

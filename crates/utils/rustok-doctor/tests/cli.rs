@@ -3221,6 +3221,46 @@ fn hotspots_use_lexical_headers_with_the_selected_snapshot() {
 }
 
 #[test]
+fn hotspots_validate_working_file_bodies_and_count_physical_lines() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let ordinary = root.join("ordinary.rs");
+    let generated = root.join("generated.rs");
+    fs::write(
+        &ordinary,
+        format!("{}последняя строка", "\r\n".repeat(8193)),
+    )
+    .unwrap();
+    fs::write(
+        &generated,
+        format!("\u{feff}// @generated\r\n{}", "// body\r\n".repeat(48)),
+    )
+    .unwrap();
+    fs::write(root.join("empty.rs"), "").unwrap();
+    let run = || doctor(root, &["hotspots", "--path", ".", "--json"]);
+    let output = run();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["selected_files"], 3);
+    assert_eq!(report["excluded_generated"], 1);
+    assert_eq!(
+        report["files"],
+        json!([
+            {"file": "ordinary.rs", "lines": 8194, "kind": "source"},
+            {"file": "empty.rs", "lines": 0, "kind": "source"}
+        ])
+    );
+
+    let mut broken = fs::read(&generated).unwrap();
+    broken.push(0xff);
+    fs::write(&generated, broken).unwrap();
+    let output = run();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("generated.rs:"));
+}
+
+#[test]
 fn hotspots_measure_staged_contents() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
