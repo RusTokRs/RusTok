@@ -218,3 +218,359 @@ fn rejects_wrong_replay_owner_and_unpublished_schema_version() {
         Err(IndexSourceError::UnpublishedSourceSchema { schema, .. }) if schema == newer
     ));
 }
+
+#[path = "support/native_offer.rs"]
+mod native_offer;
+#[path = "support/postgres.rs"]
+mod postgres;
+
+mod materialized_relation {
+    use super::*;
+    use native_offer::{ReadError, dispatchable_offers};
+    use rustok_core::MigrationSource;
+    use rustok_index::{
+        CursorValidationError, IndexModule, IndexProjectedValue, IndexQueryExecutionError,
+        IndexQueryItem, IndexQueryPage, IndexQueryPort, IndexRelationIdentity,
+        MutationApplyOutcome, MutationDelivery, PostgresIndexQueryAdmissionCatalog,
+        PostgresMutationStore, PostgresQueryBuildError, PostgresQueryEntityAdmission,
+        PostgresQueryPageBuildError, PostgresSchemaRegistrationStore,
+        materialize_postgres_index_query_runtime,
+    };
+    use rustok_index_ports::{IndexRecord, derive_index_schema_source_event_id};
+    use sea_orm::{
+        ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    };
+    use sea_orm_migration::SchemaManager;
+
+    type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
+    const OTHER: Uuid = Uuid::from_u128(20);
+    const OFFER: Uuid = Uuid::from_u128(1);
+    const PROFILE: Uuid = Uuid::from_u128(2);
+    const SECOND: Uuid = Uuid::from_u128(3);
+    const STALE: Uuid = Uuid::from_u128(4);
+
+    #[tokio::test]
+    #[ignore = "requires a disposable PostgreSQL test database"]
+    async fn host_executes_the_portable_supplier_relation() -> TestResult {
+        let url = postgres::database_url()?;
+        let control = Database::connect(&url).await?;
+        let namespace = format!("rustok_native_supplier_{}", Uuid::new_v4().simple());
+        control
+            .execute_unprepared(&format!("CREATE SCHEMA {namespace}"))
+            .await?;
+        let scoped = namespace.clone();
+        let result = tokio::spawn(async move {
+            let mut options = ConnectOptions::new(url);
+            options.min_connections(1).max_connections(1);
+            let db = Database::connect(options).await?;
+            db.execute_unprepared(&format!("SET search_path TO {scoped}"))
+                .await?;
+            verify(&db).await
+        })
+        .await;
+        control
+            .execute_unprepared(&format!("DROP SCHEMA {namespace} CASCADE"))
+            .await?;
+        result?
+    }
+
+    async fn set_admission(
+        db: &DatabaseConnection,
+        record: &IndexRecord,
+        revision: i64,
+        active: bool,
+    ) -> TestResult {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO fixture_supplier_admission VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (tenant_id, kind, entity_id) DO UPDATE
+             SET revision = EXCLUDED.revision, active = EXCLUDED.active",
+            [
+                record.key.tenant_id.into(),
+                record.key.schema.entity.as_str().into(),
+                record.key.entity_id.into(),
+                revision.into(),
+                active.into(),
+            ],
+        ))
+        .await?;
+        Ok(())
+    }
+
+    // Additional lifecycle inputs are test controls, not changes to the portable supplier.
+    fn upsert(record: IndexRecord) -> MutationDelivery {
+        let event_id = derive_index_schema_source_event_id(
+            OWNER,
+            record.key.tenant_id,
+            &record.key.schema,
+            record.key.entity_id,
+            record.key.locale.as_ref(),
+            record.source_version,
+        )
+        .unwrap();
+        MutationDelivery::from_event(OWNER, IndexMutation::Upsert { event_id, record }).unwrap()
+    }
+
+    fn assert_page(
+        page: IndexQueryPage,
+        rows: &[(Uuid, i64, Option<Uuid>)],
+        count: u64,
+        more: bool,
+    ) {
+        let relation = LinkName::new("dispatch_profile").unwrap();
+        let expected: Vec<_> = rows
+            .iter()
+            .map(|&(entity_id, minutes, target)| IndexQueryItem {
+                entity_id,
+                relations: vec![IndexRelationIdentity {
+                    path: vec![relation.clone()],
+                    entity_id: target,
+                    locale: None,
+                }],
+                fields: vec![
+                    IndexProjectedValue {
+                        path: FieldPath::new(FieldName::new("dispatch_minutes").unwrap()),
+                        value: IndexValue::Integer(minutes),
+                    },
+                    IndexProjectedValue {
+                        path: FieldPath::linked([relation.clone()], FieldName::new("id").unwrap()),
+                        value: target.map_or(IndexValue::Null, IndexValue::Uuid),
+                    },
+                ],
+                nested_relations: vec![],
+            })
+            .collect();
+        assert_eq!(page.items, expected);
+        assert_eq!(page.exact_count, Some(count));
+        assert_eq!(page.has_more, more);
+        assert_eq!(page.next_cursor.is_some(), more);
+    }
+
+    async fn verify(db: &DatabaseConnection) -> TestResult {
+        db.execute_unprepared(
+            "CREATE TABLE tenants (id UUID PRIMARY KEY);
+             CREATE TABLE fixture_supplier_admission (
+                tenant_id UUID NOT NULL, kind TEXT NOT NULL, entity_id UUID NOT NULL,
+                revision NUMERIC NOT NULL, active BOOLEAN NOT NULL,
+                PRIMARY KEY (tenant_id, kind, entity_id)
+             );",
+        )
+        .await?;
+        let manager = SchemaManager::new(db);
+        for migration in IndexModule.migrations() {
+            migration.up(&manager).await?;
+        }
+        let [offer, profile] = schemas();
+        let mut extensions = register_schemas([offer.clone(), profile.clone()]);
+        register_index_source(
+            &mut extensions,
+            OWNER,
+            SOURCE,
+            [offer.reference.clone(), profile.reference.clone()],
+            Supplier::new(TENANT),
+        )?;
+        let schemas = materialize_index_schema_registry(&extensions)?.expect("supplier schemas");
+        let source = materialize_index_source_registry(&extensions)?.expect("supplier source");
+        extensions.insert(schemas.clone());
+
+        let registrations = PostgresSchemaRegistrationStore::new(db.clone());
+        let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+        for tenant in [TENANT, OTHER] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO tenants VALUES ($1)",
+                [tenant.into()],
+            ))
+            .await?;
+            for schema in [&offer, &profile] {
+                registrations.register(tenant, schema).await?;
+            }
+        }
+        for schema in [&offer, &profile] {
+            let kind = schema.reference.entity.as_str();
+            admissions.register(
+                OWNER,
+                schema.reference.clone(),
+                PostgresQueryEntityAdmission::new(format!(
+                    "EXISTS (SELECT 1 FROM fixture_supplier_admission a
+                 WHERE a.tenant_id = {{{{entity}}}}.tenant_id
+                   AND a.kind = '{kind}' AND a.entity_id = {{{{entity}}}}.entity_id
+                   AND a.active AND a.revision = {{{{entity}}}}.source_version)"
+                ))?,
+            )?;
+        }
+        extensions.insert(admissions);
+        let port = materialize_postgres_index_query_runtime(&mut extensions, db.clone())?
+            .expect("canonical query runtime");
+        let store = PostgresMutationStore::new(db.clone());
+        let registry = schemas.registry();
+
+        let scan = source
+            .scan(IndexSourceScanRequest::new(
+                TENANT,
+                offer.reference.clone(),
+                None,
+                1,
+            )?)
+            .await?;
+        let [
+            offer_mutation @ IndexMutation::Upsert {
+                record: original, ..
+            },
+        ] = scan.mutations()
+        else {
+            panic!("supplier emits one offer");
+        };
+        let target_scan = source
+            .scan(IndexSourceScanRequest::new(
+                TENANT,
+                profile.reference.clone(),
+                None,
+                1,
+            )?)
+            .await?;
+        let [target] = target_scan.mutations() else {
+            panic!("supplier emits one target");
+        };
+        let load = source
+            .load(IndexSourceLoadRequest::new(vec![target.key().clone()])?)
+            .await?;
+        assert_eq!(load.mutations(), target_scan.mutations());
+        let [profile_mutation @ IndexMutation::Upsert { record: target, .. }] = load.mutations()
+        else {
+            panic!("supplier loads one profile");
+        };
+        for (mutation, record) in [(offer_mutation, original), (profile_mutation, target)] {
+            set_admission(db, record, 1, true).await?;
+            let delivery = MutationDelivery::from_event(OWNER, mutation.clone())?;
+            assert_eq!(
+                store.apply(registry, &delivery).await?,
+                MutationApplyOutcome::Applied { source_version: 1 }
+            );
+            assert_eq!(
+                store.apply(registry, &delivery).await?,
+                MutationApplyOutcome::Duplicate { source_version: 1 }
+            );
+        }
+
+        let dispatch = FieldName::new("dispatch_minutes")?;
+        for (id, minutes, admitted_revision) in [(SECOND, 35, 1), (STALE, 1, 2)] {
+            let mut record = original.clone();
+            record.key.entity_id = id;
+            record
+                .fields
+                .insert(dispatch.clone(), IndexValue::Integer(minutes));
+            set_admission(db, &record, admitted_revision, true).await?;
+            store.apply(registry, &upsert(record)).await?;
+        }
+        for record in [target, original] {
+            let mut foreign = record.clone();
+            foreign.key.tenant_id = OTHER;
+            set_admission(db, &foreign, 1, true).await?;
+            store.apply(registry, &upsert(foreign)).await?;
+        }
+
+        // Publishing the supplier's source does not supply a read grant. The
+        // typed reference still exposes only offer IDs and dispatch minutes.
+        let read = |grant| dispatchable_offers(&port, grant, &offer.reference, 35, 1, None);
+        assert!(matches!(read(None).await, Err(ReadError::Denied)));
+        let allowed = read(Some(TENANT)).await?;
+        assert_eq!((allowed.offers, allowed.total), (vec![(OFFER, 25)], 2));
+        assert!(allowed.next.is_some());
+
+        // The richer relation query is deliberately a trusted host-only probe.
+        let linked = FieldPath::linked([LinkName::new("dispatch_profile")?], FieldName::new("id")?);
+        let minutes = FieldPath::new(dispatch);
+        let query = |tenant_id, after, filter: bool| IndexQuery {
+            scope: IndexQueryScope {
+                tenant_id,
+                locale: None,
+            },
+            schema: offer.reference.clone(),
+            fields: vec![minutes.clone(), linked.clone()],
+            filter: filter.then(|| FilterExpr::Eq(linked.clone(), IndexValue::Uuid(PROFILE))),
+            order_by: vec![OrderExpr {
+                field: minutes.clone(),
+                direction: OrderDirection::Asc,
+            }],
+            pagination: Pagination::Cursor { first: 1, after },
+            include_exact_count: true,
+        };
+        let first = port.execute_query(query(TENANT, None, true)).await?;
+        let cursor = first.next_cursor.clone().expect("second admitted offer");
+        assert_page(first, &[(OFFER, 25, Some(PROFILE))], 2, true);
+        let second = port
+            .execute_query(query(TENANT, Some(cursor.clone()), true))
+            .await?;
+        assert_page(second, &[(SECOND, 35, Some(PROFILE))], 2, false);
+        assert!(matches!(
+            port.execute_query(query(OTHER, Some(cursor), true)).await,
+            Err(IndexQueryExecutionError::Build(
+                PostgresQueryPageBuildError::Query(PostgresQueryBuildError::Cursor(
+                    CursorValidationError::QueryFingerprintMismatch
+                ))
+            ))
+        ));
+
+        // Advance the target's authoritative revision without touching its
+        // indexed copy. A matching foreign profile must not fill the gap.
+        set_admission(db, target, 2, true).await?;
+        assert_page(
+            port.execute_query(query(TENANT, None, true)).await?,
+            &[],
+            0,
+            false,
+        );
+        assert_page(
+            port.execute_query(query(TENANT, None, false)).await?,
+            &[(OFFER, 25, None)],
+            2,
+            true,
+        );
+        assert_page(
+            port.execute_query(query(OTHER, None, true)).await?,
+            &[(OFFER, 25, Some(PROFILE))],
+            1,
+            false,
+        );
+
+        let mut latest = target.clone();
+        latest.source_version = 2;
+        assert_eq!(
+            store.apply(registry, &upsert(latest)).await?,
+            MutationApplyOutcome::Applied { source_version: 2 }
+        );
+        assert_page(
+            port.execute_query(query(TENANT, None, true)).await?,
+            &[(OFFER, 25, Some(PROFILE))],
+            2,
+            true,
+        );
+        set_admission(db, target, 2, false).await?;
+        let old_delivery = MutationDelivery::from_event(OWNER, profile_mutation.clone())?;
+        assert_eq!(
+            store.apply(registry, &old_delivery).await?,
+            MutationApplyOutcome::Duplicate { source_version: 1 }
+        );
+        assert_page(
+            port.execute_query(query(TENANT, None, true)).await?,
+            &[],
+            0,
+            false,
+        );
+        assert_page(
+            port.execute_query(query(TENANT, None, false)).await?,
+            &[(OFFER, 25, None)],
+            2,
+            true,
+        );
+
+        set_admission(db, original, 1, false).await?;
+        let remaining = read(Some(TENANT)).await?;
+        assert_eq!(
+            (remaining.offers, remaining.total, remaining.next),
+            (vec![(SECOND, 35)], 1, None)
+        );
+        Ok(())
+    }
+}

@@ -30,7 +30,17 @@ registration, scoped reads and planning for an independently declared field.
 Set `RUSTOK_INDEX_TEST_DATABASE_URL` to a disposable PostgreSQL database and
 add `-- --include-ignored` to also run the materialized
 [`dispatchable_offers` reference](implementation-plan.md#public-index-and-query-graph-contracts).
-This co-located host test does not qualify independent packaging or deployment.
+The same PostgreSQL fixture can also run the host binding and relation probe
+against the unchanged portable supplier source:
+
+```sh
+cargo test --locked --offline -p rustok-index \
+  --test native_source_contract --test native_supplier_binding -- --include-ignored
+```
+
+The host's relation probe is not part of the bounded `dispatchable_offers`
+operation. Neither co-located host test qualifies independent packaging or
+deployment.
 
 For the portable M9.6 supplier smoke test, run:
 

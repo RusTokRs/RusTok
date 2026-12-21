@@ -153,100 +153,25 @@ async fn host_accepts_an_external_source_field_without_domain_specific_engine_co
     ));
 }
 
+#[path = "support/native_offer.rs"]
+mod native_offer;
 #[path = "support/postgres.rs"]
 mod postgres;
 
 mod materialized_offer {
+    use super::native_offer::{ReadError, dispatchable_offers};
     use super::*;
     use rustok_core::MigrationSource;
     use rustok_index::{
-        CursorValidationError, IndexModule, IndexQueryExecutionError, IndexQueryPort,
-        MutationDelivery, PostgresIndexQueryAdmissionCatalog, PostgresMutationStore,
-        PostgresQueryBuildError, PostgresQueryEntityAdmission, PostgresQueryPageBuildError,
-        PostgresSchemaRegistrationStore, materialize_postgres_index_query_runtime,
+        CursorValidationError, IndexModule, IndexQueryExecutionError, MutationDelivery,
+        PostgresIndexQueryAdmissionCatalog, PostgresMutationStore, PostgresQueryBuildError,
+        PostgresQueryEntityAdmission, PostgresQueryPageBuildError, PostgresSchemaRegistrationStore,
+        materialize_postgres_index_query_runtime,
     };
     use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement};
     use sea_orm_migration::SchemaManager;
 
     type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
-
-    #[derive(Debug, thiserror::Error)]
-    enum ReadError {
-        #[error("offer query is not granted")]
-        Denied,
-        #[error("offer query is outside its input bounds")]
-        Bounds,
-        #[error(transparent)]
-        Index(#[from] IndexQueryExecutionError),
-    }
-
-    #[derive(Debug)]
-    struct OfferPage {
-        offers: Vec<(Uuid, i64)>,
-        total: u64,
-        next: Option<String>,
-    }
-
-    // Only the trusted host supplies the tenant grant and schema. This fixture
-    // publishes neither an arbitrary query nor a new production endpoint.
-    async fn dispatchable_offers(
-        port: &dyn IndexQueryPort,
-        grant: Option<Uuid>,
-        schema: &SchemaRef,
-        within_minutes: i64,
-        first: u32,
-        after: Option<String>,
-    ) -> Result<OfferPage, ReadError> {
-        let tenant_id = grant
-            .filter(|tenant| !tenant.is_nil())
-            .ok_or(ReadError::Denied)?;
-        if !(0..=10_080).contains(&within_minutes)
-            || !(1..=50).contains(&first)
-            || after
-                .as_ref()
-                .is_some_and(|cursor| cursor.len() > 64 * 1024)
-        {
-            return Err(ReadError::Bounds);
-        }
-        let minutes = FieldPath::new(FieldName::new("dispatch_minutes").unwrap());
-        let page = port
-            .execute_query(IndexQuery {
-                scope: IndexQueryScope {
-                    tenant_id,
-                    locale: None,
-                },
-                schema: schema.clone(),
-                fields: vec![minutes.clone()],
-                filter: Some(FilterExpr::Lte(
-                    minutes.clone(),
-                    IndexValue::Integer(within_minutes),
-                )),
-                order_by: vec![OrderExpr {
-                    field: minutes,
-                    direction: OrderDirection::Asc,
-                }],
-                pagination: Pagination::Cursor { first, after },
-                include_exact_count: true,
-            })
-            .await?;
-        Ok(OfferPage {
-            offers: page
-                .items
-                .into_iter()
-                .map(|item| {
-                    let [field] = item.fields.as_slice() else {
-                        panic!("exactly one projected offer field")
-                    };
-                    let IndexValue::Integer(minutes) = field.value else {
-                        panic!("integer dispatch minutes")
-                    };
-                    (item.entity_id, minutes)
-                })
-                .collect(),
-            total: page.exact_count.expect("requested exact count"),
-            next: page.next_cursor,
-        })
-    }
 
     #[tokio::test]
     #[ignore = "requires a disposable PostgreSQL test database"]
