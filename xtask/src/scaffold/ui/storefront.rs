@@ -31,8 +31,6 @@ pub(super) fn render(opts: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, Stri
     .into_iter()
     .map(|(path, template)| {
         (PathBuf::from("storefront").join(path), template
-            .replace("__SEARCH_SSR__", if embedded { ", \"dep:rustok-search\"" } else { "" })
-            .replace("__SEARCH_DEP__\n", if embedded { "rustok-search = { workspace = true, optional = true }\n" } else { "" })
             .replace("__MODULE_STEM__", module)
             .replace("__CRATE__", &package)
             .replace("__OWNER__", &package.replace('-', "_"))

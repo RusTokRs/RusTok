@@ -30,6 +30,7 @@ mod projection_driver;
 pub mod projection_source;
 pub mod projector;
 mod projector_core;
+pub mod public_ranked_search;
 mod publication_audience;
 pub mod ranking;
 pub mod search_settings;

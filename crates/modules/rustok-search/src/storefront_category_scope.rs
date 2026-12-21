@@ -4,11 +4,7 @@ use async_trait::async_trait;
 use rustok_api::{AuthContext, PortError, RequestContext};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StorefrontSearchTransport {
-    Graphql,
-    NativeServer,
-}
+pub use rustok_search_ports::public_query::StorefrontSearchTransport;
 
 #[derive(Clone)]
 pub struct StorefrontSearchCategoryScopeRequest {

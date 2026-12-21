@@ -11,3 +11,15 @@ host's Core runtime extensions and SeaORM transaction; there is no Search
 registry or re-export in Core. The projection data does
 not grant public admission: the host still applies tenant, channel, and live
 publication policy at query time. This package is not a module installer.
+
+## Embedded public ranked queries
+
+Enable `public-query` to use `public_query::PublicRankedSearchPort`.
+The caller supplies trusted tenant/Channel context and the module/entity from
+its registered publication. The host checks Channel admission and any
+transport quota before invoking the port. Search requires a gated source,
+transforms the term, checks current visibility before ranking and paging,
+and returns only IDs, titles and whether another page exists. Limits are
+1–50 hits, a 10,000 offset, and a 200-character term. Unavailable admission
+does not fall back to an unscoped query. This feature does not require the
+Search runtime or a storage driver. It does not expose a network endpoint.

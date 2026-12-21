@@ -23,6 +23,12 @@
 - **Search Ports & Transports**:
   - `SearchQueryPort` (`execute_search`)
   - `SearchSuggestionPort` (`suggest`)
+  - [`PublicRankedSearchPort`](ports/README.md#embedded-public-ranked-queries):
+    the embedded host composes the provider once after registering the
+    Search audience. It preserves current source admission, dictionary and
+    ranking behavior while exposing only public titles and pagination.
+    GraphQL module consumers use the host's existing `PublicSearchGuard`;
+    there is no second rate limiter or unchecked fallback.
   - Storefront channel authority & category scoping
 - **Search Tuning & Diagnostics**:
   - `SearchSettingsService`, `SearchRankingProfile`

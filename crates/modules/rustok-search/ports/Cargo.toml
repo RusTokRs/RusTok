@@ -10,10 +10,12 @@ readme = "README.md"
 
 [features]
 default = []
+public-query = ["dep:async-trait", "dep:rustok-api"]
 embedded = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm"]
 
 [dependencies]
 async-trait = { workspace = true, optional = true }
+rustok-api = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 chrono.workspace = true

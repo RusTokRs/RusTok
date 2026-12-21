@@ -352,6 +352,12 @@ pub mod module_event_dispatcher {
                     "Search audience registry rejected a native publication source: {error}"
                 ))
             })?;
+        extensions.insert(
+            rustok_search::public_ranked_search::in_process_public_ranked_search(
+                db.clone(),
+                audience_registry.clone(),
+            ),
+        );
         extensions.insert(audience_registry);
         super::search_product_catalog_pilot::configure(
             &runtime_ctx,

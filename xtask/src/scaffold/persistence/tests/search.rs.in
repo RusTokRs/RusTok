@@ -3,7 +3,6 @@ use rustok_channel_ports::{
     ChannelPublicModuleReadPort, ChannelPublicModuleSelector, ReadChannelPublicModule,
 };
 use rustok_core::events::EventHandler;
-use rustok_search_ports::embedded::SOURCE_REINDEX_TARGET_PREFIX;
 use rustok_core::{
     MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry,
     ModuleRuntimeExtensions, RusToKModule,
@@ -15,6 +14,7 @@ use rustok_search::{
     SearchRankingProfile, SearchResult, StorefrontSearchAudienceContext, StorefrontSearchTransport,
     execute_audience_eligible_search, resolve_trusted_storefront_channel,
 };
+use rustok_search_ports::embedded::SOURCE_REINDEX_TARGET_PREFIX;
 use sea_orm::{DatabaseConnection, EntityTrait};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -95,7 +95,12 @@ impl SearchFixture {
                         .unwrap()
                         .clone(),
                 )
-                .with_shared_value(audience.clone()),
+                .with_shared_value(
+                    rustok_search::public_ranked_search::in_process_public_ranked_search(
+                        db.clone(),
+                        audience.clone(),
+                    ),
+                ),
             audience,
         }
     }
@@ -110,17 +115,26 @@ impl SearchFixture {
     ) {
         use __OWNER__::graphql::{__MODULE_STEM__Query, attach_schema_data};
         use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema, Variables};
-        use rustok_api::{TenantContext, graphql::GraphqlRuntimeInputs};
+        use rustok_api::{
+            HostRuntimeContext, SharedStaticModuleSettingsReader, TenantContext,
+            graphql::{GraphqlRuntimeInputs, PublicSearchGuard},
+        };
         use serde_json::json;
 
-        let runtime = attach_schema_data(&GraphqlRuntimeInputs::new(self.host.clone())).unwrap();
-        let schema = Schema::build(
-            __MODULE_STEM__Query::default(),
-            EmptyMutation,
-            EmptySubscription,
-        )
-        .data(runtime)
-        .finish();
+        let schema_for = |host, guard: Option<PublicSearchGuard>| {
+            let runtime = attach_schema_data(&GraphqlRuntimeInputs::new(host)).unwrap();
+            let builder = Schema::build(
+                __MODULE_STEM__Query::default(),
+                EmptyMutation,
+                EmptySubscription,
+            )
+            .data(runtime);
+            match guard {
+                Some(guard) => builder.data(guard).finish(),
+                None => builder.finish(),
+            }
+        };
+        let schema = schema_for(self.host.clone(), None);
         let request = |document: &str, variables, channel_id: Option<Uuid>| {
             Request::new(document)
                 .variables(Variables::from_json(variables))
@@ -146,6 +160,51 @@ impl SearchFixture {
         let list = include_str!("../../contracts/graphql/storefront_records.graphql");
         let detail = include_str!("../../contracts/graphql/storefront_record.graphql");
         let variables = json!({ "first": 5, "search": term, "locale": locale });
+        let no_provider = HostRuntimeContext::new(self.db.clone())
+            .with_shared_value(
+                self.host
+                    .shared_get::<SharedStaticModuleSettingsReader>()
+                    .unwrap(),
+            )
+            .with_shared_value(
+                self.host
+                    .shared_get::<std::sync::Arc<dyn ChannelPublicModuleReadPort>>()
+                    .unwrap(),
+            );
+        let missing = schema_for(no_provider, None)
+            .execute(request(list, variables.clone(), Some(PUBLIC_CHANNEL)))
+            .await;
+        assert_eq!(
+            missing.errors[0].message,
+            "Public records are temporarily unavailable"
+        );
+
+        let throttled = schema_for(
+            self.host.clone(),
+            Some(PublicSearchGuard(|_| {
+                Box::pin(async { Err(async_graphql::FieldError::new("Search quota refused")) })
+            })),
+        )
+        .execute(request(list, variables.clone(), Some(PUBLIC_CHANNEL)))
+        .await;
+        assert_eq!(throttled.errors[0].message, "Search quota refused");
+
+        let continuation = schema
+            .execute(request(
+                list,
+                json!({ "first": 1, "search": term, "locale": locale, "page": 2 }),
+                Some(PUBLIC_CHANNEL),
+            ))
+            .await;
+        assert!(continuation.errors.is_empty(), "{:?}", continuation.errors);
+        let empty = continuation.data.into_json().unwrap();
+        assert_eq!(
+            empty["storefront__MODULE_STEM__Records"]["items"],
+            json!([])
+        );
+        assert_eq!(empty["storefront__MODULE_STEM__Records"]["hasMore"], false);
+        assert!(empty["storefront__MODULE_STEM__Records"]["nextCursor"].is_null());
+
         for (channel, found) in [
             (Some(PUBLIC_CHANNEL), true),
             (Some(Uuid::new_v4()), false),

@@ -10,8 +10,7 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str =
-    "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only]";
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -26,25 +25,25 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let mut offline = false;
-    let mut record_ports_only = false;
-    let mut public_index_only = false;
+    let mut profile = None;
     for arg in args {
         match arg.as_str() {
             "--offline" if !offline => offline = true,
-            "--record-ports-only" if !record_ports_only && !public_index_only => {
-                record_ports_only = true
-            }
-            "--public-index-only" if !public_index_only && !record_ports_only => {
-                public_index_only = true
+            "--record-ports-only" | "--public-index-only" | "--public-search-only"
+                if profile.is_none() =>
+            {
+                profile = Some(arg.as_str());
             }
             _ => anyhow::bail!("Usage: {USAGE}"),
         }
     }
     ensure!(
-        !public_index_only
-            || std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
-                .is_ok_and(|value| !value.is_empty()),
-        "--public-index-only requires a disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"
+        !matches!(
+            profile,
+            Some("--public-index-only" | "--public-search-only")
+        ) || std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+            .is_ok_and(|value| !value.is_empty()),
+        "Public Index/Search profiles require a disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"
     );
     let root = workspace_root();
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
@@ -74,14 +73,17 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     };
     println!("Building the scaffold CLI from the source snapshot");
     matrix.cargo("build", &["-p", "xtask", "--locked"])?;
-    if record_ports_only {
+    if profile == Some("--record-ports-only") {
         matrix.record_ports(&scratch.root)?;
         println!(
             "Scaffold record ports matrix passed (3/3 local profiles). The separate-process PostgreSQL RPC test is opt-in."
         );
-    } else if public_index_only {
+    } else if profile == Some("--public-index-only") {
         matrix.public_index()?;
         println!("Generated storefront Index browse contract passed (1/1 PostgreSQL profile).");
+    } else if profile == Some("--public-search-only") {
+        matrix.public_search()?;
+        println!("Generated storefront ranked Search passed (1/1 PostgreSQL profile).");
     } else {
         matrix.run(&scratch.root)?;
         println!(
@@ -512,7 +514,7 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
         serde_json::from_slice(&fs::read(output)?).context("Invalid exported migration inventory")
     }
 
-    fn public_index(&self) -> Result<()> {
+    fn generate_public_fixture(&self) -> Result<()> {
         let options = [
             "scaffold_matrix_localized",
             "--with-db",
@@ -533,7 +535,7 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             .output()?;
         ensure!(
             first.status.success() && second.status.success() && first.stdout == second.stdout,
-            "Public Index fixture previews differ: {} / {}",
+            "Public storefront fixture previews differ: {} / {}",
             String::from_utf8_lossy(&first.stderr),
             String::from_utf8_lossy(&second.stderr),
         );
@@ -541,17 +543,71 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             copied_source_digest(&self.source)? == before,
             "Scaffold dry-run changed files"
         );
-        self.xtask(&[&["module", "new"], options.as_slice()].concat())?;
+        self.xtask(&[&["module", "new"], options.as_slice()].concat())
+    }
 
+    fn public_index(&self) -> Result<()> {
+        self.generate_public_fixture()?;
+        let normal = self.normal_dependencies("rustok-scaffold-matrix-localized", "graphql")?;
+        ensure!(
+            normal
+                .lines()
+                .any(|line| line.starts_with("rustok-index-ports "))
+                && !normal.lines().any(|line| line.starts_with("rustok-index ")),
+            "Generated storefront must depend on the Index ports, not the Index runtime:
+{normal}",
+        );
+        self.check_distribution(true)
+    }
+
+    fn public_search(&self) -> Result<()> {
+        const OWNER: &str = "rustok-scaffold-matrix-localized";
+        const STOREFRONT: &str = "rustok-scaffold-matrix-localized-storefront";
+        self.generate_public_fixture()?;
+        let owner = self.normal_dependencies(OWNER, "graphql")?;
+        let storefront = self.normal_dependencies(STOREFRONT, "ssr")?;
+        ensure!(
+            owner
+                .lines()
+                .any(|line| line.starts_with("rustok-search-ports "))
+                && !owner
+                    .lines()
+                    .chain(storefront.lines())
+                    .any(|line| line.starts_with("rustok-search ")),
+            "The generated owner and SSR adapter must not link Search directly as a normal dependency",
+        );
+        self.cargo(
+            "test",
+            &[
+                "--locked",
+                "-p",
+                OWNER,
+                "--features",
+                "graphql",
+                "--test",
+                "record",
+                "lifecycle::postgres_localized_publication_reaches_search",
+                "--",
+                "--ignored",
+                "--exact",
+            ],
+        )?;
+        self.cargo(
+            "check",
+            &["--locked", "-p", STOREFRONT, "--features", "ssr"],
+        )
+    }
+
+    fn normal_dependencies(&self, package: &str, feature: &str) -> Result<String> {
         // Cargo records the newly generated local packages in the disposable
         // lockfile. The scenario below then uses that exact resolution.
         let tree = self
             .cargo_process("tree")
             .args([
                 "-p",
-                "rustok-scaffold-matrix-localized",
+                package,
                 "--features",
-                "graphql",
+                feature,
                 "--edges",
                 "normal",
                 "--depth",
@@ -568,15 +624,7 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             "Cargo graph failed: {}",
             String::from_utf8_lossy(&tree.stderr)
         );
-        ensure!(
-            normal
-                .lines()
-                .any(|line| line.starts_with("rustok-index-ports "))
-                && !normal.lines().any(|line| line.starts_with("rustok-index ")),
-            "Generated storefront must depend on the Index ports, not the Index runtime:
-{normal}",
-        );
-        self.check_distribution(true)
+        Ok(normal)
     }
 
     fn check_distribution(&self, index_only: bool) -> Result<()> {

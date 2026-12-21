@@ -16,10 +16,8 @@ use rustok_index_ports::{
         validate_cursor_window,
     },
 };
-use rustok_search::{
-    PgSearchEngine, SearchAudienceRegistry, SearchDictionaryService, SearchQuery,
-    SearchRankingProfile, StorefrontSearchAudienceContext, StorefrontSearchTransport,
-    execute_audience_eligible_search, resolve_trusted_storefront_channel,
+use rustok_search_ports::public_query::{
+    PublicRankedSearchRequest, SharedPublicRankedSearchPort, StorefrontSearchTransport,
 };
 use uuid::Uuid;
 
@@ -37,6 +35,7 @@ pub struct PublicRecordReader {
     settings: SharedStaticModuleSettingsReader,
     channel: Option<Arc<dyn ChannelPublicModuleReadPort>>,
     index: Option<SharedPublicLocalizedBrowsePort>,
+    search: Option<SharedPublicRankedSearchPort>,
     cache_runtime: Option<CacheRuntime>,
 }
 
@@ -50,6 +49,7 @@ impl PublicRecordReader {
             settings,
             channel: runtime.shared_get(),
             index: runtime.shared_get(),
+            search: runtime.shared_get(),
             cache_runtime: if USE_HOST_CACHE {
                 runtime.shared_get()
             } else {
@@ -184,50 +184,20 @@ impl PublicRecordReader {
         offset: usize,
         transport: StorefrontSearchTransport,
     ) -> Result<PublicRecordPage, PortError> {
-        let registry = self
-            .runtime
-            .shared_get::<SearchAudienceRegistry>()
-            .ok_or_else(unavailable)?;
-        let channel = resolve_trusted_storefront_channel(request, request.tenant_id, None)
-            .map_err(operation_error)?;
-        let db = self.runtime.db();
-        let transform = SearchDictionaryService::transform_query(db, request.tenant_id, term)
-            .await
-            .map_err(operation_error)?;
-        let result = execute_audience_eligible_search(
-            db,
-            &PgSearchEngine::new(self.runtime.db_clone()),
-            SearchQuery {
-                tenant_id: Some(request.tenant_id),
-                locale: Some(request.locale.clone()),
-                channel_id: None,
-                original_query: transform.original_query,
-                query: transform.effective_query,
-                ranking_profile: SearchRankingProfile::Balanced,
-                preset_key: None,
+        let provider = self.search.as_ref().ok_or_else(unavailable)?;
+        let result = provider
+            .search(PublicRankedSearchRequest {
+                tenant_id: request.tenant_id,
+                scope: request,
+                module: MODULE,
+                entity: "__ENTITY_SLUG__",
+                term,
                 limit,
                 offset,
-                published_only: true,
-                entity_types: vec!["__ENTITY_SLUG__".into()],
-                source_modules: vec![MODULE.into()],
-                statuses: vec!["published".into()],
-                category_ids: Vec::new(),
-                tag: None,
-                attribute_filters: Vec::new(),
-                sort_attribute_code: None,
-                sort_desc: false,
-            },
-            &channel,
-            StorefrontSearchAudienceContext {
-                registry: &registry,
-                category_scope: None,
-                auth: None,
-                request_context: Some(request.clone()),
                 transport,
-            },
-        )
-        .await
-        .map_err(operation_error)?;
+            })
+            .await
+            .map_err(operation_error)?;
         Ok(PublicRecordPage {
             items: result
                 .items
@@ -237,7 +207,7 @@ impl PublicRecordReader {
                     title: item.title,
                 })
                 .collect(),
-            has_more: ((offset + limit) as u64) < result.total && offset + limit <= 10_000,
+            has_more: result.has_more,
             next_cursor: None,
         })
     }

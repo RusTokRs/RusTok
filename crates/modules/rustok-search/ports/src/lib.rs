@@ -4,6 +4,9 @@
 #[cfg(feature = "embedded")]
 pub mod embedded;
 
+#[cfg(feature = "public-query")]
+pub mod public_query;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

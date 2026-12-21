@@ -18,7 +18,7 @@ workspace = true
 [dependencies]
 async-graphql = { workspace = true, optional = true }
 rustok-core.workspace = true
-rustok-search-ports = { workspace = true, features = ["embedded"] }
+rustok-search-ports = { workspace = true, features = ["embedded", "public-query"] }
 rustok-channel-ports.workspace = true
 rustok-api = { workspace = true, features = ["server"] }
 rustok-events.workspace = true

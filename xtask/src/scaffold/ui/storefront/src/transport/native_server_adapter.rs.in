@@ -10,9 +10,8 @@ pub(super) async fn load_public_records(
         core::PAGE_SIZE,
         model::{Page, Record},
     };
-    use __OWNER__::{PublicRecord, PublicRecordReader};
+    use __OWNER__::{PublicRecord, PublicRecordReader, StorefrontSearchTransport::NativeServer};
     use rustok_api::{HostRuntimeContext, RequestContext, TenantContext, TenantLocale};
-    use rustok_search::StorefrontSearchTransport::NativeServer;
 
     let unavailable = || ServerFnError::new("Public records are temporarily unavailable");
     let runtime = use_context::<HostRuntimeContext>().ok_or_else(unavailable)?;

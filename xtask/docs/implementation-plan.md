@@ -57,7 +57,7 @@ Apply the following checks within gates 2–4 as affected contracts change.
 | --- | --- | --- |
 | Identity and `--local-records` | Neither preview creates a ports package or a service. | Keep these controls minimal. No fictitious consumer, permission, endpoint or empty contract. |
 | Embedded owner publishing a typed operation | At this baseline, the [renderer](../src/scaffold/fba.rs) emitted the record contract together with the service. | P1 localized records: `--local-records --fba-resource <Variant> --fba-embedded` emits only the portable contract and embedded adapter. DTOs, errors, checks and owner logic are shared with the service profile. No duplicate module identity. |
-| Embedded publication | The [manifest renderer](../src/scaffold/backend.rs) links Cache and Search implementation packages. At the baseline it also linked the Index runtime for storefronts. | The [public reader](../src/scaffold/persistence/public_list.rs.in) now uses the Index-owned port for exact-locale title pages. Verified 1/1 public Index browse profile on local PostgreSQL; the generated owner does not depend directly on the Index runtime. The ranked Search and cache isolation migrations remain open; the portable browse port does not replace them. |
+| Embedded publication | The [manifest renderer](../src/scaffold/backend.rs) previously linked the Cache, Search and Index runtimes. | The [public reader](../src/scaffold/persistence/public_list.rs.in) uses the Index port for exact-locale title pages (1/1 PostgreSQL profile) and the Search port for ranked pages (1/1 PostgreSQL profile, plus SSR compilation). Cache isolation migration remains separate. |
 | Transactional publication | At the baseline the [template](../src/scaffold/persistence/publication.rs.in) called `OutboxEventWriter` directly. | The embedded publication profile now receives the [selected Events writer](../../docs/architecture/event-flow-contract.md) from the host and appends the distinct Index and Search refreshes in the owner transaction. Standalone publication still selects Outbox explicitly. PostgreSQL Iggy execution, including zero new `sys_events` rows, remains open. Keep operation receipts distinct. |
 | Existing `--fba-resource` profiles | Local records and publication both generate `ports/`, opt-in gRPC adapters and `src/bin/service.rs`. | Retain service coverage. Compare the same embedded and remote cases, including actor and tenant denial, revision conflicts, timeout after commit and replay. No silent local retry on remote failure. |
 
@@ -113,6 +113,32 @@ manual changes to the generated module. The scenario checked exact locale,
 foreign tenant isolation, disabled Channel, invalid cursor, no Index
 provider, delayed refresh, and tombstones with the selected transactional
 writer. The broader scaffold and independent package gates stay open.
+
+**Public ranked Search.** Use the [Search-owned ranked port](../../crates/modules/rustok-search/ports/README.md#embedded-public-ranked-queries).
+The generated owner selects the host provider without constructing a
+PostgreSQL engine or dictionary service; the generated SSR adapter imports
+the transport tag from the owner. GraphQL uses the existing host quota guard.
+The focused `--public-search-only` matrix mode uses a new generated module
+and disposable PostgreSQL. It does not cover external package release, Cache
+migration or client deployment.
+
+**Search owner-contract evidence, 2026-12-21.** All 122 Search library tests
+passed, including the two opt-in PostgreSQL scenarios for stable ranking ties
+and isolation of module-local projection rows. The new port checks window
+bounds, tenant/Channel authority and missing supported runtime. The
+`public-query` feature has no direct storage-driver dependency.
+
+**Generated Search consumer evidence, 2026-12-21.** The focused matrix
+passed 1/1 profile against PostgreSQL 18 from snapshot
+`bd5982122e4b82771906e499785b50c086ee40eb9c1f2480f1e5914bab373ad2`.
+Both aliases produced identical previews. The generated owner used
+`rustok-search-ports`; the owner and Leptos SSR adapter had no direct
+normal dependency on the Search runtime. All eight generated record tests
+passed, including the real GraphQL search, denied Channel, missing provider,
+host quota refusal and page exhaustion. The projection lifecycle also
+checked visibility changes and Search refresh rollback. The Leptos
+`ssr` configuration passed `cargo check`; no browser run or full production
+server run is claimed. No generated source was edited.
 
 **Events owner-contract evidence, 2026-12-19.**
 `cargo test --locked --offline -p rustok-core --lib --features

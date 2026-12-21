@@ -57,7 +57,7 @@ pub(crate) fn render_backend(
             "chrono.workspace = true\n{api}\nsea-orm.workspace = true\nthiserror.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\ntokio.workspace = true\n{relay_test}"
         )
     } else if entity.is_some() {
-        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache.workspace = true\nrustok-cache-ports.workspace = true\nrustok-events.workspace = true\nrustok-search.workspace = true\nrustok-search-ports = { workspace = true, features = [\"embedded\"] }\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n".to_owned()
+        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache.workspace = true\nrustok-cache-ports.workspace = true\nrustok-events.workspace = true\nrustok-search-ports = { workspace = true, features = [\"embedded\", \"public-query\"] }\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n".to_owned()
     } else {
         String::new()
     };
@@ -65,9 +65,9 @@ pub(crate) fn render_backend(
         (
             "async-graphql = { workspace = true, optional = true }\nrustok-channel-ports = { workspace = true, optional = true }\nrustok-index-ports = { workspace = true, optional = true }\n",
             if opts.admin_resource.is_some() {
-                "admin = [\"rustok-api/server\"]\nstorefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index-ports\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"admin\", \"rustok-search/graphql\"]\n"
+                "admin = [\"rustok-api/server\"]\nstorefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index-ports\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"admin\"]\n"
             } else {
-                "storefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index-ports\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"rustok-api/server\", \"rustok-search/graphql\"]\n"
+                "storefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index-ports\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"rustok-api/server\"]\n"
             },
         )
     } else if opts.has_fba_public_graphql() {
@@ -517,7 +517,7 @@ Native runtime owner identity for {title}. No business API is published yet.
             ""
         };
         format!(
-            "{admin}#[cfg(feature = \"storefront\")]\npub use services::{{PublicRecord, PublicRecordPage, PublicRecordReader}};\n\n#[cfg(feature = \"graphql\")]\npub mod graphql;\n\n"
+            "{admin}#[cfg(feature = \"storefront\")]\npub use services::{{PublicRecord, PublicRecordPage, PublicRecordReader}};\n#[cfg(feature = \"storefront\")]\npub use rustok_search_ports::public_query::StorefrontSearchTransport;\n\n#[cfg(feature = \"graphql\")]\npub mod graphql;\n\n"
         )
     } else {
         String::new()
@@ -792,11 +792,16 @@ mod tests {
         assert!(publication.contains(".append_contract_in_tx("));
         assert!(publication.contains(".write_event("));
         assert!(!publication.contains("OutboxEventWriter"));
+        assert!(cargo["dependencies"].get("rustok-search").is_none());
+        assert!(cargo["dev-dependencies"].get("rustok-search").is_some());
         let search_ports = &cargo["dependencies"]["rustok-search-ports"];
         assert_eq!(search_ports["workspace"].as_bool(), Some(true));
         assert_eq!(
             search_ports["features"].as_array().unwrap(),
-            &[toml::Value::String("embedded".into())]
+            &[
+                toml::Value::String("embedded".into()),
+                toml::Value::String("public-query".into()),
+            ]
         );
         assert!(
             file("src/integrations/search.rs").contains("use rustok_search_ports::embedded::{")

@@ -1,9 +1,9 @@
+use crate::StorefrontSearchTransport;
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use rustok_api::{
     PortError, PortErrorKind, RequestContext, TenantContext,
-    graphql::{GraphQLError, resolve_graphql_locale},
+    graphql::{GraphQLError, PublicSearchGuard, resolve_graphql_locale},
 };
-use rustok_search::StorefrontSearchTransport;
 use uuid::Uuid;
 
 use crate::{PublicRecord, PublicRecordPage};
@@ -30,7 +30,7 @@ impl StorefrontQuery {
             .as_deref()
             .is_some_and(|term| !term.trim().is_empty())
         {
-            rustok_search::graphql::enforce_public_search_rate_limit(ctx).await?;
+            PublicSearchGuard::enforce(ctx).await?;
         }
         let runtime = ctx.data::<__MODULE_STEM__GraphqlData>()?;
         runtime

@@ -292,7 +292,9 @@ To verify the generated, embedded Index browse profile separately, set
 that can create a test database, then run
 `cargo xtask module verify-scaffold --offline --public-index-only`. This
 compares both aliases, applies the scaffold, checks the normal dependencies
-and exercises the generated storefront GraphQL query.
+and exercises the generated storefront GraphQL query. Use `--public-search-only`
+for the generated ranked Search lifecycle and native storefront SSR build.
+Both profiles require the disposable PostgreSQL URL.
 
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,
