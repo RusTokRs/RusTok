@@ -456,11 +456,38 @@ showed no Index runtime, SeaORM or SQLx dependency. M9.6 remains open.
 
 | Step | Implementation and authority | Required evidence |
 | --- | --- | --- |
-| 1. Specify the consumer | Name a typed offer operation, its audience, exposed fields, permitted filters and ordering, scope, freshness, errors and limits. Separate live read capability from replay. | A caller allowed to supply data cannot read another tenant or request hidden fields. |
+| 1. Specify the consumer | Use the bounded `dispatchable_offers` reference operation below. Separate the native host read grant from source publication and replay. | A caller allowed to supply data cannot read another tenant or request hidden fields. |
 | 2. Publish one contract | Reuse the existing ports package for portable Index contributions. Keep owner-specific commands and results in owner ports. Review which logical query inputs genuinely need publication. | The supplier compiles from pinned public inputs outside this workspace without importing the Index runtime, host, private adapters or Index storage implementation. |
 | 3. Bind through the host | Authenticate and authorize the provider. Validate namespace ownership, supported versions, schema fingerprints, link targets, cardinality, operation scope and conflicts before registration. Bind the existing registries through trusted composition. | Register an unseen offer field and relation. Reject a duplicate owner, incompatible field use, dangling target or unsupported contract before admission. |
 | 4. Execute the operation | Use the same typed entry point and planning rules as a built-in provider. Keep strategy selection, SQL compilation, storage and operator commands internal. For materialized testing use disposable data with explicit delivery and replay. | Compare the actual page, order, count, continuation, denial and typed errors with independent expectations. Test the same contract through an authorized consumer after a change and withdrawal. |
 | 5. Upgrade and withdraw | Verify supported schema changes and explicit rejection of incompatible releases. Stop new reads, fence stale continuations and preserve replay, delete, identity and retention obligations. | Exercise concurrent updates, removal, restart and re-registration. No stale visibility, lost required changes, privilege carryover or implicit data deletion. |
+
+**Reference operation: `dispatchable_offers`.** One trusted native host
+consumer reads one tenant's active offers with dispatch time at most
+`within_minutes` (0–10,080, inclusive). The operation returns only offer ID
+and integer `dispatch_minutes`, ordered by minutes then offer ID ascending;
+request 1–50 rows with an optional opaque continuation, plus an exact count
+of all admitted matches before paging. The input cannot choose a tenant,
+locale, schema, fields, relation, or sort. The host supplies the exact read
+grant, separate from the supplier's source contribution and replay rights.
+Missing grant, invalid bounds and invalid or wrong-scope continuation are
+errors, not an empty page. No matches is an empty page with count zero.
+Storage or schema-readiness failure does not fall back to another source.
+
+For the materialized reference, the owner-supplied admission checks the
+current active flag and exact revision in the query snapshot. A stale copy
+cannot appear in either rows or count; delivery of the new revision makes
+it readable again. Withdrawal excludes retained copies before paging. This
+is a test contract for a co-located native profile, not a production route,
+an external grant implementation, or an offer relation contract.
+
+On 2026-12-21 the native source suite passed 2/2 with PostgreSQL 18.7.
+The test exercised the materialized entry point, including two tenants,
+equal sort values across pages, exact count, cross-tenant cursor refusal,
+missing grant, bounds, stale-copy suppression, revision refresh and
+withdrawal without deleting the retained copies. The separate repository,
+pinned release inputs, admitted external lifecycle and relation are still
+open.
 
 - [ ] Run the [external package procedure](../../../../docs/backend/module-backend-verification.md#external-contract-evidence)
       and publish the fixture revision, dependency graph, changed files,

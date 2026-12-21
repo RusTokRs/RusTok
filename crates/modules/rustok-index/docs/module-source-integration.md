@@ -26,8 +26,11 @@ For the native package boundary, run `cargo test -p rustok-index-ports --lib`
 and inspect `cargo tree -p rustok-index-ports --no-default-features -e normal,build`.
 The graph must not include the Index runtime, SeaORM, or a database driver. The
 host-side `cargo test -p rustok-index --test native_source_contract` checks source
-registration, scoped reads and planning for an independently declared field. It
-does not replace PostgreSQL or deployment verification.
+registration, scoped reads and planning for an independently declared field.
+Set `RUSTOK_INDEX_TEST_DATABASE_URL` to a disposable PostgreSQL database and
+add `-- --include-ignored` to also run the materialized
+[`dispatchable_offers` reference](implementation-plan.md#public-index-and-query-graph-contracts).
+This co-located host test does not qualify independent packaging or deployment.
 
 ## Important boundary: native modules versus standalone components
 
