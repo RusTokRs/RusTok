@@ -257,6 +257,20 @@ with the same key committed one event, and replay returned its saved result
 without another event. This does not certify projection execution, mounted UI
 or independent package release.
 
+**Standalone Outbox to Index and Search, 2026-12-21.**
+`--standalone-projections-only` passed 1/1 from source snapshot
+`61a9e2a7c0050439fcd0566d595750f7e5805210ffbd5c89c51a53ee94bfe9bf`
+on two PostgreSQL 18.7 databases. The CLI previews agreed, and no generated
+owner files were edited. Distribution selected its gRPC reader; the host
+had no owner tables. With the service down, the real relay left the event
+pending for a scheduled retry and neither projection changed. Once the
+service started, acknowledged delivery wrote two exact-locale Index
+copies and two Search documents. An edit advanced both Index revisions
+and replaced the French Search title. Withdrawal left only Index
+tombstones and no Search documents, even after redelivery of the original
+publication. All three Outbox facts settled. This verifies the actual
+handlers, not a separate broker, public serving, or package lifecycle.
+
 **P5 generated build-selection evidence, 2026-12-21.**
 `--composition-only` passed 2/2 Distribution builds from source snapshot
 `146a47c5f9919004bfa044d2956a550d79a44066a8fed8ac11015d5cff3f1472`.

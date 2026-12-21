@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --composition-only]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only]";
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -35,6 +35,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             | "--public-cache-only"
             | "--public-events-only"
             | "--standalone-outbox-only"
+            | "--standalone-projections-only"
             | "--composition-only"
                 if profile.is_none() =>
             {
@@ -60,7 +61,12 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let record_postgres = profile == Some("--record-ports-only")
         && (std::env::var_os("RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL").is_some()
             || std::env::var_os("RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL").is_some());
-    if record_postgres || profile == Some("--standalone-outbox-only") {
+    if record_postgres
+        || matches!(
+            profile,
+            Some("--standalone-outbox-only" | "--standalone-projections-only")
+        )
+    {
         validate_record_postgres_urls()?;
     }
     let root = workspace_root();
@@ -117,6 +123,11 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     } else if profile == Some("--standalone-outbox-only") {
         matrix.standalone_outbox(true)?;
         println!("Generated standalone Outbox passed on SQLite and two PostgreSQL databases.");
+    } else if profile == Some("--standalone-projections-only") {
+        matrix.standalone_projections()?;
+        println!(
+            "Generated standalone Outbox reached Index and Search on separate PostgreSQL databases."
+        );
     } else if profile == Some("--composition-only") {
         matrix.composition()?;
         println!("Generated owner composition passed (compiled in and omitted).");
@@ -683,7 +694,7 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
         )
     }
 
-    fn standalone_outbox(&self, postgres: bool) -> Result<()> {
+    fn generate_standalone_publication(&self) -> Result<()> {
         self.generate_with_matching_previews(&[
             "scaffold_matrix_publication_service",
             "--with-db",
@@ -693,12 +704,59 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             "Posts",
             "--ui",
             "storefront",
-        ])?;
+        ])
+    }
+
+    fn standalone_outbox(&self, postgres: bool) -> Result<()> {
+        self.generate_standalone_publication()?;
         self.test_record_service(
             "rustok-scaffold-matrix-publication-service",
             "service,grpc-client,graphql",
             postgres,
         )
+    }
+
+    fn standalone_projections(&self) -> Result<()> {
+        const OWNER: &str = "rustok-scaffold-matrix-publication-service";
+        const SERVICE: &str = "rustok-scaffold-matrix-publication-service-service";
+        self.generate_standalone_publication()?;
+        self.cargo(
+            "build",
+            &["-p", OWNER, "--features", "service", "--bin", SERVICE],
+        )?;
+
+        let test = self
+            .source
+            .join("crates/modules/rustok-distribution/tests/scaffold_standalone_projections.rs");
+        fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(test)?
+            .write_all(include_bytes!("matrix/standalone_projections.rs.in"))?;
+        let service = self
+            .target
+            .join("debug")
+            .join(format!("{SERVICE}{}", std::env::consts::EXE_SUFFIX));
+        let address = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+        let status = self.cargo_process("test")
+            .env("RUSTOK_SCAFFOLD_MATRIX_SERVICE_BIN", service)
+            .env("SCAFFOLD_MATRIX_PUBLICATION_SERVICE_INDEX_PROVIDER", "grpc")
+            .env("SCAFFOLD_MATRIX_PUBLICATION_SERVICE_INDEX_ENDPOINT", format!("http://{address}"))
+            .env("SCAFFOLD_MATRIX_PUBLICATION_SERVICE_INDEX_ALLOW_INSECURE_LOOPBACK", "true")
+            .env("SCAFFOLD_MATRIX_PUBLICATION_SERVICE_GRPC_BIND", address.to_string())
+            .env("SCAFFOLD_MATRIX_PUBLICATION_SERVICE_GRPC_ACTOR", "00000000-0000-0000-0000-000000000123")
+            .env("SCAFFOLD_MATRIX_PUBLICATION_SERVICE_INDEX_TOKEN", "scaffold-fixture-index-credential-0123456789")
+            .args([
+                "--locked", "-p", "rustok-distribution", "--no-default-features",
+                "--features", "mod-scaffold_matrix_publication_service,rustok-scaffold-matrix-publication-service/grpc-client",
+                "--test", "scaffold_standalone_projections",
+            ])
+            .status()?;
+        ensure!(
+            status.success(),
+            "Generated standalone projection fixture exited with {status}"
+        );
+        Ok(())
     }
 
     fn test_record_service(&self, package: &str, features: &str, postgres: bool) -> Result<()> {

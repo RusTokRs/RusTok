@@ -324,6 +324,14 @@ also runs the SQLite case, launches the generated gRPC owner, and checks
 publication, revision replay, rollback, and relay delivery to a recording sink.
 It does not run a broker or qualify a deployed projection consumer.
 
+For acknowledged delivery to the real Index and Search handlers, run
+`cargo xtask module verify-scaffold --offline --standalone-projections-only`.
+Use a fresh disposable PostgreSQL pair for this run: the embedded URL holds
+only the projection host and the remote URL holds the generated owner and its
+Outbox. The fixture checks scheduled retry after an owner outage, exact-locale
+projection after publication and edit, withdrawal, and late redelivery.
+It uses in-process delivery acknowledgement, not a separate broker or mounted UI.
+
 Run `cargo xtask module verify-scaffold --offline --composition-only` for the
 P5 build-selection check. Both scaffold aliases are compared before apply.
 Distribution is compiled twice with defaults disabled: with the generated
