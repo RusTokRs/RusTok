@@ -326,7 +326,10 @@ P5 build-selection check. Both scaffold aliases are compared before apply.
 Distribution is compiled twice with defaults disabled: with the generated
 owner selected and with it omitted. The check compares the Cargo graph,
 runtime registry, composition identity, migration inventory and Index/Search
-source registrations. It does not activate or revoke the module per tenant.
+source registrations. The native topology gate and tenant enablement validator
+also check a fixture consumer's required provider version: absence, disabled
+provider, incompatible and compatible versions, and a duplicate definition.
+The test does not boot the HTTP server or write tenant state.
 
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,

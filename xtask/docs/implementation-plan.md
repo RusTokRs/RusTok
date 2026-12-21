@@ -256,6 +256,20 @@ The pause uses embedded provider fixtures and a real tenant settings reader.
 This does not cover standalone admission, a mounted client, or mandatory
 and incompatible provider selection.
 
+**P5 generated required-provider evidence, 2026-12-21.**
+`--composition-only` passed five tests across both Distribution builds
+from source snapshot
+`90a493c23e68945f952b0971cd2f4596ae0ba884ab817f08352d2b5dd023de23`.
+A fixture consumer declares a mandatory versioned dependency on the
+unmodified generated owner. The [native startup gate](../../apps/server/src/services/app_runtime.rs)
+uses the same Modules topology validator. With the owner omitted it
+returns a missing-dependency error. With the actual compiled version
+`0.1.0`, it refuses `^2.0.0` and accepts `^0.1.0`. Tenant enablement policy
+also refuses a linked but disabled provider, and only accepts a compatible,
+enabled one. The catalog refuses a second definition of the same provider
+without replacing the first. These checks exercise the existing owner
+validators, not a running HTTP host, tenant-state writes or package release.
+
 **Acceptance for newly generated modules**
 
 - [ ] Gate 2. Compare both CLI aliases and their dry-run diffs. Apply the
