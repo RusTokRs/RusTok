@@ -294,7 +294,10 @@ that can create a test database, then run
 compares both aliases, applies the scaffold, checks the normal dependencies
 and exercises the generated storefront GraphQL query. Use `--public-search-only`
 for the generated ranked Search lifecycle and native storefront SSR build.
-Both profiles require the disposable PostgreSQL URL.
+Both profiles require the disposable PostgreSQL URL. Use `--public-cache-only`
+for both generated public detail profiles, with and without the mounted cache.
+It runs SQLite coverage by default and adds PostgreSQL coverage when the URL
+is set. Its host cache backend is in memory.
 
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,

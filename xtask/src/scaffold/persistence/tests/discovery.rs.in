@@ -1,6 +1,5 @@
 use __OWNER__::{__ENTITY__Service, __MODULE__, RecordError};
 use rustok_api::{AuthContext, Resource};
-use rustok_cache::CacheService;
 use rustok_core::{ModuleRegistry, ModuleRuntimeExtensions, RusToKModule, SecurityContext};
 use rustok_modules::{
     ControlPlaneInfrastructure, DatabaseStaticModuleSettingsReader, ModuleCommandContext, ModuleLifecycleDbWriter,
@@ -57,13 +56,11 @@ pub(super) async fn assert_public_discovery_policy(
         expected_revision,
     };
 
-    let cache = CacheService::from_url(None);
-    let backend = cache.memory_backend(std::time::Duration::from_secs(60), 128);
+    let (cache, backend) = super::fixtures::public_cache("scaffold-policy-test").await;
     let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
     let owner = __ENTITY__Service::new(db.clone(), Resource::Posts, super::fixtures::event_writer(&db))
         .with_settings_reader(settings.clone())
-        .with_public_cache(cache, backend.clone(), "scaffold-policy-test")
-        .unwrap();
+        .with_public_cache(cache);
     let security = SecurityContext::system();
     let record = owner
         .create(tenant, &security, title("en", "Published"))
@@ -211,22 +208,18 @@ async fn assert_storefront_cache(db: &DatabaseConnection, tenant_id: Uuid, id: U
     use __OWNER__::{PublicRecordReader, graphql::{__MODULE_STEM__Query, attach_schema_data}};
     use async_graphql::{EmptyMutation, EmptySubscription, Schema};
     use rustok_api::{HostRuntimeContext, RequestContext, TenantContext, graphql::GraphqlRuntimeInputs};
-    use rustok_cache::CacheRuntime;
     use rustok_channel_ports::ChannelPublicModuleReadPort;
-    use std::{sync::Arc, time::Duration};
+    use std::sync::Arc;
 
     use super::search::{FixtureChannel, PUBLIC_CHANNEL};
 
     let channel: Arc<dyn ChannelPublicModuleReadPort> = Arc::new(FixtureChannel);
-    let service = CacheService::from_url(None);
-    let cache_backend = service
-        .backend_weighted("__SLUG__-public-record", Duration::from_secs(300), 8 * 1024 * 1024)
-        .await;
+    let (cache, cache_backend) = super::fixtures::public_cache("scaffold-route-test").await;
     let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
     let host = HostRuntimeContext::new(db.clone())
         .with_shared_value(settings.clone())
         .with_shared_value(channel)
-        .with_shared_value(CacheRuntime { service, environment: "scaffold-route-test".into() });
+        .with_shared_value(cache);
     let tenant = TenantContext {
         id: tenant_id, slug: "fixture".into(), name: "Fixture".into(), domain: None,
         settings: json!({}), default_locale: "en".into(), is_active: true,
@@ -235,6 +228,13 @@ async fn assert_storefront_cache(db: &DatabaseConnection, tenant_id: Uuid, id: U
         tenant_id, user_id: None, channel_id: Some(PUBLIC_CHANNEL), channel_slug: Some("main".into()),
         channel_resolution_source: None, locale: "en".into(), correlation_id: Uuid::new_v4().to_string(),
     };
+    let without_cache = HostRuntimeContext::new(db.clone())
+        .with_shared_value(host.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>().unwrap());
+    assert_eq!(
+        PublicRecordReader::from_runtime(&without_cache, settings.clone())
+            .get(&tenant, &request, id).await.unwrap().unwrap().title,
+        "Published",
+    );
     let native = PublicRecordReader::from_runtime(&host, settings);
     assert_eq!(native.get(&tenant, &request, id).await.unwrap().unwrap().title, "Published");
     let schema = Schema::build(__MODULE_STEM__Query::default(), EmptyMutation, EmptySubscription)

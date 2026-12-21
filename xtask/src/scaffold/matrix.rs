@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only]";
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -29,7 +29,10 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     for arg in args {
         match arg.as_str() {
             "--offline" if !offline => offline = true,
-            "--record-ports-only" | "--public-index-only" | "--public-search-only"
+            "--record-ports-only"
+            | "--public-index-only"
+            | "--public-search-only"
+            | "--public-cache-only"
                 if profile.is_none() =>
             {
                 profile = Some(arg.as_str());
@@ -84,6 +87,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     } else if profile == Some("--public-search-only") {
         matrix.public_search()?;
         println!("Generated storefront ranked Search passed (1/1 PostgreSQL profile).");
+    } else if profile == Some("--public-cache-only") {
+        matrix.public_cache()?;
+        println!("Generated storefront public Cache passed (2/2 profiles, on and off).");
     } else {
         matrix.run(&scratch.root)?;
         println!(
@@ -514,9 +520,9 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
         serde_json::from_slice(&fs::read(output)?).context("Invalid exported migration inventory")
     }
 
-    fn generate_public_fixture(&self) -> Result<()> {
-        let options = [
-            "scaffold_matrix_localized",
+    fn generate_public_fixture(&self, slug: &str, with_cache: bool) -> Result<()> {
+        let mut options = vec![
+            slug,
             "--with-db",
             "--entity",
             "product",
@@ -524,8 +530,10 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             "Posts",
             "--ui",
             "dual",
-            "--with-public-cache",
         ];
+        if with_cache {
+            options.push("--with-public-cache");
+        }
         let before = copied_source_digest(&self.source)?;
         let first = self
             .xtask_process(&[&["scaffold"], options.as_slice(), &["--dry-run"]].concat())
@@ -547,7 +555,7 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
     }
 
     fn public_index(&self) -> Result<()> {
-        self.generate_public_fixture()?;
+        self.generate_public_fixture("scaffold_matrix_localized", true)?;
         let normal = self.normal_dependencies("rustok-scaffold-matrix-localized", "graphql")?;
         ensure!(
             normal
@@ -563,7 +571,7 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
     fn public_search(&self) -> Result<()> {
         const OWNER: &str = "rustok-scaffold-matrix-localized";
         const STOREFRONT: &str = "rustok-scaffold-matrix-localized-storefront";
-        self.generate_public_fixture()?;
+        self.generate_public_fixture("scaffold_matrix_localized", true)?;
         let owner = self.normal_dependencies(OWNER, "graphql")?;
         let storefront = self.normal_dependencies(STOREFRONT, "ssr")?;
         ensure!(
@@ -596,6 +604,39 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             "check",
             &["--locked", "-p", STOREFRONT, "--features", "ssr"],
         )
+    }
+
+    fn public_cache(&self) -> Result<()> {
+        const ON: &str = "rustok-scaffold-matrix-localized";
+        const OFF: &str = "rustok-scaffold-matrix-uncached";
+        self.generate_public_fixture("scaffold_matrix_localized", true)?;
+        self.generate_public_fixture("scaffold_matrix_uncached", false)?;
+        for package in [ON, OFF] {
+            let normal = self.normal_dependencies(package, "graphql")?;
+            ensure!(
+                normal
+                    .lines()
+                    .any(|line| line.starts_with("rustok-cache-ports "))
+                    && !normal.lines().any(|line| line.starts_with("rustok-cache ")),
+                "{package} must depend on the Cache ports, not the Cache runtime"
+            );
+        }
+        let features = format!("{ON}/graphql,{OFF}/graphql");
+        let mut args = vec![
+            "--locked",
+            "-p",
+            ON,
+            "-p",
+            OFF,
+            "--features",
+            &features,
+            "--test",
+            "record",
+        ];
+        if std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").is_ok_and(|value| !value.is_empty()) {
+            args.extend(["--", "--include-ignored", "--test-threads=1"]);
+        }
+        self.cargo("test", &args)
     }
 
     fn normal_dependencies(&self, package: &str, feature: &str) -> Result<String> {

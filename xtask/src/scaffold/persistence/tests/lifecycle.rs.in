@@ -1,6 +1,5 @@
 use __OWNER__::{__ENTITY__Service, __MODULE__, RecordError};
 use rustok_api::{Action, Permission, PortError, Resource, SharedStaticModuleSettingsReader, StaticModuleSettingsReader, StaticModuleSettingsSnapshot, TenantLocale};
-use rustok_cache::CacheService;
 use rustok_search_ports::embedded::{
     SOURCE_REINDEX_TARGET_PREFIX, search_projection_source_registry_from_extensions,
 };
@@ -80,13 +79,11 @@ async fn postgres_localized_publication_reaches_search() {
 
 async fn assert_owner_contract(db: DatabaseConnection) {
     let (tenant, foreign_tenant) = seed(&db).await;
-    let cache = CacheService::from_url(None);
-    let backend = cache.memory_backend(std::time::Duration::from_secs(60), 128);
+    let (cache, backend) = super::fixtures::public_cache("scaffold-test").await;
     let settings_reader = SharedStaticModuleSettingsReader(std::sync::Arc::new(OpenRecordSettings(tenant)));
     let owner = __ENTITY__Service::new(db.clone(), Resource::Posts, super::fixtures::event_writer(&db))
         .with_settings_reader(settings_reader.clone())
-        .with_public_cache(cache, backend.clone(), "scaffold-test")
-        .unwrap();
+        .with_public_cache(cache);
     let security = SecurityContext::system();
     let first = owner
         .create(tenant, &security, title("en", "English"))
@@ -216,6 +213,18 @@ async fn assert_owner_contract(db: DatabaseConnection) {
         .await
         .unwrap();
     assert_eq!(public.title, "Français");
+    let bad_cache = rustok_cache::CacheRuntime {
+        service: rustok_cache::CacheService::from_url(None),
+        environment: "invalid cache namespace /".into(),
+    };
+    let uncached = __ENTITY__Service::new(db.clone(), Resource::Posts, super::fixtures::event_writer(&db))
+        .with_settings_reader(SharedStaticModuleSettingsReader(std::sync::Arc::new(OpenRecordSettings(tenant))))
+        .with_public_cache(bad_cache.public_record_cache());
+    assert_eq!(
+        uncached.get_published(tenant, first.id, "fr", None).await.unwrap(),
+        public,
+        "Cache failure must preserve the authoritative detail",
+    );
     let hits_before = backend.stats().hits;
     assert_eq!(
         owner

@@ -263,10 +263,14 @@ fn attach_cache_runtime(
     let service = crate::services::cache_runtime::ensure_cache_service(ctx);
     let host = host.with_shared_value(service.clone());
     match crate::common::settings::resolve_environment_name() {
-        Ok(environment) => host.with_shared_value(rustok_cache::CacheRuntime {
-            service,
-            environment,
-        }),
+        Ok(environment) => {
+            let cache = rustok_cache::CacheRuntime {
+                service,
+                environment,
+            };
+            host.with_shared_value(cache.public_record_cache())
+                .with_shared_value(cache)
+        }
         Err(error) => {
             tracing::warn!(%error, "Skipping host cache namespace for module reads");
             host

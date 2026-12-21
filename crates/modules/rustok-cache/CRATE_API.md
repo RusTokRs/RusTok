@@ -8,6 +8,11 @@
 - **Cache Service & Backends**:
   - `CacheService` / `CacheBackendOptions` / `CacheLoadResult`
   - `CacheRuntime` carries the host-owned service and deployment namespace
+  - `CacheRuntime::public_record_cache` exposes the
+    [public-record cache port](ports/README.md#embedded-public-record-cache)
+    without exposing the selected cache service to module consumers. The
+    version-2 namespace binds scope in both key and value, verifies the source
+    revision, and does not read the previous version's entries.
   - `DegradationAwareFallbackBackend` (feature `redis-cache`)
   - `RedisCacheStatus` / `CacheHealthReport`
 - **Atomic Operations & Leases**:

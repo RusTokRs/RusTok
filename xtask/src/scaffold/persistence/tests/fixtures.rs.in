@@ -12,6 +12,20 @@ use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
 // @embedded-projections
+pub(super) async fn public_cache(
+    environment: &str,
+) -> (
+    rustok_cache_ports::public_record::SharedPublicRecordCachePort,
+    std::sync::Arc<dyn rustok_cache_ports::CacheBackend>,
+) {
+    let service = rustok_cache::CacheService::from_url(None);
+    let backend = service
+        .backend_weighted("__SLUG__-public-record", std::time::Duration::from_secs(300), 8 * 1024 * 1024)
+        .await;
+    let runtime = rustok_cache::CacheRuntime { service, environment: environment.into() };
+    (runtime.public_record_cache(), backend)
+}
+
 pub(super) fn event_writer(db: &DatabaseConnection) -> rustok_core::events::TransactionalEventBus {
     rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
         rustok_outbox_storage::OutboxTransport::new(db.clone()),

@@ -4,7 +4,7 @@ use rustok_api::{
     HostRuntimeContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     SharedStaticModuleSettingsReader, TenantContext,
 };
-use rustok_cache::CacheRuntime;
+use rustok_cache_ports::public_record::SharedPublicRecordCachePort;
 use rustok_channel_ports::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
     ReadChannelPublicModule,
@@ -23,12 +23,9 @@ use uuid::Uuid;
 
 use super::{queries::read_published, resolve_public_discovery};
 use crate::RecordError;
-use crate::integrations::cache::PublicRecordCache;
 
 const MODULE: &str = "__SLUG__";
 const USE_HOST_CACHE: bool = __PUBLIC_CACHE_ENABLED__;
-const CACHE_TTL: Duration = Duration::from_secs(300);
-const MAX_CACHE_BYTES: u64 = 8 * 1024 * 1024;
 
 pub struct PublicRecordReader {
     runtime: HostRuntimeContext,
@@ -36,7 +33,7 @@ pub struct PublicRecordReader {
     channel: Option<Arc<dyn ChannelPublicModuleReadPort>>,
     index: Option<SharedPublicLocalizedBrowsePort>,
     search: Option<SharedPublicRankedSearchPort>,
-    cache_runtime: Option<CacheRuntime>,
+    cache: Option<SharedPublicRecordCachePort>,
 }
 
 impl PublicRecordReader {
@@ -50,7 +47,7 @@ impl PublicRecordReader {
             channel: runtime.shared_get(),
             index: runtime.shared_get(),
             search: runtime.shared_get(),
-            cache_runtime: if USE_HOST_CACHE {
+            cache: if USE_HOST_CACHE {
                 runtime.shared_get()
             } else {
                 None
@@ -141,10 +138,9 @@ impl PublicRecordReader {
         if id.is_nil() || !self.available(tenant, request).await? {
             return Ok(None);
         }
-        let cache = self.cache().await;
         match read_published(
             self.runtime.db(),
-            cache.as_ref(),
+            self.cache.as_ref(),
             tenant.id,
             id,
             &request.locale,
@@ -158,21 +154,6 @@ impl PublicRecordReader {
             })),
             Err(RecordError::NotFound) => Ok(None),
             Err(error) => Err(operation_error(error)),
-        }
-    }
-
-    async fn cache(&self) -> Option<PublicRecordCache> {
-        let runtime = self.cache_runtime.as_ref()?;
-        let backend = runtime
-            .service
-            .backend_weighted("__SLUG__-public-record", CACHE_TTL, MAX_CACHE_BYTES)
-            .await;
-        match PublicRecordCache::new(runtime.service.clone(), backend, &runtime.environment) {
-            Ok(cache) => Some(cache),
-            Err(error) => {
-                tracing::warn!(%error, "Skipping invalid public record cache namespace");
-                None
-            }
         }
     }
 

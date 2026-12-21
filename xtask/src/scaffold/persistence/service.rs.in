@@ -16,11 +16,8 @@ mod settings;
 
 pub(crate) use settings::resolve_public_discovery;
 
-use std::sync::Arc;
-
 use rustok_api::SharedStaticModuleSettingsReader;
-use rustok_cache::{CacheKeyError, CacheService};
-use rustok_cache_ports::CacheBackend;
+use rustok_cache_ports::public_record::SharedPublicRecordCachePort;
 // @end-embedded-projections
 
 use rustok_api::{Action, Resource};
@@ -31,9 +28,6 @@ use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 
 use crate::RecordError;
-// @embedded-projections
-use crate::integrations::cache::PublicRecordCache;
-// @end-embedded-projections
 
 /// Embedded owner API. A published adapter supplies authenticated tenant and
 /// actor context. The owner evaluates the selected permission resource.
@@ -42,7 +36,7 @@ pub struct __ENTITY__Service {
     resource: Resource,
     // @embedded-projections
     events: TransactionalEventBus,
-    public_cache: Option<PublicRecordCache>,
+    public_cache: Option<SharedPublicRecordCachePort>,
     settings: Option<SharedStaticModuleSettingsReader>,
     // @end-embedded-projections
 }
@@ -73,14 +67,9 @@ impl __ENTITY__Service {
     }
 
     /// Attach the platform cache selected by the embedding host.
-    pub fn with_public_cache(
-        mut self,
-        cache: CacheService,
-        backend: Arc<dyn CacheBackend>,
-        environment: &str,
-    ) -> Result<Self, CacheKeyError> {
-        self.public_cache = Some(PublicRecordCache::new(cache, backend, environment)?);
-        Ok(self)
+    pub fn with_public_cache(mut self, cache: SharedPublicRecordCachePort) -> Self {
+        self.public_cache = Some(cache);
+        self
     }
 
     // @end-embedded-projections

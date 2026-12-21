@@ -35,6 +35,7 @@ pub mod module;
 mod negative;
 mod observability;
 mod policy;
+mod public_record;
 mod redis_status;
 mod refresh;
 mod service;

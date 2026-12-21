@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
+pub mod public_record;
+
 /// Failure of a cache value operation, independently of the storage provider.
 #[derive(Debug, thiserror::Error)]
 #[error("Cache error: {0}")]

@@ -57,7 +57,7 @@ Apply the following checks within gates 2–4 as affected contracts change.
 | --- | --- | --- |
 | Identity and `--local-records` | Neither preview creates a ports package or a service. | Keep these controls minimal. No fictitious consumer, permission, endpoint or empty contract. |
 | Embedded owner publishing a typed operation | At this baseline, the [renderer](../src/scaffold/fba.rs) emitted the record contract together with the service. | P1 localized records: `--local-records --fba-resource <Variant> --fba-embedded` emits only the portable contract and embedded adapter. DTOs, errors, checks and owner logic are shared with the service profile. No duplicate module identity. |
-| Embedded publication | The [manifest renderer](../src/scaffold/backend.rs) previously linked the Cache, Search and Index runtimes. | The [public reader](../src/scaffold/persistence/public_list.rs.in) uses the Index port for exact-locale title pages (1/1 PostgreSQL profile) and the Search port for ranked pages (1/1 PostgreSQL profile, plus SSR compilation). Cache isolation migration remains separate. |
+| Embedded publication | The [manifest renderer](../src/scaffold/backend.rs) previously linked the Cache, Search and Index runtimes. | The [public reader](../src/scaffold/persistence/public_list.rs.in) uses the Index port for exact-locale title pages (1/1 PostgreSQL profile) and the Search port for ranked pages (1/1 PostgreSQL profile, plus SSR compilation). Public detail uses the [Cache-owned port](../../crates/modules/rustok-cache/ports/README.md#embedded-public-record-cache); the explicit opt-in controls storefront use without changing owner admission (2/2 SQLite and PostgreSQL profiles). |
 | Transactional publication | At the baseline the [template](../src/scaffold/persistence/publication.rs.in) called `OutboxEventWriter` directly. | The embedded publication profile now receives the [selected Events writer](../../docs/architecture/event-flow-contract.md) from the host and appends the distinct Index and Search refreshes in the owner transaction. Standalone publication still selects Outbox explicitly. PostgreSQL Iggy execution, including zero new `sys_events` rows, remains open. Keep operation receipts distinct. |
 | Existing `--fba-resource` profiles | Local records and publication both generate `ports/`, opt-in gRPC adapters and `src/bin/service.rs`. | Retain service coverage. Compare the same embedded and remote cases, including actor and tenant denial, revision conflicts, timeout after commit and replay. No silent local retry on remote failure. |
 
@@ -139,6 +139,33 @@ host quota refusal and page exhaustion. The projection lifecycle also
 checked visibility changes and Search refresh rollback. The Leptos
 `ssr` configuration passed `cargo check`; no browser run or full production
 server run is claimed. No generated source was edited.
+
+**Public record Cache.** Native and GraphQL detail still admit Channel and
+tenant policy, then probe current owner publication/revision before loading
+the optional cache. The [Cache owner port](../../crates/modules/rustok-cache/ports/README.md#embedded-public-record-cache)
+binds the scoped key and fill revision. The generated owner checks the
+returned view and reads its database directly when the provider is absent
+or unavailable. The separate-process publication profile retains its
+existing host binding and is not qualified by this embedded check.
+
+**Cache owner-contract evidence, 2026-12-21.** The library passed 277 tests
+with four live Redis tests left opt-in. The new port tests cover key
+separation by deployment, module, tenant, record, revision, requested and
+fallback locale, and refuse a fill for a different revision. The portable
+crate's dependency graph contains no Cache runtime or storage driver.
+
+**Generated Cache consumer evidence, 2026-12-21.** The focused
+`--public-cache-only` matrix passed both opt-in and opt-out profiles with
+SQLite and PostgreSQL 18 from snapshot
+`832603c0ae234ba33736c1a4a419369dd0503a7766eef877d4c063bdd8ebdbf0`.
+Both aliases produced the same preview for each profile. Each new module
+passed eight record tests without manual edits, and its normal dependencies
+contained `rustok-cache-ports`, not the Cache runtime. Native detail warmed
+the shared cache only for the opted-in storefront; GraphQL reused it once
+admitted. Missing and unusable cache providers preserved the owner read.
+Denied Channel, tenant opt-out and withdrawal withheld the result despite
+warm data, and an edited revision replaced the old view. The verification
+used the host's in-memory cache; it does not certify Redis or deployment.
 
 **Events owner-contract evidence, 2026-12-19.**
 `cargo test --locked --offline -p rustok-core --lib --features

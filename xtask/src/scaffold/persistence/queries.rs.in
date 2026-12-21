@@ -5,7 +5,8 @@ use uuid::Uuid;
 use crate::{__ENTITY__View, RecordError, domain};
 // @embedded-projections
 use sea_orm::DatabaseConnection;
-use crate::integrations::cache::PublicRecordCache;
+use crate::integrations::cache;
+use rustok_cache_ports::public_record::{PublicRecordCacheKey, SharedPublicRecordCachePort};
 // @end-embedded-projections
 
 use super::{__ENTITY__Service, repository};
@@ -56,7 +57,7 @@ impl __ENTITY__Service {
 // @embedded-projections
 pub(super) async fn read_published(
     db: &DatabaseConnection,
-    cache: Option<&PublicRecordCache>,
+    cache: Option<&SharedPublicRecordCachePort>,
     tenant_id: Uuid,
     id: Uuid,
     requested_locale: &str,
@@ -68,7 +69,15 @@ pub(super) async fn read_published(
     let load = || repository::load(db, tenant_id, id, requested.as_str(), fallback, true);
     if let Some(cache) = cache {
         let revision = repository::published_revision(db, tenant_id, id).await?;
-        if let Some(view) = cache.load(tenant_id, id, revision, &requested, fallback, load).await {
+        let scope = PublicRecordCacheKey {
+            module: "__SLUG__",
+            tenant_id,
+            record_id: id,
+            revision,
+            requested_locale: requested.as_str(),
+            fallback_locale: fallback,
+        };
+        if let Some(view) = cache::load(cache.as_ref(), scope, load).await {
             return Ok(view);
         }
     }
