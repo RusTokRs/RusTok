@@ -139,6 +139,12 @@ forum-feed-noMatchesBody = Нет тем, соответствующих выб�
 forum-feed-newTopic = Новая тема
 forum-topic-solved = Решено
 forum-topic-jumpToSolution = К принятому ответу
+forum-reply-acceptedAnswer = Принятый ответ
+forum-reply-acceptSolution = Принять ответ
+forum-reply-removeSolution = Снять отметку решения
+forum-topic-solutionChanged = Принятый ответ изменился. Обновите обсуждение, чтобы увидеть его.
+forum-topic-errorChangeSolution = Не удалось изменить принятый ответ.
+forum-topic-reloadSolution = Обновить обсуждение
 
 forum-thread-openHistoricalQuote = Открыть историческую цитату
 forum-thread-closeHistoricalQuote = Закрыть историческую цитату

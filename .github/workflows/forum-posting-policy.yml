@@ -76,11 +76,11 @@ jobs:
           node-version: "24"
       - name: Test forum reply links and cursor navigation
         run: |
-          node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/components/{storefront-navigation,thread-navigation,thread-paging,use-thread-navigation}.test.mjs
+          node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/components/{storefront-navigation,thread-navigation,thread-paging,use-thread-navigation,topic-solution-actions}.test.mjs
           node scripts/verify/verify-forum-reply-anchor-consumer.mjs
           node scripts/verify/verify-forum-category-route-storefront-mount.mjs
       - name: Test forum tag selection forwarding
-        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,components/topic-feed-selection}.test.mjs
+        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,api/forum-unread,components/topic-feed-selection}.test.mjs
 
       - name: Test forum topic composer drafts and tags
         run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/context/draft-storage.test.mjs
@@ -160,6 +160,12 @@ jobs:
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_search_navigation 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_topic_feed_return 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum --test category_route_storefront_mount_contract 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
+      - name: Test forum solution owner and read projections
+        id: solution-owner
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          cargo +1.100.1 test --locked -p rustok-forum --test solutions topic_author_controls_solution_and_authorized_read_models -- --exact 2>&1 | tee "$RUNNER_TEMP/forum-solution-owner.log"
+          cargo +1.100.1 test --locked -p rustok-forum --test graphql_stats_and_vote_tenant_scope_sqlite 2>&1 | tee -a "$RUNNER_TEMP/forum-solution-owner.log"
       # Publish bounded diagnostics through the GitHub API, since Actions log
       # downloads can be inaccessible from restricted authoring environments.
       # This reports actual step outcomes and cannot turn a failed job green.
@@ -174,7 +180,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, subprocess
           steps = json.loads(os.environ["STEP_OUTCOMES"])
-          for key in ("format", "compile", "clippy", "units", "manifest", "creates", "seo", "storefront", "composer", "tags", "category-navigation"):
+          for key in ("format", "compile", "clippy", "units", "manifest", "creates", "seo", "storefront", "composer", "tags", "category-navigation", "solution-owner"):
               outcome = steps.get(key, {}).get("outcome", "skipped")
               log = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"forum-{key}.log"
               text = log.read_text(errors="replace") if log.exists() else "Command did not run."

@@ -150,6 +150,98 @@ fn propagated_errors_are_not_reported_as_discarded() {
 }
 
 #[test]
+fn discard_review_distinguishes_propagated_tails_from_discarded_results() {
+    let source = r#"fn read(input: &str) -> Result<u8, std::num::ParseIntError> {
+    input.parse()
+}
+pub fn review(input: &str) -> Result<(), std::num::ParseIntError> {
+    let _ = {
+        read(input)?;
+        read(input)?
+    };
+    let _ = { read(input)?; read(input) };
+    let _ = read(input); let _ = { read(input)? };
+    let _ = (
+        read(input)?
+    );
+    let _ = (|| read(input))();
+    let _ = 'value: { if input.is_empty() { break 'value read(input); } Ok(read(input)?) };
+    Ok(())
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    for text in [
+        source.to_owned(),
+        format!("\u{feff}{}", source.replace('\n', "\r\n")),
+    ] {
+        let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), &text);
+        let lines: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-ANTI-SWALLOW")
+            .map(|finding| finding.line)
+            .collect();
+        assert_eq!(lines, [9, 10, 14, 15], "{findings:?}");
+    }
+}
+
+#[test]
+fn discard_review_requires_propagation_in_every_branch() {
+    let source = r#"use std::num::ParseIntError;
+
+fn read(text: &str) -> Result<u8, ParseIntError> {
+    text.parse()
+}
+
+pub fn review(first: &str, second: &str, pick: bool) -> Result<(), ParseIntError> {
+    let _ = if pick {
+        read(first)?
+    } else {
+        read(second)?
+    };
+    let _ = match pick {
+        true => read(first)?,
+        false => read(second)?,
+    };
+    let _ = if pick { read(first) } else { Ok(read(second)?) };
+    let _ = match pick {
+        true => read(first),
+        false => Ok(read(second)?),
+    };
+    let _ = match pick {
+        true => if first.is_empty() { read(second)? } else { read(first)? },
+        false => read(second)?,
+    };
+    Ok(())
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-ANTI-SWALLOW")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [17, 18], "{findings:?}");
+}
+
+#[test]
+fn discard_review_bounds_the_total_work_across_match_arms() {
+    let arms = (0..80)
+        .map(|index| format!("{index} => read()?,\n"))
+        .collect::<String>();
+    let source = format!(
+        "fn review(choice: u8) -> Result<(), Error> {{\n    let _ = match choice {{\n{arms}_ => read()?,\n    }};\n    Ok(())\n}}"
+    );
+    syn::parse_file(&source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), &source);
+    assert!(
+        findings
+            .iter()
+            .any(|finding| { finding.pattern_id == "P-ANTI-SWALLOW" && finding.line == 2 })
+    );
+}
+
+#[test]
 fn reviews_column_filtered_triggers_in_migration_literals() {
     let source = r##"
 // CREATE TRIGGER ignored AFTER UPDATE OF revision ON products;
@@ -1978,6 +2070,41 @@ fn run(items: &[u32]) {
         .map(|finding| finding.line)
         .collect();
     assert_eq!(lines, [3, 4, 5]);
+}
+
+#[test]
+fn intermediate_collect_leaves_literal_split_length_only_to_clippy() {
+    let source = r#"pub fn count_char(input: &str) -> usize {
+    input.split('-').collect::<Vec<_>>().len()
+}
+pub fn count_text(input: &str) -> usize {
+    input.split("--").collect::<Vec<_>>().len()
+}
+pub fn inspect_parts(input: &str) -> bool {
+    let parts: Vec<_> = input.split('-').collect();
+    if parts.len() == 3 && parts[0] == "start" {
+        return parts[2] == "done";
+    }
+    false
+}
+pub fn join_tokens(input: &str) -> String {
+    input.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+pub fn retain_other_shapes(input: &str, delimiter: char) -> (usize, bool) {
+    (
+        input.split(delimiter).collect::<Vec<_>>().len(),
+        input.split('-').collect::<Vec<_>>().is_empty(),
+    )
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let findings = rustok_doctor::scan_source(Path::new("src/lib.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [8, 15, 19, 20], "{findings:?}");
 }
 
 #[test]

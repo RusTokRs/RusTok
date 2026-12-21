@@ -51,8 +51,13 @@ try {
   ]);
   requireMarkers('apps/server/src/services/marketplace_catalog_adapter.rs', [
     '.filter_map(map_registry_freshness)',
-    'snapshot.provider == "local-manifest"',
+    '.remote_provider_health()',
     'MarketplaceProviderHealthStatus::Disabled => return None',
+  ]);
+
+  requireMarkers('apps/server/src/services/marketplace_catalog.rs', [
+    'pub(crate) fn remote_provider_health(',
+    '!provider.is_local_manifest()',
   ]);
 
   const graphqlQueries = requireMarkers('apps/server/src/graphql/queries.rs', [
@@ -60,7 +65,7 @@ try {
     'ensure_modules_manage_permission(ctx).await?',
     '.registry_freshness()',
   ]);
-  if (graphqlQueries.includes('.provider_health()')) {
+  if (graphqlQueries.includes('.remote_provider_health()')) {
     fail('GraphQL must consume the owner catalog port, not server-local provider health');
   }
   requireMarkers('apps/server/src/graphql/types.rs', [

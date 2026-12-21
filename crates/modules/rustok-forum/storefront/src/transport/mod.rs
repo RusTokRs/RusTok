@@ -256,6 +256,27 @@ pub async fn fetch_storefront_reply_current_revision(
     }
 }
 
+pub(crate) async fn change_storefront_topic_solution(
+    scope: ForumAuth,
+    topic_id: String,
+    reply_id: String,
+    clear: bool,
+) -> Result<bool, TransportError> {
+    scope.require_write()?;
+    if use_native_transport() {
+        native_server_adapter::change_storefront_topic_solution_server(
+            scope.audience()?,
+            topic_id,
+            reply_id,
+            clear,
+        )
+        .await
+    } else {
+        graphql_adapter::change_storefront_topic_solution_graphql(scope, topic_id, reply_id, clear)
+            .await
+    }
+}
+
 pub(crate) async fn report_storefront_topic(
     scope: ForumAuth,
     topic_id: String,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
-import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
+import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
 
@@ -29,15 +29,17 @@ test('category context uses only visible ancestors and direct children', () => {
 });
 
 test('outline adds only loaded replies and keeps post links stable as pages append', () => {
-  const first = forumThreadOutline([{ id: 'a' }], 'Design', 'Replies');
-  const next = forumThreadOutline([{ id: 'a' }, { id: 'b' }], 'Design', 'Replies');
+  const first = forumThreadOutline([{ id: 'a', isSolution: false }], 'Design', 'Replies', 'Accepted answer');
+  const next = forumThreadOutline([{ id: 'a', isSolution: false }, { id: 'b', isSolution: true }], 'Design', 'Replies', 'Accepted answer');
   assert.deepEqual(next.items.slice(0, first.items.length), first.items);
   assert.deepEqual(next.items.map(({ id }) => id), [
     'forum-thread-top', 'forum-thread-replies', threadReplyAnchor('a'), threadReplyAnchor('b'),
   ]);
   assert.equal(next.postNumbers.get('a'), 2);
   assert.equal(next.postNumbers.get('hidden'), undefined);
-  assert.equal(forumThreadOutline([], 'Design', 'Replies').items.length, 1);
+  assert.deepEqual(first.items.map(item => item.text), ['Design', 'Replies', '#2']);
+  assert.deepEqual(next.items.map(item => item.text), ['Design', 'Replies', '#2', '#3 · Accepted answer']);
+  assert.equal(forumThreadOutline([], 'Design', 'Replies', 'Accepted answer').items.length, 1);
 });
 
 test('reply permalinks use the owner route and normalize validated UUID anchors', () => {
@@ -173,7 +175,7 @@ test('tag links in preview and standalone topics keep the original feed when kno
   const preview = readFileSync(new URL('./thread-panel.tsx', import.meta.url), 'utf8');
   assert.match(preview, /<TopicTags[^>]+feedHref=\{feedHref\}/);
   const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
-  assert.match(detail, /<TopicTags[^>]+feedHref=\{returnHref \?\? indexHref\}/);
+  assert.match(detail, /<TopicTags[^>]+feedHref=\{discussionHref\}/);
   const tags = readFileSync(new URL('./topic-tags.tsx', import.meta.url), 'utf8');
   assert.match(tags, /href=\{forumTagHref\(feedHref, id\)\}/);
 });
@@ -205,7 +207,7 @@ test('preview and standalone parent links target only loaded replies', () => {
   const loaded = [{ id: 'a' }, { id: 'b' }];
   const link = { href: '#forum-reply-a', number: 2 };
   assert.deepEqual(forumThreadParentLink('a', forumThreadPostNumbers(loaded)), link);
-  const outline = forumThreadOutline([...loaded, { id: 'c' }], 'Design', 'Replies');
+  const outline = forumThreadOutline([...loaded, { id: 'c' }].map(reply => ({ ...reply, isSolution: false })), 'Design', 'Replies', 'Accepted answer');
   assert.deepEqual(forumThreadParentLink('a', outline.postNumbers), link);
   assert.equal(forumThreadParentLink('unavailable', outline.postNumbers), undefined);
   assert.equal(forumThreadParentLink(null, outline.postNumbers), undefined);
@@ -229,7 +231,8 @@ test('a topic card opens its replies without losing the list return query', () =
   assert.match(feed, /topicHref && topic\.replyCount > 0/);
   assert.match(feed, /href=\{\`\$\{topicHref\}#\$\{THREAD_REPLIES\}\`\}/);
   const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
-  assert.match(detail, /<h2 id=\{THREAD_REPLIES\}[^>]*>[^<]*<\/h2>\s*\{replies\.length > 0 &&/);
+  assert.match(detail, /<h2 id=\{THREAD_REPLIES\}[^>]*>/);
+  assert.match(detail, /visibleReplies\.map\(\(reply, idx\) =>/);
 });
 
 test('the solved badge opens the accepted reply and preserves the return feed', () => {
@@ -243,4 +246,17 @@ test('the solved badge opens the accepted reply and preserves the return feed', 
   assert.match(feed, /isForumReplyId\(topic\.solutionReplyId\)/);
   assert.match(feed, /forumTopicFeedHref\(solutionRoute, feedContext\)/);
   assert.match(feed, /<Link href=\{solutionHref\}[^>]*jumpToSolution/);
+});
+
+test('back to discussions uses the visible source category’s current route', () => {
+  const index = '/ru/forum';
+  const category = '550e8400-e29b-41d4-a716-446655440000';
+  const tag = '11111111-2222-7333-8444-555555555555';
+  const feed = { category, tag, search: 'R&D', tab: 'unread' };
+  const visible = [{ id: category, effectiveLocale: 'ru', slug: 'release-notes' }];
+  assert.equal(forumDiscussionReturnHref(index, visible, feed),
+    `${index}/c/release-notes?tag=${tag}&search=R%26D&tab=unread`);
+  assert.equal(forumDiscussionReturnHref(index, [], feed),
+    `${index}?category=${category}&tag=${tag}&search=R%26D&tab=unread`);
+  assert.equal(forumDiscussionReturnHref(index, visible, {}), index);
 });

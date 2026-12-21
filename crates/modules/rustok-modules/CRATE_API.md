@@ -135,7 +135,13 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   independently establishes provider/OS deny enforcement and generation
   isolation. The API does not revoke credentials or verify live policy.
   Terminal responses settle exact attempt evidence; unresolved attempts
-  block drain confirmation. Staging remains a separate namespace.
+  block drain confirmation. The digest-path collector continues after a
+  provider delete or readback failure without completing or replaying that
+  claim. It returns the first such failure after visiting other independently
+  authorized digests, stopping at a second unconfirmed effect to limit stalled
+  claims during a provider outage. Owner, policy, and journal errors still
+  stop the pass immediately.
+  Staging remains a separate namespace.
   `StorageArtifactBlobStore::for_assignment_reads` is the read-only agent
   composition. Unbound low-level constructors do not supply owner fencing
   and must not be used for production legacy mutation.
@@ -149,7 +155,11 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   Its `reconcile_generation_blobs` operation
   requires a retention policy, scans owner ledger identities, commits the
   bound claim and irreversible retirement before external deletion, and
-  completes only the same generation and revision. This maintenance path
+  completes only the same generation and revision after observing absence.
+  Per-generation storage failures keep the claim pending and do not prevent
+  other authorized generations from progressing. The pass returns the first
+  storage error after processing the inventory unless an authority error
+  stops it sooner. This maintenance path
   does not activate the production digest-path worker or publication cutover;
   drain old effects, reconcile legacy claims, migrate verified bytes, and
   verify both backends and storage providers before switching the fleet.

@@ -1024,8 +1024,9 @@ impl ModuleOperationJournal {
     /// `CommittedHookPending` operation without a live matching claim has an
     /// unknown post-hook outcome, so it enters the existing committed-hook
     /// recovery path instead of being reported as successfully completed.
-    /// Terminal `Committed` and `Failed` operations keep their status. Claims
-    /// remain fenced: lease expiry does not prove external effects stopped.
+    /// History and failures that already require operator reconciliation
+    /// are excluded before the page limit. All their claims remain fenced:
+    /// lease expiry does not prove external effects stopped.
     /// This convenience method starts a new scan each time. Repeated polling
     /// must use `reap_stale_page` and retain its continuation instead.
     pub async fn reap_stale(
@@ -1109,8 +1110,8 @@ impl ModuleOperationJournal {
                 backend.db_backend(),
                 format!(
                     "SELECT {key_expr} AS reap_cursor, module_operations.* FROM module_operations \
-                     WHERE status IN ('validated', 'running', 'committed_hook_pending', \
-                     'committed', 'committed_hook_failed', 'failed') AND {stale_predicate}{seek} \
+                     WHERE status IN ('validated', 'running', 'committed_hook_pending') \
+                     AND {stale_predicate}{seek} \
                      ORDER BY {order_expr} ASC LIMIT {limit}{operation_lock_clause}"
                 ),
                 values,
@@ -1212,9 +1213,8 @@ impl ModuleOperationJournal {
                         Err(error) => return Err(error),
                     }
                 }
-                // A terminal journal status alone is not evidence that an
-                // external hook stopped. Preserve any matching claim for
-                // explicit operational reconciliation.
+                // These states are excluded from the SQL candidates. None
+                // grants authority to release a claim or retry a hook.
                 ModuleOperationStatus::Committed
                 | ModuleOperationStatus::CommittedHookFailed
                 | ModuleOperationStatus::Failed => {}
@@ -3705,18 +3705,100 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reaper_ignores_terminal_history_without_releasing_its_claims() {
+        let database = operation_database().await;
+        let tenant = Uuid::new_v4();
+        let historical = [
+            (Uuid::from_u128(1), ModuleOperationStatus::Failed),
+            (Uuid::from_u128(2), ModuleOperationStatus::Committed),
+            (
+                Uuid::from_u128(3),
+                ModuleOperationStatus::CommittedHookFailed,
+            ),
+            (Uuid::from_u128(4), ModuleOperationStatus::Orphaned),
+        ];
+        for (id, status) in historical {
+            // History may contain entries without a verifiable tenant.
+            // None of these statuses permits automatic mutation or release.
+            insert_stale_operation(
+                &database,
+                id,
+                Uuid::new_v4(),
+                "historical",
+                status,
+                Uuid::new_v4(),
+            )
+            .await;
+        }
+        let fenced = Uuid::from_u128(5);
+        let fenced_key = Uuid::new_v4();
+        insert_stale_operation(
+            &database,
+            fenced,
+            tenant,
+            "fenced",
+            ModuleOperationStatus::CommittedHookFailed,
+            fenced_key,
+        )
+        .await;
+        insert_claim(
+            &database,
+            tenant,
+            "fenced",
+            1,
+            Some(fenced_key),
+            Some("2000-01-01T00:00:00Z".into()),
+        )
+        .await;
+        let active = Uuid::from_u128(6);
+        insert_stale_operation(
+            &database,
+            active,
+            tenant,
+            "active",
+            ModuleOperationStatus::Running,
+            Uuid::new_v4(),
+        )
+        .await;
+
+        let (page, _) = ModuleOperationJournal::reap_stale_page(&database, 1, None)
+            .await
+            .expect("terminal history must not block an eligible journal operation");
+        assert_eq!(page.scanned, 1);
+        assert_eq!(page.orphaned, 1);
+        assert_eq!(page.released_claims, 0);
+        assert_eq!(raw_journal_status(&database, active).await, "orphaned");
+        for (id, status) in historical {
+            assert_eq!(raw_journal_status(&database, id).await, status.as_str());
+        }
+        assert_eq!(
+            raw_journal_status(&database, fenced).await,
+            "committed_hook_failed"
+        );
+        assert_eq!(
+            StaticTenantLifecycleStore::snapshot(&database, tenant, "fenced")
+                .await
+                .unwrap()
+                .active_idempotency_key,
+            Some(fenced_key),
+        );
+    }
+
+    #[tokio::test]
     async fn reaper_rejects_legacy_sqlite_id_then_continues_after_repair() {
         let database = operation_database().await;
         let tenant = Uuid::new_v4();
         let native_id = Uuid::from_u128(1);
         let text_id = Uuid::from_u128(2);
+        let native_claim_key = Uuid::new_v4();
+        let text_claim_key = Uuid::new_v4();
         insert_stale_operation(
             &database,
             native_id,
             tenant,
             "native",
-            ModuleOperationStatus::Committed,
-            Uuid::new_v4(),
+            ModuleOperationStatus::Running,
+            native_claim_key,
         )
         .await;
         insert_stale_operation(
@@ -3724,11 +3806,21 @@ mod tests {
             text_id,
             tenant,
             "text",
-            ModuleOperationStatus::Committed,
-            Uuid::new_v4(),
+            ModuleOperationStatus::Running,
+            text_claim_key,
         )
         .await;
-        insert_claim(&database, tenant, "native", 0, None, None).await;
+        for (slug, key) in [("native", native_claim_key), ("text", text_claim_key)] {
+            insert_claim(
+                &database,
+                tenant,
+                slug,
+                0,
+                Some(key),
+                Some(Utc::now().to_rfc3339()),
+            )
+            .await;
+        }
         database
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Sqlite,
@@ -3801,7 +3893,7 @@ mod tests {
             temporary_id,
             second_tenant,
             "second",
-            ModuleOperationStatus::Running,
+            ModuleOperationStatus::Committed,
             second_key,
         )
         .await;
@@ -3845,7 +3937,9 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(text.try_get::<String>("", "status").unwrap(), "running");
+        // Excluding history from the sweep is not permission to ignore
+        // a conflicting logical ID when validating an eligible candidate.
+        assert_eq!(text.try_get::<String>("", "status").unwrap(), "committed");
         assert_eq!(
             StaticTenantLifecycleStore::snapshot(&database, first_tenant, "first")
                 .await
@@ -4482,7 +4576,7 @@ mod tests {
             ModuleOperationJournal::reap_stale(&database, MAX_STALE_MODULE_OPERATIONS_PER_REAP)
                 .await
                 .expect("stale operation reap");
-        assert_eq!(report.scanned, 8);
+        assert_eq!(report.scanned, 5);
         assert_eq!(report.orphaned, 2);
         assert_eq!(report.committed_hook_unknown, 1);
         assert_eq!(report.released_claims, 0);

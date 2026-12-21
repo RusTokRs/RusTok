@@ -29,9 +29,16 @@ impl ForumStorefrontAudienceTopicQuery {
         tenant_id: Option<Uuid>,
         locale: Option<String>,
     ) -> Result<Option<GqlForumTopic>> {
-        let (_, topic) =
+        let (tenant_id, topic) =
             load_storefront_audience_topic(ctx, id, tenant_id, locale.as_deref()).await?;
-        Ok(topic.map(map_topic_response))
+        Ok(topic.map(|topic| {
+            let can_manage_solution = crate::ModerationService::can_manage_solution_as_author(
+                tenant_id,
+                &topic,
+                ctx.data_opt::<AuthContext>(),
+            );
+            map_topic_response(topic, can_manage_solution)
+        }))
     }
 
     /// Exact current Forum-owned topic revision for an already-visible
@@ -133,7 +140,7 @@ fn public_channel_slug(ctx: &Context<'_>) -> Option<String> {
         .and_then(|request| request.channel_slug.clone())
 }
 
-fn map_topic_response(topic: TopicResponse) -> GqlForumTopic {
+fn map_topic_response(topic: TopicResponse, can_manage_solution: bool) -> GqlForumTopic {
     GqlForumTopic {
         id: topic.id,
         quote_revision_id: topic.quote_revision_id,
@@ -159,6 +166,7 @@ fn map_topic_response(topic: TopicResponse) -> GqlForumTopic {
         current_user_vote: topic.current_user_vote,
         is_subscribed: topic.is_subscribed,
         solution_reply_id: topic.solution_reply_id,
+        can_manage_solution,
         is_pinned: topic.is_pinned,
         is_locked: topic.is_locked,
         reply_count: topic.reply_count,

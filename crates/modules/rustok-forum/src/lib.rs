@@ -52,6 +52,8 @@ mod moderation_subject;
 #[cfg(feature = "server")]
 mod moderation_transport;
 #[cfg(feature = "server")]
+pub use moderation_transport::native_moderation_audience_port_context;
+#[cfg(feature = "server")]
 pub mod module;
 #[cfg(feature = "server")]
 pub mod notification_recipient;

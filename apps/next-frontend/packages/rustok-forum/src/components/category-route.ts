@@ -4,7 +4,7 @@ import type { TopicFilterTab } from './topic-feed-selection';
 const ROUTE_LOCALE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
 const ROUTE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function normalizeForumQueryUuid(value: string | null | undefined): string | undefined {
+export function normalizeForumQueryUuid(value: string | null | undefined): string | undefined {
   return value?.length === 36 && ROUTE_UUID.test(value) && value !== '00000000-0000-0000-0000-000000000000'
     ? value.toLowerCase() : undefined;
 }
@@ -13,7 +13,7 @@ export function normalizeForumTagId(value: string | null | undefined): string | 
   return normalizeForumQueryUuid(value);
 }
 
-type ForumFeedContext = { category?: string | null; tag?: string | null; search?: string | null; tab?: string | null };
+export type ForumFeedContext = { category?: string | null; tag?: string | null; search?: string | null; tab?: string | null };
 
 export function normalizeForumFeedTab(value: string | null | undefined): TopicFilterTab {
   return value === 'top' || value === 'solved' || value === 'unread' ? value : 'latest';
@@ -35,6 +35,21 @@ export function forumFeedReturnHref(indexHref: string, context: ForumFeedContext
   if (!category && !tag && !search && !tab) return undefined;
   const href = category ? setForumQueryParam(indexHref, 'category', category) : indexHref;
   return forumFeedHref(href, tag, search, tab);
+}
+
+/** Prefer the originating category's current route, not the topic's own category. */
+export function forumDiscussionReturnHref(
+  indexHref: string,
+  categories: ForumCategoryListItem[],
+  context: ForumFeedContext,
+  fallbackHref?: string,
+): string {
+  const id = normalizeForumQueryUuid(context.category);
+  const source = id ? categories.find((category) => category.id === id) : undefined;
+  const path = source ? forumCategoryHref(source.effectiveLocale, source.slug) : undefined;
+  return path
+    ? forumFeedHref(path, normalizeForumTagId(context.tag), normalizeForumSearch(context.search), context.tab ?? undefined)
+    : fallbackHref ?? forumFeedReturnHref(indexHref, context) ?? indexHref;
 }
 
 export function forumFeedTabHref(href: string, value: string | null | undefined): string {

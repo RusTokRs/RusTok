@@ -435,9 +435,11 @@ cache generation gate and Iggy delivery decorators; notification intake
 captures only the database. An admitted root or contract delivery retains
 its runtime generation while in flight; an expired owner fails closed.
 The standalone gate constructor still owns its supplied runtime.
-The static module registry reader retains the composed catalog, database and
-module registry, not the owning server context. GraphQL and native Admin
-reuse one published reader and the same marketplace projection implementation.
+The static module registry reader retains the database and compiled module
+registry, not the owning server context. GraphQL and native Admin reuse one
+published reader. It reads lifecycle state and package metadata from the
+active local composition; it does not fetch external catalogs or read
+marketplace publication tables.
 GraphQL schema composition uses a dedicated per-runtime lock, rechecks the
 published schema after admission, and publishes only a successful build.
 Concurrent callers share the same schema identity; composition does not hold
@@ -2673,7 +2675,16 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
   `/health/ready`; remote detail transport/contract failures fail closed while
   an explicit remote `404` remains not-found. Slug collisions between
   non-local providers fail instead of selecting one by order, while the local
-  manifest remains the explicit authority for a matching compiled module.
+  manifest remains the explicit authority for its slugs, even when a local
+  record is excluded by a filter or the local provider is configured after
+  remote providers. The configured remote registry ID does not determine
+  provider type or exclude it from freshness reporting. Remote list filters
+  still run at the external provider.
+  Local module search uses the name and description in the caller's release
+  projection, including locale fallback, not the pre-projection manifest text.
+  The reference HTTP catalog uses the same Unicode case-folding with canonical
+  normalization. Search matches substrings in the slug, name, or description;
+  categories and tags match whole values.
   Active registry-governed versions receive their immutable installable
   artifact contract only from the module owner projection. The adapter fails
   the catalog read when an active release lacks that contract; it never

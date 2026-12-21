@@ -692,7 +692,7 @@ impl<'a> SourceReader<'a> {
             };
             String::from_utf8(bytes).map_err(|error| error.to_string())
         })();
-        result.map_err(|error| format!("{}: {error}", target.path.display()))
+        self.finish_read(target, result)
     }
 
     pub(crate) fn with_source<T>(
@@ -707,7 +707,15 @@ impl<'a> SourceReader<'a> {
                 .and_then(|file| consume(&mut BufReader::new(file)))
                 .map_err(|error| error.to_string())
         };
-        result.map_err(|error| format!("{}: {error}", target.path.display()))
+        self.finish_read(target, result)
+    }
+
+    fn finish_read<T>(&mut self, target: &Target, result: Result<T, String>) -> Result<T, String> {
+        result.map_err(|error| {
+            let primary = format!("{}: {error}", target.path.display());
+            let cleanup = self.batch.take().map_or(Ok(()), |mut batch| batch.stop());
+            with_cleanup_context(primary, cleanup)
+        })
     }
 
     fn read_blob<T>(
@@ -730,7 +738,7 @@ impl<'a> SourceReader<'a> {
 }
 
 struct GitBlobBatch {
-    child: Child,
+    child: Option<Child>,
     output: BufReader<ChildStdout>,
 }
 
@@ -745,12 +753,13 @@ impl GitBlobBatch {
             .spawn()
             .map_err(|error| format!("cannot start git cat-file --batch: {error}"))?;
         let Some(output) = child.stdout.take() else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("missing git cat-file --batch stdout".to_owned());
+            return Err(with_cleanup_context(
+                "missing git cat-file --batch stdout".to_owned(),
+                stop_git_child(&mut child),
+            ));
         };
         Ok(Self {
-            child,
+            child: Some(child),
             output: BufReader::new(output),
         })
     }
@@ -765,7 +774,11 @@ impl GitBlobBatch {
             return Err("invalid Git blob object ID".to_owned());
         }
         let io_error = |error| format!("git cat-file --batch: {error}");
-        let input = self.child.stdin.as_mut().ok_or("missing Git batch stdin")?;
+        let input = self
+            .child
+            .as_mut()
+            .and_then(|child| child.stdin.as_mut())
+            .ok_or("missing Git batch stdin")?;
         writeln!(input, "{oid}").map_err(io_error)?;
         let mut header = String::new();
         (&mut self.output)
@@ -794,32 +807,67 @@ impl GitBlobBatch {
         }
         let mut separator = [0];
         self.output.read_exact(&mut separator).map_err(io_error)?;
-        if separator != [b'\n'] {
+        if separator != *b"\n" {
             return Err(format!("invalid Git batch separator for blob {oid}"));
         }
         Ok(value)
     }
 
     fn finish(mut self) -> Result<(), String> {
-        drop(self.child.stdin.take());
-        let status = self
-            .child
-            .wait()
-            .map_err(|error| format!("cannot wait for Git batch reader: {error}"))?;
+        let mut child = self.child.take().ok_or("missing Git batch process")?;
+        drop(child.stdin.take());
+        let status = child.wait().map_err(|error| {
+            with_cleanup_context(
+                format!("cannot wait for Git batch reader: {error}"),
+                stop_git_child(&mut child),
+            )
+        })?;
         if !status.success() {
             return Err(format!("git cat-file --batch failed: {status}"));
         }
         Ok(())
     }
+
+    fn stop(&mut self) -> Result<(), String> {
+        self.child
+            .take()
+            .map_or(Ok(()), |mut child| stop_git_child(&mut child))
+    }
+}
+
+fn stop_git_child(child: &mut Child) -> Result<(), String> {
+    drop(child.stdin.take());
+    // Unread stdout can keep Git blocked. Do not wait unless we stopped
+    // the child, or a nonblocking check confirms it has already exited.
+    if let Err(error) = child.kill() {
+        return match child.try_wait() {
+            Ok(Some(_)) => Ok(()), // The child exited before the stop request.
+            Ok(None) => Err(format!("cannot stop Git batch reader: {error}")),
+            Err(poll_error) => Err(format!(
+                "cannot stop Git batch reader: {error}; cannot check exit: {poll_error}"
+            )),
+        };
+    }
+    child
+        .wait()
+        .map(|_| ())
+        .map_err(|error| format!("cannot reap Git batch reader: {error}"))
+}
+
+fn with_cleanup_context(primary: String, cleanup: Result<(), String>) -> String {
+    match cleanup {
+        Ok(()) => primary,
+        Err(error) => format!("{primary}; Git cleanup also failed: {error}"),
+    }
 }
 
 impl Drop for GitBlobBatch {
     fn drop(&mut self) {
-        // A failed read can leave unread data in the pipe. Stop the helper
-        // before waiting, rather than blocking on a full pipe.
-        if !matches!(self.child.try_wait(), Ok(Some(_))) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+        if let Err(error) = self.stop() {
+            // Drop has no error return; the original operation keeps its
+            // result. A broken stderr cannot report its own failure.
+            let _stderr_result =
+                writeln!(io::stderr().lock(), "[ERROR] Git batch cleanup: {error}");
         }
     }
 }
@@ -827,6 +875,56 @@ impl Drop for GitBlobBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_batch_stop_reaps_live_and_already_exited_children() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]).unwrap();
+        for exited in [false, true] {
+            let mut batch = GitBlobBatch::start(dir.path()).unwrap();
+            let mut child = batch.child.take().unwrap();
+            if exited {
+                drop(child.stdin.take());
+                assert!(child.wait().unwrap().success());
+            }
+            stop_git_child(&mut child).unwrap();
+            assert!(child.try_wait().unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn git_batch_consumer_error_aborts_unread_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]).unwrap();
+        let path = PathBuf::from("src.rs");
+        let text = "const DATA: &str = \"example\";\n".repeat(8192);
+        fs::write(dir.path().join(&path), &text).unwrap();
+        let oid = git(dir.path(), &["hash-object", "-w", "src.rs"]).unwrap();
+        let target = Target {
+            path,
+            blob: Some(String::from_utf8(oid).unwrap().trim().to_owned()),
+        };
+        let mut reader = SourceReader::new(dir.path());
+        let error = reader
+            .with_source(&target, |_| {
+                Err::<(), _>(io::Error::other("consumer failed"))
+            })
+            .unwrap_err();
+        assert_eq!(error, "src.rs: git cat-file --batch: consumer failed");
+        assert!(reader.batch.is_none());
+        assert_eq!(reader.read(&target).unwrap(), text);
+        reader.finish().unwrap();
+    }
+
+    #[test]
+    fn git_batch_cleanup_does_not_replace_primary_error() {
+        let primary = "src/lib.rs: incomplete Git blob";
+        assert_eq!(with_cleanup_context(primary.to_owned(), Ok(())), primary);
+        assert_eq!(
+            with_cleanup_context(primary.to_owned(), Err("cannot stop child".to_owned())),
+            "src/lib.rs: incomplete Git blob; Git cleanup also failed: cannot stop child"
+        );
+    }
 
     #[test]
     fn targeted_baseline_paths_are_bounded_and_include_all_manifest_ancestors() {

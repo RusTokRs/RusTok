@@ -3,6 +3,7 @@ mod posting_cooldown;
 
 use std::sync::Arc;
 
+use rustok_api::{AuthContext, Permission, PortActor, PortContext};
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput, ForumError,
@@ -53,6 +54,9 @@ async fn setup() -> (DatabaseConnection, TransactionalEventBus, Uuid) {
     )
     .await
     .expect("users table fixture should apply");
+    flex::cache_generation::create_field_definition_cache_generation_table(&schema)
+        .await
+        .expect("Flex cache generation migration prerequisite");
     let module = ForumModule;
     for migration in module.migrations() {
         migration
@@ -92,7 +96,7 @@ async fn create_category(
 }
 
 #[tokio::test]
-async fn mark_and_clear_solution_updates_topic_and_reply_read_paths() {
+async fn topic_author_controls_solution_and_authorized_read_models() {
     let (db, event_bus, tenant_id) = setup().await;
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus.clone())
@@ -102,14 +106,16 @@ async fn mark_and_clear_solution_updates_topic_and_reply_read_paths() {
     let moderation_service = ModerationService::new(db, event_bus);
 
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let manager = SecurityContext::new(UserRole::Manager, Some(Uuid::new_v4()));
-    let customer = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let author_id = Uuid::new_v4();
+    let author = SecurityContext::new(UserRole::Customer, Some(author_id));
+    let non_author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let revoked = SecurityContext::from_permissions(UserRole::Customer, Some(author_id), []);
 
     let category = create_category(&category_service, tenant_id, admin, false).await;
     let topic = topic_service
         .create(
             tenant_id,
-            customer.clone(),
+            author.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
                 category_id: category.id,
@@ -123,10 +129,51 @@ async fn mark_and_clear_solution_updates_topic_and_reply_read_paths() {
         )
         .await
         .expect("topic should be created");
+    let author_context = AuthContext {
+        user_id: author_id,
+        session_id: Uuid::new_v4(),
+        tenant_id,
+        permissions: vec![Permission::FORUM_TOPICS_UPDATE],
+        client_id: None,
+        scopes: Vec::new(),
+        grant_type: "user".into(),
+    };
+    assert!(ModerationService::can_manage_solution_as_author(
+        tenant_id,
+        &topic,
+        Some(&author_context),
+    ));
+    let guest_can_manage =
+        ModerationService::can_manage_solution_as_author(tenant_id, &topic, None);
+    assert!(!guest_can_manage);
+    for auth in [
+        AuthContext {
+            tenant_id: Uuid::new_v4(),
+            ..author_context.clone()
+        },
+        AuthContext {
+            user_id: Uuid::new_v4(),
+            ..author_context.clone()
+        },
+        AuthContext {
+            permissions: Vec::new(),
+            ..author_context.clone()
+        },
+        AuthContext {
+            grant_type: "client_credentials".into(),
+            ..author_context
+        },
+    ] {
+        assert!(!ModerationService::can_manage_solution_as_author(
+            tenant_id,
+            &topic,
+            Some(&auth),
+        ));
+    }
     let reply = reply_service
         .create(
             tenant_id,
-            customer.clone(),
+            non_author.clone(),
             topic.id,
             CreateReplyInput {
                 locale: "en".to_string(),
@@ -137,13 +184,34 @@ async fn mark_and_clear_solution_updates_topic_and_reply_read_paths() {
         .await
         .expect("reply should be created");
 
-    moderation_service
-        .mark_solution(tenant_id, topic.id, reply.id, manager.clone())
+    for actor in [non_author.clone(), revoked.clone()] {
+        let error = moderation_service
+            .mark_solution(tenant_id, topic.id, reply.id, actor)
+            .await
+            .expect_err("wrong actor or revoked role must not mark a solution");
+        assert!(matches!(error, ForumError::Forbidden(_)));
+    }
+    let unchanged = topic_service
+        .get(tenant_id, author.clone(), topic.id, "en")
         .await
-        .expect("manager should mark solution");
+        .expect("topic should load after refusing unauthorized writes");
+    assert_eq!(unchanged.solution_reply_id, None);
+
+    moderation_service
+        .mark_solution(tenant_id, topic.id, reply.id, author.clone())
+        .await
+        .expect("the topic author can mark the solution");
+
+    for actor in [non_author, revoked] {
+        let error = moderation_service
+            .clear_solution(tenant_id, topic.id, actor)
+            .await
+            .expect_err("wrong actor or revoked role must not clear a solution");
+        assert!(matches!(error, ForumError::Forbidden(_)));
+    }
 
     let topic_after_mark = topic_service
-        .get(tenant_id, customer.clone(), topic.id, "en")
+        .get(tenant_id, author.clone(), topic.id, "en")
         .await
         .expect("topic should load");
     assert_eq!(topic_after_mark.solution_reply_id, Some(reply.id));
@@ -151,7 +219,7 @@ async fn mark_and_clear_solution_updates_topic_and_reply_read_paths() {
     let page = topic_service
         .list(
             tenant_id,
-            customer.clone(),
+            author.clone(),
             ListTopicsFilter {
                 search: None,
                 order: Default::default(),
@@ -171,7 +239,7 @@ async fn mark_and_clear_solution_updates_topic_and_reply_read_paths() {
     assert_eq!(topics[0].solution_reply_id, Some(reply.id));
 
     let reply_after_mark = reply_service
-        .get(tenant_id, customer.clone(), reply.id, "en")
+        .get(tenant_id, author.clone(), reply.id, "en")
         .await
         .expect("reply should load");
     assert!(reply_after_mark.is_solution);
@@ -179,7 +247,7 @@ async fn mark_and_clear_solution_updates_topic_and_reply_read_paths() {
     let replies_page = reply_service
         .list_response_for_topic_with_locale_fallback(
             tenant_id,
-            customer.clone(),
+            author.clone(),
             topic.id,
             ListRepliesFilter {
                 locale: Some("en".to_string()),
@@ -194,19 +262,67 @@ async fn mark_and_clear_solution_updates_topic_and_reply_read_paths() {
     assert_eq!(replies_page.items.len(), 1);
     assert!(replies_page.items[0].is_solution);
 
-    moderation_service
-        .clear_solution(tenant_id, topic.id, manager)
+    let context = || {
+        PortContext::new(
+            tenant_id.to_string(),
+            PortActor::user(author_id.to_string()),
+            "en",
+            "solution-compare-and-clear",
+        )
+    };
+    let replacement = reply_service
+        .create(
+            tenant_id,
+            author.clone(),
+            topic.id,
+            CreateReplyInput {
+                locale: "en".to_string(),
+                content: rustok_api::RichTextDocument::single_paragraph("Replacement answer"),
+                parent_reply_id: None,
+            },
+        )
         .await
-        .expect("manager should clear solution");
+        .expect("replacement reply should be created");
+    moderation_service
+        .mark_solution(tenant_id, topic.id, replacement.id, author.clone())
+        .await
+        .expect("another view can replace the solution");
+    let stale_clear = moderation_service
+        .clear_solution_if_current_with_audience_context(
+            tenant_id,
+            topic.id,
+            reply.id,
+            author.clone(),
+            context(),
+        )
+        .await
+        .expect("stale clear is acknowledged without removing the replacement");
+    assert!(!stale_clear);
+    let after_stale_clear = topic_service
+        .get(tenant_id, author.clone(), topic.id, "en")
+        .await
+        .expect("topic should load after stale clear");
+    assert_eq!(after_stale_clear.solution_reply_id, Some(replacement.id));
+    let cleared = moderation_service
+        .clear_solution_if_current_with_audience_context(
+            tenant_id,
+            topic.id,
+            replacement.id,
+            author.clone(),
+            context(),
+        )
+        .await
+        .expect("the topic author can clear the answer they saw");
+    assert!(cleared);
 
     let topic_after_clear = topic_service
-        .get(tenant_id, customer.clone(), topic.id, "en")
+        .get(tenant_id, author.clone(), topic.id, "en")
         .await
         .expect("topic should load after clear");
     assert_eq!(topic_after_clear.solution_reply_id, None);
 
     let reply_after_clear = reply_service
-        .get(tenant_id, customer, reply.id, "en")
+        .get(tenant_id, author, replacement.id, "en")
         .await
         .expect("reply should load after clear");
     assert!(!reply_after_clear.is_solution);

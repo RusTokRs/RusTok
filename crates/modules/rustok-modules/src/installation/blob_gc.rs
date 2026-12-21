@@ -277,6 +277,7 @@ where
                 )
             })?;
 
+        let mut first_storage_error = None;
         for digest in digests {
             let candidate_snapshot = candidates.get(&digest).cloned();
             if referenced_snapshot.contains(&digest) {
@@ -320,11 +321,29 @@ where
                 continue;
             }
 
-            self.claim_and_delete_candidate(&digest, now, &mut report)
-                .await?;
+            match self
+                .claim_and_delete_candidate(&digest, now, &mut report)
+                .await
+            {
+                Ok(()) => {}
+                Err(
+                    error @ ModuleInstallationError::BlobCollectionUnconfirmed { operation, .. },
+                ) => {
+                    // SQL admitted this exact claim. Leave it pending without
+                    // replay, but let later digests obtain their own authority.
+                    tracing::warn!(%digest, operation, "Legacy CAS collection remains pending");
+                    // A second unconfirmed effect may indicate a provider
+                    // outage. Stop before stranding more reusable keys.
+                    if let Some(first) = first_storage_error {
+                        return Err(first);
+                    }
+                    first_storage_error = Some(error);
+                }
+                Err(error) => return Err(error),
+            }
         }
 
-        Ok(report)
+        first_storage_error.map_or(Ok(report), Err)
     }
 
     async fn claim_and_delete_candidate(

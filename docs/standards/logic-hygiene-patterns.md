@@ -2141,7 +2141,12 @@ let category = self.taxonomy()?
          tracing::warn!(error = %err, %tenant_id, "Transaction rollback failed during error recovery");
      }
      ```
-  3. Check the discarded expression’s type and its failure contract. The scanner flags discarded calls for review and skips plain values. Verify any required existence check at the owner boundary.
+  3. Check the discarded expression’s type and its failure contract. The scanner
+     flags discarded calls for review and skips plain values. It recognizes
+     a trailing `?` through parentheses and unlabeled block tails, or across
+     an explicit `if/else` or `match` when every branch propagates. A `?`
+     earlier in a block does not handle a separate result returned at the end. Verify the remaining value type and failure contract at the
+     owner boundary.
   4. For batch or adapter outcomes, inspect both typed errors and successful
      return values containing failure counts or error details. In the installer
      seed workflow, a loader failure with an unknown item count was previously
@@ -3037,8 +3042,9 @@ the RusToK witnesses or controls, pinned toolchain, profiles and outcome.
 | Eager fallback in `unwrap_or` (owned path clone, JSON String, formatting, collection reservation) | Opt-in [Clippy `or_fun_call`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#or_fun_call) | Compiler-owned `P-RUST-EAGER-FALLBACK-ALLOCATION`. Import the observation; do not restore the source matcher or infer an allocation. | [xtask and Fly witnesses, typed replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#native-diagnostics-must-add-signal-beyond-compiler-lints) |
 | Ignored cause in `map_err(\|_\| ...)` (constant variant or literal string) | Opt-in [Clippy `map_err_ignore`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#map_err_ignore) | Compiler-owned `P-RUST-ERROR-CAUSE-DISCARDED`. Import only; do not restore the wildcard source matcher or assume redaction is wrong. | [Translation and Tenant witnesses, Cargo replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-let-clippy-own-discarded-map_err-causes) |
 | `map_err(Constructor)` with a String-taking constructor and a different source error | [rustc E0631](https://doc.rust-lang.org/error_codes/E0631.html) | Compiler-owned `P-MAP-ERR-STRING-CONVERSION-MISMATCH`. Require the actual map_err bound and String signature notes; a constructor name is not evidence of a mismatch. | [Events and Server negative controls, rustc replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-remove-name-only-warnings-for-error-mapping) |
+| Wildcard assignment that discards a typed `Result`, including a block returning a separate unhandled result | Opt-in [Clippy `let_underscore_must_use`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#let_underscore_must_use) | Clippy owns the type-resolved must-use fact. `P-ANTI-SWALLOW` remains a broader heuristic review and does not infer a resolved type. Do not treat this overlap as new native signal. | [Discard and propagation controls](../../crates/utils/rustok-doctor/docs/implementation-plan.md#post-release-distinguish-propagated-errors-from-discarded-values) |
 | Consecutive `replace` calls using the same replacement | Default [Clippy `collapsible_str_replace`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#collapsible_str_replace) on the typed same-output control | Leave that shape to Clippy. Doctor's `P-RUST-LITERAL-REPLACE-CHAIN` remains distinct: at least four distinct patterns and distinct replacements. | [Pages/UI witnesses and same-output control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-repeated-whole-string-literal-replacements) |
-| `split(...).collect::<Vec<_>>().len()` with no other consumer | Opt-in [Clippy `needless_collect`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_collect) | Older direct length-only coverage overlaps; do not expand it. The fixed-part-count extension requires a separate read of the parts. | [Forms/Forum witnesses and length-only control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-unbounded-split-work-before-a-fixed-part-count) |
+| `split(...).collect::<Vec<_>>().len()` with no other consumer | Opt-in [Clippy `needless_collect`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_collect) | Doctor leaves the verified direct nonempty string/character literal split followed by Vec collection and length only to Clippy. The fixed-part-count check still requires a separate read of the parts. | [Forms/Forum witnesses and length-only control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-unbounded-split-work-before-a-fixed-part-count) |
 | ASCII lowercase on both operands of an equality check | Default [Clippy `manual_ignore_case_cmp`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#manual_ignore_case_cmp) | Leave equality to Clippy. `P-RUST-REPEATED-FILTER-NORMALIZATION` reports repeated normalization of a captured query per item, not equality syntax. | [Blog, Index and Product witnesses and equality control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-per-row-normalization-of-a-captured-search-term) |
 | `str.bytes().count()` | Default [Clippy `bytes_count_to_len`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#bytes_count_to_len) | Leave byte counts to Clippy. `P-RUST-CHAR-COUNT-FOR-LIMIT` reports full Unicode scalar counts before an upper-bound check, never byte counts. | [Forms and Navigation witnesses and byte-count control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-unicode-maximum-comparisons-using-named-bounds) |
 
@@ -5694,7 +5700,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-ZERO-COPY-OPPORTUNITY: detects returned generic types constrained by DeserializeOwned or an equivalent higher-ranked Deserialize bound when a typed function argument is immutable &str, &[u8], &String, or &Vec<u8>. Receiver types (self), aliases, the selected deserializer, and output lifetime requirements are not resolved.
 - P-RUST-LIFETIME-ESCAPE-HACK: detects Box::leak calls. It does not prove that the allocation is unbounded or unintended; deliberate process-lifetime storage can be valid when explicitly owned and bounded.
 - P-RUST-STRING-FORMAT-ALLOCATION: detects push_str(&format!(...)) and += &format!(...); other formatting and custom append abstractions are outside the check.
-- P-RUST-INTERMEDIATE-COLLECT: detects explicit conventional collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(), or directly used as a chain/zip argument. Also detects a direct split_whitespace().collect::<Vec<_>>().join(" ") chain without a named token collection. A named Vec collected directly from a literal-delimiter split also qualifies when the next expression begins with exact small count equality (or two alternatives) and reads the Vec by indexing or iterating it. This extension excludes bounded splits, length-only consumers and shadowed bindings. Custom-qualified Vec spellings are excluded. It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
+- P-RUST-INTERMEDIATE-COLLECT: detects explicit conventional collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(), or directly used as a chain/zip argument. Also detects a direct split_whitespace().collect::<Vec<_>>().join(" ") chain without a named token collection. A named Vec collected directly from a literal-delimiter split also qualifies when the next expression begins with exact small count equality (or two alternatives) and reads the Vec by indexing or iterating it. This extension excludes bounded splits, length-only consumers and shadowed bindings. The direct literal-delimiter split → Vec → len() shape is also left to opt-in Clippy `needless_collect`. Custom-qualified Vec spellings are excluded. It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
 - P-RUST-REPEATED-SHRINK-TO-FIT: detects argument-free shrink_to_fit() inside repeatedly evaluated loop regions. Receiver types, capacity changes, and workload are not resolved.
 - P-RUST-VEC-FRONT-REMOVE: detects .remove(0) in repeatedly evaluated loop regions. Receiver types and loop trip counts are not resolved. Both loop checks exclude the current for-loop iterable expression and reset inherited loop context for nested functions, closures, and async blocks; loops inside those bodies are checked independently.
 - P-RUST-HASHMAP-DOUBLE-LOOKUP: detects an if without else containing a negated contains_key and a sole immediate insert with matching simple path or literal keys (including a direct clone of a path key) on the same stable syntactic local/field receiver. Different keys, nested branches, intervening statements and method-derived receivers are excluded. It does not prove the receiver is a HashMap, Clone equivalence or that Entry preserves evaluation order.
@@ -6340,6 +6346,30 @@ before judging current state. See [transition service](../../crates/modules/rust
 and [service regression](../../crates/modules/rustok-modules/tests/transition_service_tests.rs).
 Regression source authored, unrun.
 
+### P-WATCHDOG-MONOTONIC-READ-ORDER — compare against an epoch observed after the page
+
+- **Category:** concurrent reconciliation and observation ordering.
+- **Observed defect:** the watchdog read the security epoch before its
+  checkpoint page. An advance and a valid new checkpoint could commit
+  between the reads, then the old epoch falsely preempted the new checkpoint.
+- **Correction:** read the page before the monotonic epoch when every
+  checkpoint is written under that epoch fence. This only classifies
+  watchdog intervention; it does not grant authority or replace the live
+  fenced check in the finalizing command.
+- **Detect:** `rg -n 'watchdog_candidates|load_registry' crates/modules/rustok-modules/src/transition_service.rs`.
+
+### P-JOURNAL-REAPER-ELIGIBLE-STATES — filter before locking and limiting
+
+- **Category:** bounded maintenance and operation state integrity.
+- **Observed defect:** the static module journal reaper loaded completed and
+  already-failed rows that it cannot mutate. Those rows consumed pages, and an
+  unrelated historical identity error could stop the active operation sweep.
+- **Correction:** select only states with a legal automatic transition before
+  applying the limit, acquiring locks, or decoding rows. Preserve history,
+  claims, and the full identity checks for eligible rows, even when those
+  checks consult history to detect a collision.
+- **Detect:** `rg -n 'reap_stale_page|committed_hook_pending' crates/modules/rustok-modules/src/operation_store.rs`.
+
 ### P-WATCHDOG-CHECKPOINT-ISOLATION — do not abort unrelated reconciliation
 
 Category: module lifecycle. Dimensions: transactional evidence and failure isolation.
@@ -6380,6 +6410,19 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
 - **Observed defect:** Media's delete-first bounded query could indefinitely starve ready checks; failed staging cleanup remained at the head of the expiry queue. Concurrent stale results could overwrite newer reconciliation diagnostics or count a deletion twice, and a DELETE acknowledgement was recorded without checking absence.
 - **Remediation:** Rotate eligible rows by persisted observation time and stable identity; condition result mutations on the observed row identity, lifecycle and progress. Preserve the asset transaction for unavailable-source propagation. Require HEAD NotFound after DELETE before recording absence; a point-in-time observation is not a provider-side durability or late-writer fence. Source regression authored, unrun.
 - **Detect:** `rg -n 'reconciliation_snapshot|delete_and_confirm_absence|reconciliation_rows|reconcile_upload_sessions' crates/modules/rustok-media/src/service.rs`.
+
+The Modules generation CAS collector also retried the same permanently
+retired key first on every pass; a delete or absence-read failure prevented
+other candidates from progressing. Keep the failing exact claim, continue
+independently authorized targets, and return a storage error after the pass.
+Owner authority errors must still stop the pass. This does not authorize
+replaying deletes on reusable keys. In the legacy collector, distinguish
+unconfirmed provider effects from authority or journal errors at the adapter
+boundary. Preserve the reusable-key claim without replay and continue only
+independently authorized digests. Bound unconfirmed effects per pass because
+unlike retired generation keys, reusable keys cannot automatically recover
+from a provider outage. Detect with
+`rg -n 'reconcile_generation_blobs|confirm_absence|BlobCollectionUnconfirmed' crates/modules/rustok-modules/src`.
 
 ### P-STORAGE-WRITE-INTENT-PUBLICATION — persist external object identity before PUT
 

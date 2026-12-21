@@ -346,6 +346,7 @@ impl StorageArtifactBlobStore {
             scanned: targets.len(),
             ..Default::default()
         };
+        let mut first_storage_error = None;
         for (digest, generation) in targets {
             if !valid_digest(&digest)
                 || self.generation_path(generation.id)? != generation.storage_key
@@ -386,13 +387,27 @@ impl StorageArtifactBlobStore {
                     // The claim and irreversible retirement committed together.
                     // A delayed worker can only address this never-reused key.
                     let path = Path::from(generation.storage_key.as_str());
-                    match runtime.objects.delete(&path).await {
-                        Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
-                        Err(error) => return Err(Self::storage_error(error)),
+                    let absence = match runtime.objects.delete(&path).await {
+                        Ok(()) | Err(object_store::Error::NotFound { .. }) => {
+                            crate::collection_absence::confirm_absence(runtime, &path)
+                                .await
+                                .map_err(|error| ("confirm_absence", error))
+                        }
+                        Err(error) => Err(("delete", error)),
+                    };
+                    if let Err((storage_operation, error)) = absence {
+                        // Retain this claim, but don't let its provider failure
+                        // prevent other independently authorized generations
+                        // from making progress. Authority errors still stop the pass.
+                        tracing::warn!(
+                            %digest, generation_id = %generation.id, revision = claim.revision, storage_operation,
+                            "CAS generation remains pending: storage did not confirm collection"
+                        );
+                        if first_storage_error.is_none() {
+                            first_storage_error = Some(Self::storage_error(error));
+                        }
+                        continue;
                     }
-                    crate::collection_absence::confirm_absence(runtime, &path)
-                        .await
-                        .map_err(Self::storage_error)?;
                     if authority
                         .complete_blob_gc_for_generation(&digest, generation_id, claim.revision)
                         .await?
@@ -418,7 +433,7 @@ impl StorageArtifactBlobStore {
                 }
             }
         }
-        Ok(report)
+        first_storage_error.map_or(Ok(report), Err)
     }
 
     fn stage_path(
@@ -873,11 +888,21 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
         // place; never retry the delete of a reusable digest key here.
         match result {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
-            Err(error) => return Err(Self::storage_error(error)),
+            Err(source) => {
+                return Err(ModuleInstallationError::BlobCollectionUnconfirmed {
+                    operation: "delete",
+                    source,
+                });
+            }
         }
         crate::collection_absence::confirm_absence(&self.storage, &path)
             .await
-            .map_err(Self::storage_error)
+            .map_err(
+                |source| ModuleInstallationError::BlobCollectionUnconfirmed {
+                    operation: "confirm_absence",
+                    source,
+                },
+            )
     }
 }
 

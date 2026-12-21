@@ -142,6 +142,12 @@ forum-feed-noMatchesBody = لا توجد مواضيع تطابق الخلاصة 
 forum-feed-newTopic = موضوع جديد
 forum-topic-solved = محلولة
 forum-topic-jumpToSolution = الانتقال إلى الإجابة المقبولة
+forum-reply-acceptedAnswer = الإجابة المقبولة
+forum-reply-acceptSolution = قبول الإجابة
+forum-reply-removeSolution = إزالة علامة الإجابة المقبولة
+forum-topic-solutionChanged = تغيّرت الإجابة المقبولة. أعد تحميل المناقشة لعرضها.
+forum-topic-errorChangeSolution = تعذّر تحديث الإجابة المقبولة.
+forum-topic-reloadSolution = إعادة تحميل المناقشة
 
 forum-thread-openHistoricalQuote = فتح الاقتباس التاريخي
 forum-thread-closeHistoricalQuote = إغلاق الاقتباس التاريخي

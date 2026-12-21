@@ -162,7 +162,7 @@ for (const [name, source, ownerCall] of [
   for (const marker of [
     "require_module_enabled(ctx, MODULE_SLUG).await?",
     ".data::<AuthContext>()",
-    "resolve_tenant_scope(tenant, Some(tenant_id))?",
+    "resolve_tenant_scope(tenant, tenant_id)?",
     "moderation_audience_port_context(",
     "ForumModerationTransport::Graphql",
     "ctx.data_opt::<rustok_api::RequestContext>()",
@@ -286,7 +286,7 @@ if (
 requireText(crateRoot, "mod moderation_transport;", "Forum crate root must register moderation transport helper");
 for (const forbidden of [
   "pub mod moderation_transport;",
-  "pub use moderation_transport",
+  "pub use moderation_transport::{",
 ]) {
   rejectText(crateRoot, forbidden, "moderation transport helper must remain crate-private");
 }

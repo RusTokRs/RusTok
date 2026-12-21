@@ -730,9 +730,9 @@ fn marketplace_provider_check(ctx: &ServerRuntimeContext) -> ReadinessCheck {
             reason: Some("marketplace provider composition is unavailable".to_string()),
         };
     };
-    let snapshots = catalog.0.provider_health();
-    let degraded = snapshots
-        .iter()
+    let degraded = catalog
+        .0
+        .remote_provider_health()
         .filter(|snapshot| {
             matches!(
                 snapshot.status,
@@ -2930,6 +2930,12 @@ mod tests {
                 "iggy_event_publications"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn registry_schema_readiness_static_inventory_needs_no_marketplace_schema() {
+        crate::services::static_module_registry::assert_static_registry_does_not_depend_on_marketplace()
+            .await;
     }
 
     #[tokio::test]

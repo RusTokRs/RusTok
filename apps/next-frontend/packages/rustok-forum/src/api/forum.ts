@@ -54,6 +54,8 @@ export interface ForumTopicDetail {
   body: RichTextView;
   bodyPlainText: string;
   status: string;
+  solutionReplyId: string | null;
+  canManageSolution?: boolean;
   tagTerms: Array<{ id: string; name: string }>;
   isPinned: boolean;
   isLocked: boolean;
@@ -73,6 +75,7 @@ export interface ForumReplyDetail {
   contentPlainText: string;
   status: string;
   parentReplyId: string | null;
+  isSolution: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -173,7 +176,7 @@ const STOREFRONT_UNREAD_TOPICS_QUERY = `
       nextCursor
       items {
         id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt
-        readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread tagTerms { id name }
+        readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread solutionReplyId tagTerms { id name }
       }
     }
   }
@@ -184,7 +187,7 @@ const STOREFRONT_TOPIC_QUERY = `
     forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) {
       id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug
       body { document html }
-      bodyPlainText status tagTerms { id name } isPinned isLocked replyCount createdAt updatedAt
+      bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId canManageSolution createdAt updatedAt
     }
   }
 `;
@@ -196,7 +199,7 @@ const STOREFRONT_REPLIES_QUERY = `
       items {
         id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId
         content { document html }
-        contentPlainText status parentReplyId createdAt updatedAt
+        contentPlainText status parentReplyId isSolution createdAt updatedAt
       }
     }
   }
@@ -237,7 +240,7 @@ const CREATE_REPLY_MUTATION = `
     createForumReplyWithQuotes(tenantId: $tenantId, topicId: $topicId, input: $input) {
       id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId
       content { document html }
-      contentPlainText status parentReplyId createdAt updatedAt
+      contentPlainText status parentReplyId isSolution createdAt updatedAt
     }
   }
 `;
@@ -531,6 +534,37 @@ export async function fetchForumMemberCards(options: {
     cards.push(...(result.data?.forumMemberCards ?? []));
   }
   return cards;
+}
+
+export async function changeForumTopicSolution(options: {
+  tenantId?: string;
+  tenantSlug?: string;
+  token: string;
+  topicId: string;
+  replyId: string;
+  clear: boolean;
+}): Promise<boolean> {
+  const result = await storefrontGraphql<{ applied: boolean }>({
+    query: options.clear
+      ? `mutation StorefrontRemoveForumAnswer($tenantId: UUID, $topicId: UUID!, $replyId: UUID!) {
+          applied: clearForumTopicSolution(tenantId: $tenantId, topicId: $topicId, expectedReplyId: $replyId)
+        }`
+      : `mutation StorefrontAcceptForumAnswer($tenantId: UUID, $topicId: UUID!, $replyId: UUID!) {
+          applied: markForumTopicSolution(tenantId: $tenantId, topicId: $topicId, replyId: $replyId)
+        }`,
+    tenant: options.tenantSlug,
+    token: options.token,
+    variables: {
+      tenantId: options.tenantId,
+      topicId: options.topicId,
+      replyId: options.replyId,
+    },
+  });
+  assertGraphqlResult("change forum topic solution", result);
+  if (typeof result.data?.applied !== "boolean") {
+    throw new Error("Missing forum solution result");
+  }
+  return result.data.applied;
 }
 
 export async function markForumTopicRead(options: {

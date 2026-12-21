@@ -97,6 +97,35 @@ requireText(detail, "focusForumReplyPost", "topic view scrolls to the linked pos
 requireText(detail, "linkedPostUnavailable", "topic view reports an unreachable linked post after exhaustion");
 requireText(detail, "continueToLinkedPost", "topic view can resume the reply walk");
 
+// Both storefronts display the owner flag only on replies they actually receive.
+const nextApi = read("apps/next-frontend/packages/rustok-forum/src/api/forum.ts");
+requireText(nextApi, "contentPlainText status parentReplyId isSolution createdAt", "Next.js reply flag selection");
+const rustAdapter = read("crates/modules/rustok-forum/storefront/src/transport/graphql_adapter.rs");
+requireText(rustAdapter, "contentPlainText status parentReplyId isSolution createdAt", "Leptos GraphQL reply flag selection");
+const nativeAdapter = read("crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs");
+requireText(nativeAdapter, "is_solution: value.is_solution", "native reply flag mapping");
+requireText(native, "let reply_is_solution = reply.is_solution;", "native badge retains the owner flag");
+requireText(native, "None => reply_is_solution,", "native badge falls back to the owner flag before a write");
+requireText(native, "Some(solution) => solution.as_deref() == Some(badge_id.as_str()),", "native badge reflects a confirmed change");
+requireText(native, 'format!("#{number} · {outline_accepted_answer}")', "native outline labels the loaded solution");
+requireText(detail, "forum('replies'), forum('acceptedAnswer')", "Next.js outline uses the localized solution label");
+requireText(threadPanel, "<AcceptedAnswerBadge accepted={reply.isSolution}", "preview shows the accepted reply");
+requireText(detail, "<AcceptedAnswerBadge accepted={reply.isSolution}", "full thread shows the accepted reply");
+requireText(nextApi, "replyCount solutionReplyId canManageSolution createdAt updatedAt", "Next.js reads the solution pointer and capability");
+requireText(rustAdapter, "replyCount solutionReplyId canManageSolution createdAt updatedAt", "Leptos GraphQL reads the solution pointer and capability");
+requireText(nativeAdapter, "solution_reply_id: value.solution_reply_id.map", "native topic solution pointer mapping");
+requireText(native, "forum_query_uuid(topic.solution_reply_id.as_deref()?)", "native shortcut uses the validated topic solution");
+requireText(native, "forum_storefront_linked_reply_href(&scoped, &id.to_string())", "native shortcut keeps the topic return filters");
+const solution = read("apps/next-frontend/packages/rustok-forum/src/components/topic-solution-link.tsx");
+requireText(solution, "forumTopicFeedHref(solutionRoute, feedContext)", "Next.js solution shortcut keeps the return filters");
+requireText(solution, "reply.id === solutionId", "a loaded solution keeps its in-page anchor");
+requireText(detail, "<TopicSolutionLink topic={{ ...topic, solutionReplyId }} replies={visibleReplies}", "full thread uses the shared solution shortcut with the current solution");
+requireText(threadPanel, "<TopicSolutionLink topic={topic} replies={replies} feedContext={feedContext}", "preview uses the shared solution shortcut");
+requireText(section, "feedContext={{ category: selectedCategoryId, tag: tagId, search: normalizedSearchQuery, tab: activeTab }}", "preview passes the current feed filters");
+requireText(native, "let scoped = forum_storefront_topic_feed_href(&base, category, tag, search, tab)", "Leptos solution shortcut uses the active or originating filters");
+const badge = read("apps/next-frontend/packages/rustok-forum/src/components/accepted-answer-badge.tsx");
+requireText(badge, "if (!accepted) return null", "regular replies have no badge");
+
 const feed = read(paths.feed);
 requireText(feed, "/forum/t/${topic.id}", "topic feed links use the canonical route prefix");
 forbidText(feed, "modules/forum/t/", "topic feed must not link a prefix the owner does not publish");

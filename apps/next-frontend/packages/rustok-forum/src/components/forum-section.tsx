@@ -540,6 +540,7 @@ export function ForumSection({
 
               <ThreadPanel
                 feedHref={forumFeedHref(categoryHref, tagId, normalizedSearchQuery, activeTab)}
+                feedContext={{ category: selectedCategoryId, tag: tagId, search: normalizedSearchQuery, tab: activeTab }}
                 key={detailKey}
                 topic={selectedTopic}
                 replies={replies}

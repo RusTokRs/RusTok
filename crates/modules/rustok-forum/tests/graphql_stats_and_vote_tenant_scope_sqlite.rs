@@ -6,7 +6,7 @@ use async_graphql::{EmptySubscription, Schema};
 use rustok_api::{AuthContext, Permission, TenantContext};
 use rustok_forum::{ForumMutation, ForumQuery};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
-use sea_orm::{ConnectOptions, ConnectionTrait, Database};
+use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseBackend, Statement};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -41,10 +41,14 @@ async fn stats_and_vote_commands_reject_foreign_tenants_before_read_or_write() {
     .await
     .expect("enabled request tenant");
     for (id, count) in [(tenant_id, 3), (foreign_id, 77)] {
-        db.execute_unprepared(&format!(
+        // Bind UUIDs as SeaORM does when reading the compound key; text
+        // interpolation inserts values with a different SQLite storage class.
+        db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
             "INSERT INTO forum_user_stats VALUES (\
-                '{id}', '{user_id}', {count}, 0, 0, \
-                '2026-10-15T00:00:00+00:00', '2026-10-15T00:00:00+00:00')"
+                ?, ?, ?, 0, 0, \
+                '2026-10-15T00:00:00+00:00', '2026-10-15T00:00:00+00:00')",
+            [id.into(), user_id.into(), count.into()],
         ))
         .await
         .expect("stats row");
@@ -102,6 +106,14 @@ async fn stats_and_vote_commands_reject_foreign_tenants_before_read_or_write() {
         );
     }
 
+    assert!(sdl.contains("canManageSolution: Boolean!"));
+    let clear_signature = sdl
+        .lines()
+        .find(|line| line.trim_start().starts_with("clearForumTopicSolution("))
+        .expect("clear solution signature");
+    assert!(clear_signature.contains("expectedReplyId: UUID"));
+    assert!(!clear_signature.contains("tenantId: UUID!"));
+
     let own = schema.execute(format!(
         "{{ forumUserStats(tenantId: \"{tenant_id}\", userId: \"{user_id}\") {{ topicCount }} }}"
     )).await;
@@ -123,10 +135,16 @@ async fn stats_and_vote_commands_reject_foreign_tenants_before_read_or_write() {
     );
 
     // No Forum vote, topic, reply or settings tables exist in this fixture.
-    // Every explicit-tenant vote command must reject a foreign tenant
-    // before consulting any vote, topic, reply or settings table.
+    // Explicit-tenant vote and solution commands must reject a foreign
+    // tenant before consulting any vote, topic, reply or settings table.
     for (mutation, target, args) in [
         ("clearForumTopicVote", "topicId", ""),
+        ("clearForumTopicSolution", "topicId", ""),
+        (
+            "markForumTopicSolution",
+            "topicId",
+            ", replyId: \"00000000-0000-4000-8000-000000000001\"",
+        ),
         ("clearForumReplyVote", "replyId", ""),
         ("setForumTopicVote", "topicId", ", value: 1"),
         ("setForumReplyVote", "replyId", ", value: 1"),

@@ -10,6 +10,7 @@ const FORUM_MODERATION_FACTS_DEADLINE: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ForumModerationTransport {
     Graphql,
+    NativeServer,
     Rest,
 }
 
@@ -17,9 +18,26 @@ impl ForumModerationTransport {
     const fn label(self) -> &'static str {
         match self {
             Self::Graphql => "graphql",
+            Self::NativeServer => "native-server",
             Self::Rest => "rest",
         }
     }
+}
+
+/// Builds the native Storefront moderation context from admitted host extensions.
+pub fn native_moderation_audience_port_context(
+    tenant_id: Uuid,
+    auth: &AuthContext,
+    request: &RequestContext,
+    fallback_locale: &str,
+) -> ForumResult<PortContext> {
+    moderation_audience_port_context(
+        ForumModerationTransport::NativeServer,
+        tenant_id,
+        auth,
+        Some(request),
+        fallback_locale,
+    )
 }
 
 /// Builds the exact authenticated caller context used by moderation audience facts.

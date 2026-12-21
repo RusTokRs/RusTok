@@ -87,8 +87,11 @@ their selected surface.
 - `marketplace_providers` — non-critical snapshot of configured catalog
   providers. Local-only operation composes no synthetic remote provider; every
   registry in `RUSTOK_MARKETPLACE_REGISTRIES` is unknown until its first
-  successful fetch and degraded after any failed fetch. The check performs no
-  network request itself. Operator detail is exposed separately through the
+  successful outbound fetch and degraded after a failed outbound fetch.
+  Cache hits do not update last-success time or clear failures. Local admission
+  failures, such as a filter outside cache-key limits or all fetch permits
+  being in use, do not report the remote registry as degraded. The check
+  performs no network request itself. Operator detail is exposed through the
   owner-backed `marketplaceRegistryFreshness` GraphQL query and matching native
   admin transport. Both require `modules.manage` and return logical registry
   ID, typed status, last-success time, and consecutive failures without
@@ -414,10 +417,25 @@ Expected behavior:
 - `GET /health/runtime` explicitly returns `host_mode="registry_only"` and `runtime_dependencies_enabled=false`;
 - `GET /catalog` returns the current read-only catalog contract with `ETag`, `Cache-Control` and `X-Total-Count`;
 - `GET /catalog/{slug}` is the canonical detail contract for external discovery;
+  both routes use the negotiated locale and, if available, the site default from
+  the same request policy snapshot before applying owner translation fallback;
 - `GET /api/openapi.json` advertises only registry/health/metrics/swagger surface;
 - startup skips default SuperAdmin tenant/user/RBAC provisioning in `registry_only`, preserving the read-only durable-state contract;
 - `POST /v2/catalog/publish`, `POST /v2/catalog/publish/{request_id}/validate`, `POST /v2/catalog/publish/{request_id}/stages`, `POST /v2/catalog/publish/{request_id}/request-changes`, `POST /v2/catalog/publish/{request_id}/hold`, `POST /v2/catalog/publish/{request_id}/resume`, `POST /v2/catalog/runner/claim`, `POST /v2/catalog/owner-transfer` and `POST /v2/catalog/yank` should not be available and normally give `404`;
 - `GET /api/graphql`, `GET /api/auth/me`, `GET /admin` should not be available and normally give `404`.
+
+Marketplace hosts follow `X-Total-Count` using `limit` and `offset` when
+reading an external catalog. A registry without this header is treated as
+returning a complete, single-page catalog. The entire catalog read shares one
+request deadline and one response byte budget, and is limited to 16 pages.
+Incomplete or inconsistent page sequences are not cached; the host reports
+that provider as degraded and keeps serving its local catalog.
+The host sends the caller's resolved language and fallback as a normalized
+`Accept-Language` preference on every catalog page and module detail request.
+List, detail and not-found cache entries are scoped to that preference, and
+the host never forwards raw browser headers or cookies to the registry.
+A successful detail response must identify the exact requested module. A
+mismatch is a provider failure, not a cacheable card or not-found response.
 
 For automated local checking, the same runtime contract is covered in
 `scripts/verify/verify-deployment-profiles.sh` and `scripts/verify/verify-deployment-profiles.ps1`.

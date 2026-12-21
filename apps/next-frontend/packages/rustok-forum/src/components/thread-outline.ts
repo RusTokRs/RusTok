@@ -19,16 +19,19 @@ export function forumThreadParentLink(parentId: string | null | undefined, postN
 }
 
 export function forumThreadOutline(
-  replies: readonly Pick<ForumReplyDetail, 'id'>[],
+  replies: readonly Pick<ForumReplyDetail, 'id' | 'isSolution'>[],
   topicTitle: string,
   repliesTitle: string,
+  acceptedAnswerTitle: string,
 ) {
   const postNumbers = forumThreadPostNumbers(replies);
   const items = [{ id: THREAD_START, text: topicTitle, level: 2 }];
   if (replies.length > 0) {
     items.push({ id: THREAD_REPLIES, text: repliesTitle, level: 2 });
+    const acceptedId = replies.find(reply => reply.isSolution)?.id;
     for (const [id, number] of postNumbers) {
-      items.push({ id: threadReplyAnchor(id), text: `#${number}`, level: 3 });
+      const text = id === acceptedId ? `#${number} · ${acceptedAnswerTitle}` : `#${number}`;
+      items.push({ id: threadReplyAnchor(id), text, level: 3 });
     }
   }
   return { items, postNumbers };

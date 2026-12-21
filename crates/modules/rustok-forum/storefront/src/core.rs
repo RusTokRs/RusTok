@@ -389,6 +389,27 @@ pub fn forum_query_uuid(value: &str) -> Option<Uuid> {
     (!id.is_nil() && id.to_string().eq_ignore_ascii_case(value)).then_some(id)
 }
 
+/// Return to the admitted source category, using its current route after a rename.
+pub(crate) fn forum_storefront_discussion_return_href(
+    index_href: &str,
+    categories: &[crate::model::ForumCategoryListItem],
+    category: Option<&str>,
+    tag: Option<&str>,
+    search: Option<&str>,
+    tab: Option<&str>,
+) -> String {
+    let source = category.and_then(forum_query_uuid).and_then(|id| {
+        let id = id.to_string();
+        categories.iter().find(|item| item.id == id)
+    });
+    let path = source.and_then(|item| category_href(&item.effective_locale, &item.slug));
+    if let Some(path) = path {
+        return forum_storefront_feed_href(&path, tag.and_then(forum_query_uuid), search, tab);
+    }
+    forum_storefront_feed_return_href(index_href, category, tag, search, tab)
+        .unwrap_or_else(|| index_href.to_owned())
+}
+
 /// Link a validated reply without replacing the topic's return filters.
 pub(crate) fn forum_storefront_linked_reply_href(href: &str, reply_id: &str) -> Option<String> {
     let reply = forum_query_uuid(reply_id)?;
@@ -637,6 +658,39 @@ mod tests {
                 Some("unread&topic=other"),
             ),
             None
+        );
+    }
+
+    #[test]
+    fn forum_topic_feed_return_reopens_the_original_category_route() {
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        let tag = "11111111-2222-7333-8444-555555555555";
+        let categories = [crate::model::ForumCategoryListItem {
+            id: id.into(),
+            effective_locale: "ru".into(),
+            name: "Releases".into(),
+            slug: "release-notes".into(),
+            description: None,
+            icon: None,
+            color: None,
+            parent_id: None,
+            topic_count: 1,
+            reply_count: 1,
+        }];
+        assert_eq!(
+            forum_storefront_discussion_return_href(
+                "/ru/forum",
+                &categories,
+                Some(id),
+                Some(tag),
+                Some("R&D"),
+                Some("unread"),
+            ),
+            format!("/ru/forum/c/release-notes?tag={tag}&search=R%26D&tab=unread")
+        );
+        assert_eq!(
+            forum_storefront_discussion_return_href("/ru/forum", &[], None, None, None, None),
+            "/ru/forum"
         );
     }
 

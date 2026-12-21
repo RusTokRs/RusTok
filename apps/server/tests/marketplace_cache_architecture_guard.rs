@@ -38,7 +38,9 @@ fn marketplace_registry_list_cache_is_bounded_hashed_and_single_flight() {
         "DEFAULT_REGISTRY_CACHE_MAX_WEIGHT_BYTES",
         "DEFAULT_REGISTRY_RESPONSE_MAX_BYTES",
         "MAX_REGISTRY_CACHE_KEY_COMPONENT_BYTES",
-        ".weigher(|key, value| cached_registry_catalog_weight(key, value))",
+        "LocalCache::weighted(cache_ttl, cache_max_weight_bytes",
+        "cached_registry_catalog_weight(key, value)",
+        "catalog_paging_and_detail_cache_keep_registry_languages_separate",
         ".try_get_with(cache_key",
         "Sha256::new()",
         "read_bounded_response",
@@ -71,12 +73,13 @@ fn marketplace_registry_detail_cache_is_bounded_hashed_and_single_flight() {
         "DEFAULT_REGISTRY_DETAIL_NEGATIVE_TTL_SECS",
         "MAX_REGISTRY_DETAIL_CACHE_KEY_BYTES",
         "REGISTRY_DETAIL_CACHE_KEY_PREFIX",
-        "module_cache: Cache<String, Arc<CachedRegistryModule>>",
-        ".weigher(|key, value| cached_registry_module_weight(key, value))",
-        ".expire_after(RegistryModuleExpiry",
+        "module_cache: LocalCache<String, Arc<CachedRegistryModule>>",
+        "LocalCache::weighted_with_value_ttl(",
+        "cached_registry_module_weight(key, value)",
+        "if value.module.is_some()",
         "load_module_detail(&self.module_cache, cache_key",
         ".try_get_with(cache_key",
-        "registry_module_cache_key(slug)",
+        "registry_module_cache_key(slug, &query.registry_locale)",
         "estimate_catalog_module_bytes",
         "detail_cache_key_is_bounded_and_hashed",
         "concurrent_module_detail_misses_are_single_flight",
@@ -96,8 +99,9 @@ fn marketplace_registry_detail_cache_is_bounded_hashed_and_single_flight() {
 fn marketplace_registry_response_streaming_is_enabled() {
     let manifest = source("apps/server/Cargo.toml");
     assert!(
-        manifest.contains("\"rustls-tls\", \"stream\"")
-            || manifest.contains("\"stream\", \"rustls-tls\""),
+        manifest
+            .lines()
+            .any(|line| line.trim_start().starts_with("reqwest = ") && line.contains("\"stream\"")),
         "reqwest stream support is required to reject oversized chunked bodies before full allocation"
     );
 }

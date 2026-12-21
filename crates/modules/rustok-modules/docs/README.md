@@ -243,12 +243,15 @@ holds, publication reservations and grace, advances the claim revision, and
 retires the exact generation in the claim transaction before any external
 delete. A resumed worker must match the bound UUID and retired revision.
 Repeated deletes of that immutable key, including NotFound, are safe; only
-the exact binding/revision may complete. Old digest-only APIs cannot claim
-or complete a generation-bound candidate. No reserved orphan is authorized
-by this path. Production composition remains unchanged: drain old workers,
-migrate verified legacy bytes and coordinate publication/read/worker cutover.
-Provider and PostgreSQL concurrency verification, migration execution and
-regression execution remain pending.
+the exact binding/revision may complete after a separate absence read.
+A delete or absence-read failure leaves that generation pending, but the
+pass still processes other authorized generations and returns the first
+storage error unless an authority failure stops it sooner. Old digest-only
+APIs cannot claim or complete a generation-bound candidate. No reserved
+orphan is authorized by this path. Production composition remains unchanged:
+drain old workers, migrate verified legacy bytes and coordinate
+publication/read/worker cutover. Live provider and PostgreSQL concurrency
+verification remain pending.
 
 ### Legacy CAS byte preparation (not activation)
 
@@ -943,16 +946,20 @@ until external quiescence is established and the operation is reconciled. No
 safe automated reconciliation procedure exists yet; an operator flag or lease
 expiry is not proof of quiescence. Other node actions, existing deployments
 running older writers, and external effects remain outside this guarantee.
-PostgreSQL concurrency tests are still required. The server lifecycle reaper now retains an ID-ordered page
-cursor across polls, including no-op pages, and wraps at the end. This avoids
-repeatedly scanning the same full batch of live or non-releasable rows; the
-one-shot `reap_stale` API does not retain a cursor. Each page still locks journal
-rows before claims and performs SQLite identity checks. The cursor is process-local
+PostgreSQL concurrency tests are still required. The server lifecycle reaper
+retains an ID-ordered page cursor across polls, including no-op pages, and
+wraps at the end. Only stale `Validated`, `Running`, and
+`CommittedHookPending` operations enter the bounded query. Historical
+operations, including failures already requiring operator reconciliation,
+remain visible to the journal but cannot use the page budget or block
+unrelated eligible rows. Their claims are not released. The one-shot
+`reap_stale` API does not retain a cursor. Each page still locks eligible
+journal rows before claims and performs SQLite identity checks. The cursor is process-local
 and advances only after commit; restarts begin at the first page, errors retry the
 same page, and persistently locked or corrupt rows can still impede progress.
 The page limit bounds returned rows, not database scan/sort cost; SQLite also
-performs per-candidate identity validation. ID ordering no longer prioritizes
-the oldest or nonterminal journal entries. Eventual coverage
+performs per-candidate identity validation. ID ordering does not prioritize the oldest
+eligible journal entries. Eventual coverage
 assumes successful scans, unlocked rows, a running worker and a finite traversal
 (not an indefinitely growing tail). Rust and real PostgreSQL concurrency tests
 remain unrun. Event and schedule
@@ -2065,8 +2072,12 @@ completed receipt still replays after expiry; an expired fresh command changes
 neither checkpoint nor holds. The watchdog never treats elapsed time as
 convergence evidence: stale-epoch and expired-window checkpoints that have
 not crossed the point of no return move to `InterventionRequired` without
-changing serving selection or reusing an obsolete capability grant. Each
-checkpoint change and its event remain one transaction. A failed checkpoint
+changing serving selection or reusing an obsolete capability grant. It loads
+the candidate page before reading the monotonic security epoch, so a fresh
+checkpoint cannot be preempted by an older observation. An epoch advance
+after that read is picked up on a later pass; finalization still checks the
+current epoch inside its own transaction. Each checkpoint change and its
+event remain one transaction. A failed checkpoint
 write or event append leaves that transition pending and does not stop the
 watchdog from processing the other loaded checkpoints. The sweep still reports
 the failure. If a newer owner revision wins the CAS, the watchdog leaves its
@@ -2620,19 +2631,21 @@ source contention regressions are authored, not executed.
 
 Security epoch advancement now requires a transaction-capable connection: the owner reserves the exclusive singleton fence, observes the predecessor, and validates both UPDATE RETURNING and the persisted exact successor, reason and storage-normalized timestamp before committing its transaction/savepoint. A suppressed or rewritten effect rolls back the attempted advancement; enclosing quarantine/revocation transactions must still roll back on error. SQLite's shared and exclusive fence reserve the writer with a zero-row UPDATE, avoiding row-trigger effects during validation. PostgreSQL retains READ COMMITTED, complete visibility, NOWAIT relation admission and intentionally blocking canonical singleton row serialization. Source regressions cover SQLite and opt-in PostgreSQL; execution remains pending. This does not prove the registry/activation/RBAC/Outbox cross-owner lock hierarchy.
 
-### Collection completion evidence (source only)
+### Collection completion evidence
 
 Modules CAS generation GC, legacy CAS delete, artifact-data object GC and
 snapshot collection now require HEAD NotFound after an accepted DELETE before
 reporting success or completing the exact durable collection claim. A visible
 object or any other HEAD error preserves unresolved collection evidence.
-The legacy CAS effect receipt still records the actual DELETE response before
-readback; a failed readback does not authorize a second unconditional DELETE
-of a reusable digest key. Existing NotFound admission rules are unchanged:
-retired permanent keys may accept it, legacy paths may not. No new retry or
-writer fence is introduced. HEAD is point-in-time evidence, not proof of
-physical reclamation (including versions), durable deletion after power loss,
-or external quiescence. Regression sources are not executed.
+The legacy CAS effect receipt still records the actual terminal DELETE
+response, including NotFound, before readback. A failed provider DELETE or
+readback leaves the exact claim pending without replay. The digest-path
+collector continues with independently authorized digests and returns the
+first unconfirmed collection error. A second unconfirmed effect stops the
+pass rather than potentially stranding the whole inventory during a storage
+outage. Owner, policy, and journal errors still stop immediately. No new retry or writer fence is introduced. HEAD is
+point-in-time evidence, not proof of physical reclamation (including versions),
+durable deletion after power loss, or external quiescence.
 
 ### Registry publish-artifact download integrity (source only)
 

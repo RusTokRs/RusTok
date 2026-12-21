@@ -5,14 +5,262 @@ maintainer on 2026-12-15. This is the single living implementation plan.
 The [owner contract](README.md) describes shipped behavior; this plan describes
 target work and evidence, not functionality that already exists.
 
+## First internal release: code quality only
+
+The shipped scanner and the long-term redesign have separate exit criteria.
+The first internal release means a reproducible code-quality report and the
+existing PR gate. It does not mean finishing all D00–D09, shipping Code
+Security, or publishing to an external package registry. The existing
+[scope decision](#scope-decision-code-quality-only) still governs.
+
+### What Doctor is for
+
+Doctor finds costly or risky shortcuts in code changes, including agent-written
+changes, that make a build or a review look clean without solving the underlying
+problem. Review any code, regardless of how polished it looks or whether it
+already runs. Style alone is neither a reason to flag it nor a reason to
+exempt it. Hold Doctor itself to the same correctness, safety and cost
+standard. Prioritize three kinds of evidence:
+
+- **Correctness:** a change discards an error or meaningful result, substitutes
+  a success or default value for a failure, or removes a check the surrounding
+  code relies on. Show the lost behavior, not just the presence of
+  `unwrap`, `let _`, a fallback, or a lint allowance.
+- **Performance:** a change shifts avoidable work into a hot path, repeats
+  I/O or computation, or materializes much more data than the caller uses.
+  Look for needless order-of-magnitude slowdowns (including 10–100× cases),
+  not style polish or an assumed multiplier. Claim a slowdown only from a
+  representative before/after measurement with the same inputs and equivalent
+  required behavior. Without that measurement, report the extra work as a
+  review lead, not as a timing claim.
+- **Safety:** flag concrete, locally supported evidence that an existing
+  protection or language/library guarantee was lost. Do not infer business
+  policy, claim an application is safe from a clean report, or make the separate
+  Code Security redesign a prerequisite for this release.
+
+Report what changed, where it matters, and the supporting evidence. The
+reviewer decides what to fix. Do not auto-rewrite scanned code or duplicate
+what pinned rustc, Clippy, or formatting already report.
+
+### What already works
+
+- Standalone, library and xtask use the same scanner. The default CLI reports
+  code-quality findings without editing source. Existing CI checks new findings
+  on PRs: high-confidence blockers, advisory findings and incomplete scans
+  have separate outcomes.
+- The [historical PR replay](#production-rollout-replay-actual-pr-shaped-diffs)
+  covered 16 diffs. The [snapshot and report matrix](#production-rollout-verify-report-parity-across-git-snapshots)
+  covered staged and working sources, baseline filtering, report formats and
+  entry-point parity. The [batch checkpoint](#production-rollout-verify-rule-batches-not-every-catalog-entry)
+  distinguishes executable checks from owner guidance and records worker parity.
+  Those results are evidence for their recorded revisions, not a release pass
+  on the latest revision. No fresh Product run is required for this cut.
+- The original verification and redesign notes below are historical. The
+  toolchain subsequently ran both package suites and local focused checks.
+  Do not read old environment blockers as the current status.
+
+### Release gate, in order
+
+1. **Freeze the default rule set.** Stop adding speculative checks, duplicates
+   of Clippy and formatting, and isolated polish. Until the release decision,
+   fix only confirmed defects that materially affect finding accuracy,
+   reporting, reliability or a repeatedly observed performance bottleneck.
+2. **Collect one acceptance packet on a named revision.** The maintainer runs
+   the Doctor package suite; do not trigger full repository CI for this.
+   Run a small Doctor-only or synthetic smoke covering catalog coverage,
+   CLI/xtask parity, one- versus multi-worker output, Git selection and PR
+   exit codes (0/1/2), malformed input and a representative wide source.
+   Reuse existing fixtures and historical evidence instead of replaying every
+   case or touching Product. Replay a small batch of real historical changes
+   outside Product: pair a confirmed shortcut with an equivalent valid fix or
+   intentional exception. Record what Doctor caught or missed beyond pinned
+   rustc/Clippy, what it left alone, and which claims are unverified. Keep
+   no-signal results in the plan rather than repeating the same search.
+   Record the scoped format/Clippy/remediation
+   results required by the [verification contract](#verification-contract) or
+   the exact outstanding gap. Record one comparable release-build measurement
+   (wall time and peak RSS by worker count); set a threshold only if supported
+   by the data. Keep work at the level of release blockers.
+3. **Make the go/no-go decision.** If the package suite and smoke pass, there
+   is no known blocker in scope and remaining limits are explicit, mark the
+   code-quality cut ready for internal use. Keep the existing PR gate; no
+   automatic fixes or new blocking rules. Do not mark the full redesign done.
+
+### First acceptance packet — 2026-12-20
+
+Input main: `8d5622911d0432ae06d76224215cc65bd482ed59`. Rust 1.100.1 /
+Clippy 0.1.100. This is a scoped acceptance step, not a release pass.
+
+- **Real findings beyond Clippy:** in Forms `validation.rs` at
+  `e34e8cd836c16f17b124d0d1e7872bca8981c698` the release scanner reports
+  four fixed-arity validators that collect an unbounded split first. In
+  Index admin `src/core.rs` at `8c065f548eaceb4e581e0989fcce0409afe0b639`
+  it reports two filters that normalize the same search term inside the
+  row predicate. No AST failures. The typed replay preserves the exact
+  Forms date validator and Index table filter, with only the error and
+  table-filter surroundings stubbed. Doctor reports both original shapes
+  and neither paired control (bounded split and hoisted normalization).
+  Default Clippy and the expanded `all/pedantic/nursery` profile with
+  `needless_collect`, `manual_split_once`, `iter_count`,
+  `manual_ignore_case_cmp`, `unnecessary_to_owned` and
+  `iter_overeager_cloned` did not report the same costs. The length-only
+  split/collect control still reports in Doctor and in expanded Clippy;
+  that is the [already recorded overlap](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap),
+  not new signal. No application files were edited.
+- **Cost, not style:** both pairs returned identical results for the
+  sampled inputs. Release-mode isolated medians (nine interleaved rounds)
+  on date input with 32 delimiters: 0.749 → 0.145 µs; with 4,096:
+  76.796 → 0.143 µs. A 5,000-row Index fixture with no query matches:
+  672 → 429 µs. These are local input-specific measurements, not
+  whole-application speedups. No new correctness or safety rule was
+  validated by this cost-only replay.
+- **Doctor itself:** release catalog coverage passed (220 source, 10 compiler,
+  579 owner-review entries). A synthetic 72-file, 25,200-finding report
+  produced identical JSON and Markdown with 1, 2 and 4 workers. Three runs
+  per setting recorded Doctor-only median wall time / peak RSS of
+  1.10 s / 34.7 MiB, 1.05 s / 38.0 MiB and 1.48 s / 44.5 MiB.
+  Timing varied on the shared machine; these are observations, not a
+  performance budget or evidence that more workers are slower in general.
+- **Targeted smoke:** four CLI regressions passed: PR exit codes (0/1/2),
+  Git snapshot and report parity, malformed staged UTF-8, and catalog
+  completeness. Standalone and xtask JSON matched for the typed replay.
+  The docs change passed the remediation diff and dependency checks with
+  Cargo test/Clippy steps skipped. This is not a full package-suite result.
+- **Release blockers:** Doctor-only fmt passed, but scoped Clippy with
+  warnings denied returned five errors in `discovery.rs`: four ignored
+  Git child-process cleanup results and one byte-slice lint. Review failure
+  cleanup and preserve the primary error; do not make the gate green by
+  disguising ignored results. The maintainer's full Doctor package suite
+  on the release revision is unconfirmed. Keep the rule set frozen; this
+  is a no-go for declaring acceptance complete.
+
+### Acceptance follow-up: Git batch cleanup
+
+Input main: `6e3edfb7ecb1dd26cbff74fe5f6712389d74f4ff`. Read and UTF-8 errors keep the source path and
+original cause. The failed batch is discarded; a cleanup error augments
+rather than replaces the primary error. Doctor stops the child before a
+blocking wait so that unread stdout cannot stall the failure path. If
+termination fails, a nonblocking exit check distinguishes an already
+exited child from a process that could not be stopped. Normal completion
+still closes stdin and checks the exit status before publishing a report.
+No rule, gate, application code or CI workflow changed.
+
+The five scoped Clippy failures in the packet above are resolved without
+lint suppressions. Three unit tests check live/already-exited subprocesses,
+a consumer error with a partially unread frame and preservation of the
+primary error. Three CLI regressions check staged invalid UTF-8 (no partial
+report), snapshot/report parity and staged hotspots. At this checkpoint
+the full Doctor package suite still needed verification; see the
+[release decision](#first-internal-release-decision--2026-12-20) below.
+
+### First internal release decision — 2026-12-20
+
+**Ready for internal use: code-quality scope only.** Accepted source:
+`f2fb4367c634e0893f7e6d0e08abb3f0411d60d8`. The [existing RusToK Doctor job](https://github.com/RusTokRs/RusTok/actions/runs/50614113440/job/156177052225)
+passed the full `cargo test --locked -p rustok-doctor` step and the
+separate observation-only corpus step. No workflow was triggered for this
+decision. The PR-only step was skipped on this push as expected; its
+0/1/2 behavior was exercised by the targeted PR fixture above.
+
+The accepted source contains the tested Git cleanup change
+`59fcb338aff2125895682e2b8d41b933bd9c80e2`. Between those revisions,
+Doctor, Cargo.toml, Cargo.lock, the toolchain and workflow files were
+unchanged. The scoped Clippy and smoke evidence therefore applies to
+this cut. Keep the existing PR gate and recorded rule limits; no auto-fixes,
+new rules, external publication or claim of full D00–D09 acceptance.
+
+### Post-release: leave literal split length-only to Clippy
+
+The first acceptance packet recorded this overlap, not new native signal.
+A typed replay on pinned Rust 1.100.1 / Clippy 0.1.100 confirmed the two
+direct `split(...).collect::<Vec<_>>().len()` calls with a character and
+a nonempty string delimiter. The default profile did not report them;
+the expanded profile reported both as `clippy::needless_collect`. Neither
+profile reported the fixed-arity split with separate part reads or the
+whitespace join in the same fixture.
+
+Doctor no longer duplicates those two literal length-only shapes under
+`P-RUST-INTERMEDIATE-COLLECT`. Keep the condition narrow: it does not
+remove other consumers or the fixed-arity and whitespace shapes. In a
+standalone JSON replay the original four rows became exactly two: the
+fixed-arity and whitespace findings remained at their original lines.
+Four targeted tests passed. No new compiler adapter, lint level, gate,
+application change or workflow.
+
+### Post-release: distinguish propagated errors from discarded values
+
+Input main: `ccb141408606ef46e0f8c74ad3348ba04f2a9090`. A compiled Rust fixture reproduced two false
+`P-ANTI-SWALLOW` findings: an unlabeled block whose tail propagates
+a parse error and a parenthesized propagating expression. Project the
+exact wildcard statement's offset from the AST, then recognize a tail
+`?` through only transparent wrappers. An earlier `?` followed by
+a separate fallible tail still reports. So do the first discarded call
+when a second statement shares its line, closure calls, and labeled
+blocks with alternative exits. This is not type resolution or general
+flow analysis; the malformed-source lexical fallback is unchanged.
+
+Pinned Clippy with `let_underscore_must_use` enabled reported the four
+actual `Result` discards, not the two propagating tails. That typed
+overlap is recorded in the catalog; the purpose of this change is to
+remove misleading reports, not to claim an uncovered typed check.
+Standalone JSON went from six to four findings. Six targeted tests
+(including BOM/CRLF and shared-line controls), Doctor-only formatting,
+and strict Doctor Clippy passed.
+
+### Post-release verification checkpoint — 2026-12-20
+
+The [existing Doctor job](https://github.com/RusTokRs/RusTok/actions/runs/50617831803/job/156188721614)
+ran on `d249c0cc60bacd94cfb0da5792dd5e527ad81994` after both post-release fixes above.
+The full package suite passed: **562 passed, zero failed, six ignored**.
+Both new regressions passed by name, and the separate selected-corpus
+step passed. The PR-only step was skipped on push; this verifies the
+Doctor package, not the overall repository workflow. Nothing was rerun
+for this checkpoint. The original internal release decision remains
+pinned to `f2fb4367`.
+
+**Next step: maintain the released scope.** Reuse this evidence when the
+Doctor sources, dependency inputs and workflow are unchanged. Fix confirmed
+wrong findings, missed material findings, or reliability regressions in
+batches, each with a concrete case and a negative control. For uncovered
+performance candidates, compare equivalent behavior under pinned Clippy
+and measure representative input; do not introduce a new native rule on
+a synthetic-only witness. Do not reopen known compiler overlaps, no-signal
+checks, or deferred contract migrations. No fresh Product run is needed.
+
+### Maintenance: preserve the branch boundary in discard review
+
+Input main: `9ea75e4ccebeb74d628df19320d2e1882e7d1a42`. A compiled Rust
+replay showed false `P-ANTI-SWALLOW` findings on `if/else`, `match`,
+and nested mixed branches whose every tail propagates. Apply the existing
+syntax-backed tail check to every explicit branch, with a shared budget
+of 64 expression visits; absent else branches, unsupported or attributed
+shapes, and exhausted budgets do not suppress a finding. If one branch
+returns a separate unhandled `Result`, the finding stays. The existing
+malformed-source fallback, compiler-overlap decision and report gates are
+unchanged. JSON went from five findings to the two actual typed discards,
+which opt-in Clippy already reports. Six targeted tests passed, including
+the shared-budget case. No application source or CI configuration changed.
+
+### Deferred, not release blockers
+
+The D01–D03 binding/CFG/data-flow machinery has internal slices and focused
+evidence, not a complete replacement for the shipped scanner. D04–D05 rule
+migrations and product-contract checks remain deferred absent the required
+evidence and stable owner contracts. D06–D08 Code Security is a separate
+initiative. D00.3 and D09 track broader acceptance and performance evidence;
+close only the parts actually verified, not the entire phases by implication.
+
 ## Resume here
 
 - Active scope: **code quality only**. Apply the
   [current scope decision](#scope-decision-code-quality-only) before choosing
-  work from this plan. Keep existing historical evidence. Contract-dependent
-  migrations and experiments are deferred; this does not close their gates.
-- D00.1, D00.2 and D00.4 recorded; D00.3 remains blocked on a checkout/toolchain
-  for real report and performance evidence. D00 is not fully verified.
+  work from this plan. The default scanner is in internal maintenance;
+  start with the [post-release verification checkpoint](#post-release-verification-checkpoint--2026-12-20).
+  Contract-dependent migrations and experiments remain deferred.
+- D00.1, D00.2 and D00.4 are recorded. The internal release has scoped
+  parity and benchmark evidence above, but the wider D00.3 acceptance
+  remains incomplete. The older execution-environment blockers below are
+  historical; they are not the current release status.
 - D01.1 implementation slice: binding table and bounded single-root Syn
   traversal implemented with unit fixtures (not executed). Local paths,
   parameters, receiver, let/let-else, for/match/if-let/while-let and conditional

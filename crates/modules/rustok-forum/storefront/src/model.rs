@@ -282,6 +282,10 @@ pub struct ForumTopicDetail {
     #[serde(rename = "bodyPlainText")]
     pub body_plain_text: String,
     pub status: String,
+    #[serde(rename = "solutionReplyId")]
+    pub solution_reply_id: Option<String>,
+    #[serde(default, rename = "canManageSolution")]
+    pub can_manage_solution: bool,
     #[serde(default, rename = "tagTerms")]
     pub tag_terms: Vec<ForumTopicTag>,
     #[serde(rename = "isPinned")]
@@ -315,6 +319,8 @@ pub struct ForumReplyDetail {
     pub status: String,
     #[serde(rename = "parentReplyId")]
     pub parent_reply_id: Option<String>,
+    #[serde(rename = "isSolution")]
+    pub is_solution: bool,
     #[serde(rename = "createdAt")]
     pub created_at: String,
     #[serde(rename = "updatedAt")]
