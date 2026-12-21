@@ -240,6 +240,22 @@ proved that every touched file was restored or removed. This is build-time
 selection and runtime registration evidence, not per-tenant activation,
 revocation in flight, incompatible provider handling or projection execution.
 
+**P5 generated tenant-admission evidence, 2026-12-21.**
+The embedded public reader rechecks current tenant discovery and Channel
+admission after the provider finishes, before returning its result or
+continuation. The owner's direct public detail also checks tenant discovery
+again after its read. The `--public-cache-only` matrix passed both generated
+modules without manual changes (16 tests, SQLite and PostgreSQL 18.7),
+source snapshot `5d7d4fedc0406d32d5cdb3b8350fdf91727500e9f01396891abc873fd264cd8a`.
+The fixture paused the Index, Search and opted-in Cache results, disabled
+one tenant through the Modules lifecycle owner, then released the results.
+The affected storefront returned no records, pagination flag or cursor.
+New reads for that tenant did not call the provider; the other tenant's
+public reads and the original tenant's authorized owner reads still worked.
+The pause uses embedded provider fixtures and a real tenant settings reader.
+This does not cover standalone admission, a mounted client, or mandatory
+and incompatible provider selection.
+
 **Acceptance for newly generated modules**
 
 - [ ] Gate 2. Compare both CLI aliases and their dry-run diffs. Apply the

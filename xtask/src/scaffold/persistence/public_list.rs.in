@@ -86,9 +86,14 @@ impl PublicRecordReader {
             if first > 50 {
                 return Err(invalid_search());
             }
-            return self
+            let result = self
                 .search(request, term, first as usize, offset as usize, transport)
                 .await;
+            return if self.available(tenant, request).await? {
+                result
+            } else {
+                Ok(PublicRecordPage::default())
+            };
         }
 
         let index = self.index.as_ref().ok_or_else(unavailable)?;
@@ -104,17 +109,22 @@ impl PublicRecordReader {
                 first,
                 after,
             })
-            .await
-            .map_err(|error| match error {
-                PublicLocalizedBrowseError::InvalidCursor => PortError::validation(
-                    "__SLUG__.public_records.invalid_cursor",
-                    "Invalid continuation cursor",
-                ),
-                PublicLocalizedBrowseError::InvalidPage(error) => {
-                    PortError::validation("__SLUG__.public_records.invalid_page", error.to_string())
-                }
-                PublicLocalizedBrowseError::Unavailable => unavailable(),
-            })?;
+            .await;
+        // A provider can finish after the tenant or Channel loses admission.
+        // Never expose a result (including its continuation) from that read.
+        if !self.available(tenant, request).await? {
+            return Ok(PublicRecordPage::default());
+        }
+        let page = page.map_err(|error| match error {
+            PublicLocalizedBrowseError::InvalidCursor => PortError::validation(
+                "__SLUG__.public_records.invalid_cursor",
+                "Invalid continuation cursor",
+            ),
+            PublicLocalizedBrowseError::InvalidPage(error) => {
+                PortError::validation("__SLUG__.public_records.invalid_page", error.to_string())
+            }
+            PublicLocalizedBrowseError::Unavailable => unavailable(),
+        })?;
         Ok(PublicRecordPage {
             items: page
                 .items
@@ -138,7 +148,7 @@ impl PublicRecordReader {
         if id.is_nil() || !self.available(tenant, request).await? {
             return Ok(None);
         }
-        match read_published(
+        let result = read_published(
             self.runtime.db(),
             self.cache.as_ref(),
             tenant.id,
@@ -146,8 +156,11 @@ impl PublicRecordReader {
             &request.locale,
             None,
         )
-        .await
-        {
+        .await;
+        if !self.available(tenant, request).await? {
+            return Ok(None);
+        }
+        match result {
             Ok(view) => Ok(Some(PublicRecord {
                 id: view.id,
                 title: view.title,

@@ -1,0 +1,299 @@
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+use __OWNER__::{
+    __ENTITY__Service, PublicRecordPage, PublicRecordReader, StorefrontSearchTransport,
+};
+use rustok_api::{HostRuntimeContext, PortError, RequestContext, Resource, TenantContext};
+use rustok_cache_ports::{
+    CacheResult,
+    public_record::{
+        PublicRecordCacheKey, PublicRecordCachePort, PublicRecordLoader,
+        SharedPublicRecordCachePort,
+    },
+};
+use rustok_channel_ports::ChannelPublicModuleReadPort;
+use rustok_core::SecurityContext;
+use rustok_index_ports::public_localized_browse::{
+    PublicLocalizedBrowseError, PublicLocalizedBrowsePage, PublicLocalizedBrowsePort,
+    PublicLocalizedBrowseRequest, PublicLocalizedTitle, SharedPublicLocalizedBrowsePort,
+};
+use rustok_modules::{
+    DatabaseStaticModuleSettingsReader, ModuleCommandContext, ModuleLifecycleDbWriter,
+    ModuleLifecycleSettingsCommand, ModuleLifecycleToggleCommand, ModuleSettingSpec,
+    normalize_module_settings,
+};
+use rustok_search_ports::public_query::{
+    PublicRankedHit, PublicRankedPage, PublicRankedSearchPort, PublicRankedSearchRequest,
+    SharedPublicRankedSearchPort,
+};
+use sea_orm::DatabaseConnection;
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+use uuid::Uuid;
+
+use super::{
+    fixtures,
+    search::{FixtureChannel, PUBLIC_CHANNEL},
+};
+
+const SLUG: &str = "__SLUG__";
+
+struct HeldRead {
+    tenant: Uuid,
+    record: Uuid,
+    other_record: Uuid,
+    arrived: Notify,
+    release: Notify,
+    cache: SharedPublicRecordCachePort,
+}
+
+impl HeldRead {
+    async fn result_id(&self, tenant: Uuid) -> Uuid {
+        if tenant == self.tenant {
+            self.arrived.notify_one();
+            self.release.notified().await;
+            self.record
+        } else {
+            self.other_record
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl PublicLocalizedBrowsePort for HeldRead {
+    async fn browse(
+        &self,
+        request: PublicLocalizedBrowseRequest,
+    ) -> Result<PublicLocalizedBrowsePage, PublicLocalizedBrowseError> {
+        Ok(PublicLocalizedBrowsePage {
+            items: vec![PublicLocalizedTitle {
+                id: self.result_id(request.tenant_id).await,
+                title: "Published".into(),
+            }],
+            has_more: true,
+            next_cursor: Some("fixture-continuation".into()),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl PublicRankedSearchPort for HeldRead {
+    async fn search(
+        &self,
+        request: PublicRankedSearchRequest<'_>,
+    ) -> Result<PublicRankedPage, PortError> {
+        Ok(PublicRankedPage {
+            items: vec![PublicRankedHit {
+                id: self.result_id(request.tenant_id).await,
+                title: "Published".into(),
+            }],
+            has_more: true,
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl PublicRecordCachePort for HeldRead {
+    async fn load(
+        &self,
+        key: PublicRecordCacheKey<'_>,
+        loader: PublicRecordLoader<'_>,
+    ) -> CacheResult<Value> {
+        let result = self.cache.load(key, loader).await?;
+        self.result_id(key.tenant_id).await;
+        Ok(result)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Read {
+    Browse,
+    Search,
+    Detail,
+}
+
+impl Read {
+    async fn execute(
+        self,
+        reader: &PublicRecordReader,
+        tenant: Uuid,
+        id: Uuid,
+    ) -> PublicRecordPage {
+        let scope = RequestContext {
+            tenant_id: tenant,
+            user_id: None,
+            channel_id: Some(PUBLIC_CHANNEL),
+            channel_slug: Some("fixture".into()),
+            channel_resolution_source: None,
+            locale: "en".into(),
+            correlation_id: Uuid::new_v4().to_string(),
+        };
+        let tenant = TenantContext {
+            id: tenant,
+            slug: "fixture".into(),
+            name: "Fixture".into(),
+            domain: None,
+            settings: json!({}),
+            default_locale: "en".into(),
+            is_active: true,
+        };
+        match self {
+            Self::Detail => PublicRecordPage {
+                items: reader
+                    .get(&tenant, &scope, id)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+            Self::Browse | Self::Search => reader
+                .list(
+                    &tenant,
+                    &scope,
+                    1,
+                    None,
+                    matches!(self, Self::Search).then_some("Published"),
+                    None,
+                    StorefrontSearchTransport::NativeServer,
+                )
+                .await
+                .unwrap(),
+        }
+    }
+}
+
+pub(super) async fn assert_revoked_reads(
+    db: &DatabaseConnection,
+    writer: &ModuleLifecycleDbWriter<'_>,
+    schema: &HashMap<String, ModuleSettingSpec>,
+    tenant: Uuid,
+    record: Uuid,
+    other: Uuid,
+) {
+    let actor = Uuid::new_v4();
+    let context = |tenant| ModuleCommandContext {
+        actor_id: actor,
+        tenant_id: Some(tenant),
+        trace_id: "scaffold:admission".into(),
+        correlation_id: Uuid::new_v4(),
+        idempotency_key: Uuid::new_v4(),
+    };
+    let toggle = |tenant, revision, enabled| ModuleLifecycleToggleCommand {
+        tenant_id: tenant,
+        module_slug: SLUG.into(),
+        enabled,
+        context: context(tenant),
+        expected_revision: revision,
+    };
+    let before = writer.static_tenant_module_view(other, SLUG).await.unwrap();
+    let opt_in = writer
+        .update_static_normalized_settings(ModuleLifecycleSettingsCommand {
+            tenant_id: other,
+            module_slug: SLUG.into(),
+            settings: normalize_module_settings(
+                SLUG,
+                schema,
+                json!({ "__PUBLIC_DISCOVERY_KEY__": true }),
+            )
+            .unwrap(),
+            context: context(other),
+            expected_revision: before.revision.try_into().unwrap(),
+            expected_enabled: None,
+            expected_settings: None,
+        })
+        .await
+        .unwrap();
+    writer
+        .toggle(toggle(other, opt_in.revision, true))
+        .await
+        .unwrap();
+
+    let security = SecurityContext::system();
+    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts, fixtures::event_writer(db));
+    let draft = owner
+        .create(other, &security, fixtures::title("en", "Other tenant"))
+        .await
+        .unwrap();
+    owner
+        .set_publication(other, &security, draft.id, draft.revision, true, "en")
+        .await
+        .unwrap();
+    let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
+    let channel: Arc<dyn ChannelPublicModuleReadPort> = Arc::new(FixtureChannel);
+
+    for operation in [Read::Browse, Read::Search, Read::Detail] {
+        // With cache opted out, the native detail route does not call this fixture port.
+        if matches!(operation, Read::Detail) && !__PUBLIC_CACHE_ENABLED__ {
+            continue;
+        }
+        let current = writer
+            .static_tenant_module_view(tenant, SLUG)
+            .await
+            .unwrap();
+        let enabled = writer
+            .toggle(toggle(tenant, current.revision.try_into().unwrap(), true))
+            .await
+            .unwrap();
+        let (cache, _) = fixtures::public_cache("scaffold-admission").await;
+        let gate = Arc::new(HeldRead {
+            tenant,
+            record,
+            other_record: draft.id,
+            arrived: Notify::new(),
+            release: Notify::new(),
+            cache,
+        });
+        let index: SharedPublicLocalizedBrowsePort = gate.clone();
+        let search: SharedPublicRankedSearchPort = gate.clone();
+        let cache: SharedPublicRecordCachePort = gate.clone();
+        let host = HostRuntimeContext::new(db.clone())
+            .with_shared_value(channel.clone())
+            .with_shared_value(index)
+            .with_shared_value(search)
+            .with_shared_value(cache);
+        let reader = PublicRecordReader::from_runtime(&host, settings.clone());
+        let revoke = async {
+            gate.arrived.notified().await;
+            writer
+                .toggle(toggle(tenant, enabled.revision, false))
+                .await
+                .unwrap();
+            gate.release.notify_one();
+        };
+        let (response, ()) = tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::join!(operation.execute(&reader, tenant, record), revoke)
+        })
+        .await
+        .expect("read should wait for revocation in the provider");
+        assert!(
+            response.items.is_empty(),
+            "{operation:?} exposed a revoked record"
+        );
+        assert!(!response.has_more);
+        assert!(response.next_cursor.is_none());
+        let disabled = tokio::time::timeout(
+            Duration::from_secs(2),
+            operation.execute(&reader, tenant, record),
+        )
+        .await
+        .expect("a disabled tenant must not enter the provider");
+        assert!(disabled.items.is_empty());
+        let other_response = operation.execute(&reader, other, draft.id).await;
+        assert_eq!(
+            other_response
+                .items
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            [draft.id]
+        );
+        assert!(
+            owner
+                .get(tenant, &security, record, "en", None)
+                .await
+                .unwrap()
+                .published
+        );
+    }
+}

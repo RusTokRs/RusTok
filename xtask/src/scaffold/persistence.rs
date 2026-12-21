@@ -284,6 +284,10 @@ pub(super) fn render(
             include_str!("persistence/tests/discovery.rs.in"),
         ),
         (
+            "tests/record/admission.rs",
+            include_str!("persistence/tests/admission.rs.in"),
+        ),
+        (
             "tests/record/lifecycle.rs",
             include_str!("persistence/tests/lifecycle.rs.in"),
         ),

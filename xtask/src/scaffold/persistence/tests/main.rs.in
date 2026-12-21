@@ -1,5 +1,7 @@
 //! Public record integration tests, grouped by the owner behavior under test.
 
+#[cfg(feature = "graphql")]
+mod admission;
 mod discovery;
 mod fixtures;
 // __GRAPHQL_TEST_MODULE__
