@@ -231,9 +231,10 @@ mod materialized_relation {
     use rustok_index::{
         CursorValidationError, IndexModule, IndexProjectedValue, IndexQueryExecutionError,
         IndexQueryItem, IndexQueryPage, IndexQueryPort, IndexRelationIdentity,
-        MutationApplyOutcome, MutationDelivery, PostgresIndexQueryAdmissionCatalog,
-        PostgresMutationStore, PostgresQueryBuildError, PostgresQueryEntityAdmission,
-        PostgresQueryPageBuildError, PostgresSchemaRegistrationStore,
+        MutationApplyOutcome, MutationDelivery, PersistedSchemaReadinessFailure,
+        PostgresIndexQueryAdmissionCatalog, PostgresMutationStore, PostgresQueryBuildError,
+        PostgresQueryEntityAdmission, PostgresQueryPageBuildError, PostgresSchemaRegistrationStore,
+        SchemaRegistrationError, SharedIndexQueryRuntime, SourceRefreshBatchError,
         materialize_postgres_index_query_runtime,
     };
     use rustok_index_ports::{IndexRecord, derive_index_schema_source_event_id};
@@ -261,11 +262,12 @@ mod materialized_relation {
         let scoped = namespace.clone();
         let result = tokio::spawn(async move {
             let mut options = ConnectOptions::new(url);
-            options.min_connections(1).max_connections(1);
-            let db = Database::connect(options).await?;
-            db.execute_unprepared(&format!("SET search_path TO {scoped}"))
-                .await?;
-            verify(&db).await
+            options
+                .min_connections(1)
+                .max_connections(1)
+                .set_schema_search_path(scoped);
+            let db = Database::connect(options.clone()).await?;
+            verify(&db, options).await
         })
         .await;
         control
@@ -346,7 +348,7 @@ mod materialized_relation {
         assert_eq!(page.next_cursor.is_some(), more);
     }
 
-    async fn verify(db: &DatabaseConnection) -> TestResult {
+    async fn verify(db: &DatabaseConnection, options: ConnectOptions) -> TestResult {
         db.execute_unprepared(
             "CREATE TABLE tenants (id UUID PRIMARY KEY);
              CREATE TABLE fixture_supplier_admission (
@@ -476,7 +478,7 @@ mod materialized_relation {
         assert!(matches!(read(None).await, Err(ReadError::Denied)));
         let allowed = read(Some(TENANT)).await?;
         assert_eq!((allowed.offers, allowed.total), (vec![(OFFER, 25)], 2));
-        assert!(allowed.next.is_some());
+        let original_cursor = allowed.next.expect("another admitted offer");
 
         // The richer relation query is deliberately a trusted host-only probe.
         let linked = FieldPath::linked([LinkName::new("dispatch_profile")?], FieldName::new("id")?);
@@ -570,6 +572,193 @@ mod materialized_relation {
         assert_eq!(
             (remaining.offers, remaining.total, remaining.next),
             (vec![(SECOND, 35)], 1, None)
+        );
+        verify_supersession(
+            db,
+            options,
+            &offer,
+            &profile,
+            original,
+            (&port, original_cursor),
+        )
+        .await
+    }
+    fn compose_version(
+        db: &DatabaseConnection,
+        offer: &IndexSchema,
+        profile: &IndexSchema,
+    ) -> Result<SharedIndexQueryRuntime, Box<dyn std::error::Error + Send + Sync>> {
+        let mut extensions = register_schemas([offer.clone(), profile.clone()]);
+        let schemas = materialize_index_schema_registry(&extensions)?.expect("published schemas");
+        extensions.insert(schemas);
+        let mut catalog = PostgresIndexQueryAdmissionCatalog::new();
+        catalog.register(
+            OWNER,
+            offer.reference.clone(),
+            PostgresQueryEntityAdmission::new(
+                "EXISTS (SELECT 1 FROM fixture_supplier_admission a
+                  WHERE a.tenant_id = {{entity}}.tenant_id AND a.kind = 'offer'
+                    AND a.entity_id = {{entity}}.entity_id
+                    AND a.active AND a.revision = {{entity}}.source_version)",
+            )?,
+        )?;
+        extensions.insert(catalog);
+        Ok(
+            materialize_postgres_index_query_runtime(&mut extensions, db.clone())?
+                .expect("selected read runtime"),
+        )
+    }
+
+    async fn verify_supersession(
+        db: &DatabaseConnection,
+        options: ConnectOptions,
+        offer: &IndexSchema,
+        profile: &IndexSchema,
+        original: &IndexRecord,
+        previous: (&dyn IndexQueryPort, String),
+    ) -> TestResult {
+        let (old_port, old_cursor) = previous;
+        let registrations = PostgresSchemaRegistrationStore::new(db.clone());
+        let store = PostgresMutationStore::new(db.clone());
+        let mut newer = offer.clone();
+        newer.reference.version = SchemaVersion::new(2);
+        // Model a compatible additive release without changing the portable v1 fixture.
+        let mut optional = newer.fields[0].clone();
+        optional.name = FieldName::new("dispatch_window_minutes")?;
+        optional.nullable = true;
+        newer.fields.push(optional);
+        let both_versions = register_schemas([offer.clone(), newer.clone(), profile.clone()]);
+        let schemas = materialize_index_schema_registry(&both_versions)?.expect("both versions");
+        let registry = schemas.registry();
+
+        // Stage and materialize v2 without retiring or rewriting v1.
+        registrations.register(TENANT, &newer).await?;
+        let mut v2 = original.clone();
+        v2.key.schema = newer.reference.clone();
+        v2.source_version = 2;
+        let current = upsert(v2.clone());
+        store.apply(registry, &current).await?;
+        let mut second = v2.clone();
+        second.key.entity_id = SECOND;
+        second
+            .fields
+            .insert(FieldName::new("dispatch_minutes")?, IndexValue::Integer(35));
+        let current_second = upsert(second.clone());
+        store.apply(registry, &current_second).await?;
+
+        let before =
+            dispatchable_offers(old_port, Some(TENANT), &offer.reference, 35, 1, None).await?;
+        assert_eq!((before.offers, before.total), (vec![(SECOND, 35)], 1));
+
+        // Two separate connections try promotion and an incompatible redeclaration.
+        let peer = Database::connect(options.clone()).await?;
+        let peer_registrations = PostgresSchemaRegistrationStore::new(peer.clone());
+        let mut conflicting = newer.clone();
+        conflicting.fields[0].filterable = false;
+        let (promote, reject) = tokio::join!(
+            registrations.register_current(TENANT, &newer),
+            peer_registrations.register(TENANT, &conflicting),
+        );
+        assert_eq!(promote?.retired_schema_count(), 1);
+        assert!(
+            matches!(reject, Err(SchemaRegistrationError::VersionConflict { reference })
+            if reference == newer.reference)
+        );
+
+        assert!(matches!(
+            dispatchable_offers(old_port, Some(TENANT), &offer.reference, 35, 1, Some(old_cursor.clone())).await,
+            Err(ReadError::Index(IndexQueryExecutionError::SchemaNotReady {
+                reference, reason: PersistedSchemaReadinessFailure::Inactive,
+            })) if reference == offer.reference
+        ));
+        assert!(
+            matches!(registrations.register_current(TENANT, offer).await,
+            Err(SchemaRegistrationError::NonMonotonicVersion { latest, attempted, .. })
+                if latest == newer.reference.version && attempted == offer.reference.version)
+        );
+
+        // A pending v1 source refresh cannot use retirement to acknowledge or
+        // change the active route. Its already delivered v1 receipt survives.
+        let mut late = original.clone();
+        late.source_version = 2;
+        let late = upsert(late);
+        assert!(matches!(
+            store.persist_source_refresh_batch(
+                registry, TENANT, offer, OWNER, vec![late.mutation().clone()],
+            ).await,
+            Err(SourceRefreshBatchError::Schema(SchemaRegistrationError::SchemaRetired(reference)))
+                if reference == offer.reference
+        ));
+        assert!(!store.has_terminal_delivery(&late).await?);
+        assert!(
+            store
+                .has_terminal_delivery(&upsert(original.clone()))
+                .await?
+        );
+
+        set_admission(db, &v2, 2, true).await?;
+        set_admission(db, &second, 2, true).await?;
+        let v2_port = compose_version(&peer, &newer, profile)?;
+        assert!(matches!(
+            dispatchable_offers(
+                &v2_port,
+                Some(TENANT),
+                &newer.reference,
+                35,
+                1,
+                Some(old_cursor)
+            )
+            .await,
+            Err(ReadError::Index(IndexQueryExecutionError::Build(
+                PostgresQueryPageBuildError::Query(PostgresQueryBuildError::Cursor(
+                    CursorValidationError::QueryFingerprintMismatch
+                ))
+            )))
+        ));
+        let first =
+            dispatchable_offers(&v2_port, Some(TENANT), &newer.reference, 35, 1, None).await?;
+        assert_eq!((first.offers, first.total), (vec![(OFFER, 25)], 2));
+        let current_cursor = first.next.expect("second v2 offer");
+
+        // Model host removal by omitting the selected binding in a fresh
+        // composition. This is not a package-manager drain or trust decision.
+        drop(v2_port);
+        peer.close().await?;
+        let restarted = Database::connect(options).await?;
+        let mut omitted = ModuleRuntimeExtensions::default();
+        assert!(materialize_index_source_registry(&omitted)?.is_none());
+        assert!(
+            materialize_postgres_index_query_runtime(&mut omitted, restarted.clone())?.is_none()
+        );
+        let retained = PostgresMutationStore::new(restarted.clone());
+        assert!(retained.has_terminal_delivery(&current).await?);
+        assert!(retained.has_terminal_delivery(&current_second).await?);
+        let row = restarted.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT count(*) AS retained FROM index_entities
+              WHERE tenant_id = $1 AND module_name = $2 AND entity_name = 'offer' AND schema_version = 1",
+            [TENANT.into(), OWNER.into()],
+        )).await?.expect("retained row count");
+        assert_eq!(row.try_get::<i64>("", "retained")?, 3);
+
+        let rebound = compose_version(&restarted, &newer, profile)?;
+        assert!(matches!(
+            dispatchable_offers(
+                &rebound,
+                None,
+                &newer.reference,
+                35,
+                1,
+                Some(current_cursor)
+            )
+            .await,
+            Err(ReadError::Denied)
+        ));
+        let fresh =
+            dispatchable_offers(&rebound, Some(TENANT), &newer.reference, 35, 50, None).await?;
+        assert_eq!(
+            (fresh.offers, fresh.total, fresh.next),
+            (vec![(OFFER, 25), (SECOND, 35)], 2, None)
         );
         Ok(())
     }

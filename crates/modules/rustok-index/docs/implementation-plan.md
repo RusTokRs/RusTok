@@ -460,7 +460,7 @@ showed no Index runtime, SeaORM or SQLx dependency. M9.6 remains open.
 | 2. Prove portable source inputs | Reuse the existing ports package for portable Index contributions. Keep owner-specific commands and results in owner ports. Review which logical query inputs genuinely need publication. | The source-build smoke test below passed in a separate workspace without the Index runtime, host, or database drivers. A versioned release input and independent author repeat remain open. |
 | 3. Bind through the host | Authenticate and authorize the provider. Validate namespace ownership, supported versions, schema fingerprints, link targets, cardinality, operation scope and conflicts before registration. Bind the existing registries through trusted composition. | The co-located host test below binds the fixture relation and rejects incompatible declarations. External package authentication and activation still require the independent trial. |
 | 4. Execute the operation | Use the same typed entry point and planning rules as a built-in provider. Keep strategy selection, SQL compilation, storage and operator commands internal. For materialized testing use disposable data with explicit delivery and replay. | The co-located host runs the bounded reference and the supplier relation probe on PostgreSQL, checking page, count, continuation, denial, current revision and withdrawal. The independent package must still execute the authorized operation. |
-| 5. Upgrade and withdraw | Verify supported schema changes and explicit rejection of incompatible releases. Stop new reads, fence stale continuations and preserve replay, delete, identity and retention obligations. | Exercise concurrent updates, removal, restart and re-registration. No stale visibility, lost required changes, privilege carryover or implicit data deletion. |
+| 5. Upgrade and withdraw | Verify supported schema changes and explicit rejection of incompatible releases. Stop new reads, fence stale continuations and preserve replay, delete, identity and retention obligations. | The co-located host rehearsal below covers version promotion, conflicting registration, late refresh refusal, cursor fencing and retained data after recomposition. Actual package removal, drain, restart and publisher re-admission remain required. |
 
 **Reference operation: `dispatchable_offers`.** One trusted native host
 consumer reads one tenant's active offers with dispatch time at most
@@ -530,6 +530,19 @@ did not restore it. The bounded `dispatchable_offers` operation still rejects a
 missing read grant, returns only offer ID and minutes, and drops a withdrawn
 offer from both rows and count. The external package's own authorized consumer
 and install/update/withdrawal lifecycle remain unverified.
+
+The host regression also rehearsed an additive v2 on PostgreSQL 18.7 (both
+native suites: 9/9). Staging and filling v2 did not change v1 reads. Promotion
+retired v1 while a concurrent same-version contract conflict was rejected.
+The retired route refused reads, rollback activation and a delayed source
+refresh; the delayed refresh got no terminal receipt. A v1 continuation
+was refused by v2. Reopening the database connection with the supplier
+omitted published neither its source nor a query runtime and retained
+historical rows and exact delivery receipts. Rebinding the v2 read runtime
+did not restore a read grant; an explicitly granted fresh read returned the
+retained v2 rows. This exercises the trusted host and Index storage only.
+The separate-package trial still needs a real upgrade, drain, restart,
+revocation and publisher re-admission without supplier-specific host edits.
 
 - [ ] Run the [external package procedure](../../../../docs/backend/module-backend-verification.md#external-contract-evidence)
       and publish the fixture revision, dependency graph, changed files,
