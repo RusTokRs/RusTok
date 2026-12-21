@@ -516,8 +516,13 @@ Native runtime owner identity for {title}. No business API is published yet.
         } else {
             ""
         };
+        let search_transport = if opts.has_embedded_projections() {
+            "#[cfg(feature = \"storefront\")]\npub use rustok_search_ports::public_query::StorefrontSearchTransport;\n"
+        } else {
+            ""
+        };
         format!(
-            "{admin}#[cfg(feature = \"storefront\")]\npub use services::{{PublicRecord, PublicRecordPage, PublicRecordReader}};\n#[cfg(feature = \"storefront\")]\npub use rustok_search_ports::public_query::StorefrontSearchTransport;\n\n#[cfg(feature = \"graphql\")]\npub mod graphql;\n\n"
+            "{admin}#[cfg(feature = \"storefront\")]\npub use services::{{PublicRecord, PublicRecordPage, PublicRecordReader}};\n{search_transport}\n#[cfg(feature = \"graphql\")]\npub mod graphql;\n\n"
         )
     } else {
         String::new()
@@ -924,6 +929,7 @@ mod tests {
                 .unwrap()
         };
         assert!(!source("Cargo.toml").contains("rustok-search"));
+        assert!(!source("src/lib.rs").contains("StorefrontSearchTransport"));
         assert!(source("src/domain/mod.rs").contains("MAX_LOCALIZED_COPIES: usize = 32;"));
         assert!(!source("src/domain/mod.rs").contains("rustok_search"));
         assert!(source("src/module.rs").contains("Resource::Posts, Action::List"));

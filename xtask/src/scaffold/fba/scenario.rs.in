@@ -272,6 +272,8 @@ async fn delegated_retry_after_rollback(
     tenant: Uuid,
 ) {
     use __OWNER___ports::{AdminOperation, AdminResult};
+    use rustok_outbox_storage::SysEvents;
+    use sea_orm::PaginatorTrait;
 
     let user = Uuid::new_v4();
     let request = |operation: &AdminOperation| {
@@ -287,10 +289,26 @@ async fn delegated_retry_after_rollback(
         id: draft.id, revision: draft.revision, published: true, locale: "en".into(),
     });
     let attempt = request(&publish);
-    db.execute_unprepared(
-        "CREATE TRIGGER fixture_outbox_unavailable BEFORE INSERT ON sys_events
-         BEGIN SELECT RAISE(ABORT, 'fixture outbox failure'); END",
-    ).await.unwrap();
+    let before = SysEvents::find().count(db).await.unwrap();
+    let remove_trigger = match db.get_database_backend() {
+        DbBackend::Sqlite => {
+            db.execute_unprepared(
+                "CREATE TRIGGER fixture_outbox_unavailable BEFORE INSERT ON sys_events
+                 BEGIN SELECT RAISE(ABORT, 'fixture outbox failure'); END",
+            ).await.unwrap();
+            "DROP TRIGGER fixture_outbox_unavailable"
+        }
+        DbBackend::Postgres => {
+            db.execute_unprepared(
+                "CREATE FUNCTION fixture_outbox_unavailable() RETURNS trigger LANGUAGE plpgsql AS $$
+                 BEGIN RAISE EXCEPTION 'fixture outbox failure'; END $$;
+                 CREATE TRIGGER fixture_outbox_unavailable BEFORE INSERT ON sys_events
+                 FOR EACH ROW EXECUTE FUNCTION fixture_outbox_unavailable()",
+            ).await.unwrap();
+            "DROP TRIGGER fixture_outbox_unavailable ON sys_events"
+        }
+        _ => panic!("unsupported fixture database"),
+    };
     let error = admin.execute_admin(attempt.clone(), publish.clone()).await.unwrap_err();
     assert_eq!(error.kind, PortErrorKind::Unavailable);
     assert!(error.retryable);
@@ -298,11 +316,16 @@ async fn delegated_retry_after_rollback(
     let AdminResult::Record(current) = admin.execute_admin(request(&read), read).await.unwrap()
         else { panic!("expected an owner record") };
     assert_eq!(current, draft);
-    db.execute_unprepared("DROP TRIGGER fixture_outbox_unavailable").await.unwrap();
-    let AdminResult::Record(recovered) = admin.execute_admin(attempt, publish).await.unwrap()
+    assert_eq!(SysEvents::find().count(db).await.unwrap(), before);
+    db.execute_unprepared(remove_trigger).await.unwrap();
+    let AdminResult::Record(recovered) = admin.execute_admin(attempt.clone(), publish.clone()).await.unwrap()
         else { panic!("expected retry to commit") };
     assert!(recovered.published);
     assert_eq!(recovered.revision, draft.revision + 1);
+    let AdminResult::Record(replayed) = admin.execute_admin(attempt, publish).await.unwrap()
+        else { panic!("expected retry receipt") };
+    assert_eq!(replayed, recovered);
+    assert_eq!(SysEvents::find().count(db).await.unwrap(), before + 1);
 }
 // @end-publication
 
@@ -414,7 +437,9 @@ async fn separate_process_and_embedded_share_the_record_contract() {
         let base = remote(&address, actor, ADMIN_TOKEN);
         let denied = base.execute(context(actor, remote_tenant, Uuid::new_v4()), read(record)).await.unwrap_err();
         assert_eq!(denied.kind, PortErrorKind::Forbidden);
-        delegated_admin(&delegated(ADMIN_TOKEN), &remote_db, remote_tenant).await;
+        let admin = delegated(ADMIN_TOKEN);
+        delegated_admin(&admin, &remote_db, remote_tenant).await;
+        delegated_retry_after_rollback(&admin, &remote_db, remote_tenant).await;
     }
     // @end-publication
 }

@@ -58,8 +58,8 @@ Apply the following checks within gates 2–4 as affected contracts change.
 | Identity and `--local-records` | Neither preview creates a ports package or a service. | Keep these controls minimal. No fictitious consumer, permission, endpoint or empty contract. |
 | Embedded owner publishing a typed operation | At this baseline, the [renderer](../src/scaffold/fba.rs) emitted the record contract together with the service. | P1 localized records: `--local-records --fba-resource <Variant> --fba-embedded` emits only the portable contract and embedded adapter. DTOs, errors, checks and owner logic are shared with the service profile. No duplicate module identity. |
 | Embedded publication | The [manifest renderer](../src/scaffold/backend.rs) previously linked the Cache, Search and Index runtimes. | The [public reader](../src/scaffold/persistence/public_list.rs.in) uses the Index port for exact-locale title pages (1/1 PostgreSQL profile) and the Search port for ranked pages (1/1 PostgreSQL profile, plus SSR compilation). Public detail uses the [Cache-owned port](../../crates/modules/rustok-cache/ports/README.md#embedded-public-record-cache); the explicit opt-in controls storefront use without changing owner admission (2/2 SQLite and PostgreSQL profiles). |
-| Transactional publication | At the baseline the [template](../src/scaffold/persistence/publication.rs.in) called `OutboxEventWriter` directly. | The embedded publication profile now receives the [selected Events writer](../../docs/architecture/event-flow-contract.md) from the host and appends the distinct Index and Search refreshes in the owner transaction. The generated embedded owner passed 1/1 PostgreSQL/Iggy profile, including atomic rollback, retry and zero new `sys_events` rows. Standalone publication still selects Outbox explicitly and is not qualified by this check. Keep operation receipts distinct. |
-| Existing `--fba-resource` profiles | Local records and publication both generate `ports/`, opt-in gRPC adapters and `src/bin/service.rs`. | Retain service coverage. Compare the same embedded and remote cases, including actor and tenant denial, revision conflicts, timeout after commit and replay. No silent local retry on remote failure. |
+| Transactional publication | At the baseline the [template](../src/scaffold/persistence/publication.rs.in) called `OutboxEventWriter` directly. | The embedded publication profile now receives the [selected Events writer](../../docs/architecture/event-flow-contract.md) from the host and appends the distinct Index and Search refreshes in the owner transaction. The generated embedded owner passed 1/1 PostgreSQL/Iggy profile, including atomic rollback, retry and zero new `sys_events` rows. Standalone publication selects Outbox explicitly and passed its separate SQLite and two-database PostgreSQL checks below. Keep operation receipts distinct. |
+| Existing `--fba-resource` profiles | Local records and publication both generate `ports/`, opt-in gRPC adapters and `src/bin/service.rs`. | The publication service passed 2/2 SQLite and PostgreSQL cases: actor and tenant denial, revision conflicts, remote outage, restart and receipt replay. A remote deadline while a row is locked leaves the revision unchanged; timeout after commit remains a separate check. No silent local retry on remote failure. |
 
 **P1 scope.** The affected fixtures are private local records (control),
 embedded `RecordPort` and the existing record service (regression).
@@ -207,6 +207,23 @@ and the Iggy cursor received and acknowledged both the sealed Index refresh
 and the Search refresh. `sys_events` stayed empty. This checks publication
 to the broker, not projection-handler application, a standalone Outbox
 deployment, or independent package release.
+
+**Generated standalone Outbox evidence, 2026-12-21.**
+`--standalone-outbox-only` passed two cases (SQLite and two PostgreSQL 18.7
+databases) from source snapshot
+`1a67a49985aee972c0ccc5dca564843139d5f8916bec1273f171263e3c2527bd`.
+Both aliases produced identical previews. The standalone owner was generated
+and built without manual edits, with service, gRPC client and GraphQL features.
+Its public reader did not import the embedded Search transport or add a Search
+dependency. The separate gRPC process and local provider preserved credential
+and tenant admission, revision checks, and exact-locale Index replay.
+Publish, edit and withdrawal appended one sealed refresh each. The real relay
+drained all three to a recording sink and had nothing to deliver on the second
+drain. A forced Outbox write failure left the draft and event count unchanged
+both on SQLite and through the remote gRPC admin port on PostgreSQL. Retrying
+with the same key committed one event, and replay returned its saved result
+without another event. This does not certify projection execution, mounted UI
+or independent package release.
 
 **Acceptance for newly generated modules**
 

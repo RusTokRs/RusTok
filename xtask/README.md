@@ -312,6 +312,15 @@ stream. It verifies both published facts, rollback of the owner and first append
 after a failed second append, safe retry, and zero new `sys_events` rows.
 Use disposable instances; the test does not remove its broker stream.
 
+For standalone Outbox publication, run
+`cargo xtask module verify-scaffold --offline --standalone-outbox-only`.
+Set `RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL` and
+`RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL` to two distinct, empty, disposable
+PostgreSQL databases; the test applies owner and Outbox migrations. The matrix
+also runs the SQLite case, launches the generated gRPC owner, and checks
+publication, revision replay, rollback, and relay delivery to a recording sink.
+It does not run a broker or qualify a deployed projection consumer.
+
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,
 the localized record admin API, CLI attachment, and selected distribution registration.

@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only]";
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -34,6 +34,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             | "--public-search-only"
             | "--public-cache-only"
             | "--public-events-only"
+            | "--standalone-outbox-only"
                 if profile.is_none() =>
             {
                 profile = Some(arg.as_str());
@@ -55,6 +56,21 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
                 .is_ok_and(|value| !value.is_empty()),
         "Public Events requires an isolated RUSTOK_SCAFFOLD_TEST_IGGY_ADDRESS"
     );
+    if profile == Some("--standalone-outbox-only") {
+        let embedded = std::env::var("RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL")
+            .context("Set RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL")?;
+        let remote = std::env::var("RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL")
+            .context("Set RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL")?;
+        ensure!(
+            embedded.starts_with("postgres://") || embedded.starts_with("postgresql://"),
+            "Standalone Outbox verification requires an empty embedded PostgreSQL database"
+        );
+        ensure!(
+            (remote.starts_with("postgres://") || remote.starts_with("postgresql://"))
+                && remote != embedded,
+            "Standalone Outbox verification requires a distinct empty remote PostgreSQL database"
+        );
+    }
     let root = workspace_root();
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
         || root.join("target/scaffold-matrix"),
@@ -100,6 +116,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     } else if profile == Some("--public-events-only") {
         matrix.public_events()?;
         println!("Generated publication passed (1/1 PostgreSQL Iggy profile).");
+    } else if profile == Some("--standalone-outbox-only") {
+        matrix.standalone_outbox(true)?;
+        println!("Generated standalone Outbox passed on SQLite and two PostgreSQL databases.");
     } else {
         matrix.run(&scratch.root)?;
         println!(
@@ -218,28 +237,7 @@ impl Matrix {
         );
 
         self.record_ports(scratch)?;
-        self.xtask(&[
-            "scaffold",
-            "scaffold_matrix_publication_service",
-            "--with-db",
-            "--entity",
-            "record",
-            "--fba-resource",
-            "Posts",
-            "--ui",
-            "storefront",
-        ])?;
-        self.cargo(
-            "test",
-            &[
-                "-p",
-                "rustok-scaffold-matrix-publication-service",
-                "--features",
-                "service,grpc-client,graphql",
-                "--test",
-                "fba",
-            ],
-        )?;
+        self.standalone_outbox(false)?;
         self.attach_cli(scratch)?;
         self.unchanged(
             &["scaffold", "scaffold_matrix_headless", "--no-db", "--no-ui"],
@@ -544,16 +542,21 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
         if with_cache {
             options.push("--with-public-cache");
         }
+        self.generate_with_matching_previews(&options)
+    }
+
+    fn generate_with_matching_previews(&self, options: &[&str]) -> Result<()> {
         let before = copied_source_digest(&self.source)?;
         let first = self
-            .xtask_process(&[&["scaffold"], options.as_slice(), &["--dry-run"]].concat())
+            .xtask_process(&[&["scaffold"], options, &["--dry-run"]].concat())
             .output()?;
         let second = self
-            .xtask_process(&[&["module", "new"], options.as_slice(), &["--dry-run"]].concat())
+            .xtask_process(&[&["module", "new"], options, &["--dry-run"]].concat())
             .output()?;
         ensure!(
             first.status.success() && second.status.success() && first.stdout == second.stdout,
-            "Public storefront fixture previews differ: {} / {}",
+            "Scaffold aliases differ for {}: {} / {}",
+            options[0],
             String::from_utf8_lossy(&first.stderr),
             String::from_utf8_lossy(&second.stderr),
         );
@@ -561,7 +564,7 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             copied_source_digest(&self.source)? == before,
             "Scaffold dry-run changed files"
         );
-        self.xtask(&[&["module", "new"], options.as_slice()].concat())
+        self.xtask(&[&["module", "new"], options].concat())
     }
 
     fn public_index(&self) -> Result<()> {
@@ -684,6 +687,45 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
                 "publication",
             ],
         )
+    }
+
+    fn standalone_outbox(&self, postgres: bool) -> Result<()> {
+        self.generate_with_matching_previews(&[
+            "scaffold_matrix_publication_service",
+            "--with-db",
+            "--entity",
+            "record",
+            "--fba-resource",
+            "Posts",
+            "--ui",
+            "storefront",
+        ])?;
+        let args = [
+            "-p",
+            "rustok-scaffold-matrix-publication-service",
+            "--features",
+            "service,grpc-client,graphql",
+            "--test",
+            "fba",
+        ];
+        self.cargo("test", &args)?;
+        if postgres {
+            self.cargo(
+                "test",
+                &[
+                    args.as_slice(),
+                    &[
+                        "--locked",
+                        "separate_process_and_embedded_share_the_record_contract",
+                        "--",
+                        "--ignored",
+                        "--exact",
+                    ],
+                ]
+                .concat(),
+            )?;
+        }
+        Ok(())
     }
 
     fn normal_dependencies(&self, package: &str, feature: &str) -> Result<String> {
