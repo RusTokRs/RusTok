@@ -32,6 +32,21 @@ add `-- --include-ignored` to also run the materialized
 [`dispatchable_offers` reference](implementation-plan.md#public-index-and-query-graph-contracts).
 This co-located host test does not qualify independent packaging or deployment.
 
+For the portable M9.6 supplier smoke test, run:
+
+```sh
+bash crates/modules/rustok-index/tests/fixtures/native-offer-supplier/verify.sh
+```
+
+The script uses a pinned platform source archive and a disposable supplier
+repository with its own Cargo workspace. It checks the normal/build
+dependency graph and runs the supplier's tests offline. Cargo does not
+inherit registry patches from dependencies. When using this pinned source,
+the consumer must apply the two vendored Fluent patches shown in the
+[fixture manifest](../tests/fixtures/native-offer-supplier/Cargo.toml.in).
+They are taken unchanged from the platform revision. This is a known
+source-build prerequisite, not a released package or host-admission recipe.
+
 ## Important boundary: native modules versus standalone components
 
 This guide applies to native Rust modules selected into the server distribution.

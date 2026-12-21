@@ -457,7 +457,7 @@ showed no Index runtime, SeaORM or SQLx dependency. M9.6 remains open.
 | Step | Implementation and authority | Required evidence |
 | --- | --- | --- |
 | 1. Specify the consumer | Use the bounded `dispatchable_offers` reference operation below. Separate the native host read grant from source publication and replay. | A caller allowed to supply data cannot read another tenant or request hidden fields. |
-| 2. Publish one contract | Reuse the existing ports package for portable Index contributions. Keep owner-specific commands and results in owner ports. Review which logical query inputs genuinely need publication. | The supplier compiles from pinned public inputs outside this workspace without importing the Index runtime, host, private adapters or Index storage implementation. |
+| 2. Prove portable source inputs | Reuse the existing ports package for portable Index contributions. Keep owner-specific commands and results in owner ports. Review which logical query inputs genuinely need publication. | The source-build smoke test below passed in a separate workspace without the Index runtime, host, or database drivers. A versioned release input and independent author repeat remain open. |
 | 3. Bind through the host | Authenticate and authorize the provider. Validate namespace ownership, supported versions, schema fingerprints, link targets, cardinality, operation scope and conflicts before registration. Bind the existing registries through trusted composition. | Register an unseen offer field and relation. Reject a duplicate owner, incompatible field use, dangling target or unsupported contract before admission. |
 | 4. Execute the operation | Use the same typed entry point and planning rules as a built-in provider. Keep strategy selection, SQL compilation, storage and operator commands internal. For materialized testing use disposable data with explicit delivery and replay. | Compare the actual page, order, count, continuation, denial and typed errors with independent expectations. Test the same contract through an authorized consumer after a change and withdrawal. |
 | 5. Upgrade and withdraw | Verify supported schema changes and explicit rejection of incompatible releases. Stop new reads, fence stale continuations and preserve replay, delete, identity and retention obligations. | Exercise concurrent updates, removal, restart and re-registration. No stale visibility, lost required changes, privilege carryover or implicit data deletion. |
@@ -485,9 +485,24 @@ On 2026-12-21 the native source suite passed 2/2 with PostgreSQL 18.7.
 The test exercised the materialized entry point, including two tenants,
 equal sort values across pages, exact count, cross-tenant cursor refusal,
 missing grant, bounds, stale-copy suppression, revision refresh and
-withdrawal without deleting the retained copies. The separate repository,
-pinned release inputs, admitted external lifecycle and relation are still
-open.
+withdrawal without deleting the retained copies. The in-host reference does
+not prove a separately authorized install, deployment lifecycle or relation
+execution.
+
+On 2026-12-21 the [portable supplier smoke test](module-source-integration.md)
+also passed 2/2 offline. It built the fixture as a separate Git repository
+and Cargo workspace at `0484737b9aec7e49d784bf84b0cea9a8de327d45` against
+the platform source archive at `160f382c7e72d8fdc39fd8e363c808facfe89679`.
+The supplier declared `offer.dispatch_minutes` and the one-to-one
+`dispatch_profile` relation and supplied matching scan/load payloads. A
+foreign tenant received no rows and locale-scoped scan was refused for the
+unlocalized schema. The dependency graph excluded the Index runtime, host,
+SeaORM and SQLx; no platform code was edited. Without the consumer-side
+vendored Fluent patches, upstream Fluent lacked the two resolver limits
+required by `rustok-api`'s language dependency. The passing run used the
+patches from the same pinned revision. This is a repository-authored
+source-build fixture, not evidence that an independent release installs,
+registers the relation, or executes a query in the host.
 
 - [ ] Run the [external package procedure](../../../../docs/backend/module-backend-verification.md#external-contract-evidence)
       and publish the fixture revision, dependency graph, changed files,

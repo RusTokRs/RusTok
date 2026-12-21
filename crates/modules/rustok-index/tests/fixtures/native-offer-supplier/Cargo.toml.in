@@ -1,0 +1,18 @@
+[package]
+name = "m96-offer-supplier"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+async-trait = "0.1"
+rustok-index-ports = { path = "../platform/crates/modules/rustok-index/ports", default-features = false }
+uuid = "1"
+
+# Cargo only applies patches from the consuming workspace. Keep the two
+# portable-stack patches from the pinned platform revision.
+[patch.crates-io]
+fluent-bundle = { path = "../platform/crates/utils/fluent-bundle-vendored" }
+fluent-syntax = { path = "../platform/crates/utils/fluent-syntax-vendored" }
