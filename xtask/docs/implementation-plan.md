@@ -59,7 +59,7 @@ Apply the following checks within gates 2–4 as affected contracts change.
 | Embedded owner publishing a typed operation | At this baseline, the [renderer](../src/scaffold/fba.rs) emitted the record contract together with the service. | P1 localized records: `--local-records --fba-resource <Variant> --fba-embedded` emits only the portable contract and embedded adapter. DTOs, errors, checks and owner logic are shared with the service profile. No duplicate module identity. |
 | Embedded publication | The [manifest renderer](../src/scaffold/backend.rs) previously linked the Cache, Search and Index runtimes. | The [public reader](../src/scaffold/persistence/public_list.rs.in) uses the Index port for exact-locale title pages (1/1 PostgreSQL profile) and the Search port for ranked pages (1/1 PostgreSQL profile, plus SSR compilation). Public detail uses the [Cache-owned port](../../crates/modules/rustok-cache/ports/README.md#embedded-public-record-cache); the explicit opt-in controls storefront use without changing owner admission (2/2 SQLite and PostgreSQL profiles). |
 | Transactional publication | At the baseline the [template](../src/scaffold/persistence/publication.rs.in) called `OutboxEventWriter` directly. | The embedded publication profile now receives the [selected Events writer](../../docs/architecture/event-flow-contract.md) from the host and appends the distinct Index and Search refreshes in the owner transaction. The generated embedded owner passed 1/1 PostgreSQL/Iggy profile, including atomic rollback, retry and zero new `sys_events` rows. Standalone publication selects Outbox explicitly and passed its separate SQLite and two-database PostgreSQL checks below. Keep operation receipts distinct. |
-| Existing `--fba-resource` profiles | Local records and publication both generate `ports/`, opt-in gRPC adapters and `src/bin/service.rs`. | The publication service passed 2/2 SQLite and PostgreSQL cases: actor and tenant denial, revision conflicts, remote outage, restart and receipt replay. A remote deadline while a row is locked leaves the revision unchanged; timeout after commit remains a separate check. No silent local retry on remote failure. |
+| Existing `--fba-resource` profiles | Local records and publication both generate `ports/`, opt-in gRPC adapters and `src/bin/service.rs`. | The publication service passed 2/2 SQLite and PostgreSQL cases: actor and tenant denial, revision conflicts, remote outage, restart and receipt replay. A remote deadline while a row is locked leaves the revision unchanged; the distinct lost-response check below verifies replay after commit in both service profiles. No silent local retry on remote failure. |
 
 **P1 scope.** The affected fixtures are private local records (control),
 embedded `RecordPort` and the existing record service (regression).
@@ -101,6 +101,22 @@ generated files were edited. The compact ports-only and `grpc-client`
 normal/build dependency graphs excluded the owner runtime, host runtime
 and storage drivers; only the client profile linked gRPC. This is not
 publication, a simulated lost reply after commit, or package release evidence.
+
+**P2 remote RecordPort: deadline after commit, 2026-12-21.**
+The `--record-ports-only` matrix passed 3/3 local profiles, the independent
+ports-only consumer build and the separate-process PostgreSQL 18.7 case
+from source snapshot
+`a5ad7e4dd2d790f141cc7879963d778c74d429c17db47d7f1f002b1127ca094d`.
+The loopback fixture forwards the request but drops replies after the gRPC
+connection is ready. A second connection observes the committed title and
+the incremented revision while the original call is still pending. The
+original call times out. Repeating the same edit with the same operation
+key returns the committed result; a fresh key with the old revision is
+rejected and the stored revision stays unchanged. The same snapshot passed
+`--standalone-outbox-only` on SQLite and a fresh PostgreSQL 18.7 pair,
+including the same lost-response case on the publication-capable service.
+No generated files were edited. This covers the record edit, not broker redelivery, projection
+application or the lifecycle of an external package.
 
 **Public localized Index browse.** The
 [owner contract](../../crates/modules/rustok-index/ports/README.md#embedded-public-localized-browse)

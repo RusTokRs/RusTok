@@ -70,6 +70,80 @@ async fn wait_ready(provider: &dyn RecordPort, actor: Uuid, tenant: Uuid) {
     panic!("generated provider did not become ready");
 }
 
+async fn replay_after_response_timeout(address: &str, actor: Uuid, tenant: Uuid, id: Uuid) {
+    use std::cell::Cell;
+    use tokio::{io::{self, AsyncReadExt, AsyncWriteExt}, net::{TcpListener, TcpStream}};
+
+    let direct = remote(address, actor, TOKEN);
+    let lookup = context(actor, tenant, Uuid::new_v4());
+    let before = direct.execute(lookup.clone(), read(id)).await.unwrap();
+    let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let through_relay = remote(&relay.local_addr().unwrap().to_string(), actor, TOKEN);
+    let drop_replies = Cell::new(false);
+    let forward = async {
+        let (client, _) = relay.accept().await.unwrap();
+        let server = TcpStream::connect(address).await.unwrap();
+        let (mut client_rx, mut client_tx) = client.into_split();
+        let (mut server_rx, mut server_tx) = server.into_split();
+        let replies = async {
+            let mut buffer = [0; 4096];
+            loop {
+                let read = server_rx.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    return;
+                }
+                if !drop_replies.get() {
+                    client_tx.write_all(&buffer[..read]).await.unwrap();
+                }
+            }
+        };
+        tokio::select! {
+            result = io::copy(&mut client_rx, &mut server_tx) => { result.unwrap(); }
+            () = replies => {}
+        }
+    };
+    let intent = context(actor, tenant, Uuid::new_v4());
+    let edit = RecordOperation::SaveTitle {
+        id,
+        revision: before.revision,
+        input: title("fr", "Committed without a reply"),
+    };
+    let committed = tokio::select! {
+        () = forward => panic!("fixture relay closed before the client deadline"),
+        committed = async {
+            // Complete the HTTP/2 handshake before cutting only the reply path.
+            wait_ready(through_relay.as_ref(), actor, tenant).await;
+            drop_replies.set(true);
+            let pending = through_relay.execute(intent.clone(), edit.clone());
+            tokio::pin!(pending);
+            let observe = async {
+                loop {
+                    let view = direct.execute(lookup.clone(), read(id)).await.unwrap();
+                    if view.revision != before.revision {
+                        return view;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            let committed = tokio::select! {
+                biased;
+                result = &mut pending => panic!("request finished before observing commit: {result:?}"),
+                view = observe => view,
+            };
+            assert_eq!(committed.revision, before.revision + 1);
+            assert_eq!(committed.title, "Committed without a reply");
+            assert_eq!(pending.await.unwrap_err().kind, PortErrorKind::Timeout);
+            committed
+        } => committed,
+    };
+
+    // Replay the same intent while its expected revision is already stale.
+    assert_eq!(direct.execute(intent, edit.clone()).await.unwrap(), committed);
+    let fresh = context(actor, tenant, Uuid::new_v4());
+    assert_eq!(direct.execute(fresh, edit).await.unwrap_err().kind, PortErrorKind::Conflict);
+    assert_eq!(direct.execute(lookup, read(id)).await.unwrap(), committed);
+}
+
 // @publication
 async fn publication(
     provider: &dyn RecordPort,
@@ -442,4 +516,5 @@ async fn separate_process_and_embedded_share_the_record_contract() {
         delegated_retry_after_rollback(&admin, &remote_db, remote_tenant).await;
     }
     // @end-publication
+    replay_after_response_timeout(&address, actor, remote_tenant, record).await;
 }
