@@ -33,3 +33,16 @@ pub use oauth_scope::{is_oauth_scope_token, parse_oauth_scope_parameter, scope_m
 pub use principal_kind::AuthPrincipalKind;
 #[cfg(feature = "server")]
 pub use tenant::{OptionalTenant, TenantContext, TenantContextExt, TenantContextExtension};
+
+/// Trusted scope resolved by the host. Carrying these values does not grant
+/// authority; HTTP extraction still requires the server's trusted extensions.
+#[derive(Debug, Clone)]
+pub struct RequestContext {
+    pub tenant_id: uuid::Uuid,
+    pub user_id: Option<uuid::Uuid>,
+    pub channel_id: Option<uuid::Uuid>,
+    pub channel_slug: Option<String>,
+    pub channel_resolution_source: Option<ChannelResolutionSource>,
+    pub locale: String,
+    pub correlation_id: String,
+}

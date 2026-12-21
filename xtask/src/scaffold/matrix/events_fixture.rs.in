@@ -1,0 +1,299 @@
+use std::{error::Error, sync::Arc, time::Duration};
+
+use pgwire_replication::config::ReplicationConfig;
+use rustok_api::Resource;
+use rustok_core::{MigrationSource, SecurityContext, events::ReliabilityLevel};
+use rustok_events::{ContractEventPayload, DomainEvent, LOCALIZED_INDEX_REFRESH_EVENT_TYPE};
+use rustok_events_module::database_publisher;
+use rustok_iggy::{
+    ExternalConfig, IggyConfig, IggyDrainObserver, IggyMode, IggyTransport, TopologyConfig,
+    migrations::journal_migrations,
+    postgres_journal::{JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport},
+    producer::event_topic,
+};
+use rustok_outbox_storage::{SysEvents, SysEventsMigration};
+use rustok_scaffold_matrix_localized::{
+    ProductService, SaveProductTitle, ScaffoldMatrixLocalizedModule,
+};
+use rustok_test_utils::db::{
+    assert_postgres_url, connect_postgres, create_postgres_database,
+    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait, Statement,
+};
+use sea_orm_migration::{MigrationTrait, SchemaManager};
+use uuid::Uuid;
+
+type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
+const PUBLICATION: &str = "scaffold_events";
+
+#[tokio::test]
+async fn generated_publication_uses_selected_iggy_without_outbox_rows() -> TestResult<()> {
+    let admin_url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")?;
+    assert_postgres_url(&admin_url);
+    let parsed = url::Url::parse(&admin_url)?;
+    let host = parsed
+        .host_str()
+        .ok_or("the replication fixture requires a PostgreSQL TCP URL")?
+        .to_owned();
+    let port = parsed.port().unwrap_or(5432);
+    let password =
+        std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_REPLICATION_PASSWORD").unwrap_or_default();
+    let broker_address = std::env::var("RUSTOK_SCAFFOLD_TEST_IGGY_ADDRESS")?;
+    let admin = connect_postgres(&admin_url).await?;
+    let name = unique_postgres_database_name("scaffold_events");
+    create_postgres_database(&admin, &name).await?;
+    let url = postgres_database_url(&admin_url, &name);
+    let database = name.clone();
+    let result = tokio::spawn(async move {
+        let db = connect_postgres(&url).await?;
+        let user: String = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT current_user AS name",
+            ))
+            .await?
+            .ok_or("missing replication user")?
+            .try_get("", "name")?;
+        // Logical slots are cluster-wide, unlike publications.
+        let mut replication = ReplicationConfig::new(
+            host,
+            user,
+            password,
+            database.clone(),
+            database,
+            PUBLICATION,
+        );
+        replication.port = port;
+        check_publication(db, replication, broker_address).await
+    });
+    let outcome = result.await;
+    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
+    outcome??;
+    cleanup?;
+    Ok(())
+}
+
+async fn check_publication(
+    db: DatabaseConnection,
+    replication: ReplicationConfig,
+    broker_address: String,
+) -> TestResult<()> {
+    let manager = SchemaManager::new(&db);
+    for migration in rustok_migrations::identity::migrations()
+        .into_iter()
+        .chain(ScaffoldMatrixLocalizedModule.migrations())
+        .chain(journal_migrations())
+    {
+        migration.up(&manager).await?;
+    }
+    // A real Outbox table is available, so zero rows prove that the selected
+    // Events writer never falls back to it.
+    SysEventsMigration.up(&manager).await?;
+    db.execute_unprepared("CREATE PUBLICATION scaffold_events")
+        .await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_catalog.pg_create_logical_replication_slot(CAST($1 AS name), 'pgoutput')",
+        [replication.slot.clone().into()],
+    ))
+    .await?;
+    let journal =
+        PostgresJournalTransport::new(db.clone(), PostgresEventJournal::new(&replication.slot)?)?;
+    journal.initialize_checkpoint(PUBLICATION).await?;
+
+    let broker = Arc::new(
+        IggyTransport::new(IggyConfig {
+            mode: IggyMode::External,
+            external: ExternalConfig {
+                addresses: vec![broker_address],
+                ..Default::default()
+            },
+            topology: TopologyConfig {
+                stream_name: format!("scaffold-events-{}", Uuid::new_v4().simple()),
+                domain_partitions: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .await?,
+    );
+    let topics: std::collections::BTreeSet<_> = rustok_events::event_schemas()
+        .map(|schema| event_topic(schema.event_type))
+        .collect();
+    for topic in topics {
+        broker
+            .open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic)
+            .await?
+            .shutdown()
+            .await?;
+    }
+    let observer =
+        IggyDrainObserver::connect(broker.config().clone(), broker.admitted_route_fingerprint())
+            .await?;
+    let prepared = journal
+        .prepare_initial_subscription_inventory(
+            PUBLICATION,
+            &observer,
+            &Default::default(),
+            Uuid::new_v4(),
+        )
+        .await;
+    let closed = observer.shutdown().await;
+    prepared?;
+    closed?;
+    // Bind the broker and leave the publisher stopped while the owner writes.
+    journal
+        .open_publisher(replication.clone(), broker.clone())
+        .await?
+        .shutdown()
+        .await?;
+    let (reliability, writer) = database_publisher(&db).await?;
+    assert_eq!(reliability, ReliabilityLevel::Streaming);
+
+    let tenant = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO tenants (id, name, slug) VALUES ($1, 'Fixture', $2)",
+        [tenant.into(), tenant.to_string().into()],
+    ))
+    .await?;
+    let owner = ProductService::new(db.clone(), Resource::Posts, writer);
+    let security = SecurityContext::system();
+    let draft = owner
+        .create(
+            tenant,
+            &security,
+            SaveProductTitle {
+                locale: "en".into(),
+                title: "Draft".into(),
+            },
+        )
+        .await?;
+
+    // Fail only after the first real journal append has written its evidence.
+    db.execute_unprepared(
+        "CREATE FUNCTION reject_second_scaffold_fact() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF EXISTS (SELECT 1 FROM iggy_event_publications) THEN
+                 RAISE EXCEPTION 'fixture refused second journal append';
+             END IF;
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER reject_second_scaffold_fact BEFORE INSERT ON iggy_event_publications
+             FOR EACH ROW EXECUTE FUNCTION reject_second_scaffold_fact()",
+    )
+    .await?;
+    let error = owner
+        .set_publication(tenant, &security, draft.id, draft.revision, true, "en")
+        .await
+        .expect_err("the second journal append must fail");
+    let rustok_scaffold_matrix_localized::RecordError::EventPublication(cause) = error else {
+        return Err(format!("expected a publication error, got {error:?}").into());
+    };
+    assert!(
+        cause
+            .to_string()
+            .contains("fixture refused second journal append"),
+        "{cause:?}"
+    );
+    assert_eq!(
+        owner.get(tenant, &security, draft.id, "en", None).await?,
+        draft
+    );
+    assert_eq!(journal_count(&db).await?, 0);
+    db.execute_unprepared("DROP TRIGGER reject_second_scaffold_fact ON iggy_event_publications")
+        .await?;
+
+    let published = owner
+        .set_publication(tenant, &security, draft.id, draft.revision, true, "en")
+        .await?;
+    assert!(published.published);
+    assert_eq!(published.revision, draft.revision + 1);
+    assert_eq!(
+        owner
+            .set_publication(tenant, &security, draft.id, published.revision, true, "en")
+            .await?,
+        published,
+    );
+    assert_eq!(journal_count(&db).await?, 2);
+    assert_eq!(SysEvents::find().count(&db).await?, 0);
+
+    let publisher = journal.open_publisher(replication, broker.clone()).await?;
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let mut task = tokio::spawn(publisher.run(
+        std::num::NonZeroUsize::new(1).unwrap(),
+        Duration::from_millis(100),
+        stopped,
+    ));
+    let delivery: TestResult<_> = async {
+        let topic = event_topic(LOCALIZED_INDEX_REFRESH_EVENT_TYPE);
+        assert_eq!(topic, event_topic("index.reindex_requested"));
+        let consumer = broker
+            .open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic)
+            .await?;
+        let received: TestResult<_> = async {
+            let mut messages = Vec::new();
+            for _ in 0..2 {
+                let message = tokio::time::timeout(Duration::from_secs(12), consumer.receive())
+                    .await??
+                    .ok_or("expected generated publication fact")?;
+                consumer.acknowledge(&message).await?;
+                messages.push(message.envelope);
+            }
+            Ok(messages)
+        }
+        .await;
+        let closed = consumer.shutdown().await;
+        let messages = received?;
+        closed?;
+        Ok(messages)
+    }
+    .await;
+    stop.send_replace(true);
+    let stopped = tokio::time::timeout(Duration::from_secs(8), &mut task).await;
+    if stopped.is_err() {
+        task.abort();
+        let _ = task.await;
+    }
+    let closed = broker.shutdown().await;
+
+    let messages = delivery?;
+    stopped???;
+    closed?;
+    assert_eq!(messages[0].event_type(), LOCALIZED_INDEX_REFRESH_EVENT_TYPE);
+    assert_eq!(messages[1].event_type(), "index.reindex_requested");
+    assert_ne!(messages[0].id(), messages[1].id());
+    assert!(messages.iter().all(|message| message.tenant_id() == tenant));
+    let ContractEventPayload::LocalizedIndexRefresh(fact) = messages[0].payload()? else {
+        return Err("expected the sealed Index refresh".into());
+    };
+    assert_eq!(fact.module_slug, "scaffold_matrix_localized");
+    assert_eq!(fact.entity_type, "product");
+    assert_eq!(fact.record_id, draft.id);
+    assert_eq!(fact.source_version, u64::try_from(published.revision)?);
+    let ContractEventPayload::Root(DomainEvent::ReindexRequested {
+        target_type,
+        target_id,
+    }) = messages[1].payload()?
+    else {
+        return Err("expected the Search refresh".into());
+    };
+    assert_eq!(target_type, "source:scaffold_matrix_localized");
+    assert_eq!(*target_id, Some(draft.id));
+    assert_eq!(journal_count(&db).await?, 2);
+    assert_eq!(SysEvents::find().count(&db).await?, 0);
+    Ok(())
+}
+
+async fn journal_count(db: &DatabaseConnection) -> TestResult<i64> {
+    Ok(db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT count(*) AS total FROM iggy_event_publications",
+        ))
+        .await?
+        .ok_or("missing journal count")?
+        .try_get("", "total")?)
+}

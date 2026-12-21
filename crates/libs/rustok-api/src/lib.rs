@@ -86,7 +86,7 @@ pub use context::{
 };
 pub use context::{
     AuthPrincipalKind, ChannelContext, ChannelResolutionOutcome, ChannelResolutionSource,
-    ChannelResolutionStage, ChannelResolutionTraceStep,
+    ChannelResolutionStage, ChannelResolutionTraceStep, RequestContext,
 };
 pub use digest::{
     SHA256_BLOCK_BYTES, SHA256_DIGEST_BYTES, fixed_work_sha256_eq, hmac_sha256, sha256_digest,
@@ -147,8 +147,8 @@ pub use ports::{
 };
 #[cfg(feature = "server")]
 pub use request::{
-    RequestContext, RequestTraceParent, ResolvedRequestLocale, SiteLocaleAdmission,
-    extract_correlation_id, extract_traceparent, is_valid_correlation_id, resolve_request_locale,
+    RequestTraceParent, ResolvedRequestLocale, SiteLocaleAdmission, extract_correlation_id,
+    extract_traceparent, is_valid_correlation_id, resolve_request_locale,
 };
 pub use richtext::{
     RichTextDocument, RichTextMark, RichTextNode, RichTextProfileId, RichTextProfileIdError,

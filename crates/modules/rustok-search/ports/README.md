@@ -15,6 +15,7 @@ publication policy at query time. This package is not a module installer.
 ## Embedded public ranked queries
 
 Enable `public-query` to use `public_query::PublicRankedSearchPort`.
+The trusted scope type is available without the API crate's server feature.
 The caller supplies trusted tenant/Channel context and the module/entity from
 its registered publication. The host checks Channel admission and any
 transport quota before invoking the port. Search requires a gated source,

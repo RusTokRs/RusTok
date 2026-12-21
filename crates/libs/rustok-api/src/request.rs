@@ -6,9 +6,9 @@ use axum::{
 use url::form_urlencoded;
 use uuid::Uuid;
 
-use crate::context::{
-    AuthContextExtension, ChannelContextExtension, ChannelResolutionSource, TenantContextExtension,
-};
+use crate::context::{AuthContextExtension, ChannelContextExtension, TenantContextExtension};
+
+pub use crate::context::RequestContext;
 
 const ADMIN_LOCALE_COOKIE: &str = "rustok-admin-locale";
 const MEDUSA_LOCALE_HEADER: &str = "x-medusa-locale";
@@ -19,17 +19,6 @@ pub fn hide_storefront_locale_prefix(channel_settings: &serde_json::Value) -> bo
         .get("hide_storefront_locale_prefix")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false)
-}
-
-#[derive(Debug, Clone)]
-pub struct RequestContext {
-    pub tenant_id: Uuid,
-    pub user_id: Option<Uuid>,
-    pub channel_id: Option<Uuid>,
-    pub channel_slug: Option<String>,
-    pub channel_resolution_source: Option<ChannelResolutionSource>,
-    pub locale: String,
-    pub correlation_id: String,
 }
 
 #[derive(Debug, Clone)]

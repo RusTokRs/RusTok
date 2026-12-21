@@ -65,9 +65,9 @@ pub(crate) fn render_backend(
         (
             "async-graphql = { workspace = true, optional = true }\nrustok-channel-ports = { workspace = true, optional = true }\nrustok-index-ports = { workspace = true, optional = true }\n",
             if opts.admin_resource.is_some() {
-                "admin = [\"rustok-api/server\"]\nstorefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index-ports\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"admin\"]\n"
+                "admin = [\"rustok-api/server\"]\nstorefront = [\"rustok-api/server\", \"dep:rustok-channel-ports\", \"dep:rustok-index-ports\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"admin\"]\n"
             } else {
-                "storefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index-ports\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"rustok-api/server\"]\n"
+                "storefront = [\"rustok-api/server\", \"dep:rustok-channel-ports\", \"dep:rustok-index-ports\"]\ngraphql = [\"dep:async-graphql\", \"storefront\"]\n"
             },
         )
     } else if opts.has_fba_public_graphql() {

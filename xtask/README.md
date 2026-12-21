@@ -259,8 +259,9 @@ cargo test -p rustok-knowledge-base --lib --test record
 This scaffold provides an embedded service that creates records, saves explicit
 locale copies using a required revision, and reads the effective locale with
 fallback. The service takes a typed permission resource at composition. It
-creates drafts and writes Search refresh requests to the platform Outbox in
-the same transaction as publication, edits to published copy, and withdrawal.
+creates drafts without refresh events. Publication, edits to published copy,
+and withdrawal append separate Index and Search refreshes in the owner
+transaction through the Events writer selected by the host.
 The module registers the localized Search projection through the neutral owner
 source contract. Storefront corpus admission belongs to the host.
 For the embedded profile, add `--with-public-cache` to a mounted storefront to cache record
@@ -298,6 +299,18 @@ Both profiles require the disposable PostgreSQL URL. Use `--public-cache-only`
 for both generated public detail profiles, with and without the mounted cache.
 It runs SQLite coverage by default and adds PostgreSQL coverage when the URL
 is set. Its host cache backend is in memory.
+
+Use `cargo xtask module verify-scaffold --offline --public-events-only` for the
+embedded publication contract through a live Iggy broker. Set
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to an isolated PostgreSQL TCP instance with
+`wal_level=logical` and a role allowed to create databases and replication slots.
+For password authentication also set
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_REPLICATION_PASSWORD`. Set
+`RUSTOK_SCAFFOLD_TEST_IGGY_ADDRESS` to an isolated TCP broker using the fixture
+credentials (`iggy` / `iggy`). The fixture creates a private database and broker
+stream. It verifies both published facts, rollback of the owner and first append
+after a failed second append, safe retry, and zero new `sys_events` rows.
+Use disposable instances; the test does not remove its broker stream.
 
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,

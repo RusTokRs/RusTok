@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only]";
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -33,6 +33,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             | "--public-index-only"
             | "--public-search-only"
             | "--public-cache-only"
+            | "--public-events-only"
                 if profile.is_none() =>
             {
                 profile = Some(arg.as_str());
@@ -43,10 +44,16 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     ensure!(
         !matches!(
             profile,
-            Some("--public-index-only" | "--public-search-only")
+            Some("--public-index-only" | "--public-search-only" | "--public-events-only")
         ) || std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
             .is_ok_and(|value| !value.is_empty()),
-        "Public Index/Search profiles require a disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"
+        "Public Index/Search/Events profiles require a disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"
+    );
+    ensure!(
+        profile != Some("--public-events-only")
+            || std::env::var("RUSTOK_SCAFFOLD_TEST_IGGY_ADDRESS")
+                .is_ok_and(|value| !value.is_empty()),
+        "Public Events requires an isolated RUSTOK_SCAFFOLD_TEST_IGGY_ADDRESS"
     );
     let root = workspace_root();
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
@@ -90,6 +97,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     } else if profile == Some("--public-cache-only") {
         matrix.public_cache()?;
         println!("Generated storefront public Cache passed (2/2 profiles, on and off).");
+    } else if profile == Some("--public-events-only") {
+        matrix.public_events()?;
+        println!("Generated publication passed (1/1 PostgreSQL Iggy profile).");
     } else {
         matrix.run(&scratch.root)?;
         println!(
@@ -637,6 +647,43 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             args.extend(["--", "--include-ignored", "--test-threads=1"]);
         }
         self.cargo("test", &args)
+    }
+
+    fn public_events(&self) -> Result<()> {
+        const OWNER: &str = "rustok-scaffold-matrix-localized";
+        self.generate_public_fixture("scaffold_matrix_localized", true)?;
+        let normal = self.normal_dependencies(OWNER, "graphql")?;
+        ensure!(
+            normal
+                .lines()
+                .any(|line| line.starts_with("rustok-events "))
+                && !normal.lines().any(|line| {
+                    line.starts_with("rustok-outbox") || line.starts_with("rustok-iggy")
+                }),
+            "The generated owner must use Events contracts, not delivery backends:\n{normal}",
+        );
+        // Only the disposable host fixture links concrete delivery backends.
+        let host = self
+            .source
+            .join("crates/utils/rustok-scaffold-matrix-events-host");
+        fs::create_dir(&host)?;
+        fs::write(
+            host.join("Cargo.toml"),
+            include_str!("matrix/events_fixture.toml.in"),
+        )?;
+        fs::write(
+            host.join("publication.rs"),
+            include_str!("matrix/events_fixture.rs.in"),
+        )?;
+        self.cargo(
+            "test",
+            &[
+                "-p",
+                "rustok-scaffold-matrix-events-host",
+                "--test",
+                "publication",
+            ],
+        )
     }
 
     fn normal_dependencies(&self, package: &str, feature: &str) -> Result<String> {

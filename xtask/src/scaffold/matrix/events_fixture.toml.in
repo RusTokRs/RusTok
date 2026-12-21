@@ -1,0 +1,29 @@
+[package]
+name = "rustok-scaffold-matrix-events-host"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[[test]]
+name = "publication"
+path = "publication.rs"
+
+[dev-dependencies]
+pgwire-replication.workspace = true
+rustok-api.workspace = true
+rustok-core.workspace = true
+rustok-events.workspace = true
+rustok-events-module = { workspace = true, default-features = false, features = ["iggy-publisher", "outbox-publisher"] }
+rustok-iggy.workspace = true
+rustok-migrations.workspace = true
+rustok-outbox-storage.workspace = true
+rustok-scaffold-matrix-localized = { path = "../../modules/rustok-scaffold-matrix-localized" }
+rustok-test-utils.workspace = true
+sea-orm.workspace = true
+sea-orm-migration.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
