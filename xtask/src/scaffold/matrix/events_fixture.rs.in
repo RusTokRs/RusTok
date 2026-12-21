@@ -2,19 +2,28 @@ use std::{error::Error, sync::Arc, time::Duration};
 
 use pgwire_replication::config::ReplicationConfig;
 use rustok_api::Resource;
-use rustok_core::{MigrationSource, SecurityContext, events::ReliabilityLevel};
-use rustok_events::{ContractEventPayload, DomainEvent, LOCALIZED_INDEX_REFRESH_EVENT_TYPE};
-use rustok_events_module::database_publisher;
+use rustok_core::{
+    MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry, RusToKModule,
+    SecurityContext,
+    events::{EventBus, EventDispatcher, ReliabilityLevel},
+};
+use rustok_events::LOCALIZED_INDEX_REFRESH_EVENT_TYPE;
+use rustok_events_module::{
+    database_publisher, iggy_module_delivery_worker::IggyModuleDeliveryConfig,
+    journal_module_delivery,
+};
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyDrainObserver, IggyMode, IggyTransport, TopologyConfig,
     migrations::journal_migrations,
     postgres_journal::{JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport},
     producer::event_topic,
 };
+use rustok_index::IndexModule;
 use rustok_outbox_storage::{SysEvents, SysEventsMigration};
 use rustok_scaffold_matrix_localized::{
     ProductService, SaveProductTitle, ScaffoldMatrixLocalizedModule,
 };
+use rustok_search::SearchModule;
 use rustok_test_utils::db::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
@@ -29,7 +38,7 @@ type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 const PUBLICATION: &str = "scaffold_events";
 
 #[tokio::test]
-async fn generated_publication_uses_selected_iggy_without_outbox_rows() -> TestResult<()> {
+async fn generated_iggy_publication_reaches_index_and_search_without_outbox() -> TestResult<()> {
     let admin_url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")?;
     assert_postgres_url(&admin_url);
     let parsed = url::Url::parse(&admin_url)?;
@@ -84,6 +93,8 @@ async fn check_publication(
     for migration in rustok_migrations::identity::migrations()
         .into_iter()
         .chain(ScaffoldMatrixLocalizedModule.migrations())
+        .chain(IndexModule.migrations())
+        .chain(SearchModule.migrations())
         .chain(journal_migrations())
     {
         migration.up(&manager).await?;
@@ -172,6 +183,19 @@ async fn check_publication(
         )
         .await?;
 
+    let draft = owner
+        .save_title(
+            tenant,
+            &security,
+            draft.id,
+            draft.revision,
+            SaveProductTitle {
+                locale: "fr".into(),
+                title: "Brouillon".into(),
+            },
+        )
+        .await?;
+
     // Fail only after the first real journal append has written its evidence.
     db.execute_unprepared(
         "CREATE FUNCTION reject_second_scaffold_fact() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -199,7 +223,7 @@ async fn check_publication(
         "{cause:?}"
     );
     assert_eq!(
-        owner.get(tenant, &security, draft.id, "en", None).await?,
+        owner.get(tenant, &security, draft.id, "fr", None).await?,
         draft
     );
     assert_eq!(journal_count(&db).await?, 0);
@@ -220,70 +244,174 @@ async fn check_publication(
     assert_eq!(journal_count(&db).await?, 2);
     assert_eq!(SysEvents::find().count(&db).await?, 0);
 
+    let registry = rustok_distribution::build_registry();
+    assert!(registry.contains("scaffold_matrix_localized"));
+    let extensions = rustok_distribution::build_runtime_extensions(&registry)?;
+    let context = ModuleEventListenerContext {
+        db: db.clone(),
+        extensions: &extensions,
+    };
+    let mut listeners = ModuleEventListenerRegistry::new();
+    IndexModule.register_event_listeners(&mut listeners, &context);
+    SearchModule.register_event_listeners(&mut listeners, &context);
+    let bus = EventBus::new();
+    let mut dispatcher = EventDispatcher::new(bus.clone());
+    for listener in listeners.into_handlers() {
+        dispatcher.register_boxed(listener);
+    }
+    let dispatcher = dispatcher.start_with_contract_delivery()?;
+    let worker = journal_module_delivery(&db, broker.clone(), bus, |delivery| delivery);
+    let topic = event_topic(LOCALIZED_INDEX_REFRESH_EVENT_TYPE);
+    assert_eq!(topic, event_topic("index.reindex_requested"));
+
     let publisher = journal.open_publisher(replication, broker.clone()).await?;
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let mut task = tokio::spawn(publisher.run(
+    let publisher_task = tokio::spawn(publisher.run(
         std::num::NonZeroUsize::new(1).unwrap(),
         Duration::from_millis(100),
         stopped,
     ));
-    let delivery: TestResult<_> = async {
-        let topic = event_topic(LOCALIZED_INDEX_REFRESH_EVENT_TYPE);
-        assert_eq!(topic, event_topic("index.reindex_requested"));
-        let consumer = broker
-            .open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic)
+    let delivery: TestResult<()> = async {
+        let id = draft.id;
+        let offsets = || broker.committed_group_offsets(JOURNAL_MODULE_GROUP, topic);
+        assert!(offsets().await?.is_empty());
+        assert_eq!(read_projections(&db, tenant, id).await?, (vec![], vec![]));
+
+        consume_to(&worker, &broker, topic, 1).await?;
+        assert_projections(&db, tenant, id, published.revision, Some("Brouillon")).await?;
+
+        // The worker is stopped but the owner and journal publisher are live.
+        let edited = owner
+            .save_title(
+                tenant,
+                &security,
+                id,
+                published.revision,
+                SaveProductTitle {
+                    locale: "fr".into(),
+                    title: "Révisé".into(),
+                },
+            )
             .await?;
-        let received: TestResult<_> = async {
-            let mut messages = Vec::new();
-            for _ in 0..2 {
-                let message = tokio::time::timeout(Duration::from_secs(12), consumer.receive())
-                    .await??
-                    .ok_or("expected generated publication fact")?;
-                consumer.acknowledge(&message).await?;
-                messages.push(message.envelope);
-            }
-            Ok(messages)
+        assert_eq!(journal_count(&db).await?, 4);
+        assert_eq!(offsets().await?.get(&1), Some(&1));
+        assert_projections(&db, tenant, id, published.revision, Some("Brouillon")).await?;
+
+        consume_to(&worker, &broker, topic, 3).await?;
+        assert_projections(&db, tenant, id, edited.revision, Some("Révisé")).await?;
+
+        let withdrawn = owner
+            .set_publication(tenant, &security, id, edited.revision, false, "en")
+            .await?;
+        assert_eq!(journal_count(&db).await?, 6);
+        consume_to(&worker, &broker, topic, 5).await?;
+        assert_projections(&db, tenant, id, withdrawn.revision, None).await?;
+        assert_eq!(SysEvents::find().count(&db).await?, 0);
+        Ok(())
+    }
+    .await;
+
+    stop.send_replace(true);
+    let publisher_result = bounded_join(publisher_task).await;
+    dispatcher.request_stop();
+    let dispatcher_result = bounded_join(dispatcher.into_join_handle()).await;
+    let closed = broker.shutdown().await;
+    delivery?;
+    publisher_result??;
+    dispatcher_result?;
+    closed?;
+    Ok(())
+}
+
+async fn bounded_join<T>(mut task: tokio::task::JoinHandle<T>) -> TestResult<T> {
+    match tokio::time::timeout(Duration::from_secs(12), &mut task).await {
+        Ok(result) => Ok(result?),
+        Err(error) => {
+            task.abort();
+            let _ = task.await;
+            Err(error.into())
         }
-        .await;
-        let closed = consumer.shutdown().await;
-        let messages = received?;
-        closed?;
-        Ok(messages)
+    }
+}
+
+async fn consume_to(
+    worker: &IggyModuleDeliveryConfig,
+    broker: &IggyTransport,
+    topic: &str,
+    expected: u64,
+) -> TestResult<()> {
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let (task, failed) = worker.start(stopped).await?.into_task();
+    let result: TestResult<()> = async {
+        tokio::time::timeout(Duration::from_secs(25), async {
+            loop {
+                let latest = broker
+                    .committed_group_offsets(JOURNAL_MODULE_GROUP, topic)
+                    .await?;
+                if latest.get(&1).is_some_and(|offset| *offset >= expected) {
+                    assert_eq!(latest.get(&1), Some(&expected));
+                    return Ok::<(), Box<dyn Error + Send + Sync>>(());
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await??;
+        Ok(())
     }
     .await;
     stop.send_replace(true);
-    let stopped = tokio::time::timeout(Duration::from_secs(8), &mut task).await;
-    if stopped.is_err() {
-        task.abort();
-        let _ = task.await;
-    }
-    let closed = broker.shutdown().await;
+    let joined = bounded_join(task).await;
+    result?;
+    joined?;
+    assert!(!failed.load(std::sync::atomic::Ordering::Acquire));
+    Ok(())
+}
 
-    let messages = delivery?;
-    stopped???;
-    closed?;
-    assert_eq!(messages[0].event_type(), LOCALIZED_INDEX_REFRESH_EVENT_TYPE);
-    assert_eq!(messages[1].event_type(), "index.reindex_requested");
-    assert_ne!(messages[0].id(), messages[1].id());
-    assert!(messages.iter().all(|message| message.tenant_id() == tenant));
-    let ContractEventPayload::LocalizedIndexRefresh(fact) = messages[0].payload()? else {
-        return Err("expected the sealed Index refresh".into());
-    };
-    assert_eq!(fact.module_slug, "scaffold_matrix_localized");
-    assert_eq!(fact.entity_type, "product");
-    assert_eq!(fact.record_id, draft.id);
-    assert_eq!(fact.source_version, u64::try_from(published.revision)?);
-    let ContractEventPayload::Root(DomainEvent::ReindexRequested {
-        target_type,
-        target_id,
-    }) = messages[1].payload()?
-    else {
-        return Err("expected the Search refresh".into());
-    };
-    assert_eq!(target_type, "source:scaffold_matrix_localized");
-    assert_eq!(*target_id, Some(draft.id));
-    assert_eq!(journal_count(&db).await?, 2);
-    assert_eq!(SysEvents::find().count(&db).await?, 0);
+type Projections = (Vec<(String, i64, bool)>, Vec<(String, String)>);
+
+async fn read_projections(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    record: Uuid,
+) -> TestResult<Projections> {
+    let copies = db.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT locale_key, CAST(source_version AS BIGINT) AS version, is_deleted FROM index_entities
+           WHERE tenant_id = $1 AND entity_id = $2 ORDER BY locale_key",
+        [tenant.into(), record.into()],
+    )).await?.into_iter().map(|row| Ok((
+        row.try_get("", "locale_key")?, row.try_get("", "version")?, row.try_get("", "is_deleted")?,
+    ))).collect::<Result<Vec<_>, sea_orm::DbErr>>()?;
+    let titles = db.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT locale, title FROM search_documents
+           WHERE tenant_id = $1 AND document_id = $2 AND source_module = 'scaffold_matrix_localized' ORDER BY locale",
+        [tenant.into(), record.into()],
+    )).await?.into_iter().map(|row| Ok((
+        row.try_get("", "locale")?, row.try_get("", "title")?,
+    ))).collect::<Result<Vec<_>, sea_orm::DbErr>>()?;
+    Ok((copies, titles))
+}
+
+async fn assert_projections(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    record: Uuid,
+    revision: i64,
+    french_title: Option<&str>,
+) -> TestResult<()> {
+    let (copies, titles) = read_projections(db, tenant, record).await?;
+    assert_eq!(
+        copies,
+        ["en", "fr"].map(|locale| (locale.to_owned(), revision, french_title.is_none()))
+    );
+    let expected_titles = french_title.map_or_else(Vec::new, |title| {
+        vec![
+            ("en".to_owned(), "Draft".to_owned()),
+            ("fr".to_owned(), title.to_owned()),
+        ]
+    });
+    assert_eq!(titles, expected_titles);
     Ok(())
 }
 

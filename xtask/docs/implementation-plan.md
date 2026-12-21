@@ -240,6 +240,21 @@ and the Search refresh. `sys_events` stayed empty. This checks publication
 to the broker, not projection-handler application, a standalone Outbox
 deployment, or independent package release.
 
+**Iggy to generated Index and Search, 2026-12-22.** The extended
+`--public-events-only` matrix passed 1/1 on PostgreSQL 18.7 and Apache Iggy
+0.10.0 from source snapshot
+`fdf71cee626bef328fec8b99cca7e01691a6254033a69815fa051e837b27c459`.
+Both CLI previews agreed, and no generated files were edited. Distribution
+bound the generated embedded source; the regular journal worker dispatched
+to real Index and Search handlers. A failed second append still rolled back
+publication and the first append. A successful retry published English and
+French copies. With the consumer stopped, the broker offset and both
+projections stayed at the published revision despite a committed French
+title edit. Restart applied the edit; withdrawal left two Index tombstones
+and no Search documents. The committed offset advanced through all six
+events and `sys_events` stayed empty. This covers the embedded owner and live
+separate broker, not a gRPC owner on Iggy, public serving, or package lifecycle.
+
 **Generated standalone Outbox evidence, 2026-12-21.**
 `--standalone-outbox-only` passed two cases (SQLite and two PostgreSQL 18.7
 databases) from source snapshot

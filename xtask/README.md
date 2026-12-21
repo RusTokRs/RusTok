@@ -311,8 +311,10 @@ For password authentication also set
 `RUSTOK_SCAFFOLD_TEST_POSTGRES_REPLICATION_PASSWORD`. Set
 `RUSTOK_SCAFFOLD_TEST_IGGY_ADDRESS` to an isolated TCP broker using the fixture
 credentials (`iggy` / `iggy`). The fixture creates a private database and broker
-stream. It verifies both published facts, rollback of the owner and first append
-after a failed second append, safe retry, and zero new `sys_events` rows.
+stream. It checks rollback after a failed second journal append, then drives
+publish, edit and withdrawal through the journal, broker and real Index/Search
+handlers. It checks locale copies and broker offsets across consumer restarts,
+with no fallback rows in `sys_events`.
 Use disposable instances; the test does not remove its broker stream.
 
 For standalone Outbox publication, run

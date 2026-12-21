@@ -12,12 +12,15 @@ path = "publication.rs"
 pgwire-replication.workspace = true
 rustok-api.workspace = true
 rustok-core.workspace = true
+rustok-distribution = { workspace = true, features = ["mod-scaffold_matrix_localized"] }
 rustok-events.workspace = true
-rustok-events-module = { workspace = true, default-features = false, features = ["iggy-publisher", "outbox-publisher"] }
+rustok-events-module = { workspace = true, default-features = false, features = ["iggy-worker", "outbox-publisher"] }
 rustok-iggy.workspace = true
+rustok-index.workspace = true
 rustok-migrations.workspace = true
 rustok-outbox-storage.workspace = true
 rustok-scaffold-matrix-localized = { path = "../../modules/rustok-scaffold-matrix-localized" }
+rustok-search.workspace = true
 rustok-test-utils.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
