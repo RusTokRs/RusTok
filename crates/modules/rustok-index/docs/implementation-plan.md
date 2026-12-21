@@ -458,7 +458,7 @@ showed no Index runtime, SeaORM or SQLx dependency. M9.6 remains open.
 | --- | --- | --- |
 | 1. Specify the consumer | Use the bounded `dispatchable_offers` reference operation below. Separate the native host read grant from source publication and replay. | A caller allowed to supply data cannot read another tenant or request hidden fields. |
 | 2. Prove portable source inputs | Reuse the existing ports package for portable Index contributions. Keep owner-specific commands and results in owner ports. Review which logical query inputs genuinely need publication. | The source-build smoke test below passed in a separate workspace without the Index runtime, host, or database drivers. A versioned release input and independent author repeat remain open. |
-| 3. Bind through the host | Authenticate and authorize the provider. Validate namespace ownership, supported versions, schema fingerprints, link targets, cardinality, operation scope and conflicts before registration. Bind the existing registries through trusted composition. | Register an unseen offer field and relation. Reject a duplicate owner, incompatible field use, dangling target or unsupported contract before admission. |
+| 3. Bind through the host | Authenticate and authorize the provider. Validate namespace ownership, supported versions, schema fingerprints, link targets, cardinality, operation scope and conflicts before registration. Bind the existing registries through trusted composition. | The co-located host test below binds the fixture relation and rejects incompatible declarations. External package authentication and activation still require the independent trial. |
 | 4. Execute the operation | Use the same typed entry point and planning rules as a built-in provider. Keep strategy selection, SQL compilation, storage and operator commands internal. For materialized testing use disposable data with explicit delivery and replay. | Compare the actual page, order, count, continuation, denial and typed errors with independent expectations. Test the same contract through an authorized consumer after a change and withdrawal. |
 | 5. Upgrade and withdraw | Verify supported schema changes and explicit rejection of incompatible releases. Stop new reads, fence stale continuations and preserve replay, delete, identity and retention obligations. | Exercise concurrent updates, removal, restart and re-registration. No stale visibility, lost required changes, privilege carryover or implicit data deletion. |
 
@@ -503,6 +503,18 @@ required by `rustok-api`'s language dependency. The passing run used the
 patches from the same pinned revision. This is a repository-authored
 source-build fixture, not evidence that an independent release installs,
 registers the relation, or executes a query in the host.
+
+On 2026-12-21 the [trusted host binding test](../tests/native_supplier_binding.rs)
+passed 6/6 offline, including the two reused supplier cases. The immutable
+schema and replay registries bound the same two schemas, fingerprints and
+source owner, resolved the exact `dispatch_profile` relation and validated
+its scan/load records. Before execution, the host refused a missing target,
+an incompatible join type, duplicate ownership, an in-place fingerprint
+change, a mismatched replay owner and an unpublished schema version. It
+also refused an overfull single-target relation and selecting, filtering or
+sorting by the hidden join field. This uses the fixture's unchanged source
+and the existing trusted registries. It does not execute relation SQL, grant
+a supplier read access, or install an external package.
 
 - [ ] Run the [external package procedure](../../../../docs/backend/module-backend-verification.md#external-contract-evidence)
       and publish the fixture revision, dependency graph, changed files,
