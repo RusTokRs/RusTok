@@ -86,6 +86,22 @@ the listed storage drivers and gRPC. No generated source required manual repair.
 The separate-process PostgreSQL RPC case was skipped (two empty disposable
 PostgreSQL databases required). This is not a full matrix or deployment result.
 
+**P1 compact PostgreSQL/gRPC evidence, 2026-12-21.**
+The opt-in `--record-ports-only` matrix ran the separate-process case from
+source snapshot `61fa7ce00d84e478651fd5111bcfaf927c30a85c59098a2c0b8711db2b33e876`.
+The embedded and gRPC providers used distinct PostgreSQL 18.7 databases;
+the generated service ran as a separate loopback process. The same compact
+read/create/edit scenario preserved locale fallback, tenant and actor
+denial, revision conflicts and operation receipts. The remote case
+rejected a wrong credential and the other database's record. A deadline
+while the owner row was locked left the revision unchanged. Stopping the
+service made the remote call unavailable; after restart, replay returned
+the original record ID and revision. Both scaffold aliases agreed and no
+generated files were edited. The compact ports-only and `grpc-client`
+normal/build dependency graphs excluded the owner runtime, host runtime
+and storage drivers; only the client profile linked gRPC. This is not
+publication, a simulated lost reply after commit, or package release evidence.
+
 **Public localized Index browse.** The
 [owner contract](../../crates/modules/rustok-index/ports/README.md#embedded-public-localized-browse)
 admits only explicitly public localized schemas and preserves exact-locale

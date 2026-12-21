@@ -162,8 +162,11 @@ aliases accept the same flags.
 
 Use `cargo xtask module verify-scaffold --record-ports-only` for the
 disposable private, embedded and service fixtures plus the separate Cargo
-consumer. This verifies the localized record fixture, not publication
-owner migration or tenant lifecycle composition.
+consumer. To also run the separate-process gRPC case, set both
+`RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL` and
+`RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL` to distinct, empty, disposable
+PostgreSQL databases. Set neither for the SQLite-only run. This verifies the
+compact localized record fixture, not publication or tenant lifecycle.
 
 Use `--fba-resource Posts` without `--fba-embedded` to generate the separate-process record capability.
 The selected resource grants the configured service actor read, create and

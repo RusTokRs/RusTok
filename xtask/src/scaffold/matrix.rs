@@ -57,20 +57,11 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
                 .is_ok_and(|value| !value.is_empty()),
         "Public Events requires an isolated RUSTOK_SCAFFOLD_TEST_IGGY_ADDRESS"
     );
-    if profile == Some("--standalone-outbox-only") {
-        let embedded = std::env::var("RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL")
-            .context("Set RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL")?;
-        let remote = std::env::var("RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL")
-            .context("Set RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL")?;
-        ensure!(
-            embedded.starts_with("postgres://") || embedded.starts_with("postgresql://"),
-            "Standalone Outbox verification requires an empty embedded PostgreSQL database"
-        );
-        ensure!(
-            (remote.starts_with("postgres://") || remote.starts_with("postgresql://"))
-                && remote != embedded,
-            "Standalone Outbox verification requires a distinct empty remote PostgreSQL database"
-        );
+    let record_postgres = profile == Some("--record-ports-only")
+        && (std::env::var_os("RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL").is_some()
+            || std::env::var_os("RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL").is_some());
+    if record_postgres || profile == Some("--standalone-outbox-only") {
+        validate_record_postgres_urls()?;
     }
     let root = workspace_root();
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
@@ -101,10 +92,16 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     println!("Building the scaffold CLI from the source snapshot");
     matrix.cargo("build", &["-p", "xtask", "--locked"])?;
     if profile == Some("--record-ports-only") {
-        matrix.record_ports(&scratch.root)?;
-        println!(
-            "Scaffold record ports matrix passed (3/3 local profiles). The separate-process PostgreSQL RPC test is opt-in."
-        );
+        matrix.record_ports(&scratch.root, record_postgres)?;
+        if record_postgres {
+            println!(
+                "Scaffold record ports matrix passed (3/3 local profiles and separate-process PostgreSQL RPC)."
+            );
+        } else {
+            println!(
+                "Scaffold record ports matrix passed (3/3 local profiles). Separate-process PostgreSQL RPC was skipped."
+            );
+        }
     } else if profile == Some("--public-index-only") {
         matrix.public_index()?;
         println!("Generated storefront Index browse contract passed (1/1 PostgreSQL profile).");
@@ -129,6 +126,20 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "Scaffold matrix passed for all four modes, localized storage, record ports, admin and storefront packages, and the module-local CLI."
         );
     }
+    Ok(())
+}
+
+fn validate_record_postgres_urls() -> Result<()> {
+    let embedded = std::env::var("RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL")
+        .context("Set RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL")?;
+    let remote = std::env::var("RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL")
+        .context("Set RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL")?;
+    let is_postgres =
+        |url: &str| url.starts_with("postgres://") || url.starts_with("postgresql://");
+    ensure!(
+        is_postgres(&embedded) && is_postgres(&remote) && embedded != remote,
+        "Separate-process RecordPort verification requires two distinct empty PostgreSQL databases"
+    );
     Ok(())
 }
 
@@ -240,7 +251,7 @@ impl Matrix {
             "The composed migration must retain its generated module owner"
         );
 
-        self.record_ports(scratch)?;
+        self.record_ports(scratch, false)?;
         self.standalone_outbox(false)?;
         self.attach_cli(scratch)?;
         self.unchanged(
@@ -320,7 +331,7 @@ impl Matrix {
         Ok(())
     }
 
-    fn record_ports(&self, scratch: &Path) -> Result<()> {
+    fn record_ports(&self, scratch: &Path, postgres: bool) -> Result<()> {
         const PRIVATE: &str = "rustok-scaffold-matrix-local-records";
         const EMBEDDED: &str = "rustok-scaffold-matrix-embedded-records";
         const SERVICE: &str = "rustok-scaffold-matrix-fba";
@@ -338,17 +349,7 @@ impl Matrix {
             ),
         ] {
             let args = [&[slug], flags.as_slice(), options].concat();
-            let preview = [&["scaffold"], args.as_slice(), &["--dry-run"]].concat();
-            let alias = [&["module", "new"], args.as_slice(), &["--dry-run"]].concat();
-            let first = self.xtask_process(&preview).output()?;
-            let second = self.xtask_process(&alias).output()?;
-            ensure!(
-                first.status.success() && second.status.success() && first.stdout == second.stdout,
-                "Record scaffold aliases did not produce the same preview for {slug}: {} / {}",
-                String::from_utf8_lossy(&first.stderr),
-                String::from_utf8_lossy(&second.stderr),
-            );
-            self.xtask(&[&["module", "new"], args.as_slice()].concat())?;
+            self.generate_with_matching_previews(&args)?;
         }
         let modules = self.source.join("crates/modules");
         let private = modules.join(PRIVATE);
@@ -369,18 +370,7 @@ impl Matrix {
             );
         }
         self.cargo("test", &["-p", PRIVATE, "-p", EMBEDDED])?;
-        self.cargo(
-            "test",
-            &[
-                "--locked",
-                "-p",
-                SERVICE,
-                "--features",
-                "service,grpc-client",
-                "--test",
-                "fba",
-            ],
-        )?;
+        self.test_record_service(SERVICE, "service,grpc-client", postgres)?;
 
         let consumer = scratch.join("portable-consumer");
         fs::create_dir(&consumer)?;
@@ -704,14 +694,15 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             "--ui",
             "storefront",
         ])?;
-        let args = [
-            "-p",
+        self.test_record_service(
             "rustok-scaffold-matrix-publication-service",
-            "--features",
             "service,grpc-client,graphql",
-            "--test",
-            "fba",
-        ];
+            postgres,
+        )
+    }
+
+    fn test_record_service(&self, package: &str, features: &str, postgres: bool) -> Result<()> {
+        let args = ["-p", package, "--features", features, "--test", "fba"];
         self.cargo("test", &args)?;
         if postgres {
             self.cargo(
