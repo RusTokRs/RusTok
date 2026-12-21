@@ -321,6 +321,13 @@ also runs the SQLite case, launches the generated gRPC owner, and checks
 publication, revision replay, rollback, and relay delivery to a recording sink.
 It does not run a broker or qualify a deployed projection consumer.
 
+Run `cargo xtask module verify-scaffold --offline --composition-only` for the
+P5 build-selection check. Both scaffold aliases are compared before apply.
+Distribution is compiled twice with defaults disabled: with the generated
+owner selected and with it omitted. The check compares the Cargo graph,
+runtime registry, composition identity, migration inventory and Index/Search
+source registrations. It does not activate or revoke the module per tenant.
+
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,
 the localized record admin API, CLI attachment, and selected distribution registration.

@@ -225,6 +225,21 @@ with the same key committed one event, and replay returned its saved result
 without another event. This does not certify projection execution, mounted UI
 or independent package release.
 
+**P5 generated build-selection evidence, 2026-12-21.**
+`--composition-only` passed 2/2 Distribution builds from source snapshot
+`146a47c5f9919004bfa044d2956a550d79a44066a8fed8ac11015d5cff3f1472`.
+Both aliases produced identical previews without changing source. Standard
+apply populated the module registry, docs index and owner-plan rows. With
+Distribution defaults disabled, the generated owner appeared exactly once
+when selected and was absent from the normal Cargo graph when omitted.
+Composition identity, the registry migration list, the Index schema and
+the Search source followed the same selection; unrelated Core owners
+remained registered. No generated sources or shared registration code
+needed manual edits. A separate injected post-apply validation failure
+proved that every touched file was restored or removed. This is build-time
+selection and runtime registration evidence, not per-tenant activation,
+revocation in flight, incompatible provider handling or projection execution.
+
 **Acceptance for newly generated modules**
 
 - [ ] Gate 2. Compare both CLI aliases and their dry-run diffs. Apply the

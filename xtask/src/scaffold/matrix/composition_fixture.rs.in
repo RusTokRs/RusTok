@@ -1,0 +1,70 @@
+use rustok_distribution::{
+    CompositionModuleKind, build_registry, build_runtime_extensions, composition_identity,
+};
+use rustok_index::{EntityName, IndexSchemaSourceCatalog, ModuleName, SchemaRef, SchemaVersion};
+use rustok_search_ports::embedded::search_projection_source_registry_from_extensions;
+
+const SLUG: &str = "scaffold_matrix_localized";
+const SELECTED: bool = cfg!(feature = "mod-scaffold_matrix_localized");
+
+#[tokio::test]
+async fn composition_selects_only_compiled_owner_capabilities() {
+    let registry = build_registry();
+    let identity = composition_identity();
+    assert_eq!(
+        registry
+            .modules()
+            .filter(|module| module.slug() == SLUG)
+            .count(),
+        usize::from(SELECTED),
+    );
+    let owners: Vec<_> = identity
+        .modules
+        .iter()
+        .filter(|module| module.slug == SLUG)
+        .collect();
+    assert_eq!(owners.len(), usize::from(SELECTED));
+    if let Some(owner) = owners.first() {
+        assert_eq!(owner.kind, CompositionModuleKind::Optional);
+        assert!(owner.dependencies.is_empty());
+    }
+    let migrations: Vec<_> = registry
+        .migrations()
+        .into_iter()
+        .filter(|entry| entry.module_slug == SLUG)
+        .flat_map(|entry| entry.migrations)
+        .collect();
+    assert_eq!(migrations.len(), usize::from(SELECTED));
+    if let Some(migration) = migrations.first() {
+        assert!(
+            migration
+                .name()
+                .ends_with("_create_scaffold_matrix_localized_records")
+        );
+    }
+
+    let extensions = build_runtime_extensions(&registry).unwrap();
+    let schema = SchemaRef {
+        module: ModuleName::new("rustok-scaffold-matrix-localized").unwrap(),
+        entity: EntityName::new("product").unwrap(),
+        version: SchemaVersion::INITIAL,
+    };
+    let catalog = extensions.get::<IndexSchemaSourceCatalog>().unwrap();
+    assert_eq!(catalog.get(&schema).is_some(), SELECTED);
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    let search = search_projection_source_registry_from_extensions(&extensions)
+        .and_then(|sources| sources.build(SLUG, db));
+    assert_eq!(search.is_some(), SELECTED);
+    for core in ["channel", "index", "search"] {
+        assert!(
+            registry.contains(core),
+            "unrelated core owner {core} disappeared"
+        );
+        assert!(
+            identity.modules.iter().any(|module| {
+                module.slug == core && module.kind == CompositionModuleKind::Core
+            }),
+            "unrelated core owner {core} missing from identity"
+        );
+    }
+}

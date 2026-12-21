@@ -735,6 +735,47 @@ mod tests {
     }
 
     #[test]
+    fn failed_validation_restores_the_entire_applied_owner_plan() {
+        let root = temp_root();
+        copy_record_admin_inputs(&root);
+        let mut request = record_admin_options(ScaffoldUi::Admin);
+        request.dry_run = false;
+        request.skip_validate = false;
+        let module_dir = root.join("crates/modules").join(request.crate_name());
+        let plan = build_scaffold_plan(&root, &module_dir, &request, "Example").unwrap();
+        let error = super::scaffold_in_workspace(&root, &request, Vec::new(), |slug, skip| {
+            assert_eq!(slug, "example");
+            assert!(!skip);
+            // The failure occurs after files have been applied, not during preflight.
+            for file in &plan {
+                assert_eq!(
+                    fs::read(&file.path).unwrap(),
+                    file.content.as_bytes(),
+                    "not applied: {}",
+                    file.path.display(),
+                );
+            }
+            anyhow::bail!("fixture validation refused the applied owner");
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("fixture validation refused"));
+        for file in &plan {
+            if let Some(bytes) = &file.original {
+                assert_eq!(&fs::read(&file.path).unwrap(), bytes);
+            } else {
+                assert!(
+                    !file.path.exists(),
+                    "not rolled back: {}",
+                    file.path.display()
+                );
+            }
+        }
+        assert!(!module_dir.exists());
+        assert!(!root.join(".rustok/scaffold/active").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn scaffold_transaction_restores_manifests_and_removes_created_crate_on_rollback() {
         let root = temp_root();
         let module_dir = root.join("crates/modules/rustok-example");

@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --composition-only]";
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -35,6 +35,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             | "--public-cache-only"
             | "--public-events-only"
             | "--standalone-outbox-only"
+            | "--composition-only"
                 if profile.is_none() =>
             {
                 profile = Some(arg.as_str());
@@ -119,6 +120,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     } else if profile == Some("--standalone-outbox-only") {
         matrix.standalone_outbox(true)?;
         println!("Generated standalone Outbox passed on SQLite and two PostgreSQL databases.");
+    } else if profile == Some("--composition-only") {
+        matrix.composition()?;
+        println!("Generated owner composition passed (compiled in and omitted).");
     } else {
         matrix.run(&scratch.root)?;
         println!(
@@ -721,6 +725,73 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
                         "--ignored",
                         "--exact",
                     ],
+                ]
+                .concat(),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn composition(&self) -> Result<()> {
+        const SLUG: &str = "scaffold_matrix_localized";
+        const OWNER: &str = "rustok-scaffold-matrix-localized";
+        self.generate_public_fixture(SLUG, true)?;
+        let owner_plan = format!("../../crates/modules/{OWNER}/docs/implementation-plan.md");
+        for (path, key, required) in [
+            ("docs/modules/registry.md", SLUG, OWNER),
+            ("docs/modules/_index.md", OWNER, owner_plan.as_str()),
+            (
+                "docs/modules/implementation-plans-registry.md",
+                SLUG,
+                owner_plan.as_str(),
+            ),
+        ] {
+            let text = fs::read_to_string(self.source.join(path))?;
+            let row = format!("| `{key}` |");
+            ensure!(
+                text.lines()
+                    .any(|line| line.starts_with(&row) && line.contains(required)),
+                "Generated owner inventory row missing from {path}"
+            );
+        }
+        let tests = self.source.join("crates/modules/rustok-distribution/tests");
+        fs::write(
+            tests.join("scaffold_matrix_composition.rs"),
+            include_str!("matrix/composition_fixture.rs.in"),
+        )?;
+        let feature = format!("mod-{SLUG}");
+        let package = ["-p", "rustok-distribution", "--no-default-features"];
+        for selected in [false, true] {
+            let selection = if selected {
+                &["--features", feature.as_str()][..]
+            } else {
+                &[][..]
+            };
+            let tree = self
+                .cargo_process("tree")
+                .args(package)
+                .args(selection)
+                .args(["--edges", "normal", "--prefix", "none", "--format", "{p}"])
+                .output()?;
+            ensure!(
+                tree.status.success(),
+                "Cargo tree failed: {}",
+                String::from_utf8_lossy(&tree.stderr)
+            );
+            let normal = String::from_utf8(tree.stdout)?;
+            ensure!(
+                normal
+                    .lines()
+                    .any(|line| line.starts_with(&format!("{OWNER} ")))
+                    == selected,
+                "Unexpected generated owner in Distribution dependency tree (selected={selected})"
+            );
+            self.cargo(
+                "test",
+                &[
+                    package.as_slice(),
+                    selection,
+                    &["--locked", "--test", "scaffold_matrix_composition"],
                 ]
                 .concat(),
             )?;
