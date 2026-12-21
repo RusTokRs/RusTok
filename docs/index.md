@@ -333,6 +333,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [Continuous Code Review Protocol](./CONTINUOUS_CODE_REVIEW.md)
 - [MCP Reference Index](./references/mcp/README.md)
 - [DevMesh: AI-Native Collaborative Network](./research/devmesh-concept.md) — proposed community, participant, work, provenance, settlement, and resource-commons architecture
+- [Digital distribution strategy](./research/digital-distribution-plan.md) — from a paid Digital Keys pilot to a supplier network, with an optional [token payments pilot](./research/token-payments-plan.md)
 - [RusTok vs Medusa Architecture Comparison](./research/medusa-vs-rustok-architecture.md)
 - [Fluid Frontend Architecture for RusTok](./research/fluid-frontend-architecture.md)
 - [Fluid Backend Architecture for RusTok](./research/fluid-backend-architecture.md)
