@@ -1639,10 +1639,10 @@ mod tests {
             let document = source(&module.join(format!("contracts/graphql/{contract}.graphql")));
             assert!(operations.contains(&serde_json::to_string(document).unwrap()));
         }
-        assert!(
-            source(&root.join(next_storefront::ROUTES).join("example/page.tsx"))
-                .contains("@rustok/example-frontend")
-        );
+        let route = source(&root.join(next_storefront::ROUTES).join("example/page.tsx"));
+        assert!(route.contains("@rustok/example-frontend"));
+        assert!(route.contains("from '@/shared/lib/graphql.server'"));
+        assert!(!route.contains("from '@/shared/lib/graphql'"));
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -381,6 +381,29 @@ matrix invocation was not rerun. Mounted Leptos and Next against the same
 live owner, storefront, hydration/browser parity and external lifecycle remain
 open. No generated sources or product functionality changed.
 
+**P7 generated Next storefront evidence, 2026-12-22.** The server route
+template previously bypassed the canonical Web-bound GraphQL executor. It now
+injects the same server adapter as the existing storefront routes; the
+generated package still consumes only the owner's operation documents. The
+complete `--storefront-browser-only` matrix passed 1/1 from snapshot
+`ccefd5ad4edfb036a69a34b2a3b52026837518090dfdd70331b510e044e9339f`.
+Both aliases produced the same preview and the fresh dual module passed
+architecture and publish metadata checks without manual edits. Chromium with
+JavaScript disabled opened the real Next development host against a local
+fixture API. It verified the exact Index cursor, independent ranked Search
+page state, detail and invalid ID, English/Russian content and interface,
+two Web hosts with different Channel contents, rejection of forged forwarding
+and tenant claims, HTTP 404 when the alternate Channel disabled the module
+while the primary remained visible, typed read errors distinct from empty
+results, and withdrawal from list, Search and detail. The fixture models
+owner responses; this is not live Index/Search or publication evidence.
+The generator's scoped scaffold tests passed 96 (2 ignored), and the Next
+GraphQL/Auth/Web host policy and module tests passed 11 and 8 respectively.
+Incidental requests for the host's missing favicon sometimes returned 500
+with an invalid-locale error; that host-level routing defect is separate from
+the generated module reads and remains open. Mounted Leptos and Next against
+the same live owner/PostgreSQL and hydration parity remain outstanding.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront

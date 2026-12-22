@@ -1,0 +1,37 @@
+import { defineConfig, devices } from "@playwright/test";
+
+const origin = "http://127.0.0.1:3277";
+const fixtureOrigin = "http://127.0.0.1:3278";
+
+export default defineConfig({
+  testDir: "./tests/scaffold-matrix",
+  outputDir: "test-results/scaffold-matrix",
+  workers: 1,
+  forbidOnly: true,
+  retries: 0,
+  timeout: 180_000,
+  expect: { timeout: 30_000 },
+  reporter: "list",
+  use: {
+    ...devices["Desktop Chrome"],
+    baseURL: origin,
+    javaScriptEnabled: false,
+    trace: "off",
+    screenshot: "off",
+    launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
+  },
+  webServer: {
+    command: "node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 3277",
+    port: 3277,
+    stdout: "pipe",
+    reuseExistingServer: false,
+    timeout: 180_000,
+    env: {
+      RUSTOK_STOREFRONT_WEB_HOSTS: "127.0.0.1,localhost",
+      NEXT_PUBLIC_TENANT_SLUG: "matrix-storefront",
+      RUSTOK_API_URL: fixtureOrigin,
+      NEXT_PUBLIC_API_URL: fixtureOrigin,
+      NEXT_TELEMETRY_DISABLED: "1",
+    },
+  },
+});

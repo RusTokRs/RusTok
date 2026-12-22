@@ -355,6 +355,15 @@ the real development host, session and BFF against a test API, then runs the
 generated Leptos SSR package's native HTTP and render tests. It does not boot
 a production owner server or a mounted Leptos host.
 
+`cargo xtask module verify-scaffold --offline --storefront-browser-only` with
+`RUSTOK_SCAFFOLD_NEXT_STOREFRONT_NODE_MODULES` set to the installed Next
+Storefront dependency directory runs a fresh dual module's actual Next
+storefront route in Chromium without JavaScript. It uses ports 3277 and 3278
+and two admitted local Web hosts at one fixture API, checking trusted domain
+and tenant binding, independent Index cursors and Search pages, locale,
+detail, disabled Channel and withdrawal. It is client contract evidence,
+not a real owner/Index/Search execution or a mounted Leptos test.
+
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,
 the localized record admin API, CLI attachment, and selected distribution registration.

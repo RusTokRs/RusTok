@@ -1,0 +1,162 @@
+import { createServer } from "node:http";
+import { expect, test } from "@playwright/test";
+
+const tenant = "matrix-storefront";
+const slug = "scaffold_matrix_localized";
+const route = "/en/modules/scaffold-matrix-localized";
+const firstId = "a1111111-1111-4111-8111-111111111111";
+const secondId = "a2222222-2222-4222-8222-222222222222";
+const cursor = "index+/=cursor";
+const term = "one & two";
+
+type Variables = {
+  first?: number;
+  after?: string;
+  search?: string;
+  page?: number;
+  locale?: string;
+  id?: string;
+};
+
+test("generated storefront preserves Web admission, locale, pagination and withdrawal", async ({ page }) => {
+  let alternateEnabled = true;
+  let published = true;
+  let fail = false;
+  const unexpected: string[] = [];
+  const reads: { host: string; variables: Variables; kind: string }[] = [];
+  const fixture = createServer(async (request, response) => {
+    const json = (body: unknown, status = 200) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(body));
+    };
+    const refusal = () => json({ errors: [{ message: "Owner refused public read", extensions: { code: "PERMISSION_DENIED" } }] });
+    if (request.method !== "POST" || request.url !== "/api/graphql") return json({}, 404);
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString()) as { query: string; variables?: Variables };
+    const host = request.headers["x-rustok-required-web-host"];
+    if ((host !== "127.0.0.1" && host !== "localhost") ||
+      request.headers["x-forwarded-host"] !== host ||
+      request.headers["x-tenant-slug"] !== tenant) {
+      unexpected.push("Missing or forged Web/tenant binding: " + body.query);
+      return refusal();
+    }
+    const enabled = host === "127.0.0.1" || alternateEnabled;
+    if (body.query.includes("PublicStorefrontLanguagePolicy")) {
+      return json({ data: { currentTenant: { slug: tenant, siteLanguageSelection: {
+        defaultLocale: "en", hideLocalePrefix: false, enabledLanguages: [{ locale: "en" }, { locale: "ru" }],
+      } } } });
+    }
+    if (body.query.includes("storefrontEnabledModules")) {
+      return json({ data: { storefrontEnabledModules: enabled ? [slug] : [] } });
+    }
+    // No SEO entry is registered for the fixture module. The host may read
+    // this optional projection independently from the generated record port.
+    if (body.query.includes("query SeoPageContext(")) {
+      return json({ data: { seoPageContext: null } });
+    }
+    const v = body.variables ?? {};
+    const kind = body.query.includes("storefrontScaffoldMatrixLocalizedRecords(") ? "list" :
+      body.query.includes("storefrontScaffoldMatrixLocalizedRecord(") ? "detail" : "unknown";
+    if (kind === "unknown") {
+      unexpected.push(body.query);
+      return refusal();
+    }
+    reads.push({ host, variables: v, kind });
+    if (!enabled || fail) return refusal();
+    const row = (id: string, title: string) => ({ id, title, __typename: "PublicRecord" });
+    const first = row(firstId, host === "localhost" ? "Alternate channel record" : v.locale === "ru" ? "Русская запись" : "Primary record");
+    const second = row(secondId, "Second record");
+    if (kind === "detail") {
+      return json({ data: { storefrontScaffoldMatrixLocalizedRecord:
+        published && v.id === firstId && host === "127.0.0.1" ? first : null } });
+    }
+    if (v.first !== 25 || (v.locale !== "en" && v.locale !== "ru")) {
+      unexpected.push("Invalid list parameters: " + JSON.stringify(v));
+      return refusal();
+    }
+    const search = v.search !== undefined;
+    if (search && (v.search !== term || v.after != null || ![1, 2].includes(v.page ?? 0))) {
+      unexpected.push("Invalid Search state: " + JSON.stringify(v));
+      return refusal();
+    }
+    if (!search && (v.page != null || (v.after != null && v.after !== cursor))) {
+      unexpected.push("Invalid Index state: " + JSON.stringify(v));
+      return refusal();
+    }
+    const later = search ? v.page === 2 : v.after === cursor;
+    const items = !published ? [] : later ? [second] : [first];
+    const hasMore = published && !later && host === "127.0.0.1";
+    return json({ data: { storefrontScaffoldMatrixLocalizedRecords: {
+      items, hasMore, nextCursor: hasMore && !search ? cursor : null, __typename: "PublicRecordPage",
+    } } });
+  });
+  await new Promise<void>((resolve, reject) => {
+    fixture.once("error", reject);
+    fixture.listen(3278, "127.0.0.1", resolve);
+  });
+  try {
+    expect((await page.goto(route))?.status()).toBe(200);
+    await expect(page.getByRole("link", { name: "Primary record" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Next page" })).toHaveAttribute("href", route + "?after=index%2B%2F%3Dcursor");
+    await page.getByRole("link", { name: "Next page" }).click();
+    await expect(page.getByRole("link", { name: "Second record" })).toBeVisible();
+    await page.getByRole("link", { name: "All records" }).click();
+    await page.getByRole("searchbox", { name: "Search records" }).fill(term);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByRole("link", { name: "Primary record" })).toBeVisible();
+    await page.getByRole("link", { name: "Next page" }).click();
+    await expect(page.getByRole("link", { name: "Second record" })).toBeVisible();
+    await page.getByRole("link", { name: "Previous page" }).click();
+    await page.getByRole("link", { name: "Primary record" }).click();
+    await expect(page.getByRole("heading", { name: "Primary record" })).toBeVisible();
+
+    await page.goto(route.replace("/en/", "/ru/"));
+    await expect(page.getByRole("heading", { name: "Опубликованные записи" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Русская запись" })).toBeVisible();
+
+    const alternate = "http://localhost:3277" + route;
+    await page.setExtraHTTPHeaders({ "X-Tenant-Slug": "forged", "X-Forwarded-Host": "127.0.0.1", "X-Rustok-Required-Web-Host": "127.0.0.1" });
+    expect((await page.goto(alternate))?.status()).toBe(200);
+    await expect(page.getByRole("link", { name: "Alternate channel record" })).toBeVisible();
+    await expect(page.getByText("Primary record")).toHaveCount(0);
+    await page.goto(alternate + "?id=" + firstId);
+    await expect(page.getByText("This record is unavailable.")).toBeVisible();
+    await page.setExtraHTTPHeaders({});
+
+    alternateEnabled = false;
+    expect((await page.goto(alternate))?.status()).toBe(404);
+    await expect(page.getByText("Alternate channel record")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Published records" })).toHaveCount(0);
+    expect((await page.goto(route))?.status()).toBe(200);
+    await expect(page.getByRole("link", { name: "Primary record" })).toBeVisible();
+
+    fail = true;
+    await page.reload();
+    await expect(page.getByRole("alert")).toContainText("Records are temporarily unavailable.");
+    await expect(page.getByText("No matching records.")).toHaveCount(0);
+    await expect(page.getByText("Primary record")).toHaveCount(0);
+    fail = false;
+    published = false;
+    await page.reload();
+    await expect(page.getByText("No matching records.")).toBeVisible();
+    await page.goto(route + "?q=one+%26+two");
+    await expect(page.getByText("No matching records.")).toBeVisible();
+    await page.goto(route + "?id=" + firstId);
+    await expect(page.getByText("This record is unavailable.")).toBeVisible();
+    const before = reads.length;
+    await page.goto(route + "?id=not-a-uuid");
+    await expect(page.getByText("This record is unavailable.")).toBeVisible();
+    expect(reads.length).toBe(before);
+
+    expect(reads).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "list", host: "127.0.0.1", variables: expect.objectContaining({ locale: "en", after: cursor }) }),
+      expect.objectContaining({ kind: "list", host: "127.0.0.1", variables: expect.objectContaining({ locale: "en", search: term, page: 2 }) }),
+      expect.objectContaining({ kind: "list", host: "127.0.0.1", variables: expect.objectContaining({ locale: "ru" }) }),
+      expect.objectContaining({ kind: "detail", host: "localhost", variables: expect.objectContaining({ id: firstId, locale: "en" }) }),
+    ]));
+    expect(unexpected).toEqual([]);
+  } finally {
+    await new Promise<void>((resolve, reject) => fixture.close(error => error ? reject(error) : resolve()));
+  }
+});

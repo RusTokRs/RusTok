@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only]";
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -38,6 +38,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             | "--standalone-projections-only"
             | "--composition-only"
             | "--admin-clients-only"
+            | "--storefront-browser-only"
                 if profile.is_none() =>
             {
                 profile = Some(arg.as_str());
@@ -134,6 +135,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         println!(
             "Generated admin client checks passed (Leptos SSR and Next browser with fixture API)."
         );
+    } else if profile == Some("--storefront-browser-only") {
+        matrix.storefront_browser()?;
+        println!("Generated Next storefront browser passed with a Web-bound fixture API.");
     } else if profile == Some("--composition-only") {
         matrix.composition()?;
         println!("Generated owner composition passed (compiled in and omitted).");
@@ -664,48 +668,14 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
     }
 
     fn admin_clients(&self) -> Result<()> {
-        let modules = PathBuf::from(std::env::var_os("RUSTOK_SCAFFOLD_NEXT_ADMIN_NODE_MODULES")
-            .context("Set RUSTOK_SCAFFOLD_NEXT_ADMIN_NODE_MODULES to the installed Next Admin dependencies")?)
-            .canonicalize()?;
-        ensure!(
-            modules.join("next/dist/bin/next").is_file(),
-            "Missing installed Next Admin dependencies"
-        );
         self.generate_public_fixture("scaffold_matrix_localized", true)?;
-        let app = self.source.join("apps/next-admin");
-        // Copy the dependency tree into the disposable app. Keep relative local
-        // packages pointing into the generated workspace, not the live checkout.
-        let status = Command::new("node")
-            .current_dir(&app)
-            .args([
-                "-e",
-                "require('node:fs').cpSync(process.argv[1], 'node_modules', {recursive:true, verbatimSymlinks:true})",
-            ])
-            .arg(&modules)
-            .status()?;
-        ensure!(
-            status.success(),
-            "Cannot copy the installed Next Admin dependencies"
-        );
-        let fixture = app.join("tests/scaffold-matrix");
-        fs::create_dir(&fixture)?;
-        fs::write(
-            fixture.join("admin.spec.ts"),
+        self.next_browser(
+            "next-admin",
+            "RUSTOK_SCAFFOLD_NEXT_ADMIN_NODE_MODULES",
+            "admin",
             include_str!("matrix/admin_browser.spec.ts.in"),
-        )?;
-        fs::write(
-            app.join("playwright.scaffold-admin.config.ts"),
             include_str!("matrix/admin_browser.config.ts.in"),
         )?;
-        let status = Command::new("node")
-            .current_dir(&app)
-            .arg(app.join("node_modules/@playwright/test/cli.js"))
-            .args(["test", "--config=playwright.scaffold-admin.config.ts"])
-            .status()?;
-        ensure!(
-            status.success(),
-            "Generated Next Admin browser fixture exited with {status}"
-        );
         self.cargo(
             "test",
             &[
@@ -716,6 +686,61 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
                 "--lib",
             ],
         )
+    }
+
+    fn storefront_browser(&self) -> Result<()> {
+        self.generate_public_fixture("scaffold_matrix_localized", true)?;
+        self.next_browser(
+            "next-frontend",
+            "RUSTOK_SCAFFOLD_NEXT_STOREFRONT_NODE_MODULES",
+            "storefront",
+            include_str!("matrix/storefront_browser.spec.ts.in"),
+            include_str!("matrix/storefront_browser.config.ts.in"),
+        )
+    }
+
+    fn next_browser(
+        &self,
+        app: &str,
+        dependencies_env: &str,
+        scenario: &str,
+        spec: &str,
+        config: &str,
+    ) -> Result<()> {
+        let modules = PathBuf::from(std::env::var_os(dependencies_env).with_context(|| {
+            format!("Set {dependencies_env} to the installed {app} dependencies")
+        })?)
+        .canonicalize()?;
+        ensure!(
+            modules.join("next/dist/bin/next").is_file(),
+            "Missing installed {app} dependencies"
+        );
+        let app = self.source.join("apps").join(app);
+        // Keep relative local package links pointing into the generated workspace.
+        let status = Command::new("node")
+            .current_dir(&app)
+            .args([
+                "-e",
+                "require('node:fs').cpSync(process.argv[1], 'node_modules', {recursive:true, verbatimSymlinks:true})",
+            ])
+            .arg(&modules)
+            .status()?;
+        ensure!(status.success(), "Cannot copy installed Next dependencies");
+        let fixture = app.join("tests/scaffold-matrix");
+        fs::create_dir(&fixture)?;
+        fs::write(fixture.join(format!("{scenario}.spec.ts")), spec)?;
+        let config_name = format!("playwright.scaffold-{scenario}.config.ts");
+        fs::write(app.join(&config_name), config)?;
+        let status = Command::new("node")
+            .current_dir(&app)
+            .arg(app.join("node_modules/@playwright/test/cli.js"))
+            .args(["test", &format!("--config={config_name}")])
+            .status()?;
+        ensure!(
+            status.success(),
+            "Generated Next {scenario} browser fixture exited with {status}"
+        );
+        Ok(())
     }
 
     fn public_events(&self) -> Result<()> {
