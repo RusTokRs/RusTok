@@ -48,7 +48,7 @@ impl ServerFeatureGraph {
         embed_admin: bool,
         embed_storefront: bool,
     ) -> Result<Vec<String>, String> {
-        let mut roots = self.select(installed)?;
+        let mut roots = self.select(&installed)?;
         roots.retain(|feature| !matches!(feature.as_str(), "embed-admin" | "embed-storefront"));
         if embed_admin {
             roots.push("embed-admin".to_owned());
@@ -57,6 +57,22 @@ impl ServerFeatureGraph {
             roots.push("embed-storefront".to_owned());
         }
         Ok(roots)
+    }
+
+    /// A reviewed native build must not silently omit a selected module
+    /// that has an explicit package-local feature. Preview callers can
+    /// still describe candidate roots before their release admission.
+    pub fn omitted_module_features(
+        &self,
+        effective: &BTreeSet<String>,
+        installed: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        self.features
+            .keys()
+            .filter_map(|feature| feature.strip_prefix("mod-"))
+            .filter(|slug| installed(slug) && !effective.contains(*slug))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Follow declared package-local aliases, including cycles. External
@@ -235,6 +251,46 @@ pub fn server_features(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_scaffold_owner_requires_a_reviewed_feature_root() {
+        let source = r#"
+[features]
+default = ["mod-blog", "mod-forum", "mod-forms", "mod-tax"]
+mod-blog = []
+mod-forum = []
+mod-forms = []
+mod-tax = []
+mod-example = []
+"#;
+        let omitted = ServerFeatureGraph::from_cargo_toml(source).unwrap();
+        let roots = omitted
+            .composition_roots(|slug| slug == "example", false, false)
+            .unwrap();
+        assert_eq!(
+            omitted.omitted_module_features(
+                &omitted.effective_module_slugs(&roots).unwrap(),
+                |slug| slug == "example"
+            ),
+            ["example"]
+        );
+        let registered = ServerFeatureGraph::from_cargo_toml(&format!(
+            "{source}native-composition-opt-ins = [\"mod-example\"]\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            registered
+                .composition_roots(|slug| slug == "example", false, false)
+                .unwrap(),
+            ["mod-example"]
+        );
+        assert!(
+            registered
+                .composition_roots(|_| false, false, false)
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     #[test]
     fn marketplace_server_features_follow_reviewed_membership() {

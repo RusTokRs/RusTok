@@ -338,6 +338,20 @@ fn validate_registration(
                     .eq(expected.iter().map(|edge| Some(edge.as_str()))),
                 &format!("{relative} feature {feature}"),
             )?;
+            if relative == SERVER {
+                require(
+                    manifest["features"]["native-composition-opt-ins"]
+                        .as_array()
+                        .is_some_and(|entries| {
+                            entries
+                                .iter()
+                                .filter(|entry| entry.as_str() == Some(feature.as_str()))
+                                .count()
+                                == 1
+                        }),
+                    "server native composition opt-in",
+                )?;
+            }
             if relative == SERVER
                 && let Some(ignore) = UDEPS_NORMAL
                     .iter()

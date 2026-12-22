@@ -140,14 +140,14 @@ pub fn build_admin_router() -> AxumRouter {
         if path == "index.html" || !is_admin_static_asset_path(path) {
             let mut response = if admin_subresource_navigation(request.headers()) {
                 (axum::http::StatusCode::NOT_FOUND, "Admin asset not found").into_response()
-            } else if !admin_hydration_assets_present() {
+            } else if let Some(package_dir) = admin_hydration_package_dir() {
+                rustok_admin::app::hydration::render_document(request, package_dir).await
+            } else {
                 (
                     axum::http::StatusCode::SERVICE_UNAVAILABLE,
                     "Admin hydration assets are not bundled",
                 )
                     .into_response()
-            } else {
-                rustok_admin::app::hydration::render_document(request).await
             };
             response
                 .headers_mut()
@@ -185,19 +185,50 @@ pub fn build_admin_router() -> AxumRouter {
 }
 
 #[cfg(feature = "embed-admin-hydrate")]
-fn admin_hydration_assets_present() -> bool {
-    // The opt-in profile must not serve an inert SSR document with only
-    // the default CSR assets. Check names without reading a WASM-sized file.
-    let mut js = false;
-    let mut wasm = false;
-    for name in AdminAssets::iter() {
-        js |= name.as_ref() == "pkg/rustok-admin.js";
-        wasm |= name.as_ref() == "pkg/rustok-admin_bg.wasm";
-        if js && wasm {
-            return true;
+fn admin_hydration_package_dir() -> Option<String> {
+    // Read only the small embedded manifest. Existence checks use names;
+    // don't decompress a WASM-sized asset to decide whether to serve SSR.
+    let manifest = AdminAssets::get("pkg/hydration-bundle.txt");
+    hydration_package_dir(
+        manifest.as_ref().map(|asset| asset.data.as_ref()),
+        cfg!(debug_assertions),
+        |path| AdminAssets::iter().any(|name| name.as_ref() == path),
+    )
+}
+
+#[cfg(feature = "embed-admin-assets")]
+fn is_hydration_bundle_fingerprint(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+#[cfg(any(
+    feature = "embed-admin-hydrate",
+    all(test, feature = "embed-admin-assets")
+))]
+fn hydration_package_dir(
+    manifest: Option<&[u8]>,
+    allow_debug_fixture: bool,
+    has_asset: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let package = match manifest {
+        Some(bytes) => {
+            let fingerprint = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
+            if !is_hydration_bundle_fingerprint(fingerprint) {
+                return None;
+            }
+            format!("pkg/{fingerprint}")
         }
-    }
-    false
+        // The unoptimized fixed-name fixture is not a production release.
+        None if allow_debug_fixture => "pkg".to_owned(),
+        None => return None,
+    };
+    (has_asset("output.css")
+        && has_asset(&format!("{package}/rustok-admin.js"))
+        && has_asset(&format!("{package}/rustok-admin_bg.wasm")))
+    .then_some(package)
 }
 
 #[cfg(feature = "embed-admin")]
@@ -299,6 +330,17 @@ fn header_value(raw: &str, fallback: &'static str) -> axum::http::HeaderValue {
 
 #[cfg(feature = "embed-admin-assets")]
 fn is_content_fingerprinted_asset(path: &str) -> bool {
+    // The release hydration packer fingerprints the complete JS/WASM/snippet
+    // directory, not each stable wasm-bindgen basename.
+    if path
+        .strip_prefix("pkg/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(fingerprint, file)| {
+            is_hydration_bundle_fingerprint(fingerprint) && !file.is_empty()
+        })
+    {
+        return true;
+    }
     let Some(file_name) = path.rsplit('/').next() else {
         return false;
     };
@@ -1013,6 +1055,44 @@ mod tests {
     use super::nonce_trusted_admin_elements;
     #[cfg(feature = "embed-admin-assets")]
     use rustok_web::CspNonce;
+
+    #[cfg(feature = "embed-admin-assets")]
+    #[test]
+    fn hydration_release_requires_a_complete_fingerprinted_bundle() {
+        let digest = "a".repeat(64);
+        let manifest = format!("{digest}\n");
+        let dir = format!("pkg/{digest}");
+        let all = |path: &str| {
+            path == "output.css"
+                || path == format!("{dir}/rustok-admin.js")
+                || path == format!("{dir}/rustok-admin_bg.wasm")
+        };
+        assert_eq!(
+            super::hydration_package_dir(Some(manifest.as_bytes()), false, all),
+            Some(dir.clone())
+        );
+        assert!(super::hydration_package_dir(Some(b"../bad\n"), true, |_| true).is_none());
+        assert!(super::hydration_package_dir(None, false, |_| true).is_none());
+        assert_eq!(
+            super::hydration_package_dir(None, true, |_| true).as_deref(),
+            Some("pkg")
+        );
+        assert!(
+            super::hydration_package_dir(Some(manifest.as_bytes()), false, |path| path
+                .ends_with(".js"))
+            .is_none()
+        );
+        assert!(super::is_content_fingerprinted_asset(&format!(
+            "{dir}/rustok-admin.js"
+        )));
+        assert!(super::is_content_fingerprinted_asset(&format!(
+            "{dir}/snippets/host/module.js"
+        )));
+        assert!(!super::is_content_fingerprinted_asset(
+            "pkg/rustok-admin_bg.wasm"
+        ));
+        assert!(!super::is_content_fingerprinted_asset("output.css"));
+    }
 
     #[cfg(feature = "embed-admin-assets")]
     fn fixture_asset(bytes: &'static [u8]) -> super::AdminAsset {

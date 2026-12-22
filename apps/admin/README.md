@@ -48,6 +48,20 @@ cache miss is a build failure, not permission to fetch. Both dependency locks
 must remain unchanged. This builds the Admin browser output; it does not
 sign, publish, or activate a release.
 
+The separately selected embedded SSR/hydrate release package uses
+`scripts/build/build-embedded-admin.sh --hydrate --offline
+--wasm-bindgen <locked-cli> --wasm-opt <reviewed-optimizer>
+--wasm-opt-sha256 <lowercase-sha256> --target-dir <target>`.
+It requires the same explicitly digest-bound Leptos embedded composition,
+the locked browser library rather than the CSR binary, and preinstalled
+tools. The release packer optimizes WASM and fingerprints the entire
+JS/WASM/snippet package before publishing a validated directory.
+The native counterpart explicitly selects
+`rustok-release-composition server-hydrate <snapshot> <server Cargo.toml>`.
+Do not change the snapshot between the two steps. The default `admin` and
+`server` modes stay unchanged; no automatic release promotion is implied.
+
+
 The platform Install/Uninstall controls request a dependency preview before
 confirmation. The read-only GraphQL query uses the same operator authorization
 as the write and calculates the impact from one saved composition revision.

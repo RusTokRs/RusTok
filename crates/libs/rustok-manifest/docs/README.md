@@ -16,7 +16,14 @@
 The shared policy distinguishes backend-only Tax from independently selectable
 Leptos Blog, Forum and Forms. Candidate and release preflight follow
 package-local Cargo aliases and reject effective modules absent from the
-reviewed manifest. Media and Profiles default on for ordinary Cargo builds
+reviewed manifest. In the opposite direction a reviewed installed module
+with an explicit `mod-*` Cargo feature must be present in the expanded
+composition, not silently omitted. Scaffolding records a new native
+feature under `native-composition-opt-ins` rather than Cargo defaults.
+The explicit `admin-hydrate` and `server-hydrate` release selectors
+require an embedded Leptos Admin in the same snapshot; ordinary
+`admin` and `server` modes retain their current build selections.
+Media and Profiles default on for ordinary Cargo builds
 but follow reviewed manifest membership for explicit native builds. This does
 not admit live module membership changes. Physical dependency isolation
 requires actual builds.

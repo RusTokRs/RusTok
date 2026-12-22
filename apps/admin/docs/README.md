@@ -58,11 +58,15 @@ The explicit `embed-admin-hydrate` server feature is a bounded integration
 profile, not the default release. It renders the real guest login document
 under `/admin`, passes the already-issued server CSP nonce to Leptos, and
 loads the library's separate `hydrate` entrypoint. Guest form controls stay
-inert until the existing DOM is bound. Other document routes start with a
-non-secret status shell, then mount the normal protected route after browser
-Auth verifies the cookie. This deliberately does **not** expose an SSR
-session snapshot or record payload in the hydration document. Authenticated
-SSR data handoff and release packaging remain open.
+inert until the existing DOM is bound. The exact declared opt-in records child route can render
+protected owner data, hidden and inert until independent Auth, policy and
+owner-read comparison. Other document routes retain a non-secret deferred
+shell. No SSR session snapshot or credential is serialized. In the explicit
+hydration release profile the server loads a fingerprinted JS/WASM/snippet
+package embedded with the server, and rejects a missing or malformed
+bundle rather than emitting inert HTML with a mismatched loader. The fixed
+unversioned fixture is debug-only. Mounted release verification remains
+separate from the proven debug profile; the shipped default remains CSR.
 
 `apps/admin` must not become the owner of module business logic. If a module provides its own admin UI, that surface remains alongside the module and is connected via a manifest-driven contract.
 

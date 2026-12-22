@@ -175,6 +175,19 @@ pub(super) fn register(root: &Path, workspace_root: &Path, opts: &ScaffoldOption
                 }
                 let edges = edges.into_iter().collect::<toml_edit::Array>();
                 editor.insert(&["features"], &feature, &Value::Array(edges))?;
+                if relative == SERVER {
+                    let opt_ins = &["features", "native-composition-opt-ins"];
+                    if editor.get(opt_ins).is_some() {
+                        editor.append(opt_ins, std::slice::from_ref(&feature))?;
+                    } else {
+                        let array = [feature.as_str()].into_iter().collect::<toml_edit::Array>();
+                        editor.insert(
+                            &["features"],
+                            "native-composition-opt-ins",
+                            &Value::Array(array),
+                        )?;
+                    }
+                }
                 editor.insert(
                     &["dependencies"],
                     &name,

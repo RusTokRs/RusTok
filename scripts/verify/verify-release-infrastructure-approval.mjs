@@ -23,10 +23,13 @@ const PROTECTED_PATHS = [
   "docs/release/RELEASE_READINESS_CHECKLIST.md",
   "docs/verification/PLATFORM_HARDENING_STATUS_2026-07-18.md",
   "scripts/build/build-embedded-admin.sh",
+  "scripts/build/pack-embedded-admin-hydration.py",
   "scripts/build/build-pages-inline-edit-deployment.sh",
   "scripts/build/build-pages-inline-edit-server.sh",
   "scripts/build/release-composition-input.sh",
   "crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs",
+  "crates/libs/rustok-manifest/src/native_build.rs",
+  "crates/workers/rustok-static-distribution-worker/src/job/native_plan.rs",
   "scripts/release/verify-release-contract.mjs",
   "scripts/release/resolve-release-history.mjs",
   "scripts/release/migration-bootstrap.json",
@@ -143,10 +146,13 @@ function runSelfTest() {
   assert(PROTECTED_PATHS.includes("apps/admin/package-lock.json"));
   assert(PROTECTED_PATHS.includes("apps/admin/scripts/tailwind-build.mjs"));
   assert(PROTECTED_PATHS.includes("scripts/build/build-embedded-admin.sh"));
+  assert(PROTECTED_PATHS.includes("scripts/build/pack-embedded-admin-hydration.py"));
   assert(PROTECTED_PATHS.includes("scripts/build/build-pages-inline-edit-deployment.sh"));
   assert(PROTECTED_PATHS.includes("scripts/build/build-pages-inline-edit-server.sh"));
   assert(PROTECTED_PATHS.includes("scripts/build/release-composition-input.sh"));
   assert(PROTECTED_PATHS.includes("crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs"));
+  assert(PROTECTED_PATHS.includes("crates/libs/rustok-manifest/src/native_build.rs"));
+  assert(PROTECTED_PATHS.includes("crates/workers/rustok-static-distribution-worker/src/job/native_plan.rs"));
   assert(PROTECTED_PATHS.includes("apps/storefront/scripts/build-pages-inline-edit-client.mjs"));
   assert(PROTECTED_PATHS.includes("apps/storefront/scripts/build-wasm-client.mjs"));
   assert(PROTECTED_PATHS.includes("apps/server/Dockerfile.release"));

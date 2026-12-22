@@ -27,6 +27,14 @@ Repeated HTTP Accept-Language fields share one byte/range budget and one quality
 
 ## Embedded Admin native document authority
 
+The opt-in release package binds the embedded Admin hydration document to
+one fingerprinted JS/WASM/snippet directory. An incomplete/malformed package
+refuses the document; the fixed-name integration fixture is accepted only
+in debug. Fingerprinted package files are immutable-cacheable; private HTML
+remains no-store and unversioned CSS revalidates. A hash absent from the
+current binary is 404, not a substituted current bundle. Mixed-version
+rolling deployment still needs explicit previous-bundle retention/routing.
+
 The explicit `embed-admin-hydrate` profile enters document admission only
 inside the selected mounted Admin fallback, after the outer tenant and
 anonymous HTTP admission. It never authenticates arbitrary HTTP/API routes

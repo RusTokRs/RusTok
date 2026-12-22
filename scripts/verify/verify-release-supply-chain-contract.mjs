@@ -329,10 +329,21 @@ requireMarkers("scripts/build/build-embedded-admin.sh", [
   "embedded admin output contains a root-mounted asset URL",
 ]);
 forbidMarkers("scripts/build/build-embedded-admin.sh", ["cargo install trunk --locked", "|| true", "eval "]);
+requireMarkers("scripts/build/build-embedded-admin.sh", [
+  "--hydrate", "release_composition_features admin-hydrate",
+  "--wasm-opt-sha256", "cargo build --release --offline --locked -p rustok-admin --lib",
+  "scripts/build/pack-embedded-admin-hydration.py",
+]);
+requireMarkers("scripts/build/pack-embedded-admin-hydration.py", [
+  "wasm-bindgen must match Cargo.lock", "wasm-opt does not match the reviewed SHA-256",
+  "fingerprint = bundle_hash(output)", "hydration-bundle.txt",
+  "stage.rename(dist)", "backup.rename(dist)",
+]);
 
 requireMarkers(".dockerignore", [
   "!scripts/build",
   "!scripts/build/build-embedded-admin.sh",
+  "!scripts/build/pack-embedded-admin-hydration.py",
   "!scripts/build/build-pages-inline-edit-deployment.sh",
   "!scripts/build/build-pages-inline-edit-server.sh",
   "!scripts/build/build-standalone-admin-ssr.sh",

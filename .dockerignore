@@ -16,6 +16,7 @@ crates/modules/rustok-ai-athanor
 !scripts/build
 scripts/build/**
 !scripts/build/build-embedded-admin.sh
+!scripts/build/pack-embedded-admin-hydration.py
 !scripts/build/build-pages-inline-edit-deployment.sh
 !scripts/build/build-pages-inline-edit-server.sh
 !scripts/build/build-standalone-admin-ssr.sh

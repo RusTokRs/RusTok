@@ -4,6 +4,7 @@ set -euo pipefail
 usage() {
   cat <<'USAGE'
 Usage: build-embedded-admin.sh [--tool-root DIR] [--target-dir DIR] [--public-url /path/] [--pages-inline-edit-launch] [--skip-tool-install] [--offline]
+       build-embedded-admin.sh --hydrate --offline --wasm-bindgen FILE --wasm-opt FILE --wasm-opt-sha256 HEX [--target-dir DIR]
 USAGE
 }
 
@@ -14,6 +15,10 @@ public_url="/admin/"
 pages_inline_edit_launch=0
 skip_tool_install=0
 offline=0
+hydrate=0
+wasm_bindgen=""
+wasm_opt=""
+wasm_opt_sha256=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -44,6 +49,25 @@ while [[ $# -gt 0 ]]; do
       offline=1
       shift
       ;;
+    --hydrate)
+      hydrate=1
+      shift
+      ;;
+    --wasm-bindgen)
+      [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+      wasm_bindgen=$2
+      shift 2
+      ;;
+    --wasm-opt)
+      [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+      wasm_opt=$2
+      shift 2
+      ;;
+    --wasm-opt-sha256)
+      [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+      wasm_opt_sha256=$2
+      shift 2
+      ;;
     --help|-h)
       usage
       exit 0
@@ -60,6 +84,21 @@ done
   echo "--public-url must be / or a canonical absolute path ending in /" >&2
   exit 2
 }
+
+if [[ $hydrate -eq 1 ]]; then
+  if [[ $offline -ne 1 || $pages_inline_edit_launch -ne 0 || "$public_url" != "/admin/" ||
+        ! -x "$wasm_bindgen" || ! -x "$wasm_opt" || ! "$wasm_opt_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "Opt-in hydration requires offline mode, /admin/, explicit preinstalled tools and a wasm-opt SHA-256; Pages inline launch is a separate profile" >&2
+    exit 2
+  fi
+  if [[ "$(sha256sum < "$wasm_opt")" != "$wasm_opt_sha256  -" ]]; then
+    echo "wasm-opt does not match the reviewed SHA-256" >&2
+    exit 2
+  fi
+elif [[ -n "$wasm_bindgen$wasm_opt$wasm_opt_sha256" ]]; then
+  echo "Explicit WASM tools require --hydrate" >&2
+  exit 2
+fi
 
 source "$repo_root/scripts/build/release-composition-input.sh"
 if [[ $offline -eq 1 ]]; then
@@ -80,6 +119,39 @@ if [[ -v RUSTOK_MODULES_MANIFEST_SHA256 ]]; then
 else
   resolve_release_composition_input
 fi
+if [[ $hydrate -eq 1 ]]; then
+  target_dir=$(mkdir -p "$target_dir" && cd "$target_dir" && pwd)
+  export CARGO_TARGET_DIR="$target_dir"
+  admin_features=$(release_composition_features admin-hydrate)
+  wasm_libdir=$(rustc --print target-libdir --target wasm32-unknown-unknown)
+  if ! compgen -G "$wasm_libdir/libstd-*.rlib" > /dev/null; then
+    echo "Offline Admin build requires the preinstalled wasm32-unknown-unknown Rust standard library" >&2
+    exit 1
+  fi
+  # This path compiles the library directly, without Trunk's separate
+  # metadata resolver. Resolve only the actual locked WASM build below;
+  # full-workspace metadata would unnecessarily require host/Android caches.
+  cargo metadata --locked --offline --no-deps --format-version 1 \
+    --manifest-path "$repo_root/apps/admin/Cargo.toml" > /dev/null
+  npm ci --prefix "$repo_root/apps/admin" --offline --ignore-scripts --no-audit --no-fund
+  (
+    cd "$repo_root"
+    env -u RUSTOK_PAGES_INLINE_EDIT_ADMIN_SAME_ORIGIN \
+      RUSTOK_ADMIN_ROUTE_BASE=/admin/ \
+      cargo build --release --offline --locked -p rustok-admin --lib \
+        --target wasm32-unknown-unknown --no-default-features --features "$admin_features"
+  )
+  python3 "$repo_root/scripts/build/pack-embedded-admin-hydration.py" \
+    --workspace "$repo_root" --target-dir "$target_dir" \
+    --wasm-bindgen "$wasm_bindgen" --wasm-opt "$wasm_opt" --wasm-opt-sha256 "$wasm_opt_sha256"
+  if [[ "$(sha256sum < "$repo_root/Cargo.lock")" != "$cargo_lock" ||
+        "$(sha256sum < "$repo_root/apps/admin/package-lock.json")" != "$npm_lock" ]]; then
+    echo "Offline Admin build changed a reviewed dependency lock" >&2
+    exit 1
+  fi
+  exit 0
+fi
+
 admin_features=$(release_composition_features admin)
 
 tool_root=$(mkdir -p "$tool_root" && cd "$tool_root" && pwd)

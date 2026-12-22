@@ -112,9 +112,9 @@ def wait_projections(pg, env, pg_port):
     raise RuntimeError("Index/Search withdrawal did not settle: " + result)
 
 
-def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, profile="storefront", leptos_admin=None, replica=False):
-    if replica and profile != "hydrated-admin":
-        raise ValueError("Replica verification requires the hydrated Admin profile")
+def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, profile="storefront", leptos_admin=None, replica=False, release_assets=False):
+    if (replica or release_assets) and profile != "hydrated-admin":
+        raise ValueError("Replica/release verification requires the hydrated Admin profile")
     if workspace == ROOT or not (workspace / "crates/modules" / OWNER / "rustok-module.toml").is_file():
         raise ValueError("Use a disposable workspace with the freshly scaffolded dual module")
     composition = tomllib.loads(manifest.read_text())
@@ -198,6 +198,8 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
                     "RUSTOK_SCAFFOLD_LIVE_EMAIL": email,
                     "RUSTOK_SCAFFOLD_LIVE_PASSWORD": password,
                 }
+                if release_assets:
+                    browser_env["RUSTOK_SCAFFOLD_EXPECT_RELEASE_ASSETS"] = "true"
                 if replica:
                     replica_port = port()
                     while replica_port in (backend_port, pg_port):
@@ -270,11 +272,12 @@ def main():
     parser.add_argument("--log-dir", type=Path, required=True)
     parser.add_argument("--profile", choices=("storefront", "admin", "embedded-admin", "hydrated-admin"), default="storefront")
     parser.add_argument("--leptos-admin", type=Path, help="Standalone native SSR Admin binary for the selected module")
+    parser.add_argument("--release-assets", action="store_true", help="Require fingerprinted release hydration assets and cache semantics")
     parser.add_argument("--replica", action="store_true", help="Run a second hydrated Admin host on the same PostgreSQL database")
     parser.add_argument("--next-admin-only", action="store_true", help="Run the narrower Next Admin live profile")
     args = parser.parse_args()
-    if args.replica and args.profile != "hydrated-admin":
-        parser.error("--replica requires --profile hydrated-admin")
+    if (args.replica or args.release_assets) and args.profile != "hydrated-admin":
+        parser.error("--replica and --release-assets require --profile hydrated-admin")
     if args.profile == "admin":
         if bool(args.leptos_admin) == args.next_admin_only:
             parser.error("Admin profile requires exactly one of --leptos-admin or --next-admin-only")
@@ -283,7 +286,7 @@ def main():
     verify(args.workspace.resolve(strict=True), args.server.resolve(strict=True),
            args.pg_bin.resolve(strict=True), args.next_dependencies.resolve(strict=True),
            args.manifest.resolve(strict=True), args.chromium, args.log_dir.resolve(), args.profile,
-           args.leptos_admin.resolve(strict=True) if args.leptos_admin else None, args.replica)
+           args.leptos_admin.resolve(strict=True) if args.leptos_admin else None, args.replica, args.release_assets)
 
 
 if __name__ == "__main__":

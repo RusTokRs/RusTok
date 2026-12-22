@@ -6822,3 +6822,19 @@ Source regressions authored, unrun.
 - Failure: child creation loaded the entire bounded category directory, rejecting valid parent IDs in tenants exceeding its 1,000-row cap and coupling a point mutation to unrelated owner projections.
 - Correction: follow the selected live Product ancestry inside the existing tenant writer fence, validate every exact Taxonomy owner, bound traversal by canonical depth, and retain the visible-root projection rule. Leave the directory cap and authoritative Taxonomy mutation checks intact.
 - Evidence: `category_child_creation_is_independent_of_directory_limit` in Distribution's `tests/product_taxonomy.rs` (source only, unrun).
+
+
+### P-SCAFFOLD-RELEASE-FEATURE-OMISSION — A reviewed module must be in the expanded build
+
+A generated native module had a Cargo `mod-*` feature and manifest entry,
+but no default or reviewed opt-in root, so the real release planner could
+silently omit its implementation while the UI was registered. The
+generator must register that feature in `native-composition-opt-ins`
+exactly once (not turn it on by default); the shared manifest owner
+rejects a selected declared module missing from the expanded native
+feature set. The converse still rejects effective unselected modules.
+Category: composition integrity; dimensions: branch completeness, owner
+identity and selected/observed parity. Detection:
+`rg -n 'native-composition-opt-ins|composition_roots' xtask/src/scaffold crates/libs/rustok-manifest/src`.
+Owner: [native build](../../crates/libs/rustok-manifest/src/native_build.rs);
+adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).

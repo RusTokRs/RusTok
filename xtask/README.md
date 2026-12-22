@@ -567,6 +567,36 @@ owner data, then runs the unchanged single-origin browser matrix. No
 credentials are printed. Production hydration release packaging remains
 outside this debug fixture.
 
+For the explicit release-assets gate (not a promotion of the default),
+use the same digest-checked composition and the main target directory.
+Native registration puts generated features under
+`native-composition-opt-ins`; the shared planner rejects a reviewed
+declared module missing from the effective feature set.
+
+```bash
+cd "$work/ws"
+export RUSTOK_MODULES_MANIFEST_SHA256=$(sha256sum < "$RUSTOK_MODULES_MANIFEST" | cut -d' ' -f1)
+bash scripts/build/build-embedded-admin.sh --hydrate --offline \
+  --wasm-bindgen "$WASM_BINDGEN" --wasm-opt "$WASM_OPT" \
+  --wasm-opt-sha256 "$WASM_OPT_SHA256" --target-dir "$CARGO_TARGET_DIR"
+server_features=$(cargo run --offline --locked --quiet -p rustok-manifest \
+  --bin rustok-release-composition -- server-hydrate \
+  "$RUSTOK_MODULES_MANIFEST" apps/server/Cargo.toml)
+env -u LEPTOS_OUTPUT_NAME cargo build --release --offline --locked -p rustok-server --bin rustok-server \
+  --no-default-features --features "$server_features"
+python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
+  --profile hydrated-admin --release-assets --replica --workspace "$work/ws" \
+  --server "$CARGO_TARGET_DIR/release/rustok-server" \
+  --manifest "$RUSTOK_MODULES_MANIFEST" --pg-bin "$PG_BIN" \
+  --next-dependencies "$root/apps/next-admin/node_modules" \
+  --chromium "$CHROMIUM" --log-dir "$work/hydrated-admin-release-logs"
+```
+
+The release gate additionally requires matching fingerprinted JS and WASM
+paths, immutable caching, ETag revalidation, and a 404 for an unknown bundle.
+It does not qualify mixed-version traffic routing.
+
+
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,
 the localized record admin API, CLI attachment, and selected distribution registration.

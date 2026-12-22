@@ -41,3 +41,22 @@ This split was chosen because it matches the platform shape instead of optimizin
 - `#[server]` endpoints and `/api/graphql` are parallel surfaces; either one can be preferred by a runtime profile, but neither cancels the other.
 - Local `trunk serve` is a debug profile and must be documented as such, not as the canonical production path.
 - CI and verification should keep separate checks for server/SSR and wasm CSR compatibility where affected UI packages are touched.
+
+
+## Opt-in embedded Admin release packaging (2026-12-22)
+
+Keep the existing CSR release as the observed default until a separate
+promotion decision. The explicitly selected hydration package compiles the
+manifest-selected Admin library in the release profile with the locked
+wasm-bindgen CLI and reviewed wasm-opt tool. Its complete JS, WASM and
+generated snippet directory shares a SHA-256 identity; the server reads
+the bundled package marker and serves only the exact directory. Missing
+or malformed metadata or required assets refuse the release document.
+The fixed-name integration bundle is debug-only. Fingerprinted files can
+be immutable; private documents are never cached. A prior fingerprint
+missing from a new replica is refused, not silently substituted. This
+does not yet provide mixed-version rollout retention or browser failover.
+The canonical native selectors explicitly pair `admin-hydrate` and
+`server-hydrate` on the same reviewed composition; the ordinary selectors
+and scriptless standalone host are unchanged. Mounted release evidence
+must precede any product-default promotion.

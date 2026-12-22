@@ -288,6 +288,33 @@ test("embedded native document authority, active Auth projection, guest hydratio
   const anonymousDocument = await page.request.get(route, { headers: navigationHeaders });
   expect(anonymousDocument.status()).toBe(200);
   const anonymousHtml = await anonymousDocument.text();
+  if (process.env.RUSTOK_SCAFFOLD_EXPECT_RELEASE_ASSETS === "true") {
+    const pkg = anonymousHtml.match(/href="(\/admin\/pkg\/[a-f0-9]{64})\/rustok-admin\.js"/)?.[1];
+    expect(pkg).toBeDefined();
+    const prefix = pkg!;
+    expect(anonymousHtml).toContain(prefix + "/rustok-admin_bg.wasm");
+    const js = await page.request.head(prefix + "/rustok-admin.js");
+    const wasm = await page.request.head(prefix + "/rustok-admin_bg.wasm");
+    for (const asset of [js, wasm]) {
+      expect(asset.status()).toBe(200);
+      expect(asset.headers()["cache-control"]).toContain("immutable");
+      expect(asset.headers()["etag"]).toBeTruthy();
+      expect((await asset.body()).length).toBe(0);
+    }
+    expect(wasm.headers()["content-type"]).toContain("application/wasm");
+    const revalidated = await page.request.get(prefix + "/rustok-admin.js", {
+      headers: { "If-None-Match": js.headers()["etag"] },
+    });
+    expect(revalidated.status()).toBe(304);
+    const css = await page.request.head("/admin/output.css");
+    expect(css.status()).toBe(200);
+    expect(css.headers()["cache-control"]).toBe("no-cache");
+    const stalePrefix = prefix.replace(/[a-f0-9]{64}$/, value =>
+      (value[0] === "a" ? "b" : "a") + value.slice(1));
+    const stale = await page.request.get(stalePrefix + "/rustok-admin.js");
+    expect(stale.status()).toBe(404);
+    console.log("Fingerprint-bound embedded release JS/WASM, immutable caching and stale bundle refusal verified");
+  }
   expect(anonymousHtml).not.toMatch(marker);
   expect(anonymousHtml).not.toMatch(policyMarker);
   expect(anonymousHtml).not.toMatch(readMarker);

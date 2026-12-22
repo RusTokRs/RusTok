@@ -879,6 +879,14 @@ mod tests {
                 .any(|value| value.as_str() == Some("rustok-migrations/example-schema"))
         );
 
+        assert!(
+            server["features"]["native-composition-opt-ins"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|feature| feature.as_str() == Some("mod-example"))
+        );
+
         // The validator must reject an unguarded registration rather than
         // accepting a source that only compiles with the full composition.
         fs::write(
@@ -1269,7 +1277,7 @@ mod tests {
                 + "modules.example = { crate = \"rustok-example\", source = \"path\", path = \"crates/modules/rustok-example\" }\n"),
             (super::registration_toml::SERVER, server, server
                 .replace("'rustok-rbac' # keep [this]\r\n]", "'rustok-rbac', # keep [this]\r\n\t\"rustok-example\"\r\n]")
-                .replace("# mod-example", "mod-example = [\"dep:rustok-example\", \"rustok-distribution/mod-example\"]\r\n# mod-example")
+                .replace("# mod-example", "mod-example = [\"dep:rustok-example\", \"rustok-distribution/mod-example\"]\r\nnative-composition-opt-ins = [\"mod-example\"]\r\n# mod-example")
                 + "\r\n[dependencies]\r\nrustok-example = { workspace = true, optional = true }"),
             (super::registration_toml::DISTRIBUTION, distribution, distribution
                 .replace("['dep:blog']", "['dep:blog'], mod-example = [\"dep:rustok-example\"]")

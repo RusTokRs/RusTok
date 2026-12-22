@@ -61,6 +61,13 @@ pub(super) fn validate_native_server_plan(
     let effective = graph
         .effective_module_slugs(&roots)
         .map_err(|error| invalid(&error))?;
+    let omitted = graph.omitted_module_features(&effective, &installed);
+    if !omitted.is_empty() {
+        return Err(invalid(&format!(
+            "reviewed native modules are missing from candidate features: {}",
+            omitted.join(", ")
+        )));
+    }
     let unexpected = native_build::unexpected_module_features(&effective, installed);
     if !unexpected.is_empty() {
         return Err(invalid(&format!(
@@ -153,6 +160,21 @@ embed-storefront = []
         let mut stale_plan = plan();
         stale_plan.cargo_features.push("mod-forms".to_owned());
         assert!(check(MANIFEST, CARGO, &stale_plan, TARGET).is_err());
+    }
+
+    #[test]
+    fn reviewed_owner_without_release_opt_in_is_refused_by_worker() {
+        let manifest = format!(
+            "{MANIFEST}\nexample = {{ crate = \"rustok-example\", source = \"registry\" }}\n"
+        );
+        let cargo = format!("{CARGO}\nmod-example = []\n");
+        let error = check(&manifest, &cargo, &plan(), TARGET).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("missing from candidate features")
+        );
+        assert!(error.to_string().contains("example"));
     }
 
     #[test]

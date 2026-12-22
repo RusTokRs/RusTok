@@ -16,33 +16,51 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn features(args: &[OsString]) -> Result<Vec<String>, Box<dyn Error>> {
-    let (manifest, server_cargo) = match args {
-        [surface, manifest] if surface == OsStr::new("admin") => (manifest, None),
-        [surface, manifest, cargo] if surface == OsStr::new("server") => (manifest, Some(cargo)),
+    let (manifest, server_cargo, hydrate) = match args {
+        [surface, manifest] if surface == OsStr::new("admin") => (manifest, None, false),
+        [surface, manifest] if surface == OsStr::new("admin-hydrate") => (manifest, None, true),
+        [surface, manifest, cargo] if surface == OsStr::new("server") => (manifest, Some(cargo), false),
+        [surface, manifest, cargo] if surface == OsStr::new("server-hydrate") => (manifest, Some(cargo), true),
         _ => return Err(
-            "usage: rustok-release-composition admin <modules.toml> | server <modules.toml> <server Cargo.toml>"
+            "usage: rustok-release-composition admin|admin-hydrate <modules.toml> | server|server-hydrate <modules.toml> <server Cargo.toml>"
                 .into(),
         ),
     };
     let manifest = load_modules_manifest(Path::new(manifest))?;
     validate_modules_manifest(&manifest)?;
     let installed = |slug: &str| manifest.modules.contains_key(slug);
+    let build = manifest.build.as_ref();
+    let server = build.and_then(|build| build.server.as_ref());
+    let embed_admin = server
+        .and_then(|server| server.embed_admin)
+        .unwrap_or(false);
+    let embed_storefront = server
+        .and_then(|server| server.embed_storefront)
+        .unwrap_or(false);
+    if hydrate
+        && (!embed_admin
+            || build
+                .and_then(|build| build.admin.as_ref())
+                .and_then(|admin| admin.stack.as_deref())
+                != Some("leptos"))
+    {
+        return Err(
+            "Hydration release requires an explicit embedded Leptos Admin composition".into(),
+        );
+    }
     if let Some(server_cargo) = server_cargo {
-        let server = manifest
-            .build
-            .and_then(|build| build.server)
-            .unwrap_or_default();
-        return reviewed_server_features(
+        return reviewed_server_profile_features(
             &std::fs::read_to_string(server_cargo)?,
             installed,
-            server.embed_admin.unwrap_or(false),
-            server.embed_storefront.unwrap_or(false),
+            embed_admin,
+            embed_storefront,
+            hydrate,
         );
     }
 
     Ok(native_build::leptos_features(
         native_build::LeptosSurface::Admin,
-        "csr",
+        if hydrate { "hydrate" } else { "csr" },
         installed,
     ))
 }
@@ -55,15 +73,41 @@ fn server_features(
     reviewed_server_features(content, installed, false, false)
 }
 
+#[cfg(test)]
 fn reviewed_server_features(
     content: &str,
     installed: impl Fn(&str) -> bool,
     embed_admin: bool,
     embed_storefront: bool,
 ) -> Result<Vec<String>, Box<dyn Error>> {
+    reviewed_server_profile_features(content, installed, embed_admin, embed_storefront, false)
+}
+
+fn reviewed_server_profile_features(
+    content: &str,
+    installed: impl Fn(&str) -> bool,
+    embed_admin: bool,
+    embed_storefront: bool,
+    hydrate: bool,
+) -> Result<Vec<String>, Box<dyn Error>> {
     let graph = native_build::ServerFeatureGraph::from_cargo_toml(content)?;
-    let roots = graph.composition_roots(&installed, embed_admin, embed_storefront)?;
+    let mut roots = graph.composition_roots(&installed, embed_admin, embed_storefront)?;
+    if hydrate {
+        let root = roots
+            .iter_mut()
+            .find(|root| *root == "embed-admin")
+            .ok_or("Hydration release requires embedded Admin")?;
+        *root = "embed-admin-hydrate".to_owned();
+    }
     let effective = graph.effective_module_slugs(&roots)?;
+    let omitted = graph.omitted_module_features(&effective, &installed);
+    if !omitted.is_empty() {
+        return Err(format!(
+            "Reviewed native modules are missing from release features: {}",
+            omitted.join(", ")
+        )
+        .into());
+    }
     let unexpected = native_build::unexpected_module_features(&effective, installed);
     if !unexpected.is_empty() {
         return Err(format!(
@@ -78,6 +122,37 @@ fn reviewed_server_features(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hydration_release_selection_is_explicit_and_keeps_reviewed_owners() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let server_cargo = root.join("apps/server/Cargo.toml").into_os_string();
+        let selected = root.join("modules.toml").into_os_string();
+        let browser = |mode: &str, manifest: &OsString| features(&[mode.into(), manifest.clone()]);
+        let server =
+            |mode: &str| features(&[mode.into(), selected.clone(), server_cargo.clone()]).unwrap();
+        let csr = browser("admin", &selected).unwrap();
+        let hydrate = browser("admin-hydrate", &selected).unwrap();
+        assert_eq!(csr[0], "csr");
+        assert_eq!(hydrate[0], "hydrate");
+        assert_eq!(&csr[1..], &hydrate[1..]);
+        assert!(
+            browser(
+                "admin-hydrate",
+                &root.join("modules.browser-smoke.toml").into_os_string()
+            )
+            .is_err()
+        );
+        let mut standard = server("server");
+        let hydrated = server("server-hydrate");
+        assert!(standard.contains(&"embed-admin".to_string()));
+        assert!(!standard.contains(&"embed-admin-hydrate".to_string()));
+        *standard
+            .iter_mut()
+            .find(|root| *root == "embed-admin")
+            .unwrap() = "embed-admin-hydrate".into();
+        assert_eq!(standard, hydrated);
+    }
 
     #[test]
     fn shipped_ai_pairs_select_only_their_owners() {

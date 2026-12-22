@@ -222,7 +222,10 @@ impl AdmittedDocument {
 }
 
 #[cfg(feature = "embedded-hydration")]
-pub async fn render_document(mut request: axum::extract::Request) -> axum::response::Response {
+pub async fn render_document(
+    mut request: axum::extract::Request,
+    package_dir: String,
+) -> axum::response::Response {
     use axum::{
         http::{Method, StatusCode},
         response::IntoResponse,
@@ -271,7 +274,7 @@ pub async fn render_document(mut request: axum::extract::Request) -> axum::respo
     let render_prepared = prepared.clone();
     let options = LeptosOptions::builder()
         .output_name("rustok-admin")
-        .site_pkg_dir("pkg")
+        .site_pkg_dir(package_dir)
         .build();
     let render = leptos_axum::render_app_async_with_context(
         move || {
