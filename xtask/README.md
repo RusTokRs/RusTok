@@ -439,6 +439,32 @@ operator mutations use the generated GraphQL operation documents and the
 existing settings and Channel contracts. This is a reduced native owner
 profile, not an external package lifecycle or browser hydration test.
 
+### Mounted live Admin acceptance (Linux)
+
+Reuse the same freshly generated disposable workspace and selected owner
+server binary from the preceding procedure. Standalone Leptos Admin uses
+the GraphQL transport, not the embedded native server-function adapter.
+Build its actual document host with the same selected manifest:
+
+```bash
+cd "$work/ws"
+cargo build --offline --locked -p rustok-admin --no-default-features --features ssr
+python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
+  --profile admin --leptos-admin "$CARGO_TARGET_DIR/debug/rustok-admin" \
+  --workspace "$work/ws" --server "$CARGO_TARGET_DIR/debug/rustok-server" \
+  --manifest "$RUSTOK_MODULES_MANIFEST" --pg-bin "$PG_BIN" \
+  --next-dependencies "$root/apps/next-admin/node_modules" \
+  --chromium "$CHROMIUM" --log-dir "$work/admin-logs"
+```
+
+The Admin profile starts a new isolated PostgreSQL owner, Next Admin and
+standalone Leptos Admin against that owner. It logs in through the real
+browser forms, uses the generated record and settings routes and checks the
+acknowledged values against the owner's public GraphQL documents. The
+scriptless Leptos document does not establish embedded hydration parity.
+Use `--next-admin-only` instead of `--leptos-admin` only for the narrower
+Next Admin live gate; it does not certify both hosts.
+
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,
 the localized record admin API, CLI attachment, and selected distribution registration.

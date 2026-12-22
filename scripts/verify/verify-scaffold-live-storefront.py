@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the two mounted storefronts of a freshly generated, built module.
+"""Exercise mounted client routes of a freshly generated, built module.
 
 The workspace and server binary are prepared by the scaffold/reduced-build
 procedure in xtask/README.md. This launcher owns its database, keyring and
@@ -39,7 +39,7 @@ def port():
         return sock.getsockname()[1]
 
 
-def install_fixture(app, dependencies):
+def install_fixture(app, dependencies, profile):
     modules = app / "node_modules"
     if not modules.exists():
         run("node", "-e",
@@ -50,8 +50,8 @@ def install_fixture(app, dependencies):
     tests = app / "tests/scaffold-matrix"
     tests.mkdir(exist_ok=True)
     for source, destination in (
-        ("live_storefront.spec.ts.in", tests / "live.spec.ts"),
-        ("live_storefront.config.ts.in", app / "playwright.scaffold-live.config.ts"),
+        (f"live_{profile}.spec.ts.in", tests / "live.spec.ts"),
+        (f"live_{profile}.config.ts.in", app / "playwright.scaffold-live.config.ts"),
     ):
         data = (FIXTURES / source).read_bytes()
         if destination.exists() and destination.read_bytes() != data:
@@ -64,14 +64,14 @@ def tail(path):
         print("\n".join(path.read_text(errors="replace").splitlines()[-80:]), file=sys.stderr)
 
 
-def wait_ready(server, base):
+def wait_ready(server, base, path="/health/ready"):
     opener = build_opener(ProxyHandler({}))
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         if server.poll() is not None:
             raise RuntimeError("The newly built host exited before readiness")
         try:
-            with opener.open(base + "/health/ready", timeout=2) as response:
+            with opener.open(base + path, timeout=2) as response:
                 if response.status == 200:
                     return
         except OSError:
@@ -107,14 +107,14 @@ def wait_projections(pg, env, pg_port):
     raise RuntimeError("Index/Search withdrawal did not settle: " + result)
 
 
-def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir):
+def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, profile="storefront", leptos_admin=None):
     if workspace == ROOT or not (workspace / "crates/modules" / OWNER / "rustok-module.toml").is_file():
         raise ValueError("Use a disposable workspace with the freshly scaffolded dual module")
     selected = tomllib.loads(manifest.read_text())["modules"]
     if {slug for slug, spec in selected.items() if not spec.get("required")} != {SLUG}:
         raise ValueError("The test composition must select Core and only the generated owner")
-    app = workspace / "apps/next-frontend"
-    install_fixture(app, dependencies)
+    app = workspace / ("apps/next-admin" if profile == "admin" else "apps/next-frontend")
+    install_fixture(app, dependencies, profile)
     log_dir.mkdir(parents=True, exist_ok=True)
     server_log = log_dir / "server.log"
     # Private material and the database live outside the source snapshot.
@@ -138,6 +138,7 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir):
             password_file.unlink(missing_ok=True)
         started = False
         server = None
+        admin = None
         try:
             run(pg / "pg_ctl", "-D", work / "pgdata", "-l", log_dir / "postgres.log",
                 "-o", f"-h 127.0.0.1 -k {work} -p {pg_port}", "-w", "start", env=pg_env)
@@ -161,7 +162,7 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir):
                 source = source.replace(previous, current)
             (config / "browser-smoke.yaml").write_text(source)
             tenant = "scaffold-live-" + secrets.token_hex(4)
-            email = "storefront@example.invalid"
+            email = profile + "@example.invalid"
             password = "Fixture-Aa1!" + secrets.token_hex(18)
             host_env = {**pg_env,
                 "RUSTOK_ENV": "browser-smoke", "RUSTOK_CONFIG_DIR": str(config),
@@ -181,22 +182,36 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir):
                     "RUSTOK_SCAFFOLD_LIVE_EMAIL": email,
                     "RUSTOK_SCAFFOLD_LIVE_PASSWORD": password,
                 }
+                if leptos_admin:
+                    admin_port = port()
+                    admin_env = {**pg_env, "RUSTOK_API_URL": base, "RUSTOK_GRAPHQL_URL": base + "/api/graphql",
+                                 "LEPTOS_SITE_ADDR": f"127.0.0.1:{admin_port}", "LEPTOS_OUTPUT_NAME": "rustok-admin",
+                                 "RUSTOK_ENV": "browser-smoke"}
+                    with (log_dir / "leptos-admin.log").open("w") as admin_log:
+                        admin = subprocess.Popen([leptos_admin], cwd=work, env=admin_env, stdout=admin_log, stderr=subprocess.STDOUT)
+                    admin_origin = f"http://127.0.0.1:{admin_port}"
+                    wait_ready(admin, admin_origin, "/health")
+                    browser_env["RUSTOK_SCAFFOLD_LIVE_LEPTOS_ADMIN_URL"] = admin_origin
                 if chromium:
                     browser_env["PLAYWRIGHT_CHROMIUM_EXECUTABLE"] = str(chromium)
                 run("node", app / "node_modules/@playwright/test/cli.js", "test",
                     "--config=playwright.scaffold-live.config.ts", cwd=app, env=browser_env)
-                wait_projections(pg, sql_env, pg_port)
+                if profile == "storefront":
+                    wait_projections(pg, sql_env, pg_port)
         except Exception:
             tail(server_log)
+            if leptos_admin:
+                tail(log_dir / "leptos-admin.log")
             raise
         finally:
-            if server is not None and server.poll() is None:
-                server.terminate()
-                try:
-                    server.wait(timeout=30)
-                except subprocess.TimeoutExpired:
-                    server.kill()
-                    server.wait()
+            for process in (admin, server):
+                if process is not None and process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
             if started or (work / "pgdata/postmaster.pid").exists():
                 run(pg / "pg_ctl", "-D", work / "pgdata", "-m", "fast", "-w", "stop", env=pg_env)
 
@@ -210,10 +225,19 @@ def main():
     parser.add_argument("--next-dependencies", type=Path, required=True)
     parser.add_argument("--chromium", type=Path)
     parser.add_argument("--log-dir", type=Path, required=True)
+    parser.add_argument("--profile", choices=("storefront", "admin"), default="storefront")
+    parser.add_argument("--leptos-admin", type=Path, help="Standalone native SSR Admin binary for the selected module")
+    parser.add_argument("--next-admin-only", action="store_true", help="Run the narrower Next Admin live profile")
     args = parser.parse_args()
+    if args.profile == "admin":
+        if bool(args.leptos_admin) == args.next_admin_only:
+            parser.error("Admin profile requires exactly one of --leptos-admin or --next-admin-only")
+    elif args.leptos_admin or args.next_admin_only:
+        parser.error("Admin options require --profile admin")
     verify(args.workspace.resolve(strict=True), args.server.resolve(strict=True),
            args.pg_bin.resolve(strict=True), args.next_dependencies.resolve(strict=True),
-           args.manifest.resolve(strict=True), args.chromium, args.log_dir.resolve())
+           args.manifest.resolve(strict=True), args.chromium, args.log_dir.resolve(), args.profile,
+           args.leptos_admin.resolve(strict=True) if args.leptos_admin else None)
 
 
 if __name__ == "__main__":

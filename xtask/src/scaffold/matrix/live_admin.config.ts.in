@@ -1,0 +1,41 @@
+import { randomBytes } from "node:crypto";
+import { defineConfig, devices } from "@playwright/test";
+
+const origin = "http://127.0.0.1:3275";
+const backend = process.env.RUSTOK_SCAFFOLD_LIVE_BACKEND_URL!;
+const authSecret = randomBytes(32).toString("hex");
+
+export default defineConfig({
+  testDir: "./tests/scaffold-matrix",
+  testMatch: "live.spec.ts",
+  outputDir: "test-results/scaffold-live",
+  workers: 1,
+  forbidOnly: true,
+  retries: 0,
+  timeout: 180_000,
+  expect: { timeout: 30_000 },
+  reporter: "list",
+  use: {
+    ...devices["Desktop Chrome"],
+    baseURL: origin,
+    trace: "off",
+    screenshot: "off",
+    launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
+  },
+  webServer: {
+    command: "node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 3275",
+    url: origin + "/auth/sign-in",
+    reuseExistingServer: false,
+    timeout: 180_000,
+    env: {
+      AUTH_URL: origin,
+      NEXTAUTH_URL: origin,
+      AUTH_SECRET: authSecret,
+      NEXTAUTH_SECRET: authSecret,
+      RUSTOK_API_URL: backend,
+      NEXT_PUBLIC_API_URL: backend,
+      NEXT_PUBLIC_SENTRY_DISABLED: "true",
+      NEXT_TELEMETRY_DISABLED: "1",
+    },
+  },
+});

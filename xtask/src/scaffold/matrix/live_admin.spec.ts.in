@@ -1,0 +1,215 @@
+import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { expect, test } from "@playwright/test";
+
+const backend = process.env.RUSTOK_SCAFFOLD_LIVE_BACKEND_URL!;
+const tenant = process.env.RUSTOK_SCAFFOLD_LIVE_TENANT!;
+const email = process.env.RUSTOK_SCAFFOLD_LIVE_EMAIL!;
+const password = process.env.RUSTOK_SCAFFOLD_LIVE_PASSWORD!;
+const slug = "scaffold_matrix_localized";
+const route = "/dashboard/scaffold-matrix-localized/records";
+const nativeRoute = "/modules/scaffold-matrix-localized/records";
+const nativeOrigin = process.env.RUSTOK_SCAFFOLD_LIVE_LEPTOS_ADMIN_URL;
+const docs = resolve(process.cwd(), "../../crates/modules/rustok-scaffold-matrix-localized/contracts/graphql");
+const operation = (name: string) => readFileSync(resolve(docs, name + ".graphql"), "utf8");
+const adminFields = operation("admin_record_fields");
+const primaryTitle = "Scaffold Draft";
+const revisedTitle = "Scaffold Next Edited";
+const nativeTitle = "Scaffold Native Edited";
+
+type RecordView = { id: string; revision: string; published: boolean; title: string };
+type ModuleSettings = { enabled: boolean; revision: number; settings: string };
+
+let token: string | undefined;
+async function api<T>(path: string, payload: unknown, authenticated = true): Promise<T> {
+  const response = await fetch(new URL(path, backend), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Tenant-Slug": tenant,
+      "Accept-Language": "en",
+      ...(authenticated && token ? { Authorization: "Bearer " + token } : {}),
+    },
+    body: JSON.stringify(payload),
+    redirect: "error",
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(path + " returned HTTP " + response.status + ": " + JSON.stringify(result));
+  return result as T;
+}
+
+async function graphql<T>(query: string, variables: Record<string, unknown>, authenticated = true): Promise<T> {
+  const result = await api<{ data?: T; errors?: { message: string }[] }>("/api/graphql", { query, variables }, authenticated);
+  if (result.errors?.length || !result.data) {
+    throw new Error("GraphQL refused " + query.split("{", 1)[0].trim() + ": " + JSON.stringify(result.errors));
+  }
+  return result.data;
+}
+
+async function settings(): Promise<ModuleSettings> {
+  // A fresh bootstrap can advance the durable RBAC generation while this
+  // read is being admitted. Retry only the refused read, never a mutation.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return (await graphql<{ tenantModuleSettings: ModuleSettings }>(
+        "query Settings($slug: String!) { tenantModuleSettings(moduleSlug: $slug) { enabled revision settings } }",
+        { slug },
+      )).tenantModuleSettings;
+    } catch (error) {
+      if (attempt === 19 || !(error instanceof Error) ||
+          !error.message.includes("Request authority is temporarily unavailable")) throw error;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+}
+
+async function discovery(enabled: boolean) {
+  const current = await settings();
+  expect(current.enabled).toBe(true);
+  const updated = (await graphql<{ updateModuleSettings: ModuleSettings }>(
+    "mutation Settings($slug: String!, $settings: String!, $revision: Int!, $key: UUID!) { updateModuleSettings(moduleSlug: $slug, settings: $settings, expectedRevision: $revision, idempotencyKey: $key) { enabled settings revision } }",
+    { slug, settings: JSON.stringify({ ...JSON.parse(current.settings), public_discovery_enabled: enabled }),
+      revision: current.revision, key: randomUUID() },
+  )).updateModuleSettings;
+  expect(JSON.parse(updated.settings).public_discovery_enabled).toBe(enabled);
+}
+
+async function write(name: string, field: string, variables: Record<string, unknown>): Promise<RecordView> {
+  return (await graphql<Record<string, RecordView>>(operation(name) + "\n" + adminFields, variables))[field];
+}
+
+async function toggle(enabled: boolean) {
+  const current = await settings();
+  const result = await graphql<{ toggleModule: ModuleSettings }>(
+    "mutation Toggle($slug: String!, $enabled: Boolean!, $revision: Int!, $key: UUID!) { toggleModule(moduleSlug: $slug, enabled: $enabled, expectedRevision: $revision, idempotencyKey: $key) { enabled revision settings } }",
+    { slug, enabled, revision: current.revision, key: randomUUID() },
+  );
+  expect(result.toggleModule.enabled).toBe(enabled);
+}
+
+async function currentRecord(id: string): Promise<RecordView> {
+  return (await graphql<{ scaffoldMatrixLocalizedAdminRecord: RecordView }>(
+    operation("admin_record") + "\n" + adminFields, { id, locale: "en" }
+  )).scaffoldMatrixLocalizedAdminRecord;
+}
+
+test("actual mounted Admin clients share owner records, revisions and policy", async ({ browser, page }) => {
+  expect(tenant).toMatch(/^scaffold-live-/);
+  expect(email).toMatch(/@example\.invalid$/);
+  token = (await api<{ access_token: string }>("/api/auth/login", { email, password }, false)).access_token;
+  await toggle(true);
+  await discovery(true);
+  let record = await write("create_admin_record", "scaffoldMatrixLocalizedCreateAdminRecord",
+    { input: { locale: "en", title: primaryTitle } });
+  expect(record.published).toBe(false);
+
+  await page.goto(route + "?locale=en");
+  await expect(page).toHaveURL(/\/auth\/sign-in\?/);
+  await page.locator("#tenant").fill(tenant);
+  await page.locator("#email").fill(email);
+  await page.locator("#password").fill(password);
+  await page.locator('button[type="submit"]').click();
+  await expect(page).toHaveURL(/\/dashboard\/scaffold-matrix-localized\/records/);
+  await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  await expect(page.locator("#record-title")).toHaveValue(primaryTitle);
+  const stale = await page.context().newPage();
+  await stale.goto(page.url());
+  await expect(stale.locator("#record-title")).toHaveValue(primaryTitle);
+  await page.locator("#record-title").fill(revisedTitle);
+  await page.getByRole("button", { name: "Save title", exact: true }).click();
+  await expect(page.getByText("Record saved.", { exact: true })).toBeVisible();
+  let changed = await currentRecord(record.id);
+  expect(changed.title).toBe(revisedTitle);
+  expect(BigInt(changed.revision)).toBe(BigInt(record.revision) + 1n);
+  await stale.locator("#record-title").fill("Stale edit must not persist");
+  await stale.getByRole("button", { name: "Save title", exact: true }).click();
+  await expect(stale.getByText("Another change updated this record.", { exact: false })).toBeVisible();
+  expect(await currentRecord(record.id)).toEqual(changed);
+  await stale.close();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Withdraw publication", exact: true })).toBeVisible();
+  record = await currentRecord(record.id);
+  expect(record.published).toBe(true);
+  expect(BigInt(record.revision)).toBe(BigInt(changed.revision) + 1n);
+  await page.goto(route + "?locale=ru");
+  await expect(page.getByRole("heading", { name: "Записи", exact: true })).toBeVisible();
+  await expect(page.getByText(revisedTitle, { exact: true })).toBeVisible();
+  console.log("Next Admin confirms live login, edit, publication, revision and locale");
+
+  await page.goto("/dashboard/scaffold-matrix-localized/settings/records?locale=en");
+  await expect(page.locator("#admin-page-size")).toBeVisible();
+  const before = await settings();
+  await page.locator("#admin-page-size").fill("7");
+  await page.getByRole("button", { name: "Save settings", exact: true }).click();
+  await expect.poll(async () => JSON.parse((await settings()).settings).admin_page_size).toBe(7);
+  expect((await settings()).revision).toBe(before.revision + 1);
+  console.log("Next Admin persisted the owner setting");
+
+  if (nativeOrigin) {
+    const context = await browser.newContext({ javaScriptEnabled: false, locale: "en-US" });
+    try {
+      const native = await context.newPage();
+      native.setDefaultTimeout(20_000);
+      await native.goto(nativeOrigin + nativeRoute);
+      await native.goto(nativeOrigin + "/login");
+      await native.locator("#signin-tenant").fill(tenant);
+      await native.locator("#signin-email").fill(email);
+      await native.locator("#signin-password").fill(password);
+      await native.locator('form:has(#signin-password) button[type="submit"]').click();
+      await native.goto(nativeOrigin + nativeRoute);
+      await expect(native.getByText(revisedTitle, { exact: true })).toBeVisible();
+      await native.getByRole("link", { name: "Edit " + revisedTitle, exact: true }).click();
+      await expect(native.locator("#record-form-title")).toHaveValue(revisedTitle);
+      await native.locator("#record-form-title").fill(nativeTitle);
+      await native.getByRole("button", { name: "Save title", exact: true }).click();
+      changed = await currentRecord(record.id);
+      expect(changed.title).toBe(nativeTitle);
+      expect(BigInt(changed.revision)).toBe(BigInt(record.revision) + 1n);
+      await native.getByRole("button", { name: "Withdraw publication", exact: true }).click();
+      record = await currentRecord(record.id);
+      expect(record.published).toBe(false);
+      expect(BigInt(record.revision)).toBe(BigInt(changed.revision) + 1n);
+      await native.goto(nativeOrigin + "/modules/scaffold-matrix-localized/settings/records");
+      await expect(native.locator("#record-settings-page-size")).toHaveValue("7");
+      const prior = await settings();
+      await native.locator("#record-settings-page-size").fill("9");
+      await native.getByRole("button", { name: "Save settings", exact: true }).click();
+      expect(JSON.parse((await settings()).settings).admin_page_size).toBe(9);
+      expect((await settings()).revision).toBe(prior.revision + 1);
+      await page.goto(route + "?locale=en");
+      await expect(page.getByText(nativeTitle, { exact: true })).toBeVisible();
+      await page.goto("/dashboard/scaffold-matrix-localized/settings/records?locale=en");
+      await expect(page.locator("#admin-page-size")).toHaveValue("9");
+      await native.goto(nativeOrigin + nativeRoute);
+      const languageForm = native.locator('form:has(input[name="preference"][value="locale"])');
+      await languageForm.locator('select[name="value"]').selectOption("ru");
+      await languageForm.locator('button[type="submit"]').click();
+      await expect(native.getByRole("heading", { name: "Записи", exact: true })).toBeVisible();
+      await expect(native.getByText(nativeTitle, { exact: true })).toBeVisible();
+      await languageForm.locator('select[name="value"]').selectOption("en");
+      await languageForm.locator('button[type="submit"]').click();
+      console.log("Standalone Leptos Admin with no JavaScript confirms the same record, locale and settings");
+      await toggle(false);
+      await native.goto(nativeOrigin + nativeRoute);
+      await expect(native.getByText(nativeTitle, { exact: true })).toHaveCount(0);
+      await expect(native.getByRole("link", { name: "New record", exact: true })).toHaveCount(0);
+      await page.goto(route + "?locale=en");
+      await expect(page.getByRole("heading", { name: "Something's missing" })).toBeVisible();
+      await expect(page.getByText(nativeTitle, { exact: true })).toHaveCount(0);
+      await toggle(true);
+      await native.reload();
+      await expect(native.getByText(nativeTitle, { exact: true })).toBeVisible();
+    } finally { await context.close(); }
+  } else {
+    console.log("Narrow Next-only profile; Leptos Admin not exercised");
+    await toggle(false);
+    await page.goto(route + "?locale=en");
+    await expect(page.getByRole("heading", { name: "Something's missing" })).toBeVisible();
+    await expect(page.getByText(revisedTitle, { exact: true })).toHaveCount(0);
+    await toggle(true);
+  }
+  await page.reload();
+  await expect(page.getByText(nativeOrigin ? nativeTitle : revisedTitle, { exact: true })).toBeVisible();
+});

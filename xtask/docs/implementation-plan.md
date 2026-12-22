@@ -456,6 +456,43 @@ routing error and reduced-host SEO configuration warning are outside this
 record contract. Live mounted Admin parity, browser hydration and a separate
 independent package lifecycle remain unverified.
 
+**P7 live Next Admin evidence, 2026-12-22.** The same unedited
+generated dual owner from the shared storefront acceptance ran with
+the real Next Admin application and a new private PostgreSQL 18.7 host.
+The [Admin profile procedure](../README.md#mounted-live-admin-acceptance-linux)
+passed 1/1 in Chromium (36.1 seconds), including real credential login,
+editing, publication, exact revision acknowledgement, a concurrent stale
+editor rejected without changing the owner record, English/Russian UI,
+settings persistence and tenant-local module disable/re-enable. The run
+used public GraphQL for fixture preparation and authoritative readback,
+not simulated routes or direct database writes.
+
+**P7 shared live Admin evidence, 2026-12-22.** The same generated
+owner and selected manifest built the actual standalone `rustok-admin`
+host with `--no-default-features --features ssr` (13 minutes 49 seconds,
+binary SHA-256
+`234af6915d9def1d7b7f70b63f940909daff3c23dcf31700c6fa71fc769c32a3`).
+The combined Admin live profile passed 1/1 in Chromium (30.7 seconds;
+51.8 seconds including Next startup) against one new private PostgreSQL
+18.7 owner. Next performed the real credential login, edit, stale-revision
+rejection, publication, Russian route and settings write. Standalone
+Leptos signed in through its actual document form with JavaScript disabled,
+read that same record, edited it, withdrew publication, read Next's page-size
+setting and changed it. Next then read the updated title and setting.
+Leptos changed its native interface language preference to Russian and
+back, and both mounted routes hid the record on tenant module disable and
+showed it after re-enable. The owner GraphQL readbacks confirmed the
+record and setting revisions. No generated module files were manually
+repaired. A Next dev startup timeout was resolved with a fresh disposable
+build cache; the first Leptos attempt used the wrong accessible name for
+the native Edit link, corrected in the test fixture only.
+
+This verifies the standalone document GraphQL path and Next browser UI,
+not a hydrated embedded Admin or the appearance of release assets. The
+standalone host emitted the existing enabled-module resource/Suspense
+warning; the embedded hydration gate remains open and must address or
+verify that behavior. Independent package lifecycle remains separate.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront
@@ -796,8 +833,9 @@ The generated `scaffold_table_proof` owner passed manifest and source-layout
 validation, the SQLite record suite, and its PostgreSQL 16.13 contract. The
 list scenario tests multiple pages, literal `%`, Cyrillic title matching,
 fallback display, tenant and permission scope, and default page size changes
-through a test implementation of the settings port. The settings write flow
-and both mounted admin hosts remain to be exercised.
+through a test implementation of the settings port. The later P7 shared live Admin evidence above verifies the real settings
+write flow and both mounted document/browser hosts; embedded hydration
+remains separate.
 
 The generated `scaffold_search_table_proof` compiled with GraphQL and ran the
 owner list scenario on SQLite and PostgreSQL 18.6. This also exercised the
