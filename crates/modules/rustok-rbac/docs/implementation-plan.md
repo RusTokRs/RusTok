@@ -1,5 +1,16 @@
 # Implementation plan for `rustok-rbac`
 
+## Public contract layout (2026-12-22)
+
+The native registration fixture now runs in the RBAC owner integration
+suite, where `MigrationSource` belongs. The standalone ports package no
+longer declares an ORM migration development dependency. Its four portable
+wire/key tests and the owner's three native declaration tests passed. The
+base normal/build tree excludes Core, the RBAC engine and storage drivers;
+`xtask module lint rbac --fba` passed. The optional embedded registration
+feature and actual authorization behavior are unchanged. This is structural
+and focused contract evidence, not a full RBAC runtime sign-off.
+
 ## RBAC admin mutation lifecycle and parity (2026-12-11)
 
 Next Admin loads the role overview and permission catalog together and keeps

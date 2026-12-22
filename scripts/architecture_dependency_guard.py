@@ -27,10 +27,11 @@ def load_rules() -> dict:
         return tomllib.load(f)
 
 
-def run_metadata() -> dict:
-    raw = subprocess.check_output(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT
-    )
+def run_metadata(*, locked: bool = False) -> dict:
+    command = ["cargo", "metadata", "--no-deps", "--format-version", "1"]
+    if locked:
+        command.extend(["--locked", "--offline"])
+    raw = subprocess.check_output(command, cwd=ROOT)
     return json.loads(raw)
 
 
@@ -286,13 +287,136 @@ def report_fba_inventory(metadata: dict) -> None:
         print(f"  {consumer} -> {provider} ({', '.join(qualifiers)})")
 
 
+def contract_inventory(metadata: dict, root: Path) -> dict:
+    """Inventory every local native owner, including newly scaffolded source.
+
+    Only exact workspace package paths identify native dependencies. The report
+    describes declarations, not selected features or executable acceptance.
+    """
+    root = root.resolve()
+    members = set(metadata["workspace_members"])
+    packages = {
+        Path(pkg["manifest_path"]).resolve(): pkg
+        for pkg in metadata["packages"] if pkg["id"] in members
+    }
+    owners = {}
+    by_path = {}
+    by_name = {}
+
+    def require_package(manifest: Path) -> dict:
+        if manifest not in packages:
+            raise ValueError(f"Native package is missing from the workspace: {manifest.relative_to(root)}")
+        return packages[manifest]
+
+    for manifest in sorted(root.glob("crates/modules/*/rustok-module.toml")):
+        path = manifest.parent.resolve()
+        if not path.is_relative_to(root):
+            raise ValueError(f"Native module path escapes the workspace: {manifest}")
+        with manifest.open("rb") as source:
+            spec = tomllib.load(source)
+        slug = spec["module"]["slug"]
+        if slug in owners:
+            raise ValueError(f"Duplicate native module slug: {slug}")
+        package = require_package(path / "Cargo.toml")
+        ports_path = path / "ports" / "Cargo.toml"
+        ports = require_package(ports_path) if ports_path.is_file() else None
+        if ports and ports["name"] != package["name"] + "-ports":
+            raise ValueError(f"Noncanonical ports package for {slug}: {ports['name']}")
+        for contract_kind, item in [("runtime", package), ("ports", ports)]:
+            if item is None:
+                continue
+            name = item["name"]
+            item_path = Path(item["manifest_path"]).resolve().parent
+            if name in by_name or item_path in by_path:
+                raise ValueError(f"Duplicate native package identity: {name}")
+            by_name[name] = (slug, contract_kind)
+            by_path[item_path] = (slug, contract_kind, name)
+        owners[slug] = {
+            "slug": slug,
+            "package": package["name"],
+            "path": path.relative_to(root).as_posix(),
+            "ports": ports["name"] if ports else None,
+            "requires": sorted(spec.get("dependencies", {})),
+            "profiles": [],
+            "scope": "unselected",
+        }
+
+    profiles = sorted(set(root.glob("modules*.toml")) | set(root.glob("modules.toml.example")))
+    for profile in profiles:
+        with profile.open("rb") as source:
+            modules = tomllib.load(source)["modules"]
+        for slug, spec in sorted(modules.items()):
+            if spec.get("source") != "path":
+                continue
+            owner = owners.get(slug)
+            if (owner is None or spec.get("crate") != owner["package"]
+                    or (root / spec["path"]).resolve() != (root / owner["path"]).resolve()):
+                raise ValueError(f"Unmatched native owner {slug} in {profile.name}")
+            owner["profiles"].append(profile.name)
+            if profile.name == "modules.toml":
+                owner["scope"] = "stock_core" if spec.get("required") else "stock_optional"
+            elif owner["scope"] == "unselected":
+                owner["scope"] = "profile_only"
+
+    for slug, owner in owners.items():
+        package = require_package(root / owner["path"] / "Cargo.toml")
+        edges = set()
+        for dep in package["dependencies"]:
+            if not kind_is_runtime(dep):
+                continue
+            target = by_path.get(Path(dep["path"]).resolve()) if dep.get("path") else None
+            if target is None:
+                if dep["name"] in by_name:
+                    raise ValueError(f"Unmatched dependency of {slug}: {dep['name']}")
+                continue
+            provider, contract_kind, name = target
+            if dep["name"] != name:
+                raise ValueError(f"Native dependency identity mismatch for {slug}: {dep['name']}")
+            if provider != slug:
+                edges.add((provider, contract_kind, dep["kind"] or "normal",
+                           dep.get("target") or "", dep["optional"]))
+        owner["runtime_imports"] = sorted({provider for provider, kind, *_ in edges if kind == "runtime"})
+        owner["ports_imports"] = sorted({provider for provider, kind, *_ in edges if kind == "ports"})
+        owner["edges"] = [dict(provider=provider, package_kind=kind, dependency_kind=dep_kind,
+                               target=target or None, optional=optional)
+                          for provider, kind, dep_kind, target, optional in sorted(edges)]
+
+    rows = [owners[slug] for slug in sorted(owners)]
+
+    def counts(group: list[dict]) -> dict:
+        return {
+            "owners": len(group),
+            "with_ports": sum(owner["ports"] is not None for owner in group),
+            "package_requirements": sum(len(owner["requires"]) for owner in group),
+            "ports_imports": sum(len(owner["ports_imports"]) for owner in group),
+            "runtime_imports": sum(len(owner["runtime_imports"]) for owner in group),
+        }
+    scopes = ("stock_core", "stock_optional", "profile_only", "unselected")
+    summary = {"total": counts(rows)}
+    for scope in scopes:
+        summary[scope] = counts([owner for owner in rows if owner["scope"] == scope])
+    return {"summary": summary, "owners": rows}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--fba-inventory", action="store_true", help="List direct runtime-package edges between native owners"
+    inventory = parser.add_mutually_exclusive_group()
+    inventory.add_argument(
+        "--fba-inventory", action="store_true", help="List direct runtime-package edges between stock native owners"
+    )
+    inventory.add_argument(
+        "--fba-contract-inventory", action="store_true",
+        help="Report all local native owners and their ports/runtime dependency declarations as JSON",
     )
     args = parser.parse_args()
-    metadata = run_metadata()
+    metadata = run_metadata(locked=args.fba_contract_inventory)
+    if args.fba_contract_inventory:
+        try:
+            print(json.dumps(contract_inventory(metadata, ROOT), indent=2, ensure_ascii=False))
+        except (ValueError, KeyError, OSError) as error:
+            print(f"[fba-contract-inventory] {error}", file=sys.stderr)
+            return 1
+        return 0
     if args.fba_inventory:
         report_fba_inventory(metadata)
         return 0

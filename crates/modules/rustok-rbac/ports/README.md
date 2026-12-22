@@ -2,7 +2,9 @@
 
 This package is the consumer-facing Rust boundary for `rbac.permission_decision`.
 It exposes the decision port, its request and response, and the shared call
-context and error type. It does not depend on the RBAC engine, Core, or SeaORM.
+context and error type. The default contract does not depend on the RBAC engine, Core, or SeaORM.
+Native host registration tests belong to the owner; the portable package
+contains no direct storage or migration dependency, even for tests.
 Hosts own provider selection and supply authenticated context. Consumers
 receive the port; they do not construct the grant resolver.
 

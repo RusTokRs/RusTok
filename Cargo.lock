@@ -17086,7 +17086,6 @@ dependencies = [
  "async-trait",
  "rustok-api",
  "rustok-core",
- "sea-orm-migration",
  "serde",
  "serde_json",
 ]

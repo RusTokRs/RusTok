@@ -562,6 +562,17 @@ another profile as missing tool coverage and inspect its manifest separately.
 | Storage dependency in a ports manifest (3) | Channel, Search, RBAC | Review Channel's `embedded-write` and Search's `embedded` adapters separately from the RBAC development dependency on `sea-orm-migration`. Keep storage-specific code and tests with the implementation. |
 | Runtime API feature in the ports package (1) | Newsletter | Separate embedded registration from the portable campaign contract. |
 
+**Local contract layout refresh, 2026-12-22.** The same 4/21 baseline
+was reproduced on `83bfd9dbe7`. RBAC's registration tests exercise the
+native module registry and belong to the owner test target; removing the
+direct migration dev-dependency from `rustok-rbac-ports` makes RBAC the
+fifth passing layout. The base portable wire and native-key tests passed
+4/4 without Core, owner runtime or storage drivers in the normal/build
+tree. All three native registry integration tests passed in the owner
+package. All 21 base and six gRPC-client resolved dependency trees passed
+the exclusion check again. Neither this change nor a green layout certifies
+full runtime behavior.
+
 These are structural findings. A client graph can exclude an optional
 dependency while the manifest still declares it. For example, the
 [Channel manifest](../../crates/modules/rustok-channel/ports/Cargo.toml)
@@ -616,6 +627,20 @@ to the contract, implementation, binding or policy. A historical result
 retains its revision. Recalculate totals against the current scope.
 
 #### Refreshing the inventory
+
+Run `python3 scripts/architecture_dependency_guard.py --fba-contract-inventory`
+for the current full JSON projection. It uses locked offline Cargo metadata,
+exact workspace package paths, all local composition files and owner manifests
+present in the checkout (including newly generated source). The totals count
+unique consumer/provider pairs per package kind; qualifiers preserve optional,
+build and target-specific declarations. It rejects duplicate or unmatched
+native identities and missing canonical ports workspace members. It does not
+infer runtime readiness, selected feature graphs or enforcement. The December
+22 run reproduced the 69-owner, 21-port, 44 portable-edge and 76 runtime-edge
+baseline. In the actual freshly generated localized dual-owner workspace it
+reported 70 owners, 48 portable edges and still 76 runtime edges: the new
+owner consumed Cache, Channel, Index and Search through their ports only.
+Three focused inventory regressions passed.
 
 1. Enumerate tracked `crates/modules/*/rustok-module.toml` files. Match
    unique slugs, paths and Cargo packages against tracked root

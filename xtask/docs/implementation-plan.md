@@ -338,9 +338,13 @@ validators, not a running HTTP host, tenant-state writes or package release.
   identity, registration and owner documentation. Retain the rejection of
   unknown flags, missing entities and mismatched permission resources.
   Prove failed validation rolls back every generated change.
-- [ ] Gate 2. Include the new module in the FBA inventory refresh. Verify
-  the owner row, links and totals against manifests and Cargo metadata.
-  Keep the plan a projection. Never infer execution from registration.
+- [x] Gate 2. Include the new module in the FBA inventory refresh. The
+  [full contract inventory](../../docs/research/fluid-backend-architecture-unified-plan.md#refreshing-the-inventory)
+  derives owner rows, package identity, profile membership and dependency
+  totals from local manifests and locked Cargo metadata. The actual
+  generated localized owner maps to the four published Cache, Channel,
+  Index and Search contracts, with no direct foreign runtime imports.
+  It does not infer execution from registration.
 - [ ] Gate 3. Extend [the existing matrix](../src/scaffold/matrix.rs) with
   an embedded provider and a distinct consumer. Run ordinary validation
   for all fixtures and `cargo xtask module lint <slug> --fba` for each

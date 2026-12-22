@@ -1,0 +1,98 @@
+"""FBA inventory must track generated owners without claiming execution."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts.architecture_dependency_guard import ROOT, contract_inventory
+
+
+class FbaContractInventoryTests(unittest.TestCase):
+    def setUp(self):
+        # Keep disposable source fixture directories strictly in the main target.
+        target = ROOT / "target"
+        target.mkdir(exist_ok=True)
+        self.scratch = tempfile.TemporaryDirectory(prefix="fba-inventory-test-", dir=target)
+        self.addCleanup(self.scratch.cleanup)
+        self.root = Path(self.scratch.name).resolve()
+        self.metadata = {"packages": [], "workspace_members": []}
+
+    def package(self, folder, name):
+        folder.mkdir(parents=True, exist_ok=True)
+        manifest = folder / "Cargo.toml"
+        manifest.write_text(f'[package]\nname = "{name}"\n')
+        package = {"id": name, "name": name, "manifest_path": str(manifest), "dependencies": []}
+        self.metadata["packages"].append(package)
+        self.metadata["workspace_members"].append(name)
+        return package
+
+    def owner(self, slug, *, ports=False, folder=None):
+        folder = self.root / "crates/modules" / (folder or slug)
+        owner = self.package(folder, f"rustok-{folder.name}")
+        (folder / "rustok-module.toml").write_text(f'[module]\nslug = "{slug}"\n')
+        contract = self.package(folder / "ports", owner["name"] + "-ports") if ports else None
+        return owner, contract
+
+    def dependency(self, consumer, provider, *, kind=None, optional=False, target=None, renamed=None):
+        consumer["dependencies"].append({
+            "name": provider["name"], "path": str(Path(provider["manifest_path"]).parent),
+            "kind": kind, "optional": optional, "target": target, "rename": renamed,
+        })
+
+    def profile(self, filename, slug, owner, *, required=False):
+        path = Path(owner["manifest_path"]).parent.relative_to(self.root).as_posix()
+        with (self.root / filename).open("a") as stream:
+            stream.write(f'[modules.{slug}]\ncrate = "{owner["name"]}"\nsource = "path"\n'
+                         f'path = "{path}"\nrequired = {str(required).lower()}\n')
+
+    def test_generated_owner_appears_and_edges_are_deduplicated_by_package_kind(self):
+        owner, ports = self.owner("provider", ports=True)
+        consumer, _ = self.owner("generated")
+        hidden, _ = self.owner("unselected")
+        self.profile("modules.toml", "provider", owner, required=True)
+        self.profile("modules.toml", "generated", consumer)
+        self.dependency(consumer, owner, optional=True)
+        self.dependency(consumer, owner, kind="build", target='cfg(unix)')
+        self.dependency(consumer, ports, renamed="renamed-contract")
+        self.dependency(consumer, hidden, kind="dev")
+        self.dependency(owner, ports)  # self-contract is not a cross-owner import
+        result = contract_inventory(self.metadata, self.root)
+        self.assertEqual(result["summary"]["total"], {
+            "owners": 3, "with_ports": 1, "package_requirements": 0,
+            "ports_imports": 1, "runtime_imports": 1,
+        })
+        rows = {row["slug"]: row for row in result["owners"]}
+        self.assertEqual(rows["generated"]["ports_imports"], ["provider"])
+        self.assertEqual(rows["generated"]["runtime_imports"], ["provider"])
+        self.assertEqual(len(rows["generated"]["edges"]), 3)
+        self.assertEqual(rows["generated"]["scope"], "stock_optional")
+        self.assertEqual(rows["provider"]["scope"], "stock_core")
+        self.assertEqual(rows["unselected"]["scope"], "unselected")
+
+    def test_duplicate_slugs_and_missing_workspace_ports_are_refused(self):
+        self.owner("same")
+        self.owner("same", folder="different")
+        with self.assertRaisesRegex(ValueError, "Duplicate native module slug"):
+            contract_inventory(self.metadata, self.root)
+        (self.root / "crates/modules/different/rustok-module.toml").unlink()
+        _, ports = self.owner("other", ports=True)
+        self.metadata["workspace_members"].remove(ports["id"])
+        with self.assertRaisesRegex(ValueError, "missing from the workspace"):
+            contract_inventory(self.metadata, self.root)
+
+    def test_profile_identity_and_external_dependency_are_not_silently_matched(self):
+        provider, _ = self.owner("provider")
+        consumer, _ = self.owner("consumer")
+        self.profile("modules.toml", "wrong-slug", provider)
+        with self.assertRaisesRegex(ValueError, "Unmatched native owner"):
+            contract_inventory(self.metadata, self.root)
+        (self.root / "modules.toml").unlink()
+        self.profile("modules.toml", "provider", provider)
+        self.dependency(consumer, provider)
+        consumer["dependencies"][0]["path"] = str(self.root / "foreign")
+        with self.assertRaisesRegex(ValueError, "Unmatched dependency"):
+            contract_inventory(self.metadata, self.root)
+
+
+if __name__ == "__main__":
+    unittest.main()

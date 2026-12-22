@@ -1,5 +1,3 @@
-#![cfg(feature = "embedded")]
-
 use rustok_core::{MigrationSource, ModuleRegistry, ModuleRuntimeExtensions, RusToKModule};
 use rustok_rbac_ports::embedded::NativePermissionDeclarations;
 use sea_orm_migration::MigrationTrait;
