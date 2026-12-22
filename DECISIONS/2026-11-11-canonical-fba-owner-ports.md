@@ -26,7 +26,13 @@ Use one owner directory and one module identity. The root Cargo package owns the
 implementation, migrations and embedded registration. Published owner ports, DTOs,
 errors and event contracts live in `ports/`, a workspace package named
 `<owner-package>-ports`. It can build without owner runtimes or storage drivers.
-The root depends on its ports package. Real request/response profiles publish one
+The root depends on its ports package. Its default implementation and any
+explicit runtime, server, attached or service profile must activate that
+contract. A schema-only `migrations` profile may omit the owner operation
+package: it exposes no operation and must not pull it into the migration
+build unnecessarily. An optional dependency is accepted only with that
+separate profile and explicit strong activation in implementation features;
+a weak dependency feature does not activate it. Real request/response profiles publish one
 wire schema and optional `grpc-client` and `grpc-server` adapters in that package.
 The standalone composition root is the owner's `src/bin/service.rs` binary, enabled
 by `service`. Hosts select local or gRPC implementations at startup. Cargo features

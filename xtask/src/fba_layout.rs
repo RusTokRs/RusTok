@@ -314,10 +314,26 @@ fn owner_ports_dependency<'a>(
     for (key, dependency) in dependencies(owner, "dependencies") {
         let (package, definition) = resolve_dependency(key, dependency, catalog)?;
         if package == ports_name {
-            ensure!(
-                dependency.get("optional").and_then(Value::as_bool) != Some(true),
-                "The owner must use its ports package in the base build"
-            );
+            if dependency.get("optional").and_then(Value::as_bool) == Some(true) {
+                // Migration-only owners need not link their public operation
+                // types just to apply a schema. Every actual implementation
+                // profile must still activate its own contract.
+                let defaults = enabled_features(owner, "default");
+                ensure!(
+                    has_feature(owner, "migrations")
+                        && defaults.contains("migrations")
+                        && !activates_dependency(&enabled_features(owner, "migrations"), key),
+                    "Optional owner ports require a separate migration-only profile"
+                );
+                for profile in ["default", "server", "runtime", "attached", "service"] {
+                    if has_feature(owner, profile) {
+                        ensure!(
+                            activates_dependency(&enabled_features(owner, profile), key),
+                            "Owner implementation profile '{profile}' must activate its ports package '{key}'"
+                        );
+                    }
+                }
+            }
             return Ok((
                 key,
                 definition,
@@ -389,6 +405,16 @@ fn enabled_features<'a>(manifest: &'a Value, root: &'a str) -> HashSet<&'a str> 
     visited
 }
 
+/// Only explicit dependency activation counts. A weak `dep?/feature`
+/// expression enables a feature if the dependency is already selected; it
+/// cannot make this optional dependency available by itself.
+fn activates_dependency(features: &HashSet<&str>, key: &str) -> bool {
+    features.iter().any(|feature| {
+        feature.strip_prefix("dep:") == Some(key)
+            || feature.split_once('/').is_some_and(|(dep, _)| dep == key)
+    })
+}
+
 fn strings(value: &Value) -> impl Iterator<Item = &str> {
     value
         .as_array()
@@ -443,6 +469,47 @@ private-owner = { package = "rustok-peer", path = "crates/modules/rustok-peer" }
             Some("ports")
         );
         assert!(!inherited);
+    }
+
+    #[test]
+    fn optional_ports_are_allowed_only_for_a_real_migration_only_split() {
+        let owner = OWNER.replace("path = \"ports\"", "path = \"ports\", optional = true");
+        let owner = format!(
+            "{owner}\n[features]\ndefault = [\"server\"]\nmigrations = []\nattached = [\"migrations\", \"dep:owner-contract\"]\nserver = [\"attached\"]\nservice = [\"server\", \"owner-contract/grpc-server\"]\n"
+        );
+        let valid = toml::from_str(&owner).unwrap();
+        assert!(owner_ports_dependency(&valid, None, "rustok-sample-ports").is_ok());
+
+        for (original, replacement, message) in [
+            (
+                "attached = [\"migrations\", \"dep:owner-contract\"]",
+                "attached = [\"migrations\"]",
+                "default",
+            ),
+            (
+                "dep:owner-contract",
+                "owner-contract?/grpc-server",
+                "default",
+            ),
+            (
+                "service = [\"server\", \"owner-contract/grpc-server\"]",
+                "service = [\"migrations\"]",
+                "service",
+            ),
+            (
+                "migrations = []",
+                "migrations = [\"dep:owner-contract\"]",
+                "migration-only",
+            ),
+        ] {
+            let invalid = toml::from_str(&owner.replace(original, replacement)).unwrap();
+            assert!(
+                owner_ports_dependency(&invalid, None, "rustok-sample-ports")
+                    .unwrap_err()
+                    .to_string()
+                    .contains(message)
+            );
+        }
     }
 
     #[test]

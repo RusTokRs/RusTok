@@ -51,7 +51,10 @@ crates/modules/rustok-<owner>/
 Derive the ports package name from the root package name, for example
 `rustok-product-ports` or `flex-ports`. Explicitly register `ports/` in Cargo
 `workspace.members`. The ports package has no separate `modules.toml` entry.
-The owner depends on the ports package. Use published owner ports and events for
+The owner depends on the ports package in every implementation profile.
+An explicitly separate schema-only `migrations` profile may omit that package;
+the default and declared runtime, server, attached and service profiles must
+activate it with a strong feature edge. Use published owner ports and events for
 cross-module calls and keep outgoing requirements and native transaction seams
 in the owner implementation. Keep owner runtimes, ORM types and storage drivers
 out of the ports package and verify the resolved client-only dependency graph.
