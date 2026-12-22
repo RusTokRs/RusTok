@@ -9,8 +9,8 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::{
-    ProfileAccessAudience, ProfileError, ProfilePrivacyDecision, ProfilePrivacyService,
-    ProfileService, ProfileSummaryLoader, ProfileSummaryLoaderKey,
+    ProfileAccessAudience, ProfileError, ProfilePresentationService, ProfilePrivacyDecision,
+    ProfilePrivacyService, ProfileService, ProfileSummaryLoader, ProfileSummaryLoaderKey,
 };
 
 use super::{MODULE_SLUG, types::*};
@@ -34,7 +34,8 @@ impl ProfilesQuery {
         let audience = profile_access_audience(ctx, tenant_id)?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
 
-        let service = ProfileService::new(db.clone())
+        let service = ProfilePresentationService::for_audience(db.clone(), audience)
+            .with_social_graph_runtime(ctx.data_opt::<SocialGraphPrivacyRuntime>().cloned())
             .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
         match service
             .get_profile_by_handle(
@@ -45,18 +46,7 @@ impl ProfilesQuery {
             )
             .await
         {
-            Ok(profile) => {
-                let decision = ProfilePrivacyService::new(db.clone())
-                    .with_social_graph_runtime(ctx.data_opt::<SocialGraphPrivacyRuntime>().cloned())
-                    .evaluate_access(tenant_id, profile.user_id, audience)
-                    .await
-                    .map_err(map_profile_privacy_error)?;
-                if public_profile_decision_allows_result(decision) {
-                    Ok(Some(profile.into()))
-                } else {
-                    Ok(None)
-                }
-            }
+            Ok(profile) => Ok(Some(profile.into())),
             Err(ProfileError::ProfileByHandleNotFound(_)) => Ok(None),
             Err(err) => Err(map_profile_error(err)),
         }

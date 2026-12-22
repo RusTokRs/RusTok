@@ -90,7 +90,9 @@ pub use privacy::{
     evaluate_profile_access,
 };
 #[cfg(feature = "server")]
-pub use reader::ProfilesReader;
+pub use reader::{
+    ProfileMentionTransactionReader, ProfilesReader, in_process_profile_mention_reader,
+};
 #[cfg(feature = "server")]
 pub use services::{MAX_PROFILE_HANDLE_BATCH, ProfileBackfillResult, ProfileService};
 

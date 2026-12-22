@@ -825,10 +825,21 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
     // Bind mention admission only when both owners are present in this distribution.
     #[cfg(all(feature = "mod-forum", feature = "mod-profiles"))]
-    if registry.contains("forum") && registry.contains("profiles") {
-        let reader: rustok_forum::SharedForumMentionReader =
-            Arc::new(rustok_profiles::ProfileService::new(db.clone()));
-        extensions.insert(reader);
+    {
+        use rustok_forum::SharedForumMentionReader;
+        let selected = runtime_ctx
+            .shared_get::<SharedForumMentionReader>()
+            .or_else(|| extensions.get::<SharedForumMentionReader>().cloned());
+        if registry.contains("forum") && registry.contains("profiles") {
+            let reader = selected.unwrap_or_else(|| {
+                rustok_distribution::in_process_forum_profiles_mention_reader(db.clone())
+            });
+            extensions.insert(reader);
+        } else if selected.is_some() {
+            return Err(Error::Message(
+                "Forum mention provider requires the selected Forum and Profiles owners".into(),
+            ));
+        }
     }
     // Finalize the selected Media presentation port before any capability factory,
     // event listener, scheduler, or API captures this extension generation.
@@ -1867,9 +1878,15 @@ mod tests {
             .await
             .expect("in-memory sqlite should connect");
 
-        for (forum_selected, profiles_selected) in
-            [(false, false), (true, false), (false, true), (true, true)]
-        {
+        for (forum_selected, profiles_selected, explicit) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+            (true, true, true),
+            (false, true, true),
+            (true, false, true),
+        ] {
             let mut registry = ModuleRegistry::new();
             if forum_selected {
                 registry = registry.register(ForumModule);
@@ -1881,30 +1898,168 @@ mod tests {
                 db.clone(),
                 settings.clone(),
             );
-            let extensions = build_shared_runtime_extensions_with_host_providers(
+            let supplied = explicit
+                .then(|| rustok_distribution::in_process_forum_profiles_mention_reader(db.clone()));
+            if let Some(reader) = supplied.clone() {
+                runtime_ctx.shared_insert(reader);
+            }
+            let result = build_shared_runtime_extensions_with_host_providers(
                 &registry,
                 &settings,
                 runtime_ctx,
                 crate::auth::test_auth_config(
                     "test-secret-key-for-unit-tests-only-32bytes!".to_string(),
                 ),
-            )
-            .expect("host runtime extensions should initialize");
+            );
+            if explicit && !(forum_selected && profiles_selected) {
+                assert!(
+                    result
+                        .err()
+                        .unwrap()
+                        .to_string()
+                        .contains("requires the selected Forum and Profiles owners")
+                );
+                continue;
+            }
+            let extensions = result.expect("host runtime extensions should initialize");
             let from_extensions = extensions.get::<SharedForumMentionReader>();
             let host =
                 extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
             let from_host = host.shared_get::<SharedForumMentionReader>();
 
             if forum_selected && profiles_selected {
+                let reader = from_extensions.expect("both owners must publish the mention reader");
                 assert!(Arc::ptr_eq(
-                    from_extensions.expect("both owners must publish the mention reader"),
-                    &from_host.expect("host must preserve the provider"),
+                    reader,
+                    &from_host.expect("host must preserve the provider")
                 ));
+                if let Some(supplied) = supplied {
+                    assert!(Arc::ptr_eq(reader, &supplied));
+                }
             } else {
                 assert!(from_extensions.is_none());
                 assert!(from_host.is_none());
             }
         }
+    }
+
+    #[cfg(all(feature = "mod-forum", feature = "mod-profiles"))]
+    #[tokio::test]
+    async fn forum_profiles_mention_adapter_rechecks_real_owner_in_caller_transaction() {
+        use rustok_core::{MigrationSource, events::TransactionalEventBus};
+        use rustok_forum::{ForumModule, SharedForumMentionReader};
+        use rustok_profiles::{
+            ProfileMutationContext, ProfileMutationService, ProfileVisibility, UpsertProfileInput,
+        };
+        use sea_orm::TransactionTrait;
+        use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
+        use std::sync::Arc;
+        let db = rustok_test_utils::db::setup_test_db().await;
+        let schema = SchemaManager::new(&db);
+        rustok_outbox::SysEventsMigration.up(&schema).await.unwrap();
+        for migration in rustok_taxonomy::TaxonomyModule
+            .migrations()
+            .into_iter()
+            .chain(rustok_profiles::ProfilesModule.migrations())
+        {
+            migration.up(&schema).await.unwrap();
+        }
+        let events =
+            TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(db.clone())));
+        let tenant = uuid::Uuid::new_v4();
+        let user = uuid::Uuid::new_v4();
+        ProfileMutationService::new(&db, &events)
+            .upsert_profile_with_event(
+                ProfileMutationContext {
+                    tenant_id: tenant,
+                    actor_id: user,
+                    user_id: user,
+                    tenant_default_locale: Some("en"),
+                },
+                UpsertProfileInput {
+                    handle: "mention-target".into(),
+                    display_name: "Mention target".into(),
+                    bio: None,
+                    tags: vec![],
+                    avatar_media_id: None,
+                    banner_media_id: None,
+                    preferred_locale: Some("en".into()),
+                    visibility: ProfileVisibility::Public,
+                },
+            )
+            .await
+            .unwrap();
+        let registry = ModuleRegistry::new()
+            .register(ForumModule)
+            .register(rustok_profiles::ProfilesModule::new());
+        let settings = RustokSettings::default();
+        let context = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            db.clone(),
+            settings.clone(),
+        );
+        let extensions = build_shared_runtime_extensions_with_host_providers(
+            &registry,
+            &settings,
+            context,
+            crate::auth::test_auth_config("test-secret-key-for-unit-tests-only-32bytes!".into()),
+        )
+        .unwrap();
+        let host =
+            extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+        let reader = host.shared_get::<SharedForumMentionReader>().unwrap();
+        let handles = vec!["MENTION-TARGET".into(), "mention-target".into()];
+        let before = reader
+            .find_mention_targets(tenant, &handles, Some("fr"), Some("en"))
+            .await
+            .unwrap();
+        assert_eq!(before.len(), 1);
+        assert_eq!(before["mention-target"].user_id, user);
+        assert!(
+            reader
+                .find_mention_targets(uuid::Uuid::new_v4(), &handles, None, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let txn = db.begin().await.unwrap();
+        assert_eq!(
+            reader
+                .find_mention_targets_in_tx(&txn, tenant, &handles)
+                .await
+                .unwrap()["mention-target"]
+                .user_id,
+            user
+        );
+        txn.rollback().await.unwrap();
+        ProfileMutationService::new(&db, &events)
+            .update_profile_visibility_with_event(
+                ProfileMutationContext {
+                    tenant_id: tenant,
+                    actor_id: user,
+                    user_id: user,
+                    tenant_default_locale: Some("en"),
+                },
+                ProfileVisibility::Private,
+            )
+            .await
+            .unwrap();
+        let txn = db.begin().await.unwrap();
+        let rejected = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            reader.find_mention_targets_in_tx(&txn, tenant, &handles),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(rejected.is_empty());
+        txn.rollback().await.unwrap();
+        assert!(
+            reader
+                .find_mention_targets(tenant, &handles, None, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

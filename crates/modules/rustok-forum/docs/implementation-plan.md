@@ -34,6 +34,27 @@ integration, migration/backfill, tests, public contracts, documentation and
 required runtime evidence are complete. Source-ready slices remain
 `in_progress`.
 
+## Profiles mention contract separation — 2026-12-23
+
+Forum consumes `rustok-profiles-ports::ProfileMentionReader` for bounded,
+normalized tenant-scoped identity lookup. Its native outgoing
+`ForumMentionTransactionReader` is bound by Distribution to the Profiles owner
+runtime’s recheck; the same write transaction and stable shared row locks are
+preserved. The host publishes the adapter only when both owners are selected,
+and preserves an explicitly selected provider. Missing providers and revoked
+identities refuse individual mention persistence without affecting non-identity
+mentions. No RPC or independent transaction is introduced. The 17 focused
+Forum relation tests passed, including revocation before persistence, missing
+provider rejection and atomic relation/event behavior. The Profiles owner’s
+uncommitted-revocation case also passed, along with the real server adapter
+round-trip and provider selection (including explicit precedence and absent
+owner refusal). Across Profiles, Forum and server, 38 focused tests passed.
+The strict portable Profiles layout and base dependency graph exclude SeaORM.
+Forum storefront and admin SSR compile; the check exposed a pre-existing
+per-card delete-label capture error, fixed separately in `5ca15ca552`.
+This is scoped embedded evidence, not
+full Forum FBA certification.
+
 ## UGC translation and moderation lock admission — 2026-12-08
 
 **Status: in_progress (source-ready, verification pending).** The exact translation

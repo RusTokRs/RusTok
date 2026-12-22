@@ -105,7 +105,7 @@ See [the decision](../../../DECISIONS/2026-10-17-forum-topic-feed-selection.md).
 - `ModerationService::*_with_audience_context(..., PortContext) -> ForumResult<()>` for reply status, topic pin/lock/status, and solution commands
 - `TaxonomyOwnerCategory`, Taxonomy-backed Category owner mutation adapters and Media owner-reference retention
 - `extract_forum_mention_candidates(document: &RichTextDocument, policy) -> ForumResult<ForumMentionCandidates>`
-- `resolve_forum_mentions(profiles: &dyn ProfileMentionReader, tenant_id, candidates, requested_locale, tenant_default_locale) -> ForumResult<ForumResolvedMentions>` uses the bounded Profiles mention port, not profile records.
+- `resolve_forum_mentions(profiles: &dyn ProfileMentionReader, tenant_id, candidates, requested_locale, tenant_default_locale) -> ForumResult<ForumResolvedMentions>` uses the bounded Profiles mention port, not profile records. `ForumMentionTransactionReader` is the native outgoing transaction participant, selected as `SharedForumMentionReader` by the host. Distribution forwards the same Forum transaction to the Profiles-owned recheck. It is not a portable RPC or an independently committed write.
 - `validate_forum_quote_references(source, references) -> ForumResult<Vec<ForumQuoteReference>>`
 - `diff_forum_mentions(previous, current) -> ForumResult<ForumMentionDiff>`
 - `ForumRevisionIdentity`, `ForumMentionRevisionProjection`, `ForumMentionEventCandidate`, `ForumQuoteReference`

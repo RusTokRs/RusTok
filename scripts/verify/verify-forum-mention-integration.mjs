@@ -108,7 +108,14 @@ requireText(profilesReader, "impl ProfileMentionReader for ProfileService", "Pro
 requireText(profilesReader, "status == ProfileStatus::Active", "Profiles must exclude inactive mention targets");
 requireText(profilesReader, "ProfileVisibility::Public | ProfileVisibility::Authenticated", "Profiles must exclude private mention targets");
 requireText(mentionSource, ".find_mention_targets(", "Forum mention resolution must use bounded Profiles mention lookup");
-requireText(profileMentionPort, "pub trait ProfileMentionTransactionReader: ProfileMentionReader", "Profiles must publish a transaction-bound recheck");
+requireText(profilesReader, "pub trait ProfileMentionTransactionReader: ProfileMentionReader", "Profiles runtime must own the native transaction-bound recheck");
+requireText(mentionSource, "pub trait ForumMentionTransactionReader: ProfileMentionReader", "Forum must declare its native outgoing transaction participant");
+if (profileMentionPort.includes("DatabaseTransaction") || read("crates/modules/rustok-profiles/ports/Cargo.toml").includes("sea-orm")) {
+  failures.push("Published Profiles mention lookup must remain storage-free");
+}
+const mentionAdapter = read("crates/modules/rustok-distribution/src/forum_profiles.rs");
+requireText(mentionAdapter, "in_process_profile_mention_reader(db)", "Distribution must use the Profiles owner factory");
+requireText(mentionAdapter, ".find_mention_targets_in_tx(txn, tenant_id, handles)", "Distribution must preserve the exact Forum transaction");
 requireText(mentionService, ".find_mention_targets_in_tx(txn, prepared.tenant_id, &handles)", "Forum mention persistence must pass its write transaction to Profiles");
 requireText(profilesReader, ".order_by_asc(entities::profile::Column::UserId)", "Profiles must acquire the mention locks in stable order");
 requireText(profilesReader, "DbBackend::Postgres => Ok(query.lock_shared())", "Profiles must fence concurrent changes to the admitted identities");
@@ -156,8 +163,8 @@ requireOrder(
   hostExtensions,
   [
     'if registry.contains("forum") && registry.contains("profiles")',
-    "let reader: rustok_forum::SharedForumMentionReader",
-    "rustok_profiles::ProfileService::new(db.clone())",
+    "let reader = selected.unwrap_or_else",
+    "rustok_distribution::in_process_forum_profiles_mention_reader(db.clone())",
     "extensions.insert(reader);",
   ],
   "host must publish mention admission only for the selected owner pair",

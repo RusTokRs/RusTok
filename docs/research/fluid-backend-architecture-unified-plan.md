@@ -513,7 +513,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`product`](../../crates/modules/rustok-product/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product/ports/Cargo.toml) | [`ProductTaxonomyPort`](../../crates/modules/rustok-product/src/ports/taxonomy.rs) | taxonomy | **P** channel, flex, media, pricing, search, taxonomy / **R** events, flex | Partial | [Product → Taxonomy](#next-open-binding): portable reads and native SQLite tag reuse and rollback verified; server factory selection and other Product contracts remain open. |
 | [`product_bundles`](../../crates/modules/rustok-product-bundles/docs/implementation-plan.md) | [`BundlePort`](../../crates/modules/rustok-product-bundles/src/ports.rs) | product | **R** product | Review | Recheck component eligibility after a Product revision changes. |
 | [`product_relations`](../../crates/modules/rustok-product-relations/docs/implementation-plan.md) | [`ProductRelationsPort`](../../crates/modules/rustok-product-relations/src/ports/mod.rs) | product | **R** pricing, product | Review | Filter hidden related products before pagination and price display. |
-| [`profiles`](../../crates/modules/rustok-profiles/docs/implementation-plan.md) [ports](../../crates/modules/rustok-profiles/ports/Cargo.toml) | [`ProfileSummaryReader`](../../crates/modules/rustok-profiles/ports/src/provider.rs) | media, social_graph, taxonomy | **P** media, social_graph, taxonomy | Partial | Selected privacy and tag bindings. No normal cross-owner runtime dependency; the existing native mention transaction seam still requires separation from the portable Profiles package. |
+| [`profiles`](../../crates/modules/rustok-profiles/docs/implementation-plan.md) [ports](../../crates/modules/rustok-profiles/ports/Cargo.toml) | [`ProfileSummaryReader`](../../crates/modules/rustok-profiles/ports/src/provider.rs) | media, social_graph, taxonomy | **P** media, social_graph, taxonomy | Partial | Selected privacy and tag bindings. No normal cross-owner runtime dependency; native mention revalidation stays in runtime composition, and the portable Profiles package is storage-free. |
 | [`reactions`](../../crates/modules/rustok-reactions/docs/implementation-plan.md) | [`ReactionWritePort`](../../crates/modules/rustok-reactions/src/provider.rs) | events | — | Review | Verify source authorization and stable counts on duplicate delivery. |
 | [`region`](../../crates/modules/rustok-region/docs/implementation-plan.md) | [`RegionReadPort`](../../crates/modules/rustok-region/src/ports/read.rs) | — | — | Review | Check tenant and currency scope on an unavailable region. |
 | [`seo`](../../crates/modules/rustok-seo/docs/implementation-plan.md) | [`SeoMediaAssetReadProvider`](../../crates/modules/rustok-seo/src/services/mod.rs) | content | **P** media / **R** content, tenant | Review | Build without the Media runtime and test missing-image fallback. |
@@ -589,11 +589,15 @@ owner-boundary review; none is reclassified as verified runtime behavior.
 The newly published Social Graph privacy package is the twenty-second owner
 ports package. Profiles no longer links the Social Graph runtime in normal
 or build dependencies, and the subsequent Taxonomy binding removes its remaining direct runtime
-import. Profiles now fails strict FBA layout at the existing SeaORM-backed
-mention transaction feature in its own ports package, not at a foreign owner
-runtime. Taxonomy retains its storage-free ports and passes strict layout.
-Social Graph's first layout finding is its Events module runtime. Neither
-Profiles nor Social Graph has completed the full layout migration.
+import. Profiles subsequently separates the native mention recheck from its
+portable package and passes strict FBA layout. Taxonomy retains its storage-free
+ports and passes strict layout. This does not certify whole-module remote
+execution. The reviewed 22-package static layout check now passes **12/22**
+(excluding the separate Workflow/Automation work). Social Graph’s first layout
+finding remains its Events module runtime. The other first findings are Blog
+and Pricing → Channel, Cart → Fulfillment, Inventory → Product, Order and
+Product → Flex, Channel and Search portable storage dependencies, and the
+Newsletter runtime API feature.
 
 The scoped privacy binding passed 26 tests: one portable, two Social Graph
 owner SQLite tests, seventeen Profiles SQLite tests and six server cases.
@@ -609,6 +613,15 @@ cases, and six prior server policy regressions. Native SSR and CLI content
 composition compile. The new vocabulary read is portable; transactional writes
 remain co-located via the existing Taxonomy embedded owner and Distribution.
 No independent deployment or full-module migration is claimed.
+
+The Forum → Profiles mention binding passed 38 focused tests (8 Profiles,
+17 Forum and 13 server). The public identity read and the native recheck are
+separate; Distribution forwards the caller transaction without a pool fallback.
+The actual GraphQL handle endpoint hides a private tagged profile even with
+Taxonomy absent, and the server adapter checks real owner visibility and tenant
+scope. Profiles ports are storage-free and strict layout passes. Profiles
+storefront, Forum storefront and Forum admin SSR all compile. This does not
+claim remote transaction or whole-Forum acceptance.
 
 These are structural findings. A client graph can exclude an optional
 dependency while the manifest still declares it. For example, the

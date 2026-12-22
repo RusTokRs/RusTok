@@ -234,9 +234,9 @@ pub use mentions::{
     FORUM_MENTION_PROFILES_CAPABILITY, ForumContentTarget, ForumContentTargetKind,
     ForumMentionAudience, ForumMentionCandidates, ForumMentionDiff, ForumMentionEventCandidate,
     ForumMentionEventTarget, ForumMentionPolicy, ForumMentionRevisionProjection,
-    ForumQuoteReference, ForumResolvedMentions, ForumRevisionIdentity, ResolvedForumMention,
-    SharedForumMentionReader, diff_forum_mentions, extract_forum_mention_candidates,
-    resolve_forum_mentions, validate_forum_quote_references,
+    ForumMentionTransactionReader, ForumQuoteReference, ForumResolvedMentions,
+    ForumRevisionIdentity, ResolvedForumMention, SharedForumMentionReader, diff_forum_mentions,
+    extract_forum_mention_candidates, resolve_forum_mentions, validate_forum_quote_references,
 };
 #[cfg(feature = "server")]
 pub use moderation_report::{

@@ -392,8 +392,87 @@ async fn mention_lookup_does_not_depend_on_profile_presentation_storage() {
 }
 
 #[tokio::test]
+async fn private_tagged_handle_is_hidden_without_taxonomy_provider() {
+    let db = support::setup_profiles_test_db().await;
+    let tenant = Uuid::new_v4();
+    let user = Uuid::new_v4();
+    let event_bus = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+        rustok_outbox::OutboxTransport::new(db.clone()),
+    ));
+    let mut input = profile_input(
+        "private-tagged",
+        "Private tagged",
+        ProfileVisibility::Private,
+    );
+    input.tags = vec!["Rust".into()];
+    rustok_profiles::ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db))
+        .upsert_profile_with_event(
+            ProfileMutationContext {
+                tenant_id: tenant,
+                actor_id: user,
+                user_id: user,
+                tenant_default_locale: Some("en"),
+            },
+            input,
+        )
+        .await
+        .unwrap();
+    let anonymous = ProfilePresentationService::new(db.clone());
+    for handle in ["private-tagged", "missing-handle"] {
+        assert!(matches!(
+            anonymous
+                .get_profile_by_handle(tenant, handle, None, Some("en"))
+                .await,
+            Err(ProfileError::ProfileByHandleNotFound(_))
+        ));
+    }
+    // Exercise the mounted GraphQL resolver itself, not just the facade. This
+    // detached schema uses explicit tenant intent and intentionally no Taxonomy.
+    use sea_orm::ConnectionTrait;
+    db.execute_unprepared("CREATE TABLE IF NOT EXISTS tenant_modules (tenant_id TEXT, module_slug TEXT, enabled INTEGER)").await.unwrap();
+    db.execute_unprepared(&format!(
+        "INSERT INTO tenant_modules VALUES ('{tenant}', 'profiles', 1)"
+    ))
+    .await
+    .unwrap();
+    let schema = async_graphql::Schema::build(
+        rustok_profiles::graphql::ProfilesQuery::default(),
+        async_graphql::EmptyMutation,
+        async_graphql::EmptySubscription,
+    )
+    .data(db.clone())
+    .data(rustok_api::TenantContext {
+        id: tenant,
+        name: "Tenant".into(),
+        slug: "tenant".into(),
+        domain: None,
+        settings: serde_json::json!({}),
+        default_locale: "en".into(),
+        is_active: true,
+    })
+    .finish();
+    let response = schema.execute(r#"{ private: profileByHandle(handle: "private-tagged") { handle tags } missing: profileByHandle(handle: "missing-handle") { handle tags } }"#).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(
+        response.data.into_json().unwrap(),
+        serde_json::json!({"private": null, "missing": null})
+    );
+    let owner = ProfilePresentationService::for_audience(
+        db,
+        ProfileAccessAudience::Authenticated { actor_id: user },
+    );
+    assert!(matches!(
+        owner
+            .get_profile_by_handle(tenant, "private-tagged", None, Some("en"))
+            .await,
+        Err(ProfileError::TaxonomyUnavailable(_))
+    ));
+}
+
+#[tokio::test]
 async fn mention_revalidation_uses_uncommitted_state_on_the_caller_transaction() {
-    use rustok_profiles_ports::ProfileMentionTransactionReader;
+    use rustok_profiles::ProfileMentionTransactionReader;
     use sea_orm::TransactionTrait;
 
     let db = support::setup_profiles_test_db().await;

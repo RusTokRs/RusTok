@@ -64,8 +64,25 @@ locale/tag cases, missing-provider rollback and a previously tagged profile
 write refused without its provider. Taxonomy owner suite passed 7/7, both
 server composition cases passed (including actual tag reuse and an eventful
 profile write), plus six prior server policy regressions. Native SSR and the
-CLI content registry compiled. The separate transactional mention-reader
-seam is still migration work.
+CLI content registry compiled.
+
+### Mention identity and native recheck
+
+The portable Profiles package exposes only the bounded identity lookup and
+its DTO/errors. Native transaction revalidation remains in the Profiles
+owner runtime; Forum declares the outgoing native participant and Distribution
+forwards the exact transaction. The original PostgreSQL stable-order shared
+row locks, active/public-or-authenticated scope and SQLite behavior remain
+unchanged. Host selection requires both owners and preserves an explicit
+registered binding. Profiles and Forum do not link each other’s implementations.
+Profiles’ portable package no longer declares SeaORM. The public handle
+GraphQL route uses the audience-bound presentation reader before tag hydration,
+so hidden tagged profiles remain absent even when Taxonomy is unavailable.
+The detached GraphQL endpoint and all eight Profiles presentation/mention cases
+passed, 17 Forum relation tests passed, and 13 focused server selection,
+round-trip and prior policy tests passed (38 total). Strict FBA layout and
+the base dependency graph passed. Profiles and Forum storefront SSR and
+Forum admin SSR all compiled. Native recheck remains co-located.
 
 ### Social Graph and Index
 

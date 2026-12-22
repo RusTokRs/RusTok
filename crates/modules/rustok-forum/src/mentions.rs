@@ -1,17 +1,30 @@
-use std::collections::{BTreeMap, BTreeSet};
+use async_trait::async_trait;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rustok_api::{RichTextDocument, RichTextNode, normalize_locale_tag};
 use rustok_profiles_ports::{
-    ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget,
-    ProfileMentionTransactionReader, normalize_profile_handle,
+    ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget, normalize_profile_handle,
 };
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::error::{ForumError, ForumResult};
 
+/// Forum's native outgoing transaction seam. Preparation uses the portable
+/// Profiles contract; final admission participates in the same caller write
+/// transaction and must not substitute another connection or commit it.
+#[async_trait]
+pub trait ForumMentionTransactionReader: ProfileMentionReader {
+    async fn find_mention_targets_in_tx(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        handles: &[String],
+    ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError>;
+}
+
 /// Deployment-selected reader for Forum mention admission.
-pub type SharedForumMentionReader = std::sync::Arc<dyn ProfileMentionTransactionReader>;
+pub type SharedForumMentionReader = std::sync::Arc<dyn ForumMentionTransactionReader>;
 
 pub const FORUM_MAX_MENTION_TARGETS_PER_REVISION: usize = 32;
 pub const FORUM_MAX_QUOTE_REFERENCES_PER_REVISION: usize = 32;

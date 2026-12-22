@@ -57,6 +57,10 @@ mod product_scope;
 pub mod product_search;
 #[cfg(feature = "mod-product")]
 mod product_taxonomy_port;
+#[cfg(all(feature = "mod-forum", feature = "mod-profiles"))]
+mod forum_profiles;
+#[cfg(all(feature = "mod-forum", feature = "mod-profiles"))]
+pub use forum_profiles::in_process_forum_profiles_mention_reader;
 #[cfg(feature = "mod-profiles")]
 mod profiles_taxonomy;
 #[cfg(feature = "mod-profiles")]

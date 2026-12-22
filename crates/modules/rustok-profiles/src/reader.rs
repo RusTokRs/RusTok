@@ -2,8 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use async_trait::async_trait;
 use rustok_profiles_ports::{
-    ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget,
-    ProfileMentionTransactionReader, normalize_profile_handle,
+    ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget, normalize_profile_handle,
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
@@ -150,6 +149,30 @@ impl ProfileMentionReader for ProfileService {
             .map_err(|_| ProfileMentionReadError::StorageUnavailable)?;
         Ok(collect_mention_targets(tenant_id, &handles, rows))
     }
+}
+
+/// Revalidate identity on the caller's write transaction before committing a
+/// mention relation. Implementations may not substitute a pool connection.
+///
+/// PostgreSQL implementations hold the matching owner rows until transaction
+/// settlement so visibility, status, and handle changes cannot interleave
+/// between successful admission and the caller's write.
+#[async_trait]
+pub trait ProfileMentionTransactionReader: ProfileMentionReader {
+    async fn find_mention_targets_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        handles: &[String],
+    ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError>;
+}
+
+/// Embedded owner factory. The portable read and native transaction recheck
+/// must use the same selected Profiles authority.
+pub fn in_process_profile_mention_reader(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ProfileMentionTransactionReader> {
+    std::sync::Arc::new(ProfileService::new(db))
 }
 
 #[async_trait]

@@ -7,8 +7,6 @@ pub use handle::{
     MAX_PROFILE_HANDLE_LENGTH, MIN_PROFILE_HANDLE_LENGTH, ProfileHandleError,
     normalize_profile_handle,
 };
-#[cfg(feature = "transactions")]
-pub use mention::ProfileMentionTransactionReader;
 pub use mention::{ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget};
 pub use model::{
     GqlProfileSummary, GqlProfileVisibility, ProfileSummary, ProfileSummaryAudience,

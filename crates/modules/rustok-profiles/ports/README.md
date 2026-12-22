@@ -12,7 +12,9 @@ depending on Profiles persistence or its provider implementations.
   authenticated profiles; other targets are omitted. A mention identity is
   neither a presentation grant nor authority to deliver a notification.
 
-Server consumers opt into the `transactions` feature for
-`ProfileMentionTransactionReader`. It rechecks identity, status and visibility
-on the caller's write transaction and must not fall back to a pool connection.
-The default presentation and handle contracts remain independent of SeaORM.
+All published contracts are storage-free, including mention lookup. The
+native `ProfileMentionTransactionReader` lives in the Profiles owner runtime;
+Forum declares its outgoing transaction participant and Distribution binds
+it to that owner. The native recheck holds the matching rows in the caller’s
+transaction until settlement, without a pool-connection fallback. It is not
+a portable port or remote transaction contract.

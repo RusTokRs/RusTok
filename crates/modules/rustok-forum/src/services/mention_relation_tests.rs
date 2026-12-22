@@ -5,10 +5,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::RichTextDocument;
 use rustok_core::SecurityContext;
-use rustok_profiles_ports::{
-    ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget,
-    ProfileMentionTransactionReader,
-};
+use rustok_profiles_ports::{ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectOptions, ConnectionTrait, Database,
     DatabaseConnection, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
@@ -22,7 +19,7 @@ use crate::entities::{
     forum_relation_revision, forum_reply, forum_reply_body, forum_topic, forum_topic_translation,
     forum_user_mention,
 };
-use crate::mentions::{ForumContentTarget, ForumQuoteReference};
+use crate::mentions::{ForumContentTarget, ForumMentionTransactionReader, ForumQuoteReference};
 use crate::state_machine::{ReplyStatus, TopicStatus};
 
 use super::{ForumQuoteCommandService, mention_relation::MentionRelationService};
@@ -51,7 +48,7 @@ impl ProfileMentionReader for FakeProfileMentionReader {
 }
 
 #[async_trait]
-impl ProfileMentionTransactionReader for FakeProfileMentionReader {
+impl ForumMentionTransactionReader for FakeProfileMentionReader {
     async fn find_mention_targets_in_tx(
         &self,
         _txn: &sea_orm::DatabaseTransaction,
@@ -1974,7 +1971,7 @@ async fn revoked_mention_target_is_not_persisted() {
     }
 
     #[async_trait]
-    impl ProfileMentionTransactionReader for RevocableReader {
+    impl ForumMentionTransactionReader for RevocableReader {
         async fn find_mention_targets_in_tx(
             &self,
             txn: &sea_orm::DatabaseTransaction,
