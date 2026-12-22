@@ -6,6 +6,7 @@ use async_graphql::extensions::{
 };
 use async_graphql::{Request, ServerResult};
 use rustok_profiles::{ProfileAccessAudience, ProfileSummaryLoader};
+use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
 use sea_orm::DatabaseConnection;
 
 use crate::context::AuthContext;
@@ -42,9 +43,12 @@ impl Extension for ProfileSummaryAudiencePolicyExtension {
         let auth = request_data::<AuthContext>(&request).or_else(|| ctx.data_opt::<AuthContext>());
         let audience = profile_access_audience(auth);
 
+        let graph = request_data::<SocialGraphPrivacyRuntime>(&request)
+            .or_else(|| ctx.data_opt::<SocialGraphPrivacyRuntime>())
+            .cloned();
         request.data.insert(audience);
         request.data.insert(DataLoader::new(
-            ProfileSummaryLoader::for_audience(db, audience),
+            ProfileSummaryLoader::for_audience(db, audience).with_social_graph_runtime(graph),
             tokio::spawn,
         ));
         Ok(request)

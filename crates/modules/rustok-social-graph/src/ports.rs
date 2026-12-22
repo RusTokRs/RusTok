@@ -6,6 +6,11 @@ use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError, PortErro
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub use rustok_social_graph_ports::{
+    MAX_SOCIAL_GRAPH_FOLLOW_TARGETS, SocialGraphFollowBatchRequest, SocialGraphFollowBatchResult,
+    SocialGraphPairRequest, SocialGraphPrivacyReadPort, SocialGraphPrivacyRuntime,
+};
+
 use crate::entities::relation;
 use crate::error::{SocialGraphError, SocialGraphResult};
 use crate::model::SocialRelationKind;
@@ -13,100 +18,8 @@ use crate::observability::{SocialGraphCommandOperation, SocialGraphCommandTimer}
 use crate::receipts::SocialGraphCommandReceiptRequest;
 use crate::service::SocialGraphService;
 
-pub const MAX_SOCIAL_GRAPH_FOLLOW_TARGETS: usize = 100;
 pub const MAX_SOCIAL_GRAPH_RECEIPT_CLEANUP_BATCH: u32 = 1_000;
 pub const MAX_SOCIAL_GRAPH_RELATION_EVENT_REPLAY_BATCH: u32 = 1_000;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SocialGraphPairRequest {
-    pub source_user_id: Uuid,
-    pub target_user_id: Uuid,
-}
-
-impl SocialGraphPairRequest {
-    pub fn new(source_user_id: Uuid, target_user_id: Uuid) -> Result<Self, PortError> {
-        let request = Self {
-            source_user_id,
-            target_user_id,
-        };
-        request.validate()?;
-        Ok(request)
-    }
-
-    pub fn validate(&self) -> Result<(), PortError> {
-        if self.source_user_id.is_nil() {
-            return Err(PortError::validation(
-                "social_graph.source_user_id_invalid",
-                "social graph source user identifier must not be nil",
-            ));
-        }
-        if self.target_user_id.is_nil() {
-            return Err(PortError::validation(
-                "social_graph.target_user_id_invalid",
-                "social graph target user identifier must not be nil",
-            ));
-        }
-        if self.source_user_id == self.target_user_id {
-            return Err(PortError::validation(
-                "social_graph.self_relation",
-                "social graph relation cannot target the source user",
-            ));
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SocialGraphFollowBatchRequest {
-    pub source_user_id: Uuid,
-    pub target_user_ids: Vec<Uuid>,
-}
-
-impl SocialGraphFollowBatchRequest {
-    pub fn new(source_user_id: Uuid, target_user_ids: Vec<Uuid>) -> Result<Self, PortError> {
-        let request = Self {
-            source_user_id,
-            target_user_ids,
-        };
-        request.validate()?;
-        Ok(request)
-    }
-
-    pub fn validate(&self) -> Result<(), PortError> {
-        if self.source_user_id.is_nil() {
-            return Err(PortError::validation(
-                "social_graph.source_user_id_invalid",
-                "social graph source user identifier must not be nil",
-            ));
-        }
-        if self.target_user_ids.len() > MAX_SOCIAL_GRAPH_FOLLOW_TARGETS {
-            return Err(PortError::validation(
-                "social_graph.follow_batch_too_large",
-                "social graph follow reads accept at most 100 target users",
-            ));
-        }
-        for target_user_id in &self.target_user_ids {
-            if target_user_id.is_nil() {
-                return Err(PortError::validation(
-                    "social_graph.target_user_id_invalid",
-                    "social graph target user identifier must not be nil",
-                ));
-            }
-            if *target_user_id == self.source_user_id {
-                return Err(PortError::validation(
-                    "social_graph.self_relation",
-                    "social graph relation cannot target the source user",
-                ));
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SocialGraphFollowBatchResult {
-    pub followed_target_user_ids: Vec<Uuid>,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetSocialRelationCommand {
@@ -296,48 +209,6 @@ pub trait SocialGraphRelationEventMaintenancePort: Send + Sync {
         context: PortContext,
         command: SocialGraphRelationEventReplayCommand,
     ) -> Result<SocialGraphRelationEventReplayResult, PortError>;
-}
-
-#[async_trait]
-pub trait SocialGraphPrivacyReadPort: Send + Sync {
-    async fn blocks_between(
-        &self,
-        context: PortContext,
-        request: SocialGraphPairRequest,
-    ) -> Result<bool, PortError>;
-
-    async fn source_mutes_target(
-        &self,
-        context: PortContext,
-        request: SocialGraphPairRequest,
-    ) -> Result<bool, PortError>;
-
-    async fn source_follows_target(
-        &self,
-        context: PortContext,
-        request: SocialGraphPairRequest,
-    ) -> Result<bool, PortError>;
-
-    async fn source_follows_targets(
-        &self,
-        context: PortContext,
-        request: SocialGraphFollowBatchRequest,
-    ) -> Result<SocialGraphFollowBatchResult, PortError>;
-}
-
-#[derive(Clone)]
-pub struct SocialGraphPrivacyRuntime {
-    port: Arc<dyn SocialGraphPrivacyReadPort>,
-}
-
-impl SocialGraphPrivacyRuntime {
-    pub fn new(port: Arc<dyn SocialGraphPrivacyReadPort>) -> Self {
-        Self { port }
-    }
-
-    pub fn port(&self) -> &dyn SocialGraphPrivacyReadPort {
-        self.port.as_ref()
-    }
 }
 
 /// Build the owner-controlled social graph privacy read port used by directly embedded hosts/modules.

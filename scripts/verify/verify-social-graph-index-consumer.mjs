@@ -36,7 +36,7 @@ requireText(
   files.cargo,
   'rustok-index = { workspace = true, optional = true }',
 );
-requireText("Cargo.toml", files.cargo, 'index = ["dep:rustok-index"]');
+requireText("Cargo.toml", files.cargo, 'index = ["server", "dep:rustok-index"]');
 requireText("lib.rs", files.lib, '#[cfg(feature = "index")]');
 requireText("lib.rs", files.lib, "pub mod index;");
 
@@ -66,7 +66,7 @@ for (const forbidden of [
   forbidText("index adapter", files.adapter, forbidden);
 }
 
-requireText("CRATE_API.md", files.api, "acknowledges only after");
+requireText("CRATE_API.md", files.api, "acknowledged only after durable projection");
 requireText("CRATE_API.md", files.api, "that result is committed");
 requireText(
   "Social Graph plan",

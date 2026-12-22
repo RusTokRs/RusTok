@@ -48,6 +48,7 @@ runtime evidence remain maintainer-run or pending.
 - `SocialGraphFollowReadPort` exposes revision-bearing directional state.
 - Follow batches are bounded to 100 unique targets and fail closed on owner errors.
 - Profiles followers-only presentation always uses these owner ports.
+- Verified 2026-12-22: the read-only privacy port and runtime handle are published by the nested `rustok-social-graph-ports` package; the root reexports the existing names. The portable unit case and two owner SQLite cases passed. A separate-database consumer test proves authoritative follow admission and immediate revocation. Server composition shares the selected owner with Profiles and Notifications; its provider-selection and readiness cases passed. Command and revision-bearing follow-state ports remain owner-local; no remote or full-module certification is implied.
 
 ## Delivered durable command receipts and maintenance
 

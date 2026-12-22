@@ -597,7 +597,7 @@ pub mod module_event_dispatcher {
                 db,
                 &extensions,
                 index_runtime,
-            );
+            )?;
             extensions.insert(policy);
         }
 

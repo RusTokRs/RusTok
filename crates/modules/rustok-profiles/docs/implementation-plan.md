@@ -51,6 +51,8 @@ mutation retry.
 
 ### Social Graph and Index
 
+- Verified 2026-12-22: Profiles depends on the published `rustok-social-graph-ports` privacy contract, not the Social Graph runtime. GraphQL, native SSR and audience-bound summary readers share the host-selected provider. Missing providers or duplicate/out-of-scope follow evidence fail closed. Seventeen focused Profiles SQLite cases passed, including a real separate Social Graph database and follow revocation; six scoped server cases passed (provider selection, notification readiness and GraphQL audience/loader policy). The Profiles SSR feature compiled. This verifies the privacy binding, not remote deployment or the full Profiles module.
+
 - Durable command receipts bind one tenant-scoped normalized idempotency key to
   one complete command identity and share a transaction with relation mutation,
   optional event append, response snapshot, and completion.

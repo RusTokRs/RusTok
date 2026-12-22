@@ -766,12 +766,39 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
         ));
     extensions.insert(tenant_locale_policies);
+    // Bind authoritative Social Graph reads before any Profiles reader is
+    // captured by a worker or by the serving host. Explicit deployment and
+    // registered bindings take precedence over the embedded owner service.
+    #[cfg(feature = "mod-social_graph")]
+    {
+        use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
+        let selected = runtime_ctx
+            .shared_get::<SocialGraphPrivacyRuntime>()
+            .or_else(|| extensions.get::<SocialGraphPrivacyRuntime>().cloned());
+        if registry.contains("social_graph") {
+            let runtime = selected.unwrap_or_else(|| {
+                SocialGraphPrivacyRuntime::new(
+                    rustok_social_graph::in_process_social_graph_privacy_port(db.clone()),
+                )
+            });
+            extensions.insert(runtime);
+        } else if selected.is_some() {
+            return Err(Error::Message(
+                "Social Graph privacy provider requires the selected owner".into(),
+            ));
+        }
+    }
     // Search listeners, workers and the serving host must capture the same
     // deployment-selected Profiles reader from this extension generation.
     #[cfg(feature = "mod-profiles")]
     if registry.contains("profiles") {
-        let reader: Arc<dyn rustok_profiles::ProfileSummaryReader> =
-            Arc::new(rustok_profiles::ProfilePresentationService::new(db.clone()));
+        let graph = extensions
+            .get::<rustok_social_graph_ports::SocialGraphPrivacyRuntime>()
+            .cloned();
+        let reader: Arc<dyn rustok_profiles::ProfileSummaryReader> = Arc::new(
+            rustok_profiles::ProfilePresentationService::new(db.clone())
+                .with_social_graph_runtime(graph),
+        );
         extensions.insert(reader);
     }
     // Bind mention admission only when both owners are present in this distribution.
@@ -1599,36 +1626,69 @@ mod tests {
     #[tokio::test]
     async fn profiles_summary_reader_matches_selected_distribution() {
         use rustok_profiles::{ProfileSummaryReader, ProfilesModule};
+        use rustok_social_graph::{SocialGraphModule, SocialGraphService};
+        use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
         use std::sync::Arc;
 
         let settings = RustokSettings::default();
         let db = sea_orm::Database::connect("sqlite::memory:")
             .await
             .expect("in-memory sqlite should connect");
-        for selected in [false, true] {
-            let registry = ModuleRegistry::new();
-            let registry = if selected {
-                registry.register(ProfilesModule::new())
-            } else {
-                registry
-            };
+        for (selected, graph_selected, explicit_provider) in [
+            (false, false, false),
+            (true, false, false),
+            (true, true, false),
+            (true, true, true),
+            (false, false, true),
+        ] {
+            let mut registry = ModuleRegistry::new();
+            if selected {
+                registry = registry.register(ProfilesModule::new());
+            }
+            if graph_selected {
+                registry = registry.register(SocialGraphModule::new());
+            }
             let runtime_ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
                 db.clone(),
                 settings.clone(),
             );
-            let extensions = build_shared_runtime_extensions_with_host_providers(
+            let supplied = explicit_provider.then(|| {
+                SocialGraphPrivacyRuntime::new(Arc::new(SocialGraphService::new(db.clone())))
+            });
+            if let Some(graph) = supplied.clone() {
+                runtime_ctx.shared_insert(graph);
+            }
+            let result = build_shared_runtime_extensions_with_host_providers(
                 &registry,
                 &settings,
                 runtime_ctx,
                 crate::auth::test_auth_config(
                     "test-secret-key-for-unit-tests-only-32bytes!".to_string(),
                 ),
-            )
-            .expect("host runtime extensions should initialize");
+            );
+            if explicit_provider && !graph_selected {
+                assert!(
+                    result
+                        .err()
+                        .expect("provider must not exist without its owner")
+                        .to_string()
+                        .contains("requires the selected owner")
+                );
+                continue;
+            }
+            let extensions = result.expect("host runtime extensions should initialize");
             let from_extensions = extensions.get::<Arc<dyn ProfileSummaryReader>>();
             let host =
                 extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
             let in_host = host.shared_get::<Arc<dyn ProfileSummaryReader>>();
+            let graph_in_host = host.shared_get::<SocialGraphPrivacyRuntime>();
+            assert_eq!(graph_in_host.is_some(), graph_selected);
+            if let Some(supplied) = supplied {
+                assert!(
+                    std::ptr::eq(supplied.port(), graph_in_host.as_ref().unwrap().port()),
+                    "explicit deployment provider must win"
+                );
+            }
             if selected {
                 assert!(Arc::ptr_eq(
                     from_extensions.expect("selected Profiles must publish a reader"),

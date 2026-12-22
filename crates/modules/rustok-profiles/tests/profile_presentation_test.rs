@@ -448,3 +448,161 @@ async fn mention_revalidation_uses_uncommitted_state_on_the_caller_transaction()
     );
     txn.rollback().await.expect("close read transaction");
 }
+
+#[tokio::test]
+async fn published_privacy_port_reads_selected_separate_owner_and_revocation() {
+    use rustok_api::{PortActor, PortContext};
+    use rustok_core::{MigrationSource, events::TransactionalEventBus};
+    use rustok_outbox::{OutboxModule, OutboxTransport};
+    use rustok_profiles_ports::ProfileSummaryReader;
+    use rustok_social_graph::{
+        SetSocialRelationCommand, SocialGraphCommandPort, SocialGraphModule, SocialGraphService,
+        SocialRelationKind,
+    };
+    use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
+    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+    use sea_orm_migration::SchemaManager;
+    use std::{sync::Arc, time::Duration};
+
+    let profiles_db = support::setup_profiles_test_db().await;
+    // Separate authoritative store: a fallback to Profiles' local DB cannot
+    // accidentally satisfy this test.
+    let graph_db = Database::connect("sqlite::memory:").await.unwrap();
+    graph_db.execute_unprepared("PRAGMA foreign_keys = ON; CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL); CREATE TABLE users (id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL, FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE);").await.unwrap();
+    let manager = SchemaManager::new(&graph_db);
+    for migration in OutboxModule
+        .migrations()
+        .into_iter()
+        .chain(SocialGraphModule.migrations())
+    {
+        migration.up(&manager).await.unwrap();
+    }
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let follower = Uuid::new_v4();
+    let private = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    create_profile(
+        &profiles_db,
+        tenant,
+        follower,
+        "followers",
+        "Followers",
+        ProfileVisibility::FollowersOnly,
+    )
+    .await;
+    create_profile(
+        &profiles_db,
+        tenant,
+        private,
+        "private",
+        "Private",
+        ProfileVisibility::Private,
+    )
+    .await;
+    create_profile(
+        &profiles_db,
+        Uuid::new_v4(),
+        foreign,
+        "foreign",
+        "Foreign",
+        ProfileVisibility::Public,
+    )
+    .await;
+    graph_db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenants (id) VALUES (?)",
+            [tenant.into()],
+        ))
+        .await
+        .unwrap();
+    for id in [actor, follower, private] {
+        graph_db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
+                [id.into(), tenant.into()],
+            ))
+            .await
+            .unwrap();
+    }
+    let graph = SocialGraphService::with_event_bus(
+        graph_db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(graph_db))),
+    );
+    let command_context = |key: &str| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            Uuid::new_v4().to_string(),
+        )
+        .with_deadline(Duration::from_secs(1))
+        .with_idempotency_key(key)
+    };
+    let follow = SetSocialRelationCommand {
+        source_user_id: actor,
+        target_user_id: follower,
+        relation_kind: SocialRelationKind::Follow,
+        active: true,
+        expected_revision: None,
+    };
+    let receipt =
+        SocialGraphCommandPort::set_relation(&graph, command_context("profiles-follow"), follow)
+            .await
+            .unwrap();
+    let graph_runtime = SocialGraphPrivacyRuntime::new(Arc::new(graph.clone()));
+    let reader = ProfilePresentationService::new(profiles_db.clone())
+        .with_social_graph_runtime(Some(graph_runtime.clone()));
+    let audience = ProfileAccessAudience::Authenticated { actor_id: actor };
+    let ids = [follower, private, foreign];
+    let loader = rustok_profiles::ProfileSummaryLoader::for_audience(profiles_db, audience)
+        .with_social_graph_runtime(Some(graph_runtime));
+    let keys = ids.map(|user_id| rustok_profiles::ProfileSummaryLoaderKey {
+        tenant_id: tenant,
+        user_id,
+        requested_locale: Some("en".into()),
+        tenant_default_locale: Some("en".into()),
+    });
+    use async_graphql::dataloader::Loader;
+    let loaded = loader.load(&keys).await.unwrap();
+    assert_eq!(
+        loaded.keys().map(|key| key.user_id).collect::<Vec<_>>(),
+        vec![follower]
+    );
+    let summary = ProfileSummaryReader::find_profile_summaries(
+        &reader,
+        tenant,
+        &ids,
+        Some("en"),
+        Some("en"),
+        audience,
+    )
+    .await
+    .unwrap();
+    assert_eq!(summary.keys().copied().collect::<Vec<_>>(), vec![follower]);
+    SocialGraphCommandPort::set_relation(
+        &graph,
+        command_context("profiles-unfollow"),
+        SetSocialRelationCommand {
+            active: false,
+            expected_revision: Some(receipt.revision),
+            ..follow
+        },
+    )
+    .await
+    .unwrap();
+    let revoked = ProfileSummaryReader::find_profile_summaries(
+        &reader,
+        tenant,
+        &ids,
+        Some("en"),
+        Some("en"),
+        audience,
+    )
+    .await
+    .unwrap();
+    assert!(revoked.is_empty());
+    assert!(loader.load(&keys).await.unwrap().is_empty());
+}

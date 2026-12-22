@@ -68,7 +68,7 @@ requireOrder(adapterPath, followBatch, [
   'validate_source_actor(&context, request.source_user_id)',
   '.followed_targets(',
 ]);
-requireMarkers('crates/modules/rustok-social-graph/src/ports.rs', [
+requireMarkers('crates/modules/rustok-social-graph/ports/src/lib.rs', [
   'pub const MAX_SOCIAL_GRAPH_FOLLOW_TARGETS: usize = 100;',
   'self.target_user_ids.len() > MAX_SOCIAL_GRAPH_FOLLOW_TARGETS',
 ]);
@@ -221,7 +221,9 @@ const policy = requireMarkers(policyPath, [
   'Err(std::env::VarError::NotPresent) => Ok(false)',
   'pub fn compose_with_index_shadow_runtime(',
   'runtime: SharedIndexQueryRuntime',
-  'SocialGraphService::new(db.clone())',
+  'get::<SocialGraphPrivacyRuntime>()',
+  '.shared_port()',
+  'Index privacy shadow requires a selected Social Graph privacy owner',
   'IndexShadowSocialGraphPrivacyReadPort::with_observer(',
   'Arc::new(TelemetryIndexPrivacyShadowObserver)',
   'NotificationBlockReadRuntime::new',
@@ -230,7 +232,7 @@ const policy = requireMarkers(policyPath, [
   'blocks_notification',
   'mutes_notification',
 ]);
-for (const forbidden of ['social_graph_relations', 'relation::Entity', 'PostgresIndexQueryPort::new']) {
+for (const forbidden of ['social_graph_relations', 'relation::Entity', 'PostgresIndexQueryPort::new', 'SocialGraphService::new']) {
   if (policy.includes(forbidden)) fail(`${policyPath} contains forbidden table/runtime bypass marker ${forbidden}`);
 }
 for (const forbidden of [

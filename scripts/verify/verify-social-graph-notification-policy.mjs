@@ -46,6 +46,7 @@ const migration = read(contract.migration ?? "");
 const entity = read(contract.entity ?? "");
 const service = read(contract.service ?? "");
 const ports = read(contract.ports ?? "");
+const privacyPorts = read(contract.privacy_ports ?? "");
 const adapter = read(contract.server_composition?.adapter ?? "");
 const runtime = read("crates/modules/rustok-notifications/src/recipient_policy.rs");
 const registry = read(contract.distribution?.registry ?? "");
@@ -114,7 +115,6 @@ requireOrder(
 
 for (const marker of [
   "pub trait SocialGraphCommandPort",
-  "pub trait SocialGraphPrivacyReadPort",
   "context.require_policy(PortCallPolicy::write())",
   "context.require_policy(PortCallPolicy::read())",
   "validate_source_actor",
@@ -122,14 +122,21 @@ for (const marker of [
   requireText(ports, marker, `social graph owner ports are missing ${marker}`);
 }
 
+requireText(privacyPorts, "pub trait SocialGraphPrivacyReadPort", "published privacy contract is missing");
+requireText(privacyPorts, "pub struct SocialGraphPrivacyRuntime", "published selected provider handle is missing");
+if (contract.server_composition?.selected_privacy_provider_required !== true) {
+  failures.push("notification policy must use the selected Social Graph privacy provider");
+}
+
 for (const marker of [
   "SocialGraphNotificationBlockAdapter",
   "SocialGraphNotificationMuteAdapter",
   "SocialGraphPrivacyReadPort",
-  "SocialGraphService::new",
+  "get::<SocialGraphPrivacyRuntime>()",
   "NotificationBlockReadRuntime::new",
   "NotificationMuteReadRuntime::new",
-  "NotificationRecipientPolicyRuntime::new(Arc::new(policy), true)",
+  "blocks.is_some() && mutes.is_some()",
+  "NotificationRecipientPolicyRuntime::new(Arc::new(policy), relation_ports_ready)",
   "with_candidate_worker_enabled(candidate_worker_enabled_from_environment())",
 ]) {
   requireText(adapter, marker, `server social graph adapter is missing ${marker}`);
@@ -146,7 +153,7 @@ requireOrder(
 );
 reject(
   adapter,
-  /social_graph_relations|relation::Entity|Column::SourceUserId|Column::TargetUserId/,
+  /social_graph_relations|relation::Entity|Column::SourceUserId|Column::TargetUserId|SocialGraphService::new/,
   "server adapter must call the Social Graph owner port instead of private tables",
 );
 reject(

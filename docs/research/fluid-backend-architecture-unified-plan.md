@@ -369,8 +369,11 @@ Never regenerate over an existing owner to bring its code up to date.
 
 ### Public contract migration by module
 
-**Inventory at `d122cbaf6b` on 2026-12-19.** All 69 native module packages
-have a row. The [stock composition](../../modules.toml) selects 59 of them.
+**Inventory of the reviewed 69-owner baseline and Social Graph privacy change, 2026-12-22 (before the separate Workflow/Automation work).** All 69 native module packages
+have a row. The original baseline at `d122cbaf6b` had 21 nested ports and
+44 portable versus 76 direct runtime imports. The Social Graph privacy
+contract adds one nested ports package and replaces one Profiles runtime
+import with a public contract. The [stock composition](../../modules.toml) selects 59 of them.
 [Digital Case](../../modules.digital-case.toml) adds two distinct owners to
 the inventory and [Marketplace](../../modules.marketplace.toml) adds seven.
 Security has a package manifest outside these selections. Each profile is
@@ -387,10 +390,10 @@ It does not change delivery order, module selection or FBA readiness.
 | Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock Core | 13 | 6 | 0 | 1 | 5 |
-| Stock Optional | 46 | 15 | 43 | 41 | 58 |
+| Stock Optional | 46 | 16 | 43 | 42 | 57 |
 | Additional profile owners | 9 | 0 | 17 | 1 | 13 |
 | Outside reviewed profiles | 1 | 0 | 1 | 1 | 0 |
-| **Total** | **69** | **21** | **61** | **44** | **76** |
+| **Total** | **69** | **22** | **61** | **45** | **75** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -510,11 +513,11 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`product`](../../crates/modules/rustok-product/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product/ports/Cargo.toml) | [`ProductTaxonomyPort`](../../crates/modules/rustok-product/src/ports/taxonomy.rs) | taxonomy | **P** channel, flex, media, pricing, search, taxonomy / **R** events, flex | Partial | [Product → Taxonomy](#next-open-binding): portable reads and native SQLite tag reuse and rollback verified; server factory selection and other Product contracts remain open. |
 | [`product_bundles`](../../crates/modules/rustok-product-bundles/docs/implementation-plan.md) | [`BundlePort`](../../crates/modules/rustok-product-bundles/src/ports.rs) | product | **R** product | Review | Recheck component eligibility after a Product revision changes. |
 | [`product_relations`](../../crates/modules/rustok-product-relations/docs/implementation-plan.md) | [`ProductRelationsPort`](../../crates/modules/rustok-product-relations/src/ports/mod.rs) | product | **R** pricing, product | Review | Filter hidden related products before pagination and price display. |
-| [`profiles`](../../crates/modules/rustok-profiles/docs/implementation-plan.md) [ports](../../crates/modules/rustok-profiles/ports/Cargo.toml) | [`ProfileSummaryReader`](../../crates/modules/rustok-profiles/ports/src/provider.rs) | media, social_graph, taxonomy | **P** media / **R** social_graph, taxonomy | Review | Recheck privacy after a block and preserve the missing-avatar path. |
+| [`profiles`](../../crates/modules/rustok-profiles/docs/implementation-plan.md) [ports](../../crates/modules/rustok-profiles/ports/Cargo.toml) | [`ProfileSummaryReader`](../../crates/modules/rustok-profiles/ports/src/provider.rs) | media, social_graph, taxonomy | **P** media, social_graph / **R** taxonomy | Review | Selected privacy read binding; verify follow revocation, invalid provider, and remaining Taxonomy and media presentation boundaries. |
 | [`reactions`](../../crates/modules/rustok-reactions/docs/implementation-plan.md) | [`ReactionWritePort`](../../crates/modules/rustok-reactions/src/provider.rs) | events | — | Review | Verify source authorization and stable counts on duplicate delivery. |
 | [`region`](../../crates/modules/rustok-region/docs/implementation-plan.md) | [`RegionReadPort`](../../crates/modules/rustok-region/src/ports/read.rs) | — | — | Review | Check tenant and currency scope on an unavailable region. |
 | [`seo`](../../crates/modules/rustok-seo/docs/implementation-plan.md) | [`SeoMediaAssetReadProvider`](../../crates/modules/rustok-seo/src/services/mod.rs) | content | **P** media / **R** content, tenant | Review | Build without the Media runtime and test missing-image fallback. |
-| [`social_graph`](../../crates/modules/rustok-social-graph/docs/implementation-plan.md) | [`SocialGraphCommandPort`](../../crates/modules/rustok-social-graph/src/ports.rs) | events, index | **R** events, index, outbox | Review | Check blocking against stale Index data and replayed relation events. |
+| [`social_graph`](../../crates/modules/rustok-social-graph/docs/implementation-plan.md) [ports](../../crates/modules/rustok-social-graph/ports/Cargo.toml) | [`SocialGraphPrivacyReadPort`](../../crates/modules/rustok-social-graph/ports/src/lib.rs) | events, index | **R** events, index, outbox | Review | Portable privacy read contract; command and revision-bearing follow-state contracts and Events/Index binding remain separate. |
 | [`tasks`](../../crates/modules/rustok-tasks/docs/implementation-plan.md) | [`TasksSearchProjectionSource`](../../crates/modules/rustok-tasks/src/integrations/mod.rs) | — | **P** search | Empty source | Decide whether task records may enter public Search. Verify the approved scope or exclusion. |
 | [`tax`](../../crates/modules/rustok-tax/docs/implementation-plan.md) | [`TaxCalculationPort`](../../crates/modules/rustok-tax/src/ports/calculation.rs) | — | — | Review | Compare rounding and currency across cart and checkout callers. |
 | [`taxonomy`](../../crates/modules/rustok-taxonomy/docs/implementation-plan.md) [ports](../../crates/modules/rustok-taxonomy/ports/Cargo.toml) | [`EmbeddedTaxonomyOwnerPort`](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | events | **P** search | Partial | [Product path](#next-open-binding): portable locale fallback and embedded SQLite tag transactions verified. Groups scope and direct tag-port reuse/rollback are verified on SQLite; cross-path tag locking is verified on PostgreSQL. Embedded Category hierarchy contention passed on PostgreSQL, and the focused host factory test passed. Independent and remote evidence remains separate. |
@@ -579,10 +582,22 @@ it (12/12). The layout check now requires strong activation across default
 and each declared implementation profile, while accepting the separate
 schema-only profile. Four scoped lint tests passed, including rejection of
 missing and weak activation and an invalid service or migration profile.
-The current layout count is **11/21**. The remaining ten first failures are
+That layout refresh passed **11/21**. The remaining ten first failures are
 the seven cross-owner runtime dependencies and the Channel, Search and
 Newsletter embedded runtime/storage declarations. These still require
 owner-boundary review; none is reclassified as verified runtime behavior.
+The newly published Social Graph privacy package is the twenty-second owner
+ports package. Profiles no longer links the Social Graph runtime in normal
+or build dependencies, but its next lint finding is the Taxonomy runtime.
+Social Graph's first layout finding is its Events module runtime. Neither
+owner has completed the full layout migration.
+
+The scoped privacy binding passed 26 tests: one portable, two Social Graph
+owner SQLite tests, seventeen Profiles SQLite tests and six server cases.
+The consumer test uses a separate real Social Graph database and checks follow
+revocation; missing, duplicate or foreign provider evidence cannot grant access.
+The native Profiles SSR feature compiled. This is embedded/selected-provider
+acceptance only, not independent packaging, a remote transport or deployment.
 
 These are structural findings. A client graph can exclude an optional
 dependency while the manifest still declares it. For example, the

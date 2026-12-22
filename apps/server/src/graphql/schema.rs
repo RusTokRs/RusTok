@@ -10,6 +10,8 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_modules::SharedStaticModuleRegistryReader;
 #[cfg(feature = "mod-profiles")]
 use rustok_profiles::ProfileSummaryLoader;
+#[cfg(feature = "mod-profiles")]
+use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
 
 #[cfg(feature = "mod-media")]
 use rustok_storage::StorageRuntime;
@@ -309,10 +311,18 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
     let builder = builder.extension(ProfileSummaryAudiencePolicy);
 
     #[cfg(feature = "mod-profiles")]
-    let builder = builder.data(DataLoader::new(
-        ProfileSummaryLoader::new(db.clone()),
-        tokio::spawn,
-    ));
+    let builder = {
+        let graph = graphql_runtime_inputs.shared_get::<SocialGraphPrivacyRuntime>();
+        let builder = builder.data(DataLoader::new(
+            ProfileSummaryLoader::new(db.clone()).with_social_graph_runtime(graph.clone()),
+            tokio::spawn,
+        ));
+        if let Some(graph) = graph {
+            builder.data(graph)
+        } else {
+            builder
+        }
+    };
 
     tracing::debug!(
         factories = ?schema_codegen::MODULE_GRAPHQL_RUNTIME_DATA_FACTORIES,

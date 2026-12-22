@@ -17,6 +17,7 @@ async-graphql = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
+rustok-social-graph-ports = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-events-module = { workspace = true, optional = true, features = ["iggy-worker", "profile-read"] }
@@ -39,6 +40,7 @@ server = [
     "migrations",
     "dep:chrono",
     "dep:rustok-api",
+    "dep:rustok-social-graph-ports",
     "dep:rustok-events",
     "dep:serde",
     "dep:serde_json",

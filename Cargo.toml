@@ -76,6 +76,7 @@ members = [
     "crates/modules/rustok-rbac/cli",
     "crates/modules/rustok-rbac/ports",
     "crates/modules/rustok-social-graph/cli",
+    "crates/modules/rustok-social-graph/ports",
     "crates/modules/rustok-outbox/admin",
     "crates/modules/rustok-events-module",
     "crates/modules/rustok-events-module/admin",
@@ -413,6 +414,7 @@ rustok-product-bundles = { path = "crates/modules/rustok-product-bundles" }
 rustok-product-bundles-admin = { path = "crates/modules/rustok-product-bundles/admin" }
 rustok-profiles = { path = "crates/modules/rustok-profiles", default-features = false }
 rustok-social-graph = { path = "crates/modules/rustok-social-graph" }
+rustok-social-graph-ports = { path = "crates/modules/rustok-social-graph/ports" }
 rustok-comments = { path = "crates/modules/rustok-comments", default-features = false }
 rustok-region = { path = "crates/modules/rustok-region" }
 rustok-pricing = { path = "crates/modules/rustok-pricing" }

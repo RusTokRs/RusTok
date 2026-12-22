@@ -6,6 +6,7 @@ use crate::api::{
 };
 use async_trait::async_trait;
 use rustok_api::PortError;
+use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
@@ -24,6 +25,7 @@ use crate::{
 pub struct ProfilePresentationService {
     db: DatabaseConnection,
     audience: ProfileAccessAudience,
+    social_graph: Option<SocialGraphPrivacyRuntime>,
 }
 
 impl ProfilePresentationService {
@@ -32,7 +34,21 @@ impl ProfilePresentationService {
     }
 
     pub fn for_audience(db: DatabaseConnection, audience: ProfileAccessAudience) -> Self {
-        Self { db, audience }
+        Self {
+            db,
+            audience,
+            social_graph: None,
+        }
+    }
+
+    pub fn with_social_graph_runtime(mut self, runtime: Option<SocialGraphPrivacyRuntime>) -> Self {
+        self.social_graph = runtime;
+        self
+    }
+
+    fn privacy_service(&self) -> ProfilePrivacyService {
+        ProfilePrivacyService::new(self.db.clone())
+            .with_social_graph_runtime(self.social_graph.clone())
     }
 
     pub async fn find_profile_summary(
@@ -64,7 +80,8 @@ impl ProfilePresentationService {
             return Ok(HashMap::new());
         }
 
-        let decisions = ProfilePrivacyService::new(self.db.clone())
+        let decisions = self
+            .privacy_service()
             .evaluate_access_batch(tenant_id, user_ids, self.audience)
             .await
             .map_err(map_privacy_error)?;
@@ -101,7 +118,8 @@ impl ProfilePresentationService {
             .one(&self.db)
             .await?
             .ok_or_else(|| ProfileError::ProfileByHandleNotFound(normalized_handle.clone()))?;
-        let decision = ProfilePrivacyService::new(self.db.clone())
+        let decision = self
+            .privacy_service()
             .evaluate_access(tenant_id, profile.user_id, self.audience)
             .await
             .map_err(map_privacy_error)?;
@@ -139,7 +157,8 @@ impl ProfilePresentationService {
         }
 
         let user_ids = records.values().map(|r| r.user_id).collect::<Vec<_>>();
-        let decisions = ProfilePrivacyService::new(self.db.clone())
+        let decisions = self
+            .privacy_service()
             .evaluate_access_batch(tenant_id, &user_ids, self.audience)
             .await
             .map_err(map_privacy_error)?;
@@ -241,7 +260,8 @@ impl ProfileSummaryReader for ProfilePresentationService {
         tenant_default_locale: Option<&str>,
         audience: ProfileSummaryAudience,
     ) -> Result<HashMap<Uuid, ApiProfileSummary>, ProfileSummaryReadError> {
-        let reader = Self::for_audience(self.db.clone(), audience);
+        let reader = Self::for_audience(self.db.clone(), audience)
+            .with_social_graph_runtime(self.social_graph.clone());
         reader
             .find_profile_summaries(tenant_id, user_ids, requested_locale, tenant_default_locale)
             .await

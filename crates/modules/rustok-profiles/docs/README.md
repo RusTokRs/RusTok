@@ -45,7 +45,7 @@
 - `rustok-customer` remains a separate commerce-domain profile with optional linkage to `user_id`;
 - `rustok-blog` and `rustok-forum` use request-scoped audience-aware profile summary batches for author presentation;
 - notification recipient policy consumes the privacy owner port without reading profile translations, tags, or foreign tables;
-- `rustok-social-graph` owns follow persistence, actor binding, tenant scope, batch caps, directional reads, and follow mutations;
+- `rustok-social-graph` owns follow persistence, actor binding, tenant scope, batch caps, directional reads, and follow mutations. Profiles' runtime links only the [published privacy read contract](../../rustok-social-graph/ports/README.md) for followers-only decisions. The selected `SocialGraphPrivacyRuntime` is supplied by the host before the shared reader, GraphQL loaders and native storefront are composed. Missing or invalid follower evidence fails closed; ordinary visibility remains owner-local. The separate revision-bearing follow-state and mutation adapters retain their existing owner binding;
 - The host supplies `MediaOwnReadyImageProvider` for authenticated image selection and validation. Profiles and its storefront depend only on `rustok-media-ports`, not the Media or storage implementation.
 - `rustok-media` owns media lookup, public-addressability classification, capability URL construction, active-blob validation, and public byte delivery;
 - GraphQL receives `MediaPublicImageProvider` from schema data or `ModuleRuntimeExtensions`; native storefront receives it from `HostRuntimeContext`. The host alone selects the embedded or remote provider. Without a provider, the profile stays visible without its images;

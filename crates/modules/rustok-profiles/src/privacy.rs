@@ -6,9 +6,8 @@ use std::{
 
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortActorKind, PortCallPolicy, PortContext, PortError};
-use rustok_social_graph::{
-    MAX_SOCIAL_GRAPH_FOLLOW_TARGETS, SocialGraphFollowBatchRequest,
-    in_process_social_graph_privacy_port,
+use rustok_social_graph_ports::{
+    MAX_SOCIAL_GRAPH_FOLLOW_TARGETS, SocialGraphFollowBatchRequest, SocialGraphPrivacyRuntime,
 };
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -97,11 +96,23 @@ impl ProfilePrivacyRuntime {
 #[derive(Clone, Debug)]
 pub struct ProfilePrivacyService {
     db: DatabaseConnection,
+    social_graph: Option<SocialGraphPrivacyRuntime>,
 }
 
 impl ProfilePrivacyService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self {
+            db,
+            social_graph: None,
+        }
+    }
+
+    /// Install the host-selected authoritative Social Graph provider. A
+    /// missing provider may serve ordinary visibility checks, but can never
+    /// upgrade a followers-only denial.
+    pub fn with_social_graph_runtime(mut self, runtime: Option<SocialGraphPrivacyRuntime>) -> Self {
+        self.social_graph = runtime;
+        self
     }
 
     pub async fn evaluate_access(
@@ -199,7 +210,16 @@ impl ProfilePrivacyService {
             return Ok(Vec::new());
         }
 
-        let social_graph = in_process_social_graph_privacy_port(self.db.clone());
+        let social_graph = self
+            .social_graph
+            .as_ref()
+            .ok_or_else(|| {
+                PortError::unavailable(
+                    "profiles.social_graph_unavailable",
+                    "the selected Social Graph owner is unavailable",
+                )
+            })?
+            .port();
         let mut followed = HashSet::new();
         for chunk in profile_ids.chunks(MAX_SOCIAL_GRAPH_FOLLOW_TARGETS) {
             let context = PortContext::new(
@@ -218,7 +238,16 @@ impl ProfilePrivacyService {
                     },
                 )
                 .await?;
-            followed.extend(result.followed_target_user_ids);
+            for target in result.followed_target_user_ids {
+                // A provider response is not permission to upgrade unrelated
+                // Restricted decisions (for example a private profile).
+                if !chunk.contains(&target) || !followed.insert(target) {
+                    return Err(PortError::unavailable(
+                        "profiles.social_graph_response_invalid",
+                        "Social Graph returned an invalid follower batch",
+                    ));
+                }
+            }
         }
 
         let mut followed = followed.into_iter().collect::<Vec<_>>();

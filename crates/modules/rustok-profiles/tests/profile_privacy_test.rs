@@ -368,3 +368,98 @@ async fn privacy_batch_returns_one_decision_per_distinct_requested_profile() {
         ProfilePrivacyDecision::RecipientUnavailable
     );
 }
+
+#[tokio::test]
+async fn missing_or_out_of_scope_social_graph_provider_cannot_upgrade_privacy() {
+    use async_trait::async_trait;
+    use rustok_api::PortError;
+    use rustok_social_graph_ports::{
+        SocialGraphFollowBatchRequest, SocialGraphFollowBatchResult, SocialGraphPairRequest,
+        SocialGraphPrivacyReadPort, SocialGraphPrivacyRuntime,
+    };
+    use std::sync::Arc;
+
+    struct IncorrectProvider {
+        follower: Uuid,
+        private: Uuid,
+    }
+
+    #[async_trait]
+    impl SocialGraphPrivacyReadPort for IncorrectProvider {
+        async fn blocks_between(
+            &self,
+            _: PortContext,
+            _: SocialGraphPairRequest,
+        ) -> Result<bool, PortError> {
+            panic!("unexpected block read")
+        }
+        async fn source_mutes_target(
+            &self,
+            _: PortContext,
+            _: SocialGraphPairRequest,
+        ) -> Result<bool, PortError> {
+            panic!("unexpected mute read")
+        }
+        async fn source_follows_target(
+            &self,
+            _: PortContext,
+            _: SocialGraphPairRequest,
+        ) -> Result<bool, PortError> {
+            panic!("unexpected pair read")
+        }
+        async fn source_follows_targets(
+            &self,
+            _: PortContext,
+            request: SocialGraphFollowBatchRequest,
+        ) -> Result<SocialGraphFollowBatchResult, PortError> {
+            assert_eq!(request.target_user_ids, vec![self.follower]);
+            Ok(SocialGraphFollowBatchResult {
+                followed_target_user_ids: vec![self.follower, self.private],
+            })
+        }
+    }
+
+    let db = support::setup_profiles_test_db().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let follower = Uuid::new_v4();
+    let private = Uuid::new_v4();
+    insert_profile(
+        &db,
+        tenant,
+        follower,
+        ProfileVisibility::FollowersOnly,
+        ProfileStatus::Active,
+    )
+    .await;
+    insert_profile(
+        &db,
+        tenant,
+        private,
+        ProfileVisibility::Private,
+        ProfileStatus::Active,
+    )
+    .await;
+    let audience = ProfileAccessAudience::Authenticated { actor_id: actor };
+    let requested = [follower, private];
+    let service = ProfilePrivacyService::new(db);
+    let err = service
+        .evaluate_access_batch(tenant, &requested, audience)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "profiles.social_graph_unavailable");
+    let runtime = SocialGraphPrivacyRuntime::new(Arc::new(IncorrectProvider { follower, private }));
+    let selected = service.with_social_graph_runtime(Some(runtime));
+    let err = selected
+        .evaluate_access_batch(tenant, &requested, audience)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "profiles.social_graph_response_invalid");
+    assert_eq!(
+        selected
+            .evaluate_access(tenant, private, audience)
+            .await
+            .unwrap(),
+        ProfilePrivacyDecision::Restricted
+    );
+}

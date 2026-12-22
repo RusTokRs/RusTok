@@ -48,7 +48,7 @@ SocialGraphService::with_event_bus(DatabaseConnection, TransactionalEventBus) cr
 write-capable owner service used by GraphQL and native storefront composition.
 
 - `SocialGraphCommandPort::set_relation` owns validated, idempotent relation commands.
-- `SocialGraphPrivacyReadPort` owns block, mute, and bounded directional follow policy reads.
+- [`rustok-social-graph-ports`](ports/README.md) publishes `SocialGraphPrivacyReadPort`, validated pair and bounded batch DTOs, and `SocialGraphPrivacyRuntime`, without owner runtime or storage. The root re-exports the same types for compatibility; the host binds the selected authoritative implementation. Results contain only distinct requested target IDs. Consumer admission must reject out-of-scope results; no projection authorizes profile privacy.
 - `IndexSocialGraphPrivacyReadPort` is the typed Index projection reader.
 - `IndexShadowSocialGraphPrivacyReadPort` compares Index with the authoritative owner port
   while always returning the owner result.

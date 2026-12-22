@@ -22,9 +22,8 @@ use rustok_social_graph::{
     IndexPrivacyShadowFailureCode, IndexPrivacyShadowObservation, IndexPrivacyShadowObserver,
     IndexPrivacyShadowOperation, IndexPrivacyShadowOutcome, IndexShadowSocialGraphPrivacyReadPort,
 };
-use rustok_social_graph::{
+use rustok_social_graph_ports::{
     SocialGraphPairRequest, SocialGraphPrivacyReadPort, SocialGraphPrivacyRuntime,
-    SocialGraphService,
 };
 #[cfg(feature = "mod-social_graph")]
 use rustok_telemetry::social_graph_index_privacy_shadow_metrics::{
@@ -164,9 +163,8 @@ impl ServerNotificationRecipientPolicy {
         db: DatabaseConnection,
         extensions: &ModuleRuntimeExtensions,
     ) -> NotificationRecipientPolicyRuntime {
-        let graph_port: Arc<dyn SocialGraphPrivacyReadPort> =
-            Arc::new(SocialGraphService::new(db.clone()));
-        Self::compose_with_graph(db, extensions, SocialGraphPrivacyRuntime::new(graph_port))
+        let graph = extensions.get::<SocialGraphPrivacyRuntime>().cloned();
+        Self::compose_with_graph(db, extensions, graph)
     }
 
     #[cfg(feature = "mod-social_graph")]
@@ -174,48 +172,63 @@ impl ServerNotificationRecipientPolicy {
         db: DatabaseConnection,
         extensions: &ModuleRuntimeExtensions,
         runtime: SharedIndexQueryRuntime,
-    ) -> NotificationRecipientPolicyRuntime {
-        let authoritative: Arc<dyn SocialGraphPrivacyReadPort> =
-            Arc::new(SocialGraphService::new(db.clone()));
+    ) -> Result<NotificationRecipientPolicyRuntime, crate::error::Error> {
+        let authoritative = extensions
+            .get::<SocialGraphPrivacyRuntime>()
+            .ok_or_else(|| {
+                crate::error::Error::Message(
+                    "Index privacy shadow requires a selected Social Graph privacy owner".into(),
+                )
+            })?
+            .shared_port();
         let shadow: Arc<dyn SocialGraphPrivacyReadPort> =
             Arc::new(IndexShadowSocialGraphPrivacyReadPort::with_observer(
                 authoritative,
                 runtime,
                 Arc::new(TelemetryIndexPrivacyShadowObserver),
             ));
-        Self::compose_with_graph(db, extensions, SocialGraphPrivacyRuntime::new(shadow))
+        Ok(Self::compose_with_graph(
+            db,
+            extensions,
+            Some(SocialGraphPrivacyRuntime::new(shadow)),
+        ))
     }
 
     fn compose_with_graph(
         db: DatabaseConnection,
         extensions: &ModuleRuntimeExtensions,
-        graph: SocialGraphPrivacyRuntime,
+        graph: Option<SocialGraphPrivacyRuntime>,
     ) -> NotificationRecipientPolicyRuntime {
         let profile_port: Arc<dyn ProfilePrivacyReadPort> =
-            Arc::new(ProfilePrivacyService::new(db));
+            Arc::new(ProfilePrivacyService::new(db).with_social_graph_runtime(graph.clone()));
         let blocks = extensions
             .get::<NotificationBlockReadRuntime>()
             .cloned()
-            .unwrap_or_else(|| {
-                NotificationBlockReadRuntime::new(Arc::new(SocialGraphNotificationBlockAdapter {
-                    graph: graph.clone(),
-                }))
+            .or_else(|| {
+                graph.clone().map(|graph| {
+                    NotificationBlockReadRuntime::new(Arc::new(
+                        SocialGraphNotificationBlockAdapter { graph },
+                    ))
+                })
             });
         let mutes = extensions
             .get::<NotificationMuteReadRuntime>()
             .cloned()
-            .unwrap_or_else(|| {
-                NotificationMuteReadRuntime::new(Arc::new(SocialGraphNotificationMuteAdapter {
-                    graph,
-                }))
+            .or_else(|| {
+                graph.map(|graph| {
+                    NotificationMuteReadRuntime::new(Arc::new(SocialGraphNotificationMuteAdapter {
+                        graph,
+                    }))
+                })
             });
+        let relation_ports_ready = blocks.is_some() && mutes.is_some();
         let policy = Self {
             profiles: ProfilePrivacyRuntime::new(profile_port),
-            blocks: Some(blocks),
-            mutes: Some(mutes),
+            blocks,
+            mutes,
         };
 
-        NotificationRecipientPolicyRuntime::new(Arc::new(policy), true)
+        NotificationRecipientPolicyRuntime::new(Arc::new(policy), relation_ports_ready)
             .with_candidate_worker_enabled(candidate_worker_enabled_from_environment())
     }
 
@@ -375,5 +388,24 @@ fn map_port_error(error: PortError) -> NotificationRecipientPolicyError {
         NotificationRecipientPolicyError::retryable()
     } else {
         NotificationRecipientPolicyError::permanent()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recipient_policy_readiness_tracks_selected_social_graph_provider() {
+        let db = DatabaseConnection::default();
+        let mut extensions = ModuleRuntimeExtensions::default();
+        let absent = ServerNotificationRecipientPolicy::compose(db.clone(), &extensions);
+        assert!(!absent.relation_ports_ready());
+        assert!(!absent.candidate_worker_ready());
+        extensions.insert(SocialGraphPrivacyRuntime::new(
+            rustok_social_graph::in_process_social_graph_privacy_port(db.clone()),
+        ));
+        let selected = ServerNotificationRecipientPolicy::compose(db, &extensions);
+        assert!(selected.relation_ports_ready());
     }
 }

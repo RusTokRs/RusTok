@@ -3,6 +3,7 @@ use rustok_api::{
     AuthContext, PortError, TenantContext,
     graphql::{GraphQLError, require_module_enabled, resolve_graphql_locale},
 };
+use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -44,6 +45,7 @@ impl ProfilesQuery {
         {
             Ok(profile) => {
                 let decision = ProfilePrivacyService::new(db.clone())
+                    .with_social_graph_runtime(ctx.data_opt::<SocialGraphPrivacyRuntime>().cloned())
                     .evaluate_access(tenant_id, profile.user_id, audience)
                     .await
                     .map_err(map_profile_privacy_error)?;
@@ -106,6 +108,7 @@ impl ProfilesQuery {
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
 
         let decision = ProfilePrivacyService::new(db.clone())
+            .with_social_graph_runtime(ctx.data_opt::<SocialGraphPrivacyRuntime>().cloned())
             .evaluate_access(tenant_id, user_id, audience)
             .await
             .map_err(map_profile_privacy_error)?;

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use async_graphql::dataloader::Loader;
+use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -35,6 +36,7 @@ impl From<&ProfileSummaryLoaderKey> for ProfileSummaryBatchKey {
 pub struct ProfileSummaryLoader {
     db: DatabaseConnection,
     audience: ProfileAccessAudience,
+    social_graph: Option<SocialGraphPrivacyRuntime>,
 }
 
 impl ProfileSummaryLoader {
@@ -48,7 +50,16 @@ impl ProfileSummaryLoader {
     }
 
     pub fn for_audience(db: DatabaseConnection, audience: ProfileAccessAudience) -> Self {
-        Self { db, audience }
+        Self {
+            db,
+            audience,
+            social_graph: None,
+        }
+    }
+
+    pub fn with_social_graph_runtime(mut self, runtime: Option<SocialGraphPrivacyRuntime>) -> Self {
+        self.social_graph = runtime;
+        self
     }
 }
 
@@ -64,6 +75,7 @@ impl Loader<ProfileSummaryLoaderKey> for ProfileSummaryLoader {
     > + Send {
         let db = self.db.clone();
         let audience = self.audience;
+        let social_graph = self.social_graph.clone();
         let keys = keys.to_vec();
 
         async move {
@@ -75,7 +87,8 @@ impl Loader<ProfileSummaryLoaderKey> for ProfileSummaryLoader {
                     .push(key.user_id);
             }
 
-            let presentation = ProfilePresentationService::for_audience(db, audience);
+            let presentation = ProfilePresentationService::for_audience(db, audience)
+                .with_social_graph_runtime(social_graph);
             let mut result = HashMap::with_capacity(keys.len());
 
             for (batch_key, user_ids) in grouped_user_ids {

@@ -390,6 +390,7 @@ async fn profiles_storefront_profile_native(
         use rustok_social_graph::{
             SocialGraphFollowReadPort, SocialGraphPairRequest, SocialGraphService,
         };
+        use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
         use std::time::Duration;
         use uuid::Uuid;
 
@@ -426,6 +427,7 @@ async fn profiles_storefront_profile_native(
             .to_string();
         let db = runtime.db_clone();
         let profile = match ProfilePresentationService::for_audience(db.clone(), audience)
+            .with_social_graph_runtime(runtime.shared_get::<SocialGraphPrivacyRuntime>())
             .get_profile_by_handle(
                 tenant.id,
                 handle.trim(),

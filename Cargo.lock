@@ -16947,6 +16947,7 @@ dependencies = [
  "rustok-outbox",
  "rustok-profiles-ports",
  "rustok-social-graph",
+ "rustok-social-graph-ports",
  "rustok-taxonomy",
  "rustok-test-utils",
  "sea-orm",
@@ -17006,6 +17007,7 @@ dependencies = [
  "rustok-media-ports",
  "rustok-profiles",
  "rustok-social-graph",
+ "rustok-social-graph-ports",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-transport",
@@ -17676,6 +17678,7 @@ dependencies = [
  "rustok-secrets",
  "rustok-seo",
  "rustok-social-graph",
+ "rustok-social-graph-ports",
  "rustok-starter",
  "rustok-storage",
  "rustok-storefront",
@@ -17734,6 +17737,7 @@ dependencies = [
  "rustok-iggy-connector",
  "rustok-index",
  "rustok-outbox",
+ "rustok-social-graph-ports",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -17757,6 +17761,16 @@ dependencies = [
  "rustok-social-graph",
  "serde_json",
  "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-social-graph-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-api",
+ "serde",
  "uuid",
 ]
 

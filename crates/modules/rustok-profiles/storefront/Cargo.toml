@@ -22,6 +22,7 @@ ssr = [
     "dep:rustok-profiles",
     "rustok-profiles/server",
     "dep:rustok-social-graph",
+    "dep:rustok-social-graph-ports",
     "dep:tracing",
     "rustok-api/server",
 ]
@@ -42,6 +43,7 @@ rustok-core = { workspace = true, optional = true }
 rustok-media-ports = { workspace = true, optional = true }
 rustok-profiles = { workspace = true, optional = true }
 rustok-social-graph = { path = "../../rustok-social-graph", optional = true }
+rustok-social-graph-ports = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 uuid.workspace = true
 
