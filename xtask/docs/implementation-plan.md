@@ -417,9 +417,44 @@ templates passed the matching alias previews, architecture and metadata
 validation; 96 scaffold tests passed (2 ignored). The reduced migration
 dependency tree omitted the generated owner for `composition-base` and
 included it only when its schema feature was selected. The corrected owner,
-migration crate and storefront compiled in the selected server build;
-full server link and the mounted live PostgreSQL browser scenario remain
-pending. No owner migration history or product functionality was changed.
+migration crate and storefront compiled in the selected server build, which
+linked successfully and applied the generated owner migration on PostgreSQL
+18.7. No owner migration history or product functionality was changed.
+
+**P7 shared live storefront evidence, 2026-12-22.** The
+[live launcher](../../scripts/verify/verify-scaffold-live-storefront.py)
+and [preparation procedure](../README.md#mounted-live-storefront-acceptance-linux)
+passed 1/1 in Chromium (43.3 seconds). The fixture generated a new dual
+module with public Cache, used matching CLI alias previews and applied
+architecture and publish metadata checks. The reduced native server built
+with Core, the selected generated owner and the existing SSR host features
+from base `ddaa397156` plus the migration registration correction
+`f65e394b81`; the linked binary SHA-256 was
+`4d6d27fc6f0b286469286cbb14a7af1ad2be4a466e839441e9f2a4dadaa8e670`.
+The launcher started its own PostgreSQL 18.7 instance and applied the real
+composed migrations, including
+`m20261222_000001_create_scaffold_matrix_localized_records`. It booted the
+real embedded Leptos storefront and Next development host against that
+same server. The test used the bootstrap operator and the generated owner
+GraphQL commands, explicit tenant enablement, Channel and discovery setting
+contracts, not private SQL writes or a simulated API.
+
+Both anonymous storefronts without JavaScript denied the draft, displayed
+published Index browse, ranked Search and detail, kept exact English and
+Russian titles, and showed the revised title without the stale Search
+result. Channel disable returned HTTP 404 in both hosts; re-enable restored
+the result. Public discovery disable hid public records while retaining
+the route, and re-enable restored them. Withdrawal hid browse, Search and
+detail in English and the Russian browse on both hosts. Read-only PostgreSQL checks confirmed two applied
+localized Index deletion receipts, two tombstones and no Search documents
+left for the generated source. Earlier fixture attempts exposed transient
+bootstrap RBAC read refusal, the distinction between inherited and explicit
+public enablement, and an ambiguous Search button locator; the final run
+used bounded refused-read retry, explicit enablement and form-local controls
+without modifying generated owner source. The previously noted favicon
+routing error and reduced-host SEO configuration warning are outside this
+record contract. Live mounted Admin parity, browser hydration and a separate
+independent package lifecycle remain unverified.
 
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and

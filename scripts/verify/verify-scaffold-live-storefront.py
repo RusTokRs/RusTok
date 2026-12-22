@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Exercise the two mounted storefronts of a freshly generated, built module.
+
+The workspace and server binary are prepared by the scaffold/reduced-build
+procedure in xtask/README.md. This launcher owns its database, keyring and
+processes; it never uses an ambient DATABASE_URL or an existing server.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from urllib.request import ProxyHandler, build_opener
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[2]
+SLUG = "scaffold_matrix_localized"
+OWNER = "rustok-scaffold-matrix-localized"
+FIXTURES = ROOT / "xtask/src/scaffold/matrix"
+
+
+def run(*args, cwd=None, env=None, capture=False):
+    return subprocess.run(
+        [str(arg) for arg in args], cwd=cwd, env=env, check=True, text=True,
+        stdout=subprocess.PIPE if capture else None,
+    ).stdout
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def install_fixture(app, dependencies):
+    modules = app / "node_modules"
+    if not modules.exists():
+        run("node", "-e",
+            "require('node:fs').cpSync(process.argv[1], 'node_modules', "
+            "{recursive:true, verbatimSymlinks:true})", dependencies, cwd=app)
+    if modules.is_symlink() or not (modules / "@playwright/test/cli.js").is_file():
+        raise ValueError("Install the lockfile's Next dependencies inside the disposable app")
+    tests = app / "tests/scaffold-matrix"
+    tests.mkdir(exist_ok=True)
+    for source, destination in (
+        ("live_storefront.spec.ts.in", tests / "live.spec.ts"),
+        ("live_storefront.config.ts.in", app / "playwright.scaffold-live.config.ts"),
+    ):
+        data = (FIXTURES / source).read_bytes()
+        if destination.exists() and destination.read_bytes() != data:
+            raise ValueError(f"Refusing to overwrite an unrelated fixture: {destination}")
+        destination.write_bytes(data)
+
+
+def tail(path):
+    if path.exists():
+        print("\n".join(path.read_text(errors="replace").splitlines()[-80:]), file=sys.stderr)
+
+
+def wait_ready(server, base):
+    opener = build_opener(ProxyHandler({}))
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        if server.poll() is not None:
+            raise RuntimeError("The newly built host exited before readiness")
+        try:
+            with opener.open(base + "/health/ready", timeout=2) as response:
+                if response.status == 200:
+                    return
+        except OSError:
+            pass
+        time.sleep(0.5)
+    raise RuntimeError("Host readiness timed out")
+
+
+def wait_projections(pg, env, pg_port):
+    # The browser proves live reads after withdrawal; additionally wait for
+    # both localized Index deletion receipts and removal of Search documents.
+    statement = """
+        SELECT (SELECT count(*) FROM index_inbox
+                WHERE module_name = 'rustok-scaffold-matrix-localized'
+                  AND state = 'applied' AND mutation_kind = 'delete'
+                  AND locale_key IN ('en', 'ru')),
+               (SELECT count(*) FROM index_entities
+                WHERE module_name = 'rustok-scaffold-matrix-localized'
+                  AND is_deleted AND locale_key IN ('en', 'ru')),
+               (SELECT count(*) FROM search_documents
+                WHERE source_module = 'scaffold_matrix_localized')
+    """
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        result = run(pg / "psql", "-XAt", "-h", "127.0.0.1", "-p", pg_port,
+                     "-U", "scaffold", "-d", "scaffold_live", "-c", statement,
+                     env=env, capture=True).strip()
+        deletes, tombstones, documents = map(int, result.split("|"))
+        if deletes >= 2 and tombstones == 2 and documents == 0:
+            print(f"PASS: {deletes} applied localized Index deletes, two tombstones; no remaining Search documents")
+            return
+        time.sleep(0.5)
+    raise RuntimeError("Index/Search withdrawal did not settle: " + result)
+
+
+def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir):
+    if workspace == ROOT or not (workspace / "crates/modules" / OWNER / "rustok-module.toml").is_file():
+        raise ValueError("Use a disposable workspace with the freshly scaffolded dual module")
+    selected = tomllib.loads(manifest.read_text())["modules"]
+    if {slug for slug, spec in selected.items() if not spec.get("required")} != {SLUG}:
+        raise ValueError("The test composition must select Core and only the generated owner")
+    app = workspace / "apps/next-frontend"
+    install_fixture(app, dependencies)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    server_log = log_dir / "server.log"
+    # Private material and the database live outside the source snapshot.
+    with tempfile.TemporaryDirectory(prefix="rustok-scaffold-live-") as directory:
+        work = Path(directory)
+        pg_env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG", "LD_LIBRARY_PATH") if key in os.environ}
+        pg_port, backend_port = port(), port()
+        while backend_port == pg_port:
+            backend_port = port()
+        base = f"http://127.0.0.1:{backend_port}"
+        db_password = secrets.token_hex(24)
+        db_url = f"postgresql://scaffold:{db_password}@127.0.0.1:{pg_port}/scaffold_live"
+        password_file = work / "pg-password"
+        password_file.write_text(db_password + "\n")
+        password_file.chmod(0o600)
+        try:
+            run(pg / "initdb", "-D", work / "pgdata", "--username=scaffold",
+                "--auth-host=scram-sha-256", "--auth-local=trust",
+                f"--pwfile={password_file}", "--no-locale", "-E", "UTF8", env=pg_env)
+        finally:
+            password_file.unlink(missing_ok=True)
+        started = False
+        server = None
+        try:
+            run(pg / "pg_ctl", "-D", work / "pgdata", "-l", log_dir / "postgres.log",
+                "-o", f"-h 127.0.0.1 -k {work} -p {pg_port}", "-w", "start", env=pg_env)
+            started = True
+            sql_env = {**pg_env, "PGPASSWORD": db_password}
+            run(pg / "createdb", "-h", "127.0.0.1", "-p", pg_port, "-U", "scaffold",
+                "-w", "scaffold_live", env=sql_env)
+            config = work / "config"
+            config.mkdir()
+            jwt = work / "jwt.json"
+            run(sys.executable, workspace / "scripts/dev/provision-jwt-keyring.py", "--output", jwt)
+            source = (workspace / "apps/server/config/browser-smoke.yaml").read_text()
+            replacements = {
+                "auto_migrate: false": "auto_migrate: true",
+                "    search:\n      enabled: false\n      driver: memory": "    search:\n      enabled: true\n      driver: postgres",
+                "search_indexing: false": "search_indexing: true",
+            }
+            for previous, current in replacements.items():
+                if source.count(previous) != 1:
+                    raise ValueError("The canonical browser-smoke config changed: " + previous)
+                source = source.replace(previous, current)
+            (config / "browser-smoke.yaml").write_text(source)
+            tenant = "scaffold-live-" + secrets.token_hex(4)
+            email = "storefront@example.invalid"
+            password = "Fixture-Aa1!" + secrets.token_hex(18)
+            host_env = {**pg_env,
+                "RUSTOK_ENV": "browser-smoke", "RUSTOK_CONFIG_DIR": str(config),
+                "RUSTOK_JWT_KEYRING_FILE": str(jwt), "JWT_ISSUER": "https://scaffold.example.invalid",
+                "RUSTOK_BINDING": "127.0.0.1", "RUSTOK_PORT": str(backend_port),
+                "DATABASE_URL": db_url, "DATABASE_AUTO_MIGRATE": "true",
+                "RUSTOK_MODULES_MANIFEST": str(manifest), "RUSTOK_ARTIFACT_NODE_ID": str(uuid4()),
+                "SUPERADMIN_EMAIL": email, "SUPERADMIN_PASSWORD": password,
+                "SUPERADMIN_TENANT_SLUG": tenant, "SUPERADMIN_TENANT_NAME": "Scaffold fixture",
+            }
+            with server_log.open("w") as log:
+                server = subprocess.Popen([binary], cwd=work, env=host_env, stdout=log, stderr=subprocess.STDOUT)
+                wait_ready(server, base)
+                browser_env = {**pg_env,
+                    "RUSTOK_SCAFFOLD_LIVE_BACKEND_URL": base,
+                    "RUSTOK_SCAFFOLD_LIVE_TENANT": tenant,
+                    "RUSTOK_SCAFFOLD_LIVE_EMAIL": email,
+                    "RUSTOK_SCAFFOLD_LIVE_PASSWORD": password,
+                }
+                if chromium:
+                    browser_env["PLAYWRIGHT_CHROMIUM_EXECUTABLE"] = str(chromium)
+                run("node", app / "node_modules/@playwright/test/cli.js", "test",
+                    "--config=playwright.scaffold-live.config.ts", cwd=app, env=browser_env)
+                wait_projections(pg, sql_env, pg_port)
+        except Exception:
+            tail(server_log)
+            raise
+        finally:
+            if server is not None and server.poll() is None:
+                server.terminate()
+                try:
+                    server.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait()
+            if started or (work / "pgdata/postmaster.pid").exists():
+                run(pg / "pg_ctl", "-D", work / "pgdata", "-m", "fast", "-w", "stop", env=pg_env)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workspace", type=Path, required=True)
+    parser.add_argument("--server", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--pg-bin", type=Path, required=True)
+    parser.add_argument("--next-dependencies", type=Path, required=True)
+    parser.add_argument("--chromium", type=Path)
+    parser.add_argument("--log-dir", type=Path, required=True)
+    args = parser.parse_args()
+    verify(args.workspace.resolve(strict=True), args.server.resolve(strict=True),
+           args.pg_bin.resolve(strict=True), args.next_dependencies.resolve(strict=True),
+           args.manifest.resolve(strict=True), args.chromium, args.log_dir.resolve())
+
+
+if __name__ == "__main__":
+    main()

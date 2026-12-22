@@ -1,0 +1,217 @@
+import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { expect, test } from "@playwright/test";
+
+const backend = process.env.RUSTOK_SCAFFOLD_LIVE_BACKEND_URL!;
+const tenant = process.env.RUSTOK_SCAFFOLD_LIVE_TENANT!;
+const email = process.env.RUSTOK_SCAFFOLD_LIVE_EMAIL!;
+const password = process.env.RUSTOK_SCAFFOLD_LIVE_PASSWORD!;
+const slug = "scaffold_matrix_localized";
+const route = "/en/modules/scaffold-matrix-localized";
+const russianRoute = route.replace("/en/", "/ru/");
+const docs = resolve(process.cwd(), "../../crates/modules/rustok-scaffold-matrix-localized/contracts/graphql");
+const operation = (name: string) => readFileSync(resolve(docs, name + ".graphql"), "utf8");
+const adminFields = operation("admin_record_fields");
+const primaryTitle = "Scaffold Aurora";
+const translatedTitle = "Северное сияние";
+const revisedTitle = "Scaffold Horizon";
+
+type RecordView = { id: string; revision: string; published: boolean; title: string };
+type PublicPage = { items: { id: string; title: string }[]; hasMore: boolean; nextCursor: string | null };
+type ModuleSettings = { enabled: boolean; revision: number; settings: string };
+type Channel = { id: string };
+
+let token: string | undefined;
+async function api<T>(path: string, payload: unknown, authenticated = true): Promise<T> {
+  const response = await fetch(new URL(path, backend), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Tenant-Slug": tenant,
+      "Accept-Language": "en",
+      ...(authenticated && token ? { Authorization: "Bearer " + token } : {}),
+    },
+    body: JSON.stringify(payload),
+    redirect: "error",
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(path + " returned HTTP " + response.status + ": " + JSON.stringify(result));
+  return result as T;
+}
+
+async function graphql<T>(query: string, variables: Record<string, unknown>, authenticated = true): Promise<T> {
+  const result = await api<{ data?: T; errors?: { message: string }[] }>("/api/graphql", { query, variables }, authenticated);
+  if (result.errors?.length || !result.data) {
+    throw new Error("GraphQL refused " + query.split("{", 1)[0].trim() + ": " + JSON.stringify(result.errors));
+  }
+  return result.data;
+}
+
+async function settings(): Promise<ModuleSettings> {
+  // A fresh bootstrap can advance the durable RBAC generation while this
+  // read is being admitted. Retry only the refused read, never a mutation.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return (await graphql<{ tenantModuleSettings: ModuleSettings }>(
+        "query Settings($slug: String!) { tenantModuleSettings(moduleSlug: $slug) { enabled revision settings } }",
+        { slug },
+      )).tenantModuleSettings;
+    } catch (error) {
+      if (attempt === 19 || !(error instanceof Error) ||
+          !error.message.includes("Request authority is temporarily unavailable")) throw error;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+}
+
+async function discovery(enabled: boolean) {
+  const current = await settings();
+  expect(current.enabled).toBe(true);
+  const updated = (await graphql<{ updateModuleSettings: ModuleSettings }>(
+    "mutation Settings($slug: String!, $settings: String!, $revision: Int!, $key: UUID!) { updateModuleSettings(moduleSlug: $slug, settings: $settings, expectedRevision: $revision, idempotencyKey: $key) { enabled settings revision } }",
+    { slug, settings: JSON.stringify({ ...JSON.parse(current.settings), public_discovery_enabled: enabled }),
+      revision: current.revision, key: randomUUID() },
+  )).updateModuleSettings;
+  expect(JSON.parse(updated.settings).public_discovery_enabled).toBe(enabled);
+}
+
+async function write(name: string, field: string, variables: Record<string, unknown>): Promise<RecordView> {
+  return (await graphql<Record<string, RecordView>>(operation(name) + "\n" + adminFields, variables))[field];
+}
+
+async function setPublication(record: RecordView, published: boolean) {
+  const changed = await write("set_admin_record_publication", "scaffoldMatrixLocalizedSetAdminRecordPublication",
+    { id: record.id, expectedRevision: record.revision, published, locale: "en" });
+  expect(changed.published).toBe(published);
+  return changed;
+}
+
+async function listing(locale: string, search?: string): Promise<PublicPage> {
+  return (await graphql<{ storefrontScaffoldMatrixLocalizedRecords: PublicPage }>(
+    operation("storefront_records"), { first: 25, locale, ...(search ? { search, page: 1 } : {}) }, false,
+  )).storefrontScaffoldMatrixLocalizedRecords;
+}
+
+async function detail(id: string): Promise<{ id: string; title: string } | null> {
+  return (await graphql<{ storefrontScaffoldMatrixLocalizedRecord: { id: string; title: string } | null }>(
+    operation("storefront_record"), { id, locale: "en" }, false,
+  )).storefrontScaffoldMatrixLocalizedRecord;
+}
+
+test("both real storefronts agree with the live owner through publication, edit and withdrawal", async ({ browser, page }) => {
+  expect(tenant).toMatch(/^scaffold-live-/);
+  expect(email).toMatch(/@example\.invalid$/);
+  expect(password).toBeTruthy();
+  token = (await api<{ access_token: string }>("/api/auth/login", { email, password }, false)).access_token;
+  expect(token).toBeTruthy();
+
+  const channel = await api<Channel>("/api/channels", { slug: "scaffold-web", name: "Scaffold Web" });
+  await api("/api/channels/" + channel.id + "/default", {});
+  // Public discovery deliberately requires explicit tenant enablement;
+  // an inherited default is not an explicit public authorization.
+  const inherited = await settings();
+  const enabled = (await graphql<{ toggleModule: ModuleSettings }>(
+    "mutation Enable($slug: String!, $revision: Int!, $key: UUID!) { toggleModule(moduleSlug: $slug, enabled: true, expectedRevision: $revision, idempotencyKey: $key) { enabled revision settings } }",
+    { slug, revision: inherited.revision, key: randomUUID() },
+  )).toggleModule;
+  expect(enabled.enabled).toBe(true);
+  await discovery(true);
+
+  let record = await write("create_admin_record", "scaffoldMatrixLocalizedCreateAdminRecord",
+    { input: { locale: "en", title: primaryTitle } });
+  expect(record.published).toBe(false);
+  record = await write("save_admin_record_title", "scaffoldMatrixLocalizedSaveAdminRecordTitle",
+    { id: record.id, expectedRevision: record.revision, input: { locale: "ru", title: translatedTitle } });
+  expect(await detail(record.id)).toBeNull();
+  expect((await listing("en")).items.some(row => row.id === record.id)).toBe(false);
+
+  const nativeContext = await browser.newContext({ javaScriptEnabled: false, extraHTTPHeaders: { "X-Tenant-Slug": tenant } });
+  const native = await nativeContext.newPage();
+  const next = page;
+  const views = [{ page: native, origin: backend }, { page: next, origin: "http://127.0.0.1:3277" }];
+  const open = async (target: typeof views[number], path: string, status = 200) => {
+    expect((await target.page.goto(new URL(path, target.origin).href))?.status()).toBe(status);
+  };
+  const idPath = route + "?id=" + record.id;
+  const checkPublic = async (title: string, search: string) => {
+    await expect.poll(async () => (await listing("en")).items, { timeout: 60_000 }).toContainEqual({ id: record.id, title });
+    await expect.poll(async () => (await listing("en", search)).items, { timeout: 60_000 }).toContainEqual({ id: record.id, title });
+    for (const target of views) {
+      await open(target, route);
+      await expect(target.page.getByRole("link", { name: title, exact: true })).toBeVisible();
+      await target.page.getByRole("link", { name: title, exact: true }).click();
+      await expect(target.page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+      await open(target, route);
+      const field = target.page.getByRole("searchbox", { name: "Search records" });
+      const form = target.page.locator("form").filter({ has: field });
+      await field.fill(search);
+      await form.getByRole("button", { name: "Search", exact: true }).click();
+      await expect(target.page.getByRole("link", { name: title, exact: true })).toBeVisible();
+      await open(target, russianRoute);
+      await expect(target.page.getByRole("heading", { name: "Опубликованные записи" })).toBeVisible();
+      await expect(target.page.getByRole("link", { name: translatedTitle, exact: true })).toBeVisible();
+      await expect(target.page.getByRole("link", { name: title, exact: true })).toHaveCount(0);
+    }
+  };
+
+  try {
+    for (const target of views) {
+      await open(target, idPath);
+      await expect(target.page.getByText("This record is unavailable.")).toBeVisible();
+    }
+    record = await setPublication(record, true);
+    expect(await detail(record.id)).toEqual({ id: record.id, title: primaryTitle });
+    await checkPublic(primaryTitle, "Aurora");
+    console.log("Both storefronts show the published exact-language owner record");
+
+    record = await write("save_admin_record_title", "scaffoldMatrixLocalizedSaveAdminRecordTitle",
+      { id: record.id, expectedRevision: record.revision, input: { locale: "en", title: revisedTitle } });
+    await checkPublic(revisedTitle, "Horizon");
+    expect((await listing("en", "Aurora")).items.some(row => row.id === record.id)).toBe(false);
+    console.log("Both storefronts show the edited revision, not the old Search result");
+
+    // A Channel restriction must deny the mounted route independently of publication.
+    const binding = await api<{ id: string }>("/api/channels/" + channel.id + "/modules",
+      { module_slug: slug, is_enabled: false, settings: {}, expected: { kind: "missing" } });
+    for (const target of views) {
+      await open(target, route, 404);
+      await expect(target.page.getByText(revisedTitle, { exact: true })).toHaveCount(0);
+    }
+    await api("/api/channels/" + channel.id + "/modules",
+      { module_slug: slug, is_enabled: true, settings: {},
+        expected: { kind: "existing", id: binding.id, value: { is_enabled: false, settings: {} } } });
+    await checkPublic(revisedTitle, "Horizon");
+    console.log("Both storefronts deny and recover after Channel policy changes");
+
+    // Public discovery remains independent of both Channel policy and publication.
+    await discovery(false);
+    for (const target of views) {
+      await open(target, route);
+      await expect(target.page.getByText("No matching records.")).toBeVisible();
+      await open(target, idPath);
+      await expect(target.page.getByText("This record is unavailable.")).toBeVisible();
+    }
+    await discovery(true);
+    await checkPublic(revisedTitle, "Horizon");
+    console.log("Both storefronts deny and recover after public discovery changes");
+
+    record = await setPublication(record, false);
+    await expect.poll(async () => (await listing("en")).items, { timeout: 60_000 }).not.toContainEqual({ id: record.id, title: revisedTitle });
+    expect((await listing("en", "Horizon")).items.some(row => row.id === record.id)).toBe(false);
+    expect(await detail(record.id)).toBeNull();
+    for (const target of views) {
+      await open(target, route);
+      await expect(target.page.getByText("No matching records.")).toBeVisible();
+      await open(target, route + "?q=Horizon");
+      await expect(target.page.getByText("No matching records.")).toBeVisible();
+      await open(target, idPath);
+      await expect(target.page.getByText("This record is unavailable.")).toBeVisible();
+      await open(target, russianRoute);
+      await expect(target.page.getByText("Подходящих записей нет.")).toBeVisible();
+    }
+    console.log("Both storefronts hide the withdrawn record from browse, Search and detail");
+  } finally {
+    await nativeContext.close();
+  }
+});

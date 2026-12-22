@@ -364,6 +364,81 @@ and tenant binding, independent Index cursors and Search pages, locale,
 detail, disabled Channel and withdrawal. It is client contract evidence,
 not a real owner/Index/Search execution or a mounted Leptos test.
 
+### Mounted live storefront acceptance (Linux)
+
+The [live browser launcher](../scripts/verify/verify-scaffold-live-storefront.py)
+uses an empty, private PostgreSQL instance and the same real embedded server
+for Next.js and Leptos. It needs PostgreSQL server/client binaries, installed
+Next Storefront dependencies and Chromium. Do not point it at a serving
+installation. Prepare an isolated snapshot from the current committed source
+(the generator, not the test, writes the new module):
+
+```bash
+root="$PWD"
+mkdir -p "$root/target"
+work=$(mktemp -d "$root/target/scaffold-live.XXXXXX")
+mkdir "$work/ws"
+git archive HEAD | tar -xf - -C "$work/ws"
+cd "$work/ws"
+export CARGO_TARGET_DIR="$root/target" CARGO_INCREMENTAL=0 SQLX_OFFLINE=true
+cargo build --offline --locked -p xtask
+args=(scaffold_matrix_localized --with-db --entity product --admin-resource Posts --ui dual --with-public-cache)
+"$CARGO_TARGET_DIR/debug/xtask" scaffold "${args[@]}" --dry-run > "$work/preview-1"
+"$CARGO_TARGET_DIR/debug/xtask" module new "${args[@]}" --dry-run > "$work/preview-2"
+cmp "$work/preview-1" "$work/preview-2"
+"$CARGO_TARGET_DIR/debug/xtask" module new "${args[@]}"
+python3 - <<'PYTHON'
+from pathlib import Path
+import tomllib
+source = Path("modules.toml").read_text()
+modules = tomllib.loads(source)["modules"]
+keep = {slug for slug, spec in modules.items() if spec.get("required")} | {"scaffold_matrix_localized"}
+lines = []
+for line in source.splitlines():
+    key = line.split(" = ", 1)[0]
+    if key in modules and key not in keep:
+        continue
+    line = {
+        "embed_admin": "embed_admin = false",
+        "integration_defaults": "integration_defaults = {}",
+        "default_enabled": 'default_enabled = ["scaffold_matrix_localized"]',
+    }.get(key, line)
+    lines.append(line)
+Path("modules.scaffold-live.toml").write_text("\n".join(lines) + "\n")
+PYTHON
+cargo tree --offline -p rustok-migrations --no-default-features \
+  --features composition-base --prefix none > "$work/migrations-omitted.tree"
+if grep -q '^rustok-scaffold-matrix-localized ' "$work/migrations-omitted.tree"; then
+  echo "Unselected owner leaked into migration graph" >&2; exit 1
+fi
+cargo tree --offline --locked -p rustok-migrations --no-default-features \
+  --features scaffold-matrix-localized-schema --prefix none > "$work/migrations-selected.tree"
+grep '^rustok-scaffold-matrix-localized ' "$work/migrations-selected.tree"
+export RUSTOK_MODULES_MANIFEST="$PWD/modules.scaffold-live.toml"
+cargo build --offline --locked -p rustok-server --bin rustok-server --no-default-features \
+  --features redis-cache,embed-storefront,mod-translation,mod-scaffold_matrix_localized
+```
+
+The generated workspace updates only its own lockfile with offline inputs.
+Do not build another server into this target directory during acceptance.
+Supply the actual PostgreSQL binary directory in `PG_BIN` (and its library
+path if using extracted packages) and an installed browser in `CHROMIUM`:
+
+```bash
+python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
+  --workspace "$work/ws" --server "$CARGO_TARGET_DIR/debug/rustok-server" \
+  --manifest "$RUSTOK_MODULES_MANIFEST" --pg-bin "$PG_BIN" \
+  --next-dependencies "$root/apps/next-frontend/node_modules" \
+  --chromium "$CHROMIUM" --log-dir "$work/logs"
+```
+
+The launcher creates and removes its database and signing keys, starts the
+real server and Next dev host, drives both routes without JavaScript and
+waits for the Index deletion and Search projection after withdrawal. The
+operator mutations use the generated GraphQL operation documents and the
+existing settings and Channel contracts. This is a reduced native owner
+profile, not an external package lifecycle or browser hydration test.
+
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,
 the localized record admin API, CLI attachment, and selected distribution registration.
