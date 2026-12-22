@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import { expect, test, type Response } from "@playwright/test";
+import { expect, request as playwrightRequest, test, type Response } from "@playwright/test";
 
 const backend = process.env.RUSTOK_SCAFFOLD_LIVE_BACKEND_URL!;
 const tenant = process.env.RUSTOK_SCAFFOLD_LIVE_TENANT!;
@@ -97,6 +97,99 @@ type CookieReceipt = { access_token: string; user: AuthProjection };
 type GraphqlReceipt = { accessToken: string; refreshToken: string; user: AuthProjection };
 type NativeReceipt = { session: { token: string }; user: AuthProjection };
 
+// This independent session exercises the original SSR GET and BFF POST
+// against two real processes. Node fetch does not store response cookies;
+// deliberately retaining the old envelope models a lost committed response.
+async function verifyReplicaRetry(replica: string, navigationHeaders: Record<string, string>) {
+  const cookieName = "rustok-admin-refresh-v1";
+  const envelope = (values: string[]) => {
+    const cookies = values.filter(value => value.startsWith(cookieName + "="));
+    expect(cookies.length).toBe(1);
+    expect(/; HttpOnly(?:;|$)/i.test(cookies[0])).toBe(true);
+    return cookies[0].split(";", 1)[0];
+  };
+  const signIn = await fetch(new URL("/api/fn/auth/sign-in", backend), {
+    method: "POST",
+    headers: { "Sec-Fetch-Site": "same-origin", Accept: "application/json", "X-Tenant-Slug": tenant },
+    body: new URLSearchParams({ email, password, tenant }),
+    redirect: "error",
+  });
+  expect(signIn.status).toBe(200);
+  const login = await signIn.json() as NativeReceipt;
+  const original = envelope(signIn.headers.getSetCookie());
+  const loadDocument = async (origin: string, credential: string) => {
+    // Unlike Node fetch, this HTTP client preserves the navigation headers.
+    // Dispose the independent cookie jar after each response, modeling loss
+    // of the Set-Cookie instead of silently using its updated credential.
+    const context = await playwrightRequest.newContext();
+    try {
+      const response = await context.get(new URL(route, origin).href, {
+        headers: { ...navigationHeaders, Cookie: credential, "X-Tenant-Slug": tenant },
+        maxRedirects: 0,
+      });
+      expect(response.status()).toBe(200);
+      return {
+        html: await response.text(),
+        successor: envelope(response.headersArray().filter(header => header.name.toLowerCase() === "set-cookie").map(header => header.value)),
+        cacheControl: response.headers()["cache-control"],
+      };
+    } finally {
+      await context.dispose();
+    }
+  };
+  const committed = await loadDocument(backend, original);
+  const firstHtml = committed.html;
+  const successor = committed.successor;
+  expect(successor !== original).toBe(true);
+  const retry = await loadDocument(replica, original);
+  const retryHtml = retry.html;
+  // Never print either secret envelope on assertion failure.
+  expect(retry.successor === successor).toBe(true);
+  const readBinding = /data-rustok-admin-document-read-binding="([a-f0-9]{64})"/;
+  const authBinding = /data-rustok-admin-document-binding="([a-f0-9]{64})"/;
+  for (const html of [firstHtml, retryHtml]) {
+    expect(html).toContain('data-rustok-admin-hydrate="protected"');
+    expect(html).toContain(primaryTitle);
+    expect(readBinding.test(html)).toBe(true);
+    expect(authBinding.test(html)).toBe(true);
+    expect(html.includes(login.session.token)).toBe(false);
+    for (const secret of successor.split(".").slice(1)) {
+      expect(html.includes(secret)).toBe(false);
+    }
+  }
+  // These are newly rendered documents, not replayed private HTML.
+  expect(firstHtml.match(readBinding)?.[1] !== retryHtml.match(readBinding)?.[1]).toBe(true);
+  expect(firstHtml.match(authBinding)?.[1] !== retryHtml.match(authBinding)?.[1]).toBe(true);
+  expect(committed.cacheControl).toContain("no-store");
+  expect(retry.cacheControl).toContain("no-store");
+
+  const refresh = (origin: string, credential: string) =>
+    fetch(new URL("/api/fn/auth/refresh-token", origin), {
+      method: "POST",
+      headers: { "Sec-Fetch-Site": "same-origin", Accept: "application/json",
+                 Cookie: credential, "X-Tenant-Slug": tenant },
+      body: new URLSearchParams({ tenant }),
+      redirect: "error",
+    });
+  const refreshed = await refresh(replica, successor);
+  expect(refreshed.status).toBe(200);
+  const fresh = await refreshed.json() as NativeReceipt;
+  const current = envelope(refreshed.headers.getSetCookie());
+  expect(current !== successor).toBe(true);
+  const retried = await refresh(backend, successor);
+  expect(retried.status).toBe(200);
+  const repeated = await retried.json() as NativeReceipt;
+  expect(envelope(retried.headers.getSetCookie()) === current).toBe(true);
+  const lineage = (access: string) => JSON.parse(Buffer.from(access.split(".")[1], "base64url").toString("utf8")).session_id;
+  expect(lineage(fresh.session.token) === lineage(login.session.token)).toBe(true);
+  expect(lineage(repeated.session.token) === lineage(fresh.session.token)).toBe(true);
+  expect(fresh.user.id).toBe(login.user.id);
+  expect(repeated.user).toEqual(fresh.user);
+  await assertActiveProjection(repeated.session.token, repeated.user);
+  console.log("Two real replicas recovered committed SSR and BFF cookie responses without another rotation");
+}
+
+
 async function assertActiveProjection(access: string, published: AuthProjection) {
   let profile: AuthProjection | undefined;
   for (let attempt = 0; attempt < 10; attempt++) {
@@ -181,6 +274,8 @@ test("embedded native document authority, active Auth projection, guest hydratio
     "Sec-Fetch-Mode": "navigate",
     "Sec-Fetch-Dest": "document",
   };
+  const replica = process.env.RUSTOK_SCAFFOLD_LIVE_REPLICA_URL;
+  if (replica) await verifyReplicaRetry(replica, navigationHeaders);
   const cookieName = "rustok-admin-refresh-v1";
   const cookie = async () => (await page.context().cookies(backend))
     .find(cookie => cookie.name === cookieName);

@@ -112,7 +112,9 @@ def wait_projections(pg, env, pg_port):
     raise RuntimeError("Index/Search withdrawal did not settle: " + result)
 
 
-def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, profile="storefront", leptos_admin=None):
+def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, profile="storefront", leptos_admin=None, replica=False):
+    if replica and profile != "hydrated-admin":
+        raise ValueError("Replica verification requires the hydrated Admin profile")
     if workspace == ROOT or not (workspace / "crates/modules" / OWNER / "rustok-module.toml").is_file():
         raise ValueError("Use a disposable workspace with the freshly scaffolded dual module")
     composition = tomllib.loads(manifest.read_text())
@@ -148,6 +150,7 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
         started = False
         server = None
         admin = None
+        replica_server = None
         try:
             run(pg / "pg_ctl", "-D", work / "pgdata", "-l", log_dir / "postgres.log",
                 "-o", f"-h 127.0.0.1 -k {work} -p {pg_port}", "-w", "start", env=pg_env)
@@ -195,6 +198,31 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
                     "RUSTOK_SCAFFOLD_LIVE_EMAIL": email,
                     "RUSTOK_SCAFFOLD_LIVE_PASSWORD": password,
                 }
+                if replica:
+                    replica_port = port()
+                    while replica_port in (backend_port, pg_port):
+                        replica_port = port()
+                    replica_base = f"http://127.0.0.1:{replica_port}"
+                    # The second process uses the same persisted composition,
+                    # keyring and database, but its own HTTP listener and node ID.
+                    # It neither migrates nor reseeds the shared fixture.
+                    replica_env = {
+                        key: value for key, value in host_env.items()
+                        if not key.startswith("SUPERADMIN_")
+                    }
+                    replica_env.update(
+                        RUSTOK_PORT=str(replica_port),
+                        DATABASE_AUTO_MIGRATE="false",
+                        RUSTOK_ARTIFACT_NODE_ID=str(uuid4()),
+                        RUSTOK_API_URL=replica_base,
+                        RUSTOK_GRAPHQL_URL=replica_base + "/api/graphql",
+                    )
+                    with (log_dir / "replica.log").open("w") as replica_log:
+                        replica_server = subprocess.Popen(
+                            [binary], cwd=work, env=replica_env,
+                            stdout=replica_log, stderr=subprocess.STDOUT)
+                    wait_ready(replica_server, replica_base)
+                    browser_env["RUSTOK_SCAFFOLD_LIVE_REPLICA_URL"] = replica_base
                 if leptos_admin:
                     admin_port = port()
                     admin_env = {**pg_env, "RUSTOK_API_URL": base, "RUSTOK_GRAPHQL_URL": base + "/api/graphql",
@@ -213,11 +241,13 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
                     wait_projections(pg, sql_env, pg_port)
         except Exception:
             tail(server_log)
+            if replica:
+                tail(log_dir / "replica.log")
             if leptos_admin:
                 tail(log_dir / "leptos-admin.log")
             raise
         finally:
-            for process in (admin, server):
+            for process in (admin, replica_server, server):
                 if process is not None and process.poll() is None:
                     process.terminate()
                     try:
@@ -240,8 +270,11 @@ def main():
     parser.add_argument("--log-dir", type=Path, required=True)
     parser.add_argument("--profile", choices=("storefront", "admin", "embedded-admin", "hydrated-admin"), default="storefront")
     parser.add_argument("--leptos-admin", type=Path, help="Standalone native SSR Admin binary for the selected module")
+    parser.add_argument("--replica", action="store_true", help="Run a second hydrated Admin host on the same PostgreSQL database")
     parser.add_argument("--next-admin-only", action="store_true", help="Run the narrower Next Admin live profile")
     args = parser.parse_args()
+    if args.replica and args.profile != "hydrated-admin":
+        parser.error("--replica requires --profile hydrated-admin")
     if args.profile == "admin":
         if bool(args.leptos_admin) == args.next_admin_only:
             parser.error("Admin profile requires exactly one of --leptos-admin or --next-admin-only")
@@ -250,7 +283,7 @@ def main():
     verify(args.workspace.resolve(strict=True), args.server.resolve(strict=True),
            args.pg_bin.resolve(strict=True), args.next_dependencies.resolve(strict=True),
            args.manifest.resolve(strict=True), args.chromium, args.log_dir.resolve(), args.profile,
-           args.leptos_admin.resolve(strict=True) if args.leptos_admin else None)
+           args.leptos_admin.resolve(strict=True) if args.leptos_admin else None, args.replica)
 
 
 if __name__ == "__main__":

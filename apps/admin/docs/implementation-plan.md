@@ -184,8 +184,12 @@ display text or lifecycle correlation.
   revision retire the old HTML and fall back to fresh native reads.
   One prior replacement-session fresh read failed to load; it did not
   recur in the following diagnostic and two unmodified runs. Continue
-  investigating reproducibility separately; release assets and
-  retry/replica behavior remain unverified.
+  investigating reproducibility separately. The optional two-process real
+  PostgreSQL profile also passed SSR GET and native BFF refresh lost-response
+  retries across replicas, retaining the exact committed cookie and new
+  document markers, followed by the full Chromium matrix. Mixed-version
+  rollouts, browser-process failover, late cookies and release packaging
+  remain separate.
   Keep the scriptless standalone and CSR paths independently available.
 
 - Complete standalone SSR delivery of native Search document execution and

@@ -930,9 +930,17 @@ edit/publication, module disable/re-enable and revoked cookie refusals
 passed. One earlier replacement-session run retired correctly but failed
 to reload records; the subsequent diagnostic run and two unmodified
 runs passed all original assertions. The intermittent load failure was
-not reproduced or explained. This verifies only the opt-in protected
-records profile, not release assets, retry/replica behavior, default
-CSR, or independent-package lifecycle acceptance.
+not reproduced or explained. The subsequent two-process `--replica` profile passed 1/1 on PostgreSQL
+18.7. An actual protected SSR GET committed a successor cookie on one host;
+discarding that response and replaying the original envelope on the other
+host returned the same successor, with a new nonce-bound marker and the
+real owner record. A BFF refresh and lost-response retry in the reverse
+direction also returned the same successor and verified actor/lineage.
+The ordinary Chromium hydration/retirement matrix remained green.
+This is HTTP/BFF retry evidence on identical builds, not browser-process
+failover, mixed-version rolling deployment or late cookie delivery.
+Release assets, default CSR changes and independent-package lifecycle
+acceptance remain separate.
 
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and

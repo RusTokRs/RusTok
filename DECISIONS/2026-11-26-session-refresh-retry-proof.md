@@ -172,6 +172,19 @@ retry. Opaque credential-only callers omit the optional header; malformed
 JWT-shaped projections fail before I/O. Without a proof-bearing client, a
 lost response is not recoverable.
 
+## Embedded Admin cross-replica evidence (2026-12-22)
+
+The opt-in generated protected records profile ran two independent native
+processes on one PostgreSQL 18.7 database and keyring. A lost committed
+SSR GET response was modeled by retaining the old HttpOnly envelope; the
+second process returned the exact committed successor, freshly rendered
+private markers and owner data. A native BFF POST refresh retry in the
+reverse process order returned the same successor, same session lineage
+and active Auth projection. The subsequent unchanged single-origin
+Chromium matrix passed (1/1 total). No credential was logged. This proves
+exact same-build HTTP/BFF recovery, not arbitrary late cookie delivery,
+browser-process routing/failover, other clients or mixed-version rollouts.
+
 ## Invariants
 
 A matching retry returns the committed result without another rotation, extending expiry, or

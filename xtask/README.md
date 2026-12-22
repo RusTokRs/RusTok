@@ -557,7 +557,15 @@ data, and a changed owner revision; discarded DOM is not hydrated.
 Subsequent native reads and mutations use the real host without direct
 owner GraphQL fallback.
 The server must work from a cold start without a preliminary server-function
-call. Production hydration release packaging remains outside this fixture.
+call. Add `--replica` to the same runner to start a second real server process
+with the shared PostgreSQL database/keyring and a separate node/listener.
+The independent test session deliberately discards the first SSR GET
+cookie response and replays the original envelope on the other process,
+then repeats a BFF refresh response in the opposite direction. It requires
+the exact successor cookie, distinct private document markers and genuine
+owner data, then runs the unchanged single-origin browser matrix. No
+credentials are printed. Production hydration release packaging remains
+outside this debug fixture.
 
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,
