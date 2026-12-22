@@ -8,7 +8,11 @@ localized editor and a dual-path record API.
 ## Platform Capability Bindings
 
 The native path extracts trusted platform request context and binds the owner
-to the host's settings reader. The CSR path uses the platform GraphQL client.
+to the host's settings reader. Native list, detail and settings reads run
+through the server-only `rustok_api::request::NativeReadScope`; the host
+publishes admission or continues the original document request across an
+async resource. Refused results are not released. The CSR path uses the
+platform GraphQL client.
 The settings view requires module management authority. Its exact native
 and GraphQL reads share the host's operator reader. Settings writes use the
 platform GraphQL mutation and preserve settings outside the edited section.

@@ -244,13 +244,14 @@ pub(crate) async fn with_owned_rbac_scope<F: Future>(
         .await
 }
 
-/// Host-only capture of the original request authority for isolated sandbox
-/// callbacks. Clones share the invalidation flag; no credentials cross the
-/// worker transport. The durable session/role fence must still be rechecked.
+/// Host-only capture of the original direct request authority for isolated
+/// callbacks and asynchronous native document reads. Clones share the lifetime
+/// and invalidation flag; no credentials cross the worker transport.
+/// The durable session/role and module policy must still be rechecked.
 #[derive(Clone)]
-pub(crate) struct CapturedArtifactRequestScope(Arc<RbacRequestScopeState>);
+pub(crate) struct CapturedDirectRequestScope(Arc<RbacRequestScopeState>);
 
-impl CapturedArtifactRequestScope {
+impl CapturedDirectRequestScope {
     pub(crate) fn capture(tenant_id: Uuid, actor_id: Uuid) -> Option<Self> {
         CURRENT_RBAC_SCOPE
             .try_with(|state| {
@@ -851,7 +852,7 @@ mod tests {
         for full in [false, true] {
             with_rbac_request_scope(Some(fresh_scope()), async {
                 assert!(permissions_for(&tenant, &actor).is_some());
-                let captured = CapturedArtifactRequestScope::capture(tenant, actor).unwrap();
+                let captured = CapturedDirectRequestScope::capture(tenant, actor).unwrap();
                 tokio::spawn(async move {
                     if full {
                         invalidate_all_user_permissions_cache().await;
@@ -1147,7 +1148,7 @@ mod tests {
                 assert!(role_for(&tenant, &actor).is_none());
                 assert!(credential_for(&tenant, &actor).is_none());
                 assert!(bind_admin_context(tenant, actor, kind, None).is_err());
-                assert!(CapturedArtifactRequestScope::capture(tenant, actor).is_none());
+                assert!(CapturedDirectRequestScope::capture(tenant, actor).is_none());
                 assert!(matches!(
                     ensure_scope_not_invalidated(&tenant, &actor),
                     Err(crate::error::Error::Cache(_))
@@ -1290,9 +1291,9 @@ mod tests {
 
         let outer_capture = with_rbac_request_scope(Some(outer), async {
             let outer_capture =
-                CapturedArtifactRequestScope::capture(outer_tenant, outer_actor).unwrap();
+                CapturedDirectRequestScope::capture(outer_tenant, outer_actor).unwrap();
             let capture = with_rbac_request_scope(Some(inner), async {
-                let capture = CapturedArtifactRequestScope::capture(tenant, actor).unwrap();
+                let capture = CapturedDirectRequestScope::capture(tenant, actor).unwrap();
                 assert!(capture.is_valid());
                 with_rbac_request_scope(None, async {
                     assert!(permissions_for(&tenant, &actor).is_none());
@@ -1325,7 +1326,7 @@ mod tests {
         let (tenant, actor) = (scope.tenant_id, scope.actor_id);
         let (captured_tx, captured_rx) = tokio::sync::oneshot::channel();
         let request = tokio::spawn(with_rbac_request_scope(Some(scope), async move {
-            let capture = CapturedArtifactRequestScope::capture(tenant, actor).unwrap();
+            let capture = CapturedDirectRequestScope::capture(tenant, actor).unwrap();
             assert!(captured_tx.send(capture).is_ok());
             std::future::pending::<()>().await;
         }));
@@ -1339,7 +1340,7 @@ mod tests {
                 .run(async {
                     assert!(checked_permissions_for(&tenant, &actor).is_err());
                     assert!(ensure_scope_not_invalidated(&tenant, &actor).is_err());
-                    assert!(CapturedArtifactRequestScope::capture(tenant, actor).is_none());
+                    assert!(CapturedDirectRequestScope::capture(tenant, actor).is_none());
                 })
                 .await;
         })
@@ -1367,7 +1368,7 @@ mod tests {
         let connection = OwnedRbacRequestScope::new(scope.clone());
         let captured = with_owned_rbac_scope(Some(&connection), async {
             assert!(permissions_for(&tenant, &actor).is_some());
-            CapturedArtifactRequestScope::capture(tenant, actor).unwrap()
+            CapturedDirectRequestScope::capture(tenant, actor).unwrap()
         })
         .await;
         assert!(permissions_for(&tenant, &actor).is_none());
@@ -1412,7 +1413,7 @@ mod tests {
         });
         let connection = OwnedRbacRequestScope::new(scope);
         let captured = with_owned_rbac_scope(Some(&connection), async {
-            CapturedArtifactRequestScope::capture(tenant, actor).unwrap()
+            CapturedDirectRequestScope::capture(tenant, actor).unwrap()
         })
         .await;
         assert!(captured.is_valid());
@@ -1479,9 +1480,9 @@ mod tests {
                     kind == AuthPrincipalKind::DirectUser
                 );
                 assert!(require_artifact_direct_credential(tenant, Uuid::new_v4()).is_err());
-                let capture = CapturedArtifactRequestScope::capture(tenant, actor);
+                let capture = CapturedDirectRequestScope::capture(tenant, actor);
                 assert_eq!(capture.is_some(), kind == AuthPrincipalKind::DirectUser);
-                assert!(CapturedArtifactRequestScope::capture(Uuid::new_v4(), actor).is_none());
+                assert!(CapturedDirectRequestScope::capture(Uuid::new_v4(), actor).is_none());
                 if let Some(capture) = capture.as_ref() {
                     let child = capture.clone();
                     tokio::spawn(async move {

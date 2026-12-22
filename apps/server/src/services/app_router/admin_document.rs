@@ -23,7 +23,10 @@ use rustok_auth_ui::{
 use tower::ServiceExt;
 
 use crate::{
-    extractors::auth::{CurrentUser, HttpUserAdmission, validate_native_http_admission},
+    extractors::auth::{
+        CurrentUser, HttpUserAdmission, capture_native_document_read_authority,
+        validate_native_http_admission,
+    },
     middleware::auth_context::resolve_optional,
     services::server_runtime_context::ServerAuthRuntime,
 };
@@ -280,6 +283,10 @@ async fn admit(State(state): State<Authority>, request: Request, next: Next) -> 
     session.expires_at = session
         .expires_at
         .min(current.access_token_expires_at.timestamp());
+    let Some(read_authority) = capture_native_document_read_authority(current, &state.auth) else {
+        return unavailable();
+    };
+    parts.extensions.insert(read_authority);
     parts
         .extensions
         .insert(rustok_admin::app::hydration::AdmittedDocument::new(

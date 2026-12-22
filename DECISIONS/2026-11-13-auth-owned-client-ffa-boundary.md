@@ -158,8 +158,15 @@ authority, module admission, or record freshness checks. It is not a
 license to expose unauthenticated HTML or persist data in browser storage.
 Keep protected documents private/no-store and ensure a noninteractive
 boundary until confirmed. The existing cookie transition and retry rules
-remain unchanged. The binding is source-wired at the Auth contract; actual
-embedded authenticated document rendering and mounted handoff remain open.
+remain unchanged. The native host owns continuation of the exact admitted
+direct request across asynchronous document resources. The shared native
+read scope operates on the original lifetime and credential ceiling, not
+the UI snapshot or a new grant resolution; validate both before and after
+polling the owner read, and discard the result on refusal. The host still
+validates before releasing the entire buffered document. This is not
+credential serialization, a command grant, or a substitute for owner
+module-policy and data-revision freshness. Actual embedded authenticated
+document rendering and mounted handoff remain open.
 
 ## Failure semantics
 

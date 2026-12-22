@@ -352,8 +352,12 @@ workspace, preserving relative package links. Install Chromium for Playwright
 or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an existing executable. The fixture
 uses local TCP ports 3275 and 3276. It drives the generated Next route through
 the real development host, session and BFF against a test API, then runs the
-generated Leptos SSR package's native HTTP and render tests. It does not boot
-a production owner server or a mounted Leptos host.
+generated Leptos SSR packages' native HTTP and render tests for both the
+local-record and FBA Admin profiles. Their document-resource test reads
+real owner data with the test host's `NativeReadScope` continuation and
+checks that missing admission or refusal after the read cannot serialize
+the record. It does not boot a production owner server or a mounted Leptos
+host.
 
 `cargo xtask module verify-scaffold --offline --storefront-browser-only` with
 `RUSTOK_SCAFFOLD_NEXT_STOREFRONT_NODE_MODULES` set to the installed Next
@@ -381,12 +385,14 @@ mkdir "$work/ws"
 git archive HEAD | tar -xf - -C "$work/ws"
 cd "$work/ws"
 export CARGO_TARGET_DIR="$root/target" CARGO_INCREMENTAL=0 SQLX_OFFLINE=true
-cargo build --offline --locked -p xtask
+# The CLI embeds its workspace path. Keep its artifacts separate from the
+# root and other disposable checkouts; only share owner/server build artifacts.
+CARGO_TARGET_DIR="$work/cli-target" cargo build --offline --locked -p xtask
 args=(scaffold_matrix_localized --with-db --entity product --admin-resource Posts --ui dual --with-public-cache)
-"$CARGO_TARGET_DIR/debug/xtask" scaffold "${args[@]}" --dry-run > "$work/preview-1"
-"$CARGO_TARGET_DIR/debug/xtask" module new "${args[@]}" --dry-run > "$work/preview-2"
+"$work/cli-target/debug/xtask" scaffold "${args[@]}" --dry-run > "$work/preview-1"
+"$work/cli-target/debug/xtask" module new "${args[@]}" --dry-run > "$work/preview-2"
 cmp "$work/preview-1" "$work/preview-2"
-"$CARGO_TARGET_DIR/debug/xtask" module new "${args[@]}"
+"$work/cli-target/debug/xtask" module new "${args[@]}"
 python3 - <<'PYTHON'
 from pathlib import Path
 import tomllib

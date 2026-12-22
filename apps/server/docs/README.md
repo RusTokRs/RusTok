@@ -61,9 +61,20 @@ response can be returned. It is
 private/no-store. The existing CSP nonce and Auth document binding permit
 only the opaque comparison marker in this stage. No protected owner
 record rendering or browser admission of SSR data is enabled yet.
-Async native resource execution must preserve the admitted request
-lifetime before such data is rendered. Default CSR and standalone
-scriptless SSR remain independent.
+The host publishes the shared server-only
+`rustok_api::request::NativeReadAuthority` after canonical native POST
+admission or after exact embedded document projection admission. Leptos
+resource futures may run on another executor task; cloned request parts
+alone do not carry the RBAC scope. The document provider captures the
+original direct request state's shared invalidation/lifetime, restores it
+around the actual owner read with host-global authority masked, and repeats
+the canonical native HTTP validator before and after the read. No new
+credential/grant resolution or lifetime owner is created. Missing authority,
+changed request, lost session/grants/module policy or ended original scope
+refuses; an already computed result is discarded. This is a read boundary,
+not a mutation grant or an atomic transaction fence. The final buffered
+document check remains mandatory. Default CSR and standalone scriptless SSR
+remain independent.
 
 ## Native Cart dependency admission
 

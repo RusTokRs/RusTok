@@ -760,6 +760,70 @@ pub(crate) async fn validate_native_http_admission(
     }
 }
 
+/// No second request or renewed grants: the original direct scope is shared
+/// with the lifetime owner in HTTP admission. Resource futures may run on
+/// independent Tokio tasks; only the exact admitted read is scoped.
+#[cfg(any(feature = "embed-admin-hydrate", test))]
+struct DocumentReadAuthority {
+    scope: crate::services::rbac_request_scope::CapturedDirectRequestScope,
+    auth: ServerAuthRuntime,
+}
+
+#[cfg(any(feature = "embed-admin-hydrate", test))]
+impl rustok_api::request::NativeDocumentReadAuthority for DocumentReadAuthority {
+    fn run<'a>(
+        &'a self,
+        mut parts: axum::http::request::Parts,
+        read: rustok_api::request::NativeReadFuture<'a, ()>,
+    ) -> rustok_api::request::NativeReadFuture<'a, Result<(), rustok_api::request::NativeReadError>>
+    {
+        Box::pin(rustok_api::with_host_authority_scope(
+            None,
+            self.scope.run(async move {
+                if parts
+                    .extensions
+                    .get::<rustok_api::HostAuthorityContext>()
+                    .is_some()
+                    || !matches!(
+                        validate_native_http_admission(&mut parts, &self.auth).await,
+                        Ok(true)
+                    )
+                {
+                    return Err(rustok_api::request::NativeReadError);
+                }
+                read.await;
+                if !matches!(
+                    validate_native_http_admission(&mut parts, &self.auth).await,
+                    Ok(true)
+                ) {
+                    return Err(rustok_api::request::NativeReadError);
+                }
+                Ok(())
+            }),
+        ))
+    }
+}
+
+/// Capture only the still-current, directly authenticated request. The
+/// embedded document caller has already checked exact cookie/native
+/// projection equality. Every later use repeats canonical native admission.
+#[cfg(any(feature = "embed-admin-hydrate", test))]
+pub(crate) fn capture_native_document_read_authority(
+    current: &CurrentUser,
+    auth: &ServerAuthRuntime,
+) -> Option<rustok_api::request::NativeReadAuthority> {
+    let scope = crate::services::rbac_request_scope::CapturedDirectRequestScope::capture(
+        current.user.tenant_id,
+        current.user.id,
+    )?;
+    Some(rustok_api::request::NativeReadAuthority::document(
+        std::sync::Arc::new(DocumentReadAuthority {
+            scope,
+            auth: auth.clone(),
+        }),
+    ))
+}
+
 async fn resolve_admitted_http_user<S>(
     parts: &mut Parts,
     state: &S,

@@ -150,8 +150,11 @@ display text or lifecycle correlation.
   request-scoped snapshot/runtime to SSR. The authenticated marker is
   emitted only from an exact matching projection. The entire document is
   buffered and the same scope revalidated before release. Actual protected
-  owner content, asynchronous native resource scope propagation, owner
-  policy/revision freshness, browser marker admission and mounted handoff
+  owner content remains deferred. The shared native read scope now
+  wraps the generated record/list/settings and host navigation reads,
+  restoring and revalidating the originally admitted request for
+  asynchronously spawned resources. Mounted protected SSR owner content,
+  owner policy/revision freshness, browser marker admission and handoff
   acceptance remain; then verify release assets and retry/replica behavior.
   Keep the scriptless standalone and CSR paths independently available.
 

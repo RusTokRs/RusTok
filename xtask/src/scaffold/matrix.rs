@@ -94,11 +94,22 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let matrix = Matrix {
         source,
         target,
+        // xtask embeds CARGO_MANIFEST_DIR. Reusing the shared artifact
+        // directory here can execute a binary pointing at an earlier
+        // disposable checkout (or overwrite the caller's root binary).
+        cli_target: scratch.root.join("cli-target"),
         cargo: std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
         offline,
     };
     println!("Building the scaffold CLI from the source snapshot");
-    matrix.cargo("build", &["-p", "xtask", "--locked"])?;
+    let cli = matrix
+        .cli_build_process()
+        .status()
+        .context("Cannot build the disposable scaffold CLI")?;
+    ensure!(
+        cli.success(),
+        "Disposable scaffold CLI build exited with {cli}"
+    );
     if profile == Some("--record-ports-only") {
         matrix.record_ports(&scratch.root, record_postgres)?;
         if record_postgres {
@@ -167,6 +178,7 @@ fn validate_record_postgres_urls() -> Result<()> {
 struct Matrix {
     source: PathBuf,
     target: PathBuf,
+    cli_target: PathBuf,
     cargo: OsString,
     offline: bool,
 }
@@ -669,6 +681,18 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
 
     fn admin_clients(&self) -> Result<()> {
         self.generate_public_fixture("scaffold_matrix_localized", true)?;
+        self.generate_with_matching_previews(&[
+            "scaffold_matrix_delegated",
+            "--with-db",
+            "--entity",
+            "product",
+            "--fba-resource",
+            "Posts",
+            "--admin-resource",
+            "Posts",
+            "--ui",
+            "admin",
+        ])?;
         self.next_browser(
             "next-admin",
             "RUSTOK_SCAFFOLD_NEXT_ADMIN_NODE_MODULES",
@@ -681,6 +705,8 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             &[
                 "-p",
                 "rustok-scaffold-matrix-localized-admin",
+                "-p",
+                "rustok-scaffold-matrix-delegated-admin",
                 "--features",
                 "ssr",
                 "--lib",
@@ -1032,9 +1058,17 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
         Ok(())
     }
 
+    fn cli_build_process(&self) -> Command {
+        let mut process = self.cargo_process("build");
+        process
+            .env("CARGO_TARGET_DIR", &self.cli_target)
+            .args(["-p", "xtask", "--locked"]);
+        process
+    }
+
     fn xtask_process(&self, args: &[&str]) -> Command {
         let executable = format!("xtask{}", std::env::consts::EXE_SUFFIX);
-        let mut process = Command::new(self.target.join("debug").join(executable));
+        let mut process = Command::new(self.cli_target.join("debug").join(executable));
         process.current_dir(&self.source).args(args);
         process
     }
@@ -1074,5 +1108,44 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             args.join(" ")
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disposable_cli_build_and_execution_do_not_reuse_shared_target() {
+        let matrix = Matrix {
+            source: PathBuf::from("disposable/ws"),
+            target: PathBuf::from("shared-target"),
+            cli_target: PathBuf::from("disposable/cli-target"),
+            cargo: OsString::from("cargo"),
+            offline: true,
+        };
+        let build = matrix.cli_build_process();
+        let checked_target = |command: &Command| {
+            command
+                .get_envs()
+                .find(|(key, _)| *key == "CARGO_TARGET_DIR")
+                .and_then(|(_, value)| value)
+                .map(PathBuf::from)
+        };
+        assert_eq!(checked_target(&build), Some(matrix.cli_target.clone()));
+        assert_eq!(
+            checked_target(&matrix.cargo_process("test")),
+            Some(matrix.target.clone())
+        );
+        let executable = matrix
+            .cli_target
+            .join("debug")
+            .join(format!("xtask{}", std::env::consts::EXE_SUFFIX));
+        assert_eq!(
+            matrix
+                .xtask_process(&["scaffold", "probe", "--dry-run"])
+                .get_program(),
+            executable.as_os_str()
+        );
     }
 }

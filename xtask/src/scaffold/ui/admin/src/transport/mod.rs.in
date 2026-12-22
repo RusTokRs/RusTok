@@ -26,6 +26,19 @@ pub fn selected_path() -> UiTransportPath {
     })
 }
 
+/// Native reads from a document must run inside the original host scope,
+/// even when a Leptos resource is polled on a separate executor task.
+#[cfg(feature = "ssr")]
+async fn admitted_read<T: Send>(
+    read: impl std::future::Future<Output = Result<T, ServerFnError>> + Send,
+) -> Result<T, ServerFnError> {
+    let unavailable = || ServerFnError::new("INTERNAL_SERVER_ERROR: Native read authority is unavailable");
+    let scope = leptos_axum::extract::<rustok_api::request::NativeReadScope>()
+        .await
+        .map_err(|_| unavailable())?;
+    scope.read(read).await.map_err(|_| unavailable())?
+}
+
 /// Auth state projected by the host. The native server derives authority from
 /// trusted request context. The GraphQL path sends the host's bearer and tenant.
 #[derive(Clone)]

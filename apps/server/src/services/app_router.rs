@@ -594,8 +594,16 @@ async fn native_server_fn_authority(
 ) -> Response {
     let (mut parts, body) = request.into_parts();
     match crate::extractors::auth::validate_native_http_admission(&mut parts, &runtime).await {
-        Ok(true) => next.run(axum::http::Request::from_parts(parts, body)).await,
+        Ok(true) => {
+            parts
+                .extensions
+                .insert(rustok_api::request::NativeReadAuthority::http());
+            next.run(axum::http::Request::from_parts(parts, body)).await
+        }
         Ok(false) => {
+            parts
+                .extensions
+                .insert(rustok_api::request::NativeReadAuthority::http());
             crate::services::rbac_request_scope::with_rbac_request_scope(
                 None,
                 next.run(axum::http::Request::from_parts(parts, body)),
@@ -1145,11 +1153,16 @@ mod tests {
             "/api/fn/test",
             post({
                 let calls = calls.clone();
-                move || {
+                move |scope: rustok_api::request::NativeReadScope| {
                     let calls = calls.clone();
                     async move {
-                        calls.fetch_add(1, Ordering::SeqCst);
-                        StatusCode::OK
+                        scope
+                            .read(async move {
+                                calls.fetch_add(1, Ordering::SeqCst);
+                                StatusCode::OK
+                            })
+                            .await
+                            .expect("coherent native HTTP admission")
                     }
                 }
             })

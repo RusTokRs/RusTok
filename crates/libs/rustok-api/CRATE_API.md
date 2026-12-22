@@ -19,6 +19,10 @@ Deliberate public modules and exports:
   - `AuthContext`, `AuthPrincipalContext`, `AuthPrincipalKind`, `OptionalAuthContext`
   - `ChannelContext`, `ChannelResolutionOutcome`, `OptionalChannel`
   - `HostAuthorityContext`, `HostAuthority`
+- `request` (server only) — native read continuation:
+  - `NativeReadAuthority` — trusted host admission, not a credential or permission.
+  - `NativeDocumentReadAuthority`, `NativeReadFuture` — provider for continuation under the original admitted document scope.
+  - `NativeReadScope`, `NativeReadError` — extract the admitted request and run the entire owner read; refusal discards the result.
 - `permissions` — platform-wide authorization vocabulary:
   - `Permission`, `Action`, `Resource`, `Permission::CATALOG` (advertised static selection vocabulary, not effective grants or every parseable pair)
   - `has_effective_permission`, `has_any_effective_permission`
@@ -51,6 +55,7 @@ Deliberate public modules and exports:
 - [`PortContext`](src/ports.rs): Invocation envelope for cross-module port execution.
 - [`PortCallPolicy`](src/ports.rs): Enforces idempotent write or read-only constraints on port boundaries.
 - [`HostRuntimeContext`](src/runtime.rs): Shared runtime provider bag for native adapters and server functions.
+- [`NativeReadScope`](src/request/native_read.rs): Host-admitted native HTTP or document read continuation, with no credential renewal or transport fallback.
 
 ## Invariants
 

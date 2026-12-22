@@ -13,36 +13,40 @@ pub(super) async fn list(
     input: RecordFilter,
     locale: Option<String>,
 ) -> Result<RecordPage, ServerFnError> {
-    let request = AdminRequest::extract().await?;
-    request
-        .owner
-        .list(
-            request.tenant.id,
-            &request.security,
-            request.read_locale(locale.as_deref()),
-            Some(&request.tenant.default_locale),
-            input.into(),
-        )
-        .await
-        .map(Into::into)
-        .map_err(record_error)
+    super::admitted_read(async move {
+        let request = AdminRequest::extract().await?;
+        request
+            .owner
+            .list(
+                request.tenant.id,
+                &request.security,
+                request.read_locale(locale.as_deref()),
+                Some(&request.tenant.default_locale),
+                input.into(),
+            )
+            .await
+            .map(Into::into)
+            .map_err(record_error)
+    }).await
 }
 
 #[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/record", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
 pub(super) async fn get(id: Uuid, locale: Option<String>) -> Result<Record, ServerFnError> {
-    let request = AdminRequest::extract().await?;
-    request
-        .owner
-        .get(
-            request.tenant.id,
-            &request.security,
-            id,
-            request.read_locale(locale.as_deref()),
-            Some(&request.tenant.default_locale),
-        )
-        .await
-        .map(Into::into)
-        .map_err(record_error)
+    super::admitted_read(async move {
+        let request = AdminRequest::extract().await?;
+        request
+            .owner
+            .get(
+                request.tenant.id,
+                &request.security,
+                id,
+                request.read_locale(locale.as_deref()),
+                Some(&request.tenant.default_locale),
+            )
+            .await
+            .map(Into::into)
+            .map_err(record_error)
+    }).await
 }
 
 #[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/create-record", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]

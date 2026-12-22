@@ -24,6 +24,12 @@
 - Provide GraphQL helper types and error helpers shared across modules.
 - The host-composed GraphQL read authority handle revalidates fresh protected
   reads; missing provider denies. It does not replace owner permission policy.
+- `request::NativeReadScope` is the server-only native read boundary:
+  extract the trusted host admission, then evaluate the existing read.
+  Native HTTP POST retains its canonical middleware; an admitted document GET
+  uses the host's original-request continuation with pre/post validation.
+  Missing or crossed transport admission refuses, and a refused read result
+  is discarded. This is not permission or write authority.
 - Provide request-level locale and tenant resolution and shared selection of localized owner values. Display selection excludes malformed locale identities and storage-only `und`; storage inventory remains separate.
 - Provide `HostRuntimeContext` for server-side Leptos/native adapters that need host-owned runtime handles without importing a host-wide application context.
 - Provide the tenant-wide Search publication binding under the `runtime` feature.

@@ -672,6 +672,67 @@ of local disk. The mounted test above exercised the real host entrypoint
 and is the completed verification; no server unit-test result is claimed.
 Docs, ADR, FFA and architecture dependency checks passed.
 
+**P7 async native read authority, 2026-12-22.** Leptos
+`Resource` starts its asynchronous computation on the configured executor;
+the Tokio task-local RBAC state is not inherited just by cloning the
+Leptos request parts. The shared server-only
+`rustok_api::request::NativeReadScope` requires an explicit host admission:
+a canonical native HTTP POST or an admitted document GET continuation.
+The latter restores the original direct request scope using the same
+non-renewable lifetime/invalidation state as artifact callback captures,
+masks host-global authority and reuses the canonical native HTTP validator
+against the actual request both before and after the operation. Refusal
+discards even the computed result. It cannot grant permissions, create a
+new request, authorize a mutation or replace the outer buffered response
+check. See the [server document boundary](../../apps/server/docs/README.md#embedded-admin-native-document-authority)
+and [API contract](../../crates/libs/rustok-api/docs/README.md).
+
+The new generated local and FBA native list, detail and settings adapters
+use the host's scope around their existing owner read, as does embedded
+Admin module navigation. The normal native HTTP and standalone GraphQL
+paths retain their original selection; no failed protected read switches
+transport. The server-feature API suite passed 159/159, including
+missing/crossed admission, detached task execution and post-read result
+discard. The generated test adds real owner record list/detail reads from
+a Leptos async resource with a test continuation; admitted HTML includes
+the record and refused/missing authority must exclude it from both HTML
+and serialized resource data. The production host regression uses the
+actual original canonical scope and durable session revocation. These
+are separate verification levels; the protected mounted document remains
+deferred until the Auth marker, owner policy/revision and browser handoff
+can be verified together.
+
+Both generated packages were produced without manual edits from the same
+source snapshot, with matching `scaffold` and `module new` previews.
+The local and FBA native/SSR suites passed 17/17 and 18/18 respectively
+(SQLite). The async resource test deliberately suspends the eagerly polled
+future before verifying executor-task execution; both list and detail read
+the real generated owner, and both the missing-provider and post-read-refused
+cases exclude the protected title from the complete response, including
+Leptos serialized resource chunks. The positive case renders both titles.
+The host continuation in these generated tests is a fixture, not the
+production credential validator. The scaffold suite passed 97 tests,
+two ignored. The verification exposed a reused `xtask` executable
+pointing at an earlier disposable checkout because the binary embeds
+`CARGO_MANIFEST_DIR`. The matrix now builds its CLI in a scratch-scoped
+target and reuses the shared target only for owner builds/tests; a regression
+checks that the CLI build and execution select the same isolated location.
+The Next Admin route/browser scenario for the local record owner passed
+1/1 against the fixture API with both generated packages present.
+The real server was also built and its 24 focused tests passed on the
+reduced `redis-cache,mod-translation` profile: the direct credential
+regression restored the exact scope in an independent Tokio task, refused
+a changed bearer before polling, revoked the real SQLite session during
+a read and discarded its computed result, and refused use after completion.
+Native HTTP admission/marker dispatch and all 20 request-scope tests
+passed, including detached cancellation, credential substitution and
+grant drift. Two additional durable checks passed for uncovered static
+grants and inactive tenants. Docs, ADR, FFA, dependency guard and CodeGraph
+call-path review passed. The broad API-surface verifier still reports the
+pre-existing Commerce Shipping `error.retryable` mapping discrepancy, which
+is outside this slice. This is not a new mounted PostgreSQL or protected
+browser-hydration run.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront

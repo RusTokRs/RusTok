@@ -70,18 +70,20 @@ async fn read_settings_native() -> Result<StaticTenantModuleView, ServerFnError>
         AuthContext, HostRuntimeContext, SharedStaticModuleSettingsAdminReader, TenantContext,
     };
 
-    let auth = leptos_axum::extract::<AuthContext>()
-        .await
-        .map_err(|_| ServerFnError::new("UNAUTHENTICATED: Authentication required"))?;
-    let tenant = leptos_axum::extract::<TenantContext>()
-        .await
-        .map_err(|_| ServerFnError::new("INTERNAL_ERROR: Module settings are unavailable"))?;
-    let reader = use_context::<HostRuntimeContext>()
-        .and_then(|runtime| runtime.shared_get::<SharedStaticModuleSettingsAdminReader>())
-        .ok_or_else(|| ServerFnError::new("INTERNAL_ERROR: Module settings are unavailable"))?;
-    reader
-        .0
-        .read(&tenant, &auth, "__SLUG__")
-        .await
-        .map_err(|error| ServerFnError::new(format!("{}: {}", error.code, error.message)))
+    super::admitted_read(async {
+        let auth = leptos_axum::extract::<AuthContext>()
+            .await
+            .map_err(|_| ServerFnError::new("UNAUTHENTICATED: Authentication required"))?;
+        let tenant = leptos_axum::extract::<TenantContext>()
+            .await
+            .map_err(|_| ServerFnError::new("INTERNAL_ERROR: Module settings are unavailable"))?;
+        let reader = use_context::<HostRuntimeContext>()
+            .and_then(|runtime| runtime.shared_get::<SharedStaticModuleSettingsAdminReader>())
+            .ok_or_else(|| ServerFnError::new("INTERNAL_ERROR: Module settings are unavailable"))?;
+        reader
+            .0
+            .read(&tenant, &auth, "__SLUG__")
+            .await
+            .map_err(|error| ServerFnError::new(format!("{}: {}", error.code, error.message)))
+    }).await
 }

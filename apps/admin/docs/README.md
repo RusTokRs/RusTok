@@ -416,7 +416,13 @@ Auth cookie exchange and the canonical native HTTP admission/revalidation
 (see [server document authority](../../server/docs/README.md#embedded-admin-native-document-authority)).
 The HTML receives only the per-document comparison marker. Neither the
 server snapshot nor request bearer is serialized. The protected view is
-still deferred; browser marker admission and protected record rendering
+still deferred. The native module-navigation read and newly generated
+record/list/settings adapters extract the shared host `NativeReadScope`
+and wrap the entire read future, including owner authorization, instead of
+relying on a cloned Leptos request context as credential authority. The
+document continuation re-enters the original host scope for async resources
+and rejects results if authority changes. Actual mounted protected record
+rendering, owner-policy/revision freshness and browser marker admission
 remain separate acceptance work.
 
 The shared Auth UI native BFF retains a generation-bound proof seed in one

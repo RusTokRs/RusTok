@@ -2121,14 +2121,72 @@ async fn rest_current_user_retains_original_admission_and_rejects_revocation() {
             StatusCode::UNAUTHORIZED
         );
         parts.headers.insert(AUTHORIZATION, header);
-        sessions::ActiveModel {
-            id: Set(session_id),
-            revoked_at: Set(Some(Utc::now().into())),
-            ..Default::default()
-        }
-        .update(&db)
+
+        // A Leptos resource is evaluated in a detached executor task. The
+        // host continuation must restore the exact original admitted scope,
+        // never reconstruct it from the cloned request parts.
+        use crate::services::rbac_request_scope::current_direct_user_identity;
+        use rustok_api::request::{NativeReadError, NativeReadScope};
+        let authority = super::capture_native_document_read_authority(&original, &runtime).unwrap();
+        parts.extensions.insert(authority);
+        let mut read_parts = parts.clone();
+        let identity = (tenant.id, user.id);
+        let observed = tokio::spawn(async move {
+            assert_eq!(current_direct_user_identity(), None);
+            let read = NativeReadScope::from_request_parts(&mut read_parts, &())
+                .await
+                .unwrap();
+            let result = read
+                .read(async {
+                    tokio::task::yield_now().await;
+                    current_direct_user_identity()
+                })
+                .await;
+            assert_eq!(current_direct_user_identity(), None);
+            result
+        })
         .await
         .unwrap();
+        assert_eq!(observed, Ok(Some(identity)));
+
+        let mut changed = parts.clone();
+        changed
+            .headers
+            .insert(AUTHORIZATION, "Bearer different".parse().unwrap());
+        let read = NativeReadScope::from_request_parts(&mut changed, &())
+            .await
+            .unwrap();
+        assert_eq!(
+            read.read(async { panic!("changed credentials must not poll the owner read") })
+                .await,
+            Err(NativeReadError)
+        );
+
+        let mut revoked_parts = parts.clone();
+        let db_for_read = db.clone();
+        let discarded = tokio::spawn(async move {
+            let read = NativeReadScope::from_request_parts(&mut revoked_parts, &())
+                .await
+                .unwrap();
+            read.read(async move {
+                assert_eq!(current_direct_user_identity(), Some(identity));
+                sessions::ActiveModel {
+                    id: Set(session_id),
+                    revoked_at: Set(Some(Utc::now().into())),
+                    ..Default::default()
+                }
+                .update(&db_for_read)
+                .await
+                .unwrap();
+                // Simulate a result computed before the response fence.
+                42_u64
+            })
+            .await
+        })
+        .await
+        .unwrap();
+        assert_eq!(discarded, Err(NativeReadError));
+
         // The native guard must also reject the revoked original session,
         // before any module-owned server function can read the extensions.
         assert!(
@@ -2142,6 +2200,17 @@ async fn rest_current_user_retains_original_admission_and_rejects_revocation() {
         );
     })
     .await;
+    // Cloned request parts and the captured provider outlive neither the
+    // canonical credential nor its lifetime owner.
+    use rustok_api::request::{NativeReadError, NativeReadScope};
+    let read = NativeReadScope::from_request_parts(&mut parts, &())
+        .await
+        .unwrap();
+    assert_eq!(
+        read.read(async { panic!("completed request must not poll a new read") })
+            .await,
+        Err(NativeReadError)
+    );
 }
 
 #[tokio::test]

@@ -22,7 +22,13 @@ an idempotency key. This is the same mutation used by module management.
 ## Data contract
 
 Embedded SSR and hydrate use same-origin server functions with the platform's
-trusted tenant, session and effective locale. The standalone admin renders
+trusted tenant, session and effective locale. Native list, detail and
+settings reads extract `rustok_api::request::NativeReadScope` and wrap the
+whole owner read, including authorization. The host provides the admission
+for a native HTTP call or restores and revalidates its original document
+request for async SSR; refused results are discarded, never switched to
+GraphQL. This does not make document rendering a command transport.
+The standalone admin renders
 ordinary links and HTML forms. It reads and submits through the same owner
 GraphQL contract using the verified host session. Form submissions require
 the browser's same-origin navigation metadata. CSR reads and mutates through the

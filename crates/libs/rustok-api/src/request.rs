@@ -8,6 +8,12 @@ use uuid::Uuid;
 
 use crate::context::{AuthContextExtension, ChannelContextExtension, TenantContextExtension};
 
+mod native_read;
+pub use native_read::{
+    NativeDocumentReadAuthority, NativeReadAuthority, NativeReadError, NativeReadFuture,
+    NativeReadScope,
+};
+
 pub use crate::context::RequestContext;
 
 const ADMIN_LOCALE_COOKIE: &str = "rustok-admin-locale";

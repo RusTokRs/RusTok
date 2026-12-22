@@ -13,23 +13,27 @@ pub(super) async fn list(
     input: RecordFilter,
     locale: Option<String>,
 ) -> Result<RecordPage, ServerFnError> {
-    execute(locale, None, |fallback| {
-        Ok(__OWNER__::admin::list_operation(
-            list_input(input),
-            fallback,
-        ))
-    })
-    .await
-    .and_then(page)
+    super::admitted_read(async move {
+        execute(locale, None, |fallback| {
+            Ok(__OWNER__::admin::list_operation(
+                list_input(input),
+                fallback,
+            ))
+        })
+        .await
+        .and_then(page)
+    }).await
 }
 
 #[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/record", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
 pub(super) async fn get(id: Uuid, locale: Option<String>) -> Result<Record, ServerFnError> {
-    execute(locale, None, |fallback| {
-        Ok(__OWNER__::admin::detail_operation(id, fallback))
-    })
-    .await
-    .and_then(record)
+    super::admitted_read(async move {
+        execute(locale, None, |fallback| {
+            Ok(__OWNER__::admin::detail_operation(id, fallback))
+        })
+        .await
+        .and_then(record)
+    }).await
 }
 
 #[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/create-record", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]

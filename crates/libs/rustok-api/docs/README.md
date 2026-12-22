@@ -17,6 +17,15 @@ module transport adapters, but which should not live in `rustok-core`.
 - GraphQL helper types and error helpers shared across modules;
 - host-composed fresh GraphQL read authority handle (fail closed on missing
   provider, tenant mismatch or unavailable original authority);
+- server-only `request::NativeReadScope` and `NativeReadAuthority`: an
+  explicit trusted native POST admission or a document GET continuation, not
+  a credential DTO. Use `NativeReadScope::read` for the whole owner read
+  future (including extraction and authorization). The document provider
+  must reestablish the exact original request scope while polling the
+  future, validate the actual request before and after the read, and refuse
+  once the original lifetime ends. Missing/mismatched transport or refusal
+  never returns protected data or invokes a fallback. Owner permission and
+  module policy checks still apply; commands do not use this read facility;
 - reusable read/write/event-replay/best-effort port enforcement without module-specific business logic; consumer migration is anchored in `rustok-region` and continued for tenant, channel, product, customer, media, workflow, RBAC, tax, fulfillment, payment, pricing, cart, inventory, comments, search, order, index, email delivery, outbox relay and page-builder publish paths;
 - request-level locale/tenant/channel resolution and shared selection of localized owner values; request preferences and defaults exclude storage-only `und`, and ranked header selection skips inadmissible identities. Repeated HTTP Accept-Language fields share one byte/range budget and one quality order. Explicit query/header/cookie choices remain single preferences; otherwise the host tries ranked browser preferences against one tenant policy snapshot before using the site default. Browser negotiation retains canonical exclusions and ranked wildcards. The most specific named range controls exclusion, duplicate identities retain highest quality, and only unmatched enabled locales qualify for a positive wildcard. If every installed language is excluded, language negotiation remains advisory and the host serves the site default.
 - display selection excludes malformed and storage-only `und` rows, even when requested or configured as fallback; storage inventory remains separate;

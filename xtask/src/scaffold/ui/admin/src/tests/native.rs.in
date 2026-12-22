@@ -94,6 +94,117 @@ async fn native_settings_route_returns_one_owner_snapshot_and_checks_actor() {
     );
 }
 
+/// This test provider proves that a freshly generated public transport wraps
+/// actual owner reads, including when Leptos spawns the async resource. It is
+/// not the production server's credential/role validator.
+struct FixtureDocumentRead {
+    tenant: Uuid,
+    actor: Uuid,
+    session: Uuid,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+    refuse_after_read: bool,
+}
+
+impl rustok_api::request::NativeDocumentReadAuthority for FixtureDocumentRead {
+    fn run<'a>(
+        &'a self,
+        parts: axum::http::request::Parts,
+        read: rustok_api::request::NativeReadFuture<'a, ()>,
+    ) -> rustok_api::request::NativeReadFuture<'a, Result<(), rustok_api::request::NativeReadError>> {
+        Box::pin(async move {
+            use rustok_api::request::NativeReadError;
+            let auth = parts.extensions.get::<AuthContextExtension>().ok_or(NativeReadError)?;
+            if auth.0.tenant_id != self.tenant || auth.0.user_id != self.actor
+                || auth.0.session_id != self.session
+            {
+                return Err(NativeReadError);
+            }
+            // ArcAsyncDerived polls once eagerly on the render task, then
+            // moves the pending future into the configured executor. Check
+            // the task only after suspension, not on the eager poll.
+            tokio::task::yield_now().await;
+            if tokio::task::try_id().is_none() {
+                return Err(NativeReadError);
+            }
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            read.await;
+            if self.refuse_after_read { Err(NativeReadError) } else { Ok(()) }
+        })
+    }
+}
+
+#[tokio::test]
+async fn async_document_resource_uses_admitted_native_owner_reads() {
+    use leptos::prelude::*;
+    use rustok_api::request::NativeReadAuthority;
+    use rustok_ui_transport::UiTransportPath;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::{model::RecordFilter, transport::AdminClient};
+
+    let _ = any_spawner::Executor::init_tokio();
+    let fixture = Fixture::new().await;
+    let title = "Protected document fixture";
+    let draft = fixture.manage("create-record", json!({
+        "input": {"locale":"en", "title":title}
+    })).await;
+    let id = Uuid::parse_str(draft["id"].as_str().unwrap()).unwrap();
+    let actor = auth(&fixture.tenant, rustok_api::Action::Manage);
+
+    for mode in ["admitted", "refused-after-owner", "missing"] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut request = Request::get("/admin/modules/__ROUTE__/records")
+            .body(Body::empty()).unwrap();
+        request.extensions_mut().insert(TenantContextExtension(fixture.tenant.clone()));
+        request.extensions_mut().insert(AuthContextExtension(actor.clone()));
+        request.extensions_mut().insert(ResolvedRequestLocale {
+            requested_locale: Some("en".into()), effective_locale: "en".into(),
+        });
+        if mode != "missing" {
+            request.extensions_mut().insert(NativeReadAuthority::document(Arc::new(
+                FixtureDocumentRead {
+                    tenant: actor.tenant_id, actor: actor.user_id, session: actor.session_id,
+                    calls: calls.clone(), refuse_after_read: mode == "refused-after-owner",
+                }
+            )));
+        }
+        let host = fixture.host.clone();
+        let render = leptos_axum::render_app_async_with_context(
+            move || provide_context(host.clone()),
+            move || {
+                let resource = Resource::new(|| (), move |_| async move {
+                    let client = AdminClient::with_path(None, None, UiTransportPath::NativeServer);
+                    (
+                        client.list(RecordFilter::default(), Some("en".into())).await,
+                        client.get(id, Some("en".into())).await,
+                    )
+                });
+                view! {
+                    <Suspense fallback=|| "loading">
+                        {move || Suspend::new(async move {
+                            match resource.await {
+                                (Ok(page), Ok(record)) => format!("{}:{}", page.items.first().unwrap().title, record.title),
+                                _ => "scope refused".to_owned(),
+                            }
+                        })}
+                    </Suspense>
+                }
+            },
+        );
+        let html = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            let response = render(request).await;
+            let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            String::from_utf8(bytes.to_vec()).unwrap()
+        }).await.expect("async native read resource must settle");
+        if mode == "admitted" {
+            assert!(html.contains(&format!("{title}:{title}")), "{html}");
+        } else {
+            assert!(html.contains("scope refused"), "{html}");
+            assert!(!html.contains(title), "discarded resource leaked into HTML or serialized data");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), if mode == "missing" { 0 } else { 2 }, "{mode}");
+    }
+}
+
 struct Fixture {
     db: DatabaseConnection,
     host: HostRuntimeContext,
@@ -149,6 +260,7 @@ impl Fixture {
         request
             .extensions_mut()
             .insert(TenantContextExtension(tenant.clone()));
+        request.extensions_mut().insert(rustok_api::request::NativeReadAuthority::http());
         request.extensions_mut().insert(ResolvedRequestLocale {
             requested_locale: Some("fr".into()),
             effective_locale: "fr".into(),

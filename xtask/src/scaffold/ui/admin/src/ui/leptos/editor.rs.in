@@ -259,10 +259,10 @@ fn submit_operation(
 mod tests {
     use super::*;
 
-    #[test]
-    fn draft_form_renders_localized_labels_and_accessible_fields() {
-        any_spawner::Executor::init_futures_executor()
-            .expect("initialize the SSR render test executor");
+    #[tokio::test]
+    async fn draft_form_renders_localized_labels_and_accessible_fields() {
+        // The async owner-resource test uses the same process-wide executor.
+        let _ = any_spawner::Executor::init_tokio();
         Owner::new().with(|| {
             provide_context(rustok_auth_ui::ui::leptos::AuthContext::new());
             let html = view! {

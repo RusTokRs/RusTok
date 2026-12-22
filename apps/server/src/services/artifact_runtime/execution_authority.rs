@@ -25,7 +25,7 @@ use uuid::Uuid;
 use super::{ArtifactServingAuthority, ServerArtifactEffectivePolicyResolver};
 use crate::services::{
     auth_admin_mutation_provider::ServerAuthAdminMutationProvider,
-    rbac_request_scope::CapturedArtifactRequestScope,
+    rbac_request_scope::CapturedDirectRequestScope,
 };
 
 const MAX_ACTIVE_EXECUTIONS: usize = 4096;
@@ -51,7 +51,7 @@ struct ExecutionLease {
     lifecycle_generation: Option<rustok_modules::ArtifactSelectionGeneration>,
     policy: SandboxPolicy,
     deadline: Instant,
-    direct_scope: Option<CapturedArtifactRequestScope>,
+    direct_scope: Option<CapturedDirectRequestScope>,
     direct_grant_generation: Option<u64>,
 }
 
@@ -187,7 +187,7 @@ impl ExecutionAuthority {
                 .and_then(|value| Uuid::parse_str(value).ok())
                 .ok_or_else(invalid)?;
             Some(
-                CapturedArtifactRequestScope::capture(tenant_id, actor_id)
+                CapturedDirectRequestScope::capture(tenant_id, actor_id)
                     .ok_or(ArtifactBindingDispatchError::AdmissionMismatch)?,
             )
         } else {

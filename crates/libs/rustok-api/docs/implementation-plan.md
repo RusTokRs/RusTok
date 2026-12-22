@@ -17,6 +17,14 @@ and consumes API contracts. `apps/server` is the composition root, not a second
 shared API framework. Module resolvers, controllers, and domain ports remain
 with their owners.
 
+The server-only native read scope distinguishes trusted native HTTP POST
+from a document GET continuation. Host middleware publishes the admission;
+the document provider captures the original direct scope and validates before
+and after polling the owner read. Missing or crossed transport refuses;
+post-read refusal discards the result. The public contract tests ran as part
+of the 159 passing server-feature API tests. This is a prerequisite for
+protected SSR; it does not certify mounted hydration or replace owner grants.
+
 The first neutral richtext contract is now implemented in `src/richtext.rs`.
 `RichTextDocument` is the canonical ProseMirror/Tiptap root JSON shape,
 `RichTextProfileId` is an unversioned owner-selected identifier, and
