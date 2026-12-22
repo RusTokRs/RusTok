@@ -72,6 +72,26 @@ validated Axum request context. Browser header mutation uses the fallible
 `web_sys::Headers` obtained from the Leptos request wrapper. The gloo convenience
 setter returns unit and throws; it cannot implement this error contract.
 
+## Protected SSR document handoff
+
+For SSR and hydrate builds, use `AuthContext::document_binding` to derive an
+opaque comparison marker from the current verified direct session, the host's
+existing document nonce, tenant UUID/slug, session lineage, actor and projected
+user state. The browser must independently restore the cookie; a marker is
+not identity, a credential or permission to call an owner. No raw bearer,
+refresh credential, session UUID or user projection is included in the marker.
+A changed tenant, lineage, actor, role, permission set, account projection,
+expired session or unverified scope refuses matching. A rotated usable bearer
+for the same lineage matches. After restoration settles,
+`admit_document_binding` captures the exact current Auth generation.
+`DocumentAuthAdmission::is_current` rechecks the same provider and projection;
+a false result retires the handoff permanently. Hosts must drop the data
+rather than re-admit it and must retire it independently on owner policy or
+revision invalidation. Do not serialize the admission or store the marker.
+The contract uses only public comparison hashing in hydrate; SSR-only cookie
+seed, MAC and credential-generation logic remain server-side.
+This is the Auth prerequisite, not embedded protected-document acceptance.
+
 ## Client auth scope and outstanding verification
 
 The provider exposes a non-secret generation and marks it unavailable during

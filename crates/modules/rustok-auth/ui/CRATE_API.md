@@ -33,6 +33,24 @@ Leptos authentication context, protected route wrappers, BFF cookie management, 
   `AuthContext::retry_sign_out`; background refresh cannot undo the intent.
 - `GuestRoute`: router wrapper restricting views to unauthenticated guests.
 
+### Protected SSR document comparison (SSR/hydrate)
+
+- `AuthContext::document_binding(document_nonce)` derives a document-specific
+  `DocumentAuthBinding` only from an admitted, usable, direct Auth projection.
+- `DocumentAuthBinding::as_str` / `parse` are the canonical lowercase digest
+  representation for the HTML marker; neither is credential validation.
+- Browser-only `AuthContext::admit_document_binding(expected, document_nonce)` compares the
+  marker to the independently verified current provider after restoration.
+  It captures the current Auth generation, does not create identity, and
+  must be attempted only once for a document's settled initial data.
+- `DocumentAuthAdmission::is_current` checks that exact provider/generation
+  and projection; a false observation permanently retires the handoff.
+  `retire` explicitly discards it on owner-policy/revision invalidation.
+  Neither value grants backend access; the host must discard retired data
+  and independently recheck module admission, record revision and native
+  request authority. No token, raw session UUID or profile travels in the
+  marker. This does not itself render or hydrate a protected document.
+
 ### Reactive Hooks
 - `use_auth() -> AuthContext`: retrieves the complete reactive authentication context.
 - `use_current_user() -> Signal<Option<AuthUser>>`: retrieves signal of the authenticated user.

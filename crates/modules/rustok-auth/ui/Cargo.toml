@@ -15,7 +15,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = []
 csr = ["leptos/csr"]
-hydrate = ["leptos/hydrate"]
+hydrate = ["leptos/hydrate", "dep:hex", "dep:sha2"]
 ssr = [
   "leptos/ssr",
   "dep:leptos_axum",

@@ -573,6 +573,43 @@ The default CSR release and standalone scriptless SSR were not switched.
 The storefront's classic SSR contract does not require whole-page
 hydration. No independent package lifecycle is inferred.
 
+**P7 Auth-owned protected document comparison, 2026-12-22.** Before
+mounting protected SSR data, establish continuity with the existing Auth
+provider rather than reconstructing a second identity from HTML. The
+[Auth owner contract](../../crates/modules/rustok-auth/ui/CRATE_API.md#protected-ssr-document-comparison-ssrhydrate)
+derives a document-specific, comparison-only SHA-256 marker with the
+existing document nonce, resolved tenant UUID/slug, direct session lineage,
+actor and canonicalized projected user state. The marker contains no raw
+access/refresh credential, lineage UUID or profile. A rotated usable
+bearer for the same lineage may match; foreign identity, tenant, permission
+or account changes and unusable projections do not. Browser admission
+captures the existing provider's current generation and retires permanently
+on any invalid observation. The marker neither verifies the cookie nor
+authorizes owner operations. Module/record admission and freshness are
+independent gates; the host must discard retired data.
+
+The locked offline Auth SSR suite passed 88/88 unit tests and 4/4
+external-consumer contract tests, including actual Leptos HTML rendering
+of the comparison marker, independent request owners, generation
+transitions, disposal and no raw credential/profile serialization.
+The default Auth profile also passed 61/61 unit and 2/2 consumer tests.
+Both WASM `hydrate` and `csr` checks passed; the selected dependency tree
+adds only SHA-256/hex to hydrate, not the native credential-generation/MAC
+or backend runtime dependencies. The pure CSR profile remains unchanged.
+These were locked offline scoped `cargo test -p rustok-auth-ui` (default
+and `--features ssr`) and `cargo check -p rustok-auth-ui --target
+wasm32-unknown-unknown --no-default-features --features` (each of
+`hydrate` and `csr`). Docs, ADR, FFA and architecture dependency gates
+passed. The native disjoint-consumer fixture initially failed because it used
+different SSR signal arenas; it now uses sibling consumers under one
+logical request owner. Real browser shared-root behavior is not inferred
+from this fixture. The explicit Auth contract is available, but the
+embedded protected document remains deferred: the native request
+authority bridge, actual protected SSR rendering, initial-data policy/
+revision verification and live hydrated handoff are still required.
+No generated module, default release, domain functionality or cookie
+rotation protocol changed.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront

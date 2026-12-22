@@ -137,7 +137,7 @@ pub fn tenant_id_from_access_token(token: &str) -> Option<String> {
     (!claims.tenant_id.is_empty()).then_some(claims.tenant_id)
 }
 
-#[cfg(feature = "ssr")]
+#[cfg(any(feature = "ssr", feature = "hydrate"))]
 pub(crate) fn direct_access_matches(token: &str, tenant_id: &str, user_id: &str) -> bool {
     #[derive(serde::Deserialize)]
     struct Claims {

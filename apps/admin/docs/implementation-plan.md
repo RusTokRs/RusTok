@@ -141,8 +141,13 @@ display text or lifecycle correlation.
   SSR document deliberately renders only a non-secret loading shell until
   browser session verification. Before promoting this profile to the
   default release, implement authenticated SSR data handoff without
-  serializing credentials or granting stale client authority, and verify
-  the resulting document, release assets and retry/replica behavior.
+  serializing credentials or granting stale client authority. The Auth-owned
+  document binding now compares a fresh independently restored projection with
+  the server's non-secret per-document marker and retires the local admission
+  on a generation or projection mismatch. Native SSR request authority,
+  owner policy/revision freshness, rendering actual protected content and
+  mounted handoff acceptance remain; then verify release assets and
+  retry/replica behavior.
   Keep the scriptless standalone and CSR paths independently available.
 
 - Complete standalone SSR delivery of native Search document execution and

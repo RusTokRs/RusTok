@@ -78,6 +78,77 @@ mod ssr {
         })
     }
 
+    // A public SSR consumer can build the comparison-only marker without
+    // serializing a session, subject, role, or permission list. The host
+    // still owns the actual verified request snapshot.
+    #[test]
+    fn protected_document_binding_is_opaque_and_requires_a_verified_server_snapshot() {
+        use rustok_auth_ui::ui::leptos::DocumentAuthBinding;
+
+        const NONCE: &str = "unique-document-nonce";
+        const CLAIMS: &str = "eyJ0ZW5hbnRfaWQiOiIyMjIyMjIyMi0yMjIyLTQyMjItODIyMi0yMjIyMjIyMjIyMjIiLCJzZXNzaW9uX2lkIjoiMTExMTExMTEtMTExMS00MTExLTgxMTEtMTExMTExMTExMTExIiwic3ViIjoiMzMzMzMzMzMtMzMzMy00MzMzLTgzMzMtMzMzMzMzMzMzMzMzIiwiZ3JhbnRfdHlwZSI6ImRpcmVjdCIsImV4cCI6NDEwMjQ0NDgwMH0";
+        let snapshot = ServerAuthSnapshot {
+            session: Some(AuthSession {
+                token: format!("header.{CLAIMS}.server-credential"),
+                expires_at: 4_102_444_800,
+                tenant: "tenant-a".into(),
+            }),
+            user: Some(AuthUser {
+                id: "33333333-3333-4333-8333-333333333333".into(),
+                email: "private@example.test".into(),
+                name: Some("private-name".into()),
+                role: "admin".into(),
+                permissions: vec!["records:read".into()],
+                email_verification_required: false,
+            }),
+        };
+        let document = Owner::new();
+        let marker = document.with(|| {
+            provide_server_auth_snapshot(snapshot.clone());
+            let auth = AuthContext::new();
+            let marker = auth.document_binding(NONCE).unwrap();
+            let html =
+                view! { <output data-document-binding=marker.as_str().to_owned()/> }.to_html();
+            assert!(html.contains(marker.as_str()));
+            for secret in [
+                CLAIMS,
+                "server-credential",
+                "11111111-1111-4111-8111-111111111111",
+                "33333333-3333-4333-8333-333333333333",
+                "private@example.test",
+                "private-name",
+                "records:read",
+            ] {
+                assert!(!html.contains(secret));
+            }
+            DocumentAuthBinding::parse(marker.as_str()).unwrap()
+        });
+        document.cleanup();
+
+        let fresh = Owner::new();
+        fresh.with(|| {
+            let mut observed = snapshot.clone();
+            observed.session.as_mut().unwrap().token =
+                format!("header.{CLAIMS}.fresh-cookie-receipt");
+            provide_server_auth_snapshot(observed);
+            let restored = AuthContext::new();
+            assert_eq!(restored.document_binding(NONCE), Some(marker.clone()));
+            assert_ne!(
+                restored.document_binding("other-document"),
+                Some(marker.clone())
+            );
+        });
+        fresh.cleanup();
+        let denied = Owner::new();
+        denied.with(|| {
+            provide_server_auth_snapshot(ServerAuthSnapshot::default());
+            let auth = AuthContext::new();
+            assert!(auth.document_binding(NONCE).is_none());
+            assert!(auth.get_token().is_none());
+        });
+        denied.cleanup();
+    }
+
     #[test]
     fn provider_reads_each_host_snapshot_in_a_fresh_owner() {
         let authenticated = render(ServerAuthSnapshot {

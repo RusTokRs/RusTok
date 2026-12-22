@@ -134,6 +134,33 @@ are neither durable outbox events nor authorization. Scope stamps cannot prove
 server state or revoke a request already sent. A refresh response cannot change
 the projected tenant, user or session lineage.
 
+### Protected SSR document handoff
+
+The Auth provider owns a comparison-only, document-specific binding between
+its server-verified projection and the independently restored browser
+projection. The host supplies the existing unique document nonce. The
+binding is an opaque SHA-256 digest of tenant UUID and slug, direct session
+lineage, actor and full projected user state (permissions in canonical set
+order), domain-separated from credential recovery and CSRF. Do not include
+the access/refresh token, retry proof, raw session UUID or user snapshot in
+the handoff marker. A usable rotated bearer for the same direct lineage
+may match, but pending, expired, uncertain or foreign authority must not.
+
+The marker is neither an authentication assertion nor a new lifecycle;
+reading or parsing it cannot restore Auth. The browser independently
+verifies the cookie through its existing provider before comparing the
+marker. A successful comparison captures the exact local Auth generation.
+The initial HTML/data must be discarded on the first mismatch, disposed
+scope, or owner-policy/revision invalidation; a retired observation cannot
+be reactivated. The host must not re-admit discarded initial data. This
+comparison does not authorize actions or replace current native request
+authority, module admission, or record freshness checks. It is not a
+license to expose unauthenticated HTML or persist data in browser storage.
+Keep protected documents private/no-store and ensure a noninteractive
+boundary until confirmed. The existing cookie transition and retry rules
+remain unchanged. The binding is source-wired at the Auth contract; actual
+embedded authenticated document rendering and mounted handoff remain open.
+
 ## Failure semantics
 
 Malformed, foreign, duplicate, rejected or uncertain credentials fail closed;

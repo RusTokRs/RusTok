@@ -1928,8 +1928,11 @@ mod tests {
     fn disjoint_consumers_reuse_the_explicit_auth_owner() {
         let root = Owner::new();
         let auth = root.with(|| provide_auth_context(Some("shop".into())));
-        let first = Owner::new();
-        let second = Owner::new();
+        // Native SSR uses request-sandboxed signal arenas. Sibling
+        // consumers must share the logical request's arena; distinct SSR
+        // roots cannot share signals (unlike browser roots in one WASM).
+        let first = root.child();
+        let second = root.child();
         let a = first.with(|| {
             provide_context(auth.clone());
             provide_auth_context(Some("shop".into()))
@@ -1938,14 +1941,16 @@ mod tests {
             provide_context(auth.clone());
             provide_auth_context(Some("shop".into()))
         });
-        auth.user_state.set(Some(user()));
-        assert_eq!(a.user().get_untracked(), Some(user()));
-        assert_eq!(b.user().get_untracked(), Some(user()));
-        first.cleanup();
-        assert_eq!(b.user().get_untracked(), Some(user()));
-        second.cleanup();
-        root.cleanup();
-        assert_eq!(auth.user().try_get_untracked(), None);
+        root.with(|| {
+            auth.user_state.set(Some(user()));
+            assert_eq!(a.user().get_untracked(), Some(user()));
+            assert_eq!(b.user().get_untracked(), Some(user()));
+            first.cleanup();
+            assert_eq!(b.user().get_untracked(), Some(user()));
+            second.cleanup();
+            root.cleanup();
+            assert_eq!(auth.user().try_get_untracked(), None);
+        });
     }
 
     #[test]
@@ -1958,6 +1963,115 @@ mod tests {
             assert!(!auth.can_reuse_for_tenant(Some("other")));
             assert!(!AuthContext::new().can_reuse_for_tenant(Some("shop")));
         });
+    }
+
+    #[cfg(any(feature = "ssr", feature = "hydrate"))]
+    #[test]
+    fn document_admission_waits_for_verified_scope_and_never_reuses_a_generation() {
+        use super::super::document::tests::snapshot;
+        let owner = Owner::new();
+        owner.with(|| {
+            storage::provide_server_auth_snapshot(snapshot());
+            let auth = AuthContext::new();
+            let marker = auth.document_binding("document-nonce").unwrap();
+            let old = auth
+                .admit_document_binding(&marker, "document-nonce")
+                .unwrap();
+            assert!(old.is_current());
+            auth.scope.update(|scope| assert!(scope.begin()));
+            assert!(auth.document_binding("document-nonce").is_none());
+            assert!(
+                auth.admit_document_binding(&marker, "document-nonce")
+                    .is_none()
+            );
+            assert!(!old.is_current());
+            auth.scope.update(|scope| scope.finish(true));
+            assert_eq!(
+                auth.document_binding("document-nonce"),
+                Some(marker.clone())
+            );
+            assert!(!old.is_current());
+            let fresh_marker = auth.document_binding("new-document-nonce").unwrap();
+            let fresh = auth
+                .admit_document_binding(&fresh_marker, "new-document-nonce")
+                .unwrap();
+            assert!(fresh.is_current());
+            auth.invalidate_foreign_projection();
+            assert!(!fresh.is_current());
+            assert!(auth.document_binding("document-nonce").is_none());
+        });
+    }
+
+    #[cfg(any(feature = "ssr", feature = "hydrate"))]
+    #[test]
+    fn document_admission_retires_when_user_projection_changes_even_without_new_generation() {
+        use super::super::document::tests::snapshot;
+        let owner = Owner::new();
+        owner.with(|| {
+            storage::provide_server_auth_snapshot(snapshot());
+            let auth = AuthContext::new();
+            let marker = auth.document_binding("document-nonce").unwrap();
+            let admission = auth
+                .admit_document_binding(&marker, "document-nonce")
+                .unwrap();
+            let original = auth.user().get_untracked().unwrap();
+            auth.user_state
+                .update(|user| user.as_mut().unwrap().permissions.clear());
+            assert!(!admission.is_current());
+            auth.user_state.set(Some(original));
+            assert_eq!(
+                auth.document_binding("document-nonce"),
+                Some(marker.clone())
+            );
+            assert!(!admission.is_current());
+            let replacement_marker = auth.document_binding("new-document-nonce").unwrap();
+            let replacement = auth
+                .admit_document_binding(&replacement_marker, "new-document-nonce")
+                .unwrap();
+            replacement.retire();
+            assert!(!replacement.is_current());
+        });
+    }
+
+    #[cfg(any(feature = "ssr", feature = "hydrate"))]
+    #[test]
+    fn document_admission_never_survives_provider_cleanup() {
+        use super::super::document::tests::snapshot;
+        let owner = Owner::new();
+        owner.with(|| {
+            storage::provide_server_auth_snapshot(snapshot());
+            let auth = AuthContext::new();
+            let marker = auth.document_binding("document-nonce").unwrap();
+            let admission = auth
+                .admit_document_binding(&marker, "document-nonce")
+                .unwrap();
+            assert!(admission.is_current());
+            owner.cleanup();
+            assert!(!admission.is_current());
+        });
+    }
+
+    #[cfg(any(feature = "ssr", feature = "hydrate"))]
+    #[test]
+    fn document_admission_cannot_be_restored_by_a_marker_or_unverified_identity() {
+        use super::super::document::tests::snapshot;
+        let origin = Owner::new();
+        let marker = origin.with(|| {
+            storage::provide_server_auth_snapshot(snapshot());
+            AuthContext::new()
+                .document_binding("document-nonce")
+                .unwrap()
+        });
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            assert!(
+                auth.admit_document_binding(&marker, "document-nonce")
+                    .is_none()
+            );
+            assert!(auth.get_token().is_none());
+        });
+        origin.cleanup();
     }
 
     #[test]

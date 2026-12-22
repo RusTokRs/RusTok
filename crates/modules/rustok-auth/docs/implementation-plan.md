@@ -473,7 +473,9 @@ perform a competing rotation or overwrite an explicit handler Set-Cookie.
 The shared provider attempts refresh instead of revocation on access expiry.
 Old native bare cookies require coordinated session revocation and new sign-in.
 Scoped proof, cookie admission, status and mock HTTP retry regressions are
-authored and unrun. Only native/SSR cryptographic dependencies are enabled.
+authored and unrun at that stage. Credential seed generation and recovery MAC
+remain native/SSR-only; the later hydrate document comparison uses public
+SHA-256/hex without either credential dependency.
 
 Direct Leptos CSR now uses the Auth-owned HttpOnly envelope with no
 JavaScript-readable secret storage. A shared exclusive Web Lock bounds
@@ -558,6 +560,14 @@ paths. Source regressions cover tenant mismatch, navigation admission,
 cookie precedence and scoped SSR render identity. A snapshot is not a
 validated backend principal and does not supply missing standalone runtime
 services.
+
+For the opt-in embedded Admin SSR/hydrate path, the Auth-owned document
+binding compares only verified direct projections with a per-document
+digest, not an access token or raw session lineage. The local observation
+captures one verified generation and retires on a projection mismatch.
+The host must independently verify cookie, native request authority,
+owner policy and revision; no protected SSR content or mounted browser
+handoff is certified by this contract.
 
 Remaining implementation: standalone Storefront runtime/tenant-policy composition,
 Next Storefront (currently observation-only, without its own refresh flow),
