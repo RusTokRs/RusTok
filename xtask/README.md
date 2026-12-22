@@ -465,6 +465,42 @@ scriptless Leptos document does not establish embedded hydration parity.
 Use `--next-admin-only` instead of `--leptos-admin` only for the narrower
 Next Admin live gate; it does not certify both hosts.
 
+### Mounted embedded Admin CSR acceptance (Linux)
+
+The current embedded Admin host serves a WASM CSR document at `/admin`.
+It is not the target SSR/hydrate document. For the focused browser fixture
+reuse the fresh generated workspace, add the existing Content capability
+to the selected manifest (required by the server's richtext-assets feature),
+set `embed_admin = true` and `embed_storefront = false`, and use the exact
+same manifest for both builds. Set `RUSTOK_MODULES_MANIFEST` to this snapshot.
+
+```bash
+cd "$work/ws"
+RUSTOK_ADMIN_ROUTE_BASE=/admin/ cargo build --offline --locked \
+  -p rustok-admin --bin rustok-admin --target wasm32-unknown-unknown \
+  --no-default-features --features csr
+npm ci --prefix apps/admin --offline --ignore-scripts --no-audit --no-fund
+python3 "$root/scripts/verify/prepare-scaffold-embedded-admin.py" \
+  --workspace "$PWD" --wasm "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/rustok-admin.wasm" \
+  --wasm-bindgen "$WASM_BINDGEN"
+cargo build --offline --locked -p rustok-server --bin rustok-server \
+  --no-default-features --features redis-cache,embed-admin,mod-translation,mod-scaffold_matrix_localized
+python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
+  --profile embedded-admin --workspace "$work/ws" \
+  --server "$CARGO_TARGET_DIR/debug/rustok-server" \
+  --manifest "$RUSTOK_MODULES_MANIFEST" --pg-bin "$PG_BIN" \
+  --next-dependencies "$root/apps/next-admin/node_modules" \
+  --chromium "$CHROMIUM" --log-dir "$work/embedded-admin-logs"
+```
+
+The bindgen CLI must match the generated workspace's lockfile exactly.
+The fixture asset staging uses the actual app binary, canonical document
+and CSS hook, but does not certify release Trunk/wasm-opt packaging. The
+test sends the fixture's tenant header to the loopback host, follows the
+real mounted browser routes and observes the selected GraphQL operation.
+It also exercises the same owner's existing native HTTP server functions
+separately; that is transport evidence, not proof of hydration.
+
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,
 the localized record admin API, CLI attachment, and selected distribution registration.

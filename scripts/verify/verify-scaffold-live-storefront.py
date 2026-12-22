@@ -49,14 +49,19 @@ def install_fixture(app, dependencies, profile):
         raise ValueError("Install the lockfile's Next dependencies inside the disposable app")
     tests = app / "tests/scaffold-matrix"
     tests.mkdir(exist_ok=True)
+    embedded = profile == "embedded-admin"
+    fixture = profile.replace("-", "_")
+    config = "playwright.scaffold-embedded-admin.config.ts" if embedded else "playwright.scaffold-live.config.ts"
+    spec = "live-embedded-admin.spec.ts" if embedded else "live.spec.ts"
     for source, destination in (
-        (f"live_{profile}.spec.ts.in", tests / "live.spec.ts"),
-        (f"live_{profile}.config.ts.in", app / "playwright.scaffold-live.config.ts"),
+        (f"live_{fixture}.spec.ts.in", tests / spec),
+        (f"live_{fixture}.config.ts.in", app / config),
     ):
         data = (FIXTURES / source).read_bytes()
         if destination.exists() and destination.read_bytes() != data:
             raise ValueError(f"Refusing to overwrite an unrelated fixture: {destination}")
         destination.write_bytes(data)
+    return config
 
 
 def tail(path):
@@ -110,11 +115,15 @@ def wait_projections(pg, env, pg_port):
 def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, profile="storefront", leptos_admin=None):
     if workspace == ROOT or not (workspace / "crates/modules" / OWNER / "rustok-module.toml").is_file():
         raise ValueError("Use a disposable workspace with the freshly scaffolded dual module")
-    selected = tomllib.loads(manifest.read_text())["modules"]
-    if {slug for slug, spec in selected.items() if not spec.get("required")} != {SLUG}:
-        raise ValueError("The test composition must select Core and only the generated owner")
-    app = workspace / ("apps/next-admin" if profile == "admin" else "apps/next-frontend")
-    install_fixture(app, dependencies, profile)
+    composition = tomllib.loads(manifest.read_text())
+    selected = composition["modules"]
+    extra = {SLUG, "content"} if profile == "embedded-admin" else {SLUG}
+    if {slug for slug, spec in selected.items() if not spec.get("required")} != extra:
+        raise ValueError("The test composition must select Core and the profile-specific owners")
+    if profile == "embedded-admin" and not composition["build"]["server"]["embed_admin"]:
+        raise ValueError("Embedded Admin verification requires the selected server mount")
+    app = workspace / ("apps/next-frontend" if profile == "storefront" else "apps/next-admin")
+    browser_config = install_fixture(app, dependencies, profile)
     log_dir.mkdir(parents=True, exist_ok=True)
     server_log = log_dir / "server.log"
     # Private material and the database live outside the source snapshot.
@@ -195,7 +204,7 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
                 if chromium:
                     browser_env["PLAYWRIGHT_CHROMIUM_EXECUTABLE"] = str(chromium)
                 run("node", app / "node_modules/@playwright/test/cli.js", "test",
-                    "--config=playwright.scaffold-live.config.ts", cwd=app, env=browser_env)
+                    f"--config={browser_config}", cwd=app, env=browser_env)
                 if profile == "storefront":
                     wait_projections(pg, sql_env, pg_port)
         except Exception:
@@ -225,7 +234,7 @@ def main():
     parser.add_argument("--next-dependencies", type=Path, required=True)
     parser.add_argument("--chromium", type=Path)
     parser.add_argument("--log-dir", type=Path, required=True)
-    parser.add_argument("--profile", choices=("storefront", "admin"), default="storefront")
+    parser.add_argument("--profile", choices=("storefront", "admin", "embedded-admin"), default="storefront")
     parser.add_argument("--leptos-admin", type=Path, help="Standalone native SSR Admin binary for the selected module")
     parser.add_argument("--next-admin-only", action="store_true", help="Run the narrower Next Admin live profile")
     args = parser.parse_args()

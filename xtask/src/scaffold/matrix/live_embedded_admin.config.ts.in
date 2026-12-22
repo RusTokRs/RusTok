@@ -1,0 +1,21 @@
+import { defineConfig, devices } from "@playwright/test";
+
+export default defineConfig({
+  testDir: "./tests/scaffold-matrix",
+  testMatch: "live-embedded-admin.spec.ts",
+  outputDir: "test-results/scaffold-embedded-admin",
+  workers: 1,
+  forbidOnly: true,
+  retries: 0,
+  timeout: 180_000,
+  expect: { timeout: 25_000 },
+  reporter: "list",
+  use: {
+    ...devices["Desktop Chrome"],
+    baseURL: process.env.RUSTOK_SCAFFOLD_LIVE_BACKEND_URL,
+    extraHTTPHeaders: { "X-Tenant-Slug": process.env.RUSTOK_SCAFFOLD_LIVE_TENANT! },
+    trace: "off",
+    screenshot: "off",
+    launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
+  },
+});

@@ -44,6 +44,16 @@ Next.js surfaces or native lifecycle admission.
 - holds a unified shell, navigation, RBAC-aware routing, and search entrypoint;
 - uses `apps/server` as the backend surface for GraphQL, Leptos `#[server]`, and related runtime APIs.
 
+The currently shipped embedded `/admin` host is a CSR/WASM document,
+not the target SSR/hydrate monolith: the server's Admin router serves the
+bundled index document, the native release planner selects `csr`, and the
+browser entry calls `mount_to_body`. The standalone SSR document deliberately
+omits `HydrationScripts` and uses the GraphQL transport for its native forms.
+The presence of the `hydrate` Cargo feature or mounted `/api/fn/*` handlers
+alone does not establish a hydrated document. Keep these observed profiles
+distinct from the accepted SSR/hydrate target in the
+[SSR-first ADR](../../../DECISIONS/2026-04-24-ssr-first-leptos-hosts-with-headless-parity.md).
+
 `apps/admin` must not become the owner of module business logic. If a module provides its own admin UI, that surface remains alongside the module and is connected via a manifest-driven contract.
 
 Unknown host routes and missing module registrations render their localized

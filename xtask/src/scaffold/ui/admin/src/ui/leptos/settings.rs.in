@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use leptos_ui_routing::mounted_href;
 use rustok_api::StaticTenantModuleView;
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_forms_leptos::{
@@ -66,7 +67,7 @@ pub(super) fn SettingsPage(locale: Option<String>, show_records: bool) -> impl I
                                     <SettingsForm initial=settings locale=locale reload=reload owner=owner principal=principal />
                                 }.into_any(),
                                 Some(_) => view! {
-                                    <a class="text-primary underline" href="/modules/__ROUTE__/settings/records">
+                                    <a class="text-primary underline" href=mounted_href("/modules/__ROUTE__/settings/records")>
                                         {t(locale.as_deref(), "settings-records-nav", "Record settings")}
                                     </a>
                                 }.into_any(),

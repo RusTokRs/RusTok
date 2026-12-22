@@ -493,6 +493,48 @@ standalone host emitted the existing enabled-module resource/Suspense
 warning; the embedded hydration gate remains open and must address or
 verify that behavior. Independent package lifecycle remains separate.
 
+**P7 embedded Admin CSR boundary, 2026-12-22.** Inspection of
+`build_admin_router`, the native release planner and the browser entry
+confirmed that the current embedded Admin is a CSR/WASM document served under
+`/admin`: the release selects `csr` and the browser uses `mount_to_body`.
+Standalone SSR deliberately omits hydration. The target SSR/hydrate
+document, nonce and client ownership tests remain open; the presence of
+native `/api/fn/*` handlers does not close them.
+
+The [embedded browser fixture procedure](../README.md#mounted-embedded-admin-csr-acceptance-linux)
+built the newly generated WASM and staged exact lock-matched
+wasm-bindgen 0.2.130 browser assets using the canonical index and CSS hook.
+A selected embedded Admin server including Content for richtext assets
+built and booted against a new PostgreSQL 18.7 owner. The first configured
+browser run needed the fixture's tenant header on the document itself.
+The corrected fixture logged in, edited and published through observed
+GraphQL, then called the actual native HTTP record endpoints with valid
+authority. The native read returned the same record as GraphQL; a native
+edit advanced the revision, a stale write and an unauthenticated read
+were refused, and the CSR browser read the updated title. The run then
+detected that the generated Settings link omitted the `/admin` mount.
+The generator now uses the existing `mounted_href` contract and the
+scaffold rendering test asserts it. A fresh CLI generation passed native
+architecture and publish metadata checks; all generated owner files were
+identical except the corrected Settings source. Scaffold tests passed
+96, two ignored. The corrected WASM was rebuilt from the exact regenerated
+owner source and staged in the same disposable workspace. The debug
+embedded server (SHA-256
+`9ed31b7996ac26d6fcd4563ffe7c03db22d152d5abacefebd42c9cfa39fdd5b0`)
+served the rebuilt assets (WASM SHA-256
+`add440fc588827fefd93afb55de18918f39451f3507cf50351997daa9f0c1217`);
+the native endpoint implementation and owner contract source files were
+byte-identical between generations, so the existing debug server binary
+was reused for the presentation-only correction.
+The final combined Chromium run passed 1/1 in 38.5 seconds (39.5 seconds
+total). In addition to the GraphQL/native transport and revision checks,
+the generated settings link stayed under `/admin`, the setting persisted
+with the next revision, Russian UI displayed the owner record after reload,
+and tenant disable/re-enable hid and restored it while the disabled native
+endpoint refused access. This is live embedded CSR and direct native
+HTTP evidence; neither the debug asset stage nor these calls certifies
+release packaging or a hydrated SSR document.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront

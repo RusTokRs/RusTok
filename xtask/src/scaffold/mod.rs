@@ -970,6 +970,9 @@ mod tests {
         assert!(planned(&leptos.join("records.rs")).contains("<RecordTable"));
         assert!(planned(&leptos.join("table.rs")).contains("<DataGrid"));
         assert!(planned(&leptos.join("settings.rs")).contains("client.save_settings("));
+        assert!(planned(&leptos.join("settings.rs")).contains(&format!(
+            "href=mounted_href(\"/modules/{route}/settings/records\")"
+        )));
         let next_table = planned(&next_package.join("src/components/record-table.tsx"));
         assert!(
             next_table.contains(
