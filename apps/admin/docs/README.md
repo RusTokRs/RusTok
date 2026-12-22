@@ -422,8 +422,15 @@ and wrap the entire read future, including owner authorization, instead of
 relying on a cloned Leptos request context as credential authority. The
 document continuation re-enters the original host scope for async resources
 and rejects results if authority changes. Actual mounted protected record
-rendering, owner-policy/revision freshness and browser marker admission
-remain separate acceptance work.
+rendering and owner-policy/revision freshness remain separate acceptance
+work. The embedded browser captures the HTML marker once, installs the
+canonical Auth provider under the bootstrap owner and observes its
+independent cold-session restoration via `DocumentAuthHandoff`. The
+nested App reuses that owner. A mismatch or subsequent generation/projection
+loss permanently retires the initial document; the ordinary fresh client
+route still uses the verified Auth/owner read path. The diagnostic body
+attribute is not admission for module data. The protected HTML still
+remains deferred until the separate policy/data handoff is available.
 
 The shared Auth UI native BFF retains a generation-bound proof seed in one
 HttpOnly refresh envelope, with bounded same-operation retry. Admin SSR

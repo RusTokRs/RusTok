@@ -15,16 +15,59 @@ use crate::{Locale, app::App};
 pub struct InitialLocale(pub Locale);
 
 #[component]
-pub fn HydrationApp(login_document: bool, locale: Locale) -> impl IntoView {
+pub fn HydrationApp(
+    login_document: bool,
+    locale: Locale,
+    #[prop(optional_no_strip)] document_binding: Option<String>,
+) -> impl IntoView {
     provide_context(AdminRouteMount("/admin"));
     provide_context(InitialLocale(locale));
     provide_context(UiTransportPath::NativeServer);
+
+    #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+    if !login_document && let Some(marker) = document_binding.as_deref() {
+        use rustok_auth_ui::ui::leptos::{
+            DocumentAuthHandoff, DocumentAuthHandoffStatus, provide_auth_context,
+        };
+        // One canonical Auth owner, shared by the subsequently mounted App.
+        // The handoff observes this owner; it never implements a cookie
+        // exchange or derives authority from the marker.
+        let auth = provide_auth_context(None);
+        let nonce = use_context::<rustok_ui_core::UiCspNonce>();
+        let handoff = DocumentAuthHandoff::start(
+            auth,
+            marker,
+            nonce.as_ref().map_or("", |nonce| nonce.as_str()),
+        );
+        provide_context(handoff.clone());
+        // Diagnostic only. Protected data consumers must use the live
+        // handoff, not this attribute, and independently compare policy/data.
+        Effect::new(move |_| {
+            let status = match handoff.status() {
+                DocumentAuthHandoffStatus::Pending => "pending",
+                DocumentAuthHandoffStatus::Admitted => "admitted",
+                DocumentAuthHandoffStatus::Retired => "retired",
+            };
+            if let Some(body) = web_sys::window()
+                .and_then(|window| window.document())
+                .and_then(|document| document.body())
+                && body
+                    .set_attribute("data-rustok-admin-document-auth", status)
+                    .is_err()
+            {
+                tracing::debug!("Admin document comparison diagnostic unavailable");
+            }
+        });
+    }
+    #[cfg(not(all(feature = "hydrate", target_arch = "wasm32")))]
+    let _ = document_binding;
 
     let ready = RwSignal::new(login_document);
     let interactive = RwSignal::new(false);
     #[cfg(target_arch = "wasm32")]
     // The first browser render must match the server's non-secret shell.
-    // Auth restore runs inside App only after Leptos has hydrated that shell.
+    // The marker observer may start the canonical owner above; App reuses
+    // it after hydrating the shell. Without a marker App starts its usual owner.
     Effect::new(move |_| {
         ready.set(true);
         interactive.set(true);

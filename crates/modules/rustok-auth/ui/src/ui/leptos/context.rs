@@ -2004,6 +2004,58 @@ mod tests {
 
     #[cfg(any(feature = "ssr", feature = "hydrate"))]
     #[test]
+    fn document_handoff_is_one_shot_after_the_initial_owner_settles() {
+        use super::super::document::tests::snapshot;
+        use super::super::document::{DocumentAuthHandoff, DocumentAuthHandoffStatus as Status};
+        let owner = Owner::new();
+        owner.with(|| {
+            storage::provide_server_auth_snapshot(snapshot());
+            let auth = AuthContext::new();
+            let marker = auth.document_binding("document-nonce").unwrap();
+            auth.scope.update(|scope| assert!(scope.begin()));
+            let handoff =
+                DocumentAuthHandoff::start(auth.clone(), marker.as_str(), "document-nonce");
+            handoff.observe();
+            assert_eq!(handoff.status(), Status::Pending);
+            assert!(handoff.admission().is_none());
+            auth.scope.update(|scope| scope.finish(true));
+            handoff.observe();
+            assert_eq!(handoff.status(), Status::Admitted);
+            let admitted = handoff.admission().unwrap();
+
+            let mismatch = DocumentAuthHandoff::start(auth.clone(), marker.as_str(), "wrong-nonce");
+            mismatch.observe();
+            assert_eq!(mismatch.status(), Status::Retired);
+            let malformed = DocumentAuthHandoff::start(auth.clone(), "invalid", "document-nonce");
+            malformed.observe();
+            assert_eq!(malformed.status(), Status::Retired);
+
+            let policy_refused =
+                DocumentAuthHandoff::start(auth.clone(), marker.as_str(), "document-nonce");
+            policy_refused.observe();
+            let previously_matched = policy_refused.admission().unwrap();
+            policy_refused.retire();
+            assert!(!previously_matched.is_current());
+            policy_refused.observe();
+            assert_eq!(policy_refused.status(), Status::Retired);
+            assert!(policy_refused.admission().is_none());
+
+            auth.scope.update(|scope| assert!(scope.begin()));
+            assert_eq!(handoff.status(), Status::Retired);
+            assert!(!admitted.is_current());
+            handoff.observe();
+            auth.scope.update(|scope| scope.finish(true));
+            assert_eq!(auth.document_binding("document-nonce"), Some(marker));
+            handoff.observe();
+            mismatch.observe();
+            assert_eq!(handoff.status(), Status::Retired);
+            assert!(handoff.admission().is_none());
+            assert_eq!(mismatch.status(), Status::Retired);
+        });
+    }
+
+    #[cfg(any(feature = "ssr", feature = "hydrate"))]
+    #[test]
     fn document_admission_retires_when_user_projection_changes_even_without_new_generation() {
         use super::super::document::tests::snapshot;
         let owner = Owner::new();

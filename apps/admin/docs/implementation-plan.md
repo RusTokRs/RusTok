@@ -154,8 +154,15 @@ display text or lifecycle correlation.
   wraps the generated record/list/settings and host navigation reads,
   restoring and revalidating the originally admitted request for
   asynchronously spawned resources. Mounted protected SSR owner content,
-  owner policy/revision freshness, browser marker admission and handoff
-  acceptance remain; then verify release assets and retry/replica behavior.
+  owner policy/revision freshness and protected-data handoff acceptance
+  remain. The embedded browser now consumes the comparison marker via
+  the same canonical Auth owner, admitting only one settled generation and
+  retiring it on mismatch or subsequent invalidation. Mounted PostgreSQL
+  and Chromium acceptance passed with one independent cookie restore,
+  real same-actor session replacement during bootstrap, subsequent new
+  document admission and sign-out retirement; guest hydration and native
+  generated-owner operations remain green. Verify protected owner data
+  separately; then verify release assets and retry/replica behavior.
   Keep the scriptless standalone and CSR paths independently available.
 
 - Complete standalone SSR delivery of native Search document execution and

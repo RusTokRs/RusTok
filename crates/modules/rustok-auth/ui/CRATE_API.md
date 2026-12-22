@@ -50,6 +50,14 @@ Leptos authentication context, protected route wrappers, BFF cookie management, 
   and independently recheck module admission, record revision and native
   request authority. No token, raw session UUID or profile travels in the
   marker. This does not itself render or hydrate a protected document.
+- Browser hosts use `DocumentAuthHandoff::start(auth, marker, nonce)` under
+  the owner of the canonical Auth provider. It observes (does not initiate)
+  restoration, attempts the comparison only when the owner settles, and
+  supplies `Pending`, `Admitted` or terminal `Retired` status.
+  `admission()` returns the still-current observation, checking the live
+  scope even before the next reactive tick. `retire()` also permanently
+  discards it on a separate owner-policy/data mismatch. The same document
+  cannot admit again after a later valid credential transition.
 
 ### Reactive Hooks
 - `use_auth() -> AuthContext`: retrieves the complete reactive authentication context.

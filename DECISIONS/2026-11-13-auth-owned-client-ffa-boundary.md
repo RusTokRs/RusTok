@@ -152,8 +152,12 @@ verifies the cookie through its existing provider before comparing the
 marker. A successful comparison captures the exact local Auth generation.
 The initial HTML/data must be discarded on the first mismatch, disposed
 scope, or owner-policy/revision invalidation; a retired observation cannot
-be reactivated. The host must not re-admit discarded initial data. This
-comparison does not authorize actions or replace current native request
+be reactivated. The host must not re-admit discarded initial data. The Auth-owned
+`DocumentAuthHandoff` observes the existing provider's settled initial
+restore once, exposes the still-current local observation and permanently
+retires on mismatch or a subsequent generation/projection change. It
+does not start its own restoration or read browser storage for identity.
+This comparison does not authorize actions or replace current native request
 authority, module admission, or record freshness checks. It is not a
 license to expose unauthenticated HTML or persist data in browser storage.
 Keep protected documents private/no-store and ensure a noninteractive

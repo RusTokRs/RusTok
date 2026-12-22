@@ -60,7 +60,9 @@ rotated cookie still returns when the exchange completed and the document
 response can be returned. It is
 private/no-store. The existing CSP nonce and Auth document binding permit
 only the opaque comparison marker in this stage. No protected owner
-record rendering or browser admission of SSR data is enabled yet.
+record rendering or browser reuse of SSR data is enabled yet. The browser
+consumes the Auth comparison marker through the independently restored
+provider; actual owner policy and data-revision handoff remain required.
 The host publishes the shared server-only
 `rustok_api::request::NativeReadAuthority` after canonical native POST
 admission or after exact embedded document projection admission. Leptos

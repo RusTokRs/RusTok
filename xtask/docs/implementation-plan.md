@@ -733,6 +733,52 @@ pre-existing Commerce Shipping `error.retryable` mapping discrepancy, which
 is outside this slice. This is not a new mounted PostgreSQL or protected
 browser-hydration run.
 
+**P7 browser document Auth handoff, 2026-12-22.** The server's
+nonce-bound Auth marker now has an actual browser consumer. The
+Auth-owned `DocumentAuthHandoff` observes the canonical bootstrap provider
+after independent cookie restoration. The nested interactive App reuses
+that provider. Pending restoration is not admission; comparison occurs
+only at a settled initial observation. Failure/mismatch or subsequent
+scope generation/projection invalidation permanently retires the handoff,
+and owner-policy/data consumers can retire it explicitly. A later valid
+credential may fetch fresh owner data but cannot revive data from the old
+document. Malformed markers refuse. The body diagnostic indicates only
+the comparison result and is never an authorization input.
+
+The Auth owner tests passed 89/89 (SSR) with 4/4 external consumers and
+61/61 default with 2/2 consumers. This includes a real one-shot pending
+transition, admission, explicit policy retirement, malformed/wrong-nonce
+refusal and later generation retirement/reappearance. The generated
+embedded hydration WASM library compiled with the current Auth owner and
+initial document bootstrap. Its diagnostic run against the previously
+accepted native document host (PostgreSQL 18.7, Chromium) passed 1/1
+(40.1 seconds), including one browser refresh, guest DOM identity,
+real same-actor cookie lineage replacement while the bundle was paused,
+terminal retirement followed by fresh authorized native reads, admission
+of a genuinely new document, and sign-out invalidation. A clean current native host rebuild with both scaffold
+profiles generated and only the local-record owner selected passed the same
+live PostgreSQL 18.7 / Chromium scenario 1/1 (32.3 seconds; 32.9 total).
+The current `NativeReadScope`-wrapped list/detail and existing native
+edit/publication and module disable/recovery all passed. Both builds used
+the actual generated owner without manual edits. The debug server SHA-256
+was `6c1c2066302aed222a346cfa9a8314bf46889e2f90b9a562ec1137a68a4adfe0`
+and staged hydration WASM SHA-256 was
+`e88e1f84981be2e4f20d611b119967d32429b85b5ee73245a813beca651ba763`.
+The shared Cargo target initially reused a stale API artifact from an
+older generated workspace; a targeted clean of API/Auth UI artifacts and
+rebuild corrected the verification input. One initial live attempt
+refused the bootstrap toggle while the durable RBAC generation watchdog
+invalidated its snapshot, before hydration. A new disposable database and
+complete scenario passed; no mutation retry or weakened authorization was
+introduced. Docs, ADR, FFA, dependency guard and CodeGraph call-path
+checks passed. The protected SSR record content remains
+deferred: the next handoff must compare the exact revisioned Modules
+policy and owner read projection (record/list identity, membership,
+order, locale and revisions), and may hydrate the protected DOM only
+after those checks. A successful Auth comparison alone does not permit
+reuse of protected initial data. This is a prerequisite of P7, not a
+claim that protected record hydration has been completed.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront

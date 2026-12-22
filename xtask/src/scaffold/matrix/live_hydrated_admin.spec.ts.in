@@ -309,13 +309,62 @@ test("embedded native document authority, active Auth projection, guest hydratio
   expect(html).not.toMatch(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/);
   expect(protectedDocument.headers()["cache-control"]).toContain("no-store");
 
+  const refreshRequests = () => native.filter(path => path === "/api/fn/auth/refresh-token").length;
+  const beforeRestore = refreshRequests();
   const navigation = await page.goto(route);
   expect(navigation?.status()).toBe(200);
   await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-binding", /^[a-f0-9]{64}$/);
   expect(await page.locator("body").getAttribute("data-rustok-admin-document-binding")).not.toBe(html.match(marker)?.[1]);
   await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrated", "true");
+  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-auth", "admitted");
   await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
+  expect(refreshRequests() - beforeRestore).toBe(1);
   expect(native.some(path => path.endsWith("/admin/records"))).toBe(true);
+
+  // The actual SSR marker was issued for the preceding direct lineage.
+  // Pause the browser's bundle, replace only the HttpOnly cookie through
+  // a real new same-actor login, then allow independent cold restoration.
+  // A valid but different session must permanently retire this document
+  // observation; the normal fresh native route remains available.
+  let resume!: () => void;
+  const pendingAssets = new Promise<void>(resolve => { resume = resolve; });
+  await page.route("**/admin/pkg/**", async route => { await pendingAssets; await route.continue(); });
+  try {
+    const stale = await page.goto(route, { waitUntil: "commit" });
+    expect(stale?.status()).toBe(200);
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-binding", /^[a-f0-9]{64}$/);
+    const staleMarker = await page.locator("body").getAttribute("data-rustok-admin-document-binding");
+    await expect(page.locator("body")).not.toHaveAttribute("data-rustok-admin-hydrated", "true");
+    const replacement = await page.request.post("/api/fn/auth/sign-in", {
+      form: { email, password, tenant },
+      headers: { "Sec-Fetch-Site": "same-origin", Accept: "application/json" },
+    });
+    expect(replacement.ok()).toBe(true);
+    const replacementReceipt = await replacement.json() as NativeReceipt;
+    const lineage = (access: string) => JSON.parse(Buffer.from(access.split(".")[1], "base64url").toString("utf8")).session_id;
+    expect(replacementReceipt.user.id === bff!.user.id).toBe(true);
+    expect(lineage(replacementReceipt.session.token) !== lineage(bff!.session.token)).toBe(true);
+    const beforeReplacementRestore = refreshRequests();
+    const beforeReplacementReads = native.filter(path => path.endsWith("/admin/records")).length;
+    resume();
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrated", "true");
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-auth", "retired");
+    await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
+    expect(refreshRequests() - beforeReplacementRestore).toBe(1);
+    expect(native.filter(path => path.endsWith("/admin/records")).length > beforeReplacementReads).toBe(true);
+    expect(await page.locator("body").getAttribute("data-rustok-admin-document-binding")).toBe(staleMarker);
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-auth", "retired");
+  } finally {
+    resume();
+    await page.unroute("**/admin/pkg/**");
+  }
+  // A genuinely new document may match its own marker and new lineage.
+  const beforeNewDocument = refreshRequests();
+  await page.reload();
+  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-auth", "admitted");
+  await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
+  expect(refreshRequests() - beforeNewDocument).toBe(1);
+  console.log("Browser Auth independently matched a document, retired a same-actor replaced lineage, and admitted only a new document");
   await page.getByRole("button", { name: "Edit " + primaryTitle, exact: true }).click();
   await expect(page.getByLabel("Title", { exact: true })).toHaveValue(primaryTitle);
   await page.getByLabel("Title", { exact: true }).fill(revisedTitle);
@@ -348,6 +397,7 @@ test("embedded native document authority, active Auth projection, guest hydratio
   await page.locator("details").filter({ hasText: "Sign out" }).locator("summary").click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect.poll(async () => (await cookie()) === undefined).toBe(true);
+  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-auth", "retired");
   const revoked = await page.request.get(route, {
     headers: { ...navigationHeaders, Cookie: cookieName + "=" + alive!.value },
   });
@@ -357,5 +407,5 @@ test("embedded native document authority, active Auth projection, guest hydratio
   expect(revokedHtml).not.toContain(revisedTitle);
   expect(revoked.headersArray().filter(h => h.name.toLowerCase() === "set-cookie").some(h => h.value.startsWith(cookieName + "="))).toBe(false);
   expect(browserErrors).toEqual([]);
-  console.log("Native SSR document authority, private marker, exclusion and revoked-cookie denial verified; native browser owner operations passed; protected data deliberately deferred");
+  console.log("Native SSR authority, independent browser marker admission and terminal retirement verified; protected data deliberately deferred");
 });

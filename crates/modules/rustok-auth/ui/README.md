@@ -90,6 +90,16 @@ rather than re-admit it and must retire it independently on owner policy or
 revision invalidation. Do not serialize the admission or store the marker.
 The contract uses only public comparison hashing in hydrate; SSR-only cookie
 seed, MAC and credential-generation logic remain server-side.
+The browser host uses the Auth-owned `DocumentAuthHandoff` under the same
+provider as its interactive App. The observer waits for initial restoration
+to settle, then accepts or permanently retires the document exactly once;
+after admission, a scope generation or projection change retires it even if
+a later valid observation looks identical. A malformed marker is retired
+without attempting comparison. The host can explicitly retire on a module
+policy or data-revision mismatch. It never grants access or initiates a
+second cookie restore. The admission itself, not a DOM diagnostic, is the
+comparison evidence.
+
 This is the Auth prerequisite, not embedded protected-document acceptance.
 
 ## Client auth scope and outstanding verification

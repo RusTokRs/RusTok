@@ -64,9 +64,14 @@ pub fn hydrate() -> Result<(), wasm_bindgen::JsValue> {
             .and_then(|root| root.get_attribute("lang"))
             .as_deref(),
     );
+    // Capture only the document-specific marker. The existing browser Auth
+    // owner must verify the cookie independently before it can match.
+    let document_binding = (!login_document)
+        .then(|| body.get_attribute("data-rustok-admin-document-binding"))
+        .flatten();
     leptos::mount::hydrate_body(move || {
         provide_context(nonce);
-        view! { <crate::app::hydration::HydrationApp login_document=login_document locale=locale/> }
+        view! { <crate::app::hydration::HydrationApp login_document=login_document locale=locale document_binding=document_binding/> }
     });
     body.set_attribute("data-rustok-admin-hydrated", "true")?;
     Ok(())

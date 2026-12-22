@@ -123,6 +123,120 @@ impl DocumentAuthAdmission {
     }
 }
 
+/// The one-shot browser decision for an initial document. This says only
+/// whether the Auth projection matched; it does not admit any owner data.
+#[cfg(any(test, target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentAuthHandoffStatus {
+    Pending,
+    Admitted,
+    Retired,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+#[derive(Clone)]
+enum HandoffState {
+    Pending,
+    Admitted(std::sync::Arc<DocumentAuthAdmission>),
+    Retired,
+}
+
+/// Document-local observation owned by the existing Auth provider. A failed
+/// or subsequently invalidated handoff is terminal: a later matching Auth
+/// generation can fetch new data, but cannot reactivate the initial document.
+#[cfg(any(test, target_arch = "wasm32"))]
+#[derive(Clone)]
+pub struct DocumentAuthHandoff {
+    auth: AuthContext,
+    expected: Option<DocumentAuthBinding>,
+    nonce: String,
+    state: RwSignal<HandoffState>,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl DocumentAuthHandoff {
+    /// Start observing under the document's owner after installing the
+    /// canonical Auth provider. No credential restore is initiated here.
+    pub fn start(auth: AuthContext, marker: &str, nonce: &str) -> Self {
+        let expected = DocumentAuthBinding::parse(marker);
+        let state = RwSignal::new(if expected.is_some() {
+            HandoffState::Pending
+        } else {
+            HandoffState::Retired
+        });
+        let handoff = Self {
+            auth,
+            expected,
+            nonce: nonce.to_owned(),
+            state,
+        };
+        #[cfg(target_arch = "wasm32")]
+        {
+            let observe = handoff.clone();
+            Effect::new(move |_| observe.observe());
+            let retire = handoff.clone();
+            on_cleanup(move || retire.retire());
+        }
+        handoff
+    }
+
+    /// Keep the terminal decision in the owner, not in an HTML attribute.
+    pub(super) fn observe(&self) {
+        let Some(state) = self.state.try_get_untracked() else {
+            return;
+        };
+        match state {
+            HandoffState::Pending => {
+                if self.auth.protected_route_status() == ProtectedRouteStatus::Checking {
+                    return;
+                }
+                let admission = self
+                    .expected
+                    .as_ref()
+                    .and_then(|expected| self.auth.admit_document_binding(expected, &self.nonce));
+                self.state.set(match admission {
+                    Some(admission) => HandoffState::Admitted(std::sync::Arc::new(admission)),
+                    None => HandoffState::Retired,
+                });
+            }
+            HandoffState::Admitted(admission) if !admission.is_current() => self.retire(),
+            _ => {}
+        }
+    }
+
+    /// Compare the live Auth generation even before the next reactive tick.
+    /// No consumer may infer admission from the diagnostic DOM or store it.
+    pub fn status(&self) -> DocumentAuthHandoffStatus {
+        match self.state.try_get() {
+            Some(HandoffState::Pending) => DocumentAuthHandoffStatus::Pending,
+            Some(HandoffState::Admitted(admission)) if admission.is_current() => {
+                DocumentAuthHandoffStatus::Admitted
+            }
+            _ => DocumentAuthHandoffStatus::Retired,
+        }
+    }
+
+    /// The matching Auth observation, not permission to reuse owner records.
+    /// Fresh owner policy and data revisions still need separate admission.
+    pub fn admission(&self) -> Option<std::sync::Arc<DocumentAuthAdmission>> {
+        match self.state.try_get() {
+            Some(HandoffState::Admitted(admission)) if admission.is_current() => Some(admission),
+            _ => None,
+        }
+    }
+
+    /// Retire the document observation on owner policy/data mismatch too.
+    /// Do not log out, change credentials, or retry initial-data admission.
+    pub fn retire(&self) {
+        if let Some(HandoffState::Admitted(admission)) = self.state.try_get_untracked() {
+            admission.retire();
+        }
+        let _ = self
+            .state
+            .try_update(|state| *state = HandoffState::Retired);
+    }
+}
+
 impl AuthContext {
     /// Compute the comparison value from the existing verified provider.
     /// The SSR host must supply its server-verified request snapshot and its
