@@ -1,4 +1,4 @@
-use super::options::ScaffoldOptions;
+use super::{options::ScaffoldOptions, registration_toml::migration_feature};
 use anyhow::{Context, Result};
 use std::{fs, path::Path};
 use syn::{
@@ -19,7 +19,7 @@ pub(super) fn register_migration(root: &Path, opts: &ScaffoldOptions, pascal: &s
     anyhow::ensure!(
         !entries
             .iter()
-            .any(|entry| migration_owner(entry).is_some_and(|(name, _)| name == owner.as_str())),
+            .any(|entry| migration_owner(entry).is_some_and(|(name, _, _)| name == owner.as_str())),
         "Migration source for '{}' is already registered",
         opts.slug,
     );
@@ -47,7 +47,9 @@ pub(super) fn register_migration(root: &Path, opts: &ScaffoldOptions, pascal: &s
     } else {
         "\n"
     };
-    let addition = format!("{indent}    {call},{eol}");
+    let schema = migration_feature(opts);
+    let addition =
+        format!("{indent}    #[cfg(feature = \"{schema}\")]{eol}{indent}    {call},{eol}");
     source.insert_str(line_start, &addition);
     fs::write(path, source)?;
     Ok(())
@@ -58,14 +60,15 @@ pub(super) fn validate_migration(root: &Path, opts: &ScaffoldOptions, pascal: &s
     let (_, entries) = migration_entries(&file)?;
     let owner = opts.crate_name().replace('-', "_");
     let expected = format!("{pascal}Module");
+    let schema = migration_feature(opts);
     let matching = entries
         .iter()
         .filter_map(migration_owner)
-        .filter(|(name, _)| *name == owner.as_str());
+        .filter(|(name, _, _)| *name == owner.as_str());
     anyhow::ensure!(
         matching
-            .map(|(_, module)| module.to_string())
-            .eq([expected]),
+            .map(|(_, module, attrs)| (module.to_string(), exact_feature_guard(attrs, &schema)))
+            .eq([(expected, true)]),
         "Incomplete migration source registration for '{}'",
         opts.slug
     );
@@ -108,14 +111,18 @@ fn migration_entries(file: &syn::File) -> Result<(&syn::Macro, Punctuated<Expr, 
     ))
 }
 
-fn migration_owner(entry: &Expr) -> Option<(&syn::Ident, &syn::Ident)> {
+fn exact_feature_guard(attrs: &[syn::Attribute], feature: &str) -> bool {
+    matches!(attrs, [attr] if attr.path().is_ident("cfg") &&
+        attr.parse_args::<Meta>().is_ok_and(|meta| matches!(meta,
+            Meta::NameValue(value) if value.path.is_ident("feature")
+            && matches!(&value.value, Expr::Lit(lit) if matches!(&lit.lit, Lit::Str(name) if name.value() == feature)))))
+}
+
+fn migration_owner(entry: &Expr) -> Option<(&syn::Ident, &syn::Ident, &[syn::Attribute])> {
     let Expr::Call(call) = entry else {
         return None;
     };
-    if !call.attrs.is_empty()
-        || !is_path(&call.func, &["super", "ModuleMigrationSource", "new"])
-        || call.args.len() != 1
-    {
+    if !is_path(&call.func, &["super", "ModuleMigrationSource", "new"]) || call.args.len() != 1 {
         return None;
     }
     let Expr::Reference(reference) = &call.args[0] else {
@@ -128,7 +135,7 @@ fn migration_owner(entry: &Expr) -> Option<(&syn::Ident, &syn::Ident)> {
         return None;
     }
     let mut parts = path.path.segments.iter();
-    Some((&parts.next()?.ident, &parts.next()?.ident))
+    Some((&parts.next()?.ident, &parts.next()?.ident, &call.attrs))
 }
 
 pub(super) fn register(root: &Path, opts: &ScaffoldOptions, pascal: &str) -> Result<()> {

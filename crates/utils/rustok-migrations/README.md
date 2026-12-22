@@ -40,8 +40,13 @@ ordering.
   contributes directly through `FlexModule` with all nine migrations, dependency
   and safety metadata. Its shared generation DDL remains in the Flex module
   and its historical foundation schema is still required by donor migrations.
-- The wired persisted scaffold adds its owner to the same `composition` used
-  by the server and CLI. Media and Profiles also provide their historical
+- The wired persisted scaffold declares a dedicated `<module>-schema`
+  feature depending on `composition-base` and the owner package. Its
+  migration source is guarded by that exact feature, the generated server
+  `mod-<slug>` feature forwards it, and the historical full `composition`
+  includes it. A scoped build can omit the owner without an unresolved
+  migration reference. The CLI's full migration inventory retains the added
+  owner. Media and Profiles also provide their historical
   inventory via owner-local `migrations` features, without linking Media
   processing, Profiles presentation or their domain runtime adapters.
   The migration plan remains independent of per-tenant

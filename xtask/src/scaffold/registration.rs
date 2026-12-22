@@ -360,19 +360,29 @@ fn validate_registration(
             let manifest = read_toml(root, MIGRATIONS)?;
             let dependency = &manifest["dependencies"][&name];
             let edge = format!("dep:{name}");
+            let schema = registration_toml::migration_feature(opts);
             require(
                 dependency.get("workspace").and_then(toml::Value::as_bool) == Some(true)
                     && dependency.get("optional").and_then(toml::Value::as_bool) == Some(true)
+                    && manifest["features"][&schema]
+                        .as_array()
+                        .is_some_and(|edges| {
+                            edges
+                                .iter()
+                                .map(toml::Value::as_str)
+                                .eq([Some("composition-base"), Some(edge.as_str())])
+                        })
                     && manifest["features"]["composition"]
                         .as_array()
                         .is_some_and(|edges| {
                             edges
                                 .iter()
-                                .filter(|value| value.as_str() == Some(&edge))
+                                .filter(|value| value.as_str() == Some(&schema))
                                 .count()
                                 == 1
+                                && !edges.iter().any(|value| value.as_str() == Some(&edge))
                         }),
-                "composed migration dependency",
+                "selected and composed migration dependency",
             )?;
             registration_rust::validate_migration(root, opts, pascal)?;
         }

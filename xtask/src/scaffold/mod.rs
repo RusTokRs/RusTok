@@ -825,18 +825,72 @@ mod tests {
             file.path
                 .ends_with("m20990101_000007_create_example_records.rs")
         }));
-        assert!(plan.iter().any(|file| {
-            file.path == source
-                && file
-                    .content
-                    .contains("ModuleMigrationSource::new(&rustok_example::ExampleModule)")
-        }));
+        let original_migration_source = fs::read(&source).unwrap();
+        let migrated_source = &plan
+            .iter()
+            .find(|file| file.path == source)
+            .unwrap()
+            .content;
+        assert!(migrated_source.contains(
+            "#[cfg(feature = \"example-schema\")]\n            super::ModuleMigrationSource::new(&rustok_example::ExampleModule)"
+        ));
+        let migrations: toml::Value = toml::from_str(
+            &plan
+                .iter()
+                .find(|file| file.path == manifest)
+                .unwrap()
+                .content,
+        )
+        .unwrap();
+        let features = &migrations["features"];
+        assert_eq!(
+            features["example-schema"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(toml::Value::as_str)
+                .collect::<Vec<_>>(),
+            [Some("composition-base"), Some("dep:rustok-example")]
+        );
+        let composition = features["composition"].as_array().unwrap();
         assert!(
-            plan.iter().any(
-                |file| file.path == manifest && file.content.contains("\"dep:rustok-example\"")
-            )
+            composition
+                .iter()
+                .any(|value| value.as_str() == Some("example-schema"))
+        );
+        assert!(
+            !composition
+                .iter()
+                .any(|value| value.as_str() == Some("dep:rustok-example"))
+        );
+        let server: toml::Value = toml::from_str(
+            &plan
+                .iter()
+                .find(|file| file.path == root.join(super::registration_toml::SERVER))
+                .unwrap()
+                .content,
+        )
+        .unwrap();
+        assert!(
+            server["features"]["mod-example"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value.as_str() == Some("rustok-migrations/example-schema"))
         );
 
+        // The validator must reject an unguarded registration rather than
+        // accepting a source that only compiles with the full composition.
+        fs::write(
+            &source,
+            migrated_source.replace("#[cfg(feature = \"example-schema\")]", ""),
+        )
+        .unwrap();
+        assert!(super::registration_rust::validate_migration(&root, &opts, "Example").is_err());
+        fs::write(&source, migrated_source).unwrap();
+        assert!(super::registration_rust::validate_migration(&root, &opts, "Example").is_ok());
+
+        fs::write(&source, original_migration_source).unwrap();
         opts.skip_server_wire = true;
         let plan = build_scaffold_plan(&root, &owner, &opts, "Example").unwrap();
         assert!(

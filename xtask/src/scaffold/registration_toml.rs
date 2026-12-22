@@ -12,6 +12,10 @@ pub(super) const MIGRATIONS: &str = "crates/utils/rustok-migrations/Cargo.toml";
 pub(super) const UDEPS_NORMAL: &[&str] =
     &["package", "metadata", "cargo-udeps", "ignore", "normal"];
 
+pub(super) fn migration_feature(opts: &ScaffoldOptions) -> String {
+    format!("{}-schema", opts.kebab_name())
+}
+
 pub(super) fn module_feature_edges(opts: &ScaffoldOptions, relative: &str) -> Vec<String> {
     let name = opts.crate_name();
     let mut edges = vec![format!("dep:{name}")];
@@ -19,6 +23,9 @@ pub(super) fn module_feature_edges(opts: &ScaffoldOptions, relative: &str) -> Ve
         edges.push(format!("rustok-distribution/mod-{}", opts.slug));
         if opts.has_graphql() {
             edges.push(format!("{name}/graphql"));
+        }
+        if opts.entity.is_some() {
+            edges.push(format!("rustok-migrations/{}", migration_feature(opts)));
         }
         if opts.has_publication() && opts.has_fba_service() {
             edges.push(format!("{name}/grpc-client"));
@@ -188,7 +195,12 @@ pub(super) fn register(root: &Path, workspace_root: &Path, opts: &ScaffoldOption
                         ("optional", Value::from(true)),
                     ]),
                 )?;
-                editor.append(&["features", "composition"], &[format!("dep:{name}")])
+                let schema = migration_feature(opts);
+                let edges = ["composition-base".to_string(), format!("dep:{name}")]
+                    .into_iter()
+                    .collect::<toml_edit::Array>();
+                editor.insert(&["features"], &schema, &Value::Array(edges))?;
+                editor.append(&["features", "composition"], &[schema])
             })?;
         }
     }

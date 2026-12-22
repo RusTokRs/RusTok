@@ -404,6 +404,23 @@ with an invalid-locale error; that host-level routing defect is separate from
 the generated module reads and remains open. Mounted Leptos and Next against
 the same live owner/PostgreSQL and hydration parity remain outstanding.
 
+**P7 reduced native composition migration registration, 2026-12-22.**
+Building a fresh dual module with the selected server feature and without
+default features exposed an unresolved migration-owner reference: the
+generator had appended an unconditional source and activated the dependency
+only in full `composition`. Persisted wired modules now generate a dedicated
+`<module>-schema` feature, gate the migration source on it, forward it
+through the server's `mod-<slug>` feature and include it in full composition.
+Private unwired profiles remain unchanged. The generator validator rejects
+a missing or incorrect cfg guard. A fresh generation from the corrected
+templates passed the matching alias previews, architecture and metadata
+validation; 96 scaffold tests passed (2 ignored). The reduced migration
+dependency tree omitted the generated owner for `composition-base` and
+included it only when its schema feature was selected. The corrected owner,
+migration crate and storefront compiled in the selected server build;
+full server link and the mounted live PostgreSQL browser scenario remain
+pending. No owner migration history or product functionality was changed.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront
