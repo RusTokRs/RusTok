@@ -91,11 +91,77 @@ async function currentRecord(id: string): Promise<RecordView> {
   )).scaffoldMatrixLocalizedAdminRecord;
 }
 
-test("embedded guest document hydrates its SSR DOM and admits native owner writes after browser Auth", async ({ page }) => {
+type AuthProjection = { id: string; email: string; name: string | null; role: string; permissions: string[] };
+type RestReceipt = { access_token: string; refresh_token: string; user: AuthProjection };
+type CookieReceipt = { access_token: string; user: AuthProjection };
+type GraphqlReceipt = { accessToken: string; refreshToken: string; user: AuthProjection };
+type NativeReceipt = { session: { token: string }; user: AuthProjection };
+
+async function assertActiveProjection(access: string, published: AuthProjection) {
+  let profile: AuthProjection | undefined;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const response = await fetch(new URL("/api/auth/me", backend), {
+      headers: { "X-Tenant-Slug": tenant, Authorization: "Bearer " + access },
+      redirect: "error",
+    });
+    if (response.status === 503 && attempt < 9) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      continue;
+    }
+    expect(response.status).toBe(200);
+    profile = await response.json() as AuthProjection;
+    break;
+  }
+  expect(profile).toBeDefined();
+  expect(published.id).toBe(profile!.id);
+  expect(published.email).toBe(profile!.email);
+  expect(published.name).toBe(profile!.name);
+  expect(published.role).toBe(profile!.role);
+  expect([...published.permissions].sort()).toEqual([...profile!.permissions].sort());
+  // Neither Blog nor Forum is selected in this reduced fixture. Their
+  // persisted super-admin grants must not enter any Auth response.
+  expect(published.permissions).not.toContain("blog_posts:manage");
+  expect(published.permissions).not.toContain("forum_topics:manage");
+}
+
+test("embedded native document authority, active Auth projection, guest hydration and native owner parity", async ({ page }) => {
   expect(tenant).toMatch(/^scaffold-live-/);
-  token = (await api<{ access_token: string }>("/api/auth/login", { email, password }, false)).access_token;
+  const rest = await api<RestReceipt>("/api/auth/login", { email, password }, false);
+  token = rest.access_token;
+  await assertActiveProjection(rest.access_token, rest.user);
   await toggle(true);
   await discovery(true);
+  const restRefresh = await api<RestReceipt>("/api/auth/refresh", { refresh_token: rest.refresh_token }, false);
+  token = restRefresh.access_token;
+  await assertActiveProjection(restRefresh.access_token, restRefresh.user);
+
+  const gql = (await graphql<{ signIn: GraphqlReceipt }>(
+    "mutation Login($input: SignInInput!) { signIn(input: $input) { accessToken refreshToken user { id email name role permissions } } }",
+    { input: { email, password } }, false,
+  )).signIn;
+  await assertActiveProjection(gql.accessToken, gql.user);
+  const gqlRefresh = (await graphql<{ refreshToken: GraphqlReceipt }>(
+    "mutation Refresh($input: RefreshTokenInput!) { refreshToken(input: $input) { accessToken refreshToken user { id email name role permissions } } }",
+    { input: { refreshToken: gql.refreshToken } }, false,
+  )).refreshToken;
+  await assertActiveProjection(gqlRefresh.accessToken, gqlRefresh.user);
+
+  const directHeaders = { "X-Tenant-Slug": tenant, "x-rustok-session-request": "1", "Content-Type": "application/json" };
+  const cookieLogin = await fetch(new URL("/api/auth/session/login", backend), {
+    method: "POST", headers: directHeaders, body: JSON.stringify({ email, password }), redirect: "error",
+  });
+  expect(cookieLogin.status).toBe(200);
+  const direct = await cookieLogin.json() as CookieReceipt;
+  await assertActiveProjection(direct.access_token, direct.user);
+  const directCookie = cookieLogin.headers.getSetCookie().find(value => value.startsWith("rustok-session="))?.split(";")[0];
+  expect(!!directCookie).toBe(true);
+  const cookieRefresh = await fetch(new URL("/api/auth/session/refresh", backend), {
+    method: "POST", headers: { ...directHeaders, Cookie: directCookie! }, redirect: "error",
+  });
+  expect(cookieRefresh.status).toBe(200);
+  const directRefresh = await cookieRefresh.json() as CookieReceipt;
+  await assertActiveProjection(directRefresh.access_token, directRefresh.user);
+  console.log("REST, GraphQL and direct-cookie login/refresh receipts match native active permissions");
   let record = await write("create_admin_record", "scaffoldMatrixLocalizedCreateAdminRecord",
     { input: { locale: "en", title: primaryTitle } });
   expect(record.published).toBe(false);
@@ -109,6 +175,27 @@ test("embedded guest document hydrates its SSR DOM and admits native owner write
   });
   expect(missingAsset.status()).toBe(404);
 
+  const navigationHeaders = {
+    "Accept": "text/html",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Dest": "document",
+  };
+  const cookieName = "rustok-admin-refresh-v1";
+  const cookie = async () => (await page.context().cookies(backend))
+    .find(cookie => cookie.name === cookieName);
+  const marker = /data-rustok-admin-document-binding="([a-f0-9]{64})"/;
+  const anonymousDocument = await page.request.get(route, { headers: navigationHeaders });
+  expect(anonymousDocument.status()).toBe(200);
+  expect(await anonymousDocument.text()).not.toMatch(marker);
+  expect(await cookie()).toBeUndefined();
+
+  let bffReceipt: Promise<NativeReceipt> | undefined;
+  page.on("response", response => {
+    if (new URL(response.url()).pathname === "/api/fn/auth/sign-in" && response.ok()) {
+      bffReceipt = response.json() as Promise<NativeReceipt>;
+    }
+  });
   const native: string[] = [];
   const graphqlOwner: string[] = [];
   const browserErrors: string[] = [];
@@ -157,13 +244,64 @@ test("embedded guest document hydrates its SSR DOM and admits native owner write
   await page.locator('form:has(#signin-password) button[type="submit"]').click();
   await expect(page).toHaveURL(/\/admin\/dashboard/);
   expect(native.some(path => path.includes("/auth/") && path.includes("sign-in"))).toBe(true);
+  const bff = await bffReceipt;
+  expect(bff).toBeDefined();
+  await assertActiveProjection(bff!.session.token, bff!.user);
 
-  // The protected document is intentionally a non-secret bootstrap until
-  // native browser Auth verifies the cookie. Do not label it protected SSR.
-  const protectedDocument = await page.request.get(route);
+
+  // Ordinary browser credential state is already established. Requests that
+  // cannot render a protected document must neither rotate it nor emit a
+  // marker. Compare the cookie in memory; never print either value.
+  const before = await cookie();
+  expect(before).toBeDefined();
+  expect(before!.httpOnly).toBe(true);
+  for (const [path, headers] of [
+    [route, { ...navigationHeaders, "Sec-Purpose": "prefetch" }],
+    [route, { ...navigationHeaders, "Sec-Fetch-Site": "cross-site" }],
+    [route, { ...navigationHeaders, "Sec-Fetch-Dest": "iframe" }],
+    ["/admin/login", navigationHeaders],
+    ["/admin/missing-hydration-asset", { ...navigationHeaders, "Sec-Fetch-Dest": "script" }],
+    [route, { ...navigationHeaders, Authorization: "Bearer " + token }],
+  ] as const) {
+    const excluded = await page.request.get(path, { headers });
+    expect(await excluded.text()).not.toMatch(marker);
+    expect(excluded.headersArray().filter(h => h.name.toLowerCase() === "set-cookie").some(h => h.value.startsWith(cookieName + "="))).toBe(false);
+    expect((await cookie())?.value === before!.value).toBe(true);
+  }
+  const wrongTenant = ["foreign-tenant", ...before!.value.split(".").slice(1)].join(".");
+  for (const header of [
+    cookieName + "=" + wrongTenant,
+    cookieName + "=" + before!.value + "; " + cookieName + "=" + before!.value,
+    cookieName + "=malformed",
+  ]) {
+    const refused = await page.request.get(route, { headers: { ...navigationHeaders, Cookie: header } });
+    expect(refused.status()).toBe(200);
+    expect(await refused.text()).not.toMatch(marker);
+    expect(refused.headersArray().filter(h => h.name.toLowerCase() === "set-cookie").some(h => h.value.startsWith(cookieName + "="))).toBe(false);
+    expect((await cookie())?.value === before!.value).toBe(true);
+  }
+  const excludedHead = await page.request.head(route, { headers: navigationHeaders });
+  expect(excludedHead.status()).toBe(200);
+  expect((await excludedHead.body()).length).toBe(0);
+  expect((await cookie())?.value === before!.value).toBe(true);
+
+  // The explicitly admitted document runs the canonical cookie exchange and
+  // then native request authority. Only the opaque comparison marker can
+  // cross the server boundary; the record handoff is a separate step.
+  const protectedDocument = await page.request.get(route, { headers: navigationHeaders });
   expect(protectedDocument.ok()).toBe(true);
   const html = await protectedDocument.text();
   expect(html).toContain('data-rustok-admin-hydrate="deferred"');
+  expect(marker.test(html)).toBe(true);
+  const rotated = await cookie();
+  expect(rotated).toBeDefined();
+  expect(rotated!.httpOnly).toBe(true);
+  expect(rotated!.value !== before!.value).toBe(true);
+  expect(protectedDocument.headersArray().filter(h => h.name.toLowerCase() === "set-cookie" && h.value.startsWith(cookieName + "="))).toHaveLength(1);
+  // Do not leak the credential, retry seed, bearer or user projection.
+  for (const secret of rotated!.value.split(".").slice(1)) {
+    expect(html.includes(secret)).toBe(false);
+  }
   expect(html).not.toContain(primaryTitle);
   expect(html).not.toContain(token);
   expect(html).not.toContain(password);
@@ -171,7 +309,10 @@ test("embedded guest document hydrates its SSR DOM and admits native owner write
   expect(html).not.toMatch(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/);
   expect(protectedDocument.headers()["cache-control"]).toContain("no-store");
 
-  await page.goto(route);
+  const navigation = await page.goto(route);
+  expect(navigation?.status()).toBe(200);
+  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-binding", /^[a-f0-9]{64}$/);
+  expect(await page.locator("body").getAttribute("data-rustok-admin-document-binding")).not.toBe(html.match(marker)?.[1]);
   await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrated", "true");
   await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
   expect(native.some(path => path.endsWith("/admin/records"))).toBe(true);
@@ -199,6 +340,22 @@ test("embedded guest document hydrates its SSR DOM and admits native owner write
   await toggle(true);
   await page.reload();
   await expect(page.getByText(revisedTitle, { exact: true })).toBeVisible();
+  // Revoke the actual independently verified browser cookie through the
+  // existing native Auth owner. Replaying the old envelope cannot produce
+  // even a document comparison marker, much less protected data.
+  const alive = await cookie();
+  expect(alive).toBeDefined();
+  await page.locator("details").filter({ hasText: "Sign out" }).locator("summary").click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect.poll(async () => (await cookie()) === undefined).toBe(true);
+  const revoked = await page.request.get(route, {
+    headers: { ...navigationHeaders, Cookie: cookieName + "=" + alive!.value },
+  });
+  expect(revoked.status()).toBe(200);
+  const revokedHtml = await revoked.text();
+  expect(revokedHtml).not.toMatch(marker);
+  expect(revokedHtml).not.toContain(revisedTitle);
+  expect(revoked.headersArray().filter(h => h.name.toLowerCase() === "set-cookie").some(h => h.value.startsWith(cookieName + "="))).toBe(false);
   expect(browserErrors).toEqual([]);
-  console.log("Native browser Auth and record operations verified; protected SSR data deliberately deferred");
+  console.log("Native SSR document authority, private marker, exclusion and revoked-cookie denial verified; native browser owner operations passed; protected data deliberately deferred");
 });

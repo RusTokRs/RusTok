@@ -122,7 +122,7 @@ async fn register(
     }
 
     tokens
-        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .revalidate_runtime_publication(runtime_ctx, &config, &user)
         .await
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
@@ -193,7 +193,7 @@ async fn login(
     .map_err(|e: AuthLifecycleError| Error::from(e))?;
 
     tokens
-        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .revalidate_runtime_publication(runtime_ctx, &config, &user)
         .await
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
@@ -260,7 +260,7 @@ async fn refresh(
     .map_err(|e: AuthLifecycleError| Error::from(e))?;
 
     tokens
-        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .revalidate_runtime_publication(runtime_ctx, &config, &user)
         .await
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
@@ -496,7 +496,7 @@ async fn session_login(
     let credential = rustok_auth::AuthRefreshCookie::new(&tokens.refresh_token, seed)
         .map_err(|_| Error::InternalServerError)?;
     tokens
-        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .revalidate_runtime_publication(runtime_ctx, &config, &user)
         .await
         .map_err(Error::from)?;
     let cookie = build_session_cookie(
@@ -547,7 +547,7 @@ async fn session_register(
     let credential = rustok_auth::AuthRefreshCookie::new(&tokens.refresh_token, seed)
         .map_err(|_| Error::InternalServerError)?;
     tokens
-        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .revalidate_runtime_publication(runtime_ctx, &config, &user)
         .await
         .map_err(Error::from)?;
     let cookie = build_session_cookie(
@@ -599,7 +599,7 @@ async fn session_refresh(
         .rotated(&tokens.refresh_token)
         .map_err(|_| Error::InternalServerError)?;
     tokens
-        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .revalidate_runtime_publication(runtime_ctx, &config, &user)
         .await
         .map_err(Error::from)?;
     let cookie = build_session_cookie(

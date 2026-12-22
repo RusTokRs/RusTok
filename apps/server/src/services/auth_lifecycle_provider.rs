@@ -122,14 +122,11 @@ impl ServerAuthLifecycleProvider {
         user: users::Model,
         mut tokens: AuthTokens,
     ) -> Result<AuthTokenRecord, AuthLifecycleMutationError> {
-        // The permission snapshot travels with the issued tokens: the
-        // lifecycle service resolves it on the same transaction that
-        // created the session, so a resolution failure aborts the
-        // authentication before anything is persisted and no
-        // post-issuance compensation is needed here. Observe the current
-        // committed session before disclosing the prepared credentials.
+        // REST and GraphQL publish the same effective permission projection:
+        // narrow the transaction-issued grants by the current Modules policy
+        // and observe the committed session before disclosing credentials.
         tokens
-            .revalidate_persisted_for_publication(runtime.db(), &self.auth_config, &user)
+            .revalidate_runtime_publication(runtime, &self.auth_config, &user)
             .await
             .map_err(map_lifecycle_error)?;
         Ok(AuthTokenRecord {

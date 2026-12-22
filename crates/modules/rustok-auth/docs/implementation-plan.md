@@ -561,6 +561,24 @@ cookie precedence and scoped SSR render identity. A snapshot is not a
 validated backend principal and does not supply missing standalone runtime
 services.
 
+Direct runtime Auth receipts now narrow the transaction-issued persisted grants
+by the current Modules-owned active permission policy before publication.
+The same shared server publication function is used for REST bearer,
+direct-cookie and GraphQL token receipts (including the native BFF's
+REST exchange). Role display uses the canonical effective permission
+hierarchy; the signed JWT persisted-role hint, session transaction and
+stored grants do not change. Check the original committed credential and
+the observed owner policy before releasing the response; a drift/failure
+refuses publication rather than widening the grant projection. A disabled
+module's dormant grant remains stored but is not advertised to the client.
+The live P7 fixture identified differing dormant Blog and Forum grants
+between the previous login receipt and native current-user admission.
+The corrected live PostgreSQL fixture passed REST, GraphQL and
+direct-cookie login/refresh profile parity and the native BFF login;
+all matched `/api/auth/me`, omitting the two dormant grants. The
+registration paths share the publication function but were not mounted
+in this run.
+
 For the opt-in embedded Admin SSR/hydrate path, the Auth-owned document
 binding compares only verified direct projections with a per-document
 digest, not an access token or raw session lineage. The local observation

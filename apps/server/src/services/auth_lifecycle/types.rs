@@ -96,11 +96,11 @@ pub struct AuthTokens {
     pub refresh_token: String,
     pub expires_in: u64,
     pub effective_role: rustok_core::UserRole,
-    /// Effective RBAC permission snapshot (`"{resource}:{action}"` strings)
-    /// resolved on the same transaction that issued the session, so every
-    /// user payload returned at authentication time carries the grants the
-    /// backend will enforce for the session. Display-level only: request
-    /// authorization re-resolves per-request.
+    /// Transaction-issued persisted grants. At runtime publication this is
+    /// narrowed to the current Modules-owned active permission projection.
+    /// Display-level only: request authorization re-resolves per-request;
+    /// filtering the public projection does not rewrite persisted grants or
+    /// the signed JWT's persisted-role hint.
     pub permissions: Vec<String>,
     pub(super) access_deadline: chrono::DateTime<Utc>,
     pub(super) refresh_deadline: chrono::DateTime<Utc>,
@@ -112,6 +112,74 @@ impl AuthTokens {
     /// it cannot be restarted by the downstream transport.
     pub(crate) fn refresh_expires_at(&self) -> chrono::DateTime<Utc> {
         self.refresh_deadline
+    }
+
+    /// Publish the same active permission projection on REST, cookie and
+    /// GraphQL Auth receipts that native request admission observes. Keep
+    /// the issuance transaction and JWT persisted-role hint untouched:
+    /// this is a read-only narrowing of the already issued grants.
+    pub(crate) async fn revalidate_runtime_publication(
+        &mut self,
+        runtime: &crate::services::server_runtime_context::ServerRuntimeContext,
+        config: &AuthConfig,
+        user: &users::Model,
+    ) -> Result<(), AuthLifecycleError> {
+        use crate::services::rbac_module_availability::authoritative_permission_availability_for;
+        let unavailable = || {
+            AuthLifecycleError::Internal(
+                rustok_web::HttpError::new(
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    "auth_projection_unavailable",
+                    "Authentication projection is temporarily unavailable",
+                )
+                .into(),
+            )
+        };
+
+        // Authentication can issue credentials in an uncomposed runtime,
+        // which has no module-specific availability restriction.
+        let Some(policy) = authoritative_permission_availability_for(runtime, user.tenant_id, true)
+            .await
+            .map_err(|_| unavailable())?
+        else {
+            return self
+                .revalidate_persisted_for_publication(runtime.db(), config, user)
+                .await;
+        };
+        let issued = self
+            .permissions
+            .iter()
+            .map(|value| value.parse::<rustok_api::Permission>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| unavailable())?;
+        let active = policy.availability().active_permissions(&issued);
+        let role = rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+            runtime.db(),
+            user.tenant_id,
+            user.id,
+            &active,
+        )
+        .await
+        .map_err(|_| unavailable())?;
+        // Never widen the issuance snapshot or publish an owner policy
+        // observation that drifted while the committed session was checked.
+        self.revalidate_persisted_for_publication(runtime.db(), config, user)
+            .await?;
+        if !policy
+            .is_current(runtime.db(), user.tenant_id, &active)
+            .await
+            .map_err(|_| unavailable())?
+        {
+            return Err(unavailable());
+        }
+        // Recheck the signing/credential deadline after the final owner IO.
+        self.revalidate_for_publication(config)?;
+        let mut permissions: Vec<_> = active.iter().map(ToString::to_string).collect();
+        permissions.sort_unstable();
+        permissions.dedup();
+        self.permissions = permissions;
+        self.effective_role = role;
+        Ok(())
     }
 
     /// Observe the committed direct-session authority immediately before a

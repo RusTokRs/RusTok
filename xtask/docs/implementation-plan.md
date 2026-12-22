@@ -610,6 +610,68 @@ revision verification and live hydrated handoff are still required.
 No generated module, default release, domain functionality or cookie
 rotation protocol changed.
 
+**P7 embedded native document request authority, 2026-12-22.** The
+selected mounted Admin fallback now prepares a tenant-bound cookie
+projection only for a protected non-speculative top-level navigation.
+It does not authenticate explicit API routes with ambient cookies. Guest
+Auth routes, assets, HEAD, frames, cross-origin navigations, explicit
+bearer and ambiguous/foreign refresh cookies are excluded. The host
+reuses the canonical Auth cookie exchange, then the original mounted
+path through fresh canonical HTTP auth middleware and native request
+authority validation. Identity/lineage mismatch refuses; profile and
+effective-grant mismatch defers without any protected initial data. The
+request-scoped Auth snapshot/runtime is exposed to SSR only on an exact
+match, using the native credential deadline. All output chunks for that
+admitted document are collected under the same scope (8 MiB bound)
+and authority is revalidated before releasing the private/no-store
+response. A completed owner cookie exchange still propagates its rotated
+cookie if later admission/response validation refuses. The nonce-bound
+Auth marker is the only handoff data at this stage. No protected owner
+record HTML, browser marker admission or async native-resource scope
+propagation is inferred from this source wiring. See
+[server document authority](../../apps/server/docs/README.md#embedded-admin-native-document-authority).
+
+The first live marker check correctly refused projection equality: the
+fresh browser Auth receipt advertised 62 permission values, but the
+native current-user query admitted 60. The two dormant grants were
+`blog_posts:manage` and `forum_topics:manage` (not selected in the reduced
+fixture). The owner publication path now narrows the transaction-issued
+static grants using the same current Modules-owned policy as native
+admission, resolves the display role from that active set, and checks
+the committed session and observed policy before publication. Shared
+REST bearer, direct-cookie and GraphQL token receipt publication uses
+this function; no persisted grants, signed JWT claim or refresh
+rotation/recovery protocol is changed. The SSR comparison remains
+strict, rather than accepting the wider static grant profile.
+
+The corrected live PostgreSQL 18.7 / Chromium run passed 1/1 (19.0
+seconds; 20.1 seconds total). REST bearer, GraphQL and direct-cookie
+login/refresh each matched native `/api/auth/me` active grants/role
+and omitted both dormant permissions; BFF login matched too. The
+protected navigation rotated exactly one HttpOnly cookie and emitted
+the per-document marker without token, seed, user profile or record
+content. Guest, malformed/foreign/duplicate/revoked cookies, guest
+Auth routes, HEAD, prefetch, cross-origin, iframe, subresource and
+explicit bearer requests received no marker and no competing BFF cookie
+rotation. Browser navigation produced a different nonce-bound marker;
+the pre-existing guest SSR DOM hydration and native owner title/revision,
+publication and module disable/recovery remained green. Native browser
+logout and replay of the revoked cookie refused the marker. No generated
+owner was edited. The debug server SHA-256 was
+`cd6c9c16c16ae85a7df7f26c33311071b80101ffb8c9cdbc271acd28adb432d8`;
+the previously accepted guest hydration WASM bundle was reused (no
+browser source/wire change in this slice). This is live document
+authority and Auth projection parity, not protected-content hydration.
+Registration receipt paths use the shared publication function but
+registration itself was not exercised in this matrix.
+Two targeted host unit regressions were also authored (navigation and
+exact identity/projection comparison). A separate server lib-test build
+started recompiling the test-feature database/runtime dependency graph;
+it was stopped before test execution to preserve the remaining 18 GiB
+of local disk. The mounted test above exercised the real host entrypoint
+and is the completed verification; no server unit-test result is claimed.
+Docs, ADR, FFA and architecture dependency checks passed.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront

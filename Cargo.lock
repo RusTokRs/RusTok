@@ -17589,6 +17589,7 @@ dependencies = [
  "rustok-ai",
  "rustok-api",
  "rustok-auth",
+ "rustok-auth-ui",
  "rustok-billing",
  "rustok-blog",
  "rustok-brand",

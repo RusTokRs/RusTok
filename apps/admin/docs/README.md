@@ -410,6 +410,15 @@ Minimal local path for changing `apps/admin`:
 
 ## SSR Auth cookie transition ownership
 
+The explicit embedded hydration host accepts a server-side document
+snapshot only after the actual mounted fallback has run the tenant-bound
+Auth cookie exchange and the canonical native HTTP admission/revalidation
+(see [server document authority](../../server/docs/README.md#embedded-admin-native-document-authority)).
+The HTML receives only the per-document comparison marker. Neither the
+server snapshot nor request bearer is serialized. The protected view is
+still deferred; browser marker admission and protected record rendering
+remain separate acceptance work.
+
 The shared Auth UI native BFF retains a generation-bound proof seed in one
 HttpOnly refresh envelope, with bounded same-operation retry. Admin SSR
 middleware uses the shared Auth SSR adapter, excludes Auth server functions,

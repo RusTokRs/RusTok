@@ -144,10 +144,15 @@ display text or lifecycle correlation.
   serializing credentials or granting stale client authority. The Auth-owned
   document binding now compares a fresh independently restored projection with
   the server's non-secret per-document marker and retires the local admission
-  on a generation or projection mismatch. Native SSR request authority,
-  owner policy/revision freshness, rendering actual protected content and
-  mounted handoff acceptance remain; then verify release assets and
-  retry/replica behavior.
+  on a generation or projection mismatch. The selected embedded mounted
+  document now consumes a tenant-bound cookie only for eligible navigation
+  and reuses canonical native HTTP admission before exposing the
+  request-scoped snapshot/runtime to SSR. The authenticated marker is
+  emitted only from an exact matching projection. The entire document is
+  buffered and the same scope revalidated before release. Actual protected
+  owner content, asynchronous native resource scope propagation, owner
+  policy/revision freshness, browser marker admission and mounted handoff
+  acceptance remain; then verify release assets and retry/replica behavior.
   Keep the scriptless standalone and CSR paths independently available.
 
 - Complete standalone SSR delivery of native Search document execution and

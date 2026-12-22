@@ -51,6 +51,25 @@ pub fn init_executor() {
     let _ = any_spawner::Executor::init_tokio();
 }
 
+/// Trusted server-only input from the embedded document's canonical HTTP
+/// admission boundary. The owner performs verification before constructing it.
+#[cfg(feature = "embedded-hydration")]
+#[derive(Clone)]
+pub struct AdmittedDocument {
+    snapshot: rustok_auth_ui::ui::leptos::ServerAuthSnapshot,
+    runtime: rustok_api::HostRuntimeContext,
+}
+
+#[cfg(feature = "embedded-hydration")]
+impl AdmittedDocument {
+    pub fn new(
+        snapshot: rustok_auth_ui::ui::leptos::ServerAuthSnapshot,
+        runtime: rustok_api::HostRuntimeContext,
+    ) -> Self {
+        Self { snapshot, runtime }
+    }
+}
+
 #[cfg(feature = "embedded-hydration")]
 pub async fn render_document(mut request: axum::extract::Request) -> axum::response::Response {
     use axum::{
@@ -69,6 +88,11 @@ pub async fn render_document(mut request: axum::extract::Request) -> axum::respo
         )
             .into_response();
     };
+    let admitted = request.extensions_mut().remove::<AdmittedDocument>();
+    let registry = request
+        .extensions()
+        .get::<rustok_core::ModuleRegistry>()
+        .cloned();
     let head = request.method() == Method::HEAD;
     let path = request.uri().path();
     let login_document = path == "/login";
@@ -92,6 +116,21 @@ pub async fn render_document(mut request: axum::extract::Request) -> axum::respo
     let render = leptos_axum::render_app_async_with_context(
         move || {
             provide_context(leptos::nonce::Nonce::from_value(nonce.as_str().to_owned()));
+            if let Some(admitted) = admitted.clone() {
+                rustok_auth_ui::ui::leptos::provide_server_auth_snapshot(admitted.snapshot);
+                provide_context(admitted.runtime);
+                if let Some(registry) = registry.clone() {
+                    provide_context(registry);
+                }
+                // The exact cookie projection has been independently admitted
+                // through the existing native HTTP authority. Only the opaque
+                // comparison marker is emitted; the protected DOM remains
+                // deferred until its separate data/revision handoff is ready.
+                let auth = rustok_auth_ui::ui::leptos::provide_auth_context(None);
+                if let Some(binding) = auth.document_binding(nonce.as_str()) {
+                    provide_context(binding);
+                }
+            }
             if let Some(ui_nonce) = rustok_ui_core::UiCspNonce::new(nonce.as_str()) {
                 provide_context(ui_nonce);
             }
@@ -112,6 +151,8 @@ fn hydration_shell(options: LeptosOptions, login_document: bool) -> impl IntoVie
     // The preference provider reapplies the browser preference after hydration.
     let locale = Locale::En;
     let mode = if login_document { "login" } else { "deferred" };
+    let binding = use_context::<rustok_auth_ui::ui::leptos::DocumentAuthBinding>()
+        .map(|binding| binding.as_str().to_owned());
     view! {
         <!DOCTYPE html>
         <html lang=locale.as_str()>
@@ -123,7 +164,7 @@ fn hydration_shell(options: LeptosOptions, login_document: bool) -> impl IntoVie
                 <script type="module" src="/richtext/frame/leptos-adapter.mjs"></script>
                 <HydrationScripts options=options root="/admin"/>
             </head>
-            <body data-rustok-admin-hydrate=mode>
+            <body data-rustok-admin-hydrate=mode data-rustok-admin-document-binding=binding>
                 <HydrationApp login_document=login_document locale=locale/>
             </body>
         </html>

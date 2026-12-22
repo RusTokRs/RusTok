@@ -38,6 +38,8 @@ use crate::services::platform_composition::ServerStaticInstalledModuleReader;
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
 use crate::services::static_module_registry::static_module_registry_reader_from_context;
 
+#[cfg(feature = "embed-admin-hydrate")]
+mod admin_document;
 mod index_http;
 
 pub(crate) mod routes_codegen {
@@ -799,6 +801,8 @@ pub fn compose_application_router(
             None => server_fn_runtime_ctx,
         };
     let storefront_runtime_ctx = server_fn_runtime_ctx.clone();
+    #[cfg(feature = "embed-admin-hydrate")]
+    let admin_runtime_ctx = server_fn_runtime_ctx.clone();
 
     let router =
         routes_codegen::append_optional_module_axum_routers(router, &server_fn_runtime_ctx)
@@ -843,12 +847,19 @@ pub fn compose_application_router(
         )),
     );
 
+    let admin_router = runtime.deployment_surfaces.embed_admin.then(|| {
+        let router = build_admin_router();
+        #[cfg(feature = "embed-admin-hydrate")]
+        let router = admin_document::with_document_authority(
+            router,
+            auth_runtime.clone(),
+            admin_runtime_ctx,
+        );
+        router
+    });
     let router = mount_application_shell(
         router,
-        runtime
-            .deployment_surfaces
-            .embed_admin
-            .then(build_admin_router),
+        admin_router,
         runtime
             .deployment_surfaces
             .embed_storefront

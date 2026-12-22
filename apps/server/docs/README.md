@@ -25,6 +25,46 @@ owner transaction; cache reconciliation does not promise transactional
 cross-replica visibility.
 Repeated HTTP Accept-Language fields share one byte/range budget and one quality order. Explicit query/header/cookie choices remain single preferences; otherwise the host tries ranked browser preferences against one tenant policy snapshot before using the site default. Browser negotiation retains canonical exclusions and ranked wildcards. The most specific named range controls exclusion, duplicate identities retain highest quality, and only unmatched enabled locales qualify for a positive wildcard. If every installed language is excluded, language negotiation remains advisory and the host serves the site default.
 
+## Embedded Admin native document authority
+
+The explicit `embed-admin-hydrate` profile enters document admission only
+inside the selected mounted Admin fallback, after the outer tenant and
+anonymous HTTP admission. It never authenticates arbitrary HTTP/API routes
+using an ambient cookie. Only a protected, non-speculative top-level GET
+navigation may consume the Auth BFF refresh envelope; guest Auth routes,
+assets, HEAD, frames, cross-origin navigations, explicit bearer and
+ambiguous/foreign credentials do not. The verified exchange is pinned to
+the resolved tenant UUID and slug. The host then presents the returned
+sensitive bearer to the **same canonical HTTP auth middleware and native
+request validator** used for server functions, not a local grant or JWT
+payload interpretation. Identity/lineage mismatch refuses; projection
+drift in account or effective permissions keeps the existing non-secret
+bootstrap. The exact native credential, tenant, principal, effective
+permissions and admitted scope are checked before the SSR host receives
+its request-scoped snapshot and runtime. The effective native deadline
+caps the UI access projection.
+
+Auth REST, direct-cookie and GraphQL receipt publication now also
+narrows transaction-issued grants by the same authoritative active module
+policy as native admission, and computes the role display from that
+effective set. This corrects the observed dormant-permission discrepancy
+between a fresh Auth receipt and the current-user endpoint. It does not
+rewrite persisted grants, change JWT claims or change refresh rotation.
+The policy observation and the committed session are checked before
+credential publication.
+
+The selected authenticated response (including Leptos resource chunks)
+is collected under the original request scope, bounded to 8 MiB, and
+revalidated before release. Refusal discards the response; the owner-issued
+rotated cookie still returns when the exchange completed and the document
+response can be returned. It is
+private/no-store. The existing CSP nonce and Auth document binding permit
+only the opaque comparison marker in this stage. No protected owner
+record rendering or browser admission of SSR data is enabled yet.
+Async native resource execution must preserve the admitted request
+lifetime before such data is rendered. Default CSR and standalone
+scriptless SSR remain independent.
+
 ## Native Cart dependency admission
 
 The server exposes `mod-tax` and includes it in the default native commerce feature list. Cart selects Tax, Region and Fulfillment and its declared owner dependencies feed the existing installation preview, manifest removal protection and lifecycle validation. Existing snapshots without Tax need a reviewed composition upgrade; no automatic snapshot mutation or completed runtime proof is claimed.
