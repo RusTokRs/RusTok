@@ -218,6 +218,7 @@ async fn profiles_avatar_set_native(
             .shared_get::<TransactionalEventBus>()
             .ok_or_else(|| ServerFnError::new("Profiles transactional event bus is unavailable"))?;
         let profile = ProfileMutationService::new(runtime.db(), &event_bus)
+            .with_taxonomy_runtime(runtime.shared_get::<rustok_profiles::ProfileTaxonomyRuntime>())
             .update_profile_media_with_event(
                 ProfileMutationContext {
                     tenant_id: tenant.id,
@@ -304,6 +305,7 @@ async fn profiles_storefront_locale_native(
             .shared_get::<TransactionalEventBus>()
             .ok_or_else(|| ServerFnError::new("Profiles transactional event bus is unavailable"))?;
         let profile = ProfileMutationService::new(runtime.db(), &event_bus)
+            .with_taxonomy_runtime(runtime.shared_get::<rustok_profiles::ProfileTaxonomyRuntime>())
             .update_profile_locale_with_event(
                 ProfileMutationContext {
                     tenant_id: tenant.id,
@@ -428,6 +430,7 @@ async fn profiles_storefront_profile_native(
         let db = runtime.db_clone();
         let profile = match ProfilePresentationService::for_audience(db.clone(), audience)
             .with_social_graph_runtime(runtime.shared_get::<SocialGraphPrivacyRuntime>())
+            .with_taxonomy_runtime(runtime.shared_get::<rustok_profiles::ProfileTaxonomyRuntime>())
             .get_profile_by_handle(
                 tenant.id,
                 handle.trim(),

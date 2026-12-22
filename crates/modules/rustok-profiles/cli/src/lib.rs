@@ -144,8 +144,10 @@ impl ProfilesCommandProvider {
                 )
             })?
         };
-        let profile_mutations = ProfileMutationService::new(&db, &event_bus);
-        let profiles = ProfileService::new(db.clone());
+        let taxonomy = host.shared_get::<rustok_profiles::ProfileTaxonomyRuntime>();
+        let profile_mutations =
+            ProfileMutationService::new(&db, &event_bus).with_taxonomy_runtime(taxonomy.clone());
+        let profiles = ProfileService::new(db.clone()).with_taxonomy_runtime(taxonomy);
         let existing = profiles
             .find_profile_summaries(
                 tenant.id,

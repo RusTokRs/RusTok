@@ -68,7 +68,8 @@ pub fn selected_distribution_registry(
     #[cfg(any(feature = "full-distribution", feature = "content"))]
     let blog_runtime = runtime
         .clone()
-        .map_host(rustok_distribution::attach_standalone_blog_admission);
+        .map_host(rustok_distribution::attach_standalone_blog_admission)
+        .map_host(rustok_distribution::attach_standalone_profiles_taxonomy);
     #[cfg(any(feature = "full-distribution", feature = "content"))]
     let runtime = &blog_runtime;
     SelectedDistributionRegistry::from_providers(generated::generated_providers(runtime))

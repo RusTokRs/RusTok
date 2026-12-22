@@ -49,6 +49,24 @@ mutation retry.
 
 ## Delivered boundaries
 
+### Taxonomy tags
+
+Profiles consumes a host-selected `ProfileTaxonomyRuntime`: the public Taxonomy
+read contract carries bounded tenant-scoped multi-locale name snapshots, while
+the native Profiles outgoing write seam participates in the existing transaction
+through Distribution and `EmbeddedTaxonomyOwnerPort`. The provider is propagated
+through the read facade, audience-bound summary loader, GraphQL, native SSR and
+CLI. The module root depends on Media, Social Graph and Taxonomy ports, not
+foreign owner runtimes. Missing and malformed provider evidence must fail closed.
+This deliberately preserves co-location and event/attachment atomicity. The
+38 focused Profiles SQLite tests passed on 2026-12-22, including the three
+locale/tag cases, missing-provider rollback and a previously tagged profile
+write refused without its provider. Taxonomy owner suite passed 7/7, both
+server composition cases passed (including actual tag reuse and an eventful
+profile write), plus six prior server policy regressions. Native SSR and the
+CLI content registry compiled. The separate transactional mention-reader
+seam is still migration work.
+
 ### Social Graph and Index
 
 - Verified 2026-12-22: Profiles depends on the published `rustok-social-graph-ports` privacy contract, not the Social Graph runtime. GraphQL, native SSR and audience-bound summary readers share the host-selected provider. Missing providers or duplicate/out-of-scope follow evidence fail closed. Seventeen focused Profiles SQLite cases passed, including a real separate Social Graph database and follow revocation; six scoped server cases passed (provider selection, notification readiness and GraphQL audience/loader policy). The Profiles SSR feature compiled. This verifies the privacy binding, not remote deployment or the full Profiles module.

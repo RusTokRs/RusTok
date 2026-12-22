@@ -1,6 +1,6 @@
+use crate::ProfileTaxonomyRuntime;
 use chrono::Utc;
 use rustok_core::events::TransactionalEventBus;
-use rustok_taxonomy::{TaxonomyService, TaxonomyTermKind};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set,
     TransactionTrait,
@@ -15,8 +15,6 @@ use crate::{
         publish_profile_updated_in_tx, publish_profile_updated_with_actor_in_tx,
     },
 };
-
-const PROFILE_SCOPE_VALUE: &str = "profiles";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExistingProfilePolicy {
@@ -41,6 +39,7 @@ struct ProfileWriteRequest<'a> {
 pub(crate) async fn upsert_profile_with_event(
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
+    taxonomy: Option<&ProfileTaxonomyRuntime>,
     context: ProfileMutationContext<'_>,
     input: UpsertProfileInput,
 ) -> ProfileResult<ProfileRecord> {
@@ -53,6 +52,7 @@ pub(crate) async fn upsert_profile_with_event(
     let outcome = write_profile_with_event(
         db,
         event_bus,
+        taxonomy,
         ProfileWriteRequest {
             tenant_id,
             actor_id: Some(actor_id),
@@ -69,6 +69,7 @@ pub(crate) async fn upsert_profile_with_event(
 pub(crate) async fn backfill_profile_with_event(
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
+    taxonomy: Option<&ProfileTaxonomyRuntime>,
     request: ProfileBackfillRequest<'_>,
 ) -> ProfileResult<ProfileBackfillResult> {
     let ProfileBackfillRequest {
@@ -80,7 +81,7 @@ pub(crate) async fn backfill_profile_with_event(
         visibility,
         tenant_default_locale,
     } = request;
-    let service = ProfileService::new(db.clone());
+    let service = ProfileService::new(db.clone()).with_taxonomy_runtime(taxonomy.cloned());
     match service
         .get_profile(tenant_id, user_id, preferred_locale, tenant_default_locale)
         .await
@@ -108,6 +109,7 @@ pub(crate) async fn backfill_profile_with_event(
     let outcome = write_profile_with_event(
         db,
         event_bus,
+        taxonomy,
         ProfileWriteRequest {
             tenant_id,
             actor_id: None,
@@ -128,6 +130,7 @@ pub(crate) async fn backfill_profile_with_event(
 async fn write_profile_with_event(
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
+    taxonomy: Option<&ProfileTaxonomyRuntime>,
     request: ProfileWriteRequest<'_>,
 ) -> ProfileResult<ProfileWriteOutcome> {
     let ProfileWriteRequest {
@@ -166,6 +169,7 @@ async fn write_profile_with_event(
     if existing_policy == ExistingProfilePolicy::Skip && existing.is_some() {
         txn.rollback().await?;
         let profile = ProfileService::new(db.clone())
+            .with_taxonomy_runtime(taxonomy.cloned())
             .get_profile(tenant_id, user_id, None, tenant_default_locale)
             .await?;
         return Ok(ProfileWriteOutcome {
@@ -253,33 +257,10 @@ async fn write_profile_with_event(
         }
     }
 
-    entities::profile_tag::Entity::delete_many()
-        .filter(entities::profile_tag::Column::ProfileUserId.eq(user_id))
-        .exec(&txn)
+    ProfileService::new(db.clone())
+        .with_taxonomy_runtime(taxonomy.cloned())
+        .sync_profile_tags_in_tx(&txn, tenant_id, user_id, &translation_locale, &tags)
         .await?;
-    let tags = normalize_tag_names(&tags);
-    if !tags.is_empty() {
-        let term_ids = TaxonomyService::new(db.clone())
-            .ensure_terms_for_module_in_tx(
-                &txn,
-                tenant_id,
-                TaxonomyTermKind::Tag,
-                PROFILE_SCOPE_VALUE,
-                &translation_locale,
-                &tags,
-            )
-            .await?;
-        for (index, term_id) in term_ids.into_iter().enumerate() {
-            entities::profile_tag::ActiveModel {
-                profile_user_id: Set(user_id),
-                term_id: Set(term_id),
-                tenant_id: Set(tenant_id),
-                created_at: Set((now + chrono::Duration::microseconds(index as i64)).into()),
-            }
-            .insert(&txn)
-            .await?;
-        }
-    }
 
     let publish_result = match actor_id {
         Some(actor_id) => {
@@ -302,24 +283,8 @@ async fn write_profile_with_event(
     txn.commit().await?;
 
     let profile = ProfileService::new(db.clone())
+        .with_taxonomy_runtime(taxonomy.cloned())
         .get_profile(tenant_id, user_id, None, tenant_default_locale)
         .await?;
     Ok(ProfileWriteOutcome { profile, created })
-}
-
-fn normalize_tag_names(tag_names: &[String]) -> Vec<String> {
-    let mut normalized = Vec::new();
-    for tag_name in tag_names {
-        let trimmed = tag_name.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if !normalized
-            .iter()
-            .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
-        {
-            normalized.push(trimmed.to_string());
-        }
-    }
-    normalized
 }

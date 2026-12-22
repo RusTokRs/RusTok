@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use rustok_api::PLATFORM_FALLBACK_LOCALE;
 use rustok_api::locale::resolve_by_locale_with_fallback;
+pub use rustok_taxonomy_ports::TaxonomyOwnerTermNames;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect, Select,
@@ -29,41 +29,6 @@ pub struct TaxonomyOwnerTerm {
     pub name: String,
     pub slug: String,
     pub created_at: DateTime<Utc>,
-}
-
-/// Tenant- and kind-bounded vocabulary names for attached Taxonomy terms.
-///
-/// Consumers with owner-specific locale preference chains can resolve the same
-/// attached term without reading Taxonomy persistence entities. Exact consumer
-/// locales are tried in order, then Taxonomy retains its platform fallback,
-/// deterministic first-available fallback, and canonical-key terminal fallback.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaxonomyOwnerTermNames {
-    pub id: Uuid,
-    pub canonical_key: String,
-    names_by_locale: BTreeMap<String, String>,
-}
-
-impl TaxonomyOwnerTermNames {
-    pub fn resolve_name_for_locale_chain(&self, locales: &[String]) -> String {
-        for locale in locales {
-            if let Some(locale) = normalize_term_locale(locale)
-                && let Some(name) = self.names_by_locale.get(&locale)
-            {
-                return name.clone();
-            }
-        }
-
-        if let Some(name) = self.names_by_locale.get(PLATFORM_FALLBACK_LOCALE) {
-            return name.clone();
-        }
-
-        self.names_by_locale
-            .values()
-            .next()
-            .cloned()
-            .unwrap_or_else(|| self.canonical_key.clone())
-    }
 }
 
 /// Storage-encapsulating read adapter for modules that own relations to Taxonomy terms.

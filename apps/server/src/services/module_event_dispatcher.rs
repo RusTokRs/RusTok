@@ -788,6 +788,23 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             ));
         }
     }
+    #[cfg(feature = "mod-profiles")]
+    {
+        use rustok_profiles::ProfileTaxonomyRuntime;
+        let selected = runtime_ctx
+            .shared_get::<ProfileTaxonomyRuntime>()
+            .or_else(|| extensions.get::<ProfileTaxonomyRuntime>().cloned());
+        if registry.contains("taxonomy") {
+            let runtime = selected.unwrap_or_else(|| {
+                rustok_distribution::in_process_profiles_taxonomy_runtime(db.clone())
+            });
+            extensions.insert(runtime);
+        } else if selected.is_some() {
+            return Err(Error::Message(
+                "Taxonomy tags provider requires the selected owner".into(),
+            ));
+        }
+    }
     // Search listeners, workers and the serving host must capture the same
     // deployment-selected Profiles reader from this extension generation.
     #[cfg(feature = "mod-profiles")]
@@ -797,7 +814,12 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             .cloned();
         let reader: Arc<dyn rustok_profiles::ProfileSummaryReader> = Arc::new(
             rustok_profiles::ProfilePresentationService::new(db.clone())
-                .with_social_graph_runtime(graph),
+                .with_social_graph_runtime(graph)
+                .with_taxonomy_runtime(
+                    extensions
+                        .get::<rustok_profiles::ProfileTaxonomyRuntime>()
+                        .cloned(),
+                ),
         );
         extensions.insert(reader);
     }
@@ -1699,6 +1721,138 @@ mod tests {
                 assert!(in_host.is_none());
             }
         }
+    }
+
+    #[cfg(feature = "mod-profiles")]
+    #[tokio::test]
+    async fn profile_taxonomy_provider_matches_selected_distribution() {
+        use rustok_profiles::ProfileTaxonomyRuntime;
+        let settings = RustokSettings::default();
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        for (owner_selected, explicit) in
+            [(false, false), (true, false), (true, true), (false, true)]
+        {
+            let mut registry =
+                ModuleRegistry::new().register(rustok_profiles::ProfilesModule::new());
+            if owner_selected {
+                registry = registry.register(rustok_taxonomy::TaxonomyModule);
+            }
+            let runtime = crate::services::server_runtime_context::ServerRuntimeContext::new(
+                db.clone(),
+                settings.clone(),
+            );
+            let selected = explicit
+                .then(|| rustok_distribution::in_process_profiles_taxonomy_runtime(db.clone()));
+            if let Some(provider) = selected.clone() {
+                runtime.shared_insert(provider);
+            }
+            let result = build_shared_runtime_extensions_with_host_providers(
+                &registry,
+                &settings,
+                runtime,
+                crate::auth::test_auth_config(
+                    "test-secret-key-for-unit-tests-only-32bytes!".into(),
+                ),
+            );
+            if explicit && !owner_selected {
+                assert!(
+                    result
+                        .err()
+                        .unwrap()
+                        .to_string()
+                        .contains("Taxonomy tags provider requires the selected owner")
+                );
+                continue;
+            }
+            let extensions = result.unwrap();
+            let host =
+                extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+            let provider = host.shared_get::<ProfileTaxonomyRuntime>();
+            assert_eq!(provider.is_some(), owner_selected);
+            if let Some(selected) = selected {
+                assert!(std::ptr::eq(
+                    selected.read_port(),
+                    provider.as_ref().unwrap().read_port()
+                ));
+                assert!(std::ptr::eq(
+                    selected.write_port(),
+                    provider.as_ref().unwrap().write_port()
+                ));
+            }
+        }
+    }
+
+    #[cfg(feature = "mod-profiles")]
+    #[tokio::test]
+    async fn profile_taxonomy_provider_roundtrip_uses_real_distribution_adapter() {
+        use rustok_core::{MigrationSource, events::TransactionalEventBus};
+        use rustok_profiles::{
+            ProfileMutationContext, ProfileMutationService, ProfileService, ProfileTaxonomyRuntime,
+            ProfileVisibility, UpsertProfileInput,
+        };
+        use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
+        use std::sync::Arc;
+        let db = rustok_test_utils::db::setup_test_db().await;
+        let schema = SchemaManager::new(&db);
+        rustok_outbox::SysEventsMigration.up(&schema).await.unwrap();
+        for migration in rustok_taxonomy::TaxonomyModule
+            .migrations()
+            .into_iter()
+            .chain(rustok_profiles::ProfilesModule.migrations())
+        {
+            migration.up(&schema).await.unwrap();
+        }
+        let event_bus =
+            TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(db.clone())));
+        let registry = ModuleRegistry::new()
+            .register(rustok_taxonomy::TaxonomyModule)
+            .register(rustok_profiles::ProfilesModule::new());
+        let settings = RustokSettings::default();
+        let context = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            db.clone(),
+            settings.clone(),
+        );
+        let extensions = build_shared_runtime_extensions_with_host_providers(
+            &registry,
+            &settings,
+            context,
+            crate::auth::test_auth_config("test-secret-key-for-unit-tests-only-32bytes!".into()),
+        )
+        .unwrap();
+        let host =
+            extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+        let provider = host.shared_get::<ProfileTaxonomyRuntime>();
+        let tenant = uuid::Uuid::new_v4();
+        let user = uuid::Uuid::new_v4();
+        let profile = ProfileMutationService::new(&db, &event_bus)
+            .with_taxonomy_runtime(provider.clone())
+            .upsert_profile_with_event(
+                ProfileMutationContext {
+                    tenant_id: tenant,
+                    actor_id: user,
+                    user_id: user,
+                    tenant_default_locale: Some("en"),
+                },
+                UpsertProfileInput {
+                    handle: "native-tags".into(),
+                    display_name: "Native tags".into(),
+                    bio: None,
+                    tags: vec!["Rust".into(), "Rust!".into(), "Systems".into()],
+                    avatar_media_id: None,
+                    banner_media_id: None,
+                    preferred_locale: Some("en".into()),
+                    visibility: ProfileVisibility::Public,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(profile.tags, vec!["Rust", "Systems"]);
+        let read = ProfileService::new(db)
+            .with_taxonomy_runtime(provider)
+            .get_profile(tenant, user, Some("fr"), Some("en"))
+            .await
+            .unwrap();
+        assert_eq!(read.tags, profile.tags);
     }
 
     #[cfg(all(feature = "mod-forum", feature = "mod-profiles"))]

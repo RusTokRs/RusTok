@@ -1,3 +1,4 @@
+use crate::ProfileTaxonomyRuntime;
 use std::{future::Future, sync::Arc, time::Duration};
 
 use async_graphql::{Context, FieldError, Object, Result};
@@ -32,7 +33,8 @@ impl ProfilesMutation {
         let auth = require_human_user(ctx)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let mutations = ProfileMutationService::new(db, event_bus);
+        let mutations = ProfileMutationService::new(db, event_bus)
+            .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
         let tenant = ctx.data::<TenantContext>()?;
 
         validate_profile_media_references(
@@ -67,7 +69,8 @@ impl ProfilesMutation {
         let auth = require_human_user(ctx)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let mutations = ProfileMutationService::new(db, event_bus);
+        let mutations = ProfileMutationService::new(db, event_bus)
+            .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
         let tenant = ctx.data::<TenantContext>()?;
 
         let profile = observe_profile_write(
@@ -93,7 +96,8 @@ impl ProfilesMutation {
         let auth = require_human_user(ctx)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let mutations = ProfileMutationService::new(db, event_bus);
+        let mutations = ProfileMutationService::new(db, event_bus)
+            .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
         let tenant = ctx.data::<TenantContext>()?;
 
         let profile = observe_profile_write(
@@ -120,7 +124,8 @@ impl ProfilesMutation {
         let auth = require_human_user(ctx)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let mutations = ProfileMutationService::new(db, event_bus);
+        let mutations = ProfileMutationService::new(db, event_bus)
+            .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
         let tenant = ctx.data::<TenantContext>()?;
 
         let profile = observe_profile_write(
@@ -146,7 +151,8 @@ impl ProfilesMutation {
         let auth = require_human_user(ctx)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let mutations = ProfileMutationService::new(db, event_bus);
+        let mutations = ProfileMutationService::new(db, event_bus)
+            .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
         let tenant = ctx.data::<TenantContext>()?;
 
         let profile = observe_profile_write(
@@ -172,7 +178,8 @@ impl ProfilesMutation {
         let auth = require_human_user(ctx)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let mutations = ProfileMutationService::new(db, event_bus);
+        let mutations = ProfileMutationService::new(db, event_bus)
+            .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
         let tenant = ctx.data::<TenantContext>()?;
 
         let (avatar_media_id, banner_media_id) = input.into_patches();

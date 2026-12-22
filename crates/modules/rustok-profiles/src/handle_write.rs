@@ -1,3 +1,4 @@
+use crate::ProfileTaxonomyRuntime;
 use crate::{
     ProfileError, ProfileMutationContext, ProfileRecord, ProfileResult, ProfileService, entities,
     profile_updated_event::publish_profile_updated_in_tx,
@@ -37,6 +38,7 @@ pub(crate) async fn map_profile_handle_write_db_err(
 pub(crate) async fn update_profile_handle_with_event(
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
+    taxonomy: Option<&ProfileTaxonomyRuntime>,
     context: ProfileMutationContext<'_>,
     handle: &str,
 ) -> ProfileResult<ProfileRecord> {
@@ -89,6 +91,7 @@ pub(crate) async fn update_profile_handle_with_event(
     txn.commit().await?;
 
     ProfileService::new(db.clone())
+        .with_taxonomy_runtime(taxonomy.cloned())
         .get_profile(tenant_id, user_id, None, tenant_default_locale)
         .await
 }

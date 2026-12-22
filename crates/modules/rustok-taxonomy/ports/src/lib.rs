@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
+use rustok_api::{
+    PLATFORM_FALLBACK_LOCALE, PortActorKind, PortCallPolicy, PortContext, PortError,
+    locale::normalize_locale_code,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -48,6 +51,55 @@ pub trait TaxonomyTermNamesReadPort: Send + Sync {
         context: PortContext,
         request: ReadTaxonomyTermNamesRequest,
     ) -> Result<BTreeMap<Uuid, String>, PortError>;
+}
+
+/// Tenant- and kind-bounded vocabulary names for attached Taxonomy terms.
+///
+/// Consumers with owner-specific locale preference chains can resolve the same
+/// attached term without reading Taxonomy persistence entities. Exact consumer
+/// locales are tried in order, then Taxonomy retains its platform fallback,
+/// deterministic first-available fallback, and canonical-key terminal fallback.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaxonomyOwnerTermNames {
+    pub id: Uuid,
+    pub canonical_key: String,
+    pub names_by_locale: BTreeMap<String, String>,
+}
+
+impl TaxonomyOwnerTermNames {
+    pub fn resolve_name_for_locale_chain(&self, locales: &[String]) -> String {
+        for locale in locales {
+            if let Some(locale) = normalize_locale_code(locale)
+                && let Some(name) = self.names_by_locale.get(&locale)
+            {
+                return name.clone();
+            }
+        }
+
+        if let Some(name) = self.names_by_locale.get(PLATFORM_FALLBACK_LOCALE) {
+            return name.clone();
+        }
+
+        self.names_by_locale
+            .values()
+            .next()
+            .cloned()
+            .unwrap_or_else(|| self.canonical_key.clone())
+    }
+}
+
+/// Reads names for attached Tag identities without committing to a single
+/// locale chain. This is a trusted owner read: tenants and term kinds remain
+/// Taxonomy-owned; missing and foreign identities are absent from the response.
+/// Consumers such as Profiles can resolve several audience-specific locale
+/// chains over the same bounded vocabulary snapshot.
+#[async_trait]
+pub trait TaxonomyAttachedTagNamesReadPort: Send + Sync {
+    async fn read_attached_tag_names(
+        &self,
+        context: PortContext,
+        term_ids: Vec<Uuid>,
+    ) -> Result<BTreeMap<Uuid, TaxonomyOwnerTermNames>, PortError>;
 }
 
 pub const TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM: &str =

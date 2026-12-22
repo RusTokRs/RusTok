@@ -41,6 +41,7 @@
   and fallback locales are validated even for an empty batch; a valid
   empty batch avoids storage. The standalone `rustok-taxonomy-service`
   binary serves this read profile.
+- `rustok-taxonomy-ports::TaxonomyAttachedTagNamesReadPort`: Bounded tenant-scoped Tag vocabulary snapshots, with the canonical `TaxonomyOwnerTermNames` locale-chain resolution. Trusted service/system claim and deadline are required; foreign and missing IDs are omitted. This storage-free contract serves the Profiles read path.
 - `TaxonomyService`: Canonical dictionary service for managing shared and module-local terms.
 - `TaxonomyOwnerReader` & `TaxonomyOwnerCategoryReader`: Read ports for owner categories and term hierarchies.
 - `EmbeddedTaxonomyOwnerPort::ensure_module_tags_in_tx`: resolves existing

@@ -101,3 +101,8 @@ pub use module::ProfilesModule;
 
 #[cfg(all(test, feature = "server"))]
 mod contract_tests;
+
+#[cfg(feature = "server")]
+mod taxonomy;
+#[cfg(feature = "server")]
+pub use taxonomy::{ProfileTagWritePort, ProfileTaxonomyRuntime};

@@ -5,6 +5,7 @@ use async_graphql::extensions::{
     Extension, ExtensionContext, ExtensionFactory, NextPrepareRequest,
 };
 use async_graphql::{Request, ServerResult};
+use rustok_profiles::ProfileTaxonomyRuntime;
 use rustok_profiles::{ProfileAccessAudience, ProfileSummaryLoader};
 use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
 use sea_orm::DatabaseConnection;
@@ -46,9 +47,14 @@ impl Extension for ProfileSummaryAudiencePolicyExtension {
         let graph = request_data::<SocialGraphPrivacyRuntime>(&request)
             .or_else(|| ctx.data_opt::<SocialGraphPrivacyRuntime>())
             .cloned();
+        let taxonomy = request_data::<ProfileTaxonomyRuntime>(&request)
+            .or_else(|| ctx.data_opt::<ProfileTaxonomyRuntime>())
+            .cloned();
         request.data.insert(audience);
         request.data.insert(DataLoader::new(
-            ProfileSummaryLoader::for_audience(db, audience).with_social_graph_runtime(graph),
+            ProfileSummaryLoader::for_audience(db, audience)
+                .with_social_graph_runtime(graph)
+                .with_taxonomy_runtime(taxonomy),
             tokio::spawn,
         ));
         Ok(request)

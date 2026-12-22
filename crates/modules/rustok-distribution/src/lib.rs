@@ -57,6 +57,13 @@ mod product_scope;
 pub mod product_search;
 #[cfg(feature = "mod-product")]
 mod product_taxonomy_port;
+#[cfg(feature = "mod-profiles")]
+mod profiles_taxonomy;
+#[cfg(feature = "mod-profiles")]
+pub use profiles_taxonomy::{
+    attach_standalone_profiles_taxonomy, in_process_profiles_taxonomy_runtime,
+};
+
 #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
 mod taxonomy_category_media_retention;
 #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]

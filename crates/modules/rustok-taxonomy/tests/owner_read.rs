@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_taxonomy::{
-    CreateTaxonomyTermInput, ModuleTermCreateInput, TaxonomyModule, TaxonomyOwnerReader,
-    TaxonomyOwnerSnapshot, TaxonomyScopeType, TaxonomyService, TaxonomyTermKind,
-    in_process_taxonomy_owner,
+    CreateTaxonomyTermInput, EmbeddedTaxonomyOwnerPort, ModuleTermCreateInput, TaxonomyModule,
+    TaxonomyOwnerReader, TaxonomyOwnerSnapshot, TaxonomyScopeType, TaxonomyService,
+    TaxonomyTermKind, in_process_taxonomy_owner,
 };
 use rustok_taxonomy_ports::TaxonomyTermNamesReadPort;
 use rustok_test_utils::db::setup_test_db;
@@ -397,6 +397,82 @@ async fn published_term_names_port_enforces_tenant_capability_and_bounds() {
         .await
         .unwrap_err();
     assert_eq!(error.code, "taxonomy.term_name_ids_invalid");
+}
+
+#[tokio::test]
+async fn published_attached_tags_preserve_locale_chain_tenant_bounds_and_rollback() {
+    use rustok_api::{PortActor, PortContext, PortErrorKind};
+    use rustok_taxonomy_ports::{
+        MAX_TAXONOMY_TERM_NAMES_PER_CALL, TAXONOMY_TERM_NAMES_READ_CLAIM,
+        TaxonomyAttachedTagNamesReadPort,
+    };
+    let (db, service) = setup().await;
+    let tenant = Uuid::new_v4();
+    let module = "profiles";
+    let port = &service;
+    let context = PortContext::new(
+        tenant.to_string(),
+        PortActor::service(module),
+        "de",
+        "attached-tags-test",
+    )
+    .with_deadline(std::time::Duration::from_secs(2))
+    .with_claim(TAXONOMY_TERM_NAMES_READ_CLAIM);
+    let labels = vec!["Rust".to_owned(), "Systems".to_owned()];
+    let txn = db.begin().await.unwrap();
+    let ids = port
+        .ensure_module_tags_in_tx(&txn, tenant, module, "en", &labels)
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), labels.len());
+    txn.commit().await.unwrap();
+    let txn = db.begin().await.unwrap();
+    let reused = port
+        .ensure_module_tags_in_tx(&txn, tenant, module, "en", &labels)
+        .await
+        .unwrap();
+    assert_eq!(reused, ids);
+    let rolled = port
+        .ensure_module_tags_in_tx(&txn, tenant, module, "en", &["Rollback tag".into()])
+        .await
+        .unwrap();
+    txn.rollback().await.unwrap();
+    let foreign = create_term(
+        &service,
+        Uuid::new_v4(),
+        TaxonomyScopeType::Global,
+        None,
+        "Foreign",
+        "foreign",
+    )
+    .await;
+    let names = port
+        .read_attached_tag_names(context.clone(), vec![ids[0], ids[1], rolled[0], foreign])
+        .await
+        .unwrap();
+    assert_eq!(names.len(), 2);
+    assert_eq!(
+        names[&ids[0]].resolve_name_for_locale_chain(&["fr".into(), "en".into(), "de".into()]),
+        "Rust"
+    );
+    assert!(!names.contains_key(&rolled[0]));
+    assert!(!names.contains_key(&foreign));
+    let mut user = context.clone();
+    user.actor = PortActor::user("user");
+    assert_eq!(
+        port.read_attached_tag_names(user, ids.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    assert_eq!(
+        port.read_attached_tag_names(context, vec![ids[0]; MAX_TAXONOMY_TERM_NAMES_PER_CALL + 1])
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
 }
 
 #[tokio::test]

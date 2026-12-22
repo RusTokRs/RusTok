@@ -71,6 +71,7 @@ const paths = {
   mediaWrite: "crates/modules/rustok-profiles/src/media_write.rs",
   visibilityWrite: "crates/modules/rustok-profiles/src/visibility_write.rs",
   upsertWrite: "crates/modules/rustok-profiles/src/upsert_write.rs",
+  profileService: "crates/modules/rustok-profiles/src/services.rs",
   cli: "crates/modules/rustok-profiles/cli/src/lib.rs",
   accountRedaction: "crates/modules/rustok-profiles/src/account_redaction.rs",
   authDelete: "apps/server/src/services/auth_admin_mutation_provider/user_admin.rs",
@@ -104,6 +105,7 @@ const localeWrite = read(paths.localeWrite);
 const mediaWrite = read(paths.mediaWrite);
 const visibilityWrite = read(paths.visibilityWrite);
 const upsertWrite = read(paths.upsertWrite);
+const profileService = read(paths.profileService);
 const cli = read(paths.cli);
 const accountRedaction = read(paths.accountRedaction);
 const authDelete = read(paths.authDelete);
@@ -289,7 +291,7 @@ requireAll(
     "db.begin().await?",
     "entities::profile::ActiveModel",
     "entities::profile_translation::Entity::find()",
-    "entities::profile_tag::Entity::delete_many()",
+    ".sync_profile_tags_in_tx(&txn,",
     "publish_profile_updated_in_tx",
     "publish_profile_updated_with_actor_in_tx",
     "txn.rollback().await?",
@@ -297,6 +299,9 @@ requireAll(
   ],
   paths.upsertWrite,
 );
+requireOrder(upsertWrite, ["db.begin().await?", ".sync_profile_tags_in_tx(&txn,", "let publish_result =", "txn.commit().await?"], paths.upsertWrite);
+requireOrder(profileService, ["pub(crate) async fn sync_profile_tags_in_tx(", "entities::profile_tag::Entity::delete_many()", ".ensure_profile_tags_in_tx(", "entities::profile_tag::ActiveModel"], paths.profileService);
+rejectAll(profileService, ["TaxonomyService::new", "TaxonomyOwnerReader::new"], paths.profileService);
 requireAll(
   cli,
   [

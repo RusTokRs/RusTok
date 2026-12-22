@@ -85,8 +85,10 @@ async fn add_term_translation(
 async fn profile_tags_follow_requested_preferred_then_tenant_default_locale() {
     let db = support::setup_profiles_test_db().await;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let mutations = ProfileMutationService::new(&db, &event_bus);
-    let service = ProfileService::new(db.clone());
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
+    let service =
+        ProfileService::new(db.clone()).with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
 
@@ -141,8 +143,10 @@ async fn profile_tags_follow_requested_preferred_then_tenant_default_locale() {
 async fn batched_profile_tags_resolve_each_profiles_own_preferred_locale() {
     let db = support::setup_profiles_test_db().await;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let mutations = ProfileMutationService::new(&db, &event_bus);
-    let service = ProfileService::new(db.clone());
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
+    let service =
+        ProfileService::new(db.clone()).with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let ru_user_id = Uuid::new_v4();
     let fr_user_id = Uuid::new_v4();
@@ -201,4 +205,63 @@ async fn batched_profile_tags_resolve_each_profiles_own_preferred_locale() {
         summaries.get(&fr_user_id).expect("FR summary").tags,
         vec!["FR Preferred".to_string()]
     );
+}
+
+#[tokio::test]
+async fn missing_taxonomy_provider_does_not_commit_tagged_profile() {
+    let db = support::setup_profiles_test_db().await;
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    let input = profile_input("unbound-tags", "Unbound", "en", "Rust");
+    let error = ProfileMutationService::new(&db, &event_bus)
+        .upsert_profile_with_event(
+            mutation_context(tenant_id, user_id, Some("en")),
+            input.clone(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        rustok_profiles::ProfileError::TaxonomyUnavailable(_)
+    ));
+    assert!(
+        entities::profile::Entity::find_by_id(user_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db))
+        .upsert_profile_with_event(mutation_context(tenant_id, user_id, Some("en")), input)
+        .await
+        .unwrap();
+    let error = ProfileMutationService::new(&db, &event_bus)
+        .update_profile_handle_with_event(
+            mutation_context(tenant_id, user_id, Some("en")),
+            "must-not-commit",
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        rustok_profiles::ProfileError::TaxonomyUnavailable(_)
+    ));
+    assert_eq!(
+        entities::profile::Entity::find_by_id(user_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .handle,
+        "unbound-tags"
+    );
+    assert!(matches!(
+        ProfileService::new(db)
+            .get_profile(tenant_id, user_id, None, Some("en"))
+            .await
+            .unwrap_err(),
+        rustok_profiles::ProfileError::TaxonomyUnavailable(_)
+    ));
 }

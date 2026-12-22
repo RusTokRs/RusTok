@@ -17,7 +17,8 @@ mod support;
 
 async fn setup_context() -> (DatabaseConnection, ProfileService, TransactionalEventBus) {
     let db = support::setup_profiles_test_db().await;
-    let service = ProfileService::new(db.clone());
+    let service =
+        ProfileService::new(db.clone()).with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let event_bus = TransactionalEventBus::new(std::sync::Arc::new(
         rustok_outbox::OutboxTransport::new(db.clone()),
     ));
@@ -75,7 +76,8 @@ async fn insert_translation(
 #[tokio::test]
 async fn upsert_and_get_profile_by_user() {
     let (db, service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
 
@@ -113,7 +115,8 @@ async fn upsert_and_get_profile_by_user() {
 #[tokio::test]
 async fn get_profile_by_handle_normalizes_lookup() {
     let (db, service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
 
@@ -164,7 +167,8 @@ async fn batched_handle_reader_rejects_unbounded_requests() {
 #[tokio::test]
 async fn batched_handle_reader_uses_one_owner_lookup_contract() {
     let (db, service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
 
@@ -206,7 +210,8 @@ async fn batched_handle_reader_uses_one_owner_lookup_contract() {
 #[tokio::test]
 async fn duplicate_handle_is_rejected_per_tenant() {
     let (db, _service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let first_user_id = Uuid::new_v4();
     let second_user_id = Uuid::new_v4();
@@ -245,7 +250,8 @@ async fn duplicate_handle_is_rejected_per_tenant() {
 #[tokio::test]
 async fn summary_uses_profile_reader_path() {
     let (db, service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
 
@@ -275,7 +281,8 @@ async fn summary_uses_profile_reader_path() {
 #[tokio::test]
 async fn batched_reader_uses_locale_fallback_and_skips_missing_profiles() {
     let (db, service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let first_user_id = Uuid::new_v4();
     let second_user_id = Uuid::new_v4();
@@ -356,7 +363,8 @@ async fn batched_reader_uses_locale_fallback_and_skips_missing_profiles() {
 #[tokio::test]
 async fn dataloader_batches_profile_summary_requests() {
     let (db, _service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let first_user_id = Uuid::new_v4();
     let second_user_id = Uuid::new_v4();
@@ -397,11 +405,12 @@ async fn dataloader_batches_profile_summary_requests() {
 
     let loader = DataLoader::new(
         ProfileSummaryLoader::for_audience(
-            db,
+            db.clone(),
             ProfileAccessAudience::Authenticated {
                 actor_id: first_user_id,
             },
-        ),
+        )
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db)),
         tokio::spawn,
     );
     let loaded = loader
@@ -488,7 +497,8 @@ async fn dataloader_batches_profile_summary_requests() {
 #[tokio::test]
 async fn targeted_updates_modify_existing_profile() {
     let (db, _service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
     let avatar_media_id = Uuid::new_v4();
@@ -557,7 +567,8 @@ async fn targeted_updates_modify_existing_profile() {
 #[tokio::test]
 async fn locale_change_that_would_hide_the_only_profile_copy_does_not_commit() {
     let (db, service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
     let context = mutation_context(tenant_id, user_id, Some("en"));
@@ -583,7 +594,8 @@ async fn locale_change_that_would_hide_the_only_profile_copy_does_not_commit() {
 #[tokio::test]
 async fn media_patch_only_changes_the_supplied_slots() {
     let (db, service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
     let context = mutation_context(tenant_id, user_id, Some("en"));
@@ -624,7 +636,8 @@ async fn media_patch_only_changes_the_supplied_slots() {
 #[tokio::test]
 async fn targeted_updates_require_existing_profile() {
     let (db, _service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
 
@@ -642,7 +655,8 @@ async fn targeted_updates_require_existing_profile() {
 #[tokio::test]
 async fn backfill_profile_creates_missing_profile_with_generated_handle() {
     let (db, _service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
 
@@ -670,7 +684,8 @@ async fn backfill_profile_creates_missing_profile_with_generated_handle() {
 #[tokio::test]
 async fn backfill_profile_uses_suffix_and_skips_existing_profile() {
     let (db, _service, event_bus) = setup_context().await;
-    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let mutations = ProfileMutationService::new(&db, &event_bus)
+        .with_taxonomy_runtime(support::taxonomy_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let first_user_id = Uuid::new_v4();
     let second_user_id = Uuid::new_v4();

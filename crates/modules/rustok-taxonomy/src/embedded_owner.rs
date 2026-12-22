@@ -7,7 +7,7 @@ use std::{collections::HashMap, sync::Arc};
 use async_trait::async_trait;
 use rustok_api::PortContext;
 use rustok_core::{SecurityContext, events::TransactionalEventBus};
-use rustok_taxonomy_ports::TaxonomyTermNamesReadPort;
+use rustok_taxonomy_ports::{TaxonomyAttachedTagNamesReadPort, TaxonomyTermNamesReadPort};
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
 
@@ -30,7 +30,9 @@ pub enum TaxonomyOwnerSnapshot<'a> {
 /// tenant and module authority before calling; the owner verifies exact term
 /// scope and Media write permissions in the corresponding operation.
 #[async_trait]
-pub trait EmbeddedTaxonomyOwnerPort: TaxonomyTermNamesReadPort {
+pub trait EmbeddedTaxonomyOwnerPort:
+    TaxonomyTermNamesReadPort + TaxonomyAttachedTagNamesReadPort
+{
     async fn load_module_categories(
         &self,
         snapshot: TaxonomyOwnerSnapshot<'_>,

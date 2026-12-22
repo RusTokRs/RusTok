@@ -16949,6 +16949,7 @@ dependencies = [
  "rustok-social-graph",
  "rustok-social-graph-ports",
  "rustok-taxonomy",
+ "rustok-taxonomy-ports",
  "rustok-test-utils",
  "sea-orm",
  "sea-orm-migration",

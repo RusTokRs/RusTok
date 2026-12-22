@@ -76,25 +76,15 @@ impl ProfileError {
     }
 }
 
-impl From<rustok_taxonomy::TaxonomyError> for ProfileError {
-    fn from(value: rustok_taxonomy::TaxonomyError) -> Self {
-        match value {
-            rustok_taxonomy::TaxonomyError::Database(err) => Self::Database(err),
-            rustok_taxonomy::TaxonomyError::Internal(message) => Self::TaxonomyUnavailable(message),
-            rustok_taxonomy::TaxonomyError::Validation(message)
-            | rustok_taxonomy::TaxonomyError::DuplicateCanonicalKey(message)
-            | rustok_taxonomy::TaxonomyError::DuplicateSlug(message)
-            | rustok_taxonomy::TaxonomyError::DuplicateAlias(message)
-            | rustok_taxonomy::TaxonomyError::Forbidden(message)
-            | rustok_taxonomy::TaxonomyError::Conflict(message) => Self::Validation(message),
-            rustok_taxonomy::TaxonomyError::TermNotFound(term_id) => {
-                Self::Validation(format!("taxonomy term not found: {term_id}"))
-            }
-            rustok_taxonomy::TaxonomyError::TranslationRevisionExhausted { term_id, locale } => {
-                Self::Validation(format!(
-                    "taxonomy translation revision is exhausted for term {term_id} and locale {locale}"
-                ))
-            }
+impl ProfileError {
+    pub(crate) fn from_taxonomy_port(error: rustok_api::PortError) -> Self {
+        use rustok_api::PortErrorKind;
+        match error.kind {
+            PortErrorKind::Validation
+            | PortErrorKind::Conflict
+            | PortErrorKind::Forbidden
+            | PortErrorKind::NotFound => Self::Validation(error.code),
+            _ => Self::TaxonomyUnavailable(error.code),
         }
     }
 }

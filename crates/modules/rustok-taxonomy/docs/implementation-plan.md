@@ -58,6 +58,18 @@ returning an empty result without a storage lookup. The focused run covers
 the embedded Product catalog through the published read port; it does not
 rerun gRPC, PostgreSQL, or server factory-selection tests.
 
+The published `TaxonomyAttachedTagNamesReadPort` extends the existing owner
+read shape for consumers with distinct requested, preferred and tenant locale
+chains. It carries only tenant-scoped Tag snapshots, preserves the canonical
+name fallback and uses the existing trusted read claim and 256-ID bound. Its
+SQLite owner case and all six earlier native owner-read cases passed on 2026-12-22 (7/7), including co-located tag reuse, caller
+rollback, foreign-tenant absence and caller/batch refusal. The FBA layout and
+portable dependency tree pass without ORM or owner runtime. Native tag writes
+remain in `EmbeddedTaxonomyOwnerPort`, never the portable package. The
+selected Distribution adapter and server round-trip passed on SQLite; alias
+coalescing, tag order and profile locale fallback are exercised through
+Profiles. No independently deployed write is claimed.
+
 Taxonomy uses the shared locale selection in `rustok-api::locale`. The
 `mod-taxonomy` host and distribution features select Taxonomy independently of
 Content. The mounted translation provider uses the host-selected Events

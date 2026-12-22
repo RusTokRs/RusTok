@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::ProfileTaxonomyRuntime;
 use crate::api::{
     ProfileSummary as ApiProfileSummary, ProfileSummaryAudience, ProfileSummaryReadError,
     ProfileSummaryReader,
@@ -26,6 +27,7 @@ pub struct ProfilePresentationService {
     db: DatabaseConnection,
     audience: ProfileAccessAudience,
     social_graph: Option<SocialGraphPrivacyRuntime>,
+    taxonomy: Option<ProfileTaxonomyRuntime>,
 }
 
 impl ProfilePresentationService {
@@ -38,11 +40,17 @@ impl ProfilePresentationService {
             db,
             audience,
             social_graph: None,
+            taxonomy: None,
         }
     }
 
     pub fn with_social_graph_runtime(mut self, runtime: Option<SocialGraphPrivacyRuntime>) -> Self {
         self.social_graph = runtime;
+        self
+    }
+
+    pub fn with_taxonomy_runtime(mut self, runtime: Option<ProfileTaxonomyRuntime>) -> Self {
+        self.taxonomy = runtime;
         self
     }
 
@@ -95,6 +103,7 @@ impl ProfilePresentationService {
         }
 
         ProfileService::new(self.db.clone())
+            .with_taxonomy_runtime(self.taxonomy.clone())
             .find_profile_summaries_map(
                 tenant_id,
                 &visible_user_ids,
@@ -128,6 +137,7 @@ impl ProfilePresentationService {
         }
 
         ProfileService::new(self.db.clone())
+            .with_taxonomy_runtime(self.taxonomy.clone())
             .get_profile(
                 tenant_id,
                 profile.user_id,
@@ -145,6 +155,7 @@ impl ProfilePresentationService {
         tenant_default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<String, ProfileRecord>> {
         let records = ProfileService::new(self.db.clone())
+            .with_taxonomy_runtime(self.taxonomy.clone())
             .find_profile_records_by_handles(
                 tenant_id,
                 handles,
@@ -261,7 +272,8 @@ impl ProfileSummaryReader for ProfilePresentationService {
         audience: ProfileSummaryAudience,
     ) -> Result<HashMap<Uuid, ApiProfileSummary>, ProfileSummaryReadError> {
         let reader = Self::for_audience(self.db.clone(), audience)
-            .with_social_graph_runtime(self.social_graph.clone());
+            .with_social_graph_runtime(self.social_graph.clone())
+            .with_taxonomy_runtime(self.taxonomy.clone());
         reader
             .find_profile_summaries(tenant_id, user_ids, requested_locale, tenant_default_locale)
             .await

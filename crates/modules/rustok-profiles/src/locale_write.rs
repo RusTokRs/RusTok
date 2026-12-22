@@ -1,3 +1,4 @@
+use crate::ProfileTaxonomyRuntime;
 use crate::{
     ProfileError, ProfileMutationContext, ProfileRecord, ProfileResult, ProfileService, entities,
     profile_updated_event::publish_profile_updated_in_tx,
@@ -12,6 +13,7 @@ use sea_orm::{
 pub(crate) async fn update_profile_locale_with_event(
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
+    taxonomy: Option<&ProfileTaxonomyRuntime>,
     context: ProfileMutationContext<'_>,
     preferred_locale: Option<&str>,
 ) -> ProfileResult<ProfileRecord> {
@@ -76,6 +78,7 @@ pub(crate) async fn update_profile_locale_with_event(
     txn.commit().await?;
 
     ProfileService::new(db.clone())
+        .with_taxonomy_runtime(taxonomy.cloned())
         .get_profile(
             tenant_id,
             user_id,

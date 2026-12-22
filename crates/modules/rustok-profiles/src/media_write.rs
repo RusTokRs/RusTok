@@ -1,3 +1,4 @@
+use crate::ProfileTaxonomyRuntime;
 use chrono::Utc;
 use rustok_api::Patch;
 use rustok_core::events::TransactionalEventBus;
@@ -15,6 +16,7 @@ use crate::{
 pub(crate) async fn update_profile_media_with_event(
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
+    taxonomy: Option<&ProfileTaxonomyRuntime>,
     context: ProfileMutationContext<'_>,
     avatar_media_id: Patch<Uuid>,
     banner_media_id: Patch<Uuid>,
@@ -67,6 +69,7 @@ pub(crate) async fn update_profile_media_with_event(
     txn.commit().await?;
 
     ProfileService::new(db.clone())
+        .with_taxonomy_runtime(taxonomy.cloned())
         .get_profile(tenant_id, user_id, None, tenant_default_locale)
         .await
 }

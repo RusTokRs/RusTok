@@ -11,6 +11,8 @@ use rustok_modules::SharedStaticModuleRegistryReader;
 #[cfg(feature = "mod-profiles")]
 use rustok_profiles::ProfileSummaryLoader;
 #[cfg(feature = "mod-profiles")]
+use rustok_profiles::ProfileTaxonomyRuntime;
+#[cfg(feature = "mod-profiles")]
 use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
 
 #[cfg(feature = "mod-media")]
@@ -313,12 +315,20 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
     #[cfg(feature = "mod-profiles")]
     let builder = {
         let graph = graphql_runtime_inputs.shared_get::<SocialGraphPrivacyRuntime>();
+        let taxonomy = graphql_runtime_inputs.shared_get::<ProfileTaxonomyRuntime>();
         let builder = builder.data(DataLoader::new(
-            ProfileSummaryLoader::new(db.clone()).with_social_graph_runtime(graph.clone()),
+            ProfileSummaryLoader::new(db.clone())
+                .with_social_graph_runtime(graph.clone())
+                .with_taxonomy_runtime(taxonomy.clone()),
             tokio::spawn,
         ));
-        if let Some(graph) = graph {
+        let builder = if let Some(graph) = graph {
             builder.data(graph)
+        } else {
+            builder
+        };
+        if let Some(taxonomy) = taxonomy {
+            builder.data(taxonomy)
         } else {
             builder
         }

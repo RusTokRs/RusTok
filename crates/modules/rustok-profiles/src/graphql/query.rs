@@ -1,3 +1,4 @@
+use crate::ProfileTaxonomyRuntime;
 use async_graphql::{Context, FieldError, Object, Result, dataloader::DataLoader};
 use rustok_api::{
     AuthContext, PortError, TenantContext,
@@ -33,7 +34,8 @@ impl ProfilesQuery {
         let audience = profile_access_audience(ctx, tenant_id)?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
 
-        let service = ProfileService::new(db.clone());
+        let service = ProfileService::new(db.clone())
+            .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
         match service
             .get_profile_by_handle(
                 tenant_id,
@@ -77,7 +79,8 @@ impl ProfilesQuery {
             ));
         }
 
-        let service = ProfileService::new(db.clone());
+        let service = ProfileService::new(db.clone())
+            .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
         match service
             .get_profile(
                 tenant.id,
@@ -128,7 +131,8 @@ impl ProfilesQuery {
             return Ok(summary.map(Into::into));
         }
 
-        let service = ProfileService::new(db.clone());
+        let service = ProfileService::new(db.clone())
+            .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
         match service
             .get_profile_summary(
                 tenant_id,

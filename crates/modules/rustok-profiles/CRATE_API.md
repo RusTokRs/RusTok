@@ -24,7 +24,7 @@
 ## Domain Collaborations
 - **Media**: Validates and attaches user profile avatars and header banners (`MediaPublicImageProvider`). Enforces tenant isolation on assets.
 - **Social Graph**: `FollowersOnly` uses the selected `SocialGraphPrivacyRuntime` from `rustok-social-graph-ports`; unknown, missing or malformed follow evidence never grants access. Profiles does not instantiate the Social Graph runtime.
-- **Taxonomy**: Profile interest tags, categorization, and discoverability metadata.
+- **Taxonomy**: Profile interest tags use the selected `ProfileTaxonomyRuntime`: the published storage-free `TaxonomyAttachedTagNamesReadPort` supplies bounded multi-locale name snapshots; the native outgoing `ProfileTagWritePort` participates in the existing caller transaction through the Distribution adapter. No Taxonomy runtime dependency or remote write is implied.
 - **Events** publishes `ProfileUpdated` through the supplied transactional writer.
 - **GraphQL**: Exposes `ProfilesQuery` and `ProfilesMutation` for public storefront profile presentation.
 

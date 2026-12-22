@@ -1,3 +1,4 @@
+use crate::ProfileTaxonomyRuntime;
 use chrono::Utc;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
@@ -14,6 +15,7 @@ use crate::{
 pub(crate) async fn update_profile_content_with_event(
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
+    taxonomy: Option<&ProfileTaxonomyRuntime>,
     context: ProfileMutationContext<'_>,
     display_name: &str,
     bio: Option<&str>,
@@ -85,6 +87,7 @@ pub(crate) async fn update_profile_content_with_event(
     txn.commit().await?;
 
     ProfileService::new(db.clone())
+        .with_taxonomy_runtime(taxonomy.cloned())
         .get_profile(
             tenant_id,
             user_id,

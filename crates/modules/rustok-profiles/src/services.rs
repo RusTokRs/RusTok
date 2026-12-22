@@ -1,18 +1,22 @@
 use chrono::Utc;
-use rustok_api::normalize_locale_tag;
+use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, normalize_locale_tag};
 use rustok_profiles_ports::{
     MAX_PROFILE_HANDLE_LENGTH, MIN_PROFILE_HANDLE_LENGTH, ProfileHandleError,
     normalize_profile_handle,
 };
-use rustok_taxonomy::{TaxonomyOwnerReader, TaxonomyService, TaxonomyTermKind};
+use rustok_taxonomy_ports::{MAX_TAXONOMY_TERM_NAMES_PER_CALL, TAXONOMY_TERM_NAMES_READ_CLAIM};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
     EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 use tracing::instrument;
 use uuid::Uuid;
 
+use crate::ProfileTaxonomyRuntime;
 use crate::dto::{ProfileStatus, ProfileSummary, ProfileVisibility, UpsertProfileInput};
 use crate::entities::{self, ProfileRecord};
 use crate::error::{ProfileError, ProfileResult};
@@ -25,7 +29,18 @@ pub const MAX_PROFILE_HANDLE_BATCH: usize = 64;
 
 impl ProfileService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self { db, taxonomy: None }
+    }
+
+    pub fn with_taxonomy_runtime(mut self, runtime: Option<ProfileTaxonomyRuntime>) -> Self {
+        self.taxonomy = runtime;
+        self
+    }
+
+    fn taxonomy(&self) -> ProfileResult<&ProfileTaxonomyRuntime> {
+        self.taxonomy.as_ref().ok_or_else(|| {
+            ProfileError::TaxonomyUnavailable("taxonomy provider is not configured".into())
+        })
     }
 
     pub fn normalize_handle(handle: &str) -> ProfileResult<String> {
@@ -818,9 +833,34 @@ impl ProfileService {
                 .push(relation);
         }
 
-        let names = TaxonomyOwnerReader::new(self.db.clone())
-            .load_term_names(tenant_id, TaxonomyTermKind::Tag, &term_ids)
-            .await?;
+        let taxonomy = self.taxonomy()?;
+        let mut names = HashMap::new();
+        for chunk in term_ids.chunks(MAX_TAXONOMY_TERM_NAMES_PER_CALL) {
+            let context = PortContext::new(
+                tenant_id.to_string(),
+                PortActor::service(PROFILE_SCOPE_VALUE),
+                requested_locale
+                    .or(tenant_default_locale)
+                    .unwrap_or(PLATFORM_FALLBACK_LOCALE),
+                Uuid::new_v4().to_string(),
+            )
+            .with_deadline(Duration::from_secs(3))
+            .with_claim(TAXONOMY_TERM_NAMES_READ_CLAIM);
+            let result = taxonomy
+                .read_port()
+                .read_attached_tag_names(context, chunk.to_vec())
+                .await
+                .map_err(ProfileError::from_taxonomy_port)?;
+            if result
+                .iter()
+                .any(|(id, value)| *id != value.id || !chunk.contains(id))
+            {
+                return Err(ProfileError::TaxonomyUnavailable(
+                    "taxonomy returned out-of-scope tag evidence".into(),
+                ));
+            }
+            names.extend(result);
+        }
 
         let mut tags_by_profile = HashMap::new();
         for profile in profiles {
@@ -853,7 +893,7 @@ impl ProfileService {
         Ok(tags_by_profile)
     }
 
-    async fn sync_profile_tags_in_tx(
+    pub(crate) async fn sync_profile_tags_in_tx(
         &self,
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
@@ -871,16 +911,21 @@ impl ProfileService {
             return Ok(());
         }
 
-        let term_ids = TaxonomyService::new(self.db.clone())
-            .ensure_terms_for_module_in_tx(
-                txn,
-                tenant_id,
-                TaxonomyTermKind::Tag,
-                PROFILE_SCOPE_VALUE,
-                locale,
-                &normalized_tags,
-            )
-            .await?;
+        let term_ids = self
+            .taxonomy()?
+            .write_port()
+            .ensure_profile_tags_in_tx(txn, tenant_id, locale, &normalized_tags)
+            .await
+            .map_err(ProfileError::from_taxonomy_port)?;
+        let mut unique = HashSet::new();
+        if term_ids.is_empty()
+            || term_ids.len() > normalized_tags.len()
+            || term_ids.iter().any(|id| id.is_nil() || !unique.insert(*id))
+        {
+            return Err(ProfileError::TaxonomyUnavailable(
+                "taxonomy returned invalid tag identities".into(),
+            ));
+        }
 
         let now = Utc::now();
         for (index, term_id) in term_ids.into_iter().enumerate() {
@@ -946,6 +991,7 @@ impl ProfileService {
 #[derive(Debug, Clone)]
 pub struct ProfileService {
     db: DatabaseConnection,
+    taxonomy: Option<ProfileTaxonomyRuntime>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

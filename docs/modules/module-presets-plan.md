@@ -2151,6 +2151,8 @@ and replay plans.
 
 | [x] Profiles → Social Graph (selected privacy read) | [Social Graph publishes a portable read contract](../../crates/modules/rustok-social-graph/ports/README.md); the host shares the selected provider with Profiles and notification policy. Profiles has no normal Social Graph runtime dependency. | 26 scoped tests passed: portable contract, real Social Graph SQLite owner, Profiles privacy/presentation and server selection/readiness/audience policy. Separate owner database, revocation and malformed/missing provider fail-closed behavior are covered. Native SSR compiles. No remote or full-module acceptance. |
 
+| [x] Profiles → Taxonomy (selected tag read and co-located write) | [Taxonomy publishes bounded vocabulary snapshots](../../crates/modules/rustok-taxonomy/ports/src/lib.rs); [Distribution](../../crates/modules/rustok-distribution/src/profiles_taxonomy.rs) binds the native transaction participant to Taxonomy’s existing embedded owner. Profiles has no normal foreign runtime imports. | 53 focused tests passed (7 Taxonomy, 38 Profiles, 2 actual server selection/round-trip, 6 server policy regressions). Locale-chain parity, alias coalescing, tenant admission and rollback without a provider are covered. Native SSR and CLI content compile. No remote transaction or full-module acceptance. |
+
 The `ai-translation` branch in [Distribution registration](../../crates/modules/rustok-distribution/src/lib.rs)
 already binds a [provider factory](../../crates/modules/rustok-ai-translation/src/lib.rs)
 to the [Translation-owned contract](../../crates/modules/rustok-translation/src/machine.rs).
