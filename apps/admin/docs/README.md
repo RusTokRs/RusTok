@@ -446,7 +446,8 @@ comparison-only API. In the explicit embedded hydration profile a
 module may declare an exact protected child path in its manifest and
 export `read_admin_document`. The host prepares that view through the
 original admitted native request and renders the normal App with the
-one-shot exact policy and read projection. The protected HTML is hidden
+exact policy and request-local read projection (repeated SSR passes reuse
+the same prepared read; the browser seed is one-shot). The protected HTML is hidden
 and inert; the browser independently verifies Auth, policy, actual owner
 read and the policy again before hydrating the original document. Refusal
 discards the original HTML/data payload and mounts the fresh App under the

@@ -889,7 +889,7 @@ prepared document is limited to the exact child URL without a query
 string; other documents keep the non-secret deferred shell. The server
 performs the read using the original request Parts, admitted direct
 Auth snapshot, uncached Modules decision and existing
-`NativeReadScope`. The real App uses the one-shot exact policy and typed
+`NativeReadScope`. The real App uses the exact policy and request-local typed
 owner projection to render the existing owner workspace, without a
 second owner query or Leptos serializing a protected Resource. The server
 refuses release if the exact owner route did not consume the seed.
@@ -909,9 +909,30 @@ The initial UI Core (54), manifest (21) and scaffold (102, two ignored)
 tests passed. The first generation correctly refused owner preparation
 in the FFA library facade; moving it to the owner transport layer and
 regenerating both profiles passed the architecture check. The real
-embedded server/WASM and protected DOM identity/retirement matrix are
-being built and verified; no mounted protected SSR acceptance is claimed
-until that matrix passes.
+embedded server/WASM and protected DOM identity/retirement matrix passed
+two consecutive unmodified Chromium runs on PostgreSQL 18.7 (1/1 each,
+each approximately 1.3 minutes), after generating the localized dual
+owner from scratch. The server-side read seed now allows exact request-local
+replay during Leptos resource discovery; the browser seed remains one-shot.
+The 55 UI Core unit tests passed. A genuinely reduced binary also exposed
+unselected domain grants being classified as core: the RBAC owner now
+completes ownership for absent legacy resources and binds Content's
+orchestration permissions to Blog/Forum. All eight scoped RBAC
+module-availability unit tests passed. REST, GraphQL and direct-cookie
+login/refresh receipts matched the native active projection. The actual
+SSR login field and protected record node retained their DOM identity
+under hydration; ordinary owner requests were not substituted for the
+initial exact comparison. Interactive filters, tampered initial value,
+same-actor replaced session, policy disable/re-enable ABA (including
+during the owner read), unavailable comparison, and changed owner
+revision all exercised fresh reads or terminal retirement. Native
+edit/publication, module disable/re-enable and revoked cookie refusals
+passed. One earlier replacement-session run retired correctly but failed
+to reload records; the subsequent diagnostic run and two unmodified
+runs passed all original assertions. The intermittent load failure was
+not reproduced or explained. This verifies only the opt-in protected
+records profile, not release assets, retry/replica behavior, default
+CSR, or independent-package lifecycle acceptance.
 
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and

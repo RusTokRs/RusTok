@@ -177,9 +177,15 @@ display text or lifecycle correlation.
   browser brackets its independently authorized read with Modules
   comparison after Auth restore, discards mismatched HTML and serialized
   data, or genuinely hydrates the original protected view. Other routes
-  remain deferred. Verify mounted DOM identity and terminal retirement
-  against the live owner; then verify release assets and retry/replica
-  behavior.
+  remain deferred. The opt-in protected records profile passed two
+  consecutive unmodified Chromium runs on PostgreSQL 18.7 after fresh
+  owner generation. The actual SSR node survives hydration; tampered
+  data, replaced session, policy ABA/unavailability and changed owner
+  revision retire the old HTML and fall back to fresh native reads.
+  One prior replacement-session fresh read failed to load; it did not
+  recur in the following diagnostic and two unmodified runs. Continue
+  investigating reproducibility separately; release assets and
+  retry/replica behavior remain unverified.
   Keep the scriptless standalone and CSR paths independently available.
 
 - Complete standalone SSR delivery of native Search document execution and

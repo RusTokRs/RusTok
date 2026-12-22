@@ -26,7 +26,11 @@ roles with no grants remain visible and empty tenants return an empty list.
 Both transports resolve permission ownership and the routed tenant's module
 policy through the same uncached host adapter. A policy lookup failure is a read error,
 not evidence that any module is enabled or disabled. A standalone GraphQL host
-without module composition can still omit that adapter.
+without module composition can still omit that adapter. Composed ownership
+includes the legacy typed resource reservations for absent built-in modules.
+This is a read-only compatibility projection, never an inferred grant,
+and preserves the persisted vocabulary. Content's orchestration references
+cannot substitute for Blog or Forum domain availability.
 Listing does not seed or repair authority. Bootstrap and explicit operator
 repair retain their separate write boundaries. Both transports use system-first,
 slug-ordered results. Static role grants are decoded through the same typed

@@ -170,8 +170,12 @@ deletes or hides roles or their grants — the module's grants become
   permission snapshot at authentication time (`PermissionAvailability`), so
   disabling a module immediately revokes its capabilities everywhere, while
   the persisted grants reactivate unchanged when the module is re-enabled.
-  Only resources with no registered owner are platform-core. Undeclared
-  actions inherit resource availability (including `messages:manage`).
+  A composed host completes registry ownership against the built-in typed
+  vocabulary: an absent optional domain stays dormant rather than becoming
+  platform-core. Content consumes Blog/Forum permissions for orchestration;
+  those domain resources still require their owning module. Unowned legacy
+  host and generic scaffold resources remain core until declared by a module.
+  Undeclared actions inherit resource availability (including `messages:manage`).
   A `manage` grant is dormant if any declared action on its exact resource
   has a disabled owner; a plain permission set cannot represent a partially
   active wildcard. Explicit active concrete grants remain usable. The status

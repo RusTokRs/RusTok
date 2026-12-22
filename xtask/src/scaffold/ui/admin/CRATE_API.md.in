@@ -21,7 +21,8 @@ independently match Auth, policy, the original marker and exact initial data.
 No transport fallback or authority is granted by the binding. The manifest
 opts the declared records child path into the protected document profile
 through its transport-owned `read_admin_document` export. The normal
-workspace consumes the host-provided exact owner seed once for that route,
+workspace reads the same admitted owner seed across SSR passes and
+consumes it once in the browser for that route,
 without an additional initial owner query or serialized SSR Resource.
 Interactive filter, scope and refresh changes use fresh native reads.
 The ordinary CSR path uses the platform GraphQL client.

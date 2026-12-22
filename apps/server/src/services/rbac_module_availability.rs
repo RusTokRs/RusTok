@@ -2,8 +2,8 @@
 //! the platform module registry and the tenant's effective module policy.
 //!
 //! Ownership (which module declares which permission) is derived once from
-//! the compiled module registry and shared through the runtime context; the
-//! enabled set is resolved per tenant. RBAC control-plane reads use a live
+//! the compiled module registry and RBAC legacy resource reservations. It is
+//! shared through the runtime context; the enabled set is resolved per tenant. RBAC control-plane reads use a live
 //! owner policy observation; other callers explicitly choose their read path.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,7 +43,9 @@ fn build_permission_ownership(
                 .or_insert_with(|| definition.slug.clone());
         }
     }
-    Ok(ownership)
+    Ok(PermissionAvailability::complete_composed_ownership(
+        ownership,
+    ))
 }
 
 pub(super) fn permission_ownership(

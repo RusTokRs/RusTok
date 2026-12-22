@@ -124,7 +124,7 @@ pub(super) async fn prepare(
         auth_binding,
         read_binding: read.binding().to_owned(),
         encoded,
-        seed: UiAdminDocumentSeed::new(data),
+        seed: UiAdminDocumentSeed::for_server_render(data),
     })
 }
 

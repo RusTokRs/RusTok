@@ -77,8 +77,10 @@ evidence; sanitizing a nested selection is not permission to rotate an unresolve
 
 `admin_document::UiAdminDocumentRead` describes an explicitly declared
 module-owned prepared read. `UiAdminDocumentData` carries the exact route
-and opaque typed owner projection; `UiAdminDocumentSeed` is a one-shot,
-exact-route typed handoff, refusing malformed or mismatched projections,
-and records actual consumption. These are comparison/context contracts,
+and opaque typed owner projection; `UiAdminDocumentSeed` is an exact-route
+typed handoff that refuses malformed or mismatched projections and records
+actual consumption. A server request may replay its admitted projection
+across rendering passes via `for_server_render`; the browser constructor
+is one-shot. These are comparison/context contracts,
 not authorization. The host independently verifies Auth, policy and the
 owner read before supplying the browser seed.

@@ -108,3 +108,20 @@ rather than changing its meaning or synthesizing grants. Persisted role grants
 remain unchanged and reactivate on policy re-enablement. Existing active
 concrete grants remain usable. This is snapshot filtering and control-plane
 validation, not a new global revocation fence. Regression sources are unrun.
+
+
+## Reduced-composition availability (2026-12-22)
+
+Static built-in roles retain the full typed vocabulary on disk. A reduced host
+must not infer platform-core authority from an absent optional owner's
+declaration. RBAC completes the composed registry's ownership with legacy
+built-in resource reservations only where a registered resource owner is
+absent. The generic scaffold and actual legacy host resources have no fixed
+owner and remain subject to registered module declarations. Content is a
+consumer of Blog and Forum permissions for cross-domain orchestration, not a
+substitute for either domain's availability. Preserve each domain's ownership
+even where Content declares a concrete action. This is a narrowing of the
+active projection only: persisted role grants and the signed credential
+contract do not change. No supplier-specific registration is needed.
+Eight availability unit tests and two unmodified reduced-host Chromium
+matrices passed on PostgreSQL 18.7.

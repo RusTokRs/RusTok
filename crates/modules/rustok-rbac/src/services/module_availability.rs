@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustok_api::Permission;
+use rustok_api::{Permission, Resource};
 
 /// Availability of a single permission for a tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +72,61 @@ impl PermissionAvailability {
             enabled_modules,
             fail_closed: false,
         }
+    }
+
+    /// Complete the composed registry's ownership with the legacy typed
+    /// vocabulary. Persisted built-in roles cover the full vocabulary even
+    /// when an optional owner is not linked into this binary. An absent
+    /// declaration is therefore not evidence of platform-core authority.
+    ///
+    /// Registered resource declarations take precedence, except for the
+    /// Blog/Forum domain resources that Content consumes for orchestration.
+    /// Content cannot turn an absent domain into an active one.
+    pub fn complete_composed_ownership(
+        mut ownership: BTreeMap<String, String>,
+    ) -> BTreeMap<String, String> {
+        // Content also declares concrete moderation actions outside the
+        // named static constants, so bind those existing keys too.
+        for (key, registered) in &mut ownership {
+            if registered == "content"
+                && let Ok(permission) = key.parse::<Permission>()
+                && matches!(
+                    permission.resource,
+                    Resource::BlogPosts | Resource::ForumTopics
+                )
+                && let Some(owner) = legacy_resource_owner(permission.resource)
+            {
+                *registered = owner.to_owned();
+            }
+        }
+        let declared_resources: std::collections::HashSet<_> = ownership
+            .keys()
+            .filter_map(|key| key.parse::<Permission>().ok())
+            .map(|permission| permission.resource)
+            .collect();
+        for permission in Permission::CATALOG {
+            let resource = permission.resource;
+            let Some(owner) = legacy_resource_owner(resource) else {
+                continue;
+            };
+            let domain_resource = matches!(resource, Resource::BlogPosts | Resource::ForumTopics);
+            if domain_resource {
+                // These two domains are consumed by Content; the concrete
+                // domain owner is necessary even if Content is active.
+                let key = permission.to_string();
+                if ownership
+                    .get(&key)
+                    .is_none_or(|registered| registered == "content")
+                {
+                    ownership.insert(key, owner.to_owned());
+                }
+            } else if !declared_resources.contains(&resource) {
+                ownership
+                    .entry(permission.to_string())
+                    .or_insert_with(|| owner.to_owned());
+            }
+        }
+        ownership
     }
 
     /// Snapshot used when permission ownership itself cannot be trusted.
@@ -164,6 +219,53 @@ impl PermissionAvailability {
     }
 }
 
+// Compatibility ownership of the built-in permission vocabulary, not a
+// permission declaration for independently supplied modules. Only used to
+// classify grants whose resource is absent from the composed registry.
+fn legacy_resource_owner(resource: Resource) -> Option<&'static str> {
+    use Resource::*;
+    Some(match resource {
+        Users => "auth",
+        Tenants | Modules => "tenant",
+        Settings | Logs => "rbac",
+        FlexSchemas | FlexEntries => "flex",
+        Products => "product",
+        Orders => "order",
+        Customers => "customer",
+        Profiles => "profiles",
+        Groups => "groups",
+        Regions => "region",
+        Payments => "payment",
+        Fulfillments => "fulfillment",
+        Inventory => "inventory",
+        Accounting => "accounting",
+        Discounts => "pricing",
+        MarketplaceSellers => "marketplace_seller",
+        MarketplaceListings => "marketplace_listing",
+        Pages => "pages",
+        Forms => "forms",
+        Navigation => "navigation",
+        Media => "media",
+        Seo => "seo",
+        Comments => "comments",
+        BlogPosts | BlogCategories | Tags => "blog",
+        ForumCategories | ForumTopics | ForumReplies => "forum",
+        Taxonomy => "taxonomy",
+        ModerationCases => "moderation",
+        Scripts => "alloy",
+        AiProviders | AiTaskProfiles | AiSessions | AiRuns | AiApprovals | AiRouter
+        | AiTextTasks | AiImageTasks | AiCodeTasks | AiAlloyTasks | AiMultimodalTasks => "ai",
+        Workflows | WorkflowExecutions => "workflow",
+        Translations | TranslationMemory | TranslationGlossaries => "translation",
+        Conversations | Messages => "messenger",
+        Newsletter => "newsletter",
+        DigitalKeys | DigitalKeySecrets => "digital_key",
+        // Legacy host vocabulary and generic scaffold resources have no
+        // fixed module owner. A selected module can declare their ownership.
+        Categories | Posts | Nodes | Analytics | Webhooks | Mcp => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,6 +290,49 @@ mod tests {
             snapshot.status("unregistered:permission"),
             ModulePermissionStatus::Disabled("unavailable".to_string())
         );
+    }
+
+    #[test]
+    fn composed_registry_keeps_absent_domain_grants_dormant() {
+        let ownership = PermissionAvailability::complete_composed_ownership(BTreeMap::from([
+            ("blog_posts:read".into(), "content".into()),
+            ("blog_posts:moderate".into(), "content".into()),
+            ("forum_topics:moderate".into(), "content".into()),
+            ("posts:read".into(), "generated-owner".into()),
+            ("customers:read".into(), "customer".into()),
+        ]));
+        let active = PermissionAvailability::new(
+            ownership.clone(),
+            BTreeSet::from(["content".into(), "generated-owner".into(), "auth".into()]),
+        );
+        for permission in [
+            Permission::BLOG_POSTS_MANAGE,
+            Permission::BLOG_POSTS_READ,
+            Permission::FORUM_TOPICS_MANAGE,
+            Permission::FORUM_TOPICS_MODERATE,
+            Permission::BLOG_CATEGORIES_MANAGE,
+            Permission::CUSTOMERS_MANAGE,
+            Permission::ACCOUNTING_MANAGE,
+            Permission::AI_PROVIDERS_MANAGE,
+        ] {
+            assert!(!active.is_active(&permission), "{permission}");
+        }
+        assert!(!active.status("blog_posts:moderate").is_active());
+        assert!(active.is_active(&Permission::POSTS_MANAGE));
+        assert!(active.is_active(&Permission::USERS_READ));
+        assert!(active.is_active(&Permission::ANALYTICS_READ));
+        assert_eq!(active.module_slug_for("blog_posts:manage"), Some("blog"));
+        assert_eq!(
+            active.module_slug_for("forum_topics:moderate"),
+            Some("forum")
+        );
+
+        let enabled = PermissionAvailability::new(
+            ownership,
+            BTreeSet::from(["content".into(), "blog".into(), "forum".into()]),
+        );
+        assert!(enabled.is_active(&Permission::BLOG_POSTS_MANAGE));
+        assert!(enabled.is_active(&Permission::FORUM_TOPICS_MODERATE));
     }
 
     #[test]

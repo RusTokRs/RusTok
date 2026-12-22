@@ -201,8 +201,9 @@ Embedded protected content rendering is explicitly opted in by the owner's
 `read_admin_document` callback. The selected host accepts only the exact
 registered child URL without a query string in this first profile.
 The original native request pre-reads the exact projection and the normal
-App consumes the one-shot policy and owner seeds; if that route does not
-consume the seed, discard the response. The private HTML is initially
+App uses the admitted policy and exact request-local owner seed. SSR may
+re-read that same seed while resolving Suspense; if the route does not
+successfully read it, discard the response. The private HTML is initially
 hidden/inert and the data payload is not a Leptos serialized resource or a
 credential. The browser independently restores Auth under one retained
 owner, compares policy, then the native owner projection, then re-observes
