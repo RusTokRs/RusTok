@@ -135,6 +135,16 @@ display text or lifecycle correlation.
 
 ## Open Improvement Areas
 
+- The opt-in embedded hydration bootstrap now has a live PostgreSQL browser
+  check for guest SSR DOM reuse, the existing CSP nonce, native Auth,
+  generated record operations and policy disable/recovery. The protected
+  SSR document deliberately renders only a non-secret loading shell until
+  browser session verification. Before promoting this profile to the
+  default release, implement authenticated SSR data handoff without
+  serializing credentials or granting stale client authority, and verify
+  the resulting document, release assets and retry/replica behavior.
+  Keep the scriptless standalone and CSR paths independently available.
+
 - Complete standalone SSR delivery of native Search document execution and
   remaining script-dependent shell/account controls (excluding the native
   account disclosure, standalone sign-out and desktop interface preferences),

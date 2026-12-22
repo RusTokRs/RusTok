@@ -49,10 +49,10 @@ def install_fixture(app, dependencies, profile):
         raise ValueError("Install the lockfile's Next dependencies inside the disposable app")
     tests = app / "tests/scaffold-matrix"
     tests.mkdir(exist_ok=True)
-    embedded = profile == "embedded-admin"
+    embedded = profile in ("embedded-admin", "hydrated-admin")
     fixture = profile.replace("-", "_")
-    config = "playwright.scaffold-embedded-admin.config.ts" if embedded else "playwright.scaffold-live.config.ts"
-    spec = "live-embedded-admin.spec.ts" if embedded else "live.spec.ts"
+    config = f"playwright.scaffold-{profile}.config.ts" if embedded else "playwright.scaffold-live.config.ts"
+    spec = f"live-{profile}.spec.ts" if embedded else "live.spec.ts"
     for source, destination in (
         (f"live_{fixture}.spec.ts.in", tests / spec),
         (f"live_{fixture}.config.ts.in", app / config),
@@ -117,10 +117,10 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
         raise ValueError("Use a disposable workspace with the freshly scaffolded dual module")
     composition = tomllib.loads(manifest.read_text())
     selected = composition["modules"]
-    extra = {SLUG, "content"} if profile == "embedded-admin" else {SLUG}
+    extra = {SLUG, "content"} if profile in ("embedded-admin", "hydrated-admin") else {SLUG}
     if {slug for slug, spec in selected.items() if not spec.get("required")} != extra:
         raise ValueError("The test composition must select Core and the profile-specific owners")
-    if profile == "embedded-admin" and not composition["build"]["server"]["embed_admin"]:
+    if profile in ("embedded-admin", "hydrated-admin") and not composition["build"]["server"]["embed_admin"]:
         raise ValueError("Embedded Admin verification requires the selected server mount")
     app = workspace / ("apps/next-frontend" if profile == "storefront" else "apps/next-admin")
     browser_config = install_fixture(app, dependencies, profile)
@@ -182,6 +182,10 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
                 "SUPERADMIN_EMAIL": email, "SUPERADMIN_PASSWORD": password,
                 "SUPERADMIN_TENANT_SLUG": tenant, "SUPERADMIN_TENANT_NAME": "Scaffold fixture",
             }
+            if profile == "hydrated-admin":
+                # Native Auth BFF calls the selected real backend, not an ambient instance.
+                host_env["RUSTOK_API_URL"] = base
+                host_env["RUSTOK_GRAPHQL_URL"] = base + "/api/graphql"
             with server_log.open("w") as log:
                 server = subprocess.Popen([binary], cwd=work, env=host_env, stdout=log, stderr=subprocess.STDOUT)
                 wait_ready(server, base)
@@ -234,7 +238,7 @@ def main():
     parser.add_argument("--next-dependencies", type=Path, required=True)
     parser.add_argument("--chromium", type=Path)
     parser.add_argument("--log-dir", type=Path, required=True)
-    parser.add_argument("--profile", choices=("storefront", "admin", "embedded-admin"), default="storefront")
+    parser.add_argument("--profile", choices=("storefront", "admin", "embedded-admin", "hydrated-admin"), default="storefront")
     parser.add_argument("--leptos-admin", type=Path, help="Standalone native SSR Admin binary for the selected module")
     parser.add_argument("--next-admin-only", action="store_true", help="Run the narrower Next Admin live profile")
     args = parser.parse_args()

@@ -535,6 +535,44 @@ endpoint refused access. This is live embedded CSR and direct native
 HTTP evidence; neither the debug asset stage nor these calls certifies
 release packaging or a hydrated SSR document.
 
+**P7 explicit embedded hydration bootstrap, 2026-12-22.** The opt-in
+`embed-admin-hydrate` host now renders the real guest login route, reuses
+the request's CSP nonce in Leptos, and serves the distinct library
+`hydrate` entrypoint. The [bounded hydration procedure](../README.md#opt-in-embedded-admin-hydration-bootstrap-linux)
+built the existing generated owner without any edits to its source. The
+first document revealed that the embedded route had not initialized the
+Leptos executor, unlike the standalone route-list builder. Startup now
+initializes the existing Tokio executor before serving documents. The
+browser also exposed the enabled-module Resource/Suspense warning after
+hydration; hydrated browsers now resolve the owner policy via a local
+resource with the same scope and refresh fences. Server-rendered and CSR
+policy readers retain their existing resource path.
+
+The final Chromium run passed 1/1 on a fresh PostgreSQL 18.7 owner
+(14.4 seconds; 15.1 seconds total). It blocked the WASM bundle until the
+SSR form was observed, verified the nonce from the enforced CSP, then
+confirmed that the original login input DOM node survived hydration and
+the inert boundary was removed. HEAD was private/no-store and bodyless;
+a missing script request returned 404. Native browser Auth issued the
+session, the mounted generated owner read, edited and published the
+record via its native server functions, verified exact owner revisions,
+and recovered from tenant module disable/re-enable without direct owner
+GraphQL fallback. No browser hydration errors were observed in the final
+run. The pre-existing GraphQL path was used only for fixture setup and
+authoritative readback. The debug host binary SHA-256 was
+`93818122c81c95e30517e4910fee546614fc88f4db8d94de7877f112d2f3e557`;
+the final hydration WASM SHA-256 was
+`7a11ce116285c16a48af17402c3f27526e8df5a267c723d81e39a02541b8452d`.
+The native binary was reused for the browser-only resource correction.
+
+The protected SSR document intentionally contains only a non-secret
+bootstrap until browser Auth verifies its cookie, not an SSR user or
+record projection. A fully authenticated SSR/hydrate document, its
+authority-preserving data handoff and release asset packaging remain open.
+The default CSR release and standalone scriptless SSR were not switched.
+The storefront's classic SSR contract does not require whole-page
+hydration. No independent package lifecycle is inferred.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront

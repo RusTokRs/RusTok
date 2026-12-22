@@ -114,6 +114,8 @@ fn is_admin_static_asset_path(path: &str) -> bool {
 
 #[cfg(feature = "embed-admin")]
 pub fn build_admin_router() -> AxumRouter {
+    #[cfg(feature = "embed-admin-hydrate")]
+    rustok_admin::app::hydration::init_executor();
     AxumRouter::new().fallback(move |request: axum::extract::Request| async move {
         if request.method() != axum::http::Method::GET
             && request.method() != axum::http::Method::HEAD
@@ -131,6 +133,25 @@ pub fn build_admin_router() -> AxumRouter {
         let path = request.uri().path().trim_start_matches('/');
         let path = if path.is_empty() { "index.html" } else { path };
         let csp_nonce = request.extensions().get::<CspNonce>().cloned();
+
+        #[cfg(feature = "embed-admin-hydrate")]
+        if path == "index.html" || !is_admin_static_asset_path(path) {
+            let mut response = if admin_subresource_navigation(request.headers()) {
+                (axum::http::StatusCode::NOT_FOUND, "Admin asset not found").into_response()
+            } else if !admin_hydration_assets_present() {
+                (
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    "Admin hydration assets are not bundled",
+                )
+                    .into_response()
+            } else {
+                rustok_admin::app::hydration::render_document(request).await
+            };
+            response
+                .headers_mut()
+                .append(VARY, axum::http::HeaderValue::from_static("Sec-Fetch-Dest"));
+            return response;
+        }
 
         match AdminAssets::get(path) {
             Some(content) => admin_asset_http_response(
@@ -161,12 +182,45 @@ pub fn build_admin_router() -> AxumRouter {
     })
 }
 
+#[cfg(feature = "embed-admin-hydrate")]
+fn admin_hydration_assets_present() -> bool {
+    // The opt-in profile must not serve an inert SSR document with only
+    // the default CSR assets. Check names without reading a WASM-sized file.
+    let mut js = false;
+    let mut wasm = false;
+    for name in AdminAssets::iter() {
+        js |= name.as_ref() == "pkg/rustok-admin.js";
+        wasm |= name.as_ref() == "pkg/rustok-admin_bg.wasm";
+        if js && wasm {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(feature = "embed-admin")]
 fn admin_spa_fallback(
     headers: &axum::http::HeaderMap,
     navigation: impl FnOnce() -> AxumResponse,
 ) -> AxumResponse {
-    let subresource = headers.get("sec-fetch-dest").is_some_and(|destination| {
+    let subresource = admin_subresource_navigation(headers);
+    // Known subresource requests must not receive the SPA document even
+    // when an extensionless name looked like a client-side route. Ignore
+    // absent or unsupported metadata; it is not an authorization signal.
+    let mut response = if subresource {
+        (axum::http::StatusCode::NOT_FOUND, "Admin asset not found").into_response()
+    } else {
+        navigation()
+    };
+    response
+        .headers_mut()
+        .append(VARY, axum::http::HeaderValue::from_static("Sec-Fetch-Dest"));
+    response
+}
+
+#[cfg(feature = "embed-admin")]
+fn admin_subresource_navigation(headers: &axum::http::HeaderMap) -> bool {
+    headers.get("sec-fetch-dest").is_some_and(|destination| {
         matches!(
             destination.as_bytes(),
             b"audio"
@@ -186,19 +240,7 @@ fn admin_spa_fallback(
                 | b"worker"
                 | b"xslt"
         )
-    });
-    // Known subresource requests must not receive the SPA document even
-    // when an extensionless name looked like a client-side route. Ignore
-    // absent or unsupported metadata; it is not an authorization signal.
-    let mut response = if subresource {
-        (axum::http::StatusCode::NOT_FOUND, "Admin asset not found").into_response()
-    } else {
-        navigation()
-    };
-    response
-        .headers_mut()
-        .append(VARY, axum::http::HeaderValue::from_static("Sec-Fetch-Dest"));
-    response
+    })
 }
 
 #[cfg(feature = "embed-admin")]

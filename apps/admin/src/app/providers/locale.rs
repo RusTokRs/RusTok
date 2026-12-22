@@ -57,9 +57,20 @@ pub fn use_admin_locale() -> AdminLocaleContext {
 
 #[component]
 pub fn AdminLocaleProvider(children: Children) -> impl IntoView {
-    let initial_locale =
-        Locale::from_effective_locale(crate::shared::api::get_stored_locale().as_deref());
+    let stored = Locale::from_effective_locale(crate::shared::api::get_stored_locale().as_deref());
+    #[cfg(any(feature = "hydrate", feature = "embedded-hydration"))]
+    let bootstrap = use_context::<crate::app::hydration::InitialLocale>();
+    #[cfg(any(feature = "hydrate", feature = "embedded-hydration"))]
+    let initial_locale = bootstrap.map_or(stored, |initial| initial.0);
+    #[cfg(not(any(feature = "hydrate", feature = "embedded-hydration")))]
+    let initial_locale = stored;
     let locale = RwSignal::new(initial_locale);
+    #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+    if bootstrap.is_some() {
+        // The server-rendered locale must match the initial DOM. Apply an
+        // existing browser preference only after hydration has bound it.
+        Effect::new(move |_| locale.set(stored));
+    }
     provide_context(AdminLocaleContext { locale });
     // Data-grid chrome (pager, "rows per page", empty state, table name) lives in
     // the grid's own catalog. Providing the effective locale once is what keeps a

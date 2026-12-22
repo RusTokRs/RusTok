@@ -1,0 +1,204 @@
+import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { expect, test } from "@playwright/test";
+
+const backend = process.env.RUSTOK_SCAFFOLD_LIVE_BACKEND_URL!;
+const tenant = process.env.RUSTOK_SCAFFOLD_LIVE_TENANT!;
+const email = process.env.RUSTOK_SCAFFOLD_LIVE_EMAIL!;
+const password = process.env.RUSTOK_SCAFFOLD_LIVE_PASSWORD!;
+const slug = "scaffold_matrix_localized";
+const route = "/admin/modules/scaffold-matrix-localized/records";
+const docs = resolve(process.cwd(), "../../crates/modules/rustok-scaffold-matrix-localized/contracts/graphql");
+const operation = (name: string) => readFileSync(resolve(docs, name + ".graphql"), "utf8");
+const adminFields = operation("admin_record_fields");
+const primaryTitle = "Scaffold Hydration Draft";
+const revisedTitle = "Scaffold Hydration Edited";
+
+type RecordView = { id: string; revision: string; published: boolean; title: string };
+type ModuleSettings = { enabled: boolean; revision: number; settings: string };
+
+let token: string | undefined;
+async function api<T>(path: string, payload: unknown, authenticated = true): Promise<T> {
+  const response = await fetch(new URL(path, backend), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Tenant-Slug": tenant,
+      "Accept-Language": "en",
+      ...(authenticated && token ? { Authorization: "Bearer " + token } : {}),
+    },
+    body: JSON.stringify(payload),
+    redirect: "error",
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(path + " returned HTTP " + response.status + ": " + JSON.stringify(result));
+  return result as T;
+}
+
+async function graphql<T>(query: string, variables: Record<string, unknown>, authenticated = true): Promise<T> {
+  const result = await api<{ data?: T; errors?: { message: string }[] }>("/api/graphql", { query, variables }, authenticated);
+  if (result.errors?.length || !result.data) {
+    throw new Error("GraphQL refused " + query.split("{", 1)[0].trim() + ": " + JSON.stringify(result.errors));
+  }
+  return result.data;
+}
+
+async function settings(): Promise<ModuleSettings> {
+  // A fresh bootstrap can advance the durable RBAC generation while this
+  // read is being admitted. Retry only the refused read, never a mutation.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return (await graphql<{ tenantModuleSettings: ModuleSettings }>(
+        "query Settings($slug: String!) { tenantModuleSettings(moduleSlug: $slug) { enabled revision settings } }",
+        { slug },
+      )).tenantModuleSettings;
+    } catch (error) {
+      if (attempt === 19 || !(error instanceof Error) ||
+          !error.message.includes("Request authority is temporarily unavailable")) throw error;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+}
+
+async function discovery(enabled: boolean) {
+  const current = await settings();
+  expect(current.enabled).toBe(true);
+  const updated = (await graphql<{ updateModuleSettings: ModuleSettings }>(
+    "mutation Settings($slug: String!, $settings: String!, $revision: Int!, $key: UUID!) { updateModuleSettings(moduleSlug: $slug, settings: $settings, expectedRevision: $revision, idempotencyKey: $key) { enabled settings revision } }",
+    { slug, settings: JSON.stringify({ ...JSON.parse(current.settings), public_discovery_enabled: enabled }),
+      revision: current.revision, key: randomUUID() },
+  )).updateModuleSettings;
+  expect(JSON.parse(updated.settings).public_discovery_enabled).toBe(enabled);
+}
+
+async function write(name: string, field: string, variables: Record<string, unknown>): Promise<RecordView> {
+  return (await graphql<Record<string, RecordView>>(operation(name) + "\n" + adminFields, variables))[field];
+}
+
+async function toggle(enabled: boolean) {
+  const current = await settings();
+  const result = await graphql<{ toggleModule: ModuleSettings }>(
+    "mutation Toggle($slug: String!, $enabled: Boolean!, $revision: Int!, $key: UUID!) { toggleModule(moduleSlug: $slug, enabled: $enabled, expectedRevision: $revision, idempotencyKey: $key) { enabled revision settings } }",
+    { slug, enabled, revision: current.revision, key: randomUUID() },
+  );
+  expect(result.toggleModule.enabled).toBe(enabled);
+}
+
+async function currentRecord(id: string): Promise<RecordView> {
+  return (await graphql<{ scaffoldMatrixLocalizedAdminRecord: RecordView }>(
+    operation("admin_record") + "\n" + adminFields, { id, locale: "en" }
+  )).scaffoldMatrixLocalizedAdminRecord;
+}
+
+test("embedded guest document hydrates its SSR DOM and admits native owner writes after browser Auth", async ({ page }) => {
+  expect(tenant).toMatch(/^scaffold-live-/);
+  token = (await api<{ access_token: string }>("/api/auth/login", { email, password }, false)).access_token;
+  await toggle(true);
+  await discovery(true);
+  let record = await write("create_admin_record", "scaffoldMatrixLocalizedCreateAdminRecord",
+    { input: { locale: "en", title: primaryTitle } });
+  expect(record.published).toBe(false);
+
+  const head = await page.request.head("/admin/login");
+  expect(head.ok()).toBe(true);
+  expect(head.headers()["cache-control"]).toContain("no-store");
+  expect(await head.body()).toHaveLength(0);
+  const missingAsset = await page.request.get("/admin/missing-hydration-asset", {
+    headers: { "Sec-Fetch-Dest": "script" },
+  });
+  expect(missingAsset.status()).toBe(404);
+
+  const native: string[] = [];
+  const graphqlOwner: string[] = [];
+  const browserErrors: string[] = [];
+  page.on("pageerror", error => browserErrors.push(error.message));
+  page.on("console", message => {
+    if (/hydration (mismatch|error)/i.test(message.text())) browserErrors.push(message.text());
+  });
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/fn/" + slug + "/admin/") || path.startsWith("/api/fn/auth/")) native.push(path);
+    if (path === "/api/graphql" && request.method() === "POST") {
+      const body = request.postDataJSON() as { query?: string };
+      if (body.query?.includes("scaffoldMatrixLocalized")) graphqlOwner.push(body.query);
+    }
+  });
+
+  // Prevent the bundle from running until we have observed the genuine
+  // server document and retained a reference to its form field.
+  let releaseAssets!: () => void;
+  const assets = new Promise<void>(resolve => { releaseAssets = resolve; });
+  await page.route("**/admin/pkg/**", async route => { await assets; await route.continue(); });
+  try {
+    const response = await page.goto("/admin/login", { waitUntil: "commit" });
+    expect(response?.status()).toBe(200);
+    const headers = response!.headers();
+    expect(headers["cache-control"]).toContain("no-store");
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrate", "login");
+    await expect(page.locator("#signin-email")).toBeVisible();
+    await expect(page.locator("[data-rustok-admin-bootstrap]")).toHaveAttribute("inert", "");
+    const nonce = await page.locator("script[nonce]").first().evaluate(element => (element as HTMLScriptElement).nonce);
+    expect(nonce).toBeTruthy();
+    expect(headers["content-security-policy"]).toContain("'nonce-" + nonce + "'");
+    await page.evaluate(() => { (window as any).__ssrLoginField = document.querySelector("#signin-email"); });
+    releaseAssets();
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrated", "true");
+    expect(await page.evaluate(() => (window as any).__ssrLoginField === document.querySelector("#signin-email"))).toBe(true);
+    await expect(page.locator("[data-rustok-admin-bootstrap]")).not.toHaveAttribute("inert", "");
+    console.log("Hydration preserved the actual SSR login DOM under the host nonce");
+  } finally {
+    releaseAssets();
+    await page.unroute("**/admin/pkg/**");
+  }
+  await page.locator("#signin-tenant").fill(tenant);
+  await page.locator("#signin-email").fill(email);
+  await page.locator("#signin-password").fill(password);
+  await page.locator('form:has(#signin-password) button[type="submit"]').click();
+  await expect(page).toHaveURL(/\/admin\/dashboard/);
+  expect(native.some(path => path.includes("/auth/") && path.includes("sign-in"))).toBe(true);
+
+  // The protected document is intentionally a non-secret bootstrap until
+  // native browser Auth verifies the cookie. Do not label it protected SSR.
+  const protectedDocument = await page.request.get(route);
+  expect(protectedDocument.ok()).toBe(true);
+  const html = await protectedDocument.text();
+  expect(html).toContain('data-rustok-admin-hydrate="deferred"');
+  expect(html).not.toContain(primaryTitle);
+  expect(html).not.toContain(token);
+  expect(html).not.toContain(password);
+  expect(html).not.toContain(email);
+  expect(html).not.toMatch(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/);
+  expect(protectedDocument.headers()["cache-control"]).toContain("no-store");
+
+  await page.goto(route);
+  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrated", "true");
+  await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
+  expect(native.some(path => path.endsWith("/admin/records"))).toBe(true);
+  await page.getByRole("button", { name: "Edit " + primaryTitle, exact: true }).click();
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue(primaryTitle);
+  await page.getByLabel("Title", { exact: true }).fill(revisedTitle);
+  await page.getByRole("button", { name: "Save title", exact: true }).click();
+  await expect(page.getByText("Record saved.", { exact: true })).toBeVisible();
+  const changed = await currentRecord(record.id);
+  expect(changed.title).toBe(revisedTitle);
+  expect(BigInt(changed.revision)).toBe(BigInt(record.revision) + 1n);
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Withdraw publication", exact: true })).toBeVisible();
+  record = await currentRecord(record.id);
+  expect(record.published).toBe(true);
+  expect(BigInt(record.revision)).toBe(BigInt(changed.revision) + 1n);
+  expect(native.some(path => path.endsWith("/admin/save-record-title"))).toBe(true);
+  expect(native.some(path => path.endsWith("/admin/set-record-publication"))).toBe(true);
+  expect(graphqlOwner).toEqual([]);
+
+  await toggle(false);
+  await page.reload();
+  await expect(page.getByText("This module is registered in the admin host but is disabled for the current tenant.", { exact: true })).toBeVisible();
+  await expect(page.getByText(revisedTitle, { exact: true })).toHaveCount(0);
+  await toggle(true);
+  await page.reload();
+  await expect(page.getByText(revisedTitle, { exact: true })).toBeVisible();
+  expect(browserErrors).toEqual([]);
+  console.log("Native browser Auth and record operations verified; protected SSR data deliberately deferred");
+});

@@ -23,6 +23,15 @@ pub struct EnabledModulesContext {
 
 type PolicyResult = (u64, u64, Result<Vec<String>, String>);
 
+// The hydrated browser obtains policy only after the Auth provider has
+// verified its scope. It must not try to hydrate an SSR Resource for a
+// different or absent principal. Standalone SSR still needs an awaitable
+// Resource to resolve the actual server document.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+type NavigationResource = LocalResource<PolicyResult>;
+#[cfg(not(all(target_arch = "wasm32", feature = "hydrate")))]
+type NavigationResource = Resource<PolicyResult>;
+
 // Resource retains its previous value during a refetch. Only publish a result
 // whose credential-free auth and refresh stamps still match the current scope.
 fn current_policy_result(
@@ -40,7 +49,7 @@ fn current_policy_result(
 impl EnabledModulesContext {
     /// Derives availability only from a resource resolved for the current scope.
     fn new(
-        resource: Resource<PolicyResult>,
+        resource: NavigationResource,
         refresh_generation: RwSignal<u64>,
         auth: AuthContext,
     ) -> Self {
@@ -84,48 +93,48 @@ pub fn EnabledModulesProvider(children: ChildrenFn) -> impl IntoView {
     let source_auth = auth.clone();
     let refresh_generation = RwSignal::new(0_u64);
 
-    // A `Resource` awaited by the render, not a `LocalResource` fed into an `Effect`. A
-    // `LocalResource` is `pending().await` under `ssr`, and an `Effect` is a task spawned for a
-    // later tick that is not driven before the response is produced. Either one leaves every route
-    // reading `is_loading`, which is how `ModuleGuard` came to report "module unavailable" for every
-    // module on the standalone host.
-    let resource = Resource::new(
-        move || {
-            let scope = source_auth.client_scope();
-            (
-                token.get(),
-                tenant.get(),
-                scope.generation,
-                scope.is_ready(),
-                refresh_generation.get(),
-            )
-        },
-        move |(token_value, tenant_value, scope_generation, scope_ready, refresh): (
-            Option<String>,
-            Option<String>,
-            u64,
-            bool,
-            u64,
-        )| async move {
-            let result = if !scope_ready
-                || token_value.as_deref().is_none_or(str::is_empty)
-                || tenant_value.as_deref().is_none_or(str::is_empty)
-            {
-                Err("module availability scope is missing".to_string())
-            } else {
-                transport::fetch_module_navigation_slugs(token_value, tenant_value, path)
-                    .await
-                    .map_err(|_| {
-                        // Resources can serialize their result into the SSR document.
-                        // Do not include raw transport payloads in that public projection.
-                        tracing::warn!("admin module availability read failed");
-                        "module availability read failed".to_string()
-                    })
-            };
-            // Never serialize the bearer token or tenant input into the resource result.
-            (scope_generation, refresh, result)
-        },
-    );
+    // Keep the source and owner fetch identical across the two runtimes.
+    // On the server an awaitable Resource resolves before the document is
+    // rendered; the browser uses its own authenticated local result.
+    let source = move || {
+        let scope = source_auth.client_scope();
+        (
+            token.get(),
+            tenant.get(),
+            scope.generation,
+            scope.is_ready(),
+            refresh_generation.get(),
+        )
+    };
+    let fetch = move |(token_value, tenant_value, scope_generation, scope_ready, refresh): (
+        Option<String>,
+        Option<String>,
+        u64,
+        bool,
+        u64,
+    )| async move {
+        let result = if !scope_ready
+            || token_value.as_deref().is_none_or(str::is_empty)
+            || tenant_value.as_deref().is_none_or(str::is_empty)
+        {
+            Err("module availability scope is missing".to_string())
+        } else {
+            transport::fetch_module_navigation_slugs(token_value, tenant_value, path)
+                .await
+                .map_err(|_| {
+                    // Resources can serialize their result into the SSR document.
+                    // Do not include raw transport payloads in that public projection.
+                    tracing::warn!("admin module availability read failed");
+                    "module availability read failed".to_string()
+                })
+        };
+        // Never serialize the bearer token or tenant input into the resource result.
+        (scope_generation, refresh, result)
+    };
+    #[cfg(not(all(target_arch = "wasm32", feature = "hydrate")))]
+    let resource = Resource::new(source, fetch);
+    #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+    let resource = LocalResource::new(move || fetch(source()));
 
     provide_context(EnabledModulesContext::new(
         resource,

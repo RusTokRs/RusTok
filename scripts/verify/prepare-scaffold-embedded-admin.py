@@ -24,6 +24,7 @@ def main():
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--wasm", type=Path, required=True)
     parser.add_argument("--wasm-bindgen", type=Path, required=True)
+    parser.add_argument("--hydrate", action="store_true", help="Stage the explicitly exported hydration library under pkg/")
     args = parser.parse_args()
     workspace = args.workspace.resolve(strict=True)
     if workspace == ROOT or not (workspace / "crates/modules/rustok-scaffold-matrix-localized/rustok-module.toml").is_file():
@@ -45,12 +46,18 @@ def main():
     )
     with tempfile.TemporaryDirectory(prefix="scaffold-browser-assets-", dir=app) as directory:
         stage = Path(directory)
+        bindgen_output = stage / "pkg" if args.hydrate else stage
+        bindgen_output.mkdir(exist_ok=True)
         subprocess.run([bindgen, "--target", "web", "--no-typescript", "--no-demangle", "--remove-name-section",
-                        "--out-name", "rustok-admin", "--out-dir", stage,
+                        "--out-name", "rustok-admin", "--out-dir", bindgen_output,
                         args.wasm.resolve(strict=True)], check=True)
         subprocess.run(["node", "scripts/tailwind-build.mjs"], cwd=app,
                        env={**os.environ, "TRUNK_STAGING_DIR": str(stage)}, check=True)
-        (stage / "index.html").write_text(document)
+        if args.hydrate:
+            if "export function hydrate" not in (bindgen_output / "rustok-admin.js").read_text():
+                raise ValueError("Hydration bundle must export hydrate")
+        else:
+            (stage / "index.html").write_text(document)
         # All files in dist are build artifacts in the disposable workspace.
         dist = app / "dist"
         if dist.is_symlink() or (dist.exists() and not dist.is_dir()):
@@ -58,7 +65,8 @@ def main():
         if dist.exists():
             shutil.rmtree(dist)
         shutil.copytree(stage, dist)
-    print("Prepared embedded Admin browser fixture assets (not a release bundle)")
+    print("Prepared embedded Admin hydration assets" if args.hydrate else
+          "Prepared embedded Admin browser fixture assets (not a release bundle)")
 
 
 if __name__ == "__main__":

@@ -27,3 +27,47 @@ pub use rustok_auth_admin::transport::native_server_adapter::CHANGE_PASSWORD_SER
 
 #[cfg(test)]
 mod contract_tests;
+
+// cargo-leptos and the explicit embedded hydration host load the library,
+// never the CSR executable. Refuse a document that was not rendered for it.
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn hydrate() -> Result<(), wasm_bindgen::JsValue> {
+    use leptos::prelude::*;
+    use wasm_bindgen::JsValue;
+
+    console_error_panic_hook::set_once();
+    let document = web_sys::window()
+        .and_then(|window| window.document())
+        .ok_or_else(|| JsValue::from_str("Admin document unavailable"))?;
+    let body = document
+        .body()
+        .ok_or_else(|| JsValue::from_str("Admin body unavailable"))?;
+    let login_document = match body.get_attribute("data-rustok-admin-hydrate").as_deref() {
+        Some("login") => true,
+        Some("deferred") => false,
+        _ => return Err(JsValue::from_str("Admin hydration document required")),
+    };
+    if body.has_attribute("data-rustok-admin-hydrated") {
+        return Err(JsValue::from_str("Admin document already hydrated"));
+    }
+    let script = document
+        .query_selector("script[nonce]")?
+        .ok_or_else(|| JsValue::from_str("Admin hydration nonce unavailable"))?;
+    let nonce = web_sys::js_sys::Reflect::get(&script, &JsValue::from_str("nonce"))?
+        .as_string()
+        .and_then(|value| rustok_ui_core::UiCspNonce::new(&value))
+        .ok_or_else(|| JsValue::from_str("Admin hydration nonce unavailable"))?;
+    let locale = Locale::from_effective_locale(
+        document
+            .document_element()
+            .and_then(|root| root.get_attribute("lang"))
+            .as_deref(),
+    );
+    leptos::mount::hydrate_body(move || {
+        provide_context(nonce);
+        view! { <crate::app::hydration::HydrationApp login_document=login_document locale=locale/> }
+    });
+    body.set_attribute("data-rustok-admin-hydrated", "true")?;
+    Ok(())
+}

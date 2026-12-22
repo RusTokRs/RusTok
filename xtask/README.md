@@ -501,6 +501,45 @@ real mounted browser routes and observes the selected GraphQL operation.
 It also exercises the same owner's existing native HTTP server functions
 separately; that is transport evidence, not proof of hydration.
 
+### Opt-in embedded Admin hydration bootstrap (Linux)
+
+The existing embedded CSR profile remains the release selection. The
+explicit experimental host feature `embed-admin-hydrate` uses the real
+server-rendered login route and a non-secret bootstrap for other document
+routes. It binds that DOM via the library's exported `hydrate` entrypoint;
+protected content mounts only after native browser Auth verifies the
+session. This does not claim authenticated record SSR.
+
+Reuse the generated owner and selected Content/admin-only manifest from
+the embedded CSR procedure. Build the client library (not the CSR binary)
+and stage the hydration assets before compiling the native server:
+
+```bash
+cd "$work/ws"
+RUSTOK_ADMIN_ROUTE_BASE=/admin/ cargo build --offline --locked \
+  -p rustok-admin --lib --target wasm32-unknown-unknown \
+  --no-default-features --features hydrate
+python3 "$root/scripts/verify/prepare-scaffold-embedded-admin.py" \
+  --hydrate --workspace "$PWD" \
+  --wasm "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/rustok_admin.wasm" \
+  --wasm-bindgen "$WASM_BINDGEN"
+cargo build --offline --locked -p rustok-server --bin rustok-server \
+  --no-default-features --features redis-cache,embed-admin-hydrate,mod-translation,mod-scaffold_matrix_localized
+python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
+  --profile hydrated-admin --workspace "$work/ws" \
+  --server "$CARGO_TARGET_DIR/debug/rustok-server" \
+  --manifest "$RUSTOK_MODULES_MANIFEST" --pg-bin "$PG_BIN" \
+  --next-dependencies "$root/apps/next-admin/node_modules" \
+  --chromium "$CHROMIUM" --log-dir "$work/hydrated-admin-logs"
+```
+
+The browser delays the hydration bundle, inspects the actual response's
+CSP nonce and server-rendered login input, and checks that the same DOM
+element survives hydration. The native browser session and generated owner
+operation must then use the real host, without direct owner GraphQL fallback.
+The server must work from a cold start without a preliminary server-function
+call. Production hydration release packaging remains outside this fixture.
+
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,
 the localized record admin API, CLI attachment, and selected distribution registration.

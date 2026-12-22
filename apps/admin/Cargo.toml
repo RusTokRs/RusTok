@@ -32,6 +32,8 @@ ui-commerce = ["dep:rustok-commerce-admin"]
 ui-forms = ["dep:rustok-forms-admin", "rustok-page-builder-admin/forms-intake"]
 ui-digital-key = ["dep:rustok-digital-key-admin"]
 pages-inline-edit-launch = ["rustok-pages-admin/inline-edit-launch"]
+# Explicit SSR document profile; the default standalone SSR remains scriptless.
+embedded-hydration = ["ssr", "leptos/nonce", "dep:any_spawner"]
 csr = [
   "leptos/csr",
   "rustok-auth-ui/csr",
@@ -187,6 +189,7 @@ ssr = [
 ]
 
 [dependencies]
+any_spawner = { workspace = true, features = ["tokio"], optional = true }
 rustok-grid.workspace = true
 rustok-grid-leptos = { workspace = true, default-features = false }
 axum = { workspace = true, optional = true }

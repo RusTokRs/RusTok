@@ -2,6 +2,8 @@
 pub mod auth_ssr;
 #[cfg(feature = "ssr")]
 pub mod draft_retention;
+#[cfg(any(feature = "hydrate", feature = "embedded-hydration"))]
+pub mod hydration;
 pub mod modules;
 pub mod page_builder_contributions;
 #[cfg(feature = "ssr")]

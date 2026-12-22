@@ -136,13 +136,18 @@ fn AdminProtectedRoute() -> impl IntoView {
 pub fn App() -> impl IntoView {
     // Only the embedded browser build sets this. The standalone host keeps
     // its original root routes, independently of where it serves assets.
-    let mount = if cfg!(target_arch = "wasm32") {
-        option_env!("RUSTOK_ADMIN_ROUTE_BASE")
-            .unwrap_or("")
-            .trim_end_matches('/')
-    } else {
-        ""
-    };
+    let mount = use_context::<AdminRouteMount>().map_or_else(
+        || {
+            if cfg!(target_arch = "wasm32") {
+                option_env!("RUSTOK_ADMIN_ROUTE_BASE")
+                    .unwrap_or("")
+                    .trim_end_matches('/')
+            } else {
+                ""
+            }
+        },
+        |mount| mount.0,
+    );
     provide_context(AdminRouteMount(mount));
 
     view! {

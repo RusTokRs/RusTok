@@ -47,12 +47,22 @@ Next.js surfaces or native lifecycle admission.
 The currently shipped embedded `/admin` host is a CSR/WASM document,
 not the target SSR/hydrate monolith: the server's Admin router serves the
 bundled index document, the native release planner selects `csr`, and the
-browser entry calls `mount_to_body`. The standalone SSR document deliberately
+CSR browser entry calls `mount_to_body`. The standalone SSR document deliberately
 omits `HydrationScripts` and uses the GraphQL transport for its native forms.
 The presence of the `hydrate` Cargo feature or mounted `/api/fn/*` handlers
 alone does not establish a hydrated document. Keep these observed profiles
 distinct from the accepted SSR/hydrate target in the
 [SSR-first ADR](../../../DECISIONS/2026-04-24-ssr-first-leptos-hosts-with-headless-parity.md).
+
+The explicit `embed-admin-hydrate` server feature is a bounded integration
+profile, not the default release. It renders the real guest login document
+under `/admin`, passes the already-issued server CSP nonce to Leptos, and
+loads the library's separate `hydrate` entrypoint. Guest form controls stay
+inert until the existing DOM is bound. Other document routes start with a
+non-secret status shell, then mount the normal protected route after browser
+Auth verifies the cookie. This deliberately does **not** expose an SSR
+session snapshot or record payload in the hydration document. Authenticated
+SSR data handoff and release packaging remain open.
 
 `apps/admin` must not become the owner of module business logic. If a module provides its own admin UI, that surface remains alongside the module and is connected via a manifest-driven contract.
 

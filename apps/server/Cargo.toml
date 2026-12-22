@@ -104,6 +104,8 @@ native-composition-opt-ins = [
 redis-cache = []
 embed-admin = ["dep:rustok-admin", "dep:leptos", "dep:leptos_axum", "embed-admin-assets", "richtext-assets", "checkout-schema", "comments-schema", "product-relations-schema", "seo-schema"]
 embed-admin-assets = ["dep:rust-embed"]
+# Opt-in hydrated document profile. The existing embedded CSR release remains the default.
+embed-admin-hydrate = ["embed-admin", "rustok-admin/embedded-hydration"]
 embed-storefront = ["dep:rustok-storefront", "dep:leptos", "dep:leptos_axum", "checkout-schema", "navigation-schema", "pages-schema", "seo-schema"]
 richtext-assets = ["mod-content", "rustok-content/richtext-assets"]
 blog-comment-assets = [

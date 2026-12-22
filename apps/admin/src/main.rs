@@ -625,7 +625,7 @@ async fn main() {
         .expect("serve admin SSR application");
 }
 
-#[cfg(any(feature = "csr", feature = "hydrate"))]
+#[cfg(feature = "csr")]
 fn main() {
     use leptos::prelude::*;
     use rustok_admin::app::App;
@@ -651,7 +651,7 @@ fn main() {
 /// policy delivered in a header, and keeps the value on the `nonce` property. The attribute
 /// stays present, so the selector finds the element and the property gives the value. A document
 /// served without a nonce (a development server) has no such script and provides nothing.
-#[cfg(any(feature = "csr", feature = "hydrate"))]
+#[cfg(feature = "csr")]
 fn document_csp_nonce() -> Option<rustok_ui_core::UiCspNonce> {
     use wasm_bindgen::JsValue;
     use web_sys::js_sys::Reflect;
@@ -665,6 +665,11 @@ fn document_csp_nonce() -> Option<rustok_ui_core::UiCspNonce> {
         .as_string()?;
     rustok_ui_core::UiCspNonce::new(&nonce)
 }
+
+// The hydrate bundle is the cdylib; HydrationScripts explicitly calls its
+// exported hydrate function after loading server-rendered HTML.
+#[cfg(all(feature = "hydrate", not(feature = "csr")))]
+fn main() {}
 
 #[cfg(not(any(feature = "ssr", feature = "csr", feature = "hydrate")))]
 fn main() {
