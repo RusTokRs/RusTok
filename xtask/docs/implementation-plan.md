@@ -939,8 +939,34 @@ direction also returned the same successor and verified actor/lineage.
 The ordinary Chromium hydration/retirement matrix remained green.
 This is HTTP/BFF retry evidence on identical builds, not browser-process
 failover, mixed-version rolling deployment or late cookie delivery.
-Release assets, default CSR changes and independent-package lifecycle
-acceptance remain separate.
+Default CSR changes and independent-package lifecycle acceptance remain
+separate.
+
+**P7 opt-in embedded Admin release client assets, 2026-12-22.** Fresh
+localized dual-owner generation exposed that registration did not add its
+native feature to the release opt-ins. Registration now validates that
+entry and the manifest/worker release planners refuse omitted declared
+modules. Manifest tests passed 31/31, the scaffold suite passed 102 with
+two ignored, and native worker plan tests passed 5/5. The digest-checked
+composition selected the generated owner for both `admin-hydrate` and
+`server-hydrate`; the normal CSR recipe and offline checks remain intact.
+The offline locked WASM release, exact wasm-bindgen 0.2.130 and digest-pinned
+Binaryen 131 packer produced a 35,043,150-byte WASM, with JS and snippets
+under one SHA-256 fingerprint. The optimized native server compiled after
+aligning document admission with the same package validator; its focused
+complete-fingerprint regression passed 1/1. When invoked
+with the local browser-smoke database, it correctly refused production
+startup. No security controls were relaxed. The actual optimized client
+bundle then passed the full `--release-assets --replica` Chromium matrix
+1/1 (1.2 minutes) against two real debug native hosts on PostgreSQL 18.7:
+fingerprinted JS/WASM paths, immutable cache/ETag/304, CSS no-cache, unknown
+fingerprint 404, protected and guest DOM identity, stale session/policy/data
+retirement, native owner operations and exact committed SSR/BFF cookie
+retry. This closes the packaged-client evidence for the explicit records
+profile, not a production runtime or general rollout qualification. The
+latter requires a migration-prepared nonlocal database, independent JWT
+authority and rollback witness, HTTPS and enabled rate limits. Mixed-version
+routing, browser-process failover and late cookie delivery remain open.
 
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and

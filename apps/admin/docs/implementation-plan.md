@@ -187,9 +187,15 @@ display text or lifecycle correlation.
   investigating reproducibility separately. The optional two-process real
   PostgreSQL profile also passed SSR GET and native BFF refresh lost-response
   retries across replicas, retaining the exact committed cookie and new
-  document markers, followed by the full Chromium matrix. Mixed-version
-  rollouts, browser-process failover, late cookies and release packaging
-  remain separate.
+  document markers, followed by the full Chromium matrix. The explicit
+  release packer produced a 34 MiB optimized WASM and fingerprinted JS/WASM
+  directory. The optimized native server compiled; its production startup
+  correctly refused the local browser-smoke database. The same release
+  client bundle passed 1/1 Chromium on two real debug native replicas with
+  PostgreSQL 18.7, verifying immutable/ETag/304 and unknown fingerprint 404
+  alongside the complete protected records matrix. This is packaged-client
+  acceptance, not a production runtime rehearsal. Mixed-version rollouts,
+  browser-process failover and late cookies remain separate.
   Keep the scriptless standalone and CSR paths independently available.
 
 - Complete standalone SSR delivery of native Search document execution and

@@ -272,7 +272,7 @@ def main():
     parser.add_argument("--log-dir", type=Path, required=True)
     parser.add_argument("--profile", choices=("storefront", "admin", "embedded-admin", "hydrated-admin"), default="storefront")
     parser.add_argument("--leptos-admin", type=Path, help="Standalone native SSR Admin binary for the selected module")
-    parser.add_argument("--release-assets", action="store_true", help="Require fingerprinted release hydration assets and cache semantics")
+    parser.add_argument("--release-assets", action="store_true", help="Require fingerprinted release client assets and cache semantics on the isolated test host (not production deployment)")
     parser.add_argument("--replica", action="store_true", help="Run a second hydrated Admin host on the same PostgreSQL database")
     parser.add_argument("--next-admin-only", action="store_true", help="Run the narrower Next Admin live profile")
     args = parser.parse_args()

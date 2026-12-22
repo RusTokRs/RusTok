@@ -564,8 +564,7 @@ cookie response and replays the original envelope on the other process,
 then repeats a BFF refresh response in the opposite direction. It requires
 the exact successor cookie, distinct private document markers and genuine
 owner data, then runs the unchanged single-origin browser matrix. No
-credentials are printed. Production hydration release packaging remains
-outside this debug fixture.
+credentials are printed. Production deployment remains outside this debug fixture.
 
 For the explicit release-assets gate (not a promotion of the default),
 use the same digest-checked composition and the main target directory.
@@ -584,17 +583,26 @@ server_features=$(cargo run --offline --locked --quiet -p rustok-manifest \
   "$RUSTOK_MODULES_MANIFEST" apps/server/Cargo.toml)
 env -u LEPTOS_OUTPUT_NAME cargo build --release --offline --locked -p rustok-server --bin rustok-server \
   --no-default-features --features "$server_features"
+# Exercise the exact packaged client assets in the isolated browser fixture.
+# Release binaries enforce production security even under browser-smoke.
+env -u LEPTOS_OUTPUT_NAME cargo build --offline --locked -p rustok-server --bin rustok-server \
+  --no-default-features --features "$server_features"
 python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
   --profile hydrated-admin --release-assets --replica --workspace "$work/ws" \
-  --server "$CARGO_TARGET_DIR/release/rustok-server" \
+  --server "$CARGO_TARGET_DIR/debug/rustok-server" \
   --manifest "$RUSTOK_MODULES_MANIFEST" --pg-bin "$PG_BIN" \
   --next-dependencies "$root/apps/next-admin/node_modules" \
   --chromium "$CHROMIUM" --log-dir "$work/hydrated-admin-release-logs"
 ```
 
-The release gate additionally requires matching fingerprinted JS and WASM
-paths, immutable caching, ETag revalidation, and a 404 for an unknown bundle.
-It does not qualify mixed-version traffic routing.
+The packaged-client gate additionally requires matching fingerprinted JS and
+WASM paths, immutable caching, ETag revalidation, and a 404 for an unknown
+bundle. A native optimized build is a separate compilation gate; running it
+against the loopback browser-smoke database is intentionally refused. A
+production runtime rehearsal must provision a migration-prepared nonlocal
+PostgreSQL endpoint, independent JWT authority and rollback witness, HTTPS
+and enabled rate limits. Do not relax production security for this fixture.
+Neither gate qualifies mixed-version traffic routing.
 
 
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of

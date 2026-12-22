@@ -32,7 +32,7 @@ use crate::{
 };
 
 use super::{
-    admin_hydration_assets_present, admin_subresource_navigation, is_admin_static_asset_path,
+    admin_hydration_package_dir, admin_subresource_navigation, is_admin_static_asset_path,
 };
 
 /// Keep even the final serialized HTML chunks inside the request's original
@@ -132,7 +132,7 @@ async fn dispatch(
     request: Request,
 ) -> Response {
     if !eligible(request.method(), request.uri().path(), request.headers())
-        || !admin_hydration_assets_present()
+        || admin_hydration_package_dir().is_none()
         || request.extensions().get::<rustok_web::CspNonce>().is_none()
         || request.extensions().get::<HostAuthorityContext>().is_some()
     {
