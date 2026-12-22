@@ -115,3 +115,17 @@ policy revision and durable continuity evidence. No operator denial reasons,
 disabled identities or raw generations are returned. Providers unable to
 establish an uncached coherent owner observation refuse. The digest is
 comparison-only and does not authorize or fence a subsequent read or write.
+
+
+For an admitted native record/list read, `NativeReadScope::observe_document_read`
+resolves the direct principal and locale from the original trusted request,
+executes the existing owner read under that scope and returns a
+`document_read::DocumentReadProjection<T>`. The original document nonce,
+tenant, actor, session, module, operation, requested/fallback locale, typed
+input and entire ordered result are bound by one canonical SHA-256 digest.
+Only the opaque binding and the actual authorized typed result are returned;
+private identity/context facts are not published as separate metadata.
+`matches_initial` requires both the original binding and identical canonical
+serialized initial data, independent of consumer-specific domain equality. This neither grants authority nor replaces independent Auth,
+module-policy or current owner admission; post-read scope refusal discards the
+projection.

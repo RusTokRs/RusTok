@@ -13,40 +13,69 @@ pub(super) async fn list(
     input: RecordFilter,
     locale: Option<String>,
 ) -> Result<RecordPage, ServerFnError> {
-    super::admitted_read(async move {
-        let request = AdminRequest::extract().await?;
-        request
-            .owner
-            .list(
-                request.tenant.id,
-                &request.security,
-                request.read_locale(locale.as_deref()),
-                Some(&request.tenant.default_locale),
-                input.into(),
-            )
-            .await
-            .map(Into::into)
-            .map_err(record_error)
-    }).await
+    super::admitted_read(read_list(input, locale)).await
 }
 
 #[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/record", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
 pub(super) async fn get(id: Uuid, locale: Option<String>) -> Result<Record, ServerFnError> {
-    super::admitted_read(async move {
-        let request = AdminRequest::extract().await?;
-        request
-            .owner
-            .get(
-                request.tenant.id,
-                &request.security,
-                id,
-                request.read_locale(locale.as_deref()),
-                Some(&request.tenant.default_locale),
-            )
-            .await
-            .map(Into::into)
-            .map_err(record_error)
+    super::admitted_read(read_record(id, locale)).await
+}
+
+/// Comparison-only native read of the same owner page, not another owner API.
+#[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/document-records", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub(super) async fn document_records(
+    nonce: String,
+    input: RecordFilter,
+    locale: Option<String>,
+) -> Result<rustok_api::document_read::DocumentReadProjection<RecordPage>, ServerFnError> {
+    super::admitted_document_read("admin/records", nonce, input, locale, |input, locale| {
+        read_list(input, Some(locale))
     }).await
+}
+
+#[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/document-record", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub(super) async fn document_record(
+    nonce: String,
+    id: Uuid,
+    locale: Option<String>,
+) -> Result<rustok_api::document_read::DocumentReadProjection<Record>, ServerFnError> {
+    super::admitted_document_read("admin/record", nonce, id, locale, |id, locale| {
+        read_record(id, Some(locale))
+    }).await
+}
+
+#[cfg(feature = "ssr")]
+async fn read_list(input: RecordFilter, locale: Option<String>) -> Result<RecordPage, ServerFnError> {
+    let request = AdminRequest::extract().await?;
+    request
+        .owner
+        .list(
+            request.tenant.id,
+            &request.security,
+            request.read_locale(locale.as_deref()),
+            Some(&request.tenant.default_locale),
+            input.into(),
+        )
+        .await
+        .map(Into::into)
+        .map_err(record_error)
+}
+
+#[cfg(feature = "ssr")]
+async fn read_record(id: Uuid, locale: Option<String>) -> Result<Record, ServerFnError> {
+    let request = AdminRequest::extract().await?;
+    request
+        .owner
+        .get(
+            request.tenant.id,
+            &request.security,
+            id,
+            request.read_locale(locale.as_deref()),
+            Some(&request.tenant.default_locale),
+        )
+        .await
+        .map(Into::into)
+        .map_err(record_error)
 }
 
 #[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/create-record", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]

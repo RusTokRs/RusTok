@@ -356,8 +356,12 @@ generated Leptos SSR packages' native HTTP and render tests for both the
 local-record and FBA Admin profiles. Their document-resource test reads
 real owner data with the test host's `NativeReadScope` continuation and
 checks that missing admission or refusal after the read cannot serialize
-the record. It does not boot a production owner server or a mounted Leptos
-host.
+the record. Exact document projections compare the real SSR resource with
+an independently admitted native HTTP read, including the complete list
+and detail, scope and locale. Set the disposable
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` (CREATE DATABASE permission) to additionally
+exercise both generated Admin projections on PostgreSQL as well as SQLite.
+It does not boot a production owner server or a mounted Leptos host.
 
 `cargo xtask module verify-scaffold --offline --storefront-browser-only` with
 `RUSTOK_SCAFFOLD_NEXT_STOREFRONT_NODE_MODULES` set to the installed Next

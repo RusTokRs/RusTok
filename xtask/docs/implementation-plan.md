@@ -826,6 +826,60 @@ The protected record HTML and serialized owner resources remain deferred;
 the exact owner read projection and actual protected SSR hydration are
 still required.
 
+**P7 exact native owner read projection, 2026-12-22.** The
+browser-safe `DocumentReadProjection<T>` and server-only
+`NativeReadScope::observe_document_read` bind the actual typed input and
+complete ordered owner response to the original nonce, trusted direct
+tenant/actor/session, module operation, requested and fallback locale.
+The observer calls the existing owner read once, inside the original
+scope; a refusal after the read discards the entire projection. The
+binding is comparison-only and no raw identity metadata is returned.
+The fresh result must match both the original binding and exact initial
+typed value, with independent Auth and Modules continuity. The
+generated local and FBA Admin facade now offers native-only no-store
+list/detail comparison operations using the same ordinary owner reads,
+without a new storage model or transport fallback. The full response
+covers membership, order, count, actual page size, ids, revisions,
+publication, titles and localized copies. The generated owner list already
+loads count, membership and copies under a single snapshot (PostgreSQL
+repeatable-read, SQLite transaction).
+
+Final API tests passed 166/166 with server features and 97/97 without them.
+Scaffold unit tests passed 102 with two ignored. The initial focused
+Next Admin browser fixture passed 1/1; Rust compilation found a test
+name-shadowing error (Leptos Action versus the platform permission Action)
+and the scaffold source was corrected. The final focused matrix used
+freshly generated, unedited local and FBA Admin packages (source snapshot
+`3787f4605f73934c3a13719c40ab0a1156e8f713c7f831b6f0c83b3d15cbb7eb`).
+It passed 19/19 local and 20/20 FBA SSR/native tests on SQLite; both
+opt-in PostgreSQL 18.7 tests also passed (2/2 profiles, two disposable
+databases per profile for native and async SSR observations).
+A fresh read by the same actor with a changed session refused initial
+reuse; foreign tenant, non-direct OAuth, missing scope, invalid nonce,
+owner denial and disabled module refused the read. The list's unchanged
+visible record with increased total,
+different membership/page, changed query/locale and restored title with
+a newer revision did not match. The real owner HTTP page/detail matched
+the exact async SSR result, and a fixture scope's post-read refusal
+omitted both the protected title and binding from HTML/resource chunks.
+The Next Admin fixture browser passed 1/1 again (28.6 seconds; 1.3 minutes
+total), exercising its existing GraphQL/BFF client, not native protected
+hydration. The comparator was tightened to use canonical serialized wire
+equality, not a consumer's potentially lossy `PartialEq`; a custom
+identity-only equality regression proved that changed payload fields
+cannot be accepted. Only the shared API was updated in the retained
+generated workspace. Both unedited packages then rebuilt and passed the
+same 39 SQLite and 2 PostgreSQL profile tests again (four isolated
+PostgreSQL databases); both final `wasm32-unknown-unknown` hydrate
+packages compiled, and their normal browser dependency trees contained
+neither owner runtime nor SeaORM/SQLx. The disposable PostgreSQL servers
+were stopped. Docs/ADR/FFA/dependency gates and CodeGraph scope/call-path
+checks passed.
+Mounted protected SSR remains deferred until the host consumes the
+admitted policy and actual owner projection, rejects stale initial HTML
+and resource payloads, and demonstrably hydrates the original protected
+DOM.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront

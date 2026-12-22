@@ -39,6 +39,41 @@ async fn admitted_read<T: Send>(
     scope.read(read).await.map_err(|_| unavailable())?
 }
 
+/// Run the exact existing owner read under the document/native scope and
+/// bind the resulting typed projection. Neither a nonce nor a binding
+/// substitutes for the canonical direct-request authority.
+#[cfg(feature = "ssr")]
+async fn admitted_document_read<I, T, F, Fut>(
+    operation: &'static str,
+    nonce: String,
+    input: I,
+    locale: Option<String>,
+    read: F,
+) -> Result<rustok_api::document_read::DocumentReadProjection<T>, ServerFnError>
+where
+    I: Clone + serde::Serialize + Send,
+    T: serde::Serialize + Send,
+    F: FnOnce(I, String) -> Fut + Send,
+    Fut: std::future::Future<Output = Result<T, ServerFnError>> + Send,
+{
+    use rustok_api::document_read::DocumentReadError;
+    let response = leptos::prelude::use_context::<leptos_axum::ResponseOptions>()
+        .ok_or_else(|| ServerFnError::new("INTERNAL_SERVER_ERROR: Document read unavailable"))?;
+    response.insert_header(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("private, no-store"));
+    let scope = leptos_axum::extract::<rustok_api::request::NativeReadScope>()
+        .await.map_err(|_| ServerFnError::new("INTERNAL_SERVER_ERROR: Native read authority is unavailable"))?;
+    scope.observe_document_read("__SLUG__", operation, nonce, input, locale, read)
+        .await.map_err(|error| {
+            let code = match error {
+                DocumentReadError::InvalidRequest => "BAD_USER_INPUT",
+                DocumentReadError::Unauthenticated => "UNAUTHENTICATED",
+                DocumentReadError::PermissionDenied => "PERMISSION_DENIED",
+                DocumentReadError::Unavailable => "INTERNAL_SERVER_ERROR",
+            };
+            ServerFnError::new(format!("{code}: {error}"))
+        })?
+}
+
 /// Auth state projected by the host. The native server derives authority from
 /// trusted request context. The GraphQL path sends the host's bearer and tenant.
 #[derive(Clone)]
@@ -93,6 +128,41 @@ impl AdminClient {
             native_server_adapter::get(id, locale),
         )
         .await
+    }
+
+    /// Read the exact list projection for one document. This intentionally
+    /// uses only the native path; ordinary GraphQL list/detail remain unchanged.
+    pub async fn document_records(
+        &self,
+        nonce: String,
+        input: RecordFilter,
+        locale: Option<String>,
+    ) -> Result<rustok_api::document_read::DocumentReadProjection<RecordPage>, RequestFailure> {
+        self.run_document("__SLUG__/admin/document-records", native_server_adapter::document_records(nonce, input, locale)).await
+    }
+
+    pub async fn document_record(
+        &self,
+        nonce: String,
+        id: Uuid,
+        locale: Option<String>,
+    ) -> Result<rustok_api::document_read::DocumentReadProjection<Record>, RequestFailure> {
+        self.run_document("__SLUG__/admin/document-record", native_server_adapter::document_record(nonce, id, locale)).await
+    }
+
+    async fn run_document<T>(
+        &self,
+        surface: &str,
+        native: impl Future<Output = Result<T, ServerFnError>>,
+    ) -> Result<T, RequestFailure> {
+        if self.path != UiTransportPath::NativeServer {
+            return Err(RequestFailure::Transport(rustok_ui_transport::UiTransportError::graphql(
+                surface, "Document comparison requires the selected native transport"
+            )));
+        }
+        owner_reply(native.await, native_rejection)
+            .map_err(|error| RequestFailure::Transport(rustok_ui_transport::UiTransportError::native(surface, error)))?
+            .map_err(RequestFailure::Rejected)
     }
 
     pub async fn create(&self, input: RecordTitle__ADMIN_KEY_PARAM__) -> Result<Record, RequestFailure> {

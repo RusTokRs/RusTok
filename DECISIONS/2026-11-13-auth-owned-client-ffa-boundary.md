@@ -181,9 +181,20 @@ SSR value once; unavailable or changed policy retires the Auth handoff
 without revoking the current session. Even disable/re-enable that restores
 identical effective availability is a changed observation. This is a
 point-in-time comparison, not a transaction fence or grant. A protected
-render must use the exact bound policy projection, and a separate owner
-record/read projection must match before initial data is reused. Actual
-embedded protected content rendering and mounted data handoff remain open.
+render must use the exact bound policy projection. The owner read comparison
+is a native-only typed `DocumentReadProjection<T>` produced within the same
+`NativeReadScope` as the original owner query, not a second query or raw
+table digest. The document nonce, trusted tenant/direct actor/session,
+owner module and operation, requested and fallback locale, input and entire
+ordered read result define its canonical binding. Generated local and FBA
+Admin list/detail adapters share the ordinary owner reads; the additional
+comparison operation is no-store and requires direct native admission.
+Initial resource reuse requires both the fresh binding and exact originally
+rendered wire value to match (canonical serialization, not a consumer's
+possibly lossy domain equality), as well as current Auth and Modules
+observations. Scope refusal discards the whole read. This is point-in-time
+comparison, not authorization or a transaction fence. Actual embedded
+protected content rendering and mounted data handoff remain open.
 
 ## Failure semantics
 

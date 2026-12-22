@@ -11,8 +11,15 @@ The native path extracts trusted platform request context and binds the owner
 to the host's settings reader. Native list, detail and settings reads run
 through the server-only `rustok_api::request::NativeReadScope`; the host
 publishes admission or continues the original document request across an
-async resource. Refused results are not released. The CSR path uses the
-platform GraphQL client.
+async resource. Refused results are not released. `AdminClient::document_records`
+and `document_record` run the identical owner list/detail reads using
+`NativeReadScope::observe_document_read`. They return the exact typed page or
+record together with the document-specific binding, via native-only,
+private/no-store endpoints. They do not expose raw context or perform an
+additional independent owner query to make a receipt. The caller must
+independently match Auth, policy, the original marker and exact initial data.
+No transport fallback or authority is granted by the binding. The ordinary
+CSR path uses the platform GraphQL client.
 The settings view requires module management authority. Its exact native
 and GraphQL reads share the host's operator reader. Settings writes use the
 platform GraphQL mutation and preserve settings outside the edited section.

@@ -436,9 +436,14 @@ still-current Auth observation. This uses the same uncached owner policy
 port as the admitted document, not a navigation-only slug comparison; an
 unavailable/different policy permanently retires the observation even when
 the enabled set is restored. The ordinary interactive route still fetches
-fresh authorized data. The protected HTML remains deferred until the exact
-owner record/read projection can be compared and the eligible protected
-view genuinely hydrated.
+fresh authorized data. The generated owner packages now support exact
+native document list/detail comparison using
+`NativeReadScope::observe_document_read`, with the complete original input
+and ordered result bound to the document and trusted scope. This is a
+comparison-only API; the embedded host still does not select or reuse
+protected owner content. The protected HTML remains deferred until the
+host supplies the exact admitted initial owner projection and the eligible
+protected view is genuinely hydrated after independent comparison.
 
 The shared Auth UI native BFF retains a generation-bound proof seed in one
 HttpOnly refresh envelope, with bounded same-operation retry. Admin SSR

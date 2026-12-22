@@ -19,6 +19,7 @@ ssr = [
     "leptos/ssr",
     "leptos-ui-routing/ssr",
     "dep:leptos_axum",
+    "dep:axum",
     "dep:__CRATE__",
     "rustok-api/server",
     "dep:rustok-core",
@@ -30,6 +31,7 @@ ssr = [
 ]
 
 [dependencies]
+axum = { workspace = true, optional = true }
 leptos.workspace = true
 leptos-ui-routing.workspace = true
 leptos_axum = { workspace = true, optional = true }

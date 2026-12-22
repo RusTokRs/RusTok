@@ -23,6 +23,8 @@ Deliberate public modules and exports:
   - `NativeReadAuthority` — trusted host admission, not a credential or permission.
   - `NativeDocumentReadAuthority`, `NativeReadFuture` — provider for continuation under the original admitted document scope.
   - `NativeReadScope`, `NativeReadError` — extract the admitted request and run the entire owner read; refusal discards the result.
+  - `NativeReadScope::observe_document_read` — compare an exact read under the originally admitted direct tenant; the callback receives its bound locale and retains all owner checks.
+- `document_read` — comparison-only `DocumentReadProjection<T>` and `DocumentReadError`. The binding hashes the nonce, trusted tenant/actor/session, owner module and operation, exact requested and fallback locale, typed input and complete ordered response. `matches_initial` compares the original marker and canonical serialized initial value, not just record identity/revision or a consumer's lossy domain equality.
 - `permissions` — platform-wide authorization vocabulary:
   - `Permission`, `Action`, `Resource`, `Permission::CATALOG` (advertised static selection vocabulary, not effective grants or every parseable pair)
   - `has_effective_permission`, `has_any_effective_permission`

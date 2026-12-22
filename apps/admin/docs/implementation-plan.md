@@ -166,9 +166,14 @@ display text or lifecycle correlation.
   the tenant and document nonce; the independently restored browser reads
   this through the native direct-session endpoint once. Any mismatch or
   unavailable response retires the handoff while fresh interactive owner
-  reads remain independent. Actual protected SSR data reuse still requires
-  exact record/list projection evidence. Verify it separately; then verify
-  release assets and retry/replica behavior.
+  reads remain independent. The generated native list/detail comparison
+  contract now binds the trusted document scope, complete typed request
+  and exact ordered owner response; an independently admitted native read
+  must match the initial marker and canonical serialized value. Actual
+  mounted protected SSR data reuse still requires the host to consume
+  those Auth/Modules/owner observations, discard mismatched initial DOM
+  and serialized resources, and genuinely hydrate an eligible protected
+  page. Then verify release assets and retry/replica behavior.
   Keep the scriptless standalone and CSR paths independently available.
 
 - Complete standalone SSR delivery of native Search document execution and

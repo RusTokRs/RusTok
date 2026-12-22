@@ -80,6 +80,78 @@ impl<S: Send + Sync> FromRequestParts<S> for NativeReadScope {
 }
 
 impl NativeReadScope {
+    /// Compare a typed owner read under the original admitted native scope.
+    /// The callback receives the exact normalized transport locale that is
+    /// bound into the projection; the owner still validates it and enforces
+    /// module admission and operation authorization. No additional read,
+    /// transport fallback, credential renewal, or access grant is created.
+    pub async fn observe_document_read<I, T, E, F, Fut>(
+        mut self,
+        module_slug: &'static str,
+        operation: &'static str,
+        nonce: String,
+        input: I,
+        locale: Option<String>,
+        read: F,
+    ) -> Result<
+        Result<crate::document_read::DocumentReadProjection<T>, E>,
+        crate::document_read::DocumentReadError,
+    >
+    where
+        I: Clone + serde::Serialize + Send,
+        T: serde::Serialize + Send,
+        E: Send,
+        F: FnOnce(I, String) -> Fut + Send,
+        Fut: Future<Output = Result<T, E>> + Send,
+    {
+        use crate::document_read::{DocumentReadContext, DocumentReadError};
+        use crate::{AuthContext, AuthPrincipalContext, RequestContext, TenantContext};
+
+        let auth = AuthContext::from_request_parts(&mut self.parts, &())
+            .await
+            .map_err(|_| DocumentReadError::Unauthenticated)?;
+        let principal = AuthPrincipalContext::from_request_parts(&mut self.parts, &())
+            .await
+            .map_err(|_| DocumentReadError::Unauthenticated)?;
+        let tenant = TenantContext::from_request_parts(&mut self.parts, &())
+            .await
+            .map_err(|_| DocumentReadError::PermissionDenied)?;
+        if !principal.kind.is_direct_user() || !tenant.is_active || tenant.id != auth.tenant_id {
+            return Err(DocumentReadError::PermissionDenied);
+        }
+        let request = RequestContext::from_request_parts(&mut self.parts, &())
+            .await
+            .map_err(|_| DocumentReadError::Unavailable)?;
+        if request.tenant_id != tenant.id || request.user_id != Some(auth.user_id) {
+            return Err(DocumentReadError::PermissionDenied);
+        }
+        let locale = locale
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .unwrap_or(&request.locale);
+        let context = DocumentReadContext {
+            tenant_id: tenant.id,
+            actor_id: auth.user_id,
+            session_id: auth.session_id,
+            module_slug,
+            operation,
+            nonce: &nonce,
+            locale,
+            fallback_locale: &tenant.default_locale,
+        };
+        context.validate()?;
+
+        self.read(async move {
+            match read(input.clone(), context.locale.to_owned()).await {
+                Ok(value) => context.project(&input, value).map(Ok),
+                Err(error) => Ok(Err(error)),
+            }
+        })
+        .await
+        .map_err(|_| DocumentReadError::Unavailable)?
+    }
+
     /// The HTTP path is already running under the host middleware. The
     /// document path may be polled in a separate executor task. Do not
     /// expose the result until the original document scope is revalidated.
@@ -174,6 +246,159 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(scope.read(async { 7 }).await, Ok(7));
+    }
+
+    #[tokio::test]
+    async fn document_observation_binds_the_actual_scope_and_refuses_after_the_owner_read() {
+        use crate::document_read::DocumentReadError;
+        use crate::{
+            AuthContext, AuthContextExtension, AuthPrincipalContext, AuthPrincipalContextExtension,
+            AuthPrincipalKind, ResolvedRequestLocale, TenantContext, TenantContextExtension,
+        };
+        use serde_json::json;
+        use uuid::Uuid;
+        let tenant_id = Uuid::new_v4();
+        let auth = AuthContext {
+            tenant_id,
+            user_id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            permissions: vec![],
+            client_id: None,
+            scopes: vec![],
+            grant_type: "direct".into(),
+        };
+        let tenant = TenantContext {
+            id: tenant_id,
+            name: "Fixture".into(),
+            slug: "fixture".into(),
+            domain: None,
+            settings: json!({}),
+            default_locale: "en".into(),
+            is_active: true,
+        };
+        let trusted = |method| {
+            let mut parts = parts(method);
+            parts.extensions.insert(AuthContextExtension(auth.clone()));
+            parts
+                .extensions
+                .insert(AuthPrincipalContextExtension(AuthPrincipalContext::new(
+                    AuthPrincipalKind::DirectUser,
+                )));
+            parts
+                .extensions
+                .insert(TenantContextExtension(tenant.clone()));
+            parts.extensions.insert(ResolvedRequestLocale {
+                requested_locale: Some("fr".into()),
+                effective_locale: "fr".into(),
+            });
+            parts
+        };
+        let mut http = trusted(Method::POST);
+        http.extensions.insert(NativeReadAuthority::http());
+        let mut document = trusted(Method::GET);
+        let valid = Arc::new(AtomicBool::new(true));
+        document
+            .extensions
+            .insert(NativeReadAuthority::document(Arc::new(FixtureAuthority(
+                valid.clone(),
+            ))));
+        let input = json!({"page": 1});
+        let read = |input, locale: String| async move {
+            assert_eq!(locale, "fr");
+            Ok::<_, ()>(json!({"input": input, "title": "actual owner view", "locale": locale}))
+        };
+        let scope = NativeReadScope::from_request_parts(&mut document, &())
+            .await
+            .unwrap();
+        let first = tokio::spawn(scope.observe_document_read(
+            "fixture",
+            "admin/records",
+            "nonce".into(),
+            input.clone(),
+            None,
+            read,
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+        let scope = NativeReadScope::from_request_parts(&mut http, &())
+            .await
+            .unwrap();
+        let fresh = scope
+            .observe_document_read(
+                "fixture",
+                "admin/records",
+                "nonce".into(),
+                input.clone(),
+                Some(" fr ".into()),
+                read,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(fresh.matches_initial(first.binding(), first.value()));
+
+        let scope = NativeReadScope::from_request_parts(&mut document, &())
+            .await
+            .unwrap();
+        let revoked = valid.clone();
+        let refused = scope
+            .observe_document_read(
+                "fixture",
+                "admin/records",
+                "nonce".into(),
+                input.clone(),
+                None,
+                move |_, _| async move {
+                    revoked.store(false, Ordering::Release);
+                    Ok::<_, ()>(json!({"protected": "discard me"}))
+                },
+            )
+            .await;
+        assert_eq!(refused, Err(DocumentReadError::Unavailable));
+
+        let never = |_: serde_json::Value,
+                     _: String|
+         -> std::future::Ready<Result<serde_json::Value, ()>> {
+            panic!("invalid observation constructed the owner read");
+        };
+        let scope = NativeReadScope::from_request_parts(&mut http, &())
+            .await
+            .unwrap();
+        assert_eq!(
+            scope
+                .observe_document_read(
+                    "fixture",
+                    "admin/records",
+                    "x".repeat(257),
+                    input.clone(),
+                    None,
+                    never
+                )
+                .await,
+            Err(DocumentReadError::InvalidRequest)
+        );
+        http.extensions
+            .insert(AuthPrincipalContextExtension(AuthPrincipalContext::new(
+                AuthPrincipalKind::DelegatedUser,
+            )));
+        let scope = NativeReadScope::from_request_parts(&mut http, &())
+            .await
+            .unwrap();
+        assert_eq!(
+            scope
+                .observe_document_read(
+                    "fixture",
+                    "admin/records",
+                    "nonce".into(),
+                    input,
+                    None,
+                    never
+                )
+                .await,
+            Err(DocumentReadError::PermissionDenied)
+        );
     }
 
     #[tokio::test]

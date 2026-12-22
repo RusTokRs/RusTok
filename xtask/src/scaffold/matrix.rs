@@ -700,18 +700,25 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             include_str!("matrix/admin_browser.spec.ts.in"),
             include_str!("matrix/admin_browser.config.ts.in"),
         )?;
-        self.cargo(
-            "test",
-            &[
-                "-p",
-                "rustok-scaffold-matrix-localized-admin",
-                "-p",
-                "rustok-scaffold-matrix-delegated-admin",
-                "--features",
-                "ssr",
-                "--lib",
-            ],
-        )
+        let packages = [
+            "-p",
+            "rustok-scaffold-matrix-localized-admin",
+            "-p",
+            "rustok-scaffold-matrix-delegated-admin",
+            "--features",
+            "ssr",
+            "--lib",
+        ];
+        self.cargo("test", &packages)?;
+        if std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").is_ok_and(|value| !value.is_empty()) {
+            let mut postgres = packages.to_vec();
+            postgres.extend(["postgres_document_projection_contracts", "--", "--ignored"]);
+            self.cargo("test", &postgres)?;
+            println!(
+                "Generated native document projection contracts passed on PostgreSQL (2/2 Admin profiles)."
+            );
+        }
+        Ok(())
     }
 
     fn storefront_browser(&self) -> Result<()> {

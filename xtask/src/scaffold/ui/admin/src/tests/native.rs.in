@@ -7,8 +7,8 @@ use axum::{
 };
 use leptos::prelude::provide_context;
 use rustok_api::{
-    Action, AuthContext, HostRuntimeContext, Permission, ResolvedRequestLocale, Resource,
-    TenantContext,
+    Action, AuthContext, AuthPrincipalContext, AuthPrincipalContextExtension, AuthPrincipalKind,
+    HostRuntimeContext, Permission, ResolvedRequestLocale, Resource, TenantContext,
     context::{AuthContextExtension, TenantContextExtension},
 };
 use rustok_core::{MigrationSource, ModuleRegistry};
@@ -205,6 +205,228 @@ async fn async_document_resource_uses_admitted_native_owner_reads() {
     }
 }
 
+#[tokio::test]
+async fn document_record_projection_matches_actual_owner_reads_and_detects_changes() {
+    assert_document_record_projection(Fixture::new().await).await;
+}
+
+async fn assert_document_record_projection(fixture: Fixture) {
+    use crate::model::{Record, RecordPage};
+    use rustok_api::document_read::DocumentReadProjection;
+    let actor = auth(&fixture.tenant, Action::Manage);
+    let primary = fixture.manage("create-record", json!({
+        "input": {"locale":"en", "title":"First"}
+    })).await;
+    let id = primary["id"].as_str().unwrap();
+    let input = json!({"page": 1, "perPage": 1, "order": "OLDEST_FIRST"});
+    let query = json!({"nonce": "document-1", "input": input, "locale": "en"});
+    let observe_page = |query: Value, actor: AuthContext| {
+        let fixture = &fixture;
+        async move {
+            let response = fixture.execute("document-records", &fixture.tenant, Some(actor), query).await;
+            assert_eq!(response.0, StatusCode::OK, "{}", response.1);
+            serde_json::from_str::<DocumentReadProjection<RecordPage>>(&response.1).unwrap()
+        }
+    };
+    let first = observe_page(query.clone(), actor.clone()).await;
+    let ordinary: RecordPage = serde_json::from_value(fixture.manage("records", json!({"input":input,"locale":"en"})).await).unwrap();
+    assert_eq!(first.value(), &ordinary);
+    assert!(observe_page(query.clone(), actor.clone()).await.matches_initial(first.binding(), first.value()));
+    let mut new_lineage = actor.clone();
+    new_lineage.session_id = Uuid::new_v4();
+    let new_lineage = observe_page(query.clone(), new_lineage).await;
+    assert_eq!(new_lineage.value(), first.value());
+    assert!(!new_lineage.matches_initial(first.binding(), first.value()));
+
+    let mut changed_locale = query.clone();
+    changed_locale["locale"] = json!("ru");
+    let localized = observe_page(changed_locale, actor.clone()).await;
+    assert_eq!(localized.value().items[0].title, first.value().items[0].title);
+    assert_eq!(localized.value().items[0].requested_locale, "ru");
+    assert!(!localized.matches_initial(first.binding(), first.value()));
+
+    // Same visible page membership, different exact count.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    fixture.manage("create-record", json!({"input":{"locale":"en","title":"Second"}})).await;
+    let counted = observe_page(query.clone(), actor.clone()).await;
+    assert_eq!(counted.value().items, first.value().items);
+    assert_eq!(counted.value().total, 2);
+    assert!(!counted.matches_initial(first.binding(), first.value()));
+    let mut next = query.clone();
+    next["input"]["page"] = json!(2);
+    let next = observe_page(next, actor.clone()).await;
+    assert_ne!(next.value().items[0].id, counted.value().items[0].id);
+    assert!(!next.matches_initial(counted.binding(), counted.value()));
+    let mut filtered = query.clone();
+    filtered["input"]["search"] = json!("First");
+    let filtered = observe_page(filtered, actor.clone()).await;
+    assert_eq!(filtered.value(), first.value());
+    assert!(!filtered.matches_initial(first.binding(), first.value()));
+
+    let detail = json!({"nonce":"document-1", "id":id, "locale":"en"});
+    let observe_record = |query: Value| {
+        let actor = actor.clone();
+        let fixture = &fixture;
+        async move {
+            let response = fixture.execute("document-record", &fixture.tenant, Some(actor), query).await;
+            assert_eq!(response.0, StatusCode::OK, "{}", response.1);
+            serde_json::from_str::<DocumentReadProjection<Record>>(&response.1).unwrap()
+        }
+    };
+    let original = observe_record(detail.clone()).await;
+    let ordinary: Record = serde_json::from_value(fixture.manage("record", json!({"id":id,"locale":"en"})).await).unwrap();
+    assert_eq!(original.value(), &ordinary);
+    let changed = fixture.manage("save-record-title", json!({
+        "id":id, "expected_revision": primary["revision"], "input":{"locale":"en","title":"Edited"}
+    })).await;
+    fixture.manage("save-record-title", json!({
+        "id":id, "expected_revision": changed["revision"], "input":{"locale":"en","title":"First"}
+    })).await;
+    let restored = observe_record(detail.clone()).await;
+    assert_eq!(restored.value().title, original.value().title);
+    assert_ne!(restored.value().revision, original.value().revision);
+    assert!(!restored.matches_initial(original.binding(), original.value()));
+
+    assert_error(fixture.execute("document-records", &fixture.tenant, None, query.clone()).await, "UNAUTHENTICATED");
+    assert_error(fixture.execute("document-records", &fixture.tenant, Some(auth(&fixture.foreign, Action::Manage)), query.clone()).await, "PERMISSION_DENIED");
+    assert_error(fixture.execute("document-records", &fixture.tenant, Some(auth(&fixture.tenant, Action::Read)), query.clone()).await, "PERMISSION_DENIED");
+    assert_error(fixture.execute("document-records", &fixture.foreign, Some(auth(&fixture.foreign, Action::Manage)), query.clone()).await, "MODULE_NOT_ENABLED");
+    enable(&fixture.db, fixture.foreign.id).await;
+    assert_error(fixture.execute("document-record", &fixture.foreign, Some(auth(&fixture.foreign, Action::Manage)), detail).await, "NOT_FOUND");
+    let mut oauth = actor.clone();
+    oauth.client_id = Some(Uuid::new_v4());
+    oauth.session_id = Uuid::nil();
+    oauth.grant_type = "authorization_code".into();
+    assert_error(fixture.execute("document-records", &fixture.tenant, Some(oauth), query.clone()).await, "PERMISSION_DENIED");
+    let mut oversized = query.clone();
+    oversized["nonce"] = json!("x".repeat(257));
+    assert_error(fixture.execute("document-records", &fixture.tenant, Some(actor), oversized).await, "BAD_USER_INPUT");
+    let graphql = crate::transport::AdminClient::with_path(None, None, rustok_ui_transport::UiTransportPath::Graphql);
+    let rejected = graphql.document_records("document-1".into(), crate::model::RecordFilter::default(), None).await;
+    assert!(matches!(rejected, Err(crate::model::RequestFailure::Transport(error)) if !error.fallback_attempted));
+}
+
+#[tokio::test]
+async fn document_projection_uses_exact_async_owner_result_and_discards_refused_values() {
+    assert_async_document_projection(Fixture::new().await).await;
+}
+
+async fn assert_async_document_projection(fixture: Fixture) {
+    use leptos::prelude::*;
+    use rustok_api::{document_read::DocumentReadProjection, request::NativeReadAuthority};
+    use rustok_ui_transport::UiTransportPath;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::{model::{Record, RecordFilter, RecordPage}, transport::AdminClient};
+    let _ = any_spawner::Executor::init_tokio();
+    let title = "Exact protected document fixture";
+    let draft = fixture.manage("create-record", json!({"input":{"locale":"en","title":title}})).await;
+    let id = Uuid::parse_str(draft["id"].as_str().unwrap()).unwrap();
+    let actor = auth(&fixture.tenant, rustok_api::Action::Manage);
+    let page_response = fixture.execute("document-records", &fixture.tenant, Some(actor.clone()), json!({
+        "nonce":"stable-document", "input": RecordFilter::default(), "locale":"en"
+    })).await;
+    assert_eq!(page_response.0, StatusCode::OK, "{}", page_response.1);
+    let expected_page: DocumentReadProjection<RecordPage> = serde_json::from_str(&page_response.1).unwrap();
+    let record_response = fixture.execute("document-record", &fixture.tenant, Some(actor.clone()), json!({
+        "nonce":"stable-document", "id": id, "locale":"en"
+    })).await;
+    assert_eq!(record_response.0, StatusCode::OK, "{}", record_response.1);
+    let expected_record: DocumentReadProjection<Record> = serde_json::from_str(&record_response.1).unwrap();
+
+    for mode in ["admitted", "refused-after-owner", "missing"] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut request = Request::get("/admin/modules/__ROUTE__/records").body(Body::empty()).unwrap();
+        request.extensions_mut().insert(TenantContextExtension(fixture.tenant.clone()));
+        request.extensions_mut().insert(AuthContextExtension(actor.clone()));
+        request.extensions_mut().insert(AuthPrincipalContextExtension(AuthPrincipalContext::new(AuthPrincipalKind::DirectUser)));
+        request.extensions_mut().insert(ResolvedRequestLocale {
+            requested_locale: Some("en".into()), effective_locale: "en".into(),
+        });
+        if mode != "missing" {
+            request.extensions_mut().insert(NativeReadAuthority::document(Arc::new(FixtureDocumentRead {
+                tenant: actor.tenant_id, actor: actor.user_id, session: actor.session_id,
+                calls: calls.clone(), refuse_after_read: mode == "refused-after-owner",
+            })));
+        }
+        let host = fixture.host.clone();
+        let page = expected_page.clone();
+        let record = expected_record.clone();
+        let render = leptos_axum::render_app_async_with_context(
+            move || provide_context(host.clone()),
+            move || {
+                let resource = Resource::new(|| (), move |_| async move {
+                    let client = AdminClient::with_path(None, None, UiTransportPath::NativeServer);
+                    (
+                        client.document_records("stable-document".into(), RecordFilter::default(), Some("en".into())).await,
+                        client.document_record("stable-document".into(), id, Some("en".into())).await,
+                    )
+                });
+                let page = page.clone();
+                let record = record.clone();
+                view! {
+                    <Suspense fallback=|| "loading">
+                        {move || {
+                            let page = page.clone();
+                            let record = record.clone();
+                            Suspend::new(async move {
+                                match resource.await {
+                                    (Ok(p), Ok(r)) if page.matches_initial(p.binding(), p.value()) && record.matches_initial(r.binding(), r.value()) =>
+                                        format!("{}:{}:{}:{}", p.value().items[0].title, r.value().title, p.binding(), r.binding()),
+                                    _ => "projection refused".to_owned(),
+                                }
+                            })
+                        }}
+                    </Suspense>
+                }
+            },
+        );
+        let html = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            let response = render(request).await;
+            let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            String::from_utf8(bytes.to_vec()).unwrap()
+        }).await.expect("async projection must settle");
+        if mode == "admitted" {
+            assert!(html.contains(&format!("{title}:{title}:{}:{}", expected_page.binding(), expected_record.binding())), "{html}");
+        } else {
+            assert!(html.contains("projection refused"), "{html}");
+            assert!(!html.contains(title), "discarded projection leaked protected data");
+            assert!(!html.contains(expected_page.binding()));
+            assert!(!html.contains(expected_record.binding()));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), if mode == "missing" { 0 } else { 2 }, "{mode}");
+    }
+}
+
+/// Re-run both exact-read contracts on real PostgreSQL in isolated
+/// databases; even a panicking assertion cannot leave a test database behind.
+#[tokio::test]
+#[ignore = "requires a disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"]
+async fn postgres_document_projection_contracts() {
+    use rustok_test_utils::db::{
+        assert_postgres_url, connect_postgres, create_postgres_database,
+        drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    };
+    let admin_url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").expect("set the disposable PostgreSQL test URL");
+    assert_postgres_url(&admin_url);
+    let admin = connect_postgres(&admin_url).await.expect("connect to PostgreSQL");
+    for (prefix, is_ssr) in [("scaffold_doc_native", false), ("scaffold_doc_ssr", true)] {
+        let database = unique_postgres_database_name(prefix);
+        create_postgres_database(&admin, &database).await.expect("create the isolated database");
+        let url = postgres_database_url(&admin_url, &database);
+        let result = tokio::spawn(async move {
+            let db = connect_postgres(&url).await.expect("connect to isolated database");
+            let fixture = Fixture::with_db(db).await;
+            if is_ssr {
+                assert_async_document_projection(fixture).await;
+            } else {
+                assert_document_record_projection(fixture).await;
+            }
+        }).await;
+        drop_postgres_database_if_exists(&admin, &database).await.expect("drop the isolated database");
+        result.expect("document projection contract on PostgreSQL");
+    }
+}
+
 struct Fixture {
     db: DatabaseConnection,
     host: HostRuntimeContext,
@@ -214,7 +436,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let db = rustok_test_utils::db::setup_test_db().await;
+        Self::with_db(rustok_test_utils::db::setup_test_db().await).await
+    }
+
+    async fn with_db(db: DatabaseConnection) -> Self {
         let schema = SchemaManager::new(&db);
         SysEventsMigration.up(&schema).await.unwrap();
         for migration in rustok_migrations::identity::migrations()
@@ -229,9 +454,11 @@ impl Fixture {
             .find(|migration| migration.name() == "m20250101_000060_create_tenant_modules")
             .expect("canonical tenant module migration");
         migration.up(&schema).await.unwrap();
-        db.execute_unprepared("CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants")
-            .await
-            .unwrap();
+        if db.get_database_backend() == sea_orm::DbBackend::Sqlite {
+            db.execute_unprepared("CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants")
+                .await
+                .unwrap();
+        }
         let tenant = create_tenant(&db).await;
         let foreign = create_tenant(&db).await;
         enable(&db, tenant.id).await;
@@ -266,6 +493,9 @@ impl Fixture {
             effective_locale: "fr".into(),
         });
         if let Some(auth) = auth {
+            if let Some(kind) = AuthPrincipalKind::from_authenticated_facts(&auth.grant_type, auth.client_id, auth.session_id) {
+                request.extensions_mut().insert(AuthPrincipalContextExtension(AuthPrincipalContext::new(kind)));
+            }
             request.extensions_mut().insert(AuthContextExtension(auth));
         }
         let host = self.host.clone();
@@ -276,6 +506,10 @@ impl Fixture {
         .await
         .into_response();
         let status = response.status();
+        if operation.starts_with("document-") && status.is_success() {
+            assert!(response.headers().get(axum::http::header::CACHE_CONTROL)
+                .and_then(|value| value.to_str().ok()).is_some_and(|value| value.contains("no-store")));
+        }
         let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
         (status, String::from_utf8(body.to_vec()).unwrap())
     }
@@ -348,7 +582,7 @@ fn auth(tenant: &TenantContext, action: Action) -> AuthContext {
         permissions: vec![Permission::new(Resource::__RESOURCE__, action)],
         client_id: None,
         scopes: Vec::new(),
-        grant_type: "password".into(),
+        grant_type: "direct".into(),
     }
 }
 

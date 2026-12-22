@@ -68,8 +68,11 @@ canonical enabled slugs, never raw owner revisions or denial reasons. Cookie
 alone does not authorize that explicit API. Durable composition, lifecycle
 cursor and static-intent generation invalidate continuity even when the
 enabled set returns to its former value. No protected owner record rendering
-or browser reuse of SSR data is enabled yet; the actual read projection
-and protected DOM handoff remain required.
+or browser reuse of SSR data is enabled yet. Generated owner list/detail adapters now have a
+`NativeReadScope::observe_document_read` comparison contract that retains
+the exact successful owner read only under the original admitted scope.
+The host must still consume the bound owner projection alongside Auth and
+Modules observations for actual protected SSR rendering and hydration.
 The host publishes the shared server-only
 `rustok_api::request::NativeReadAuthority` after canonical native POST
 admission or after exact embedded document projection admission. Leptos
