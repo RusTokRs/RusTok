@@ -69,10 +69,13 @@ async fn main() -> Result<()> {
     let runtime = ProductCatalogReadRuntime::external(product.clone())
         .with_variant_identity_read_port(product);
     let owner = PricingService::new_with_product_catalog_read_runtime(
-        db,
+        db.clone(),
         TransactionalEventBus::read_only(),
         runtime,
-    );
+    )
+    .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+        rustok_channel::ports::in_process_channel_reference_runtime(db),
+    )));
     let grpc = StorefrontCardPriceGrpcService::new(Arc::new(owner), &token, tenants)?.into_server();
     let listener = TcpListener::bind(bind)
         .await

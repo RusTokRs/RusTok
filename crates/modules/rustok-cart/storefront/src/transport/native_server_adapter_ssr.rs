@@ -291,6 +291,9 @@ pub(super) async fn storefront_cart_decrement_line_item(
                 scope.host.db_clone(),
                 events.clone(),
                 product,
+                scope
+                    .host
+                    .shared_get::<rustok_pricing::PricingChannelRuntime>(),
             ),
             port,
             rustok_inventory::in_process_inventory_reservation_port(scope.host.db_clone(), events),

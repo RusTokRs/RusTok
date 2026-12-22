@@ -219,7 +219,7 @@ impl PricingService {
         let txn = self.db.begin().await?;
         let price_list = resolve_active_price_list_tx(&txn, tenant_id, price_list_id).await?;
         let (channel_id, channel_slug) = match resolve_channel_scope_in_tx(
-            self.channel_write_reference.as_ref(),
+            self.channel_write_reference.as_deref(),
             &txn,
             tenant_id,
             channel_id,
@@ -672,7 +672,7 @@ impl PricingService {
                     ));
                 }
                 validate_channel_scope_in_tx(
-                    self.channel_write_reference.as_ref(),
+                    self.channel_write_reference.as_deref(),
                     txn,
                     tenant_id,
                     price_list.channel_id,
@@ -691,7 +691,7 @@ impl PricingService {
         };
 
         let resolved_channel = resolve_channel_identity_for_write(
-            self.channel_write_reference.as_ref(),
+            self.channel_write_reference.as_deref(),
             txn,
             tenant_id,
             channel_id,
@@ -885,7 +885,7 @@ impl PricingService {
             let normalized_channel_slug =
                 normalize_channel_slug(price_input.channel_slug.as_deref());
             let resolved_channel = resolve_channel_identity_for_write(
-                self.channel_write_reference.as_ref(),
+                self.channel_write_reference.as_deref(),
                 &txn,
                 tenant_id,
                 price_input.channel_id,
@@ -920,11 +920,6 @@ impl PricingService {
                 &normalized_currency,
             )?;
 
-            prepared.push((price_input, normalized_currency, resolved_channel, scope));
-        }
-
-        let mut last_catalog_price_event = None;
-        for (price_input, normalized_currency, resolved_channel, scope) in prepared {
             let existing_rows = entities::price::Entity::find()
                 .filter(entities::price::Column::VariantId.eq(variant_id))
                 .filter(entities::price::Column::CurrencyCode.eq(&normalized_currency))
@@ -939,7 +934,20 @@ impl PricingService {
             let existing = unique_existing_price(existing_rows)?;
 
             let old_cents = price_event_predecessor(existing.as_ref(), &normalized_currency)?;
+            prepared.push((
+                price_input,
+                normalized_currency,
+                resolved_channel,
+                existing,
+                old_cents,
+            ));
+        }
 
+        // Validate all stored predecessors before staging any writes, and all
+        // successors before publishing any event. The Variant lock keeps this
+        // admission and the resulting changes on the same owner transaction.
+        let mut events = Vec::with_capacity(prepared.len());
+        for (price_input, normalized_currency, resolved_channel, existing, old_cents) in prepared {
             let saved = match existing {
                 Some(price) => {
                     let mut price_active: entities::price::ActiveModel = price.into();
@@ -996,17 +1004,21 @@ impl PricingService {
                 .validate()
                 .map_err(|e| CommerceError::Validation(format!("Invalid price event: {}", e)))?;
 
-            let price_event_id = self
-                .event_bus
-                .publish_in_tx_with_envelope_id(&txn, tenant_id, Some(actor_id), event)
-                .await?;
-            if saved.price_list_id.is_none()
+            let is_catalog_price = saved.price_list_id.is_none()
                 && saved.channel_id.is_none()
                 && saved.channel_slug.is_none()
                 && saved.region_id.is_none()
                 && saved.min_quantity.is_none()
-                && saved.max_quantity.is_none()
-            {
+                && saved.max_quantity.is_none();
+            events.push((event, is_catalog_price));
+        }
+        let mut last_catalog_price_event = None;
+        for (event, is_catalog_price) in events {
+            let price_event_id = self
+                .event_bus
+                .publish_in_tx_with_envelope_id(&txn, tenant_id, Some(actor_id), event)
+                .await?;
+            if is_catalog_price {
                 last_catalog_price_event = Some(price_event_id);
             }
         }

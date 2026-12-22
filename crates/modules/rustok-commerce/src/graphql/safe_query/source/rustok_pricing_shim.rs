@@ -233,17 +233,30 @@ pub(crate) fn in_process_pricing_read_port(
     inputs: Option<&GraphqlRuntimeInputs>,
 ) -> Arc<dyn PricingReadPort> {
     let inner: Arc<dyn OwnerPricingReadPort> = match inputs {
-        Some(inputs) => Arc::new(::rustok_pricing::InProcessPricingReadPort::from_service(
-            ::rustok_pricing::PricingService::new_with_product_catalog_read_runtime(
-                db,
-                event_bus,
-                product_runtime,
-            )
-            .with_channel_selection(inputs.shared_get::<Arc<dyn ActiveChannelSelectionPort>>()),
-        )),
+        Some(inputs) => {
+            let channel = inputs.shared_get::<::rustok_pricing::PricingChannelRuntime>();
+            let active = match channel.as_ref() {
+                Some(runtime) => runtime.active_selection(),
+                None => inputs.shared_get::<Arc<dyn ActiveChannelSelectionPort>>(),
+            };
+            Arc::new(::rustok_pricing::InProcessPricingReadPort::from_service(
+                ::rustok_pricing::PricingService::new_with_product_catalog_read_runtime(
+                    db,
+                    event_bus,
+                    product_runtime,
+                )
+                .with_channel_runtime(channel)
+                .with_channel_selection(active),
+            ))
+        }
         // Detached domain schemas explicitly use the embedded baseline.
         // A mounted schema never uses it to recover a missing or failed provider.
-        None => ::rustok_pricing::in_process_pricing_read_port(db, event_bus, product_runtime),
+        None => ::rustok_pricing::in_process_pricing_read_port(
+            db.clone(),
+            event_bus,
+            product_runtime,
+            crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
+        ),
     };
     Arc::new(PricingQueryReadPort { inner })
 }

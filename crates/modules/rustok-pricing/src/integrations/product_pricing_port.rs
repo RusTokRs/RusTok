@@ -122,8 +122,8 @@ fn canonicalize_initial_price_channel_scope(
 /// Adapter providing ProductPricingPort backed by the native Pricing database.
 pub struct PricingProductPricingPortAdapter {
     _db: DatabaseConnection,
-    channel_reference_read: Arc<dyn ChannelReferenceReadPort>,
-    channel_write_reference: Arc<dyn ChannelWriteReferencePort>,
+    channel_reference_read: Option<Arc<dyn ChannelReferenceReadPort>>,
+    channel_write_reference: Option<Arc<dyn ChannelWriteReferencePort>>,
     event_bus: TransactionalEventBus,
 }
 
@@ -131,15 +131,21 @@ impl PricingProductPricingPortAdapter {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
             _db: db,
-            channel_reference_read: rustok_channel::ports::in_process_channel_reference_read_port(),
-            channel_write_reference: rustok_channel::ports::in_process_channel_write_reference_port(
-            ),
+            channel_reference_read: None,
+            channel_write_reference: None,
             event_bus,
         }
     }
 
     pub fn with_channel_reference_read(mut self, owner: Arc<dyn ChannelReferenceReadPort>) -> Self {
-        self.channel_reference_read = owner;
+        self.channel_reference_read = Some(owner);
+        self
+    }
+
+    pub fn with_channel_runtime(mut self, runtime: Option<crate::PricingChannelRuntime>) -> Self {
+        let runtime = runtime.unwrap_or_default();
+        self.channel_reference_read = runtime.reference_read();
+        self.channel_write_reference = runtime.write_reference();
         self
     }
 
@@ -198,7 +204,7 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
                 entry.insert(variant_product_id);
             }
             let channel_scope = crate::services::pricing::scope::resolve_channel_scope_in_tx(
-                self.channel_write_reference.as_ref(),
+                self.channel_write_reference.as_deref(),
                 txn,
                 tenant_id,
                 price.channel_id,
@@ -538,7 +544,7 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
         let channel = if let Some(slug) = public_channel_slug {
             Some(
                 crate::services::pricing::scope::resolve_channel_identity(
-                    self.channel_reference_read.as_ref(),
+                    self.channel_reference_read.as_deref(),
                     ChannelReferenceConnection::Transaction(txn),
                     tenant_id,
                     None,
@@ -625,7 +631,7 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
                 .any(|price| price.channel_id.is_some() || price.channel_slug.is_some())
         {
             resolve_storefront_list_channel(
-                self.channel_reference_read.as_ref(),
+                self.channel_reference_read.as_deref(),
                 conn,
                 variant_ids[0],
                 slug,
@@ -646,7 +652,7 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
 }
 
 async fn resolve_storefront_list_channel(
-    owner: &dyn ChannelReferenceReadPort,
+    owner: Option<&dyn ChannelReferenceReadPort>,
     conn: PricingConnection<'_>,
     variant_id: Uuid,
     slug: &str,
@@ -851,8 +857,9 @@ fn select_storefront_list_price_candidates<'a>(
 pub fn in_process_product_pricing_port(
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
+    channel: Option<crate::PricingChannelRuntime>,
 ) -> Arc<dyn ProductPricingPort> {
-    Arc::new(PricingProductPricingPortAdapter::new(db, event_bus))
+    Arc::new(PricingProductPricingPortAdapter::new(db, event_bus).with_channel_runtime(channel))
 }
 
 #[cfg(test)]

@@ -313,6 +313,7 @@ pub async fn update_cart_context(
         runtime.db(),
         runtime.event_bus(),
         runtime.product_catalog_read_runtime(),
+        runtime.pricing_channel_runtime(),
         storefront_port.as_ref(),
         shipping_option_read_port.as_ref(),
         runtime.stored_channel_admission.as_deref(),
@@ -387,6 +388,7 @@ pub async fn add_cart_line_item(
             runtime.db_clone(),
             runtime.event_bus(),
             runtime.product_catalog_read_runtime(),
+            runtime.pricing_channel_runtime(),
         ),
         runtime.cart_storefront_port(),
         rustok_inventory::in_process_inventory_reservation_port(
@@ -519,6 +521,7 @@ pub async fn update_cart_line_item(
             runtime.db_clone(),
             runtime.event_bus(),
             runtime.product_catalog_read_runtime(),
+            runtime.pricing_channel_runtime(),
         ),
         storefront_port,
         rustok_inventory::in_process_inventory_reservation_port(

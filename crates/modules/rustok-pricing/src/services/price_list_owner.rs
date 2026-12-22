@@ -71,16 +71,20 @@ pub struct PriceListOwnerSnapshot {
 /// remain separate Pricing concerns and deliberately do not change the localized-copy revision.
 pub struct PriceListOwnerService {
     db: DatabaseConnection,
-    channel_write_reference: Arc<dyn ChannelWriteReferencePort>,
+    channel_write_reference: Option<Arc<dyn ChannelWriteReferencePort>>,
 }
 
 impl PriceListOwnerService {
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
             db,
-            channel_write_reference: rustok_channel::ports::in_process_channel_write_reference_port(
-            ),
+            channel_write_reference: None,
         }
+    }
+
+    pub fn with_channel_runtime(mut self, runtime: Option<crate::PricingChannelRuntime>) -> Self {
+        self.channel_write_reference = runtime.and_then(|runtime| runtime.write_reference());
+        self
     }
 
     #[tracing::instrument(skip_all, fields(tenant_id_non_nil = !tenant_id.is_nil()))]
@@ -96,7 +100,7 @@ impl PriceListOwnerService {
         validate_window(input.starts_at.as_ref(), input.ends_at.as_ref())?;
         let txn = self.db.begin().await?;
         let (channel_id, channel_slug) = match super::pricing::scope::resolve_channel_scope_in_tx(
-            self.channel_write_reference.as_ref(),
+            self.channel_write_reference.as_deref(),
             &txn,
             tenant_id,
             input.channel_id,

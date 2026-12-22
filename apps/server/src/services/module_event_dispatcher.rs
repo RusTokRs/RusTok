@@ -698,6 +698,36 @@ pub fn build_shared_runtime_extensions_with_host_providers(
         extensions.insert(storefront);
     }
 
+    #[cfg(feature = "mod-pricing")]
+    {
+        use rustok_pricing::PricingChannelRuntime;
+        let selected = runtime_ctx
+            .shared_get::<PricingChannelRuntime>()
+            .or_else(|| extensions.get::<PricingChannelRuntime>().cloned());
+        if registry.contains("pricing") && registry.contains("channel") {
+            let channel = selected.unwrap_or_else(|| {
+                let native = rustok_distribution::in_process_pricing_channel_runtime(db.clone());
+                let active = runtime_ctx
+                    .shared_get::<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>()
+                    .or_else(|| {
+                        extensions
+                            .get::<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>()
+                            .cloned()
+                    });
+                if active.is_some() {
+                    native.with_active_selection(active)
+                } else {
+                    native
+                }
+            });
+            extensions.insert(channel);
+        } else if selected.is_some() {
+            return Err(Error::Message(
+                "Pricing Channel provider requires both selected owners".into(),
+            ));
+        }
+    }
+
     #[cfg(feature = "mod-product")]
     if !settings.runtime.is_registry_only() && registry.contains("product") {
         let product_catalog_read_runtime = runtime_ctx
@@ -709,6 +739,9 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                 let product_pricing = Some(rustok_pricing::in_process_product_pricing_port(
                     db.clone(),
                     event_bus.clone(),
+                    extensions
+                        .get::<rustok_pricing::PricingChannelRuntime>()
+                        .cloned(),
                 ));
                 #[cfg(not(feature = "mod-pricing"))]
                 let product_pricing = None;
@@ -1730,6 +1763,83 @@ mod tests {
             } else {
                 assert!(from_extensions.is_none());
                 assert!(in_host.is_none());
+            }
+        }
+    }
+
+    #[cfg(feature = "mod-pricing")]
+    #[tokio::test]
+    async fn pricing_channel_provider_matches_selected_distribution() {
+        use rustok_pricing::PricingChannelRuntime;
+        use std::sync::Arc;
+        let settings = RustokSettings::default();
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        for (pricing, channel, explicit) in [
+            (true, true, false),
+            (true, true, true),
+            (true, false, false),
+            (false, true, false),
+            (true, false, true),
+        ] {
+            let mut registry = ModuleRegistry::new();
+            if pricing {
+                registry = registry.register(rustok_pricing::PricingModule::new());
+            }
+            if channel {
+                registry = registry.register(rustok_channel::ChannelModule);
+            }
+            let runtime = crate::services::server_runtime_context::ServerRuntimeContext::new(
+                db.clone(),
+                settings.clone(),
+            );
+            let supplied = explicit
+                .then(|| rustok_distribution::in_process_pricing_channel_runtime(db.clone()));
+            if let Some(provider) = supplied.clone() {
+                runtime.shared_insert(provider);
+            }
+            let result = build_shared_runtime_extensions_with_host_providers(
+                &registry,
+                &settings,
+                runtime,
+                crate::auth::test_auth_config(
+                    "test-secret-key-for-unit-tests-only-32bytes!".into(),
+                ),
+            );
+            if explicit && !(pricing && channel) {
+                assert!(
+                    result
+                        .err()
+                        .unwrap()
+                        .to_string()
+                        .contains("Pricing Channel provider requires both selected owners")
+                );
+                continue;
+            }
+            let extensions = result.unwrap();
+            let host =
+                extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+            let chosen = host.shared_get::<PricingChannelRuntime>();
+            assert_eq!(chosen.is_some(), pricing && channel);
+            if let Some(chosen) = chosen {
+                assert!(
+                    chosen.reference_read().is_some()
+                        && chosen.write_reference().is_some()
+                        && chosen.active_selection().is_some()
+                );
+                if let Some(supplied) = supplied {
+                    assert!(Arc::ptr_eq(
+                        &chosen.reference_read().unwrap(),
+                        &supplied.reference_read().unwrap()
+                    ));
+                    assert!(Arc::ptr_eq(
+                        &chosen.write_reference().unwrap(),
+                        &supplied.write_reference().unwrap()
+                    ));
+                    assert!(Arc::ptr_eq(
+                        &chosen.active_selection().unwrap(),
+                        &supplied.active_selection().unwrap()
+                    ));
+                }
             }
         }
     }

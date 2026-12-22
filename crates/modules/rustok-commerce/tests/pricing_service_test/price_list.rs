@@ -508,7 +508,11 @@ async fn price_list_owner_admits_channel_identity_before_writing() {
             .await
             .unwrap();
     }
-    let owner = PriceListOwnerService::new(db.clone());
+    let owner = PriceListOwnerService::new(db.clone()).with_channel_runtime(Some(
+        rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        ),
+    ));
     let input = |channel_id, channel_slug: Option<&str>| CreatePriceListOwnerInput {
         translations: vec![PriceListOwnerTranslationInput {
             locale: "en".into(),

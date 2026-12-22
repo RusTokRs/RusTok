@@ -57,7 +57,10 @@ async fn admin_pricing_native_update_variant_price_supports_quantity_tiers() {
     .await
     .expect("native update should succeed");
 
-    let detail = rustok_pricing::PricingService::new(db, mock_transactional_event_bus())
+    let detail = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
         .get_admin_product_pricing_with_locale_fallback(
             pricing_projection_test_context(tenant_id, "en"),
             product_id,
@@ -139,7 +142,10 @@ async fn admin_pricing_native_update_variant_price_supports_active_price_list_ov
     .await
     .expect("native price list override should succeed");
 
-    let detail = rustok_pricing::PricingService::new(db, mock_transactional_event_bus())
+    let detail = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
         .get_admin_product_pricing_with_locale_fallback(
             pricing_projection_test_context(tenant_id, "en"),
             product_id,
@@ -226,7 +232,10 @@ async fn admin_pricing_native_update_variant_price_supports_channel_scoped_base_
     .await
     .expect("native update should support channel scope");
 
-    let detail = rustok_pricing::PricingService::new(db, mock_transactional_event_bus())
+    let detail = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
         .get_admin_product_pricing_with_locale_fallback(
             pricing_projection_test_context(tenant_id, "en"),
             product_id,
@@ -513,7 +522,10 @@ async fn admin_pricing_native_update_variant_price_rejects_compare_at_below_amou
             .contains("Compare at price must be greater than amount")
     );
 
-    let detail = rustok_pricing::PricingService::new(db, mock_transactional_event_bus())
+    let detail = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
         .get_admin_product_pricing_with_locale_fallback(
             pricing_projection_test_context(tenant_id, "en"),
             product_id,
@@ -578,7 +590,10 @@ async fn admin_pricing_native_update_variant_price_rejects_compare_at_below_amou
     let app_ctx = test_app_context(db.clone());
     let catalog = test_catalog(db.clone());
     let (product_id, variant_id) = create_test_product(&catalog, tenant_id, actor_id).await;
-    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus());
+    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )));
 
     pricing
         .set_price_list_tier(
@@ -620,7 +635,10 @@ async fn admin_pricing_native_update_variant_price_rejects_compare_at_below_amou
             .contains("Compare at price must be greater than amount")
     );
 
-    let detail = rustok_pricing::PricingService::new(db, mock_transactional_event_bus())
+    let detail = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
         .get_admin_product_pricing_with_locale_fallback(
             pricing_projection_test_context(tenant_id, "en"),
             product_id,

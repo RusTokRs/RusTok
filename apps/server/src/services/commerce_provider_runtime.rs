@@ -506,7 +506,14 @@ pub fn attach_commerce_provider_registries(
             server
                 .shared_get::<rustok_core::events::TransactionalEventBus>()
                 .map(|event_bus| {
-                    rustok_pricing::in_process_product_pricing_port(server.db_clone(), event_bus)
+                    rustok_pricing::in_process_product_pricing_port(
+                        server.db_clone(),
+                        event_bus,
+                        host.shared_get::<rustok_pricing::PricingChannelRuntime>()
+                            .or_else(|| {
+                                server.shared_get::<rustok_pricing::PricingChannelRuntime>()
+                            }),
+                    )
                 })
         }
         #[cfg(not(feature = "mod-pricing"))]
@@ -625,6 +632,8 @@ pub fn attach_commerce_provider_registries(
                     server.db_clone(),
                     events,
                     product,
+                    host.shared_get::<rustok_pricing::PricingChannelRuntime>()
+                        .or_else(|| server.shared_get::<rustok_pricing::PricingChannelRuntime>()),
                 ))
             });
         match selected {

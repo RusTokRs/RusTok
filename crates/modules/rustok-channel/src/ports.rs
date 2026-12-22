@@ -483,6 +483,23 @@ impl ActiveChannelSelectionPort for crate::ChannelService {
 }
 
 /// Embedded Channel reference reader using the caller's exact storage view.
+/// Co-located native reference participants and portable active-selection reader.
+/// Host composition selects them together; only the active-selection contract
+/// can be replaced with an independently proven remote adapter.
+pub fn in_process_channel_reference_runtime(
+    db: sea_orm::DatabaseConnection,
+) -> (
+    std::sync::Arc<dyn ChannelReferenceReadPort>,
+    std::sync::Arc<dyn ChannelWriteReferencePort>,
+    std::sync::Arc<dyn ActiveChannelSelectionPort>,
+) {
+    (
+        in_process_channel_reference_read_port(),
+        in_process_channel_write_reference_port(),
+        in_process_active_selection_port(db),
+    )
+}
+
 pub fn in_process_channel_reference_read_port() -> std::sync::Arc<dyn ChannelReferenceReadPort> {
     std::sync::Arc::new(EmbeddedChannelReferenceRead)
 }

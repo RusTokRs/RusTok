@@ -947,6 +947,9 @@ async fn run_product_catalog_read_port_checks() -> Result<(), Box<dyn std::error
             Some(rustok_pricing::in_process_product_pricing_port(
                 db.clone(),
                 event_bus,
+                Some(rustok_pricing::PricingChannelRuntime::from(
+                    rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+                )),
             )),
         )
         .read_port();

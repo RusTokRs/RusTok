@@ -121,10 +121,14 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
     assert_eq!(refused.kind, PortErrorKind::Unavailable);
 
     let bus = rustok_test_utils::mock_transactional_event_bus();
-    let embedded =
-        rustok_product::CatalogService::new(database.clone(), bus.clone()).with_pricing_port(
-            rustok_pricing::in_process_product_pricing_port(database.clone(), bus),
-        );
+    let embedded = rustok_product::CatalogService::new(database.clone(), bus.clone())
+        .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
+            database.clone(),
+            bus,
+            Some(rustok_pricing::PricingChannelRuntime::from(
+                rustok_channel::ports::in_process_channel_reference_runtime(database.clone()),
+            )),
+        ));
     let page = embedded
         .list_filtered_published_products(context(tenant_id, 2000), request_for_range(1, 1))
         .await?;

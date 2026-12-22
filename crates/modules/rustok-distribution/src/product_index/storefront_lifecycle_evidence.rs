@@ -122,7 +122,11 @@ async fn run(db: &TestDatabase) -> TestResult<()> {
         migration.up(&manager).await?;
     }
     let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.owner.clone())));
-    let pricing = rustok_pricing::in_process_product_pricing_port(db.owner.clone(), events.clone());
+    let pricing = rustok_pricing::in_process_product_pricing_port(
+        db.owner.clone(),
+        events.clone(),
+        Some(crate::in_process_pricing_channel_runtime(db.owner.clone())),
+    );
     let taxonomy = crate::in_process_product_taxonomy_port(db.owner.clone());
     let catalog = CatalogService::new(db.owner.clone(), events.clone())
         .with_pricing_port(pricing.clone())

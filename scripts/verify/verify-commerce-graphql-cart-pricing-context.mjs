@@ -59,7 +59,11 @@ for (const [value, label] of [
   ],
   ["inner: Arc<dyn PricingReadPort>", "pricing owner delegation"],
   [
-    "inner: ::rustok_pricing::in_process_pricing_read_port(db, event_bus, product_runtime)",
+    "inner: ::rustok_pricing::in_process_pricing_read_port(",
+    "canonical Pricing constructor",
+  ],
+  [
+    "crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(",
     "canonical pricing constructor",
   ],
   [
@@ -166,7 +170,7 @@ for (const [pattern, expected, label] of [
   ],
   [/owner = "rustok_pricing"/g, 1, "pricing owner event count"],
   [
-    /::rustok_pricing::in_process_pricing_read_port\(\s*db,\s*event_bus,\s*product_runtime,?\s*\)/g,
+    /::rustok_pricing::in_process_pricing_read_port\(\s*db\.clone\(\),\s*event_bus,\s*product_runtime,\s*crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope\(\s*db\.clone\(\),?\s*\),?\s*\)/g,
     1,
     "canonical pricing constructor count",
   ],

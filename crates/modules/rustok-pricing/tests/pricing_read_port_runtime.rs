@@ -132,9 +132,12 @@ async fn setup_pricing_port_service() -> (DatabaseConnection, PricingService, Uu
     (
         db.clone(),
         PricingService::new(
-            db,
+            db.clone(),
             rustok_core::events::TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
-        ),
+        )
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        ))),
         tenant_id,
         variant_id,
     )
@@ -423,9 +426,12 @@ async fn batch_bounds_and_deadline_are_checked_before_accessing_owner_storage() 
     // Deliberately no owner tables: accidental lookup before validation would fail.
     let empty_db = Database::connect("sqlite::memory:").await.unwrap();
     let service = PricingService::new(
-        empty_db,
+        empty_db.clone(),
         rustok_core::events::TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
-    );
+    )
+    .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+        rustok_channel::ports::in_process_channel_reference_runtime(empty_db.clone()),
+    )));
     let tenant = Uuid::new_v4();
     let variant = Uuid::new_v4();
     for ids in [

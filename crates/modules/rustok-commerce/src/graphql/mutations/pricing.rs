@@ -252,6 +252,7 @@ impl CommercePricingMutation {
                 db.clone(),
                 event_bus.clone(),
             ),
+            crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()),
         )
         .upsert_variant_price(
             port_context,
@@ -314,6 +315,7 @@ impl CommercePricingMutation {
                 db.clone(),
                 event_bus.clone(),
             ),
+            crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()),
         )
         .preview_variant_discount(
             port_context,
@@ -371,6 +373,7 @@ impl CommercePricingMutation {
                 db.clone(),
                 event_bus.clone(),
             ),
+            crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()),
         )
         .apply_variant_discount(
             port_context,
@@ -427,6 +430,7 @@ impl CommercePricingMutation {
                 db.clone(),
                 event_bus.clone(),
             ),
+            crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()),
         )
         .set_price_list_percentage_rule(
             port_context,
@@ -480,6 +484,7 @@ impl CommercePricingMutation {
                 db.clone(),
                 event_bus.clone(),
             ),
+            crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()),
         )
         .set_price_list_scope(
             port_context,

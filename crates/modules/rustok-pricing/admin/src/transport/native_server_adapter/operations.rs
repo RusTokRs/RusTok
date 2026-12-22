@@ -44,6 +44,7 @@ pub(crate) async fn update_variant_price_native_with_context(
         app_ctx.db_clone(),
         transactional_event_bus_from_runtime(app_ctx)?,
     )
+    .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>())
     .with_product_catalog_read_runtime(product_read_runtime(app_ctx)?);
     if let Some(price_list_id) = price_list_id {
         service
@@ -113,7 +114,7 @@ pub(crate) async fn preview_variant_discount_native_with_context(
     if channel_id.is_some() || channel_slug.is_some() {
         context.channel = channel_slug.clone();
     }
-    in_process_pricing_read_port(app_ctx.db_clone(), transactional_event_bus_from_runtime(app_ctx)?, product_read_runtime(app_ctx)?)
+    in_process_pricing_read_port(app_ctx.db_clone(), transactional_event_bus_from_runtime(app_ctx)?, product_read_runtime(app_ctx)?, app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>(),)
         .preview_variant_discount(context, PreviewVariantDiscountRequest {
             variant_id, price_list_id, currency_code, discount_percent, channel_id, channel_slug,
         }).await.map(map_adjustment_preview).map_err(|error| {
@@ -150,6 +151,7 @@ pub(crate) async fn apply_variant_discount_native_with_context(
         app_ctx.db_clone(),
         transactional_event_bus_from_runtime(app_ctx)?,
     )
+    .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>())
     .with_product_catalog_read_runtime(product_read_runtime(app_ctx)?);
 
     let preview = if let Some(price_list_id) = price_list_id {
@@ -283,6 +285,7 @@ pub(crate) async fn list_active_price_lists_native_with_context(
         app_ctx.db_clone(),
         transactional_event_bus_from_runtime(app_ctx)?,
         product_read_runtime(app_ctx)?,
+        app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>(),
     );
     let items = port
         .list_active_price_list_projections(
@@ -339,6 +342,7 @@ pub(crate) async fn update_price_list_rule_native_with_context(
         app_ctx.db_clone(),
         transactional_event_bus_from_runtime(app_ctx)?,
     )
+    .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>())
     .with_product_catalog_read_runtime(product_read_runtime(app_ctx)?);
     service
         .set_price_list_percentage_rule(tenant.id, auth.user_id, price_list_id, adjustment_percent)
@@ -457,6 +461,7 @@ pub(crate) async fn update_price_list_scope_native_with_context(
         app_ctx.db_clone(),
         transactional_event_bus_from_runtime(app_ctx)?,
     )
+    .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>())
     .with_product_catalog_read_runtime(product_read_runtime(app_ctx)?);
 
     service

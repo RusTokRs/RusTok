@@ -87,8 +87,11 @@ async fn selected_skus_supply_exact_card_prices_without_product_storage() {
         &[variant_id],
         IdentityReply::Exact,
     ));
-    let service =
-        PricingService::new(db, events()).with_product_catalog_read_runtime(owner.runtime(true));
+    let service = PricingService::new(db.clone(), events())
+        .with_channel_runtime(Some(crate::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
+        .with_product_catalog_read_runtime(owner.runtime(true));
     for (currency_code, expected, compare_at) in [
         ("usd", Some(1300), Some(2300)),
         ("EUR", Some(750), None),
@@ -145,8 +148,11 @@ async fn foreign_sku_and_untrusted_callers_never_read_prices() {
         &[variant_id],
         IdentityReply::Fixed(vec![foreign]),
     ));
-    let service =
-        PricingService::new(db, events()).with_product_catalog_read_runtime(owner.runtime(true));
+    let service = PricingService::new(db.clone(), events())
+        .with_channel_runtime(Some(crate::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
+        .with_product_catalog_read_runtime(owner.runtime(true));
     let request = StorefrontCardPriceRequest {
         product_ids: vec![product_id],
         currency_code: None,
@@ -229,8 +235,11 @@ async fn variant_base_prices_preserve_channel_currency_and_missing_skus() {
         &[free, b, a, no_usd],
         IdentityReply::Exact,
     ));
-    let service =
-        PricingService::new(db, events()).with_product_catalog_read_runtime(owner.runtime(true));
+    let service = PricingService::new(db.clone(), events())
+        .with_channel_runtime(Some(crate::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
+        .with_product_catalog_read_runtime(owner.runtime(true));
     let actual = service
         .read_storefront_variant_base_prices(
             call_context(tenant),

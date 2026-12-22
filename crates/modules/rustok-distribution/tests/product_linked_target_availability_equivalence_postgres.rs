@@ -997,8 +997,13 @@ async fn run_product_search_catalog_evidence(
     let events = rustok_core::events::TransactionalEventBus::new(Arc::new(
         rustok_outbox::OutboxTransport::new(database.work.clone()),
     ));
-    let pricing =
-        rustok_pricing::in_process_product_pricing_port(database.work.clone(), events.clone());
+    let pricing = rustok_pricing::in_process_product_pricing_port(
+        database.work.clone(),
+        events.clone(),
+        Some(rustok_distribution::in_process_pricing_channel_runtime(
+            database.work.clone(),
+        )),
+    );
     let inventory =
         rustok_inventory::in_process_product_inventory_port(database.work.clone(), events.clone());
     let taxonomy = rustok_distribution::in_process_product_taxonomy_port(database.work.clone());
@@ -3971,8 +3976,14 @@ async fn run_product_search_catalog_evidence(
         rustok_core::events::TransactionalEventBus::new(Arc::new(
             rustok_outbox::OutboxTransport::new(database.work.clone()),
         )),
-    );
+    )
+    .with_channel_runtime(Some(
+        rustok_distribution::in_process_pricing_channel_runtime(database.writer.clone()),
+    ));
     let sale = PriceListOwnerService::new(database.writer.clone())
+        .with_channel_runtime(Some(
+            rustok_distribution::in_process_pricing_channel_runtime(database.writer.clone()),
+        ))
         .create_price_list(
             TENANT_ID,
             CreatePriceListOwnerInput {
@@ -4278,7 +4289,10 @@ async fn run_product_search_catalog_evidence(
             .get::<ProductCatalogReadRuntime>()
             .ok_or("fixture Product runtime missing")?
             .clone(),
-    );
+    )
+    .with_channel_runtime(Some(
+        rustok_distribution::in_process_pricing_channel_runtime(database.work.clone()),
+    ));
     let regional_context = PriceResolutionContext {
         region_id: Some(region),
         price_list_id: None,
@@ -4750,7 +4764,10 @@ async fn run_product_search_catalog_evidence(
     let rejected_writer = PricingService::new(
         database.writer.clone(),
         rustok_core::events::TransactionalEventBus::read_only(),
-    );
+    )
+    .with_channel_runtime(Some(
+        rustok_distribution::in_process_pricing_channel_runtime(database.writer.clone()),
+    ));
     assert!(
         rejected_writer
             .set_price_tier_with_channel(
@@ -6078,7 +6095,10 @@ mod m8_base_price {
         let service = PricingService::new(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
-        );
+        )
+        .with_channel_runtime(Some(
+            rustok_distribution::in_process_pricing_channel_runtime(database.source.clone()),
+        ));
         let context = PortContext::new(
             TENANT_ID.to_string(),
             PortActor::service("m8-pricing-proof"),
@@ -6346,7 +6366,10 @@ mod m8_base_price {
         let pricing = PricingService::new(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
-        );
+        )
+        .with_channel_runtime(Some(
+            rustok_distribution::in_process_pricing_channel_runtime(database.source.clone()),
+        ));
         let context = PortContext::new(
             TENANT_ID.to_string(),
             PortActor::service("m8-base-price-admission"),
@@ -6496,7 +6519,10 @@ mod m8_base_price {
         let pricing = PricingService::new(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
-        );
+        )
+        .with_channel_runtime(Some(
+            rustok_distribution::in_process_pricing_channel_runtime(database.source.clone()),
+        ));
         let context = PortContext::new(
             TENANT_ID.to_string(),
             PortActor::service("m8-pricing-proof"),
@@ -6850,7 +6876,10 @@ mod m8_base_price {
         let pricing = PricingService::new(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
-        );
+        )
+        .with_channel_runtime(Some(
+            rustok_distribution::in_process_pricing_channel_runtime(database.source.clone()),
+        ));
         let product = PostgresProductVariantReplay::new(database.query.clone());
         let context = PortContext::new(
             TENANT_ID.to_string(),
@@ -6980,7 +7009,10 @@ mod m8_base_price {
         let pricing = PricingService::new(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
-        );
+        )
+        .with_channel_runtime(Some(
+            rustok_distribution::in_process_pricing_channel_runtime(database.source.clone()),
+        ));
         let product = PostgresProductVariantReplay::new(database.query.clone());
         let context = PortContext::new(
             TENANT_ID.to_string(),
@@ -7355,7 +7387,10 @@ mod m8_base_price {
         let pricing = PricingService::new(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
-        );
+        )
+        .with_channel_runtime(Some(
+            rustok_distribution::in_process_pricing_channel_runtime(database.source.clone()),
+        ));
         let context = PortContext::new(
             TENANT_ID.to_string(),
             PortActor::service("m8-storage-proof"),
@@ -7567,10 +7602,15 @@ mod m8_base_price {
             ))
             .await?;
 
-        let pricing = Arc::new(PricingService::new(
-            database.source.clone(),
-            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
-        ));
+        let pricing = Arc::new(
+            PricingService::new(
+                database.source.clone(),
+                TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+            )
+            .with_channel_runtime(Some(
+                rustok_distribution::in_process_pricing_channel_runtime(database.source.clone()),
+            )),
+        );
         let authority = Arc::new(FixtureAuthority {
             admitted: AtomicBool::new(false),
             resumed_tenant_seen: AtomicBool::new(false),
@@ -7727,7 +7767,10 @@ mod m8_base_price {
         let service = PricingService::new(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
-        );
+        )
+        .with_channel_runtime(Some(
+            rustok_distribution::in_process_pricing_channel_runtime(database.source.clone()),
+        ));
         let context = PortContext::new(
             TENANT_ID.to_string(),
             PortActor::service("m8-pricing-proof"),

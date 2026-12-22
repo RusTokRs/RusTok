@@ -74,6 +74,9 @@ async fn setup() -> (DatabaseConnection, CatalogService) {
         .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
             db.clone(),
             owner_events,
+            Some(rustok_pricing::PricingChannelRuntime::from(
+                rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+            )),
         ))
         .with_taxonomy_port(rustok_distribution::in_process_product_taxonomy_port(
             db.clone(),

@@ -161,6 +161,7 @@ pub(crate) async fn pricing_admin_products_native(
             app_ctx.db_clone(),
             transactional_event_bus_from_runtime(&app_ctx)?,
         )
+        .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>())
         .with_product_catalog_read_runtime(product_read_runtime(&app_ctx)?);
         let status = status
             .as_deref()
@@ -295,11 +296,13 @@ pub(crate) async fn pricing_admin_product_native(
             app_ctx.db_clone(),
             transactional_event_bus_from_runtime(&app_ctx)?,
         )
+        .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>())
         .with_product_catalog_read_runtime(product_runtime.clone());
         let pricing_read_port = in_process_pricing_read_port(
             app_ctx.db_clone(),
             transactional_event_bus_from_runtime(&app_ctx)?,
             product_runtime,
+            app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>(),
         );
         let product_id = parse_product_id(&product_id)?;
         let mut detail = match service

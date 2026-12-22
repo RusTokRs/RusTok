@@ -96,6 +96,9 @@ async fn selected_channel_provider_filters_active_price_lists_without_local_chan
             db.clone(),
             rustok_test_utils::mock_transactional_event_bus(),
         )
+        .with_channel_runtime(Some(crate::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
         .with_channel_selection(answer.map(|result| {
             Arc::new(SelectedOwner {
                 expected_tenant: tenant,

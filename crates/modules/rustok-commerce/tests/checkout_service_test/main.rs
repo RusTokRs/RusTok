@@ -57,6 +57,9 @@ fn checkout_catalog_fixture(db: &DatabaseConnection) -> CatalogService {
         .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
             db.clone(),
             events.clone(),
+            Some(rustok_pricing::PricingChannelRuntime::from(
+                rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+            )),
         ))
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
             db.clone(),

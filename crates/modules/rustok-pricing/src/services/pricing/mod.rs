@@ -30,8 +30,10 @@ pub use types::*;
 pub struct PricingService {
     pub(crate) db: DatabaseConnection,
     pub(crate) event_bus: TransactionalEventBus,
-    pub(crate) channel_reference_read: Arc<dyn rustok_channel_ports::ChannelReferenceReadPort>,
-    pub(crate) channel_write_reference: Arc<dyn rustok_channel_ports::ChannelWriteReferencePort>,
+    pub(crate) channel_reference_read:
+        Option<Arc<dyn rustok_channel_ports::ChannelReferenceReadPort>>,
+    pub(crate) channel_write_reference:
+        Option<Arc<dyn rustok_channel_ports::ChannelWriteReferencePort>>,
     pub(crate) channel_selection: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     pub(crate) product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
 }
@@ -52,16 +54,23 @@ impl PricingService {
         product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
     ) -> Self {
         Self {
-            channel_reference_read: rustok_channel::ports::in_process_channel_reference_read_port(),
-            channel_write_reference: rustok_channel::ports::in_process_channel_write_reference_port(
-            ),
-            channel_selection: Some(rustok_channel::ports::in_process_active_selection_port(
-                db.clone(),
-            )),
+            channel_reference_read: None,
+            channel_write_reference: None,
+            channel_selection: None,
             db,
             event_bus,
             product_catalog_read_runtime,
         }
+    }
+
+    /// Install the host-selected Channel authority. Missing bindings refuse scoped
+    /// operations; unscoped prices never require a Channel lookup.
+    pub fn with_channel_runtime(mut self, runtime: Option<crate::PricingChannelRuntime>) -> Self {
+        let runtime = runtime.unwrap_or_default();
+        self.channel_reference_read = runtime.reference_read();
+        self.channel_write_reference = runtime.write_reference();
+        self.channel_selection = runtime.active_selection();
+        self
     }
 
     pub fn with_product_catalog_read_runtime(
@@ -77,7 +86,7 @@ impl PricingService {
         mut self,
         owner: Arc<dyn rustok_channel_ports::ChannelReferenceReadPort>,
     ) -> Self {
-        self.channel_reference_read = owner;
+        self.channel_reference_read = Some(owner);
         self
     }
 
@@ -86,7 +95,7 @@ impl PricingService {
         mut self,
         owner: Arc<dyn rustok_channel_ports::ChannelWriteReferencePort>,
     ) -> Self {
-        self.channel_write_reference = owner;
+        self.channel_write_reference = Some(owner);
         self
     }
 

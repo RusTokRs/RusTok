@@ -77,12 +77,15 @@ pub(super) async fn register(
             .shared_get::<Arc<dyn ProductVariantReplayPort>>()
             .ok_or_else(missing_owner)?,
     };
-    let pricing = Arc::new(PricingService::new_with_product_catalog_read_runtime(
-        db.clone(),
-        host.shared_get::<TransactionalEventBus>()
-            .ok_or_else(missing_owner)?,
-        product,
-    ));
+    let pricing = Arc::new(
+        PricingService::new_with_product_catalog_read_runtime(
+            db.clone(),
+            host.shared_get::<TransactionalEventBus>()
+                .ok_or_else(missing_owner)?,
+            product,
+        )
+        .with_channel_runtime(host.shared_get::<rustok_pricing::PricingChannelRuntime>()),
+    );
     let authority = Arc::new(ServerPriceSweepAuthority {
         contexts: host
             .shared_get::<WorkerServiceContextRuntime>()

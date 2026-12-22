@@ -622,7 +622,7 @@ impl PricingService {
                 .await?
                 .ok_or(CommerceError::VariantNotFound(variant_id))?;
             let channel = super::scope::resolve_channel_identity(
-                self.channel_reference_read.as_ref(),
+                self.channel_reference_read.as_deref(),
                 rustok_channel_ports::ChannelReferenceConnection::Connection(&self.db),
                 variant_tenant_id,
                 channel_id,

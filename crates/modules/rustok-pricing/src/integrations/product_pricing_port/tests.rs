@@ -561,6 +561,9 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
             db.clone(),
             rustok_test_utils::mock_transactional_event_bus(),
         )
+        .with_channel_runtime(Some(crate::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
         .with_channel_reference_read(Arc::new(Reader {
             tenant,
             channel,
@@ -594,13 +597,19 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
     assert!(error.to_string().contains("inconsistent identity"));
     txn.commit().await.unwrap();
 
-    let pricing = crate::PricingService::new(db, rustok_test_utils::mock_transactional_event_bus())
-        .with_channel_reference_read(Arc::new(Reader {
-            tenant,
-            channel,
-            wrong_slug: false,
-            expects_transaction: false,
-        }));
+    let pricing = crate::PricingService::new(
+        db.clone(),
+        rustok_test_utils::mock_transactional_event_bus(),
+    )
+    .with_channel_runtime(Some(crate::PricingChannelRuntime::from(
+        rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+    )))
+    .with_channel_reference_read(Arc::new(Reader {
+        tenant,
+        channel,
+        wrong_slug: false,
+        expects_transaction: false,
+    }));
     let preview = pricing
         .preview_percentage_discount_with_channel(
             variant,

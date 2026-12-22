@@ -223,6 +223,7 @@ pub async fn create_payment_collection(
         runtime.db(),
         runtime.event_bus(),
         runtime.product_catalog_read_runtime(),
+        runtime.pricing_channel_runtime(),
         tenant.id,
         &request_context,
         cart_storefront_port.as_ref(),

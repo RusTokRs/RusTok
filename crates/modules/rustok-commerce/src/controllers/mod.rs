@@ -27,6 +27,7 @@ pub struct CommerceHttpRuntime {
     cart_storefront_port: std::sync::Arc<dyn CartStorefrontPort>,
     customer_read_port: Option<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>,
     pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
+    pricing_channel_runtime: Option<rustok_pricing::PricingChannelRuntime>,
     region_read_port: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
     order_compensation_port:
@@ -134,8 +135,11 @@ impl CommerceHttpRuntime {
             ),
             shipment_projector.clone(),
         );
-        let product_pricing =
-            rustok_pricing::in_process_product_pricing_port(db.clone(), event_bus.clone());
+        let product_pricing = rustok_pricing::in_process_product_pricing_port(
+            db.clone(),
+            event_bus.clone(),
+            crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
+        );
         let product_catalog_read_runtime =
             rustok_product::ProductCatalogReadRuntime::in_process_with_pricing(
                 db.clone(),
@@ -180,8 +184,9 @@ impl CommerceHttpRuntime {
             pricing_read_port: Some(rustok_pricing::in_process_pricing_read_port(
                 db.clone(),
                 event_bus.clone(),
-                product_catalog_read_runtime.clone(),
+                product_catalog_read_runtime.clone(), crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
             )),
+            pricing_channel_runtime: crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
             channel_public_module_read_port: Some(
                 rustok_channel::in_process_public_module_read_port(db.clone()),
             ),
@@ -411,6 +416,10 @@ pub enum CommerceControllerError {
 }
 
 impl CommerceHttpRuntime {
+    pub(crate) fn pricing_channel_runtime(&self) -> Option<rustok_pricing::PricingChannelRuntime> {
+        self.pricing_channel_runtime.clone()
+    }
+
     fn from_host(runtime: &HostRuntimeContext) -> Result<Self, CommerceControllerError> {
         let event_bus = runtime.shared_get::<TransactionalEventBus>().ok_or(
             CommerceControllerError::MissingHostDependency("TransactionalEventBus"),
@@ -560,6 +569,7 @@ impl CommerceHttpRuntime {
                 .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>(),
             pricing_read_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>(),
+            pricing_channel_runtime: runtime.shared_get::<rustok_pricing::PricingChannelRuntime>(),
             stored_channel_admission: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>(),
             channel_public_module_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>(),
             event_bus,

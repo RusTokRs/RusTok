@@ -60,6 +60,9 @@ async fn verify_create_publication(url: &str) -> TestResult<()> {
         .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
             db.clone(),
             bus.clone(),
+            Some(rustok_pricing::PricingChannelRuntime::from(
+                rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+            )),
         ))
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
             db.clone(),
@@ -868,7 +871,14 @@ async fn verify_variant_capacity_quote(
 
     let bus = TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(db.clone())));
     let runtime = ProductCatalogReadRuntime::in_process(db.clone(), bus.clone());
-    let pricing = rustok_pricing::in_process_pricing_read_port(db.clone(), bus, runtime.clone());
+    let pricing = rustok_pricing::in_process_pricing_read_port(
+        db.clone(),
+        bus,
+        runtime.clone(),
+        Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )),
+    );
     let ctx = || {
         PortContext::new(
             tenant.to_string(),

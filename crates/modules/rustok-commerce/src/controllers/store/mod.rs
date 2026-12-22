@@ -420,6 +420,7 @@ pub(crate) async fn reprice_storefront_cart_line_items_for_db(
     db: &DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
     product_runtime: rustok_product::ProductCatalogReadRuntime,
+    pricing_channel_runtime: Option<rustok_pricing::PricingChannelRuntime>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     storefront_port: &dyn CartStorefrontPort,
@@ -431,7 +432,12 @@ pub(crate) async fn reprice_storefront_cart_line_items_for_db(
 
     let pricing_context = rustok_cart::CartPricingContextGuard::capture(&cart)
         .map_err(rustok_web::port_error_to_http_error)?;
-    let pricing_read_port = in_process_pricing_read_port(db.clone(), event_bus, product_runtime);
+    let pricing_read_port = in_process_pricing_read_port(
+        db.clone(),
+        event_bus,
+        product_runtime,
+        pricing_channel_runtime.clone(),
+    );
     let mut updates = Vec::new();
     for line_item in &cart.line_items {
         if line_item.variant_id.is_none() {

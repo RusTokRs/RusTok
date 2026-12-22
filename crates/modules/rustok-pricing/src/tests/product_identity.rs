@@ -344,10 +344,17 @@ async fn selected_external_owner_prices_without_any_local_product_storage() {
     ));
     let ctx = context(tenant);
     let input = request(product, vec![unpriced, priced]);
-    let snapshot = in_process_pricing_read_port(db, events(), selected)
-        .resolve_product_prices(ctx.clone(), input.clone())
-        .await
-        .unwrap();
+    let snapshot = in_process_pricing_read_port(
+        db.clone(),
+        events(),
+        selected,
+        Some(crate::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )),
+    )
+    .resolve_product_prices(ctx.clone(), input.clone())
+    .await
+    .unwrap();
     assert_eq!(snapshot.items.len(), 2);
     assert_eq!(snapshot.items[0].variant_id, unpriced);
     assert!(snapshot.items[0].price.is_none());
@@ -378,10 +385,11 @@ async fn missing_selected_identity_capability_is_not_an_embedded_fallback() {
         &[sku],
         IdentityReply::Exact,
     ));
-    let error = in_process_pricing_read_port(database(false).await, events(), owner.runtime(false))
-        .resolve_product_prices(context(tenant), request(product, vec![sku]))
-        .await
-        .unwrap_err();
+    let error =
+        in_process_pricing_read_port(database(false).await, events(), owner.runtime(false), None)
+            .resolve_product_prices(context(tenant), request(product, vec![sku]))
+            .await
+            .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::Unavailable);
     assert_eq!(
         error.code,
@@ -431,11 +439,15 @@ async fn malformed_selected_identity_never_reaches_price_storage() {
             &ids,
             IdentityReply::Fixed(malformed),
         ));
-        let error =
-            in_process_pricing_read_port(database(false).await, events(), owner.runtime(true))
-                .resolve_product_prices(context(tenant), request(product, ids.clone()))
-                .await
-                .unwrap_err();
+        let error = in_process_pricing_read_port(
+            database(false).await,
+            events(),
+            owner.runtime(true),
+            None,
+        )
+        .resolve_product_prices(context(tenant), request(product, ids.clone()))
+        .await
+        .unwrap_err();
         assert_eq!(error.kind, PortErrorKind::InvariantViolation);
         assert_eq!(error.code, "pricing.variant_identity_invalid");
         assert_eq!(owner.reads.lock().unwrap().len(), 1);
@@ -463,11 +475,15 @@ async fn selected_owner_failures_preserve_kind_retryability_and_do_not_reselect(
     ] {
         let owner = Arc::new(SelectedProduct::new(tenant, product, &[sku], reply));
         let ctx = context(tenant).with_channel("selected-channel");
-        let error =
-            in_process_pricing_read_port(database(false).await, events(), owner.runtime(true))
-                .resolve_product_prices(ctx.clone(), request(product, vec![sku]))
-                .await
-                .unwrap_err();
+        let error = in_process_pricing_read_port(
+            database(false).await,
+            events(),
+            owner.runtime(true),
+            None,
+        )
+        .resolve_product_prices(ctx.clone(), request(product, vec![sku]))
+        .await
+        .unwrap_err();
         assert_eq!(error.kind, kind);
         assert_eq!(error.retryable, retryable);
         assert!(!error.message.contains(SECRET));
@@ -488,10 +504,11 @@ async fn selected_identity_wait_is_bounded_by_the_original_read_budget() {
         IdentityReply::Pending,
     ));
     let ctx = context(tenant).with_deadline(Duration::from_millis(10));
-    let error = in_process_pricing_read_port(database(false).await, events(), owner.runtime(true))
-        .resolve_product_prices(ctx.clone(), request(product, vec![sku]))
-        .await
-        .unwrap_err();
+    let error =
+        in_process_pricing_read_port(database(false).await, events(), owner.runtime(true), None)
+            .resolve_product_prices(ctx.clone(), request(product, vec![sku]))
+            .await
+            .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::Timeout);
     assert_context(&owner.reads.lock().unwrap()[0].0, &ctx);
     assert!(owner.catalog_reads.lock().unwrap().is_empty());
@@ -511,19 +528,26 @@ async fn inspection_page_uses_the_same_selected_catalog_and_identity_owner() {
     let db = database(true).await;
     price(&db, ids[0]).await;
     let ctx = context(tenant);
-    let page = in_process_pricing_read_port(db, events(), owner.runtime(true))
-        .list_storefront_product_pricing(
-            ctx.clone(),
-            StorefrontProductPricingListRequest {
-                fallback_locale: Some("en".to_owned()),
-                channel_id: None,
-                channel_slug: None,
-                page: 1,
-                per_page: 24,
-            },
-        )
-        .await
-        .unwrap();
+    let page = in_process_pricing_read_port(
+        db.clone(),
+        events(),
+        owner.runtime(true),
+        Some(crate::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )),
+    )
+    .list_storefront_product_pricing(
+        ctx.clone(),
+        StorefrontProductPricingListRequest {
+            fallback_locale: Some("en".to_owned()),
+            channel_id: None,
+            channel_slug: None,
+            page: 1,
+            per_page: 24,
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].title, "Selected owner product");
     assert_eq!(page.items[0].variant_count, 2);
@@ -566,20 +590,24 @@ async fn inspection_page_rejects_foreign_or_duplicate_owner_skus_before_price_io
             &[sku],
             IdentityReply::Fixed(response),
         ));
-        let error =
-            in_process_pricing_read_port(database(false).await, events(), owner.runtime(true))
-                .list_storefront_product_pricing(
-                    context(tenant),
-                    StorefrontProductPricingListRequest {
-                        fallback_locale: None,
-                        channel_id: None,
-                        channel_slug: None,
-                        page: 1,
-                        per_page: 24,
-                    },
-                )
-                .await
-                .unwrap_err();
+        let error = in_process_pricing_read_port(
+            database(false).await,
+            events(),
+            owner.runtime(true),
+            None,
+        )
+        .list_storefront_product_pricing(
+            context(tenant),
+            StorefrontProductPricingListRequest {
+                fallback_locale: None,
+                channel_id: None,
+                channel_slug: None,
+                page: 1,
+                per_page: 24,
+            },
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.kind, PortErrorKind::InvariantViolation);
         assert_eq!(error.code, "pricing.variant_identity_invalid");
     }
@@ -599,17 +627,24 @@ async fn admin_projection_uses_selected_catalog_and_retains_full_caller_context(
     let db = database(true).await;
     price(&db, sku).await;
     let ctx = context(tenant);
-    let detail = in_process_pricing_read_port(db, events(), owner.runtime(true))
-        .read_admin_product_pricing_projection(
-            ctx.clone(),
-            AdminProductPricingProjectionRequest {
-                product_id: product,
-                fallback_locale: Some("en".to_owned()),
-                selected_price_list_id: None,
-            },
-        )
-        .await
-        .unwrap();
+    let detail = in_process_pricing_read_port(
+        db.clone(),
+        events(),
+        owner.runtime(true),
+        Some(crate::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )),
+    )
+    .read_admin_product_pricing_projection(
+        ctx.clone(),
+        AdminProductPricingProjectionRequest {
+            product_id: product,
+            fallback_locale: Some("en".to_owned()),
+            selected_price_list_id: None,
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(detail.id, product);
     assert_eq!(detail.variants.len(), 1);
     assert_eq!(detail.variants[0].prices[0].amount, Decimal::new(1250, 2));
@@ -636,18 +671,22 @@ async fn admin_projection_refuses_another_tenant_or_product_before_price_io() {
             &[sku],
             IdentityReply::Exact,
         ));
-        let error =
-            in_process_pricing_read_port(database(false).await, events(), owner.runtime(true))
-                .read_admin_product_pricing_projection(
-                    context(tenant),
-                    AdminProductPricingProjectionRequest {
-                        product_id: product,
-                        fallback_locale: None,
-                        selected_price_list_id: None,
-                    },
-                )
-                .await
-                .unwrap_err();
+        let error = in_process_pricing_read_port(
+            database(false).await,
+            events(),
+            owner.runtime(true),
+            None,
+        )
+        .read_admin_product_pricing_projection(
+            context(tenant),
+            AdminProductPricingProjectionRequest {
+                product_id: product,
+                fallback_locale: None,
+                selected_price_list_id: None,
+            },
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.kind, PortErrorKind::InvariantViolation);
         assert_eq!(error.code, "pricing.catalog_identity_invalid");
     }
@@ -664,20 +703,21 @@ async fn storefront_projection_refuses_a_different_stable_link_without_local_sub
         &[sku],
         IdentityReply::Exact,
     ));
-    let error = in_process_pricing_read_port(database(false).await, events(), owner.runtime(true))
-        .read_storefront_product_pricing_projection(
-            context(tenant),
-            StorefrontProductPricingProjectionRequest {
-                subject: rustok_product::StorefrontProductProjectionSubject::Handle {
-                    handle: "another-product".to_owned(),
+    let error =
+        in_process_pricing_read_port(database(false).await, events(), owner.runtime(true), None)
+            .read_storefront_product_pricing_projection(
+                context(tenant),
+                StorefrontProductPricingProjectionRequest {
+                    subject: rustok_product::StorefrontProductProjectionSubject::Handle {
+                        handle: "another-product".to_owned(),
+                    },
+                    fallback_locale: Some("en".to_owned()),
+                    public_channel_id: None,
+                    public_channel_slug: None,
                 },
-                fallback_locale: Some("en".to_owned()),
-                public_channel_id: None,
-                public_channel_slug: None,
-            },
-        )
-        .await
-        .unwrap_err();
+            )
+            .await
+            .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::InvariantViolation);
     assert_eq!(
         owner.catalog_reads.lock().unwrap()[0].0,
@@ -696,23 +736,24 @@ async fn external_variant_authoring_refuses_before_local_locks_even_when_identit
         &[sku],
         IdentityReply::Exact,
     ));
-    let error = in_process_pricing_write_port(database(false).await, events(), owner.runtime(true))
-        .upsert_variant_price(
-            context(tenant),
-            UpsertVariantPriceRequest {
-                variant_id: sku,
-                price_list_id: None,
-                currency_code: "USD".to_owned(),
-                amount: Decimal::from(10),
-                compare_at_amount: None,
-                channel_id: None,
-                channel_slug: None,
-                min_quantity: None,
-                max_quantity: None,
-            },
-        )
-        .await
-        .unwrap_err();
+    let error =
+        in_process_pricing_write_port(database(false).await, events(), owner.runtime(true), None)
+            .upsert_variant_price(
+                context(tenant),
+                UpsertVariantPriceRequest {
+                    variant_id: sku,
+                    price_list_id: None,
+                    currency_code: "USD".to_owned(),
+                    amount: Decimal::from(10),
+                    compare_at_amount: None,
+                    channel_id: None,
+                    channel_slug: None,
+                    min_quantity: None,
+                    max_quantity: None,
+                },
+            )
+            .await
+            .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::Unavailable);
     assert_eq!(error.code, "pricing.product_write_capability_unavailable");
     assert!(!error.retryable);
@@ -734,7 +775,7 @@ async fn embedded_discount_preview_must_prove_tenant_ownership_before_reading_pr
     let selected =
         ProductCatalogReadRuntime::new(owner.clone(), ProductCatalogReadProfile::EmbeddedNative)
             .with_variant_identity_read_port(owner.clone());
-    let error = in_process_pricing_read_port(database(false).await, events(), selected)
+    let error = in_process_pricing_read_port(database(false).await, events(), selected, None)
         .preview_variant_discount(
             context(tenant),
             PreviewVariantDiscountRequest {
@@ -767,6 +808,7 @@ async fn module_path_pricing_factories_keep_the_admitted_facade_and_selected_run
         database(false).await,
         events(),
         owner.runtime(true),
+        None,
     )
     .resolve_product_prices(context(tenant), request(product, vec![sku]))
     .await
@@ -813,17 +855,24 @@ async fn foreign_price_list_refusal_is_not_a_missing_product_projection() {
     .insert(&db)
     .await
     .unwrap();
-    let error = in_process_pricing_read_port(db, events(), owner.runtime(true))
-        .read_admin_product_pricing_projection(
-            context(tenant),
-            AdminProductPricingProjectionRequest {
-                product_id: product,
-                fallback_locale: None,
-                selected_price_list_id: Some(list_id),
-            },
-        )
-        .await
-        .unwrap_err();
+    let error = in_process_pricing_read_port(
+        db.clone(),
+        events(),
+        owner.runtime(true),
+        Some(crate::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )),
+    )
+    .read_admin_product_pricing_projection(
+        context(tenant),
+        AdminProductPricingProjectionRequest {
+            product_id: product,
+            fallback_locale: None,
+            selected_price_list_id: Some(list_id),
+        },
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::NotFound);
     assert_eq!(error.code, "pricing.price_list_not_found");
     assert_ne!(error.code, "pricing.product_not_found");
@@ -847,21 +896,22 @@ async fn storefront_stable_link_keeps_product_owner_any_locale_lookup_behavior()
             meta_description: None,
         });
     let owner = Arc::new(selected);
-    let detail = in_process_pricing_read_port(database(false).await, events(), owner.runtime(true))
-        .read_storefront_product_pricing_projection(
-            context(tenant),
-            StorefrontProductPricingProjectionRequest {
-                subject: rustok_product::StorefrontProductProjectionSubject::Handle {
-                    handle: "produit-choisi".to_owned(),
+    let detail =
+        in_process_pricing_read_port(database(false).await, events(), owner.runtime(true), None)
+            .read_storefront_product_pricing_projection(
+                context(tenant),
+                StorefrontProductPricingProjectionRequest {
+                    subject: rustok_product::StorefrontProductProjectionSubject::Handle {
+                        handle: "produit-choisi".to_owned(),
+                    },
+                    fallback_locale: Some("en".to_owned()),
+                    public_channel_id: None,
+                    public_channel_slug: None,
                 },
-                fallback_locale: Some("en".to_owned()),
-                public_channel_id: None,
-                public_channel_slug: None,
-            },
-        )
-        .await
-        .unwrap()
-        .unwrap();
+            )
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(detail.id, product);
     assert_eq!(
         owner.catalog_reads.lock().unwrap()[0].0,
@@ -880,7 +930,8 @@ async fn storefront_pricing_refuses_a_different_product_returned_for_a_uuid() {
         &[Uuid::from_u128(4)],
         IdentityReply::Exact,
     ));
-    let port = in_process_pricing_read_port(database(false).await, events(), owner.runtime(true));
+    let port =
+        in_process_pricing_read_port(database(false).await, events(), owner.runtime(true), None);
     for (id, expected) in [(actual, Some(actual)), (requested, None)] {
         let response = port
             .read_storefront_product_pricing_projection(

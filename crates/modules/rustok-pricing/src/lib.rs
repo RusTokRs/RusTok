@@ -76,3 +76,8 @@ pub use services::{
 // Shared signal for embedded storefront base-price callers.
 #[cfg(feature = "server")]
 pub use rustok_pricing_ports::STOREFRONT_CARD_PRICE_READ_CLAIM;
+
+#[cfg(feature = "server")]
+mod channel_runtime;
+#[cfg(feature = "server")]
+pub use channel_runtime::PricingChannelRuntime;

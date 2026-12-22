@@ -131,6 +131,17 @@ fn register_selected_index_bridges(
     Ok(())
 }
 
+/// Selected co-located Pricing → Channel participants. Hosts may replace
+/// the portable active-selection adapter without substituting native transactions.
+#[cfg(feature = "mod-pricing")]
+pub fn in_process_pricing_channel_runtime(
+    db: sea_orm::DatabaseConnection,
+) -> rustok_pricing::PricingChannelRuntime {
+    rustok_pricing::PricingChannelRuntime::from(
+        rustok_channel::ports::in_process_channel_reference_runtime(db),
+    )
+}
+
 /// Builds module-owned runtime extensions and then adds explicitly selected
 /// cross-module adapters at the distribution composition boundary.
 ///

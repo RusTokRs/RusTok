@@ -377,6 +377,7 @@ pub(super) async fn apply_cart_context_patch(
     db: &DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
     product_runtime: rustok_product::ProductCatalogReadRuntime,
+    pricing_channel_runtime: Option<rustok_pricing::PricingChannelRuntime>,
     storefront_port: &dyn CartStorefrontPort,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
     stored_channel_admission: Option<&dyn StoredChannelAdmissionPort>,
@@ -450,8 +451,12 @@ pub(super) async fn apply_cart_context_patch(
         },
     )
     .await?;
-    let pricing =
-        rustok_pricing::in_process_pricing_read_port(db.clone(), event_bus, product_runtime);
+    let pricing = rustok_pricing::in_process_pricing_read_port(
+        db.clone(),
+        event_bus,
+        product_runtime,
+        pricing_channel_runtime.clone(),
+    );
     let command = crate::prepare_storefront_cart_context(
         pricing.as_ref(),
         write_context.clone(),

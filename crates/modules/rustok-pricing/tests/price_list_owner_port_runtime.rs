@@ -26,7 +26,7 @@ async fn price_list_owner_port_requires_idempotency_before_owner_access() {
     let db = Database::connect("sqlite::memory:")
         .await
         .expect("failed to create owner-port runtime database");
-    let port = in_process_price_list_owner_port(db);
+    let port = in_process_price_list_owner_port(db, None);
 
     let error = port
         .create_price_list(
@@ -46,7 +46,7 @@ async fn price_list_owner_port_requires_deadline_before_owner_access() {
     let db = Database::connect("sqlite::memory:")
         .await
         .expect("failed to create owner-port runtime database");
-    let port = in_process_price_list_owner_port(db);
+    let port = in_process_price_list_owner_port(db, None);
 
     let error = port
         .create_price_list(
@@ -66,7 +66,7 @@ async fn price_list_owner_port_rejects_invalid_tenant_before_owner_access() {
     let db = Database::connect("sqlite::memory:")
         .await
         .expect("failed to create owner-port runtime database");
-    let port = in_process_price_list_owner_port(db);
+    let port = in_process_price_list_owner_port(db, None);
 
     let error = port
         .create_price_list(
@@ -87,7 +87,7 @@ async fn price_list_owner_port_delegates_owner_validation() {
     let db = Database::connect("sqlite::memory:")
         .await
         .expect("failed to create owner-port runtime database");
-    let port = in_process_price_list_owner_port(db);
+    let port = in_process_price_list_owner_port(db, None);
 
     let error = port
         .create_price_list(

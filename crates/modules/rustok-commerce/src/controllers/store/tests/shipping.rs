@@ -845,7 +845,14 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
     let product = unavailable.product_catalog_read_runtime();
     let native_workflow = crate::storefront_cart_runtime::StorefrontCartRuntime::new(
         product.read_port(),
-        rustok_pricing::in_process_pricing_read_port(db.clone(), event_bus.clone(), product),
+        rustok_pricing::in_process_pricing_read_port(
+            db.clone(),
+            event_bus.clone(),
+            product,
+            Some(rustok_pricing::PricingChannelRuntime::from(
+                rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+            )),
+        ),
         rustok_cart::in_process_cart_storefront_port(db.clone()),
         rustok_inventory::in_process_inventory_reservation_port(db.clone(), event_bus),
     );

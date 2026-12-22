@@ -91,13 +91,45 @@ pub(crate) async fn seed_pricing_region(
         .id
 }
 
+fn pricing_fixture(
+    db: &DatabaseConnection,
+    events: TransactionalEventBus,
+) -> (PricingService, CatalogService) {
+    let channel = rustok_pricing::PricingChannelRuntime::from(
+        rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+    );
+    let prices = rustok_pricing::in_process_product_pricing_port(
+        db.clone(),
+        events.clone(),
+        Some(channel.clone()),
+    );
+    let inventory = rustok_inventory::in_process_product_inventory_port(db.clone(), events.clone());
+    let taxonomy = rustok_distribution::in_process_product_taxonomy_port(db.clone());
+    let product = rustok_product::ProductCatalogReadRuntime::in_process_with_collaborators(
+        db.clone(),
+        events.clone(),
+        Some(prices.clone()),
+        Some(inventory.clone()),
+        Some(taxonomy.clone()),
+    );
+    let pricing =
+        PricingService::new_with_product_catalog_read_runtime(db.clone(), events.clone(), product)
+            .with_channel_runtime(Some(channel));
+    let catalog = CatalogService::new(db.clone(), events)
+        .with_pricing_port(prices)
+        .with_inventory_port(inventory)
+        .with_taxonomy_port(taxonomy)
+        .with_shipping_profile_port(Arc::new(rustok_commerce::ShippingProfileService::new(
+            db.clone(),
+        )));
+    (pricing, catalog)
+}
+
 pub(crate) async fn setup() -> (DatabaseConnection, PricingService, CatalogService) {
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
-    let event_bus = mock_transactional_event_bus();
-    let pricing_service = PricingService::new(db.clone(), event_bus.clone());
-    let catalog_service = CatalogService::new(db.clone(), event_bus);
-    (db, pricing_service, catalog_service)
+    let (pricing, catalog) = pricing_fixture(&db, mock_transactional_event_bus());
+    (db, pricing, catalog)
 }
 
 pub(crate) async fn setup_with_transport() -> (
@@ -109,10 +141,8 @@ pub(crate) async fn setup_with_transport() -> (
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
     let transport = Arc::new(MockEventTransport::new());
-    let event_bus = TransactionalEventBus::new(transport.clone());
-    let pricing_service = PricingService::new(db.clone(), event_bus.clone());
-    let catalog_service = CatalogService::new(db.clone(), event_bus);
-    (db, pricing_service, catalog_service, transport)
+    let (pricing, catalog) = pricing_fixture(&db, TransactionalEventBus::new(transport.clone()));
+    (db, pricing, catalog, transport)
 }
 
 pub(crate) async fn create_test_product(catalog: &CatalogService, tenant_id: Uuid) -> (Uuid, Uuid) {
@@ -168,10 +198,27 @@ pub(crate) async fn create_test_product(catalog: &CatalogService, tenant_id: Uui
 }
 
 pub(crate) async fn create_test_product_with_seller(
+    db: &DatabaseConnection,
     catalog: &CatalogService,
     tenant_id: Uuid,
     seller_id: &str,
 ) -> Uuid {
+    use rustok_commerce::dto::{CreateShippingProfileInput, ShippingProfileTranslationInput};
+    rustok_commerce::ShippingProfileService::new(db.clone())
+        .create_shipping_profile(
+            tenant_id,
+            CreateShippingProfileInput {
+                slug: "default".into(),
+                translations: vec![ShippingProfileTranslationInput {
+                    locale: "en".into(),
+                    name: "Default".into(),
+                    description: None,
+                }],
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
     let input = CreateProductInput {
         attribute_values: Default::default(),
         translations: vec![ProductTranslationInput {

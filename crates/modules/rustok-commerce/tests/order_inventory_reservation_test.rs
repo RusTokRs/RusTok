@@ -87,6 +87,9 @@ async fn setup() -> (
             .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
                 db.clone(),
                 support::outbox_event_bus(&db),
+                Some(rustok_pricing::PricingChannelRuntime::from(
+                    rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+                )),
             )),
         InventoryService::new(db.clone(), support::outbox_event_bus(&db)),
         OrderService::new(db, event_bus),

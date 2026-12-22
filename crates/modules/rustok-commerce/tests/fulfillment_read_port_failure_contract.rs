@@ -709,6 +709,9 @@ fn native_checkout_test_pricing(
         db.clone(),
         events.clone(),
         rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events),
+        Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )),
     )
 }
 

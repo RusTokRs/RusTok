@@ -71,7 +71,11 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     seed_tenant(&seed_connection, tenant_id, "pricing-main").await?;
     seed_tenant(&seed_connection, other_tenant_id, "pricing-isolated").await?;
 
-    let owner = PriceListOwnerService::new(seed_connection.clone());
+    let owner = PriceListOwnerService::new(seed_connection.clone()).with_channel_runtime(Some(
+        rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(seed_connection.clone()),
+        ),
+    ));
     let price_list = owner
         .create_price_list(
             tenant_id,

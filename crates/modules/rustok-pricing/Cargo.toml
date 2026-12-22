@@ -19,7 +19,6 @@ server = [
     "dep:chrono",
     "dep:rust_decimal",
     "dep:rustok-api",
-    "dep:rustok-channel",
     "dep:rustok-channel-ports",
     "dep:rustok-commerce-foundation",
     "dep:rustok-events",
@@ -36,6 +35,7 @@ server = [
 ]
 service = [
     "server",
+    "dep:rustok-channel",
     "dep:anyhow",
     "dep:rustok-product-ports",
     "dep:tonic",
@@ -81,5 +81,6 @@ uuid = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-channel.workspace = true
 rustok-test-utils.workspace = true
 rustok-pricing-ports = { workspace = true, features = ["grpc-client"] }

@@ -213,7 +213,13 @@ async fn seed_storefront_card_prices(
         "INSERT INTO product_variants (id, product_id, tenant_id, sku) VALUES ($1, $2, $3, 'card-price-sku')",
         vec![variant.into(), PRODUCT_A.into(), TENANT_ID.into()],
     )).await?;
-    let pricing = rustok_pricing::in_process_product_pricing_port(database.owner.clone(), events);
+    let pricing = rustok_pricing::in_process_product_pricing_port(
+        database.owner.clone(),
+        events,
+        Some(crate::in_process_pricing_channel_runtime(
+            database.owner.clone(),
+        )),
+    );
     let mut prices = Vec::new();
     for (currency, amount, scoped, compare_at) in [
         ("USD", 9, false, None),

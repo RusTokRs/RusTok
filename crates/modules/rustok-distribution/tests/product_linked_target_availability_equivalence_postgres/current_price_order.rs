@@ -73,7 +73,10 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     let owner = PricingService::new(
         database.source.clone(),
         TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
-    );
+    )
+    .with_channel_runtime(Some(
+        rustok_distribution::in_process_pricing_channel_runtime(database.source.clone()),
+    ));
     let context = PortContext::new(
         TENANT_ID.to_string(),
         PortActor::service("m8-current-price-order"),

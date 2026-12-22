@@ -590,7 +590,14 @@ mod pricing_read_owner_boundary {
         product_runtime: ::rustok_product::ProductCatalogReadRuntime,
     ) -> Arc<dyn PricingReadPort> {
         Arc::new(ContextualPricingReadPort {
-            inner: ::rustok_pricing::in_process_pricing_read_port(db, event_bus, product_runtime),
+            inner: ::rustok_pricing::in_process_pricing_read_port(
+                db.clone(),
+                event_bus,
+                product_runtime,
+                crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(
+                    db.clone(),
+                ),
+            ),
         })
     }
 }

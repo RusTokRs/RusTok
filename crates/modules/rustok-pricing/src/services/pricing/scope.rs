@@ -20,7 +20,7 @@ use crate::entities;
 /// Resolves both persisted channel aliases so transaction participants cannot
 /// store an ID-only or slug-only scope that downstream projections cannot match.
 pub(crate) async fn resolve_channel_scope_in_tx(
-    owner: &dyn ChannelWriteReferencePort,
+    owner: Option<&dyn ChannelWriteReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,
@@ -33,7 +33,7 @@ pub(crate) async fn resolve_channel_scope_in_tx(
 
 /// Resolve persisted aliases on the caller's storage view without taking a write lock.
 pub(crate) async fn resolve_channel_identity(
-    owner: &dyn ChannelReferenceReadPort,
+    owner: Option<&dyn ChannelReferenceReadPort>,
     conn: ChannelReferenceConnection<'_>,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,
@@ -51,6 +51,13 @@ pub(crate) async fn resolve_channel_identity(
         (None, Some(slug)) => ChannelSelection::Slug(slug),
         (None, None) => return Ok(None),
     };
+    let owner = owner.ok_or_else(|| {
+        RichError::new(
+            ErrorKind::ExternalService,
+            "Channel reference reader is unavailable",
+        )
+        .with_error_code("PRICING_CHANNEL_READ_REFERENCE_UNAVAILABLE")
+    })?;
     let identity = owner
         .read_channel_reference(conn, tenant_id, selector)
         .await
@@ -73,7 +80,7 @@ pub(crate) async fn resolve_channel_identity(
 
 /// Keep the owner identity alive until the Pricing write commits.
 pub(crate) async fn resolve_channel_identity_for_write(
-    owner: &dyn ChannelWriteReferencePort,
+    owner: Option<&dyn ChannelWriteReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,
@@ -91,6 +98,13 @@ pub(crate) async fn resolve_channel_identity_for_write(
         (None, Some(slug)) => ChannelSelection::Slug(slug),
         (None, None) => return Ok(None),
     };
+    let owner = owner.ok_or_else(|| {
+        RichError::new(
+            ErrorKind::ExternalService,
+            "Channel write reference is unavailable",
+        )
+        .with_error_code("PRICING_CHANNEL_WRITE_REFERENCE_UNAVAILABLE")
+    })?;
     let identity = owner
         .lock_channel_reference(txn, tenant_id, selector)
         .await
@@ -128,7 +142,7 @@ fn channel_identity_matches(
 }
 
 pub(crate) async fn validate_channel_scope_in_tx(
-    owner: &dyn ChannelWriteReferencePort,
+    owner: Option<&dyn ChannelWriteReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,

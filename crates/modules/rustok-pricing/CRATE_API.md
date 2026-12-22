@@ -11,7 +11,7 @@
 ## Platform Capability Bindings
 
 - `PricingModule` implements `RusToKModule` and `MigrationSource`; slug `pricing`, kind `Optional`.
-- Runtime dependencies: `product`, `region`. Channel identity uses the core Channel owner.
+- Runtime dependencies: `product`, `region`. `PricingChannelRuntime` supplies selected Channel active-selection and native reference participants; the native Pricing `server` profile imports only Channel ports. The existing `service` composition root retains an explicit service-only native Channel dependency until its independent adapter is reviewed.
 - Canonical factories: `in_process_pricing_read_port(db, event_bus, product_runtime)` /
   `in_process_pricing_write_port(db, event_bus, product_runtime)`, retaining the full selected
   `ProductCatalogReadRuntime` and delegated `PortContext`. The `ports` module-path factories

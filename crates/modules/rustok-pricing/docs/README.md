@@ -228,6 +228,14 @@ neutral list, and malformed applicable records return an invariant error rather
 than an actionable list option.
 Focused regression sources are authored, not executed.
 
+The host-selected `PricingChannelRuntime` supplies both the portable active
+selection and the existing co-located reference participants. Pricing never
+creates a Channel provider in its native owner constructors. Missing bindings
+refuse scoped reads/writes; global unscoped prices remain valid without Channel.
+Batch base price writes validate every stored predecessor and every staged
+successor before publishing any `PriceUpdated` event; the owner transaction
+retains all rows and events.
+
 Price-list creation and explicit scope changes resolve the supplied Channel
 selector through the Channel-owned `ChannelWriteReferencePort` in the caller's
 existing database transaction. This embedded port is separate from public

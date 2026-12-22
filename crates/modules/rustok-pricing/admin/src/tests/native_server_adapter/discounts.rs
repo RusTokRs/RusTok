@@ -99,7 +99,10 @@ async fn admin_pricing_native_apply_variant_discount_updates_base_row_only() {
     let app_ctx = test_app_context(db.clone());
     let catalog = test_catalog(db.clone());
     let (product_id, variant_id) = create_test_product(&catalog, tenant_id, actor_id).await;
-    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus());
+    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )));
 
     pricing
         .set_price_tier(
@@ -133,7 +136,10 @@ async fn admin_pricing_native_apply_variant_discount_updates_base_row_only() {
 
     assert_eq!(preview.adjusted_amount, "90");
 
-    let detail = rustok_pricing::PricingService::new(db, mock_transactional_event_bus())
+    let detail = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
         .get_admin_product_pricing_with_locale_fallback(
             pricing_projection_test_context(tenant_id, "en"),
             product_id,
@@ -205,7 +211,10 @@ async fn admin_pricing_native_apply_variant_discount_targets_channel_scoped_base
     let app_ctx = test_app_context(db.clone());
     let catalog = test_catalog(db.clone());
     let (product_id, variant_id) = create_test_product(&catalog, tenant_id, actor_id).await;
-    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus());
+    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )));
 
     pricing
         .set_price_tier_with_channel(
@@ -243,7 +252,10 @@ async fn admin_pricing_native_apply_variant_discount_targets_channel_scoped_base
     assert_eq!(preview.channel_id, Some(channel_id.to_string()));
     assert_eq!(preview.channel_slug.as_deref(), Some("web-store"));
 
-    let detail = rustok_pricing::PricingService::new(db, mock_transactional_event_bus())
+    let detail = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
         .get_admin_product_pricing_with_locale_fallback(
             pricing_projection_test_context(tenant_id, "en"),
             product_id,
@@ -371,7 +383,10 @@ async fn admin_pricing_native_preview_variant_discount_supports_active_price_lis
     let app_ctx = test_app_context(db.clone());
     let catalog = test_catalog(db.clone());
     let (_product_id, variant_id) = create_test_product(&catalog, tenant_id, actor_id).await;
-    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus());
+    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )));
     let price_list_id = create_price_list(&db, tenant_id, "active").await;
 
     pricing
@@ -568,7 +583,10 @@ async fn admin_pricing_native_preview_variant_discount_rejects_channel_mismatch_
     let app_ctx = test_app_context(db.clone());
     let catalog = test_catalog(db.clone());
     let (_product_id, variant_id) = create_test_product(&catalog, tenant_id, actor_id).await;
-    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus());
+    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )));
     let price_list_id = create_price_list(&db, tenant_id, "active").await;
 
     pricing
@@ -643,7 +661,10 @@ async fn admin_pricing_native_apply_variant_discount_targets_active_price_list_o
     let app_ctx = test_app_context(db.clone());
     let catalog = test_catalog(db.clone());
     let (product_id, variant_id) = create_test_product(&catalog, tenant_id, actor_id).await;
-    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus());
+    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )));
     let price_list_id = create_price_list(&db, tenant_id, "active").await;
 
     pricing
@@ -680,7 +701,10 @@ async fn admin_pricing_native_apply_variant_discount_targets_active_price_list_o
     assert_eq!(preview.adjusted_amount, "90");
     assert_eq!(preview.price_list_id, Some(price_list_id.to_string()));
 
-    let detail = rustok_pricing::PricingService::new(db, mock_transactional_event_bus())
+    let detail = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
         .get_admin_product_pricing_with_locale_fallback(
             pricing_projection_test_context(tenant_id, "en"),
             product_id,
@@ -872,7 +896,10 @@ async fn admin_pricing_native_apply_variant_discount_rejects_channel_mismatch_wi
     let app_ctx = test_app_context(db.clone());
     let catalog = test_catalog(db.clone());
     let (product_id, variant_id) = create_test_product(&catalog, tenant_id, actor_id).await;
-    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus());
+    let pricing = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )));
     let price_list_id = create_price_list(&db, tenant_id, "active").await;
 
     pricing
@@ -922,7 +949,10 @@ async fn admin_pricing_native_apply_variant_discount_rejects_channel_mismatch_wi
 
     let count_after = count_prices(&db, variant_id, price_list_id).await;
 
-    let detail = rustok_pricing::PricingService::new(db, mock_transactional_event_bus())
+    let detail = rustok_pricing::PricingService::new(db.clone(), mock_transactional_event_bus())
+        .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
         .get_admin_product_pricing_with_locale_fallback(
             pricing_projection_test_context(tenant_id, "en"),
             product_id,

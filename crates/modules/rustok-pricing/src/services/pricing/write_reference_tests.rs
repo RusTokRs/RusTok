@@ -68,6 +68,9 @@ async fn price_list_scope_uses_selected_write_reference_in_the_same_transaction(
             db.clone(),
             rustok_test_utils::mock_transactional_event_bus(),
         )
+        .with_channel_runtime(Some(crate::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )))
         .with_channel_write_reference(Arc::new(SelectedChannelWriter {
             tenant,
             channel,
@@ -80,6 +83,33 @@ async fn price_list_scope_uses_selected_write_reference_in_the_same_transaction(
             "SELECT COUNT(*) AS n FROM write_reference_probe",
         )
     };
+
+    // No native fallback: the same scoped request must fail without a chosen
+    // Channel writer and leave the owner row unchanged.
+    let unbound = crate::PricingService::new(
+        db.clone(),
+        rustok_test_utils::mock_transactional_event_bus(),
+    );
+    let absent = unbound
+        .set_price_list_scope(tenant, actor, list, None, Some("web".into()))
+        .await
+        .unwrap_err();
+    let CommerceError::Rich(absent) = absent else {
+        panic!("{absent:?}")
+    };
+    assert_eq!(
+        absent.error_code.as_deref(),
+        Some("PRICING_CHANNEL_WRITE_REFERENCE_UNAVAILABLE")
+    );
+    assert!(
+        entities::price_list::Entity::find_by_id(list)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .channel_id
+            .is_none()
+    );
 
     let error = service(true)
         .set_price_list_scope(tenant, actor, list, None, Some(" WEB ".into()))

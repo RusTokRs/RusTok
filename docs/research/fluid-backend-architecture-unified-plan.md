@@ -509,7 +509,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`pages`](../../crates/modules/rustok-pages/docs/implementation-plan.md) | [`PageCacheInvalidationPort`](../../crates/modules/rustok-pages/src/cache_invalidation.rs) | content, events, page_builder | **P** channel, search / **R** channel, content, page_builder, tenant | Review | Verify published revisions after invalidation and reject expired previews. |
 | [`party`](../../crates/modules/rustok-party/docs/implementation-plan.md) | [`PartySearchProjectionSource`](../../crates/modules/rustok-party/src/integrations/mod.rs) | — | **P** search | Empty source | Decide whether counterparty data may enter public Search. Verify the approved scope or exclusion. |
 | [`payment`](../../crates/modules/rustok-payment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-payment/ports/Cargo.toml) | [`PaymentCollectionPort`](../../crates/modules/rustok-payment/ports/src/collection.rs) | — | — | Review | Resolve an uncertain collection by identity before repeating a charge. |
-| [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`POSTGRES_BASE_PRICE_REVISIONS`](../../crates/modules/rustok-pricing/src/index_projection.rs) | product, region | **P** channel, product / **R** channel, product, region | Queued | Reject stale prices in the Index comparison. Bind one channel and currency. |
+| [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`POSTGRES_BASE_PRICE_REVISIONS`](../../crates/modules/rustok-pricing/src/index_projection.rs) | product, region | **P** channel, product / **R** channel, product, region | Partial | Native Pricing server feature consumes the host-selected Channel contracts; the standalone service-only Channel dependency and Product/Region remain. Reject stale prices in the Index comparison; bind one channel and currency. |
 | [`product`](../../crates/modules/rustok-product/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product/ports/Cargo.toml) | [`ProductTaxonomyPort`](../../crates/modules/rustok-product/src/ports/taxonomy.rs) | taxonomy | **P** channel, flex, media, pricing, search, taxonomy / **R** events, flex | Partial | [Product → Taxonomy](#next-open-binding): portable reads and native SQLite tag reuse and rollback verified; server factory selection and other Product contracts remain open. |
 | [`product_bundles`](../../crates/modules/rustok-product-bundles/docs/implementation-plan.md) | [`BundlePort`](../../crates/modules/rustok-product-bundles/src/ports.rs) | product | **R** product | Review | Recheck component eligibility after a Product revision changes. |
 | [`product_relations`](../../crates/modules/rustok-product-relations/docs/implementation-plan.md) | [`ProductRelationsPort`](../../crates/modules/rustok-product-relations/src/ports/mod.rs) | product | **R** pricing, product | Review | Filter hidden related products before pagination and price display. |
@@ -622,6 +622,15 @@ Taxonomy absent, and the server adapter checks real owner visibility and tenant
 scope. Profiles ports are storage-free and strict layout passes. Profiles
 storefront, Forum storefront and Forum admin SSR all compile. This does not
 claim remote transaction or whole-Forum acceptance.
+
+Pricing → Channel native composition passed 206 scoped tests (95 Pricing,
+14 owner-port, one server composition, and 96 Commerce pricing). Native Pricing
+Admin and Storefront, Cart and Product Storefront SSR compile; the existing
+Pricing standalone service feature still compiles. The normal native Pricing
+feature directly consumes only Channel ports; the existing service-only root
+dependency and other foreign runtimes are not counted as removed from the full
+FBA inventory. A malformed historical amount now refuses the entire batch
+before any event publication. No remote Channel replacement is claimed.
 
 These are structural findings. A client graph can exclude an optional
 dependency while the manifest still declares it. For example, the

@@ -2,9 +2,10 @@ use super::*;
 
 #[tokio::test]
 async fn test_list_admin_product_pricing_uses_locale_fallback_and_preserves_seller_id() {
-    let (_db, service, catalog) = setup().await;
+    let (db, service, catalog) = setup().await;
     let tenant_id = Uuid::new_v4();
-    let product_id = create_test_product_with_seller(&catalog, tenant_id, "seller-alpha").await;
+    let product_id =
+        create_test_product_with_seller(&db, &catalog, tenant_id, "seller-alpha").await;
 
     let list = service
         .list_admin_product_pricing_with_locale_fallback(

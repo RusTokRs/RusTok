@@ -236,7 +236,8 @@ async fn test_resolve_variant_price_falls_back_to_global_price_without_region_sp
 async fn test_resolve_variant_price_matches_channel_slug_without_channel_id() {
     let (_db, service, catalog) = setup().await;
     let tenant_id = Uuid::new_v4();
-    seed_pricing_channel(&_db, tenant_id, Uuid::new_v4(), "web-store").await;
+    let channel_id = Uuid::new_v4();
+    seed_pricing_channel(&_db, tenant_id, channel_id, "web-store").await;
     let actor_id = Uuid::new_v4();
     let (_product_id, variant_id) = create_test_product(&catalog, tenant_id).await;
 
@@ -278,7 +279,7 @@ async fn test_resolve_variant_price_matches_channel_slug_without_channel_id() {
         .expect("slug-scoped price should resolve without channel_id");
 
     assert_eq!(resolved.amount, dec!(78.00));
-    assert_eq!(resolved.channel_id, None);
+    assert_eq!(resolved.channel_id, Some(channel_id));
     assert_eq!(resolved.channel_slug.as_deref(), Some("web-store"));
     assert!(resolved.on_sale);
 }
@@ -545,7 +546,8 @@ async fn test_resolve_variant_price_rule_uses_channel_quantity_tier_and_rounds()
 
     assert_eq!(resolved.amount, dec!(17.49));
     assert_eq!(resolved.compare_at_amount, Some(dec!(19.99)));
-    assert_eq!(resolved.discount_percent, Some(dec!(12.5)));
+    // The displayed effective discount describes final rounded money, not the configured rule.
+    assert_eq!(resolved.discount_percent, Some(dec!(12.51)));
     assert_eq!(resolved.price_list_id, Some(price_list_id));
     assert_eq!(resolved.channel_id, Some(channel_id));
     assert_eq!(resolved.channel_slug.as_deref(), Some("web-store"));

@@ -374,6 +374,11 @@ async fn storefront_pricing_native(
             }
         });
 
+        let channel_runtime = runtime_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>();
+        let channel_selection = match channel_runtime.as_ref() {
+            Some(runtime) => runtime.active_selection(),
+            None => runtime_ctx.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>(),
+        };
         let pricing_service = PricingService::new_with_product_catalog_read_runtime(
             db.clone(),
             event_bus.clone(),
@@ -385,11 +390,11 @@ async fn storefront_pricing_native(
                         event_bus.clone(),
                     )
                 }),
+        )
+        .with_channel_runtime(channel_runtime);
+        let pricing_read_port = InProcessPricingReadPort::from_service(
+            pricing_service.with_channel_selection(channel_selection),
         );
-        let pricing_read_port =
-            InProcessPricingReadPort::from_service(pricing_service.with_channel_selection(
-                runtime_ctx.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>(),
-            ));
         let trusted = request_context
             .as_ref()
             .ok_or_else(|| map_runtime_dependency_error("RequestContext"))?;

@@ -1,5 +1,35 @@
 # Implementation Plan for `rustok-pricing`
 
+## Selected native Channel runtime — 2026-12-23
+
+Native Pricing runtime constructors no longer instantiate Channel services. A
+host-selected `PricingChannelRuntime` carries the existing portable
+`ActiveChannelSelectionPort` plus co-located reference-read and write participants.
+The Distribution factory binds the Channel owner only at composition. Commerce
+REST/GraphQL and native admin/storefront paths propagate the selected runtime;
+detached legacy schemas explicitly compose the native owner. A missing provider
+refuses scoped operations before persistence and never reselects a local owner.
+Unscoped prices require no Channel lookup. The caller’s read snapshot, identity
+checks, write locks and commit/rollback behavior are unchanged.
+
+The default `server` dependency graph directly imports only `rustok-channel-ports`,
+not `rustok-channel`. The existing separately launched `service` profile still
+explicitly composes its native Channel selection at the service composition root,
+retaining the service-only dependency until its independent Channel adapter is
+reviewed. This is not full strict Pricing FBA certification: Product and Region
+runtime boundaries, the legacy embedded Channel port features and independent
+service topology remain separate migration work. No remote replacement is
+introduced in this slice. The final focused verification passed 206 tests:
+95 Pricing owner cases, 14 Pricing port cases, one selected server composition
+case and all 96 Commerce pricing cases. Native Pricing Admin/Storefront, Cart
+Storefront and Product Storefront SSR and the existing Pricing service feature
+compiled. Old Commerce fixtures now explicitly bind Pricing/Inventory/Taxonomy
+owner capabilities. Batch price writes preflight every stored monetary
+predecessor and validate all successors before sending any event; a corrupted
+later row cannot emit a partial batch event or advance the catalog revision.
+The existing canonical Channel pair and effective discount of final rounded
+money are tested without changing the pricing calculation.
+
 ## Product downstream owner continuation (2026-10-30; source only)
 
 Selected Channel pair correlation now delegates to
@@ -17,7 +47,7 @@ fallback or converts an identity refusal into an unpriced item. Exact proof prec
 Region and tenant-less price-row IO. Inspection pages use that same selected catalog and
 bounded identity capability; metadata projections validate tenant/root/SKU shape before rows.
 
-Both canonical and module-path read/write factories require `(db, event_bus, product_runtime)`
+Both canonical and module-path read/write factories require `(db, event_bus, product_runtime, channel_runtime)`
 and enter the admitted wrappers. Commerce REST/GraphQL, Cart/native buyer, native Pricing and
 Order/Payment/Fulfillment preparation preserve that selection. Durable staged completion takes
 `*_with_product_runtime`, not a bare catalog Arc that loses capabilities; its Pricing resolver

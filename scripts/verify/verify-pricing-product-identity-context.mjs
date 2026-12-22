@@ -370,7 +370,7 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.restReprice,
-      "in_process_pricing_read_port(db.clone(), event_bus, product_runtime)",
+      "in_process_pricing_read_port(db.clone(), event_bus, product_runtime, pricing_channel_runtime.clone())",
       "REST context repricing",
     ],
     [
@@ -385,12 +385,12 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.queryShim,
-      "::rustok_pricing::in_process_pricing_read_port(db, event_bus, product_runtime)",
+      "::rustok_pricing::in_process_pricing_read_port(db.clone(), event_bus, product_runtime, crate::graphql_runtime::native_pricing_channel_runtime(db.clone()))",
       "GraphQL query facade",
     ],
     [
       sources.cartShim,
-      "::rustok_pricing::in_process_pricing_read_port(db, event_bus, product_runtime)",
+      "::rustok_pricing::in_process_pricing_read_port(db.clone(), event_bus, product_runtime, crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()))",
       "GraphQL Cart facade",
     ],
     [
@@ -420,7 +420,7 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.nativeCart,
-      "in_process_pricing_read_port(scope.host.db_clone(), events.clone(), product)",
+      "in_process_pricing_read_port(scope.host.db_clone(), events.clone(), product, scope.host.shared_get::<rustok_pricing::PricingChannelRuntime>())",
       "Cart native add",
     ],
     [

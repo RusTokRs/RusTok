@@ -641,7 +641,7 @@ async fn load_storefront_recommendations(
                             return;
                         }
                         let pricing = rustok_pricing::in_process_pricing_read_port(
-                            db.clone(), events.clone(), catalog.clone(),
+                            db.clone(), events.clone(), catalog.clone(), crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()),
                         );
                         let price_context = context.clone().with_deadline(
                             price_deadline.saturating_duration_since(tokio::time::Instant::now()),
