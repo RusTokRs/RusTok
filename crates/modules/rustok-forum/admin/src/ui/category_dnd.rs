@@ -144,6 +144,7 @@ pub(super) fn CategoryDndGrid(
                 {root_label}
             </div>
             {items.into_iter().map(|item| {
+                let delete_label = delete_label.clone();
                 let vm = category_card_view_model(
                     &item,
                     editing_id.as_deref(),
