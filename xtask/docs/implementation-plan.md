@@ -779,6 +779,53 @@ after those checks. A successful Auth comparison alone does not permit
 reuse of protected initial data. This is a prerequisite of P7, not a
 claim that protected record hydration has been completed.
 
+**P7 Modules document-policy observation, 2026-12-22.** The
+`ModuleEffectivePolicyReader::resolve_document_policy` contract
+returns a minimal `ModuleDocumentPolicyProjection`: sorted enabled slugs
+and an opaque tenant/nonce-bound digest of the same owner policy revision
+and bracketed durable composition, lifecycle cursor and static intent
+generation. A provider with only the ordinary view or cached availability
+cannot supply this observation. Neither the raw owner evidence, disabled
+identities nor denial reasons are published. The mounted server obtains
+the projection inside the admitted document request; the browser reads it
+independently after Auth handoff through the direct-only native
+`admin/document-module-policy` function, with a private/no-store result.
+No ambient cookie or marker provides native read authority. An unavailable
+or changed response retires the handoff without changing the current
+session. The matched projection is point-in-time evidence under the
+still-current Auth observation and is not authorization for owner data.
+
+The API tests passed 162/162 with server features and 94/94 without them,
+including tenant/nonce/revision separation, canonical ordering, malformed
+projection refusal and unsupported provider refusal. The reduced server
+passed 9/9 effective-policy tests, including a real SQLite Modules owner
+with durable disable/re-enable, a previously filled TTL cache, stable
+repeated observations, separate tenants and corrupted/missing composition
+refusal. The rebuilt embedded server and WASM passed the mounted
+PostgreSQL 18.7 / Chromium matrix 1/1 (49.9 seconds; 51.6 total) against
+the previously generated, unedited local-record module selected in the
+composition. The browser independently matched the original policy once;
+the response contained only the opaque binding and enabled slugs with
+no-store. An ambient cookie and an oversized nonce were refused. Replacing
+the same actor's session prevented even starting the policy read. With the
+same direct session and browser assets paused, owner disable/re-enable
+restored the exact enabled set but the now-different owner marker retired
+the original document. The next genuine document matched. A deliberately
+injected 503 on the comparison request retired the observation without
+automatic replay after recovery; fresh authorized owner reads still
+worked, and a new document matched. Guest DOM identity, native editing/
+publication, owner disable/recovery, sign-out and revoked-cookie rejection
+remained green. The initial browser compilation exposed the same shared
+Cargo target stale-API artifact from an earlier workspace; a targeted
+WASM API clean and full rebuild fixed the test input (6m30s). The native
+server build succeeded (18m05s), SHA-256
+`a242297cc4307aa9dd9aa263bb0abefa666d9469b7e986b9da985b8017b2a0a7`;
+staged WASM SHA-256
+`ecce0e74c5af6241d7d1e10b575c68ecbdfaf6ae11475971d1ff8562d8926107`.
+The protected record HTML and serialized owner resources remain deferred;
+the exact owner read projection and actual protected SSR hydration are
+still required.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront
