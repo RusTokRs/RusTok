@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only]";
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -37,6 +37,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             | "--standalone-outbox-only"
             | "--standalone-projections-only"
             | "--composition-only"
+            | "--admin-clients-only"
                 if profile.is_none() =>
             {
                 profile = Some(arg.as_str());
@@ -127,6 +128,11 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         matrix.standalone_projections()?;
         println!(
             "Generated standalone Outbox reached Index and Search on separate PostgreSQL databases."
+        );
+    } else if profile == Some("--admin-clients-only") {
+        matrix.admin_clients()?;
+        println!(
+            "Generated admin client checks passed (Leptos SSR and Next browser with fixture API)."
         );
     } else if profile == Some("--composition-only") {
         matrix.composition()?;
@@ -655,6 +661,61 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             args.extend(["--", "--include-ignored", "--test-threads=1"]);
         }
         self.cargo("test", &args)
+    }
+
+    fn admin_clients(&self) -> Result<()> {
+        let modules = PathBuf::from(std::env::var_os("RUSTOK_SCAFFOLD_NEXT_ADMIN_NODE_MODULES")
+            .context("Set RUSTOK_SCAFFOLD_NEXT_ADMIN_NODE_MODULES to the installed Next Admin dependencies")?)
+            .canonicalize()?;
+        ensure!(
+            modules.join("next/dist/bin/next").is_file(),
+            "Missing installed Next Admin dependencies"
+        );
+        self.generate_public_fixture("scaffold_matrix_localized", true)?;
+        let app = self.source.join("apps/next-admin");
+        // Copy the dependency tree into the disposable app. Keep relative local
+        // packages pointing into the generated workspace, not the live checkout.
+        let status = Command::new("node")
+            .current_dir(&app)
+            .args([
+                "-e",
+                "require('node:fs').cpSync(process.argv[1], 'node_modules', {recursive:true, verbatimSymlinks:true})",
+            ])
+            .arg(&modules)
+            .status()?;
+        ensure!(
+            status.success(),
+            "Cannot copy the installed Next Admin dependencies"
+        );
+        let fixture = app.join("tests/scaffold-matrix");
+        fs::create_dir(&fixture)?;
+        fs::write(
+            fixture.join("admin.spec.ts"),
+            include_str!("matrix/admin_browser.spec.ts.in"),
+        )?;
+        fs::write(
+            app.join("playwright.scaffold-admin.config.ts"),
+            include_str!("matrix/admin_browser.config.ts.in"),
+        )?;
+        let status = Command::new("node")
+            .current_dir(&app)
+            .arg(app.join("node_modules/@playwright/test/cli.js"))
+            .args(["test", "--config=playwright.scaffold-admin.config.ts"])
+            .status()?;
+        ensure!(
+            status.success(),
+            "Generated Next Admin browser fixture exited with {status}"
+        );
+        self.cargo(
+            "test",
+            &[
+                "-p",
+                "rustok-scaffold-matrix-localized-admin",
+                "--features",
+                "ssr",
+                "--lib",
+            ],
+        )
     }
 
     fn public_events(&self) -> Result<()> {

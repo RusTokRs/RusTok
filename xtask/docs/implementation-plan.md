@@ -360,6 +360,27 @@ validators, not a running HTTP host, tenant-state writes or package release.
   zero manual repairs to generated source and zero supplier-specific
   hand edits to shared composition for a supported extension point.
 
+**P7 generated admin-client evidence, 2026-12-22.** Both scaffold
+aliases agreed and a fresh dual module was generated without manual repairs
+from snapshot
+`421a90003763ae1a9c6ed48fac947baeda3d41214b84c158ec8d06e865fce877`.
+The focused `--admin-clients-only` profile combines the generated Leptos
+SSR library tests with a Next Admin browser fixture. The original matrix
+attempt hit a React runtime mismatch with a linked dependency directory.
+After copying dependencies into the disposable workspace and using the normal
+Next development host, the final fixture passed 1/1 in Chromium. It followed
+the unauthenticated record deep link through sign-in, edited and published
+through the session-bound BFF with exact revision values, switched to Russian,
+displayed a typed permission refusal, and refused the disabled route without
+another owner read. The API was a local fixture, not a live owner server.
+Separately, the same generated Leptos SSR package passed 16/16 tests, including
+native HTTP owner operations and settings, foreign and disabled tenant refusal,
+revision conflicts, localized render and non-hydrated forms. The corrected
+fixture and Rust test commands passed individually; the complete corrected
+matrix invocation was not rerun. Mounted Leptos and Next against the same
+live owner, storefront, hydration/browser parity and external lifecycle remain
+open. No generated sources or product functionality changed.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront

@@ -1,0 +1,273 @@
+import { createServer } from "node:http";
+import { expect, test } from "@playwright/test";
+import { encodeRustokRefreshCredential } from "../../src/shared/api/auth-session";
+
+const tenantId = "a1111111-1111-4111-8111-111111111111";
+const sessionId = "a2222222-2222-4222-8222-222222222222";
+const actorId = "a3333333-3333-4333-8333-333333333333";
+const email = "admin@example.test";
+const recordId = "a4444444-4444-4444-8444-444444444444";
+const slug = "scaffold_matrix_localized";
+const route = "/dashboard/scaffold-matrix-localized/records";
+
+test("generated record route uses session, locale, policy and the typed BFF", async ({
+  page,
+}) => {
+  let enabled = true;
+  let denied = false;
+  let reads = 0;
+  let writes = 0;
+  let title = "Fixture title";
+  let revision = "1";
+  let published = false;
+  const seenLocales = new Set<string>();
+  const unexpected: string[] = [];
+  const fixture = createServer(async (request, response) => {
+    const json = (body: unknown, status = 200) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(body));
+    };
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString() || "{}") as {
+      query?: string;
+      email?: string;
+      variables?: {
+        pagination?: { offset: number; limit: number };
+        snapshot?: string | null;
+        locale?: string;
+        id?: string;
+        expectedRevision?: string;
+        published?: boolean;
+        input?: {
+          locale?: string;
+          title?: string;
+          page?: number;
+          perPage?: number;
+        };
+      };
+    };
+    if (
+      request.method === "POST" &&
+      request.url === "/api/auth/session/login"
+    ) {
+      if (body.email !== email) return json({}, 401);
+      const exp = Math.floor(Date.now() / 1000) + 3600;
+      const claims = Buffer.from(
+        JSON.stringify({
+          grant_type: "direct",
+          session_id: sessionId,
+          tenant_id: tenantId,
+          sub: actorId,
+          exp,
+        }),
+      ).toString("base64url");
+      const refresh = encodeRustokRefreshCredential({
+        token: "a1".repeat(32),
+        retrySeed: "b2".repeat(32),
+      });
+      response.setHeader(
+        "set-cookie",
+        `rustok-session=${refresh}; Path=/api/auth/session; HttpOnly; Expires=${new Date(exp * 1000).toUTCString()}`,
+      );
+      return json({
+        access_token: `fixture.${claims}.fixture`,
+        expires_in: 3600,
+        user: {
+          id: actorId,
+          email,
+          name: null,
+          role: "admin",
+          status: "active",
+          email_verification_required: false,
+        },
+      });
+    }
+    if (request.url !== "/api/graphql" || request.method !== "POST")
+      return json({}, 404);
+    const query = body.query ?? "";
+
+    if (query.includes("moduleNavigation(")) {
+      const slugs = ["auth", ...(enabled ? [slug] : [])];
+      const pagination = body.variables?.pagination;
+      if (!pagination || pagination.offset !== 0 || pagination.limit !== 100) {
+        return json({
+          errors: [{ message: "Unexpected navigation pagination" }],
+        });
+      }
+      return json({
+        data: {
+          moduleNavigation: {
+            enabledSlugs: slugs,
+            snapshot: "sha256:" + (enabled ? "a" : "b").repeat(64),
+            pageInfo: { totalCount: slugs.length, hasNextPage: false },
+          },
+        },
+      });
+    }
+    if (query.includes("CurrentTenant"))
+      return json({
+        data: {
+          currentTenant: {
+            id: tenantId,
+            slug: "navigation-fixture",
+            name: "Navigation fixture",
+          },
+        },
+      });
+    if (query.includes("rbacReadAllowed"))
+      return json({ data: { rbacReadAllowed: false } });
+    if (query.includes("mcpAdminAvailable"))
+      return json({ data: { mcpAdminAvailable: false } });
+    if (query.includes("AdminProfile"))
+      return json({
+        data: { me: { id: actorId, email, name: null, role: "admin" } },
+      });
+    if (query.includes("UserDirectoryAccess"))
+      return json({
+        data: {
+          me: {
+            id: actorId,
+            list: false,
+            create: false,
+            manage: false,
+            __typename: "User",
+          },
+        },
+      });
+    const vars = body.variables ?? {};
+    const locale = vars.locale ?? vars.input?.locale ?? "en";
+    const record = () => ({
+      id: recordId,
+      revision,
+      published,
+      title,
+      requestedLocale: locale,
+      effectiveLocale: "en",
+      availableLocales: ["en"],
+    });
+    const forbidden = () =>
+      json({
+        errors: [
+          { message: "Denied", extensions: { code: "PERMISSION_DENIED" } },
+        ],
+      });
+    const field = [
+      "scaffoldMatrixLocalizedAdminRecords",
+      "scaffoldMatrixLocalizedAdminRecord",
+      "scaffoldMatrixLocalizedSaveAdminRecordTitle",
+      "scaffoldMatrixLocalizedSetAdminRecordPublication",
+    ].find((name) => query.includes(name + "("));
+    if (field) {
+      // The BFF must bind owner calls to the authenticated tenant and actor.
+      if (
+        !String(request.headers.authorization ?? "").startsWith(
+          "Bearer fixture.",
+        ) ||
+        request.headers["x-tenant-slug"] !== "navigation-fixture" ||
+        !enabled ||
+        denied
+      ) {
+        if (field.endsWith("AdminRecords")) reads++;
+        return forbidden();
+      }
+      seenLocales.add(locale);
+      if (field.endsWith("AdminRecords")) {
+        reads++;
+        return json({
+          data: {
+            [field]: { items: [record()], total: 1, page: 1, perPage: 7 },
+          },
+        });
+      }
+      if (vars.id !== recordId)
+        return json({ errors: [{ message: "Wrong record" }] });
+      if (field.endsWith("AdminRecord"))
+        return json({ data: { [field]: record() } });
+      if (vars.expectedRevision !== revision)
+        return json({
+          errors: [{ message: "Stale", extensions: { code: "CONFLICT" } }],
+        });
+      if (field.endsWith("SaveAdminRecordTitle")) {
+        if (vars.input?.locale !== "en" || typeof vars.input.title !== "string")
+          return json({ errors: [{ message: "Unexpected title input" }] });
+        title = vars.input.title;
+      } else {
+        if (vars.published !== true)
+          return json({ errors: [{ message: "Unexpected publication" }] });
+        published = true;
+      }
+      writes++;
+      revision = String(Number(revision) + 1);
+      return json({ data: { [field]: record() } });
+    }
+    unexpected.push(query);
+    return json({ errors: [{ message: "Unexpected fixture operation" }] });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    fixture.once("error", reject);
+    fixture.listen(3276, "127.0.0.1", resolve);
+  });
+  try {
+    await page.goto(route + "?locale=en");
+    await expect(page).toHaveURL(/\/auth\/sign-in\?/);
+    await page.locator("#tenant").fill("navigation-fixture");
+    await page.locator("#email").fill(email);
+    await page.locator("#password").fill("local-fixture-only");
+    await page.locator('button[type="submit"]').click();
+    await expect(page).toHaveURL(
+      /\/dashboard\/scaffold-matrix-localized\/records/,
+    );
+    await expect(
+      page.getByText("Fixture title", { exact: true }),
+    ).toBeVisible();
+
+    await page.getByRole("link", { name: "Edit", exact: true }).click();
+    await expect(page.locator("#record-title")).toHaveValue("Fixture title");
+    await page.locator("#record-title").fill("Edited title");
+    await page.getByRole("button", { name: "Save title", exact: true }).click();
+    await expect(
+      page.getByText("Record saved.", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Publish", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Withdraw publication", exact: true }),
+    ).toBeVisible();
+    expect(writes).toBe(2);
+
+    await page.goto(route + "?locale=ru");
+    await expect(
+      page.getByRole("heading", { name: "Записи", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Edited title", { exact: true })).toBeVisible();
+    expect(seenLocales.has("ru")).toBe(true);
+
+    denied = true;
+    await page.goto(route + "?locale=en");
+    await expect(
+      page.getByText("You do not have access to this record operation."),
+    ).toBeVisible();
+    await expect(page.getByText("Edited title", { exact: true })).toHaveCount(
+      0,
+    );
+    denied = false;
+    enabled = false;
+    const before = reads;
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Something's missing" }),
+    ).toBeVisible();
+    await expect(page.getByText("Edited title", { exact: true })).toHaveCount(
+      0,
+    );
+    await expect(
+      page.getByRole("button", { name: "Publish", exact: true }),
+    ).toHaveCount(0);
+    expect(reads).toBe(before);
+    expect(writes).toBe(2);
+    expect(unexpected).toEqual([]);
+  } finally {
+    await new Promise<void>((resolve) => fixture.close(() => resolve()));
+  }
+});

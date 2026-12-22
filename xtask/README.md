@@ -344,6 +344,17 @@ also check a fixture consumer's required provider version: absence, disabled
 provider, incompatible and compatible versions, and a duplicate definition.
 The test does not boot the HTTP server or write tenant state.
 
+For a focused P7 admin-client check, run
+`cargo xtask module verify-scaffold --offline --admin-clients-only` with
+`RUSTOK_SCAFFOLD_NEXT_ADMIN_NODE_MODULES` set to an installed Next Admin
+dependency directory. The dependencies are copied into the disposable
+workspace, preserving relative package links. Install Chromium for Playwright
+or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an existing executable. The fixture
+uses local TCP ports 3275 and 3276. It drives the generated Next route through
+the real development host, session and BFF against a test API, then runs the
+generated Leptos SSR package's native HTTP and render tests. It does not boot
+a production owner server or a mounted Leptos host.
+
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
 the current Git-tracked and non-ignored source. It exercises the four UI modes,
 the localized record admin API, CLI attachment, and selected distribution registration.
