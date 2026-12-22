@@ -571,7 +571,18 @@ fifth passing layout. The base portable wire and native-key tests passed
 tree. All three native registry integration tests passed in the owner
 package. All 21 base and six gRPC-client resolved dependency trees passed
 the exclusion check again. Neither this change nor a green layout certifies
-full runtime behavior.
+full runtime behavior. A second refresh established that the six optional
+own-port declarations above are explicit migration-only splits, not missing
+implementation dependencies. All six normal owner trees activate their own
+ports, and all six `--no-default-features --features migrations` trees omit
+it (12/12). The layout check now requires strong activation across default
+and each declared implementation profile, while accepting the separate
+schema-only profile. Four scoped lint tests passed, including rejection of
+missing and weak activation and an invalid service or migration profile.
+The current layout count is **11/21**. The remaining ten first failures are
+the seven cross-owner runtime dependencies and the Channel, Search and
+Newsletter embedded runtime/storage declarations. These still require
+owner-boundary review; none is reclassified as verified runtime behavior.
 
 These are structural findings. A client graph can exclude an optional
 dependency while the manifest still declares it. For example, the
@@ -640,7 +651,13 @@ infer runtime readiness, selected feature graphs or enforcement. The December
 baseline. In the actual freshly generated localized dual-owner workspace it
 reported 70 owners, 48 portable edges and still 76 runtime edges: the new
 owner consumed Cache, Channel, Index and Search through their ports only.
-Three focused inventory regressions passed.
+Three focused inventory regressions passed. A second fresh headless embedded
+RecordPort scaffold had its own nested ports workspace package, increasing
+the fixture inventory to 71 owners and 22 ports with no new cross-owner
+runtime edge. Both CLI alias previews matched, module and FBA lint passed,
+and all four owner tests passed; its base ports tree excludes the owner,
+Core, drivers and gRPC. These remain in-repository scaffold proofs, not
+independent package acceptance.
 
 1. Enumerate tracked `crates/modules/*/rustok-module.toml` files. Match
    unique slugs, paths and Cargo packages against tracked root

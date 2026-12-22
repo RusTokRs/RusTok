@@ -344,7 +344,15 @@ validators, not a running HTTP host, tenant-state writes or package release.
   totals from local manifests and locked Cargo metadata. The actual
   generated localized owner maps to the four published Cache, Channel,
   Index and Search contracts, with no direct foreign runtime imports.
-  It does not infer execution from registration.
+  The second fresh headless `--local-records --fba-resource Posts
+  --fba-embedded` owner published its own nested ports package, giving 71
+  owners and 22 ports in the disposable inventory. Both aliases agreed,
+  validated apply and FBA lint passed, and four owner tests covered local
+  authority/revision and embedded replay. Its base ports tree contains no
+  owner runtime, Core, storage driver or gRPC. The scoped scaffold suite
+  passed 97 tests with two ignored, and the four FBA layout regressions
+  passed. The inventory does not infer execution from registration or claim
+  independent package evidence.
 - [ ] Gate 3. Extend [the existing matrix](../src/scaffold/matrix.rs) with
   an embedded provider and a distinct consumer. Run ordinary validation
   for all fixtures and `cargo xtask module lint <slug> --fba` for each
