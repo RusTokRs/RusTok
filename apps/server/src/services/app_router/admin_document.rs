@@ -286,11 +286,41 @@ async fn admit(State(state): State<Authority>, request: Request, next: Next) -> 
     let Some(read_authority) = capture_native_document_read_authority(current, &state.auth) else {
         return unavailable();
     };
+    // Resolve the minimal projection from one uncached Modules owner
+    // observation inside the original admitted request. Preserve this exact
+    // projection for the document; do not attach a freshly computed marker to
+    // a separately read navigation snapshot.
+    let policy = match (
+        state
+            .host
+            .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>(),
+        parts.extensions.get::<rustok_web::CspNonce>(),
+    ) {
+        (Some(reader), Some(nonce)) => match reader
+            .0
+            .resolve_document_policy(tenant.0.id, nonce.as_str())
+            .await
+        {
+            Ok(policy) => Some(policy),
+            Err(_) => {
+                tracing::debug!(
+                    "Document policy observation refused; keep protected data deferred"
+                );
+                None
+            }
+        },
+        _ => {
+            tracing::debug!(
+                "Document policy provider or nonce unavailable; keep protected data deferred"
+            );
+            None
+        }
+    };
     parts.extensions.insert(read_authority);
     parts
         .extensions
         .insert(rustok_admin::app::hydration::AdmittedDocument::new(
-            snapshot, state.host,
+            snapshot, state.host, policy,
         ));
     let mut check = parts.clone();
     let response = next.run(Request::from_parts(parts, body)).await;

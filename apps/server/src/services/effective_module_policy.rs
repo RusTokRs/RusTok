@@ -2,6 +2,7 @@ use crate::modules::ManifestManager;
 use crate::services::platform_composition::{PlatformCompositionError, PlatformCompositionService};
 use async_trait::async_trait;
 use rustok_api::ModuleEffectivePolicyView;
+use rustok_api::module_policy::ModuleDocumentPolicyProjection;
 use rustok_core::ModuleRegistry;
 use rustok_modules::{
     EffectivePolicyCacheIdentity, ModuleControlPlane, ModuleEffectivePolicy,
@@ -101,6 +102,45 @@ impl ModuleEffectivePolicyReader for ServerEffectiveModulePolicyReader {
             );
             ModuleEffectivePolicyReaderError::Unavailable
         })
+    }
+
+    async fn resolve_document_policy(
+        &self,
+        tenant_id: uuid::Uuid,
+        nonce: &str,
+    ) -> Result<ModuleDocumentPolicyProjection, ModuleEffectivePolicyReaderError> {
+        if tenant_id.is_nil() || !ModuleDocumentPolicyProjection::valid_nonce(nonce) {
+            return Err(ModuleEffectivePolicyReaderError::Unavailable);
+        }
+        // Never use the TTL cache here, even on an adapter composed with one.
+        let (revision, snapshot) = EffectiveModulePolicyService::resolve_authority_snapshot(
+            &self.db,
+            &self.registry,
+            tenant_id,
+            false,
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(%tenant_id, %error, "document module policy observation unavailable");
+            ModuleEffectivePolicyReaderError::Unavailable
+        })?;
+        let continuity = serde_json::to_vec(&(
+            revision.composition_revision,
+            &revision.composition_hash,
+            revision
+                .lifecycle_cursor
+                .as_ref()
+                .map(|cursor| (&cursor.current_revision, cursor.current_sequence)),
+            revision.static_intent_generation,
+        ))
+        .map_err(|_| ModuleEffectivePolicyReaderError::Unavailable)?;
+        ModuleDocumentPolicyProjection::from_owner_observation(
+            tenant_id,
+            nonce,
+            &snapshot.policy.into(),
+            &continuity,
+        )
+        .ok_or(ModuleEffectivePolicyReaderError::Unavailable)
     }
 }
 
@@ -1001,6 +1041,185 @@ mod tests {
             Err(BlogError::Invariant(_))
         ));
         txn.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn document_policy_observes_durable_continuity_even_when_enabled_set_returns() {
+        use crate::models::{_entities::tenant_modules, tenants};
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
+
+        struct OptionalContent;
+        impl rustok_core::MigrationSource for OptionalContent {
+            fn migrations(&self) -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> {
+                vec![]
+            }
+        }
+        #[async_trait::async_trait]
+        impl rustok_core::RusToKModule for OptionalContent {
+            fn slug(&self) -> &'static str {
+                "content"
+            }
+            fn name(&self) -> &'static str {
+                "Document policy fixture"
+            }
+            fn description(&self) -> &'static str {
+                "Optional content policy fixture"
+            }
+            fn version(&self) -> &'static str {
+                "0.1.0"
+            }
+        }
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Document policy", "document-policy")
+            .insert(&db)
+            .await
+            .unwrap();
+        let other = tenants::ActiveModel::new("Other", "other-document-policy")
+            .insert(&db)
+            .await
+            .unwrap();
+        let registry = ModuleRegistry::new()
+            .register(rustok_events_module::EventsModule)
+            .register(OptionalContent);
+        let reader = ServerEffectiveModulePolicyReader::shared_cached(
+            db.clone(),
+            registry,
+            ModuleEffectivePolicyCache::new(),
+        );
+        assert!(
+            reader
+                .0
+                .resolve_document_policy(tenant.id, "nonce")
+                .await
+                .is_err()
+        );
+        let mut manifest: crate::modules::ModulesManifest =
+            toml::from_str(include_str!("../../../../modules.toml")).unwrap();
+        let selected = ["events", "content"];
+        manifest
+            .modules
+            .retain(|slug, _| selected.contains(&slug.as_str()));
+        manifest.settings.default_enabled = selected.into_iter().map(str::to_string).collect();
+        ModuleControlPlane::new(db.clone())
+            .composition()
+            .ensure_active_snapshot(
+                &PlatformCompositionService::manifest_snapshot_json(&manifest).unwrap(),
+                "document-policy-test",
+            )
+            .await
+            .unwrap();
+
+        let now = chrono::Utc::now();
+        let mut row = tenant_modules::ActiveModel {
+            id: Set(uuid::Uuid::new_v4()),
+            tenant_id: Set(tenant.id),
+            module_slug: Set("content".into()),
+            enabled: Set(Some(true)),
+            settings: Set(serde_json::json!({})),
+            created_at: Set(now.into()),
+            updated_at: Set(now.into()),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let first = reader
+            .0
+            .resolve_document_policy(tenant.id, "nonce")
+            .await
+            .unwrap();
+        assert!(first.enabled_module_slugs().contains(&"content".to_owned()));
+        // Populate the ordinary TTL cache. Document reads must never use it.
+        assert_eq!(
+            reader
+                .0
+                .resolve(tenant.id)
+                .await
+                .unwrap()
+                .enabled_module_slugs(),
+            first.enabled_module_slugs()
+        );
+        let other_first = reader
+            .0
+            .resolve_document_policy(other.id, "nonce")
+            .await
+            .unwrap();
+        assert_ne!(other_first.binding(), first.binding());
+        assert_eq!(
+            reader
+                .0
+                .resolve_document_policy(tenant.id, "nonce")
+                .await
+                .unwrap(),
+            first
+        );
+        assert_ne!(
+            reader
+                .0
+                .resolve_document_policy(tenant.id, "other")
+                .await
+                .unwrap()
+                .binding(),
+            first.binding()
+        );
+
+        let mut change: tenant_modules::ActiveModel = row.into();
+        change.enabled = Set(Some(false));
+        row = change.update(&db).await.unwrap();
+        let disabled = reader
+            .0
+            .resolve_document_policy(tenant.id, "nonce")
+            .await
+            .unwrap();
+        assert!(
+            !disabled
+                .enabled_module_slugs()
+                .contains(&"content".to_owned())
+        );
+        assert!(!disabled.matches_binding(first.binding()));
+        let mut change: tenant_modules::ActiveModel = row.into();
+        change.enabled = Set(Some(true));
+        change.update(&db).await.unwrap();
+        let restored = reader
+            .0
+            .resolve_document_policy(tenant.id, "nonce")
+            .await
+            .unwrap();
+        assert_eq!(
+            restored.enabled_module_slugs(),
+            first.enabled_module_slugs()
+        );
+        assert!(!restored.matches_binding(first.binding()));
+        assert_eq!(
+            reader
+                .0
+                .resolve_document_policy(tenant.id, "nonce")
+                .await
+                .unwrap(),
+            restored
+        );
+        assert_eq!(
+            reader
+                .0
+                .resolve_document_policy(other.id, "nonce")
+                .await
+                .unwrap(),
+            other_first
+        );
+        db.execute_unprepared(
+            "UPDATE platform_state SET manifest_hash = 'invalid' WHERE id = 'active'",
+        )
+        .await
+        .unwrap();
+        assert!(
+            reader
+                .0
+                .resolve_document_policy(tenant.id, "nonce")
+                .await
+                .is_err()
+        );
     }
 
     fn sample_policy(digest_char: char) -> ModuleEffectivePolicy {

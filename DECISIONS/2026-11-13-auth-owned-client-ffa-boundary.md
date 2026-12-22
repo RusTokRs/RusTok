@@ -169,8 +169,21 @@ the UI snapshot or a new grant resolution; validate both before and after
 polling the owner read, and discard the result on refusal. The host still
 validates before releasing the entire buffered document. This is not
 credential serialization, a command grant, or a substitute for owner
-module-policy and data-revision freshness. Actual embedded authenticated
-document rendering and mounted handoff remain open.
+module-policy and data-revision freshness. The Modules-owned policy
+projection for an initial document binds the actual enabled slug set and
+owner policy revision together with the bracketed durable composition,
+lifecycle cursor and static intent generation, tenant and document nonce.
+Disabled identities, denial reasons, and raw durable revisions remain
+private. Cached or unimplemented observations fail closed. The native
+browser read independently resolves that projection only under the
+restored direct session and original document nonce. It compares with the
+SSR value once; unavailable or changed policy retires the Auth handoff
+without revoking the current session. Even disable/re-enable that restores
+identical effective availability is a changed observation. This is a
+point-in-time comparison, not a transaction fence or grant. A protected
+render must use the exact bound policy projection, and a separate owner
+record/read projection must match before initial data is reused. Actual
+embedded protected content rendering and mounted data handoff remain open.
 
 ## Failure semantics
 

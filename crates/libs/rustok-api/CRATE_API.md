@@ -38,6 +38,7 @@ Deliberate public modules and exports:
   - `RuntimeLocale`, `StoredLocale`, `TenantLocale`, `normalize_locale_tag`, `build_locale_candidates`
 - `tenant_rbac` — tenant-scoped RBAC definitions:
   - `TenantRbacCatalog`, `TenantRbacRole`, `TenantRbacPermission`
+- `module_policy` — owner-issued effective policy and minimal nonce-bound `ModuleDocumentPolicyProjection`; `ModuleEffectivePolicyReader::resolve_document_policy` requires fresh durable continuity and refuses when unsupported.
 - `artifact_ui` & `artifact_permissions` — redacted UI projection contracts for host components.
 - `digest` — constant-time SHA-256 and HMAC verification utilities.
 

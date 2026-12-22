@@ -107,3 +107,11 @@ decision, including deployment defaults and dependency availability, and
 fails closed if the reader is missing. Detached domain schemas without host
 composition only check explicit tenant intent. The raw override query is
 not the effective-policy API for host-backed transports.
+
+For protected-document comparison, `ModuleEffectivePolicyReader::resolve_document_policy`
+returns only a fresh `module_policy::ModuleDocumentPolicyProjection`: the
+canonical enabled slugs and a nonce/tenant-bound digest of the exact owner
+policy revision and durable continuity evidence. No operator denial reasons,
+disabled identities or raw generations are returned. Providers unable to
+establish an uncached coherent owner observation refuse. The digest is
+comparison-only and does not authorize or fence a subsequent read or write.

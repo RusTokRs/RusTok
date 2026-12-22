@@ -58,11 +58,18 @@ is collected under the original request scope, bounded to 8 MiB, and
 revalidated before release. Refusal discards the response; the owner-issued
 rotated cookie still returns when the exchange completed and the document
 response can be returned. It is
-private/no-store. The existing CSP nonce and Auth document binding permit
-only the opaque comparison marker in this stage. No protected owner
-record rendering or browser reuse of SSR data is enabled yet. The browser
-consumes the Auth comparison marker through the independently restored
-provider; actual owner policy and data-revision handoff remain required.
+private/no-store. The existing CSP nonce binds both the Auth and Modules
+policy comparison markers. The server captures the exact minimal policy
+projection through the owner read inside the admitted request, without a
+TTL cache; if unavailable it keeps data deferred. After independent Auth
+restoration the direct native `admin/document-module-policy` read uses the
+same owner port under `NativeReadScope`. It returns only the digest and
+canonical enabled slugs, never raw owner revisions or denial reasons. Cookie
+alone does not authorize that explicit API. Durable composition, lifecycle
+cursor and static-intent generation invalidate continuity even when the
+enabled set returns to its former value. No protected owner record rendering
+or browser reuse of SSR data is enabled yet; the actual read projection
+and protected DOM handoff remain required.
 The host publishes the shared server-only
 `rustok_api::request::NativeReadAuthority` after canonical native POST
 admission or after exact embedded document projection admission. Leptos

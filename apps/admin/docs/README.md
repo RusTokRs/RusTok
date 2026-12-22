@@ -414,7 +414,7 @@ The explicit embedded hydration host accepts a server-side document
 snapshot only after the actual mounted fallback has run the tenant-bound
 Auth cookie exchange and the canonical native HTTP admission/revalidation
 (see [server document authority](../../server/docs/README.md#embedded-admin-native-document-authority)).
-The HTML receives only the per-document comparison marker. Neither the
+The HTML receives only the per-document Auth and Modules comparison markers. Neither the
 server snapshot nor request bearer is serialized. The protected view is
 still deferred. The native module-navigation read and newly generated
 record/list/settings adapters extract the shared host `NativeReadScope`
@@ -422,15 +422,23 @@ and wrap the entire read future, including owner authorization, instead of
 relying on a cloned Leptos request context as credential authority. The
 document continuation re-enters the original host scope for async resources
 and rejects results if authority changes. Actual mounted protected record
-rendering and owner-policy/revision freshness remain separate acceptance
+rendering and exact owner record-revision freshness remain separate acceptance
 work. The embedded browser captures the HTML marker once, installs the
 canonical Auth provider under the bootstrap owner and observes its
 independent cold-session restoration via `DocumentAuthHandoff`. The
 nested App reuses that owner. A mismatch or subsequent generation/projection
 loss permanently retires the initial document; the ordinary fresh client
 route still uses the verified Auth/owner read path. The diagnostic body
-attribute is not admission for module data. The protected HTML still
-remains deferred until the separate policy/data handoff is available.
+attribute is not admission for module data. After Auth admission the
+bootstrap performs exactly one independent native Modules policy comparison
+using the original CSP nonce, retaining the matched projection only for the
+still-current Auth observation. This uses the same uncached owner policy
+port as the admitted document, not a navigation-only slug comparison; an
+unavailable/different policy permanently retires the observation even when
+the enabled set is restored. The ordinary interactive route still fetches
+fresh authorized data. The protected HTML remains deferred until the exact
+owner record/read projection can be compared and the eligible protected
+view genuinely hydrated.
 
 The shared Auth UI native BFF retains a generation-bound proof seed in one
 HttpOnly refresh envelope, with bounded same-operation retry. Admin SSR

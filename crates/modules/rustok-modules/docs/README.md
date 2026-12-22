@@ -1010,7 +1010,7 @@ and defaults use an uncached resolution that supplies the same manifest defaults
 to policy construction. Owner reads are not a single database transaction.
 Observed invalidations fence local in-flight cache fills, but delayed or missed
 events, concurrent database changes, and post-check changes remain freshness
-gaps; TTL is not a transactional authorization guarantee. Browser transports receive only
+gaps; TTL is not a transactional authorization guarantee. Operator policy transports receive
 `rustok_api::ModuleEffectivePolicyView`: its
 policy revision, per-module effective result, a redacted selection source
 derived from that same decision, and stable denial taxonomy. Tenant Admin
@@ -1020,7 +1020,16 @@ another denial can still block a default or an explicit override. The host compo
 active manifest's normalized co-requisites, and native Admin and GraphQL
 transports consume that exact projection rather than recomputing availability.
 Core identity is part of the definition catalog, not a transport-side bypass of
-an unavailable owner decision.
+an unavailable owner decision. For an admitted protected document the
+same reader offers a separate minimized comparison projection,
+`ModuleDocumentPolicyProjection`, through `resolve_document_policy`.
+The host adapter brackets the policy evaluation with the durable
+composition, lifecycle cursor and static-intent observations already used
+by native request authority. It does not use a TTL cache. The opaque
+tenant/nonce-bound digest includes those observations and the policy
+revision and enabled slugs; an unchanged enabled set after disable/re-enable
+does not establish continuity. Native ordinary navigation does not disclose
+raw revisions or denial details. This is not a permission grant or fence.
 
 Installed static composition reaches browser transports only through
 `rustok_api::StaticInstalledModuleView`. The server adapts its private active

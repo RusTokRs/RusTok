@@ -69,9 +69,12 @@ pub fn hydrate() -> Result<(), wasm_bindgen::JsValue> {
     let document_binding = (!login_document)
         .then(|| body.get_attribute("data-rustok-admin-document-binding"))
         .flatten();
+    let policy_binding = (!login_document)
+        .then(|| body.get_attribute("data-rustok-admin-document-policy-binding"))
+        .flatten();
     leptos::mount::hydrate_body(move || {
         provide_context(nonce);
-        view! { <crate::app::hydration::HydrationApp login_document=login_document locale=locale document_binding=document_binding/> }
+        view! { <crate::app::hydration::HydrationApp login_document=login_document locale=locale document_binding=document_binding policy_binding=policy_binding/> }
     });
     body.set_attribute("data-rustok-admin-hydrated", "true")?;
     Ok(())

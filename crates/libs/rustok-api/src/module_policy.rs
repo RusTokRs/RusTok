@@ -28,6 +28,96 @@ impl ModuleEffectivePolicyView {
     }
 }
 
+/// Minimal projection for comparing a protected document with a fresh owner
+/// observation. The binding is document/tenant-specific and includes durable
+/// policy continuity, not just the current set of enabled modules. Neither
+/// the binding nor the slugs authorize a read or a command.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleDocumentPolicyProjection {
+    binding: String,
+    enabled_module_slugs: Vec<String>,
+}
+
+impl ModuleDocumentPolicyProjection {
+    pub fn valid_nonce(nonce: &str) -> bool {
+        !nonce.is_empty() && nonce.len() <= 256
+    }
+
+    /// Construct from one coherent, uncached owner observation. The opaque
+    /// continuity input must include the durable owner observations bracketing
+    /// this exact view (including changes that restore identical decisions).
+    /// It is hashed here, never included in the browser DTO.
+    pub fn from_owner_observation(
+        tenant_id: uuid::Uuid,
+        nonce: &str,
+        policy: &ModuleEffectivePolicyView,
+        continuity: &[u8],
+    ) -> Option<Self> {
+        use sha2::{Digest, Sha256};
+
+        if tenant_id.is_nil()
+            || !Self::valid_nonce(nonce)
+            || policy.policy_revision.is_empty()
+            || continuity.is_empty()
+            || policy.decisions.iter().any(|decision| {
+                !crate::is_valid_module_slug(&decision.module_slug)
+                    || decision.policy_revision != policy.policy_revision
+            })
+        {
+            return None;
+        }
+        let mut identities: Vec<_> = policy.decisions.iter().map(|d| &d.module_slug).collect();
+        identities.sort_unstable();
+        if identities.windows(2).any(|pair| pair[0] == pair[1]) {
+            return None;
+        }
+        let mut enabled_module_slugs = policy.enabled_module_slugs();
+        enabled_module_slugs.sort_unstable();
+        let data = serde_json::to_vec(&(
+            tenant_id,
+            nonce,
+            &policy.policy_revision,
+            continuity,
+            &enabled_module_slugs,
+        ))
+        .ok()?;
+        let mut digest = Sha256::new();
+        digest.update(b"rustok/modules/document-policy\0");
+        digest.update(data);
+        Some(Self {
+            binding: hex::encode(digest.finalize()),
+            enabled_module_slugs,
+        })
+    }
+
+    pub fn binding(&self) -> &str {
+        &self.binding
+    }
+
+    pub fn enabled_module_slugs(&self) -> &[String] {
+        &self.enabled_module_slugs
+    }
+
+    /// Compare a fresh response against the original marker, rejecting
+    /// malformed responses. Only use after independent Auth admission.
+    pub fn matches_binding(&self, expected: &str) -> bool {
+        expected.len() == 64
+            && expected
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && self.binding == expected
+            && self
+                .enabled_module_slugs
+                .iter()
+                .all(|slug| crate::is_valid_module_slug(slug))
+            && self
+                .enabled_module_slugs
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+    }
+}
+
 /// Browser-safe availability result for one module under a policy revision.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ModuleEffectivePolicyDecisionView {
@@ -148,6 +238,17 @@ pub trait ModuleEffectivePolicyReader: Send + Sync {
         &self,
         tenant_id: uuid::Uuid,
     ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError>;
+
+    /// Independently observe document continuity for the authenticated tenant.
+    /// Cached projections or providers without durable continuity must refuse;
+    /// the ordinary operator/navigation view is not sufficient evidence.
+    async fn resolve_document_policy(
+        &self,
+        _tenant_id: uuid::Uuid,
+        _nonce: &str,
+    ) -> Result<ModuleDocumentPolicyProjection, ModuleEffectivePolicyReaderError> {
+        Err(ModuleEffectivePolicyReaderError::Unavailable)
+    }
 }
 
 /// Stable host-port failure for an unavailable effective-policy projection.
@@ -228,6 +329,145 @@ mod tests {
             "inventory"
         );
         assert!(view.enabled_module_slugs().is_empty());
+    }
+
+    fn document_policy() -> ModuleEffectivePolicyView {
+        let decision = |slug: &str, enabled| ModuleEffectivePolicyDecisionView {
+            module_slug: slug.to_owned(),
+            enabled,
+            selection_source: super::ModuleEffectivePolicySelectionSource::ManifestDefault,
+            policy_revision: "owner-revision".to_owned(),
+            denial_reasons: if enabled {
+                vec![]
+            } else {
+                vec![ModuleEffectivePolicyDenialReasonView::TenantDisabled]
+            },
+        };
+        ModuleEffectivePolicyView {
+            policy_revision: "owner-revision".to_owned(),
+            decisions: vec![
+                decision("search", true),
+                decision("secret_disabled", false),
+                decision("auth", true),
+            ],
+        }
+    }
+
+    #[test]
+    fn document_projection_binds_exact_owner_revision_and_minimizes_disclosure() {
+        use super::ModuleDocumentPolicyProjection as Projection;
+        let tenant = uuid::Uuid::new_v4();
+        let mut policy = document_policy();
+        let first =
+            Projection::from_owner_observation(tenant, "nonce", &policy, b"durable-1").unwrap();
+        assert_eq!(first.enabled_module_slugs(), &["auth", "search"]);
+        assert!(first.matches_binding(first.binding()));
+        let wire = serde_json::to_string(&first).unwrap();
+        assert!(!wire.contains("owner-revision"));
+        assert!(!wire.contains("durable-1"));
+        assert!(!wire.contains("secret_disabled"));
+        assert!(!wire.contains("tenant_disabled"));
+        assert!(!wire.contains(&tenant.to_string()));
+        assert!(!wire.contains("nonce"));
+        assert_eq!(serde_json::from_str::<Projection>(&wire).unwrap(), first);
+
+        policy.decisions.reverse();
+        assert_eq!(
+            Projection::from_owner_observation(tenant, "nonce", &policy, b"durable-1").unwrap(),
+            first
+        );
+        for changed in [
+            Projection::from_owner_observation(tenant, "nonce", &policy, b"durable-3"),
+            Projection::from_owner_observation(tenant, "other-nonce", &policy, b"durable-1"),
+            Projection::from_owner_observation(
+                uuid::Uuid::new_v4(),
+                "nonce",
+                &policy,
+                b"durable-1",
+            ),
+        ] {
+            let changed = changed.unwrap();
+            assert_eq!(changed.enabled_module_slugs(), first.enabled_module_slugs());
+            assert!(!changed.matches_binding(first.binding()));
+        }
+        // The view revision may change even if the enabled set stays the same.
+        policy.policy_revision = "new-revision".to_owned();
+        for decision in &mut policy.decisions {
+            decision.policy_revision = policy.policy_revision.clone();
+        }
+        assert!(
+            !Projection::from_owner_observation(tenant, "nonce", &policy, b"durable-1")
+                .unwrap()
+                .matches_binding(first.binding())
+        );
+        policy.decisions[0].enabled = false;
+        assert!(
+            !Projection::from_owner_observation(tenant, "nonce", &policy, b"durable-1")
+                .unwrap()
+                .matches_binding(first.binding())
+        );
+    }
+
+    #[test]
+    fn document_projection_refuses_incomplete_observations_and_malformed_wire() {
+        use super::ModuleDocumentPolicyProjection as Projection;
+        let tenant = uuid::Uuid::new_v4();
+        let mut policy = document_policy();
+        assert!(
+            Projection::from_owner_observation(uuid::Uuid::nil(), "nonce", &policy, b"1").is_none()
+        );
+        assert!(Projection::from_owner_observation(tenant, "", &policy, b"1").is_none());
+        assert!(
+            Projection::from_owner_observation(tenant, &"x".repeat(257), &policy, b"1").is_none()
+        );
+        assert!(Projection::from_owner_observation(tenant, "nonce", &policy, b"").is_none());
+        let valid = Projection::from_owner_observation(tenant, "nonce", &policy, b"1").unwrap();
+        for invalid in ["", "abc", &"F".repeat(64)] {
+            assert!(!valid.matches_binding(invalid));
+        }
+        for slugs in [
+            vec!["search", "auth"],
+            vec!["auth", "auth"],
+            vec!["bad slug"],
+        ] {
+            let invalid: Projection = serde_json::from_value(serde_json::json!({
+                "binding": valid.binding(), "enabledModuleSlugs": slugs
+            }))
+            .unwrap();
+            assert!(!invalid.matches_binding(valid.binding()));
+        }
+        policy.decisions[0].policy_revision = "other".into();
+        assert!(Projection::from_owner_observation(tenant, "nonce", &policy, b"1").is_none());
+        policy.decisions[0].policy_revision = policy.policy_revision.clone();
+        policy.decisions.push(policy.decisions[0].clone());
+        assert!(Projection::from_owner_observation(tenant, "nonce", &policy, b"1").is_none());
+        policy.decisions.pop();
+        policy.decisions[0].module_slug = "not valid".into();
+        assert!(Projection::from_owner_observation(tenant, "nonce", &policy, b"1").is_none());
+    }
+
+    #[tokio::test]
+    async fn ordinary_policy_provider_cannot_claim_document_continuity() {
+        struct OrdinaryProvider;
+        #[async_trait::async_trait]
+        impl super::ModuleEffectivePolicyReader for OrdinaryProvider {
+            async fn resolve(
+                &self,
+                _: uuid::Uuid,
+            ) -> Result<ModuleEffectivePolicyView, super::ModuleEffectivePolicyReaderError>
+            {
+                Ok(document_policy())
+            }
+        }
+        use super::ModuleEffectivePolicyReader;
+        let tenant = uuid::Uuid::new_v4();
+        assert!(OrdinaryProvider.resolve(tenant).await.is_ok());
+        assert_eq!(
+            OrdinaryProvider
+                .resolve_document_policy(tenant, "nonce")
+                .await,
+            Err(super::ModuleEffectivePolicyReaderError::Unavailable)
+        );
     }
 
     #[test]

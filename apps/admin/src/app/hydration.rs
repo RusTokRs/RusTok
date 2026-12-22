@@ -19,6 +19,7 @@ pub fn HydrationApp(
     login_document: bool,
     locale: Locale,
     #[prop(optional_no_strip)] document_binding: Option<String>,
+    #[prop(optional_no_strip)] policy_binding: Option<String>,
 ) -> impl IntoView {
     provide_context(AdminRouteMount("/admin"));
     provide_context(InitialLocale(locale));
@@ -40,6 +41,11 @@ pub fn HydrationApp(
             nonce.as_ref().map_or("", |nonce| nonce.as_str()),
         );
         provide_context(handoff.clone());
+        observe_document_policy(
+            handoff.clone(),
+            policy_binding,
+            nonce.as_ref().map_or("", |nonce| nonce.as_str()),
+        );
         // Diagnostic only. Protected data consumers must use the live
         // handoff, not this attribute, and independently compare policy/data.
         Effect::new(move |_| {
@@ -60,7 +66,7 @@ pub fn HydrationApp(
         });
     }
     #[cfg(not(all(feature = "hydrate", target_arch = "wasm32")))]
-    let _ = document_binding;
+    let _ = (document_binding, policy_binding);
 
     let ready = RwSignal::new(login_document);
     let interactive = RwSignal::new(false);
@@ -85,6 +91,95 @@ pub fn HydrationApp(
     }
 }
 
+/// A fresh point-in-time comparison for the initial document only. The
+/// retained projection is usable only with the still-current Auth handoff.
+/// A later render/read must additionally establish its own owner freshness.
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+#[derive(Clone)]
+pub struct DocumentPolicyObservation {
+    auth: rustok_auth_ui::ui::leptos::DocumentAuthHandoff,
+    matched: RwSignal<Option<rustok_api::module_policy::ModuleDocumentPolicyProjection>>,
+}
+
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+impl DocumentPolicyObservation {
+    pub fn projection(&self) -> Option<rustok_api::module_policy::ModuleDocumentPolicyProjection> {
+        self.auth.admission()?;
+        self.matched.try_get().flatten()
+    }
+}
+
+/// Compare the exact initial Modules owner observation independently after
+/// Auth admission. No protected DOM or resource is reused yet. An unavailable
+/// or different owner decision permanently retires the initial document,
+/// not the user's verified session or normal fresh reads.
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+fn observe_document_policy(
+    handoff: rustok_auth_ui::ui::leptos::DocumentAuthHandoff,
+    marker: Option<String>,
+    nonce: &str,
+) {
+    use crate::features::modules::transport::document_module_policy_native;
+    use rustok_auth_ui::ui::leptos::DocumentAuthHandoffStatus;
+
+    let started = RwSignal::new(false);
+    let matched = RwSignal::new(None);
+    let observation = DocumentPolicyObservation {
+        auth: handoff.clone(),
+        matched,
+    };
+    provide_context(observation.clone());
+    let nonce = nonce.to_owned();
+    Effect::new(move |_| {
+        let status = match handoff.status() {
+            DocumentAuthHandoffStatus::Pending => "pending",
+            DocumentAuthHandoffStatus::Retired => "retired",
+            DocumentAuthHandoffStatus::Admitted => {
+                if !started.get_untracked() {
+                    started.set(true);
+                    let handoff = handoff.clone();
+                    let marker = marker.clone();
+                    let nonce = nonce.clone();
+                    // The native browser client supplies its independently
+                    // restored bearer. Never submit the document binding as
+                    // authentication or ask another Auth provider to restore.
+                    leptos::task::spawn_local(async move {
+                        let Some(admission) = handoff.admission() else {
+                            return;
+                        };
+                        let observed = match marker.as_deref() {
+                            Some(expected) => document_module_policy_native(nonce)
+                                .await
+                                .ok()
+                                .filter(|policy| policy.matches_binding(expected)),
+                            None => None,
+                        };
+                        if let Some(policy) = observed.filter(|_| admission.is_current()) {
+                            let _ = matched.try_set(Some(policy));
+                        } else {
+                            handoff.retire();
+                        }
+                    });
+                }
+                if observation.projection().is_some() {
+                    "matched"
+                } else {
+                    "pending"
+                }
+            }
+        };
+        if let Some(body) = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.body())
+            && body
+                .set_attribute("data-rustok-admin-document-policy", status)
+                .is_err()
+        {
+            tracing::debug!("Admin document policy diagnostic unavailable");
+        }
+    });
+}
+
 /// Initialize the existing Tokio executor at host composition, before the
 /// first document request. A standalone route-list builder initializes it,
 /// but the embedded HTTP handler does not go through that builder.
@@ -101,6 +196,7 @@ pub fn init_executor() {
 pub struct AdmittedDocument {
     snapshot: rustok_auth_ui::ui::leptos::ServerAuthSnapshot,
     runtime: rustok_api::HostRuntimeContext,
+    policy: Option<rustok_api::module_policy::ModuleDocumentPolicyProjection>,
 }
 
 #[cfg(feature = "embedded-hydration")]
@@ -108,8 +204,13 @@ impl AdmittedDocument {
     pub fn new(
         snapshot: rustok_auth_ui::ui::leptos::ServerAuthSnapshot,
         runtime: rustok_api::HostRuntimeContext,
+        policy: Option<rustok_api::module_policy::ModuleDocumentPolicyProjection>,
     ) -> Self {
-        Self { snapshot, runtime }
+        Self {
+            snapshot,
+            runtime,
+            policy,
+        }
     }
 }
 
@@ -172,6 +273,9 @@ pub async fn render_document(mut request: axum::extract::Request) -> axum::respo
                 let auth = rustok_auth_ui::ui::leptos::provide_auth_context(None);
                 if let Some(binding) = auth.document_binding(nonce.as_str()) {
                     provide_context(binding);
+                    if let Some(policy) = admitted.policy {
+                        provide_context(policy);
+                    }
                 }
             }
             if let Some(ui_nonce) = rustok_ui_core::UiCspNonce::new(nonce.as_str()) {
@@ -196,6 +300,8 @@ fn hydration_shell(options: LeptosOptions, login_document: bool) -> impl IntoVie
     let mode = if login_document { "login" } else { "deferred" };
     let binding = use_context::<rustok_auth_ui::ui::leptos::DocumentAuthBinding>()
         .map(|binding| binding.as_str().to_owned());
+    let policy_binding = use_context::<rustok_api::module_policy::ModuleDocumentPolicyProjection>()
+        .map(|policy| policy.binding().to_owned());
     view! {
         <!DOCTYPE html>
         <html lang=locale.as_str()>
@@ -207,7 +313,7 @@ fn hydration_shell(options: LeptosOptions, login_document: bool) -> impl IntoVie
                 <script type="module" src="/richtext/frame/leptos-adapter.mjs"></script>
                 <HydrationScripts options=options root="/admin"/>
             </head>
-            <body data-rustok-admin-hydrate=mode data-rustok-admin-document-binding=binding>
+            <body data-rustok-admin-hydrate=mode data-rustok-admin-document-binding=binding data-rustok-admin-document-policy-binding=policy_binding>
                 <HydrationApp login_document=login_document locale=locale/>
             </body>
         </html>

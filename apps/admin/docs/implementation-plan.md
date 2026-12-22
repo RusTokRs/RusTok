@@ -161,8 +161,14 @@ display text or lifecycle correlation.
   and Chromium acceptance passed with one independent cookie restore,
   real same-actor session replacement during bootstrap, subsequent new
   document admission and sign-out retirement; guest hydration and native
-  generated-owner operations remain green. Verify protected owner data
-  separately; then verify release assets and retry/replica behavior.
+  generated-owner operations remain green. The owner-policy comparison now
+  uses the exact uncached Modules decision and durable continuity, bound to
+  the tenant and document nonce; the independently restored browser reads
+  this through the native direct-session endpoint once. Any mismatch or
+  unavailable response retires the handoff while fresh interactive owner
+  reads remain independent. Actual protected SSR data reuse still requires
+  exact record/list projection evidence. Verify it separately; then verify
+  release assets and retry/replica behavior.
   Keep the scriptless standalone and CSR paths independently available.
 
 - Complete standalone SSR delivery of native Search document execution and

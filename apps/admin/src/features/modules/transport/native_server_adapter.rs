@@ -691,6 +691,79 @@ pub async fn module_navigation_slugs_native() -> Result<Vec<String>, ServerFnErr
     }
 }
 
+/// Independent document-policy observation. This is not the operator
+/// inventory endpoint and never publishes raw owner generations or denial reasons.
+#[server(
+    prefix = "/api/fn",
+    endpoint = "admin/document-module-policy",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
+pub async fn document_module_policy_native(
+    nonce: String,
+) -> Result<rustok_api::module_policy::ModuleDocumentPolicyProjection, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use leptos_axum::extract;
+        use rustok_api::module_policy::{
+            ModuleDocumentPolicyProjection, SharedModuleEffectivePolicyReader,
+        };
+        use rustok_api::{AuthContext, AuthPrincipalContext, HostRuntimeContext, TenantContext};
+
+        let response = use_context::<leptos_axum::ResponseOptions>()
+            .ok_or_else(|| server_error("Document policy response is unavailable"))?;
+        response.insert_header(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("private, no-store"),
+        );
+        if !ModuleDocumentPolicyProjection::valid_nonce(&nonce) {
+            return Err(server_error("Invalid document nonce"));
+        }
+        let scope = extract::<rustok_api::request::NativeReadScope>()
+            .await
+            .map_err(|_| server_error("Native read authority is unavailable"))?;
+        scope
+            .read(async {
+                let auth = extract::<AuthContext>()
+                    .await
+                    .map_err(|_| server_error("Authentication required"))?;
+                let principal = extract::<AuthPrincipalContext>()
+                    .await
+                    .map_err(|_| server_error("Authentication required"))?;
+                let tenant = extract::<TenantContext>()
+                    .await
+                    .map_err(|_| server_error("Authenticated tenant required"))?;
+                if !principal.kind.is_direct_user()
+                    || auth.user_id.is_nil()
+                    || auth.session_id.is_nil()
+                    || tenant.id.is_nil()
+                    || auth.tenant_id != tenant.id
+                    || !tenant.is_active
+                {
+                    return Err(server_error(
+                        "Document policy requires an authenticated direct tenant",
+                    ));
+                }
+                let reader = expect_context::<HostRuntimeContext>()
+                    .shared_get::<SharedModuleEffectivePolicyReader>()
+                    .ok_or_else(|| server_error("Effective document policy is unavailable"))?;
+                reader
+                    .0
+                    .resolve_document_policy(tenant.id, &nonce)
+                    .await
+                    .map_err(|_| server_error("Effective document policy is unavailable"))
+            })
+            .await
+            .map_err(|_| server_error("Native read authority is unavailable"))?
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = nonce;
+        Err(ServerFnError::new(
+            "admin/document-module-policy requires the `ssr` feature",
+        ))
+    }
+}
+
 #[server(prefix = "/api/fn", endpoint = "admin/module-registry")]
 pub async fn list_module_registry_native(
     request: rustok_api::module_registry_contract::ModuleInventoryPageRequest,
