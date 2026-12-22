@@ -12,9 +12,9 @@ pub use generated_ui_codegen::module_navigation_entries;
 pub use generated_ui_codegen::module_navigation_label;
 pub use generated_ui_codegen::module_shell_links;
 pub use registry::{
-    AdminChildPageRegistration, AdminComponentRegistration, AdminPageLookup, AdminPageRegistration,
-    AdminSlot, components_for_slot, lookup_page_for_route_segment, page_for_route_segment,
-    register_component, register_page,
+    AdminChildPageRegistration, AdminComponentRegistration, AdminDocumentRegistration,
+    AdminPageLookup, AdminPageRegistration, AdminSlot, components_for_slot,
+    lookup_page_for_route_segment, page_for_route_segment, register_component, register_page,
 };
 pub use search_composition::SearchAdminComposition;
 

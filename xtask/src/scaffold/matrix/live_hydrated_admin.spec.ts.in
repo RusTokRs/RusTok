@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Response } from "@playwright/test";
 
 const backend = process.env.RUSTOK_SCAFFOLD_LIVE_BACKEND_URL!;
 const tenant = process.env.RUSTOK_SCAFFOLD_LIVE_TENANT!;
@@ -187,11 +187,16 @@ test("embedded native document authority, active Auth projection, guest hydratio
   const marker = /data-rustok-admin-document-binding="([a-f0-9]{64})"/;
   const policyMarker = /data-rustok-admin-document-policy-binding="([a-f0-9]{64})"/;
   const policyPath = "/api/fn/admin/document-module-policy";
+  const readPath = "/api/fn/" + slug + "/admin/document-records";
+  const readMarker = /data-rustok-admin-document-read-binding="([a-f0-9]{64})"/;
+  const dataMarker = "data-rustok-admin-document-data";
   const anonymousDocument = await page.request.get(route, { headers: navigationHeaders });
   expect(anonymousDocument.status()).toBe(200);
   const anonymousHtml = await anonymousDocument.text();
   expect(anonymousHtml).not.toMatch(marker);
   expect(anonymousHtml).not.toMatch(policyMarker);
+  expect(anonymousHtml).not.toMatch(readMarker);
+  expect(anonymousHtml).not.toContain(primaryTitle);
   expect(await cookie()).toBeUndefined();
 
   let bffReceipt: Promise<NativeReceipt> | undefined;
@@ -271,6 +276,8 @@ test("embedded native document authority, active Auth projection, guest hydratio
     const excludedHtml = await excluded.text();
     expect(excludedHtml).not.toMatch(marker);
     expect(excludedHtml).not.toMatch(policyMarker);
+    expect(excludedHtml).not.toMatch(readMarker);
+    expect(excludedHtml).not.toContain(primaryTitle);
     expect(excluded.headersArray().filter(h => h.name.toLowerCase() === "set-cookie").some(h => h.value.startsWith(cookieName + "="))).toBe(false);
     expect((await cookie())?.value === before!.value).toBe(true);
   }
@@ -285,6 +292,8 @@ test("embedded native document authority, active Auth projection, guest hydratio
     const refusedHtml = await refused.text();
     expect(refusedHtml).not.toMatch(marker);
     expect(refusedHtml).not.toMatch(policyMarker);
+    expect(refusedHtml).not.toMatch(readMarker);
+    expect(refusedHtml).not.toContain(primaryTitle);
     expect(refused.headersArray().filter(h => h.name.toLowerCase() === "set-cookie").some(h => h.value.startsWith(cookieName + "="))).toBe(false);
     expect((await cookie())?.value === before!.value).toBe(true);
   }
@@ -293,44 +302,104 @@ test("embedded native document authority, active Auth projection, guest hydratio
   expect((await excludedHead.body()).length).toBe(0);
   expect((await cookie())?.value === before!.value).toBe(true);
 
-  // The explicitly admitted document runs the canonical cookie exchange and
-  // then native request authority. Only the opaque comparison marker can
-  // cross the server boundary; the record handoff is a separate step.
+  // Only the exact declared owner child route participates today. Query
+  // documents still use the independently authenticated deferred shell.
+  const queryDocument = await page.request.get(route + "?page=1", { headers: navigationHeaders });
+  expect(queryDocument.ok()).toBe(true);
+  const queryHtml = await queryDocument.text();
+  expect(queryHtml).toContain('data-rustok-admin-hydrate="deferred"');
+  expect(queryHtml).not.toMatch(readMarker);
+  expect(queryHtml).not.toContain(primaryTitle);
+
+  // The admitted document renders the actual owner view inside the
+  // canonical request. Its private, inert HTML is not interactive until
+  // the browser independently verifies Auth, Modules and the exact read.
   const protectedDocument = await page.request.get(route, { headers: navigationHeaders });
   expect(protectedDocument.ok()).toBe(true);
   const html = await protectedDocument.text();
-  expect(html).toContain('data-rustok-admin-hydrate="deferred"');
+  expect(html).toContain('data-rustok-admin-hydrate="protected"');
   expect(marker.test(html)).toBe(true);
   expect(policyMarker.test(html)).toBe(true);
+  expect(readMarker.test(html)).toBe(true);
   const rotated = await cookie();
   expect(rotated).toBeDefined();
   expect(rotated!.httpOnly).toBe(true);
   expect(rotated!.value !== before!.value).toBe(true);
   expect(protectedDocument.headersArray().filter(h => h.name.toLowerCase() === "set-cookie" && h.value.startsWith(cookieName + "="))).toHaveLength(1);
-  // Do not leak the credential, retry seed, bearer or user projection.
+  // Do not serialize credentials, retry seed, bearer or raw Auth snapshot.
+  // The authorized account name/email in the real shell is normal UI.
   for (const secret of rotated!.value.split(".").slice(1)) {
     expect(html.includes(secret)).toBe(false);
   }
-  expect(html).not.toContain(primaryTitle);
+  expect(html).toContain(primaryTitle);
   expect(html).not.toContain(token);
   expect(html).not.toContain(password);
-  expect(html).not.toContain(email);
   expect(html).not.toMatch(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/);
   expect(protectedDocument.headers()["cache-control"]).toContain("no-store");
 
   const refreshRequests = () => native.filter(path => path === "/api/fn/auth/refresh-token").length;
   const beforeRestore = refreshRequests();
-  const firstPolicyResponse = page.waitForResponse(response => new URL(response.url()).pathname === policyPath);
-  const navigation = await page.goto(route);
-  expect(navigation?.status()).toBe(200);
-  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-binding", /^[a-f0-9]{64}$/);
-  expect(await page.locator("body").getAttribute("data-rustok-admin-document-binding")).not.toBe(html.match(marker)?.[1]);
-  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-policy-binding", /^[a-f0-9]{64}$/);
-  expect(await page.locator("body").getAttribute("data-rustok-admin-document-policy-binding")).not.toBe(html.match(policyMarker)?.[1]);
-  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrated", "true");
-  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-auth", "admitted");
-  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-policy", "matched");
-  const policyResponse = await firstPolicyResponse;
+  const ordinaryBefore = native.filter(path => path.endsWith("/admin/records")).length;
+  const readBefore = native.filter(path => path === readPath).length;
+  const policyBefore = native.filter(path => path === policyPath).length;
+  let resumeFirst!: () => void;
+  const firstAssets = new Promise<void>(resolve => { resumeFirst = resolve; });
+  await page.route("**/admin/pkg/**", async route => { await firstAssets; await route.continue(); });
+  let firstPolicyResponse: Response | undefined;
+  let firstReadResponse: Response | undefined;
+  const captureFirstReads = (response: Response) => {
+    const path = new URL(response.url()).pathname;
+    if (path === policyPath) firstPolicyResponse ??= response;
+    if (path === readPath) firstReadResponse ??= response;
+  };
+  page.on("response", captureFirstReads);
+  let initial: {projection: {binding: string; value: {items: RecordView[]; total: number}}};
+  try {
+    const navigation = await page.goto(route, { waitUntil: "commit" });
+    expect(navigation?.status()).toBe(200);
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrate", "protected");
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-binding", /^[a-f0-9]{64}$/);
+    expect(await page.locator("body").getAttribute("data-rustok-admin-document-binding")).not.toBe(html.match(marker)?.[1]);
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-policy-binding", /^[a-f0-9]{64}$/);
+    expect(await page.locator("body").getAttribute("data-rustok-admin-document-policy-binding")).not.toBe(html.match(policyMarker)?.[1]);
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-read-binding", /^[a-f0-9]{64}$/);
+    await expect(page.locator("[data-rustok-admin-bootstrap]")).toHaveAttribute("inert", "");
+    await expect(page.locator("[data-rustok-admin-bootstrap]")).toBeHidden();
+    initial = JSON.parse((await page.locator("body").getAttribute(dataMarker))!);
+    expect(initial.projection.value.items[0].title).toBe(primaryTitle);
+    expect(initial.projection.binding).toBe(await page.locator("body").getAttribute("data-rustok-admin-document-read-binding"));
+    // Retain a reference to the actual SSR title node, not an outer
+    // placeholder or a newly mounted component.
+    await expect(page.getByText(primaryTitle, { exact: true })).toHaveCount(1, {timeout: 10000});
+    await page.getByText(primaryTitle, { exact: true }).evaluate(element => { (window as any).__protectedRecordNode = element; }, undefined, {timeout: 10000});
+    resumeFirst();
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrated", "true", {timeout: 30000});
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-auth", "admitted");
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-policy", "matched");
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-read", "matched");
+    expect(await page.locator("body").getAttribute(dataMarker)).toBeNull();
+    await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
+    expect(await page.getByText(primaryTitle, { exact: true }).evaluate(element => element === (window as any).__protectedRecordNode)).toBe(true);
+    expect(native.filter(path => path.endsWith("/admin/records")).length).toBe(ordinaryBefore);
+    expect(native.filter(path => path === readPath).length - readBefore).toBe(1);
+    expect(native.filter(path => path === policyPath).length - policyBefore).toBe(2);
+    console.log("Hydrated the exact original protected record DOM after Auth, Modules and owner read comparison");
+  } catch (error) {
+    console.log("Protected bootstrap diagnostics:", await page.locator("body").evaluate(body => ({
+      hydration: body.getAttribute("data-rustok-admin-hydration"),
+      auth: body.getAttribute("data-rustok-admin-document-auth"),
+      policy: body.getAttribute("data-rustok-admin-document-policy"),
+      read: body.getAttribute("data-rustok-admin-document-read"),
+      text: body.innerText.slice(0, 1000),
+    })).catch(() => null), browserErrors);
+    throw error;
+  } finally {
+    resumeFirst();
+    await page.unroute("**/admin/pkg/**");
+    page.off("response", captureFirstReads);
+  }
+  expect(firstPolicyResponse).toBeDefined();
+  const policyResponse = firstPolicyResponse!;
   expect(policyResponse.ok()).toBe(true);
   expect(policyResponse.headers()["cache-control"]).toContain("no-store");
   const policy = await policyResponse.json() as { binding: string; enabledModuleSlugs: string[] };
@@ -338,12 +407,22 @@ test("embedded native document authority, active Auth projection, guest hydratio
   expect(policy.binding).toBe(await page.locator("body").getAttribute("data-rustok-admin-document-policy-binding"));
   expect(policy.enabledModuleSlugs).toContain(slug);
   expect(policy.enabledModuleSlugs).toEqual([...new Set(policy.enabledModuleSlugs)].sort());
+  expect(firstReadResponse).toBeDefined();
+  const readResponse = firstReadResponse!;
+  expect(readResponse.ok()).toBe(true);
+  expect(readResponse.headers()["cache-control"]).toContain("no-store");
+  expect(await readResponse.json()).toEqual(initial!.projection);
   // Ambient cookies are not authority for this explicit native API.
   const refusedPolicy = await page.request.post(policyPath, {
     form: { nonce: "untrusted-document" },
     headers: { "Sec-Fetch-Site": "same-origin", Accept: "application/json" },
   });
   expect(refusedPolicy.ok()).toBe(false);
+  const refusedRead = await page.request.post(readPath, {
+    data: { nonce: "untrusted-document", input: { page: 1, order: "NEWEST_FIRST" }, locale: "en" },
+    headers: { "Sec-Fetch-Site": "same-origin", Accept: "application/json" },
+  });
+  expect(refusedRead.ok()).toBe(false);
   const malformedPolicy = await page.request.post(policyPath, {
     form: { nonce: "x".repeat(257) },
     headers: {
@@ -354,7 +433,51 @@ test("embedded native document authority, active Auth projection, guest hydratio
   expect(malformedPolicy.ok()).toBe(false);
   await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
   expect(refreshRequests() - beforeRestore).toBe(1);
-  expect(native.some(path => path.endsWith("/admin/records"))).toBe(true);
+  expect(native.some(path => path === readPath)).toBe(true);
+
+  // Subsequent interactive queries must leave the one-shot initial seed
+  // behind, even if the operator returns to the original filter.
+  const beforeFilters = native.filter(path => path.endsWith("/admin/records")).length;
+  await page.getByPlaceholder("Search titles").fill("never-matches-scaffold");
+  await page.getByRole("button", { name: "Apply filters", exact: true }).click();
+  await expect(page.getByText("No records found", { exact: true })).toBeVisible();
+  await expect(page.getByText(primaryTitle, { exact: true })).toHaveCount(0);
+  await page.getByPlaceholder("Search titles").fill("");
+  await page.getByRole("button", { name: "Apply filters", exact: true }).click();
+  await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
+  expect(native.filter(path => path.endsWith("/admin/records")).length - beforeFilters).toBeGreaterThanOrEqual(2);
+  expect(await page.getByText(primaryTitle, { exact: true }).evaluate(element => element !== (window as any).__protectedRecordNode)).toBe(true);
+
+  // A matching owner marker alone does not permit reuse of unrelated
+  // serialized resource data. Corrupt only the initial wire value in this
+  // test (not the owner), then release the bundle.
+  let resumeTampered!: () => void;
+  const pendingTampered = new Promise<void>(resolve => { resumeTampered = resolve; });
+  await page.route("**/admin/pkg/**", async route => { await pendingTampered; await route.continue(); });
+  try {
+    const response = await page.goto(route, { waitUntil: "commit" });
+    expect(response?.status()).toBe(200);
+    await page.getByText(primaryTitle, { exact: true }).evaluate(element => { (window as any).__tamperedNode = element; });
+    await page.evaluate(attribute => {
+      const initial = JSON.parse(document.body.getAttribute(attribute)!);
+      initial.projection.value.items[0].title = "Tampered initial serialized title";
+      document.body.setAttribute(attribute, JSON.stringify(initial));
+    }, dataMarker);
+    resumeTampered();
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-mounted", "fresh");
+    await expect(page.locator("body")).not.toHaveAttribute("data-rustok-admin-hydrated", "true");
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-read", "retired");
+    await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => !(window as any).__tamperedNode.isConnected)).toBe(true);
+    expect(await page.locator("body").getAttribute(dataMarker)).toBeNull();
+    await expect(page.getByText("Tampered initial serialized title", { exact: true })).toHaveCount(0);
+  } finally {
+    resumeTampered();
+    await page.unroute("**/admin/pkg/**");
+  }
+  await page.reload();
+  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-read", "matched");
+  await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
 
   // The actual SSR marker was issued for the preceding direct lineage.
   // Pause the browser's bundle, replace only the HttpOnly cookie through
@@ -369,6 +492,8 @@ test("embedded native document authority, active Auth projection, guest hydratio
     expect(stale?.status()).toBe(200);
     await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-binding", /^[a-f0-9]{64}$/);
     const staleMarker = await page.locator("body").getAttribute("data-rustok-admin-document-binding");
+    await page.getByText(primaryTitle, { exact: true }).evaluate(element => { (window as any).__staleRecordNode = element; });
+    const beforeReplacementDocumentReads = native.filter(path => path === readPath).length;
     await expect(page.locator("body")).not.toHaveAttribute("data-rustok-admin-hydrated", "true");
     const replacement = await page.request.post("/api/fn/auth/sign-in", {
       form: { email, password, tenant },
@@ -383,12 +508,16 @@ test("embedded native document authority, active Auth projection, guest hydratio
     const beforeReplacementReads = native.filter(path => path.endsWith("/admin/records")).length;
     const beforeReplacementPolicyReads = native.filter(path => path === policyPath).length;
     resume();
-    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrated", "true");
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-mounted", "fresh");
+    await expect(page.locator("body")).not.toHaveAttribute("data-rustok-admin-hydrated", "true");
     await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-auth", "retired");
     await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
     expect(refreshRequests() - beforeReplacementRestore).toBe(1);
     expect(native.filter(path => path.endsWith("/admin/records")).length > beforeReplacementReads).toBe(true);
     expect(native.filter(path => path === policyPath).length).toBe(beforeReplacementPolicyReads);
+    expect(native.filter(path => path === readPath).length).toBe(beforeReplacementDocumentReads);
+    expect(await page.evaluate(() => !(window as any).__staleRecordNode.isConnected)).toBe(true);
+    expect(await page.locator("body").getAttribute(dataMarker)).toBeNull();
     await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-policy", "retired");
     expect(await page.locator("body").getAttribute("data-rustok-admin-document-binding")).toBe(staleMarker);
     await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-auth", "retired");
@@ -445,6 +574,33 @@ test("embedded native document authority, active Auth projection, guest hydratio
   await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
   console.log("Document policy refused disable/re-enable with the same enabled set, then matched only a new document");
 
+  // The policy must remain the same across the independently authorized
+  // owner read, not only before it. Let the real owner answer, change its
+  // policy and restore the enabled set, then release that exact answer.
+  const beforeBracketedPolicy = native.filter(path => path === policyPath).length;
+  const beforeBracketedRead = native.filter(path => path === readPath).length;
+  await page.route("**" + readPath, async intercepted => {
+    const response = await intercepted.fetch();
+    expect(response.ok()).toBe(true);
+    await toggle(false);
+    await toggle(true);
+    await intercepted.fulfill({ response });
+  });
+  try {
+    await page.reload();
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-mounted", "fresh");
+    await expect(page.locator("body")).not.toHaveAttribute("data-rustok-admin-hydrated", "true");
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-policy", "retired");
+    await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
+    expect(native.filter(path => path === policyPath).length - beforeBracketedPolicy).toBe(2);
+    expect(native.filter(path => path === readPath).length - beforeBracketedRead).toBe(1);
+  } finally {
+    await page.unroute("**" + readPath);
+  }
+  await page.reload();
+  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-read", "matched");
+  await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
+
   // A refused comparison is terminal for this document, not for fresh
   // authorized native reads. Removing the fault may not replay the old
   // document's observation.
@@ -462,6 +618,51 @@ test("embedded native document authority, active Auth projection, guest hydratio
   await page.reload();
   await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-policy", "matched");
   await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
+  // Same verified actor and policy, a different actual owner revision
+  // before the bundle runs. The previously rendered protected node and
+  // serialized projection must be discarded, not silently hydrated.
+  const intermediateTitle = "Scaffold Hydration Concurrent Edit";
+  let resumeData!: () => void;
+  const pendingDataAssets = new Promise<void>(resolve => { resumeData = resolve; });
+  await page.route("**/admin/pkg/**", async route => { await pendingDataAssets; await route.continue(); });
+  try {
+    const stale = await page.goto(route, { waitUntil: "commit" });
+    expect(stale?.status()).toBe(200);
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrate", "protected");
+    await page.getByText(primaryTitle, { exact: true }).evaluate(element => { (window as any).__staleReadNode = element; });
+    const staleRead = await page.locator("body").getAttribute("data-rustok-admin-document-read-binding");
+    const beforeRead = native.filter(path => path === readPath).length;
+    record = await write("save_admin_record_title", "scaffoldMatrixLocalizedSaveAdminRecordTitle", {
+      id: record.id, expectedRevision: record.revision, input: { locale: "en", title: intermediateTitle },
+    });
+    const freshReadResponse = page.waitForResponse(response => new URL(response.url()).pathname === readPath);
+    resumeData();
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-mounted", "fresh");
+    await expect(page.locator("body")).not.toHaveAttribute("data-rustok-admin-hydrated", "true");
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-read", "retired");
+    await expect(page.getByText(intermediateTitle, { exact: true })).toBeVisible();
+    await expect(page.getByText(primaryTitle, { exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => !(window as any).__staleReadNode.isConnected)).toBe(true);
+    expect(await page.locator("body").getAttribute(dataMarker)).toBeNull();
+    const freshResponse = await freshReadResponse;
+    expect(freshResponse.ok()).toBe(true);
+    const fresh = await freshResponse.json() as typeof initial.projection;
+    expect(fresh.binding).not.toBe(staleRead);
+    expect(fresh.value.items[0].title).toBe(intermediateTitle);
+    expect(native.filter(path => path === readPath).length - beforeRead).toBe(1);
+  } finally {
+    resumeData();
+    await page.unroute("**/admin/pkg/**");
+  }
+  record = await write("save_admin_record_title", "scaffoldMatrixLocalizedSaveAdminRecordTitle", {
+    id: record.id, expectedRevision: record.revision, input: { locale: "en", title: primaryTitle },
+  });
+  await page.reload();
+  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-read", "matched");
+  await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrated", "true");
+  await expect(page.getByText(primaryTitle, { exact: true })).toBeVisible();
+  console.log("Changed owner read discarded the old protected DOM; a new document hydrated correctly");
+
   await page.getByRole("button", { name: "Edit " + primaryTitle, exact: true }).click();
   await expect(page.getByLabel("Title", { exact: true })).toHaveValue(primaryTitle);
   await page.getByLabel("Title", { exact: true }).fill(revisedTitle);
@@ -502,8 +703,9 @@ test("embedded native document authority, active Auth projection, guest hydratio
   const revokedHtml = await revoked.text();
   expect(revokedHtml).not.toMatch(marker);
   expect(revokedHtml).not.toMatch(policyMarker);
+  expect(revokedHtml).not.toMatch(readMarker);
   expect(revokedHtml).not.toContain(revisedTitle);
   expect(revoked.headersArray().filter(h => h.name.toLowerCase() === "set-cookie").some(h => h.value.startsWith(cookieName + "="))).toBe(false);
   expect(browserErrors).toEqual([]);
-  console.log("Native SSR authority, independent browser marker admission and terminal retirement verified; protected data deliberately deferred");
+  console.log("Native protected SSR, identity-preserving hydration, and terminal stale-document retirement verified");
 });

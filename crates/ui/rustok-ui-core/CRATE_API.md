@@ -71,3 +71,14 @@ evidence; sanitizing a nested selection is not permission to rotate an unresolve
 - **Boundary Rules**:
   - UI framework adapters must only wrap or bind these models to framework signals/hooks.
   - No database, server, or transport dependencies.
+
+
+### Protected Admin document composition
+
+`admin_document::UiAdminDocumentRead` describes an explicitly declared
+module-owned prepared read. `UiAdminDocumentData` carries the exact route
+and opaque typed owner projection; `UiAdminDocumentSeed` is a one-shot,
+exact-route typed handoff, refusing malformed or mismatched projections,
+and records actual consumption. These are comparison/context contracts,
+not authorization. The host independently verifies Auth, policy and the
+owner read before supplying the browser seed.

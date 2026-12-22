@@ -48,6 +48,31 @@ fn optional_shell_links_round_trip_without_changing_empty_manifests() {
 }
 
 #[test]
+fn protected_document_declaration_is_an_explicit_optional_owner_surface() {
+    use crate::types::ModuleUiProvides;
+    let empty = toml::to_string(&ModuleUiProvides::default()).unwrap();
+    assert!(!empty.contains("protected_document_subpath"));
+    let declared: ModuleUiProvides = toml::from_str(
+        r#"
+protected_document_subpath = "records"
+[[child_pages]]
+subpath = "records"
+title = "Records"
+nav_label = "Records"
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        declared.protected_document_subpath.as_deref(),
+        Some("records")
+    );
+    assert_eq!(
+        toml::from_str::<ModuleUiProvides>(&toml::to_string(&declared).unwrap()).unwrap(),
+        declared
+    );
+}
+
+#[test]
 fn rejects_retired_connectors_instead_of_interpreting_them_as_modules() {
     for slug in [
         "ai_order_connector",

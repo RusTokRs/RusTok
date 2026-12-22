@@ -515,10 +515,14 @@ separately; that is transport evidence, not proof of hydration.
 
 The existing embedded CSR profile remains the release selection. The
 explicit experimental host feature `embed-admin-hydrate` uses the real
-server-rendered login route and a non-secret bootstrap for other document
-routes. It binds that DOM via the library's exported `hydrate` entrypoint;
-protected content mounts only after native browser Auth verifies the
-session. This does not claim authenticated record SSR.
+server-rendered login route and the exact declared generated `records`
+child URL with no query string. The owner route must explicitly export its
+document read via manifest metadata. The host prepares the native owner
+projection under admitted request authority, and keeps protected HTML
+hidden/inert until independent browser Auth, Modules and owner data
+comparison (including a second Modules observation) succeeds. Other
+documents retain the non-secret deferred shell. A refused comparison
+discards the old HTML and mounts fresh rather than claiming hydration.
 
 Reuse the generated owner and selected Content/admin-only manifest from
 the embedded CSR procedure. Build the client library (not the CSR binary)
@@ -545,8 +549,13 @@ python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
 
 The browser delays the hydration bundle, inspects the actual response's
 CSP nonce and server-rendered login input, and checks that the same DOM
-element survives hydration. The native browser session and generated owner
-operation must then use the real host, without direct owner GraphQL fallback.
+element survives hydration. The owner-route scenario also retains the
+actual server-rendered protected record node and compares its original
+projection with the independently authorized native response. It refuses
+replaced Auth, policy ABA before/during comparison, altered serialized
+data, and a changed owner revision; discarded DOM is not hydrated.
+Subsequent native reads and mutations use the real host without direct
+owner GraphQL fallback.
 The server must work from a cold start without a preliminary server-function
 call. Production hydration release packaging remains outside this fixture.
 

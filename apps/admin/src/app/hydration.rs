@@ -1,15 +1,17 @@
 //! Explicit browser hydration bootstrap for the embedded Admin profile.
 //!
-//! Only the guest login document renders the actual App before authentication.
-//! Other routes begin with the same non-secret loading view on both sides.
-//! The existing Auth provider must verify the browser session before any
-//! protected module is mounted. A server snapshot is deliberately not copied
-//! into the browser hydration payload.
+//! Guest login and explicitly prepared protected documents render the normal
+//! App. Protected HTML stays inert/hidden until independent Auth, policy and
+//! owner-data comparison; other routes retain the non-secret deferred shell.
+//! A server Auth snapshot is never copied into the browser payload.
 use leptos::prelude::*;
 use leptos_ui_routing::AdminRouteMount;
 use rustok_ui_transport::UiTransportPath;
 
 use crate::{Locale, app::App};
+mod protected_document;
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+pub(crate) use protected_document::begin as begin_protected_document;
 
 #[derive(Clone, Copy)]
 pub struct InitialLocale(pub Locale);
@@ -17,6 +19,7 @@ pub struct InitialLocale(pub Locale);
 #[component]
 pub fn HydrationApp(
     login_document: bool,
+    #[prop(default = false)] protected_document: bool,
     locale: Locale,
     #[prop(optional_no_strip)] document_binding: Option<String>,
     #[prop(optional_no_strip)] policy_binding: Option<String>,
@@ -26,7 +29,10 @@ pub fn HydrationApp(
     provide_context(UiTransportPath::NativeServer);
 
     #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
-    if !login_document && let Some(marker) = document_binding.as_deref() {
+    if !login_document
+        && !protected_document
+        && let Some(marker) = document_binding.as_deref()
+    {
         use rustok_auth_ui::ui::leptos::{
             DocumentAuthHandoff, DocumentAuthHandoffStatus, provide_auth_context,
         };
@@ -68,7 +74,7 @@ pub fn HydrationApp(
     #[cfg(not(all(feature = "hydrate", target_arch = "wasm32")))]
     let _ = (document_binding, policy_binding);
 
-    let ready = RwSignal::new(login_document);
+    let ready = RwSignal::new(login_document || protected_document);
     let interactive = RwSignal::new(false);
     #[cfg(target_arch = "wasm32")]
     // The first browser render must match the server's non-secret shell.
@@ -80,7 +86,8 @@ pub fn HydrationApp(
     });
 
     view! {
-        <div data-rustok-admin-bootstrap="true" inert=move || login_document && !interactive.get()>
+        <div data-rustok-admin-bootstrap="true" hidden=move || protected_document && !interactive.get()
+            inert=move || (login_document || protected_document) && !interactive.get()>
             <Show when=move || ready.get() fallback=move || {
                 let text = crate::i18n::t(Some(locale.as_str()), "app.auth.checking", "Checking your session…");
                 view! { <main role="status">{text}</main> }
@@ -253,6 +260,15 @@ pub async fn render_document(mut request: axum::extract::Request) -> axum::respo
         return (StatusCode::BAD_REQUEST, "Invalid Admin document address").into_response();
     };
     *request.uri_mut() = uri;
+    let (parts, body) = request.into_parts();
+    let prepared = match admitted.as_ref() {
+        Some(admitted) if !login_document => {
+            protected_document::prepare(&parts, admitted, &nonce).await
+        }
+        _ => None,
+    };
+    let request = axum::extract::Request::from_parts(parts, body);
+    let render_prepared = prepared.clone();
     let options = LeptosOptions::builder()
         .output_name("rustok-admin")
         .site_pkg_dir("pkg")
@@ -267,13 +283,25 @@ pub async fn render_document(mut request: axum::extract::Request) -> axum::respo
                     provide_context(registry);
                 }
                 // The exact cookie projection has been independently admitted
-                // through the existing native HTTP authority. Only the opaque
-                // comparison marker is emitted; the protected DOM remains
-                // deferred until its separate data/revision handoff is ready.
+                // through the existing native HTTP authority. Release a
+                // prepared owner view only under the very same Auth marker
+                // and exact policy projection. Other routes stay deferred.
                 let auth = rustok_auth_ui::ui::leptos::provide_auth_context(None);
                 if let Some(binding) = auth.document_binding(nonce.as_str()) {
-                    provide_context(binding);
+                    provide_context(binding.clone());
                     if let Some(policy) = admitted.policy {
+                        if let Some(prepared) = render_prepared
+                            .clone()
+                            .filter(|prepared| prepared.auth_binding == binding.as_str())
+                        {
+                            provide_context(prepared.seed.clone());
+                            provide_context(
+                                crate::app::providers::enabled_modules::InitialDocumentPolicy::new(
+                                    &policy,
+                                ),
+                            );
+                            provide_context(prepared);
+                        }
                         provide_context(policy);
                     }
                 }
@@ -285,6 +313,18 @@ pub async fn render_document(mut request: axum::extract::Request) -> axum::respo
         move || hydration_shell(options.clone(), login_document),
     );
     let mut response = render(request).await;
+    if prepared
+        .as_ref()
+        .is_some_and(|prepared| !prepared.seed.was_consumed())
+    {
+        // This is a host/owner integration refusal, never authority to
+        // release prepared data with a different rendered view.
+        response = (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Prepared Admin document unavailable",
+        )
+            .into_response();
+    }
     mark_private(&mut response);
     if head {
         *response.body_mut() = axum::body::Body::empty();
@@ -296,8 +336,20 @@ pub async fn render_document(mut request: axum::extract::Request) -> axum::respo
 fn hydration_shell(options: LeptosOptions, login_document: bool) -> impl IntoView {
     // The SSR/bootstrap locale must not be inferred from browser-only storage.
     // The preference provider reapplies the browser preference after hydration.
-    let locale = Locale::En;
-    let mode = if login_document { "login" } else { "deferred" };
+    let prepared = use_context::<protected_document::PreparedDocument>();
+    let protected_document = prepared.is_some();
+    let locale = prepared
+        .as_ref()
+        .map_or(Locale::En, |prepared| prepared.locale);
+    let mode = if login_document {
+        "login"
+    } else if protected_document {
+        "protected"
+    } else {
+        "deferred"
+    };
+    let data = prepared.as_ref().map(|prepared| prepared.encoded.clone());
+    let read_binding = prepared.map(|prepared| prepared.read_binding);
     let binding = use_context::<rustok_auth_ui::ui::leptos::DocumentAuthBinding>()
         .map(|binding| binding.as_str().to_owned());
     let policy_binding = use_context::<rustok_api::module_policy::ModuleDocumentPolicyProjection>()
@@ -313,8 +365,9 @@ fn hydration_shell(options: LeptosOptions, login_document: bool) -> impl IntoVie
                 <script type="module" src="/richtext/frame/leptos-adapter.mjs"></script>
                 <HydrationScripts options=options root="/admin"/>
             </head>
-            <body data-rustok-admin-hydrate=mode data-rustok-admin-document-binding=binding data-rustok-admin-document-policy-binding=policy_binding>
-                <HydrationApp login_document=login_document locale=locale/>
+            <body data-rustok-admin-hydrate=mode data-rustok-admin-document-binding=binding data-rustok-admin-document-policy-binding=policy_binding
+                data-rustok-admin-document-read-binding=read_binding data-rustok-admin-document-data=data>
+                <HydrationApp login_document=login_document protected_document=protected_document locale=locale/>
             </body>
         </html>
     }

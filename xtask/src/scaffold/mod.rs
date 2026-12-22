@@ -941,6 +941,15 @@ mod tests {
         assert!(!register.contains("access:"));
         let leptos = module_dir.join("admin/src/ui/leptos");
         let leptos_root = planned(&leptos.join("mod.rs"));
+        assert_eq!(ui["protected_document_subpath"].as_str(), Some("records"));
+        assert!(
+            planned(&module_dir.join("admin/src/lib.rs"))
+                .contains("pub use transport::read_admin_document;")
+        );
+        assert!(
+            planned(&module_dir.join("admin/src/transport/mod.rs"))
+                .contains("pub fn read_admin_document(")
+        );
         let children = ui["child_pages"].as_array().unwrap();
         assert_eq!(children.len(), 3);
         for (page, (subpath, key)) in children.iter().zip([

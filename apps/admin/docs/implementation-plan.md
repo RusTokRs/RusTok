@@ -137,11 +137,11 @@ display text or lifecycle correlation.
 
 - The opt-in embedded hydration bootstrap now has a live PostgreSQL browser
   check for guest SSR DOM reuse, the existing CSP nonce, native Auth,
-  generated record operations and policy disable/recovery. The protected
-  SSR document deliberately renders only a non-secret loading shell until
-  browser session verification. Before promoting this profile to the
-  default release, implement authenticated SSR data handoff without
-  serializing credentials or granting stale client authority. The Auth-owned
+  generated record operations and policy disable/recovery. The initial
+  protected document deliberately deferred owner content while the browser
+  verified the session. The registered protected owner route now prepares
+  authenticated SSR data without serializing credentials or granting stale
+  client authority; release promotion still requires mounted acceptance. The Auth-owned
   document binding now compares a fresh independently restored projection with
   the server's non-secret per-document marker and retires the local admission
   on a generation or projection mismatch. The selected embedded mounted
@@ -149,8 +149,8 @@ display text or lifecycle correlation.
   and reuses canonical native HTTP admission before exposing the
   request-scoped snapshot/runtime to SSR. The authenticated marker is
   emitted only from an exact matching projection. The entire document is
-  buffered and the same scope revalidated before release. Actual protected
-  owner content remains deferred. The shared native read scope now
+  buffered and the same scope revalidated before release. Protected
+  owner content was initially deferred. The shared native read scope now
   wraps the generated record/list/settings and host navigation reads,
   restoring and revalidating the originally admitted request for
   asynchronously spawned resources. Mounted protected SSR owner content,
@@ -164,16 +164,22 @@ display text or lifecycle correlation.
   generated-owner operations remain green. The owner-policy comparison now
   uses the exact uncached Modules decision and durable continuity, bound to
   the tenant and document nonce; the independently restored browser reads
-  this through the native direct-session endpoint once. Any mismatch or
+  this through the native direct-session endpoint (once for deferred
+  shells; before and after the protected data comparison for the selected route). Any mismatch or
   unavailable response retires the handoff while fresh interactive owner
   reads remain independent. The generated native list/detail comparison
   contract now binds the trusted document scope, complete typed request
   and exact ordered owner response; an independently admitted native read
   must match the initial marker and canonical serialized value. Actual
-  mounted protected SSR data reuse still requires the host to consume
-  those Auth/Modules/owner observations, discard mismatched initial DOM
-  and serialized resources, and genuinely hydrate an eligible protected
-  page. Then verify release assets and retry/replica behavior.
+  mounted protected SSR uses an explicit declared owner child URL (no
+  query string in this first profile), a pre-read under the original
+  native scope and one-shot policy/read seeds in the normal App. The
+  browser brackets its independently authorized read with Modules
+  comparison after Auth restore, discards mismatched HTML and serialized
+  data, or genuinely hydrates the original protected view. Other routes
+  remain deferred. Verify mounted DOM identity and terminal retirement
+  against the live owner; then verify release assets and retry/replica
+  behavior.
   Keep the scriptless standalone and CSR paths independently available.
 
 - Complete standalone SSR delivery of native Search document execution and

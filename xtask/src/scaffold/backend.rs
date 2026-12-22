@@ -171,6 +171,7 @@ leptos_crate = "{crate_name}-admin"
 next_package = "@rustok/{route}-admin"
 route_segment = "{route}"
 nav_label = {title_toml}
+protected_document_subpath = "records"
 
 [provides.admin_ui.i18n]
 default_locale = "en"

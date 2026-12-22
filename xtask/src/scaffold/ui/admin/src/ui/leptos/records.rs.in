@@ -1,12 +1,12 @@
 use leptos::prelude::*;
 use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
-use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_current_user, use_tenant, use_token};
 use rustok_ui_leptos::{Alert, Button, Spinner};
 use uuid::Uuid;
 
 use crate::core::list;
 use crate::i18n::t;
-use crate::model::{Principal, Rejection, RequestFailure};
+use crate::model::{Principal, RecordFilter, RecordPage, Rejection, RequestFailure};
 use crate::transport::{AdminClient, selected_path};
 
 use super::{editor::RecordEditor, list_filters::RecordFilters, table::RecordTable};
@@ -15,6 +15,91 @@ use super::{editor::RecordEditor, list_filters::RecordFilters, table::RecordTabl
 struct EditorSelection {
     principal: Principal,
     record_id: Option<Uuid>,
+}
+
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct PageReadKey {
+    principal: Principal,
+    filter: RecordFilter,
+    locale: Option<String>,
+    scope_generation: u64,
+    scope_ready: bool,
+    refresh: u64,
+}
+
+type PageResult = Result<RecordPage, RequestFailure>;
+
+async fn read_page(key: PageReadKey, token: Option<String>, path: rustok_ui_transport::UiTransportPath) -> (PageReadKey, PageResult) {
+    let result = if key.scope_ready {
+        AdminClient::with_path(token, key.principal.tenant.clone(), path)
+            .list(key.filter.clone(), key.locale.clone()).await
+    } else {
+        Err(RequestFailure::Rejected(Rejection::Access))
+    };
+    (key, result)
+}
+
+/// The first page in a protected document is already the owner's exact
+/// admitted read. On the browser the host supplies it only after independent
+/// comparison. Do not construct a serializing SSR Resource for that value.
+fn page_read(
+    key: Memo<PageReadKey>,
+    token: Signal<Option<String>>,
+    path: rustok_ui_transport::UiTransportPath,
+) -> Signal<Option<PageResult>> {
+    let seed_context = use_context::<rustok_ui_core::admin_document::UiAdminDocumentSeed>();
+    let initial = seed_context.as_ref().and_then(|seed| {
+        let route = use_context::<rustok_ui_core::UiRouteContext>()?;
+        seed.take_for_route::<rustok_api::document_read::DocumentReadProjection<RecordPage>>(&route)
+            .map(|projection| projection.into_value())
+    });
+
+    #[cfg(feature = "ssr")]
+    if seed_context.is_some() {
+        let first = key.get_untracked();
+        let initial = initial.map(Ok).unwrap_or(Err(RequestFailure::Rejected(Rejection::Access)));
+        return Signal::derive(move || (first == key.get()).then_some(initial.clone()));
+    }
+
+    #[cfg(not(feature = "ssr"))]
+    if let Some(initial) = initial {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        let first = Arc::new((key.get_untracked(), Ok(initial)));
+        let active = Arc::new(AtomicBool::new(true));
+        let fetch_seed = first.clone();
+        let fetch_active = active.clone();
+        let resource = LocalResource::new(move || {
+            let current = key.get();
+            let token = token.get();
+            if current != fetch_seed.0 {
+                fetch_active.store(false, Ordering::Release);
+            }
+            let initial = fetch_active.load(Ordering::Acquire).then(|| fetch_seed.1.clone());
+            async move {
+                match initial {
+                    Some(value) => (current, value),
+                    None => read_page(current, token, path).await,
+                }
+            }
+        });
+        return Signal::derive(move || {
+            let current = key.get();
+            if current != first.0 {
+                active.store(false, Ordering::Release);
+            }
+            if active.load(Ordering::Acquire) {
+                Some(first.1.clone())
+            } else {
+                resource.get().filter(|(observed, _)| *observed == current).map(|(_, value)| value)
+            }
+        });
+    }
+
+    let resource = Resource::new(move || (key.get(), token.get()), move |(key, token)| read_page(key, token, path));
+    Signal::derive(move || {
+        let current = key.get();
+        resource.get().filter(|(observed, _)| *observed == current).map(|(_, value)| value)
+    })
 }
 
 #[component]
@@ -38,6 +123,7 @@ pub(super) fn RecordWorkspace(locale: Option<String>) -> impl IntoView {
     let apply_filters =
         Callback::new(move |write| query.with_value(|query| query.apply_query_write(write)));
     let token = use_token();
+    let auth = use_auth();
     let path = selected_path();
     let tenant = use_tenant();
     let user = use_current_user();
@@ -64,24 +150,15 @@ pub(super) fn RecordWorkspace(locale: Option<String>) -> impl IntoView {
         }
     });
     let editing = Signal::derive(move || selection.with(Option::is_some));
-    // Keep filters in core::list and fetch through the facade. Reuse this
-    // principal key when adding a read so stale results cannot cross tenants.
-    let page = Resource::new(
-        move || {
-            (
-                filter.get(),
-                token.get(),
-                principal.get(),
-                locale.get_value(),
-            )
-        },
-        move |(filter, token, principal, locale)| async move {
-            let result = AdminClient::with_path(token, principal.tenant.clone(), path)
-                .list(filter, locale)
-                .await;
-            (principal, result)
-        },
-    );
+    let refresh = RwSignal::new(0_u64);
+    let read_key = Memo::new(move |_| {
+        let scope = auth.client_scope();
+        PageReadKey {
+            principal: principal.get(), filter: filter.get(), locale: locale.get_value(),
+            scope_generation: scope.generation, scope_ready: scope.is_ready(), refresh: refresh.get(),
+        }
+    });
+    let page = page_read(read_key, token, path);
 
     let title = t(locale.get_value().as_deref(), "records-heading", "Records");
     let new_label = t(
@@ -123,7 +200,7 @@ pub(super) fn RecordWorkspace(locale: Option<String>) -> impl IntoView {
                 selection.get().filter(|open| open.principal == current).map(|selected| {
                     let on_changed = Callback::new(move |()| {
                         if principal.get_untracked() == current {
-                            page.refetch();
+                            refresh.update(|value| *value = value.wrapping_add(1));
                         }
                     });
                     view! { <RecordEditor id=selected.record_id ui_locale=locale.get_value() on_close=clear on_changed=on_changed /> }
@@ -132,8 +209,7 @@ pub(super) fn RecordWorkspace(locale: Option<String>) -> impl IntoView {
             <Suspense fallback=move || view! { <Spinner aria_label=loading.clone() /> }>
                 {move || {
                     let locale = locale.get_value();
-                    let current = principal.get();
-                    page.get().filter(|(owner, _)| *owner == current).map(|(_, page)| match page {
+                    page.get().map(|page| match page {
                         #[cfg(feature = "ssr")]
                         Ok(page) if standalone => view! {
                             <super::standalone::RecordTable page=page filter=filter.get_untracked() locale=locale />

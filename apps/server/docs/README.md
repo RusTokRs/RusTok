@@ -67,12 +67,17 @@ same owner port under `NativeReadScope`. It returns only the digest and
 canonical enabled slugs, never raw owner revisions or denial reasons. Cookie
 alone does not authorize that explicit API. Durable composition, lifecycle
 cursor and static-intent generation invalidate continuity even when the
-enabled set returns to its former value. No protected owner record rendering
-or browser reuse of SSR data is enabled yet. Generated owner list/detail adapters now have a
+enabled set returns to its former value. Generated owner list/detail adapters have a
 `NativeReadScope::observe_document_read` comparison contract that retains
 the exact successful owner read only under the original admitted scope.
-The host must still consume the bound owner projection alongside Auth and
-Modules observations for actual protected SSR rendering and hydration.
+The explicit protected document route registration now prepares an exact
+owner projection under that very scope before rendering the existing App
+with the admitted policy. Only the exact declared child URL without query
+participates; other routes use the deferred bootstrap. The complete
+response is still revalidated before release. Browser preflight compares
+Auth, policy, owner data and policy again before hydrating hidden/inert
+HTML, or discards it and mounts fresh. Actual mounted acceptance is
+recorded in the scaffolding plan.
 The host publishes the shared server-only
 `rustok_api::request::NativeReadAuthority` after canonical native POST
 admission or after exact embedded document projection admission. Leptos

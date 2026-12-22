@@ -70,6 +70,8 @@ struct LeptosUiContract {
     #[serde(default)]
     child_pages: Vec<AdminNestedPageContract>,
     #[serde(default)]
+    protected_document_subpath: Option<String>,
+    #[serde(default)]
     components: Vec<AdminUiComponentContract>,
 }
 
@@ -127,6 +129,7 @@ struct AdminUiEntry {
     nav_permissions_any: Option<Vec<String>>,
     has_settings: bool,
     child_pages: Vec<AdminChildPageEntry>,
+    protected_document_subpath: Option<String>,
     shell_links: Vec<ShellLinkContract>,
     components: Vec<AdminUiComponentEntry>,
 }
@@ -287,6 +290,14 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
             .nav_order
             .unwrap_or_else(|| default_nav_order(&slug));
         let has_settings = !package_manifest.settings.is_empty();
+        if let Some(path) = admin_ui.protected_document_subpath.as_deref() {
+            if path.is_empty()
+                || !path.split('/').all(valid_route_segment)
+                || !admin_ui.child_pages.iter().any(|page| page.subpath == path)
+            {
+                return Err(format!("module '{slug}' protected document subpath '{path}' is not an exact declared Admin child page").into());
+            }
+        }
         entries.push(AdminUiEntry {
             component_name: format!("{}Admin", pascal_case(&slug)),
             route_segment: admin_ui.route_segment.unwrap_or_else(|| slug.clone()),
@@ -297,6 +308,7 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
             nav_permissions_any: admin_ui.nav_permissions_any,
             shell_links: admin_ui.shell_links,
             has_settings,
+            protected_document_subpath: admin_ui.protected_document_subpath,
             child_pages: admin_ui
                 .child_pages
                 .into_iter()
@@ -595,7 +607,7 @@ fn render_admin_registry_codegen(
     } else {
         for entry in entries {
             out.push_str(&format!(
-                "    register_page(AdminPageRegistration {{ module_slug: {slug:?}, route_segment: {route_segment:?}, title: {title:?}, child_pages: {child_pages}, render: {page_fn} }});\n",
+                "    register_page(AdminPageRegistration {{ module_slug: {slug:?}, route_segment: {route_segment:?}, title: {title:?}, child_pages: {child_pages}, document: {document}, render: {page_fn} }});\n",
                 slug = entry.slug,
                 route_segment = entry.route_segment,
                 title = entry.nav_label,
@@ -604,6 +616,10 @@ fn render_admin_registry_codegen(
                 } else {
                     admin_child_pages_const_name(&entry.slug)
                 },
+                document = entry.protected_document_subpath.as_ref().map_or_else(
+                    || "None".to_owned(),
+                    |subpath| format!("Some(crate::app::modules::AdminDocumentRegistration {{ subpath: {subpath:?}, read: {}::read_admin_document }})", entry.crate_ident),
+                ),
                 page_fn = admin_page_render_fn_name(&entry.slug),
             ));
             for component in &entry.components {

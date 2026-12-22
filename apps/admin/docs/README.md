@@ -414,9 +414,10 @@ The explicit embedded hydration host accepts a server-side document
 snapshot only after the actual mounted fallback has run the tenant-bound
 Auth cookie exchange and the canonical native HTTP admission/revalidation
 (see [server document authority](../../server/docs/README.md#embedded-admin-native-document-authority)).
-The HTML receives only the per-document Auth and Modules comparison markers. Neither the
-server snapshot nor request bearer is serialized. The protected view is
-still deferred. The native module-navigation read and newly generated
+The HTML receives opaque per-document Auth and Modules comparison markers,
+and for an expressly prepared owner route its authorized typed read.
+Neither the server snapshot nor request bearer is serialized. Other
+protected routes remain deferred. The native module-navigation read and newly generated
 record/list/settings adapters extract the shared host `NativeReadScope`
 and wrap the entire read future, including owner authorization, instead of
 relying on a cloned Leptos request context as credential authority. The
@@ -430,8 +431,9 @@ nested App reuses that owner. A mismatch or subsequent generation/projection
 loss permanently retires the initial document; the ordinary fresh client
 route still uses the verified Auth/owner read path. The diagnostic body
 attribute is not admission for module data. After Auth admission the
-bootstrap performs exactly one independent native Modules policy comparison
-using the original CSP nonce, retaining the matched projection only for the
+deferred bootstrap performs an independent native Modules policy comparison
+using the original CSP nonce (the protected owner route brackets its data
+read with the same comparison), retaining the matched projection only for the
 still-current Auth observation. This uses the same uncached owner policy
 port as the admitted document, not a navigation-only slug comparison; an
 unavailable/different policy permanently retires the observation even when
@@ -440,10 +442,17 @@ fresh authorized data. The generated owner packages now support exact
 native document list/detail comparison using
 `NativeReadScope::observe_document_read`, with the complete original input
 and ordered result bound to the document and trusted scope. This is a
-comparison-only API; the embedded host still does not select or reuse
-protected owner content. The protected HTML remains deferred until the
-host supplies the exact admitted initial owner projection and the eligible
-protected view is genuinely hydrated after independent comparison.
+comparison-only API. In the explicit embedded hydration profile a
+module may declare an exact protected child path in its manifest and
+export `read_admin_document`. The host prepares that view through the
+original admitted native request and renders the normal App with the
+one-shot exact policy and read projection. The protected HTML is hidden
+and inert; the browser independently verifies Auth, policy, actual owner
+read and the policy again before hydrating the original document. Refusal
+discards the original HTML/data payload and mounts the fresh App under the
+same verified Auth owner. The first supported profile is the exact child
+URL without a query string; other routes stay deferred. See the scaffold
+plan for actual mounted acceptance; default embedded CSR remains unchanged.
 
 The shared Auth UI native BFF retains a generation-bound proof seed in one
 HttpOnly refresh envelope, with bounded same-operation retry. Admin SSR

@@ -880,6 +880,39 @@ admitted policy and actual owner projection, rejects stale initial HTML
 and resource payloads, and demonstrably hydrates the original protected
 DOM.
 
+**P7 protected document composition, 2026-12-22.** The generated
+Admin record owner declares `protected_document_subpath = "records"`
+and exports its document read from the transport facade. The selected
+host registers that exact child path through the existing module manifest
+and registry, not a hardcoded fixture slug or a parallel Admin page. A
+prepared document is limited to the exact child URL without a query
+string; other documents keep the non-secret deferred shell. The server
+performs the read using the original request Parts, admitted direct
+Auth snapshot, uncached Modules decision and existing
+`NativeReadScope`. The real App uses the one-shot exact policy and typed
+owner projection to render the existing owner workspace, without a
+second owner query or Leptos serializing a protected Resource. The server
+refuses release if the exact owner route did not consume the seed.
+
+The initial authorized protected HTML is inert and hidden. Browser
+preflight retains one canonical Auth owner across the disjoint reactive
+roots; after independent Auth restoration it compares the Modules
+projection, the exact typed owner read and then rechecks the Modules
+projection (to refuse lifecycle ABA during the read). Only the matched
+document can hydrate the original App DOM. Failure clears the initial HTML
+and serialized owner data and mounts a normal fresh interactive App under
+the same Auth owner rather than hydrating stale data. Subsequent
+filter/refresh/scope changes retire the one-shot seed and use fresh owner
+reads. No default protected routes are opted in.
+
+The initial UI Core (54), manifest (21) and scaffold (102, two ignored)
+tests passed. The first generation correctly refused owner preparation
+in the FFA library facade; moving it to the owner transport layer and
+regenerating both profiles passed the architecture check. The real
+embedded server/WASM and protected DOM identity/retirement matrix are
+being built and verified; no mounted protected SSR acceptance is claimed
+until that matrix passes.
+
 **Preview evidence, 2026-12-19.** Both commands produced matching previews
 for headless identity, local records, embedded publication (headless and
 dual), local records with service and publication with service (storefront

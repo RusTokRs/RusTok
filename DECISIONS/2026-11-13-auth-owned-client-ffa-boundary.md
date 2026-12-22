@@ -177,7 +177,8 @@ Disabled identities, denial reasons, and raw durable revisions remain
 private. Cached or unimplemented observations fail closed. The native
 browser read independently resolves that projection only under the
 restored direct session and original document nonce. It compares with the
-SSR value once; unavailable or changed policy retires the Auth handoff
+SSR value once on the deferred bootstrap; a protected owner read is
+bracketed with a second comparison. Unavailable or changed policy retires the Auth handoff
 without revoking the current session. Even disable/re-enable that restores
 identical effective availability is a changed observation. This is a
 point-in-time comparison, not a transaction fence or grant. A protected
@@ -193,8 +194,27 @@ Initial resource reuse requires both the fresh binding and exact originally
 rendered wire value to match (canonical serialization, not a consumer's
 possibly lossy domain equality), as well as current Auth and Modules
 observations. Scope refusal discards the whole read. This is point-in-time
-comparison, not authorization or a transaction fence. Actual embedded
-protected content rendering and mounted data handoff remain open.
+comparison, not authorization or a transaction fence.
+
+Embedded protected content rendering is explicitly opted in by the owner's
+`provides.admin_ui.protected_document_subpath` and exported
+`read_admin_document` callback. The selected host accepts only the exact
+registered child URL without a query string in this first profile.
+The original native request pre-reads the exact projection and the normal
+App consumes the one-shot policy and owner seeds; if that route does not
+consume the seed, discard the response. The private HTML is initially
+hidden/inert and the data payload is not a Leptos serialized resource or a
+credential. The browser independently restores Auth under one retained
+owner, compares policy, then the native owner projection, then re-observes
+policy before reusing HTML. A stale, unavailable, malformed or mismatched
+observation (including one changed during comparison) retires the handoff,
+removes the initial DOM and data payload, and mounts the ordinary fresh
+App with the retained Auth owner. The hydrated owner page consumes the
+matching seed once; filter, refresh and Auth scope changes fetch fresh
+data. This is point-in-time comparison, not a transaction fence. Other
+routes remain deferred; release packaging remains outside this profile.
+Actual mounted protected DOM identity/retirement acceptance is recorded
+in the scaffolding plan, not implied by the implementation alone.
 
 ## Failure semantics
 

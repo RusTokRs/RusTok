@@ -23,6 +23,23 @@ pub struct EnabledModulesContext {
 
 type PolicyResult = (u64, u64, Result<Vec<String>, String>);
 
+/// One server-admitted or independently re-observed Modules projection for
+/// the first protected render. Later mounts use the ordinary owner reader.
+#[derive(Clone)]
+pub(crate) struct InitialDocumentPolicy(std::sync::Arc<std::sync::Mutex<Option<Vec<String>>>>);
+
+impl InitialDocumentPolicy {
+    pub(crate) fn new(policy: &rustok_api::module_policy::ModuleDocumentPolicyProjection) -> Self {
+        Self(std::sync::Arc::new(std::sync::Mutex::new(Some(
+            policy.enabled_module_slugs().to_vec(),
+        ))))
+    }
+
+    fn take(&self) -> Option<Vec<String>> {
+        self.0.lock().ok()?.take()
+    }
+}
+
 // The hydrated browser obtains policy only after the Auth provider has
 // verified its scope. It must not try to hydrate an SSR Resource for a
 // different or absent principal. Standalone SSR still needs an awaitable
@@ -62,6 +79,13 @@ impl EnabledModulesContext {
                 refresh_generation.get(),
             )
         });
+        Self::from_decision(decision, refresh_generation)
+    }
+
+    fn from_decision(
+        decision: Memo<Option<Result<Vec<String>, String>>>,
+        refresh_generation: RwSignal<u64>,
+    ) -> Self {
         Self {
             modules: Memo::new(move |_| {
                 decision
@@ -131,6 +155,69 @@ pub fn EnabledModulesProvider(children: ChildrenFn) -> impl IntoView {
         // Never serialize the bearer token or tenant input into the resource result.
         (scope_generation, refresh, result)
     };
+    if let Some(slugs) = use_context::<InitialDocumentPolicy>().and_then(|initial| initial.take()) {
+        // This is the exact owner decision bound to the document, not a
+        // separately resolved navigation query. Do not serialize a Resource
+        // for its initial value or stamp the server's generation as a
+        // browser generation.
+        #[cfg(feature = "ssr")]
+        let decision = {
+            let first = source();
+            Memo::new(move |_| (source() == first && first.3).then_some(Ok(slugs.clone())))
+        };
+        #[cfg(all(target_arch = "wasm32", feature = "hydrate", not(feature = "ssr")))]
+        let decision = {
+            use std::sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            };
+            let first = Arc::new(source());
+            let slugs = Arc::new(slugs);
+            let active = Arc::new(AtomicBool::new(true));
+            let (fetch_first, fetch_slugs, fetch_active) =
+                (first.clone(), slugs.clone(), active.clone());
+            let source = Arc::new(source);
+            let fetch_source = source.clone();
+            let resource = LocalResource::new(move || {
+                let current = fetch_source();
+                if current != *fetch_first {
+                    fetch_active.store(false, Ordering::Release);
+                }
+                let initial = fetch_active
+                    .load(Ordering::Acquire)
+                    .then(|| (current.2, current.4, Ok((*fetch_slugs).clone())));
+                let future = fetch(current);
+                async move {
+                    match initial {
+                        Some(result) => result,
+                        None => future.await,
+                    }
+                }
+            });
+            Memo::new(move |_| {
+                let current = source();
+                if current != *first {
+                    active.store(false, Ordering::Release);
+                }
+                if active.load(Ordering::Acquire) && current.3 {
+                    Some(Ok((*slugs).clone()))
+                } else {
+                    current_policy_result(resource.get(), current.3, current.2, current.4)
+                }
+            })
+        };
+        #[cfg(any(feature = "ssr", all(target_arch = "wasm32", feature = "hydrate")))]
+        {
+            provide_context(EnabledModulesContext::from_decision(
+                decision,
+                refresh_generation,
+            ));
+            return children().into_any();
+        }
+        #[cfg(not(any(feature = "ssr", all(target_arch = "wasm32", feature = "hydrate"))))]
+        let _ = slugs;
+    }
+
     #[cfg(not(all(target_arch = "wasm32", feature = "hydrate")))]
     let resource = Resource::new(source, fetch);
     #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]

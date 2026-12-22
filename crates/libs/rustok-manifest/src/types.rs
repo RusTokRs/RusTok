@@ -271,6 +271,10 @@ pub struct ModuleUiProvides {
     pub components: Vec<ModuleUiComponentProvides>,
     #[serde(default)]
     pub child_pages: Vec<ModulePackageAdminUiChildPage>,
+    /// Explicit Admin-only protected document read for an exact declared child
+    /// path. The Leptos package must export read_admin_document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protected_document_subpath: Option<String>,
     #[serde(default)]
     pub i18n: Option<ModuleUiI18nProvides>,
 }

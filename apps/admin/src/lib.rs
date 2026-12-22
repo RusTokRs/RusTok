@@ -43,12 +43,16 @@ pub fn hydrate() -> Result<(), wasm_bindgen::JsValue> {
     let body = document
         .body()
         .ok_or_else(|| JsValue::from_str("Admin body unavailable"))?;
-    let login_document = match body.get_attribute("data-rustok-admin-hydrate").as_deref() {
-        Some("login") => true,
-        Some("deferred") => false,
-        _ => return Err(JsValue::from_str("Admin hydration document required")),
-    };
-    if body.has_attribute("data-rustok-admin-hydrated") {
+    let (login_document, protected_document) =
+        match body.get_attribute("data-rustok-admin-hydrate").as_deref() {
+            Some("login") => (true, false),
+            Some("deferred") => (false, false),
+            Some("protected") => (false, true),
+            _ => return Err(JsValue::from_str("Admin hydration document required")),
+        };
+    if body.has_attribute("data-rustok-admin-started")
+        || body.has_attribute("data-rustok-admin-hydrated")
+    {
         return Err(JsValue::from_str("Admin document already hydrated"));
     }
     let script = document
@@ -72,6 +76,16 @@ pub fn hydrate() -> Result<(), wasm_bindgen::JsValue> {
     let policy_binding = (!login_document)
         .then(|| body.get_attribute("data-rustok-admin-document-policy-binding"))
         .flatten();
+    body.set_attribute("data-rustok-admin-started", "true")?;
+    if protected_document {
+        return crate::app::hydration::begin_protected_document(
+            body,
+            nonce,
+            locale,
+            document_binding,
+            policy_binding,
+        );
+    }
     leptos::mount::hydrate_body(move || {
         provide_context(nonce);
         view! { <crate::app::hydration::HydrationApp login_document=login_document locale=locale document_binding=document_binding policy_binding=policy_binding/> }

@@ -18,8 +18,13 @@ record together with the document-specific binding, via native-only,
 private/no-store endpoints. They do not expose raw context or perform an
 additional independent owner query to make a receipt. The caller must
 independently match Auth, policy, the original marker and exact initial data.
-No transport fallback or authority is granted by the binding. The ordinary
-CSR path uses the platform GraphQL client.
+No transport fallback or authority is granted by the binding. The manifest
+opts the declared records child path into the protected document profile
+through its transport-owned `read_admin_document` export. The normal
+workspace consumes the host-provided exact owner seed once for that route,
+without an additional initial owner query or serialized SSR Resource.
+Interactive filter, scope and refresh changes use fresh native reads.
+The ordinary CSR path uses the platform GraphQL client.
 The settings view requires module management authority. Its exact native
 and GraphQL reads share the host's operator reader. Settings writes use the
 platform GraphQL mutation and preserve settings outside the edited section.

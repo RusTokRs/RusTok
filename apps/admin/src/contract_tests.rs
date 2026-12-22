@@ -61,6 +61,7 @@ fn test_admin_page_registration_contract() {
         route_segment: "test",
         title: "Test Module",
         child_pages: TEST_CHILDREN,
+        document: None,
         render: || ().into_any(),
     };
 

@@ -74,6 +74,37 @@ where
         })?
 }
 
+/// Declared by protected_document_subpath in the module manifest. The same
+/// native owner read runs on the admitted server and in the independently
+/// restored browser. Only its serialized typed projection crosses the host
+/// registration boundary; no owner-specific model is recreated there.
+pub fn read_admin_document(
+    route: rustok_ui_core::UiRouteContext,
+    nonce: String,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value, rustok_ui_core::admin_document::UiAdminDocumentError>> + Send>> {
+    use rustok_ui_core::admin_document::UiAdminDocumentError;
+    Box::pin(async move {
+        if route.route_segment.as_deref() != Some("__ROUTE__")
+            || route.subpath.as_deref() != Some("records")
+            || route.locale.is_none()
+        {
+            return Err(UiAdminDocumentError::UnsupportedRoute);
+        }
+        let query = &route.query;
+        let filter = crate::core::list::from_route(
+            query.get(crate::core::list::PAGE).cloned(),
+            query.get(crate::core::list::PER_PAGE).cloned(),
+            query.get(crate::core::list::SEARCH).cloned(),
+            query.get(crate::core::list::PUBLICATION).cloned(),
+            query.get(crate::core::list::ORDER).cloned(),
+        );
+        let client = AdminClient::with_path(None, None, rustok_ui_transport::UiTransportPath::NativeServer);
+        let projection = client.document_records(nonce, filter, route.locale).await
+            .map_err(|_| UiAdminDocumentError::ReadUnavailable)?;
+        serde_json::to_value(projection).map_err(|_| UiAdminDocumentError::InvalidProjection)
+    })
+}
+
 /// Auth state projected by the host. The native server derives authority from
 /// trusted request context. The GraphQL path sends the host's bearer and tenant.
 #[derive(Clone)]

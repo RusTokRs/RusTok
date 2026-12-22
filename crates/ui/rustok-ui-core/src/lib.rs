@@ -13,6 +13,7 @@
 //! Framework-agnostic route, input, busy-state, pagination, and presentation contracts
 //! shared across RusToK UI adapters and module surfaces.
 
+pub mod admin_document;
 pub mod badges;
 pub mod css;
 pub mod money;

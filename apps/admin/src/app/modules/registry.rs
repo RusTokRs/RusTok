@@ -28,12 +28,19 @@ pub struct AdminChildPageRegistration {
     pub nav_label: &'static str,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct AdminDocumentRegistration {
+    pub subpath: &'static str,
+    pub read: rustok_ui_core::admin_document::UiAdminDocumentRead,
+}
+
 #[derive(Clone, Debug)]
 pub struct AdminPageRegistration {
     pub module_slug: &'static str,
     pub route_segment: &'static str,
     pub title: &'static str,
     pub child_pages: &'static [AdminChildPageRegistration],
+    pub document: Option<AdminDocumentRegistration>,
     pub render: fn() -> AnyView,
 }
 
@@ -43,6 +50,7 @@ impl PartialEq for AdminPageRegistration {
             && self.route_segment == other.route_segment
             && self.title == other.title
             && self.child_pages == other.child_pages
+            && self.document.map(|value| value.subpath) == other.document.map(|value| value.subpath)
     }
 }
 
@@ -190,6 +198,7 @@ mod tests {
                     nav_label: "Runs",
                 },
             ],
+            document: None,
             render: || ().into_any(),
         };
 
@@ -223,6 +232,7 @@ mod tests {
             route_segment: "blog_test",
             title: "Blog Test",
             child_pages: &[],
+            document: None,
             render: || ().into_any(),
         });
 
@@ -262,6 +272,7 @@ mod tests {
             module_slug: Some("custom_sidebar"),
             slot: AdminSlot::NavItem,
             order: 10,
+            document: None,
             render: || ().into_any(),
         });
         let is_visible = |enabled: Option<&std::collections::HashSet<String>>| {
@@ -291,6 +302,7 @@ mod tests {
             module_slug: Some("commerce"),
             slot: AdminSlot::DashboardMetric,
             order: 10,
+            document: None,
             render: || ().into_any(),
         });
 
@@ -299,6 +311,7 @@ mod tests {
             module_slug: Some("commerce"),
             slot: AdminSlot::DashboardSection,
             order: 20,
+            document: None,
             render: || ().into_any(),
         });
 
@@ -329,6 +342,7 @@ mod tests {
             route_segment: "registry-duplicate-test",
             title: "Original",
             child_pages: &[],
+            document: None,
             render: || ().into_any(),
         };
         register_page(page.clone());
@@ -353,6 +367,7 @@ mod tests {
             module_slug: Some("registry-original-owner"),
             slot: AdminSlot::HeaderActions,
             order: 10,
+            document: None,
             render: || ().into_any(),
         };
         register_component(component.clone());

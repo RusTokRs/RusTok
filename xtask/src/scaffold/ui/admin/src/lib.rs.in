@@ -12,5 +12,7 @@ mod ui;
 pub use ui::__MODULE_STEM__Admin;
 pub use i18n::t as translate_ui;
 
+pub use transport::read_admin_document;
+
 #[cfg(test)]
 mod tests;

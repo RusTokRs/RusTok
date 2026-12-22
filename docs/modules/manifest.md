@@ -358,6 +358,7 @@ Additional sections are allowed, but this minimum must be preserved.
   declaration does not mount a route or grant permission. Use
   `child_pages` for normal `/modules/<segment>` pages.
 - `[[provides.admin_ui.child_pages]]` is canonical metadata for nested admin navigation: each item declares `subpath`, `title`, `nav_label` and is mounted under `/modules/:route_segment/:subpath`.
+- `provides.admin_ui.protected_document_subpath` optionally opts exactly one declared child page into the embedded Admin protected-document profile. The Leptos package must export `read_admin_document` (the `rustok_ui_core::admin_document::UiAdminDocumentRead` contract), reading its existing native owner projection. No other module page is opted in; the host checks direct Auth, effective Modules policy and exact owner projection before reusing HTML. The current profile accepts the exact child URL without a query string; other documents use fresh client mounting.
 - `[[provides.admin_ui.components]]` with `slot = "nav_item"` registers an
   additional no-prop sidebar component exported by the module's Leptos UI
   crate. The shell applies the effective availability of the declaring
