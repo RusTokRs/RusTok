@@ -255,7 +255,7 @@ test('native builder moves only an admitted single forum part source', async () 
   const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
   assert.match(native, /<\/Suspense>[\s\S]*?data-rustok-forum-part-source="composer-v1"[\s\S]*?<ForumComposer inline_reply_target/);
   assert.match(native, /\(!block_layout\.composer\)\.then\(\|\| view!/);
-  const start = bridge.indexOf('  function placeForumWorkspace(script)');
+  const start = bridge.indexOf('  function placeForumWorkspace(script, previous) {');
   const end = bridge.indexOf('\n  function cartAvailable', start);
   assert.ok(start >= 0 && end > start);
 
@@ -323,4 +323,175 @@ test('topic action block reuses route-owned handlers and gates', () => {
   assert.match(native, /\(can_reply && scope\.can_write\(\)\)\.then/);
   assert.match(native, /share_href: full_topic[\s\S]*?topic_href\(&topic\.id, &topic\.effective_locale, &topic\.slug\)/);
   assert.match(native, /clipboard\.write_text\(&url\)/);
+});
+
+test('native placement refreshes only the authoritative resources and retains stable controls', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const bridge = readFileSync('crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', 'utf8');
+  const start = bridge.indexOf('  function placeForumWorkspace(script, previous) {');
+  const end = bridge.indexOf('\n  function cartAvailable', start);
+  assert.ok(start >= 0 && end > start);
+
+  class Element {
+    constructor(attributes = {}, children = [], tag = 'div') {
+      this.attributes = attributes;
+      this.children = [];
+      this.parentElement = null;
+      this.tag = tag;
+      this.nodeType = 1;
+      this.namespaceURI = 'http://www.w3.org/1999/xhtml';
+      this.classList = { remove() {}, add() {} };
+      children.forEach(child => this.appendChild(child));
+    }
+    get childNodes() { return this.children; }
+    get textContent() { return this.children.map(child => child.textContent).join(''); }
+    getAttribute(key) { return this.attributes[key] ?? null; }
+    matches(selector) {
+      return selector.split(',').some(part => {
+        const head = part.split('[')[0].trim();
+        if (head && head !== this.tag) return false;
+        return [...part.matchAll(/\[([^=\]]+)(?:='([^']*)')?\]/g)].every(([, key, value]) =>
+          value === undefined ? this.getAttribute(key) !== null : this.getAttribute(key) === value);
+      });
+    }
+    closest(selector) {
+      for (let node = this; node; node = node.parentElement) if (node.matches(selector)) return node;
+      return null;
+    }
+    contains(node) {
+      for (let candidate = node; candidate; candidate = candidate.parentElement) if (candidate === this) return true;
+      return false;
+    }
+    querySelectorAll(selector) {
+      if (selector.startsWith(':scope > ')) return this.children.filter(node => node.matches(selector.slice(9)));
+      const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
+      return descendants(this).filter(node => node.matches(selector));
+    }
+    appendChild(node) {
+      node.remove();
+      this.children.push(node);
+      node.parentElement = this;
+    }
+    remove() {
+      if (this.parentElement) {
+        this.parentElement.children = this.parentElement.children.filter(node => node !== this);
+        this.parentElement = null;
+      }
+    }
+  }
+
+  const mount = runInNewContext(bridge.slice(start, end) + '\nplaceForumWorkspace;', {
+    enabledModules: () => new Set(['pages', 'forum']),
+    landingRoot: element => element.closest('[data-fly-page-body]'),
+  });
+  const el = (attrs = {}, children = []) => new Element(attrs, children);
+  const part = kind => el({ 'data-rustok-forum-part-source': kind + '-v1' });
+  const fixture = (kinds, scope) => {
+    const slots = Object.fromEntries(['v1', ...kinds.map(kind => kind + '-v1')].map(marker =>
+      [marker, el({ 'data-rustok-forum-workspace': marker })]));
+    const body = el({ 'data-fly-page-body': 'true' }, Object.values(slots));
+    const source = el({
+      'data-rustok-forum-workspace-source': 'true',
+      ...Object.fromEntries(kinds.map(kind => ['data-rustok-forum-' + kind + '-enabled', 'true'])),
+    }, [scope]);
+    const host = el({
+      'data-rustok-page-builder-storefront': 'true', 'data-page-builder-body': 'artifact',
+      'data-rustok-published-forum': 'true',
+    }, [body, source]);
+    const script = new Element({ 'data-fly-storefront-bridge': 'true' }, [], 'script');
+    script.nonce = 'verified';
+    host.appendChild(script);
+    return { slots, body, source, host, script };
+  };
+
+  const makeThread = () => {
+    const tags = part('tags');
+    const opening = part('opening');
+    opening.appendChild(tags);
+    const replies = part('replies');
+    const outline = part('outline');
+    const result = el({ 'data-rustok-forum-result-root': 'true' }, [opening, replies, outline]);
+    return { tags, opening, replies, outline, result };
+  };
+  const makeScope = () => {
+    const thread = makeThread();
+    const composer = part('composer');
+    const breadcrumbs = part('breadcrumbs');
+    const actions = part('actions');
+    const scope = el({ 'data-rustok-forum-scope-root': 'true' }, [thread.result, composer, breadcrumbs, actions]);
+    return { thread, composer, breadcrumbs, actions, scope };
+  };
+  const initial = makeScope();
+  const topic = fixture(['opening', 'tags', 'replies', 'outline', 'composer', 'breadcrumbs', 'actions'], initial.scope);
+  const state = mount(topic.script);
+  assert.equal(topic.slots['v1'].children[0], topic.source);
+  assert.equal(topic.slots['replies-v1'].children[0], initial.thread.replies);
+  assert.equal(topic.slots['composer-v1'].children[0], initial.composer);
+  const updated = makeThread();
+  initial.thread.result.remove();
+  initial.scope.appendChild(updated.result);
+  assert.equal(mount(topic.script, state), state);
+  for (const key of ['tags', 'opening', 'replies', 'outline']) {
+    assert.deepEqual(topic.slots[key + '-v1'].children, [updated[key]], key);
+    assert.equal(initial.thread[key].parentElement, null, key);
+  }
+  assert.equal(topic.slots['composer-v1'].children[0], initial.composer);
+  assert.equal(topic.slots['breadcrumbs-v1'].children[0], initial.breadcrumbs);
+  assert.equal(topic.slots['actions-v1'].children[0], initial.actions);
+
+  // Error/empty response removes the obsolete owner nodes, but not the draft.
+  updated.result.remove();
+  mount(topic.script, state);
+  assert.deepEqual(topic.slots['replies-v1'].children, []);
+  assert.equal(topic.slots['composer-v1'].children[0], initial.composer);
+  // An authored/foreign node is not erased to make room for a new live result.
+  const foreign = el();
+  topic.slots['replies-v1'].appendChild(foreign);
+  const recovered = makeThread();
+  initial.scope.appendChild(recovered.result);
+  mount(topic.script, state);
+  assert.deepEqual(topic.slots['replies-v1'].children, [foreign]);
+  assert.equal(recovered.replies.parentElement, recovered.result);
+  foreign.remove();
+
+  const replacement = makeScope();
+  initial.scope.remove();
+  topic.source.appendChild(replacement.scope);
+  mount(topic.script, state);
+  assert.deepEqual(topic.slots['composer-v1'].children, [replacement.composer]);
+  assert.equal(initial.composer.parentElement, null);
+  assert.deepEqual(topic.slots['replies-v1'].children, [replacement.thread.replies]);
+
+  // A marker inserted by live content after admission is never a new target.
+  const noSlot = makeScope();
+  const frozen = fixture(['actions'], noSlot.scope);
+  frozen.slots['actions-v1'].remove();
+  const frozenState = mount(frozen.script);
+  const injected = el({ 'data-rustok-forum-workspace': 'actions-v1' });
+  noSlot.scope.appendChild(injected);
+  mount(frozen.script, frozenState);
+  assert.deepEqual(injected.children, []);
+  assert.equal(noSlot.actions.parentElement, noSlot.scope);
+
+  const makeFeed = () => {
+    const feed = part('topics');
+    const categories = part('categories');
+    const grid = el({ 'data-rustok-forum-feed-grid': 'true' }, [feed]);
+    return { feed, categories, result: el({ 'data-rustok-forum-result-root': 'true' }, [grid, categories]) };
+  };
+  const oldFeed = makeFeed();
+  const controls = el({ 'data-rustok-forum-feed-controls-source': 'true' });
+  const scope = el({ 'data-rustok-forum-scope-root': 'true' }, [controls, oldFeed.result]);
+  const listing = fixture(['categories', 'topics'], scope);
+  const feedState = mount(listing.script);
+  const newFeed = makeFeed();
+  oldFeed.result.remove();
+  scope.appendChild(newFeed.result);
+  mount(listing.script, feedState);
+  assert.deepEqual(listing.slots['topics-v1'].children, [controls, newFeed.feed]);
+  assert.deepEqual(listing.slots['categories-v1'].children, [newFeed.categories]);
+  assert.equal(oldFeed.feed.parentElement, null);
+
+  assert.match(bridge, /changedForumHosts\.add\(forumHost\)/);
+  assert.match(bridge, /placeForumWorkspace\(placement\.script, placement\)/);
 });

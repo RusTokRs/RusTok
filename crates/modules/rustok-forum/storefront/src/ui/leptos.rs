@@ -301,7 +301,7 @@ fn ScopedForumView(
     });
 
     view! {
-        <section class="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-8 shadow-sm">
+        <section data-rustok-forum-scope-root="true" class="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-8 shadow-sm">
             <div class:hidden=full_topic class="max-w-4xl space-y-3">
                 <span class="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
                     <span class="h-2 w-2 rounded-full bg-amber-500"></span>
@@ -960,7 +960,7 @@ fn ForumShowcase(
     }
 
     view! {
-        <div class="space-y-6">
+        <div data-rustok-forum-result-root="true" class="space-y-6">
             {(!block_layout.breadcrumbs).then(|| view! { <ForumBreadcrumbs trail /> })}
             <ForumCategoryContext
                 header=category_header links=category_links
