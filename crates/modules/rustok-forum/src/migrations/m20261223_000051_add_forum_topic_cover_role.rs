@@ -37,7 +37,7 @@ impl MigrationTrait for Migration {
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let connection = manager.get_connection();
         if connection
-            .query_one(Statement::from_string(
+            .query_one_raw(Statement::from_string(
                 manager.get_database_backend(),
                 "SELECT 1 FROM forum_attachment_relations WHERE is_topic_cover LIMIT 1".to_string(),
             ))
