@@ -144,7 +144,7 @@ for (const value of [
 ]) forbidText(portMapper, value, 'Product owner raw diagnostics');
 
 for (const [value, label] of [
-  ['product_catalog_command_runtime: rustok_product::ProductCatalogCommandRuntime', 'host Product command runtime'],
+  ['selected_product_catalog_command_port:', 'host Product command runtime'],
   ['shared_get::<rustok_product::ProductCatalogCommandRuntime>()', 'host runtime resolution'],
 ]) requireText(runtime, value, label);
 

@@ -126,13 +126,13 @@ ${includeServerEndpoint ? '#[server(prefix = "/api/fn", endpoint = "bad")] async
 `;
 }
 
-function nativeAdapterSource({ panicHostContext = false, implicitSchemaOwner = false } = {}) {
+function nativeAdapterSource({ panicHostContext = false, implicitSchemaOwner = false, legacyRuntimeFallback = false } = {}) {
   return `
 use leptos::prelude::*;
 use rustok_product::ProductPublicError;
 use rustok_product_ports::{ProductCatalogSchemaReadPort, ProductCatalogSchemaWritePort};
-fn schema_read_port(host: &rustok_api::HostRuntimeContext) { host.shared_get::<rustok_product::ProductCatalogReadRuntime>().schema_read_port(); }
-fn schema_write_port(host: &rustok_api::HostRuntimeContext) { host.shared_get::<rustok_product::ProductCatalogCommandRuntime>().schema_write_port(); }
+fn schema_read_port(host: &rustok_api::HostRuntimeContext) { host.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>>>().flatten(); }
+fn schema_write_port(host: &rustok_api::HostRuntimeContext) { host.shared_get::<Option<std::sync::Arc<dyn ProductCatalogSchemaWritePort>>>().flatten(); }
 fn read_form() { schema_read_port(&host)?.read_effective_form(); }
 fn write_form() { let _service = schema_write_port(&host)?.as_ref(); }
 
@@ -140,6 +140,7 @@ ${panicHostContext
   ? "expect_context::<rustok_api::HostRuntimeContext>();"
   : "use_context::<rustok_api::HostRuntimeContext>();"}
 ${implicitSchemaOwner ? "ProductCatalogSchemaService::new();" : ""}
+${legacyRuntimeFallback ? "host.shared_get::<rustok_product::ProductCatalogCommandRuntime>();" : ""}
 let _safe = ProductPublicError::internal();
 if auth.tenant_id != tenant.id {}
 
@@ -522,6 +523,17 @@ test("native schema adapter cannot silently construct an unselected owner", () =
     const result = runVerifier(root);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /schema requests must never construct a local owner service/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("native Product Admin cannot revive a legacy runtime carrier", () => {
+  const root = withFixture({ legacyRuntimeFallback: true });
+  try {
+    const result = runVerifier(root);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /must consume public command bindings/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

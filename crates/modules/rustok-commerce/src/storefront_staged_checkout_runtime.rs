@@ -70,7 +70,7 @@ impl StorefrontStagedCheckoutRuntimeError {
     }
 }
 
-/// Backward-compatible storefront command wrapper using the resolver-scoped Product provider.
+/// Storefront command wrapper using the Product provider selected once on the runtime.
 pub async fn complete_storefront_checkout(
     runtime: &StorefrontCheckoutRuntime,
     payment_provider_registry: PaymentProviderRegistry,
@@ -101,76 +101,15 @@ pub async fn complete_storefront_checkout(
     .await
 }
 
-/// Host-composed storefront command wrapper.
-///
-/// Native and remote-selected transports use this entrypoint so Product execution is chosen by
-/// `ProductCatalogReadRuntime` rather than reconstructed inside Commerce.
-pub async fn complete_storefront_checkout_with_product_runtime(
-    runtime: &StorefrontCheckoutRuntime,
-    payment_provider_registry: PaymentProviderRegistry,
-    product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
-    tenant: &TenantContext,
-    request_context: &RequestContext,
-    auth: OptionalAuthContext,
-    idempotency_key: impl Into<String>,
-    command: StorefrontCheckoutCompletionCommand,
-) -> Result<crate::dto::CompleteCheckoutResponse, StorefrontStagedCheckoutRuntimeError> {
-    complete_storefront_checkout_input_with_product_runtime(
-        runtime,
-        payment_provider_registry,
-        product_catalog_read_runtime,
-        tenant.id,
-        request_context,
-        auth.0,
-        idempotency_key,
-        crate::dto::CompleteCheckoutInput {
-            cart_id: command.cart_id,
-            shipping_option_id: None,
-            shipping_selections: None,
-            region_id: None,
-            country_code: None,
-            locale: Some(request_context.locale.clone()),
-            create_fulfillment: command.create_fulfillment,
-            metadata: command.metadata,
-        },
-    )
-    .await
-}
-
-/// Resolver-scoped compatibility wrapper.
+/// Completes checkout using the selected public Product read capability.
 ///
 /// Callers supply Product and Pricing through StorefrontCheckoutRuntime. An embedded host
 /// may explicitly compose local owner adapters. A missing Pricing port blocks fresh quotes,
-/// not replay of a completed checkout.
+/// not replay of a completed checkout. Missing Product or Inventory likewise permits only
+/// the existing completed-checkout recovery path.
 pub async fn complete_storefront_checkout_input(
     runtime: &StorefrontCheckoutRuntime,
     payment_provider_registry: PaymentProviderRegistry,
-    tenant_id: Uuid,
-    request_context: &RequestContext,
-    auth: Option<AuthContext>,
-    idempotency_key: impl Into<String>,
-    checkout_input: crate::dto::CompleteCheckoutInput,
-) -> Result<crate::dto::CompleteCheckoutResponse, StorefrontStagedCheckoutRuntimeError> {
-    let product_catalog_read_runtime = runtime.product_catalog_read_runtime();
-    complete_storefront_checkout_input_with_product_runtime(
-        runtime,
-        payment_provider_registry,
-        product_catalog_read_runtime,
-        tenant_id,
-        request_context,
-        auth,
-        idempotency_key,
-        checkout_input,
-    )
-    .await
-}
-
-/// Completes one storefront checkout through the durable staged owner-port pipeline using the
-/// Product port selected by host composition.
-pub async fn complete_storefront_checkout_input_with_product_runtime(
-    runtime: &StorefrontCheckoutRuntime,
-    payment_provider_registry: PaymentProviderRegistry,
-    product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
     tenant_id: Uuid,
     request_context: &RequestContext,
     auth: Option<AuthContext>,
@@ -268,7 +207,10 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         },
         pricing_resolver,
     );
-    let Some(inventory) = runtime.selected_checkout_inventory() else {
+    let (Some(inventory), Some(product_catalog_read_port)) = (
+        runtime.selected_checkout_inventory(),
+        runtime.selected_product_catalog_read_port(),
+    ) else {
         return super::staged_checkout::read_completed_checkout(
             runtime.db_clone(),
             event_bus,
@@ -288,7 +230,7 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         runtime.db_clone(),
         runtime.selected_region_read_port(),
         inventory.availability_port(),
-        product_catalog_read_runtime.read_port(),
+        product_catalog_read_port,
     )
     .with_shipping_option_read_port(runtime.cart_shipping_runtime().reader())
     .with_stored_channel_admission(runtime.stored_channel_admission());

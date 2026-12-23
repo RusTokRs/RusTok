@@ -81,8 +81,8 @@ for (const [source, value, label] of [
   ],
   [
     stagedRuntime,
-    "pub async fn complete_storefront_checkout_input_with_product_runtime(",
-    "composed staged storefront entrypoint",
+    "runtime.selected_product_catalog_read_port()",
+    "selected staged Product projection",
   ],
   [
     stagedRuntime,
@@ -261,13 +261,13 @@ for (const [source, value, label] of [
   ],
   [
     restCheckout,
-    "complete_storefront_checkout_input_with_product_runtime(",
+    "complete_storefront_checkout_input(",
     "REST composed checkout entrypoint",
   ],
   [
     restCheckout,
-    "runtime.product_catalog_read_runtime()",
-    "REST full selected Product runtime",
+    "runtime.selected_product_catalog_read_port.clone()",
+    "REST selected public Product port",
   ],
   [
     restCheckout,
@@ -291,13 +291,13 @@ for (const [source, value, label] of [
   ],
   [
     nativeCheckout,
-    "complete_storefront_checkout_with_product_runtime(",
+    "complete_storefront_checkout(",
     "native composed checkout entrypoint",
   ],
   [
     nativeCheckout,
-    "product_catalog_read_runtime",
-    "native full selected Product runtime",
+    "from_host_shipping_option_reader(&runtime_ctx, event_bus)",
+    "native selected public Product port",
   ],
   [
     nativeCheckout,
@@ -337,7 +337,7 @@ const between = (source, start, end, label) => {
 
 const stagedCompletion = between(
   stagedRuntime,
-  "pub async fn complete_storefront_checkout_input_with_product_runtime(",
+  "pub async fn complete_storefront_checkout_input(",
   "async fn resolve_customer_id(",
   "staged storefront checkout completion",
 );

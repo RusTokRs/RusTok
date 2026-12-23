@@ -137,7 +137,7 @@ pub(super) async fn preview_variant_axes_native(
 ) -> Result<VariantAxesPreview, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (runtime, auth, tenant, locale) =
+        let (port, auth, tenant, locale) =
             catalog_update_scope(&tenant_id, &actor_id, &locale).await?;
         let product_id = parse_uuid(&product_id, "product_id")?;
         let mut context = rustok_api::PortContext::new(
@@ -150,8 +150,7 @@ pub(super) async fn preview_variant_axes_native(
         for permission in &auth.permissions {
             context = context.with_claim(permission.to_string());
         }
-        let result = runtime
-            .command_port()
+        let result = port
             .preview_variant_axes(context, product_id, input(draft)?)
             .await;
         match result {
@@ -183,7 +182,7 @@ pub(super) async fn set_variant_axes_native(
 ) -> Result<VariantAxesApplyOutcome, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (runtime, auth, tenant, locale) =
+        let (port, auth, tenant, locale) =
             catalog_update_scope(&tenant_id, &actor_id, &locale).await?;
         let product_id = parse_uuid(&product_id, "product_id")?;
         let context = write_context(
@@ -194,8 +193,7 @@ pub(super) async fn set_variant_axes_native(
             Some(product_id),
             &idempotency_key,
         )?;
-        let result = runtime
-            .command_port()
+        let result = port
             .set_variant_axes(context, product_id, input(draft)?)
             .await;
         Ok(match result {
@@ -205,9 +203,9 @@ pub(super) async fn set_variant_axes_native(
             Err(error) => {
                 tracing::warn!(operation = "set_variant_axes", kind = ?error.kind, code_length = error.code.len(), retryable = error.retryable,
                     "Product native axes application did not return success");
-                match crate::core::variant_axes::normalized_refusal(&error.code)
-                    .filter(|_| rustok_product::product_catalog_command_error_is_terminal(&error))
-                {
+                match crate::core::variant_axes::normalized_refusal(&error.code).filter(|_| {
+                    rustok_product_ports::product_catalog_command_error_is_terminal(&error)
+                }) {
                     Some(code) => VariantAxesApplyOutcome::Rejected {
                         code: code.to_owned(),
                     },

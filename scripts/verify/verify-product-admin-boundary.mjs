@@ -204,8 +204,6 @@ for (const marker of [
   "#[server",
   "ProductCatalogSchemaReadPort",
   "ProductCatalogSchemaWritePort",
-  ".schema_read_port()",
-  ".schema_write_port()",
   "schema_read_port(&host)?",
   "schema_write_port(&host)?.as_ref()",
   ".read_effective_form(",
@@ -231,12 +229,15 @@ for (const marker of [
   "use_context::<rustok_api::HostRuntimeContext>()",
   "auth.tenant_id != tenant.id",
   "ProductPublicError::internal()",
-  "shared_get::<rustok_product::ProductCatalogReadRuntime>()",
-  "shared_get::<rustok_product::ProductCatalogCommandRuntime>()",
+  "Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>>",
+  "Option<std::sync::Arc<dyn ProductCatalogSchemaWritePort>>",
+  ".flatten()",
 ]) {
   assertContains(nativeAdapter, marker, `${nativeAdapterPath}: native server adapter must expose category-bound server function contract (${marker})`);
 }
 
+assertNotContains(nativeAdapter, "shared_get::<rustok_product::ProductCatalogReadRuntime>()", "native Product Admin must consume public read bindings");
+assertNotContains(nativeAdapter, "shared_get::<rustok_product::ProductCatalogCommandRuntime>()", "native Product Admin must consume public command bindings");
 assertNotContains(nativeAdapter, "ProductCatalogSchemaService", `${nativeAdapterPath}: schema requests must never construct a local owner service`);
 for (const marker of [
   'endpoint = "product/admin/catalog-list"',

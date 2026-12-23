@@ -7,6 +7,7 @@ async fn admin_graphql_exposes_shipping_profile_slug_for_products() {
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
 
+    let catalog = catalog_with_bulky_shipping_profile(&db, tenant_id, catalog).await;
     let mut input = create_product_input();
     input.shipping_profile_slug = Some("Bulky".to_string());
     let created = catalog

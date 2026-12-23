@@ -844,9 +844,26 @@ pub fn attach_commerce_provider_registries(
                 };
                 let runtime = compose_product_catalog_media_references(runtime, server, &host);
                 server.shared_insert(runtime.clone());
+                let selected = host
+                    .shared_get::<rustok_core::ModuleRegistry>()
+                    .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+                    .is_none_or(|registry| registry.contains("product"));
+                let command = selected.then(|| runtime.command_port());
+                let schema = selected.then(|| runtime.schema_write_port()).flatten();
+                let maintenance = selected.then(|| runtime.media_maintenance_port()).flatten();
                 host.with_shared_value(runtime)
+                    .with_shared_value(command)
+                    .with_shared_value(schema)
+                    .with_shared_value(maintenance)
             }
-            None => host,
+            None => host
+                .with_shared_value(None::<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>)
+                .with_shared_value(
+                    None::<Arc<dyn rustok_product_ports::ProductCatalogSchemaWritePort>>,
+                )
+                .with_shared_value(
+                    None::<Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>,
+                ),
         }
     };
 
@@ -1179,6 +1196,28 @@ mod product_catalog_read_port_tests {
             .flatten()
             .expect("selected schema port");
         assert!(Arc::ptr_eq(&schema, &native.schema_read_port().unwrap()));
+        let owner = host
+            .shared_get::<rustok_product::ProductCatalogCommandRuntime>()
+            .unwrap();
+        let command = host
+            .shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()
+            .flatten()
+            .unwrap();
+        let write = host
+            .shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogSchemaWritePort>>>()
+            .flatten()
+            .unwrap();
+        let maintenance = host
+            .shared_get::<Option<Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>>()
+            .flatten()
+            .unwrap();
+        assert!(Arc::ptr_eq(&command, &owner.command_port()));
+        assert!(Arc::ptr_eq(&write, &owner.schema_write_port().unwrap()));
+        assert!(Arc::ptr_eq(
+            &maintenance,
+            &owner.media_maintenance_port().unwrap()
+        ));
+
         #[cfg(feature = "mod-pricing")]
         {
             let bindings = host

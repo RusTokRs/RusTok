@@ -62,7 +62,7 @@ export function run() {
     if (/validate_(admin_)?product_shipping_profile_input\(/.test(source)) errors.push(`${label} must not query mutable shipping state before replay`);
     check(source, /Permission::PRODUCTS_CREATE/, `${label} must retain create authorization`);
     check(source, /Permission::PRODUCTS_UPDATE/, `${label} must retain update authorization`);
-    check(source, /command_port\(\)/, `${label} must use selected owner port`);
+    check(source, label === "GraphQL" ? /product_command_port\(ctx, &port_context,/ : /product_catalog_command_port\(\)\?/, `${label} must use selected owner port`);
   }
   for(const file of ['crates/modules/rustok-commerce/src/controllers/mod.rs','crates/modules/rustok-commerce/src/graphql_runtime.rs']) {
     check(read(file), /with_shipping_profile_port\(/, `${file}: embedded fallback must install policy`);

@@ -25,14 +25,14 @@ function fixture(options = {}) {
     options.missingRuntime
       ? "struct CommerceHttpRuntime {}"
       : `
-        struct CommerceHttpRuntime { product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime }
-        fn from_host() { runtime.shared_get::<rustok_product::ProductCatalogReadRuntime>().ok_or(CommerceControllerError::MissingHostDependency("ProductCatalogReadRuntime"))?; }
-        fn product_catalog_read_runtime(&self) { self.product_catalog_read_runtime.clone(); }
+        struct CommerceHttpRuntime { selected_product_catalog_read_port: Option<Arc<dyn ProductCatalogReadPort>> }
+        fn from_host() { selected_product_read_from_host(runtime); }
+
       `,
   );
   const handlerCall = options.embeddedHandler
-    ? "complete_storefront_checkout_input("
-    : "checkout.with_product_catalog_read_runtime(runtime.product_catalog_read_runtime()); complete_storefront_checkout_input_with_product_runtime(runtime.product_catalog_read_runtime(),";
+    ? "complete_storefront_checkout_input(runtime.product_catalog_read_runtime(),"
+    : "checkout.with_product_catalog_read_port(runtime.selected_product_catalog_read_port.clone()); complete_storefront_checkout_input(";
   write(
     root,
     "crates/modules/rustok-commerce/src/controllers/store/checkout.rs",
@@ -42,8 +42,8 @@ function fixture(options = {}) {
     root,
     "crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs",
     options.composedCatalog
-      ? "pub async fn complete_storefront_checkout_input_with_product_runtime() { CatalogService::new; }"
-      : "pub async fn complete_storefront_checkout_input_with_product_runtime() { product_catalog_read_port; }",
+      ? "pub async fn complete_storefront_checkout_input() { CatalogService::new; }"
+      : "pub async fn complete_storefront_checkout_input() { runtime.selected_product_catalog_read_port(); }",
   );
   const complete = options.registryPending
     ? ["ai-product", "marketplace-listing", "order-storefront-native"]
@@ -114,7 +114,7 @@ test("HTTP checkout guard rejects missing host runtime", () => {
 });
 
 test("HTTP checkout guard rejects compatibility call", () => {
-  reject({ embeddedHandler: true }, /compatibility wrapper/);
+  reject({ embeddedHandler: true }, /legacy Product runtime/);
 });
 
 test("HTTP checkout guard rejects Product construction in composed body", () => {

@@ -38,16 +38,20 @@ pub struct StorefrontCheckoutRuntime {
     stored_channel_admission: Option<Arc<dyn StoredChannelAdmissionPort>>,
     event_bus: TransactionalEventBus,
     cart_shipping_runtime: rustok_cart::CartShippingRuntime,
-    product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
+    product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
 }
 
 impl StorefrontCheckoutRuntime {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+        let port =
+            rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone())
+                .read_port();
         Self::with_shipping_option_read_port(
             db.clone(),
             event_bus,
             rustok_fulfillment::in_process_shipping_option_read_port(db),
         )
+        .with_product_catalog_read_port(Some(port))
     }
 
     pub fn from_host_shipping_option_reader(
@@ -58,6 +62,10 @@ impl StorefrontCheckoutRuntime {
             host.db_clone(),
             event_bus,
             crate::graphql_runtime::cart_shipping_runtime_from_host(host),
+        )
+        .with_product_catalog_read_port(
+            host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()
+                .flatten(),
         )
     }
 
@@ -84,8 +92,6 @@ impl StorefrontCheckoutRuntime {
         event_bus: TransactionalEventBus,
         cart: rustok_cart::CartShippingRuntime,
     ) -> Self {
-        let product_catalog_read_runtime =
-            rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
         Self {
             cart_storefront_port: None,
             customer_read_port: None,
@@ -104,20 +110,22 @@ impl StorefrontCheckoutRuntime {
             db,
             event_bus,
             cart_shipping_runtime: cart,
-            product_catalog_read_runtime,
+            product_catalog_read_port: None,
         }
     }
 
-    pub fn with_product_catalog_read_runtime(
+    pub fn with_product_catalog_read_port(
         mut self,
-        runtime: rustok_product::ProductCatalogReadRuntime,
+        port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
     ) -> Self {
-        self.product_catalog_read_runtime = runtime;
+        self.product_catalog_read_port = port;
         self
     }
 
-    pub fn product_catalog_read_runtime(&self) -> rustok_product::ProductCatalogReadRuntime {
-        self.product_catalog_read_runtime.clone()
+    pub(crate) fn selected_product_catalog_read_port(
+        &self,
+    ) -> Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>> {
+        self.product_catalog_read_port.clone()
     }
 
     /// Cart-dependent storefront operations use the host selection. Order refunds

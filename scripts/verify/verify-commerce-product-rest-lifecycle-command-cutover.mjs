@@ -61,9 +61,9 @@ for (const required of [
 }
 
 for (const required of [
-  "product_catalog_command_runtime: rustok_product::ProductCatalogCommandRuntime",
+  "selected_product_catalog_command_port:",
   "fn product_catalog_command_port(",
-  ".product_catalog_command_runtime.command_port()",
+  "self.selected_product_catalog_command_port",
   ".shared_get::<rustok_product::ProductCatalogCommandRuntime>()",
 ]) {
   requireText(runtime, required, `Commerce HTTP runtime must contain ${required}`);

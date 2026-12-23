@@ -611,19 +611,19 @@ async fn native_context() -> Result<
 }
 
 #[cfg(feature = "ssr")]
-fn schema_read_port(
+pub(super) fn schema_read_port(
     host: &rustok_api::HostRuntimeContext,
 ) -> Result<std::sync::Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>, ServerFnError> {
-    host.shared_get::<rustok_product::ProductCatalogReadRuntime>()
-        .and_then(|runtime| runtime.schema_read_port())
+    host.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>>>()
+        .flatten()
         .ok_or_else(map_product_internal_error)
 }
 #[cfg(feature = "ssr")]
-fn schema_write_port(
+pub(super) fn schema_write_port(
     host: &rustok_api::HostRuntimeContext,
 ) -> Result<std::sync::Arc<dyn ProductCatalogSchemaWritePort>, ServerFnError> {
-    host.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
-        .and_then(|runtime| runtime.schema_write_port())
+    host.shared_get::<Option<std::sync::Arc<dyn ProductCatalogSchemaWritePort>>>()
+        .flatten()
         .ok_or_else(map_product_internal_error)
 }
 #[cfg(feature = "ssr")]
@@ -654,7 +654,7 @@ pub(super) async fn catalog_update_scope(
     locale: &str,
 ) -> Result<
     (
-        rustok_product::ProductCatalogCommandRuntime,
+        std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>,
         rustok_api::AuthContext,
         rustok_api::TenantContext,
         String,
@@ -669,7 +669,8 @@ pub(super) async fn catalog_update_scope(
     )
     .await?;
     let runtime = host
-        .shared_get::<rustok_product::ProductCatalogCommandRuntime>()
+        .shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()
+        .flatten()
         .ok_or_else(map_product_internal_error)?;
     Ok((runtime, auth, tenant, locale))
 }

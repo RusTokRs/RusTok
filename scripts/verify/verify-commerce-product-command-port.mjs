@@ -79,10 +79,26 @@ requireText(
   "server must provide the explicit embedded Product command adapter",
 );
 
+// The host publishes pure command/schema/maintenance slots only after final owner
+// collaboration is configured; explicit absence is not a legacy fallback.
+const commandPublication = serverRuntime.slice(
+  serverRuntime.indexOf("let runtime = compose_product_catalog_media_references(runtime, server, &host);"),
+  serverRuntime.indexOf("None::<Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>") + "None::<Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>".length,
+);
+for (const marker of [
+  'registry.contains("product")',
+  "selected.then(|| runtime.command_port())",
+  "selected.then(|| runtime.schema_write_port()).flatten()",
+  "selected.then(|| runtime.media_maintenance_port()).flatten()",
+  ".with_shared_value(command)", ".with_shared_value(schema)", ".with_shared_value(maintenance)",
+  "None::<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>",
+  "None::<Arc<dyn rustok_product_ports::ProductCatalogSchemaWritePort>>",
+  "None::<Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>",
+]) requireText(commandPublication, marker, "selected Product public capability publication");
 const commerceHttp = read("crates/modules/rustok-commerce/src/controllers/mod.rs");
 requireText(
   commerceHttp,
-  "product_catalog_command_runtime: rustok_product::ProductCatalogCommandRuntime",
+  "selected_product_catalog_command_port:",
   "Commerce HTTP runtime must store the host-composed Product command runtime",
 );
 const fromHostStart = commerceHttp.indexOf("fn from_host(");
@@ -92,9 +108,8 @@ if (fromHostStart < 0 || routerStart < 0) {
 } else {
   const fromHost = commerceHttp.slice(fromHostStart, routerStart).replace(/\s+/g, "");
   const router = commerceHttp.slice(routerStart).replace(/\s+/g, "");
-  const requiredRuntime = /letproduct_catalog_command_runtime=runtime\.shared_get::<rustok_product::ProductCatalogCommandRuntime>\(\)\.ok_or\(CommerceControllerError::MissingHostDependency\("ProductCatalogCommandRuntime",?\),?\)\?;/;
-  if (!requiredRuntime.test(fromHost)) {
-    fail("Commerce HTTP state must reject a missing host-selected Product command runtime");
+  for (const marker of ["shared_get::<Option<std::sync::Arc<dynrustok_product_ports::ProductCatalogCommandPort>>>", "Some(selected)=>selected", "MissingHostDependency(\"ProductCatalogCommandRuntime\""]) {
+    requireText(fromHost, marker, "Commerce HTTP explicit selected Product command binding");
   }
   requireText(
     router,

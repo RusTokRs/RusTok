@@ -295,7 +295,6 @@ async fn storefront_order_complete_checkout_native(
         };
         use rustok_core::events::TransactionalEventBus;
         use rustok_payment::providers::PaymentProviderRegistry;
-        use rustok_product::ProductCatalogReadRuntime;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let event_bus = runtime_ctx
@@ -311,19 +310,8 @@ async fn storefront_order_complete_checkout_native(
         let payment_provider_registry = runtime_ctx
             .shared_get::<PaymentProviderRegistry>()
             .unwrap_or_else(PaymentProviderRegistry::with_manual_provider);
-        let product_catalog_read_runtime = runtime_ctx
-            .shared_get::<ProductCatalogReadRuntime>()
-            .ok_or_else(|| {
-                tracing::error!(
-                    operation = "complete_storefront_checkout",
-                    dependency = "ProductCatalogReadRuntime",
-                    "native checkout runtime dependency is missing"
-                );
-                ServerFnError::new("Checkout service is temporarily unavailable")
-            })?;
         let runtime =
             StorefrontCheckoutRuntime::from_host_shipping_option_reader(&runtime_ctx, event_bus)
-                .with_product_catalog_read_runtime(product_catalog_read_runtime.clone())
                 .with_host_customer_read_port(&runtime_ctx)
                 .with_host_pricing_read_port(&runtime_ctx)
                 .with_host_region_read_port(&runtime_ctx)
@@ -352,25 +340,23 @@ async fn storefront_order_complete_checkout_native(
         let create_fulfillment = request.metadata.create_fulfillment;
         let correlation_id = Uuid::new_v4();
 
-        let completion =
-            storefront_staged_checkout_runtime::complete_storefront_checkout_with_product_runtime(
-                &runtime,
-                payment_provider_registry,
-                product_catalog_read_runtime,
-                &tenant,
-                &request_context,
-                auth,
-                idempotency_key,
-                StorefrontCheckoutCompletionCommand {
-                    cart_id,
-                    create_fulfillment,
-                    metadata,
-                },
-            )
-            .await
-            .map_err(|error| {
-                native_checkout_runtime_error(&request_context, tenant.id, correlation_id, error)
-            })?;
+        let completion = storefront_staged_checkout_runtime::complete_storefront_checkout(
+            &runtime,
+            payment_provider_registry,
+            &tenant,
+            &request_context,
+            auth,
+            idempotency_key,
+            StorefrontCheckoutCompletionCommand {
+                cart_id,
+                create_fulfillment,
+                metadata,
+            },
+        )
+        .await
+        .map_err(|error| {
+            native_checkout_runtime_error(&request_context, tenant.id, correlation_id, error)
+        })?;
 
         Ok(map_checkout_completion(completion))
     }

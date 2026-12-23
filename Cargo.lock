@@ -16295,7 +16295,6 @@ dependencies = [
  "rustok-graphql",
  "rustok-order",
  "rustok-payment",
- "rustok-product",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-transport",

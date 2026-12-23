@@ -3,7 +3,7 @@
 Canonical FBA contract crate for `rustok-product`.
 
 Publishes:
-- `ProductCatalogReadPort`: Storefront, administrative, and checkout catalog projection reads. Native host composition exposes the selected `Option<Arc<dyn ProductCatalogReadPort>>` in `HostRuntimeContext`; absence means unavailable, not permission to construct a local Product owner. Inventory Admin uses only this port package; Product Admin list/facets use the same selected binding.
+- `ProductCatalogReadPort`: Storefront, administrative, and checkout catalog projection reads. Native host composition exposes the selected `Option<Arc<dyn ProductCatalogReadPort>>` in `HostRuntimeContext`; absence means unavailable, not permission to construct a local Product owner. Inventory Admin uses only this port package; Product Admin list/facets and mounted Commerce checkout (REST, GraphQL, native Order) use the same selected binding. Completed checkout replay may read its durable receipt without Product or Inventory; fresh planning requires both.
 - `ProductStorefrontHttpReadPort`: Published catalog list used by Commerce REST.
 - `ProductStorefrontAttributeFilterReadPort`: Storefront attribute terms for Index comparison.
 - `ProductVariantIdentityReadPort`: Tenant-scoped variant identity lookup and enumeration. Marketplace Listing uses the exact response validator on create/publish/reactivate.
@@ -21,9 +21,9 @@ Publishes:
   dependency in the consuming owner.
 - `ProductVariantReplayPort`: Versioned live variants and deletion identities for Index.
 - `ProductLocaleReplayPort`: Versioned localized Product cards and deletion identities for Index.
-- `ProductCatalogCommandPort`: Mutating lifecycle and catalog commands.
-- [`ProductCatalogSchemaReadPort` and `ProductCatalogSchemaWritePort`](src/schema.rs): canonical directory, lifecycle, category copy/SEO/move, bindings, effective form and attribute-value DTOs. Product Admin SSR and Commerce GraphQL select these capabilities from the owner runtime. Definitions and receipt-key derivation are independent of SeaORM; owner validation, transactions and receipt finalization remain in Product. Missing optional operations return unavailable. Publication here does not imply a gRPC method.
-- [`ProductMediaReferencePort` and `ProductMediaMaintenancePort`](src/media.rs): durable Media retention references and operator audit/backfill/release DTOs; the host adapts selected Media ports and Product retains authorization, deadlines and lifecycle workers.
+- `ProductCatalogCommandPort`: Mutating lifecycle and catalog commands. The native host publishes an authoritative optional command port, used by Commerce REST and GraphQL and Product Admin native SKU/axes operations.
+- [`ProductCatalogSchemaReadPort` and `ProductCatalogSchemaWritePort`](src/schema.rs): canonical directory, lifecycle, category copy/SEO/move, bindings, effective form and attribute-value DTOs. Product Admin SSR and Commerce GraphQL select the authoritative optional public bindings published by the host. Definitions and receipt-key derivation are independent of SeaORM; owner validation, transactions and receipt finalization remain in Product. Missing optional operations return unavailable. Publication here does not imply a gRPC method.
+- [`ProductMediaReferencePort` and `ProductMediaMaintenancePort`](src/media.rs): durable Media retention references and operator audit/backfill/release DTOs; the host adapts selected Media ports and publishes the optional maintenance binding for Commerce REST; Product retains authorization, deadlines and lifecycle workers.
 - [`ProductShippingProfilePort`](src/shipping_profile.rs): selected active tenant shipping-profile admission within first execution of a Product receipt.
 - [`ProductTaxonomyPort<C,T,E,S>`](src/taxonomy.rs): Product-owned
   category hierarchy and term-name reads, tag admission, exact category

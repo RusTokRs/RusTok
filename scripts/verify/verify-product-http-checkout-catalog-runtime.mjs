@@ -52,17 +52,9 @@ const registrySource = read(registryPath);
 const plan = read(planPath);
 
 for (const marker of [
-  "product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime",
-  "shared_get::<rustok_product::ProductCatalogReadRuntime>()",
-  "fn product_catalog_read_runtime(&self)",
-  "self.product_catalog_read_runtime.clone()",
-]) {
-  requireText(runtime, marker, "Commerce HTTP runtime");
-}
-
-if (!/\.shared_get::<rustok_product::ProductCatalogReadRuntime>\(\)\s*\.ok_or\(\s*CommerceControllerError::MissingHostDependency\(\s*"ProductCatalogReadRuntime"\s*,?\s*\)\s*,?\s*\)\?/.test(runtime)) {
-  failures.push("Commerce HTTP runtime must require the host-selected ProductCatalogReadRuntime");
-}
+  "selected_product_catalog_read_port:",
+  "selected_product_read_from_host(runtime)",
+]) requireText(runtime, marker, "Commerce HTTP runtime");
 
 const handlerBody = findFunctionBody(checkout, "complete_cart_checkout");
 if (!handlerBody) {
@@ -70,16 +62,16 @@ if (!handlerBody) {
 } else {
   requireText(
     handlerBody,
-    "complete_storefront_checkout_input_with_product_runtime",
+    "complete_storefront_checkout_input",
     "Commerce HTTP checkout handler",
   );
   requireText(
     handlerBody,
-    ".with_product_catalog_read_runtime(runtime.product_catalog_read_runtime())",
+    ".with_product_catalog_read_port(runtime.selected_product_catalog_read_port.clone())",
     "Commerce HTTP checkout handler",
   );
-  if (handlerBody.includes("complete_storefront_checkout_input(")) {
-    failures.push("Commerce HTTP checkout must not call the compatibility wrapper");
+  if (handlerBody.includes("product_catalog_read_runtime()")) {
+    failures.push("Commerce HTTP checkout must not call the legacy Product runtime");
   }
   if (handlerBody.includes("CatalogService::new")) {
     failures.push("Commerce HTTP checkout must not construct CatalogService");
@@ -88,7 +80,7 @@ if (!handlerBody) {
 
 const composedBody = findFunctionBody(
   staged,
-  "complete_storefront_checkout_input_with_product_runtime",
+  "complete_storefront_checkout_input",
 );
 if (!composedBody) {
   failures.push("Commerce composed staged checkout body is missing");

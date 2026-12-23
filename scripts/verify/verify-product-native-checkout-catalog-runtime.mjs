@@ -51,63 +51,32 @@ const cargo = read(cargoPath);
 const registrySource = read(registryPath);
 const plan = read(planPath);
 
-for (const marker of [
-  "complete_storefront_checkout_with_product_runtime",
-  "complete_storefront_checkout_input_with_product_runtime",
-  "product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime",
-]) {
-  requireText(staged, marker, "Commerce staged checkout");
-}
-const composedBody = findFunctionBody(
-  staged,
-  "complete_storefront_checkout_input_with_product_runtime",
-);
+const checkoutRuntime = read("crates/modules/rustok-commerce/src/storefront_checkout_runtime.rs");
+const composedBody = findFunctionBody(staged, "complete_storefront_checkout_input");
 if (!composedBody) {
   failures.push("Commerce staged checkout: composed input function body is missing");
 } else {
-  requireText(composedBody, "StorefrontCheckoutPricingResolver::new", "Commerce composed checkout body");
-  requireText(composedBody, "runtime.selected_pricing_read_port()", "Commerce composed checkout body");
-  requireText(composedBody, "product_catalog_read_runtime.read_port()", "Commerce composed checkout body");
-  requireText(composedBody, "CheckoutPlanBuilder::new", "Commerce composed checkout body");
-  if (composedBody.includes("CatalogService::new")) {
-    failures.push("Commerce composed checkout body must not construct CatalogService");
+  for (const marker of ["StorefrontCheckoutPricingResolver::new", "runtime.selected_pricing_read_port()", "runtime.selected_product_catalog_read_port()", "CheckoutPlanBuilder::with_selected_region", "product_catalog_read_port", "read_completed_checkout("]) {
+    requireText(composedBody, marker, "Commerce composed checkout body");
   }
+  if (/CatalogService::new|ProductCatalogReadRuntime/.test(composedBody)) failures.push("Commerce composed checkout body must not construct CatalogService or carry Product runtime");
 }
-const compatibilityBody = findFunctionBody(staged, "complete_storefront_checkout_input");
-if (!compatibilityBody) {
-  failures.push("Commerce checkout compatibility wrapper is missing");
-} else {
-  requireText(
-    compatibilityBody,
-    "runtime.product_catalog_read_runtime()",
-    "Commerce checkout compatibility wrapper",
-  );
-  if (compatibilityBody.includes("CatalogService::new")) {
-    failures.push("Commerce checkout compatibility wrapper must not construct CatalogService");
-  }
+const wrapper = findFunctionBody(staged, "complete_storefront_checkout");
+if (!wrapper) failures.push("Commerce checkout wrapper is missing");
+else {
+  requireText(wrapper, "complete_storefront_checkout_input(", "Commerce checkout wrapper");
+  if (/CatalogService::new|ProductCatalogReadRuntime/.test(wrapper)) failures.push("Commerce checkout wrapper must not construct CatalogService or carry Product runtime");
 }
-for (const marker of [
-  "shared_get::<ProductCatalogReadRuntime>()",
-  "product_catalog_read_runtime,",
-  ".with_host_pricing_read_port(&runtime_ctx)",
-  "complete_storefront_checkout_with_product_runtime",
-  'dependency = "ProductCatalogReadRuntime"',
-]) {
+for (const marker of ["from_host_shipping_option_reader(&runtime_ctx, event_bus)", ".with_host_pricing_read_port(&runtime_ctx)", "storefront_staged_checkout_runtime::complete_storefront_checkout("]) {
   requireText(native, marker, "Order native checkout");
 }
-if (native.includes("CatalogService::new")) {
-  failures.push("Order native checkout must not construct CatalogService");
+if (/CatalogService::new|ProductCatalogReadRuntime|rustok_product::/.test(native)) failures.push("Order native checkout must not import or construct Product runtime");
+for (const marker of ["product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>", "host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()", ".flatten()", ".with_product_catalog_read_port("]) {
+  requireText(checkoutRuntime, marker, "Commerce host-selected checkout Product port");
 }
-for (const marker of [
-  '"dep:rustok-product"',
-  "rustok-product = { workspace = true, optional = true }",
-]) {
-  requireText(cargo, marker, "Order storefront SSR dependency");
-}
-const hydrateFeature = cargo.match(/hydrate\s*=\s*\[([^\]]*)\]/)?.[1] ?? "";
-if (hydrateFeature.includes("rustok-product")) {
-  failures.push("Order storefront hydrate feature must not include rustok-product backend dependency");
-}
+const hostConstructor = checkoutRuntime.slice(checkoutRuntime.indexOf("pub fn from_host_shipping_option_reader("), checkoutRuntime.indexOf("pub(crate) fn cart_shipping_runtime("));
+if (/ProductCatalogReadRuntime|CatalogService::new|unwrap_or_else/.test(hostConstructor)) failures.push("Commerce host-selected checkout must not fallback to Product runtime");
+if (/["']dep:rustok-product["']|^rustok-product\s*=/m.test(cargo)) failures.push("Order storefront SSR dependency must not import Product runtime");
 
 let registry;
 try {

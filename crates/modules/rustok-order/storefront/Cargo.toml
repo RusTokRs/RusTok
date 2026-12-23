@@ -23,7 +23,6 @@ ssr = [
     "dep:rustok-commerce",
     "dep:rustok-core",
     "dep:rustok-payment",
-    "dep:rustok-product",
     "rustok-api/server",
 ]
 
@@ -40,7 +39,6 @@ rustok-commerce = { workspace = true, optional = true, features = ["server"] }
 rustok-core = { workspace = true, optional = true }
 rustok-order = { workspace = true, optional = true, features = ["server"] }
 rustok-payment = { workspace = true, optional = true }
-rustok-product = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tracing.workspace = true

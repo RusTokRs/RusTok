@@ -7,7 +7,6 @@ use rustok_api::{
 use std::time::Duration;
 use uuid::Uuid;
 
-use rustok_product::ProductCatalogCommandRuntime;
 use rustok_product_bundles::scoped_caller_idempotency_key as scoped_bundle_caller_key;
 use rustok_product_ports::{ProductCatalogSchemaWritePort, scoped_caller_idempotency_key};
 use rustok_product_relations::scoped_caller_idempotency_key as scoped_relation_caller_key;
@@ -39,15 +38,24 @@ fn invalid_product_idempotency_key(message: impl Into<String>) -> async_graphql:
         .extend_with(|_, extensions| extensions.set("code", "BAD_USER_INPUT"))
 }
 
-pub(crate) fn product_command_runtime(ctx: &Context<'_>) -> Result<ProductCatalogCommandRuntime> {
+pub(crate) fn product_command_port(
+    ctx: &Context<'_>,
+    context: &PortContext,
+    operation: &'static str,
+) -> Result<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>> {
     let db = ctx.data::<sea_orm::DatabaseConnection>()?;
     let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-    Ok(
-        crate::graphql_runtime::product_catalog_command_runtime_for_current_graphql_scope(
-            db.clone(),
-            event_bus.clone(),
-        ),
-    )
+    crate::graphql_runtime::selected_product_command_port(ctx, db.clone(), event_bus.clone())
+        .ok_or_else(|| {
+            product_command_port_error(
+                context,
+                PortError::unavailable(
+                    "product.command_port_unavailable",
+                    "Product command provider is unavailable",
+                ),
+                operation,
+            )
+        })
 }
 
 fn product_command_context(
@@ -112,7 +120,7 @@ fn product_schema_write_context(
 }
 
 fn product_command_error_outcome(error: &PortError) -> &'static str {
-    if rustok_product::product_catalog_command_error_is_terminal(error) {
+    if rustok_product_ports::product_catalog_command_error_is_terminal(error) {
         "rejected"
     } else {
         "unknown"
@@ -255,23 +263,24 @@ fn product_schema_write_port(
     ctx: &Context<'_>,
     context: &PortContext,
 ) -> Result<std::sync::Arc<dyn ProductCatalogSchemaWritePort>> {
-    let runtime = product_command_runtime(ctx)?;
-    runtime.schema_write_port().ok_or_else(|| {
-        tracing::error!(
-            profile = runtime.profile().as_str(),
-            correlation_id = %context.correlation_id,
-            tenant_id = %context.tenant_id,
-            code = "product.schema_write_port_unavailable",
-            "Product GraphQL schema-write capability is unavailable"
-        );
-        async_graphql::Error::new("Product data is temporarily unavailable").extend_with(
-            |_, extensions| {
-                extensions.set("code", "PRODUCT_TEMPORARILY_UNAVAILABLE");
-                extensions.set("retryable", true);
-                extensions.set("correlation_id", context.correlation_id.clone());
-            },
-        )
-    })
+    let db = ctx.data::<sea_orm::DatabaseConnection>()?;
+    let events = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
+    crate::graphql_runtime::selected_product_schema_write_port(ctx, db.clone(), events.clone())
+        .ok_or_else(|| {
+            tracing::error!(
+                correlation_id = %context.correlation_id,
+                tenant_id = %context.tenant_id,
+                code = "product.schema_write_port_unavailable",
+                "Product GraphQL schema-write capability is unavailable"
+            );
+            async_graphql::Error::new("Product data is temporarily unavailable").extend_with(
+                |_, extensions| {
+                    extensions.set("code", "PRODUCT_TEMPORARILY_UNAVAILABLE");
+                    extensions.set("retryable", true);
+                    extensions.set("correlation_id", context.correlation_id.clone());
+                },
+            )
+        })
 }
 
 /// Validates one GraphQL idempotency key for a scoped catalog write command.
@@ -479,8 +488,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "create_product",
         )?;
-        let product = product_command_runtime(ctx)?
-            .command_port()
+        let product = product_command_port(ctx, &port_context, "create_product")?
             .create_product(port_context.clone(), domain_input)
             .await
             .map_err(|error| product_command_port_error(&port_context, error, "create_product"))?;
@@ -539,8 +547,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "update_product",
         )?;
-        let product = product_command_runtime(ctx)?
-            .command_port()
+        let product = product_command_port(ctx, &port_context, "update_product")?
             .update_product(port_context.clone(), id, domain_input)
             .await
             .map_err(|error| product_command_port_error(&port_context, error, "update_product"))?;
@@ -571,8 +578,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "set_product_variant_axes",
         )?;
-        let axes = product_command_runtime(ctx)?
-            .command_port()
+        let axes = product_command_port(ctx, &port_context, "set_product_variant_axes")?
             .set_variant_axes(port_context.clone(), product_id, domain_input)
             .await
             .map_err(|error| {
@@ -603,8 +609,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "publish_product",
         )?;
-        let product = product_command_runtime(ctx)?
-            .command_port()
+        let product = product_command_port(ctx, &port_context, "publish_product")?
             .publish_product(port_context.clone(), id)
             .await
             .map_err(|error| product_command_port_error(&port_context, error, "publish_product"))?;
@@ -633,8 +638,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "unpublish_product",
         )?;
-        let product = product_command_runtime(ctx)?
-            .command_port()
+        let product = product_command_port(ctx, &port_context, "unpublish_product")?
             .unpublish_product(port_context.clone(), id)
             .await
             .map_err(|error| {
@@ -665,8 +669,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "archive_product",
         )?;
-        let product = product_command_runtime(ctx)?
-            .command_port()
+        let product = product_command_port(ctx, &port_context, "archive_product")?
             .archive_product(port_context.clone(), id)
             .await
             .map_err(|error| product_command_port_error(&port_context, error, "archive_product"))?;
@@ -695,8 +698,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "delete_product",
         )?;
-        product_command_runtime(ctx)?
-            .command_port()
+        product_command_port(ctx, &port_context, "delete_product")?
             .delete_product(port_context.clone(), id)
             .await
             .map_err(|error| product_command_port_error(&port_context, error, "delete_product"))?;
@@ -727,8 +729,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "create_product_variant",
         )?;
-        let variant = product_command_runtime(ctx)?
-            .command_port()
+        let variant = product_command_port(ctx, &port_context, "create_product_variant")?
             .create_variant(port_context.clone(), product_id, domain_input)
             .await
             .map_err(|error| {
@@ -761,8 +762,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "update_product_variant",
         )?;
-        let variant = product_command_runtime(ctx)?
-            .command_port()
+        let variant = product_command_port(ctx, &port_context, "update_product_variant")?
             .update_variant(port_context.clone(), id, domain_input)
             .await
             .map_err(|error| {
@@ -794,8 +794,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "delete_product_variant",
         )?;
-        product_command_runtime(ctx)?
-            .command_port()
+        product_command_port(ctx, &port_context, "delete_product_variant")?
             .delete_variant(port_context.clone(), id, expected_revision)
             .await
             .map_err(|error| {
@@ -828,8 +827,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "add_product_image",
         )?;
-        let image = product_command_runtime(ctx)?
-            .command_port()
+        let image = product_command_port(ctx, &port_context, "add_product_image")?
             .add_product_image(port_context.clone(), product_id, domain_input)
             .await
             .map_err(|error| {
@@ -863,8 +861,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "update_product_image",
         )?;
-        let image = product_command_runtime(ctx)?
-            .command_port()
+        let image = product_command_port(ctx, &port_context, "update_product_image")?
             .update_product_image(port_context.clone(), product_id, id, domain_input)
             .await
             .map_err(|error| {
@@ -896,8 +893,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "delete_product_image",
         )?;
-        product_command_runtime(ctx)?
-            .command_port()
+        product_command_port(ctx, &port_context, "delete_product_image")?
             .delete_product_image(port_context.clone(), product_id, id)
             .await
             .map_err(|error| {
@@ -929,8 +925,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "reorder_product_images",
         )?;
-        product_command_runtime(ctx)?
-            .command_port()
+        product_command_port(ctx, &port_context, "reorder_product_images")?
             .reorder_product_images(port_context.clone(), product_id, image_ids)
             .await
             .map_err(|error| {

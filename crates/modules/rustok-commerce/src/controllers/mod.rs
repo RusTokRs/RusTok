@@ -60,7 +60,12 @@ pub struct CommerceHttpRuntime {
     payment_admin_collection_command_runtime: rustok_payment::PaymentAdminCollectionCommandRuntime,
     payment_admin_refund_command_runtime: rustok_payment::PaymentAdminRefundCommandRuntime,
     product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
-    product_catalog_command_runtime: rustok_product::ProductCatalogCommandRuntime,
+    selected_product_catalog_read_port:
+        Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
+    selected_product_catalog_command_port:
+        Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>,
+    product_media_maintenance_port:
+        Option<std::sync::Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>,
     #[cfg(feature = "marketplace-financial")]
     marketplace_financial_runtime: crate::MarketplaceFinancialRuntime,
 }
@@ -221,8 +226,10 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
             payment_admin_read_runtime,
             payment_admin_collection_command_runtime,
             payment_admin_refund_command_runtime,
+            selected_product_catalog_read_port: Some(product_catalog_read_runtime.read_port()),
+            selected_product_catalog_command_port: Some(product_catalog_command_runtime.command_port()),
+            product_media_maintenance_port: product_catalog_command_runtime.media_maintenance_port(),
             product_catalog_read_runtime,
-            product_catalog_command_runtime,
             #[cfg(feature = "marketplace-financial")]
             marketplace_financial_runtime,
         }
@@ -405,8 +412,18 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
 
     fn product_catalog_command_port(
         &self,
-    ) -> std::sync::Arc<dyn rustok_product::ProductCatalogCommandPort> {
-        self.product_catalog_command_runtime.command_port()
+    ) -> rustok_web::HttpResult<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>
+    {
+        self.selected_product_catalog_command_port
+            .clone()
+            .ok_or_else(|| {
+                rustok_web::HttpError::new(
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    "commerce_admin_product_storage_unavailable",
+                    "Product storage is temporarily unavailable",
+                )
+                .with_retryable(true)
+            })
     }
 
     #[cfg(feature = "marketplace-financial")]
@@ -558,11 +575,13 @@ impl CommerceHttpRuntime {
             .ok_or(CommerceControllerError::MissingHostDependency(
                 "ProductCatalogReadRuntime",
             ))?;
-        let product_catalog_command_runtime = runtime
-            .shared_get::<rustok_product::ProductCatalogCommandRuntime>()
-            .ok_or(CommerceControllerError::MissingHostDependency(
-                "ProductCatalogCommandRuntime",
-            ))?;
+        let selected_product_catalog_command_port = match runtime.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>() {
+            Some(selected) => selected,
+            None => Some(runtime.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
+                .ok_or(CommerceControllerError::MissingHostDependency("ProductCatalogCommandRuntime"))?.command_port()),
+        };
+        let product_media_maintenance_port = runtime.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>>()
+            .unwrap_or_else(|| runtime.shared_get::<rustok_product::ProductCatalogCommandRuntime>().and_then(|owner| owner.media_maintenance_port()));
         #[cfg(feature = "marketplace-financial")]
         let marketplace_financial_runtime = runtime
             .shared_get::<crate::MarketplaceFinancialRuntime>()
@@ -605,8 +624,10 @@ impl CommerceHttpRuntime {
             payment_admin_read_runtime,
             payment_admin_collection_command_runtime,
             payment_admin_refund_command_runtime,
+            selected_product_catalog_read_port: crate::graphql_runtime::selected_product_read_from_host(runtime),
+            selected_product_catalog_command_port,
+            product_media_maintenance_port,
             product_catalog_read_runtime,
-            product_catalog_command_runtime,
             #[cfg(feature = "marketplace-financial")]
             marketplace_financial_runtime,
         })

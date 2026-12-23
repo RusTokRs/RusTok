@@ -34,7 +34,7 @@ use uuid::Uuid;
 use crate::{
     CommerceError, ShippingProfileService, StoreContextService,
     graphql::{
-        mutations::catalog::{product_command_port_error, product_command_runtime},
+        mutations::catalog::{product_command_port, product_command_port_error},
         product_mutation_actor,
     },
     storefront_channel::{
@@ -102,25 +102,23 @@ fn product_schema_read_port_context(
 }
 
 fn product_schema_read_port(
+    ctx: &Context<'_>,
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
     context: &rustok_api::PortContext,
     operation: &'static str,
 ) -> Result<std::sync::Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>> {
-    let runtime = crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-        db.clone(),
-        event_bus.clone(),
-    );
-    runtime.schema_read_port().ok_or_else(|| {
-        FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
-            context,
-            rustok_api::PortError::unavailable(
-                "product.schema_read_unavailable",
-                "product schema directory is unavailable",
-            ),
-            operation,
-        ))
-    })
+    crate::graphql_runtime::selected_product_schema_read_port(ctx, db.clone(), event_bus.clone())
+        .ok_or_else(|| {
+            FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
+                context,
+                rustok_api::PortError::unavailable(
+                    "product.schema_read_unavailable",
+                    "product schema directory is unavailable",
+                ),
+                operation,
+            ))
+        })
 }
 
 #[Object]
@@ -205,8 +203,7 @@ impl CommerceQuery {
         for permission in &ctx.data::<AuthContext>()?.permissions {
             context = context.with_claim(permission.to_string());
         }
-        let preview = product_command_runtime(ctx)?
-            .command_port()
+        let preview = product_command_port(ctx, &context, "preview_variant_axes")?
             .preview_variant_axes(context.clone(), product_id, input.into())
             .await
             .map_err(|error| product_command_port_error(&context, error, "preview_variant_axes"))?;
@@ -2132,6 +2129,7 @@ impl CommerceQuery {
             context = context.with_claim(permission.to_string());
         }
         let port = product_schema_read_port(
+            ctx,
             ctx.data::<DatabaseConnection>()?,
             ctx.data::<TransactionalEventBus>()?,
             &context,
@@ -2182,7 +2180,7 @@ impl CommerceQuery {
             "product_attributes",
         );
         let schema_read_port =
-            product_schema_read_port(db, event_bus, &port_context, "product_attributes")?;
+            product_schema_read_port(ctx, db, event_bus, &port_context, "product_attributes")?;
         let items = schema_read_port
             .list_attributes(port_context.clone())
             .await
@@ -2228,7 +2226,7 @@ impl CommerceQuery {
             "catalog_categories",
         );
         let schema_read_port =
-            product_schema_read_port(db, event_bus, &port_context, "catalog_categories")?;
+            product_schema_read_port(ctx, db, event_bus, &port_context, "catalog_categories")?;
         let items = schema_read_port
             .list_categories(port_context.clone())
             .await
@@ -2276,7 +2274,7 @@ impl CommerceQuery {
         }
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        product_schema_read_port(db, event_bus, &context, "catalog_category_seo")?
+        product_schema_read_port(ctx, db, event_bus, &context, "catalog_category_seo")?
             .read_category_seo(context.clone(), category_id)
             .await
             .map(Into::into)
@@ -2316,7 +2314,7 @@ impl CommerceQuery {
         }
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        product_schema_read_port(db, event_bus, &context, "catalog_category_copy")?
+        product_schema_read_port(ctx, db, event_bus, &context, "catalog_category_copy")?
             .read_category_copy(context.clone(), category_id)
             .await
             .map(Into::into)
@@ -2356,17 +2354,23 @@ impl CommerceQuery {
         }
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        product_schema_read_port(db, event_bus, &context, "catalog_category_delete_preflight")?
-            .read_category_delete_preflight(context.clone(), category_id)
-            .await
-            .map(Into::into)
-            .map_err(|error| {
-                FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
-                    &context,
-                    error,
-                    "catalog_category_delete_preflight",
-                ))
-            })
+        product_schema_read_port(
+            ctx,
+            db,
+            event_bus,
+            &context,
+            "catalog_category_delete_preflight",
+        )?
+        .read_category_delete_preflight(context.clone(), category_id)
+        .await
+        .map(Into::into)
+        .map_err(|error| {
+            FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
+                &context,
+                error,
+                "catalog_category_delete_preflight",
+            ))
+        })
     }
 
     /// Current exact owner placement for a subsequent category move.
@@ -2396,7 +2400,7 @@ impl CommerceQuery {
         }
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        product_schema_read_port(db, event_bus, &context, "catalog_category_placement")?
+        product_schema_read_port(ctx, db, event_bus, &context, "catalog_category_placement")?
             .read_category_placement(context.clone(), category_id)
             .await
             .map(Into::into)
@@ -2443,17 +2447,23 @@ impl CommerceQuery {
         }
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        product_schema_read_port(db, event_bus, &context, "catalog_category_move_snapshot")?
-            .read_category_move_snapshot(context.clone(), category_id, destination_parent_id)
-            .await
-            .map(Into::into)
-            .map_err(|error| {
-                FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
-                    &context,
-                    error,
-                    "catalog_category_move_snapshot",
-                ))
-            })
+        product_schema_read_port(
+            ctx,
+            db,
+            event_bus,
+            &context,
+            "catalog_category_move_snapshot",
+        )?
+        .read_category_move_snapshot(context.clone(), category_id, destination_parent_id)
+        .await
+        .map(Into::into)
+        .map_err(|error| {
+            FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
+                &context,
+                error,
+                "catalog_category_move_snapshot",
+            ))
+        })
     }
 
     async fn product_attribute_schemas(
@@ -2480,8 +2490,13 @@ impl CommerceQuery {
             locale,
             "product_attribute_schemas",
         );
-        let schema_read_port =
-            product_schema_read_port(db, event_bus, &port_context, "product_attribute_schemas")?;
+        let schema_read_port = product_schema_read_port(
+            ctx,
+            db,
+            event_bus,
+            &port_context,
+            "product_attribute_schemas",
+        )?;
         let items = schema_read_port
             .list_schemas(port_context.clone())
             .await
@@ -2542,7 +2557,7 @@ impl CommerceQuery {
             "product_effective_form",
         );
         let schema_read_port =
-            product_schema_read_port(db, event_bus, &port_context, "product_effective_form")?;
+            product_schema_read_port(ctx, db, event_bus, &port_context, "product_effective_form")?;
         let form = schema_read_port
             .read_effective_form(
                 port_context.clone(),
@@ -2624,8 +2639,13 @@ impl CommerceQuery {
             locale,
             "product_attribute_values",
         );
-        let schema_read_port =
-            product_schema_read_port(db, event_bus, &port_context, "product_attribute_values")?;
+        let schema_read_port = product_schema_read_port(
+            ctx,
+            db,
+            event_bus,
+            &port_context,
+            "product_attribute_values",
+        )?;
         schema_read_port
             .read_product_attribute_values(
                 port_context.clone(),
@@ -2680,6 +2700,7 @@ impl CommerceQuery {
             "storefront_catalog_search_options",
         );
         let schema_read_port = product_schema_read_port(
+            ctx,
             db,
             event_bus,
             &port_context,

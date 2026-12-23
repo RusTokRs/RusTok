@@ -34,7 +34,9 @@ pub(super) async fn read_definition_native(
 ) -> Result<AttributeLifecycleWorkspace, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use super::native_server_adapter::{catalog_actor_scope, map_product_internal_error};
+        use super::native_server_adapter::{
+            catalog_actor_scope, map_product_internal_error, schema_read_port,
+        };
         let (host, auth, tenant, locale) = catalog_actor_scope(
             &tenant_id,
             &actor_id,
@@ -45,12 +47,7 @@ pub(super) async fn read_definition_native(
             ],
         )
         .await?;
-        let runtime = host
-            .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-            .ok_or_else(map_product_internal_error)?;
-        let port = runtime
-            .schema_read_port()
-            .ok_or_else(map_product_internal_error)?;
+        let port = schema_read_port(&host)?;
         let mut context = rustok_api::PortContext::new(
             tenant.id.to_string(),
             rustok_api::PortActor::user(auth.user_id.to_string()),
@@ -84,9 +81,7 @@ pub(super) async fn update_definition_native(
 ) -> Result<AttributeDefinitionOutcome, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use super::native_server_adapter::{
-            catalog_actor_scope, map_product_internal_error, write_context,
-        };
+        use super::native_server_adapter::{catalog_actor_scope, schema_write_port, write_context};
         let (host, auth, tenant, locale) = catalog_actor_scope(
             &tenant_id,
             &actor_id,
@@ -99,12 +94,7 @@ pub(super) async fn update_definition_native(
         {
             return Err(ServerFnError::new("Invalid definition request"));
         }
-        let runtime = host
-            .shared_get::<rustok_product::ProductCatalogCommandRuntime>()
-            .ok_or_else(map_product_internal_error)?;
-        let port = runtime
-            .schema_write_port()
-            .ok_or_else(map_product_internal_error)?;
+        let port = schema_write_port(&host)?;
         let context = write_context(
             &auth,
             &tenant,
@@ -124,7 +114,7 @@ pub(super) async fn update_definition_native(
                 if matches!(
                     error.code.as_str(),
                     "product.validation" | "product.schema_validation"
-                ) && rustok_product::product_catalog_command_error_is_terminal(&error) =>
+                ) && rustok_product_ports::product_catalog_command_error_is_terminal(&error) =>
             {
                 AttributeDefinitionOutcome::Rejected {
                     code: "validation".into(),

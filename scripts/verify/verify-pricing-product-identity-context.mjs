@@ -470,8 +470,8 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.staged,
-      "product_catalog_read_runtime.read_port()",
-      "same staged catalog owner",
+      "runtime.selected_product_catalog_read_port()",
+      "same selected staged Product read port",
     ],
     [
       sources.nativeBuyer,
@@ -500,7 +500,7 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.nativeOrder,
-      "product_catalog_read_runtime",
+      "from_host_shipping_option_reader(&runtime_ctx, event_bus)",
       "native staged completion",
     ],
     [

@@ -202,7 +202,7 @@ pub async fn create_product(
         idempotency_key,
     );
     let product = runtime
-        .product_catalog_command_port()
+        .product_catalog_command_port()?
         .create_product(port_context.clone(), input)
         .await
         .map_err(|error| {
@@ -355,7 +355,7 @@ pub async fn update_product(
         idempotency_key,
     );
     let product = runtime
-        .product_catalog_command_port()
+        .product_catalog_command_port()?
         .update_product(port_context.clone(), id, input)
         .await
         .map_err(|error| {

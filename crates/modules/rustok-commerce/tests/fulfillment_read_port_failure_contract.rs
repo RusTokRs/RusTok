@@ -451,6 +451,134 @@ async fn commerce_http_requires_host_selected_product_commands() {
     assert!(axum_router(&host).is_ok());
 }
 
+#[tokio::test]
+async fn public_product_command_binding_can_mount_without_concrete_command_runtime() {
+    use rustok_product_ports::ProductCatalogCommandPort;
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    let events = mock_transactional_event_bus();
+    let host = host_runtime_without_product_commands(
+        &db,
+        Arc::new(ScriptedFulfillmentReadPort::recording()),
+        &events,
+    );
+    let owner = rustok_product::ProductCatalogCommandRuntime::in_process(db.clone(), events);
+    let selected = host.clone().with_shared_value(Some(owner.command_port()));
+    assert!(rustok_commerce::controllers::axum_router(&selected).is_ok());
+    assert!(
+        rustok_commerce::graphql_runtime::attach_schema_data(&GraphqlRuntimeInputs::new(selected))
+            .is_ok()
+    );
+    let absent = host.with_shared_value(None::<Arc<dyn ProductCatalogCommandPort>>);
+    assert!(rustok_commerce::controllers::axum_router(&absent).is_ok());
+    assert!(
+        rustok_commerce::graphql_runtime::attach_schema_data(&GraphqlRuntimeInputs::new(absent))
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn mounted_product_command_absence_refuses_even_if_request_inputs_have_an_owner() {
+    use rustok_product_ports::ProductCatalogCommandPort;
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    enable_module(&db, tenant_id, "product").await;
+    let mut auth = auth_context(tenant_id, Uuid::new_v4());
+    auth.permissions.push(Permission::PRODUCTS_UPDATE);
+    struct ProductPolicy(Uuid);
+    #[async_trait]
+    impl rustok_api::module_policy::ModuleEffectivePolicyReader for ProductPolicy {
+        async fn resolve(
+            &self,
+            tenant: Uuid,
+        ) -> Result<
+            rustok_api::ModuleEffectivePolicyView,
+            rustok_api::module_policy::ModuleEffectivePolicyReaderError,
+        > {
+            assert_eq!(tenant, self.0);
+            Ok(rustok_api::ModuleEffectivePolicyView {
+                policy_revision: "fixture".into(),
+                decisions: vec![rustok_api::ModuleEffectivePolicyDecisionView {
+                    module_slug: "product".into(),
+                    enabled: true,
+                    selection_source:
+                        rustok_api::ModuleEffectivePolicySelectionSource::TenantOverride,
+                    denial_reasons: Vec::new(),
+                    policy_revision: "fixture".into(),
+                }],
+            })
+        }
+    }
+    let ordinary = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(
+            rustok_api::module_policy::SharedModuleEffectivePolicyReader(Arc::new(ProductPolicy(
+                tenant_id,
+            ))),
+        );
+    let absent = ordinary
+        .clone()
+        .with_shared_value(None::<Arc<dyn ProductCatalogCommandPort>>);
+    let product_id = Uuid::new_v4();
+    let rest = rest_router_with_host(&absent, tenant_context(tenant_id), auth.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/admin/products/{product_id}/publish"))
+                .header("idempotency-key", "absent-owner")
+                .header("X-Tenant-ID", tenant_id.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rest.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(rest.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body["code"], "commerce_admin_product_storage_unavailable");
+    assert_eq!(body["retryable"], true);
+    let runtime_data =
+        rustok_commerce::graphql_runtime::attach_schema_data(&GraphqlRuntimeInputs::new(absent))
+            .unwrap();
+    let schema = Schema::build(
+        CommerceQuery,
+        CommerceMutation::default(),
+        EmptySubscription,
+    )
+    .data(db.clone())
+    .data(mock_transactional_event_bus())
+    .data(tenant_context(tenant_id))
+    .data(request_context(tenant_id))
+    .data(auth)
+    .data(runtime_data)
+    .data(GraphqlRuntimeInputs::new(ordinary))
+    .finish();
+    let response = schema
+        .execute(format!(
+            r#"mutation {{ publishProduct(id:"{}", idempotencyKey:"absent-owner") {{ id }} }}"#,
+            product_id
+        ))
+        .await;
+    assert_eq!(response.errors.len(), 1, "{:?}", response.errors);
+    let err = &response.errors[0];
+    assert_eq!(err.message, "Product data is temporarily unavailable");
+    let extensions = err.extensions.as_ref().unwrap();
+    assert_eq!(
+        extensions.get("code"),
+        Some(&async_graphql::Value::from(
+            "PRODUCT_TEMPORARILY_UNAVAILABLE"
+        ))
+    );
+    assert_eq!(
+        extensions.get("outcome"),
+        Some(&async_graphql::Value::from("unknown"))
+    );
+    assert_eq!(
+        extensions.get("retryable"),
+        Some(&async_graphql::Value::from(true))
+    );
+}
+
 struct RejectCartContextPatch {
     inner: Arc<dyn rustok_cart::CartStorefrontPort>,
     calls: Mutex<Vec<(&'static str, Uuid, String)>>,
