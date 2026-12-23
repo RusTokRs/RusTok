@@ -89,6 +89,95 @@ impl crate::steps::WorkflowStep for Trace {
 }
 
 #[tokio::test]
+async fn scenario_admission_rechecks_selected_revision_and_status_before_effects() {
+    let (db, tenant, workflow_id) = fixture().await;
+    let selected = workflow::Entity::find_by_id(workflow_id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let calls = Trace::default();
+    let mut engine = WorkflowEngine::new(db.clone());
+    engine.register_step(calls.clone());
+    let action = step(
+        workflow_id,
+        StepType::Action,
+        json!({"name":"must-not-dispatch"}),
+    );
+    // Model a secret or step edit committed after trigger selection while still active.
+    workflow::Entity::update_many()
+        .col_expr(
+            workflow::Column::UpdatedAt,
+            Expr::value(selected.updated_at + Duration::microseconds(1)),
+        )
+        .filter(workflow::Column::Id.eq(workflow_id))
+        .exec(&db)
+        .await
+        .unwrap();
+    for force in [false, true] {
+        assert!(matches!(
+            engine
+                .execute_with_origin(
+                    workflow_id,
+                    tenant,
+                    None,
+                    vec![action.clone()],
+                    json!({}),
+                    WorkflowEventOrigin::default(),
+                    ScenarioAdmission::selected(&selected, force),
+                )
+                .await,
+            Err(WorkflowError::NotActive(_))
+        ));
+    }
+    workflow::Entity::update_many()
+        .col_expr(
+            workflow::Column::UpdatedAt,
+            Expr::value(selected.updated_at + Duration::microseconds(2)),
+        )
+        .col_expr(
+            workflow::Column::Status,
+            Expr::value(WorkflowStatus::Paused.to_string()),
+        )
+        .filter(workflow::Column::Id.eq(workflow_id))
+        .exec(&db)
+        .await
+        .unwrap();
+    assert!(matches!(
+        engine
+            .execute(workflow_id, tenant, None, vec![action.clone()], json!({}))
+            .await,
+        Err(WorkflowError::NotActive(_))
+    ));
+    assert!(calls.0.lock().unwrap().is_empty());
+    assert!(execution::Entity::find().all(&db).await.unwrap().is_empty());
+    assert!(cursor::Entity::find().all(&db).await.unwrap().is_empty());
+
+    let paused = workflow::Entity::find_by_id(workflow_id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let admitted = engine
+        .execute_with_origin(
+            workflow_id,
+            tenant,
+            None,
+            vec![action],
+            json!({}),
+            WorkflowEventOrigin::default(),
+            ScenarioAdmission::selected(&paused, true),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        execution(&db, admitted).await.status,
+        ExecutionStatus::Completed
+    );
+    assert_eq!(calls.0.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn restart_uses_the_admitted_plan_and_one_timer_winner() {
     let (db, tenant, workflow) = fixture().await;
     let event = Uuid::new_v4();

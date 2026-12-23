@@ -494,6 +494,7 @@ impl WorkflowService {
                     actor_id,
                     ..Default::default()
                 },
+                super::engine::ScenarioAdmission::selected(&workflow, force),
             )
             .await?;
 
@@ -688,7 +689,17 @@ impl WorkflowService {
             let wf_id = wf.id;
             let steps = self.load_steps(wf_id).await?;
             let ctx = initial_context.clone();
-            let execution_id = engine.execute(wf_id, tenant_id, None, steps, ctx).await?;
+            let execution_id = engine
+                .execute_with_origin(
+                    wf_id,
+                    tenant_id,
+                    None,
+                    steps,
+                    ctx,
+                    super::engine::WorkflowEventOrigin::default(),
+                    super::engine::ScenarioAdmission::selected(&wf, false),
+                )
+                .await?;
             execution_ids.push(execution_id);
         }
 

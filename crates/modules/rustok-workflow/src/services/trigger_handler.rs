@@ -8,7 +8,7 @@ use tracing::{error, info};
 use rustok_core::events::{EventEnvelope, EventHandler, HandlerResult};
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, MAX_WORKFLOW_SIGNAL_CHAIN};
 
-use super::engine::WorkflowEventOrigin;
+use super::engine::{ScenarioAdmission, WorkflowEventOrigin};
 use crate::entities::{WorkflowEntity, WorkflowStatus, workflow};
 use crate::services::{WorkflowEngine, WorkflowService};
 
@@ -197,6 +197,7 @@ impl WorkflowTriggerHandler {
                     steps,
                     initial_context.clone(),
                     origin.clone(),
+                    ScenarioAdmission::selected(&workflow, false),
                 )
                 .await
             {

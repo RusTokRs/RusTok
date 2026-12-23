@@ -15,11 +15,11 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::engine::{
-    StepAttempt, WorkflowEngine, WorkflowEventOrigin, potentially_external_step,
+    ScenarioAdmission, StepAttempt, WorkflowEngine, WorkflowEventOrigin, potentially_external_step,
     validate_step_timeout_ms,
 };
 use crate::entities::{
-    ExecutionStatus, OnError, StepExecutionStatus, StepType, WorkflowStep,
+    ExecutionStatus, OnError, StepExecutionStatus, StepType, WorkflowStatus, WorkflowStep,
     workflow_continuation as cursor, workflow_execution as execution,
     workflow_step_execution as receipt,
 };
@@ -166,6 +166,7 @@ impl WorkflowEngine {
                 ..Default::default()
             },
             true,
+            ScenarioAdmission::default(),
         )
         .await
     }
@@ -180,6 +181,7 @@ impl WorkflowEngine {
         initial_context: Value,
         origin: WorkflowEventOrigin,
         native: bool,
+        admission: ScenarioAdmission,
     ) -> WorkflowResult<Uuid> {
         if tenant_id.is_nil()
             || workflow_id.is_nil()
@@ -245,6 +247,21 @@ impl WorkflowEngine {
             return Err(invalid(
                 "process and scenario admission cannot be interchanged",
             ));
+        }
+        // Status, trigger configuration (including webhook secret) and steps
+        // were selected before acquiring this lock. Every definition edit
+        // advances the revision under the same lock. Never admit a plan or
+        // previously authenticated trigger after that revision has changed.
+        if admission
+            .revision
+            .is_some_and(|revision| revision != definition.updated_at)
+        {
+            return Err(WorkflowError::NotActive(
+                "definition changed before admission; retry selection".into(),
+            ));
+        }
+        if (native || !admission.force) && definition.status != WorkflowStatus::Active {
+            return Err(WorkflowError::NotActive(definition.status.to_string()));
         }
         let row = execution::ActiveModel {
             id: Set(id),
