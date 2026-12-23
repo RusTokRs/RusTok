@@ -447,6 +447,7 @@ pages-builder-forum-outline = Оглавление и навигация тем�
 pages-builder-forum-tags = Теги темы форума
 pages-builder-forum-composer = Форма ответа в теме
 pages-builder-forum-breadcrumbs = Навигационная цепочка форума
+pages-builder-forum-actions = Действия темы форума
 pages-builder-forum-placement-all = Любая страница форума
 pages-builder-forum-placement-listing = Главная / категория форума
 pages-builder-forum-placement-topic = Страница темы

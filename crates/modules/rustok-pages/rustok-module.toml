@@ -167,6 +167,7 @@ blocks = [
   "rustok.pages.forum_tags",
   "rustok.pages.forum_composer",
   "rustok.pages.forum_breadcrumbs",
+  "rustok.pages.forum_actions",
 ]
 
 [fba.builder_consumer.contribution_manifest.admin.messages]

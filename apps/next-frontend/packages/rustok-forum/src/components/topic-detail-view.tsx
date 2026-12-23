@@ -486,6 +486,29 @@ function TopicDetailContent({
   const showTimeline = replies.length > 0 || Boolean(repliesCursor) ||
     navigation.pendingPost !== undefined || navigation.postUnavailable;
 
+  const topicActions = (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        onClick={handleShare}
+        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1 text-xs font-medium text-muted-foreground shadow-xs transition hover:bg-muted hover:text-foreground"
+      >
+        <Share2 className="h-3.5 w-3.5" />
+        <span aria-live="polite">{copiedLink ? forum('copiedLink') : forum('share')}</span>
+      </button>
+      {canReply && (
+        <button
+          type="button"
+          onClick={() => openReply({ topicId: topic.id, topicTitle: topic.title })}
+          className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
+        >
+          <MessageSquare className="h-3.5 w-3.5" />
+          {forum('reply')}
+        </button>
+      )}
+    </div>
+  );
+
   const hasInlinePosts = !slots.opening || !slots.replies;
   const outlineBlock = (
     <div className={slots.outline ? "space-y-3" : "space-y-3 lg:sticky lg:top-20"}>
@@ -770,26 +793,7 @@ function TopicDetailContent({
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/60 pb-4">
           {slots.breadcrumbs ? createPortal(<div lang={locale}>{breadcrumbTrail}</div>, slots.breadcrumbs) : breadcrumbTrail}
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleShare}
-              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1 text-xs font-medium text-muted-foreground shadow-xs transition hover:bg-muted hover:text-foreground"
-            >
-              <Share2 className="h-3.5 w-3.5" />
-              {copiedLink ? forum('copiedLink') : forum('share')}
-            </button>
-            {canReply && (
-              <button
-                type="button"
-                onClick={() => openReply({ topicId: topic.id, topicTitle: topic.title })}
-                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
-              >
-                <MessageSquare className="h-3.5 w-3.5" />
-                {forum('reply')}
-              </button>
-            )}
-          </div>
+          {slots.actions ? createPortal(<div lang={locale}>{topicActions}</div>, slots.actions) : topicActions}
         </div>
 
         {/* Main Thread Content & Timeline Scroller */}

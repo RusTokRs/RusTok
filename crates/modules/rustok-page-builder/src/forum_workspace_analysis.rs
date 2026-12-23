@@ -16,6 +16,7 @@ pub struct ForumWorkspacePlan {
     pub tags: bool,
     pub composer: bool,
     pub breadcrumbs: bool,
+    pub actions: bool,
 }
 
 impl ForumWorkspacePlan {
@@ -29,6 +30,7 @@ impl ForumWorkspacePlan {
             || self.tags
             || self.composer
             || self.breadcrumbs
+            || self.actions
     }
 }
 
@@ -44,6 +46,7 @@ impl ForumWorkspacePlan {
             ForumWorkspaceSlot::Tags => self.tags,
             ForumWorkspaceSlot::Composer => self.composer,
             ForumWorkspaceSlot::Breadcrumbs => self.breadcrumbs,
+            ForumWorkspaceSlot::Actions => self.actions,
         }
     }
 
@@ -58,6 +61,7 @@ impl ForumWorkspacePlan {
             ForumWorkspaceSlot::Tags => self.tags = true,
             ForumWorkspaceSlot::Composer => self.composer = true,
             ForumWorkspaceSlot::Breadcrumbs => self.breadcrumbs = true,
+            ForumWorkspaceSlot::Actions => self.actions = true,
         }
     }
 }
@@ -199,6 +203,11 @@ mod tests {
         assert!(validate_forum_layout(&markup("composer-v1"), Surface::Topic).is_ok());
         assert!(validate_forum_layout(&markup("breadcrumbs-v1"), Surface::Listing).is_ok());
         assert!(validate_forum_layout(&markup("breadcrumbs-v1"), Surface::Topic).is_ok());
+        assert!(validate_forum_layout(&markup("actions-v1"), Surface::Topic).is_ok());
+        assert_eq!(
+            validate_forum_layout(&markup("actions-v1"), Surface::Listing),
+            Err(Issue::WrongSurface(ForumWorkspaceSlot::Actions))
+        );
         assert_eq!(
             validate_forum_layout(&markup("composer-v1"), Surface::Listing),
             Err(Issue::WrongSurface(ForumWorkspaceSlot::Composer))
@@ -250,6 +259,10 @@ mod tests {
             r#"<div data-rustok-forum-workspace="tags-v1"></div>"#,
         );
         assert!(tags_only.tags && !tags_only.workspace && tags_only.any());
+        let actions_only = discover_forum_workspace_slots(
+            r#"<div data-rustok-forum-workspace="actions-v1"></div>"#,
+        );
+        assert!(actions_only.actions && !actions_only.workspace && actions_only.any());
         let composer_only = discover_forum_workspace_slots(
             r#"<div data-rustok-forum-workspace="composer-v1"></div>"#,
         );

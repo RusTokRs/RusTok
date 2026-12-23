@@ -102,7 +102,9 @@ workspace. On the topic layout, opening post, replies, outline/timeline, topic t
 blocks. They retain the one route-owned thread, reply cursor, numbering and draft;
 the reply composer is inline at its slot, otherwise it remains the floating drawer.
 Unplaced parts remain in the workspace. The breadcrumbs block works on all three
-Forum page types and carries the same authorized category hierarchy and feed filters. The Forum Homepage, Forum Category
+Forum page types and carries the same authorized category hierarchy and feed filters.
+The topic actions block places the existing share/reply controls (and available native
+read-state/report controls) without changing their permission checks or duplicating the handler. The Forum Homepage, Forum Category
 and Forum Topic starters provide editable layouts using these same slots; publish
 a page and assign it under Pages → Homepages for the desired channel and language.
 The localized block palette and isolated authoring canvas show which page family

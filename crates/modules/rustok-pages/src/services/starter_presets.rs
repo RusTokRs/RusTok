@@ -429,6 +429,7 @@ fn build_forum_topic_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
         title,
         vec![
             forum_slot_node(Slot::Breadcrumbs),
+            forum_slot_node(Slot::Actions),
             forum_slot_node(Slot::Workspace),
             json!({
                 "id": "forum-topic-layout", "type": "container",
@@ -935,6 +936,7 @@ mod tests {
                 "forum_topic",
                 &[
                     Slot::Breadcrumbs,
+                    Slot::Actions,
                     Slot::Workspace,
                     Slot::Outline,
                     Slot::Opening,

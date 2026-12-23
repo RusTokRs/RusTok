@@ -21,10 +21,11 @@ pub enum ForumWorkspaceSlot {
     Tags,
     Composer,
     Breadcrumbs,
+    Actions,
 }
 
 impl ForumWorkspaceSlot {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Workspace,
         Self::Categories,
         Self::Topics,
@@ -34,13 +35,19 @@ impl ForumWorkspaceSlot {
         Self::Tags,
         Self::Composer,
         Self::Breadcrumbs,
+        Self::Actions,
     ];
 
     pub const fn placement(self) -> ForumSlotPlacement {
         match self {
             Self::Workspace | Self::Breadcrumbs => ForumSlotPlacement::AnyForumPage,
             Self::Categories | Self::Topics => ForumSlotPlacement::Listing,
-            Self::Opening | Self::Replies | Self::Outline | Self::Tags | Self::Composer => {
+            Self::Opening
+            | Self::Replies
+            | Self::Outline
+            | Self::Tags
+            | Self::Composer
+            | Self::Actions => {
                 ForumSlotPlacement::Topic
             }
         }
@@ -57,6 +64,7 @@ impl ForumWorkspaceSlot {
             Self::Tags => "tags-v1",
             Self::Composer => "composer-v1",
             Self::Breadcrumbs => "breadcrumbs-v1",
+            Self::Actions => "actions-v1",
         }
     }
 
@@ -75,6 +83,7 @@ impl ForumWorkspaceSlot {
             Self::Tags => "Forum topic tags",
             Self::Composer => "Forum reply composer",
             Self::Breadcrumbs => "Forum breadcrumbs",
+            Self::Actions => "Forum topic actions",
         }
     }
 
@@ -135,6 +144,7 @@ mod tests {
             Slot::Outline,
             Slot::Tags,
             Slot::Composer,
+            Slot::Actions,
         ] {
             assert_eq!(slot.placement(), Placement::Topic);
         }

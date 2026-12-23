@@ -249,7 +249,7 @@ test('a placed reply composer uses the existing editor, session and submission o
   assert.equal(composer.match(/<RichTextEditor\s/g)?.length, 1);
 });
 
-test('native builder moves only an admitted single reply composer or breadcrumbs source', async () => {
+test('native builder moves only an admitted single forum part source', async () => {
   const { runInNewContext } = await import('node:vm');
   const bridge = readFileSync('crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', 'utf8');
   const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
@@ -287,10 +287,25 @@ test('native builder moves only an admitted single reply composer or breadcrumbs
     });
     return slot.children.includes(sourceRoot);
   }
-  for (const kind of ['composer', 'breadcrumbs']) {
+  for (const kind of ['composer', 'breadcrumbs', 'actions']) {
     assert.equal(scenario(kind, true, false, false), true);
     assert.equal(scenario(kind, false, false, false), false);
     assert.equal(scenario(kind, true, true, false), false);
     assert.equal(scenario(kind, true, false, true), false);
   }
+});
+
+test('topic action block reuses route-owned handlers and gates', () => {
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
+  assert.equal(detail.match(/onClick=\{handleShare\}/g)?.length, 1);
+  assert.match(detail, /slots\.actions \? createPortal\(<div lang=\{locale\}>\{topicActions\}<\/div>, slots\.actions\) : topicActions/);
+  assert.match(detail, /navigator\.clipboard\.writeText\(forumTopicShareHref\(window\.location\.href\)\)/);
+  assert.match(native, /<\/Suspense>[\s\S]*?data-rustok-forum-part-source="actions-v1"/);
+  assert.match(native, /\(!block_layout\.actions\)\.then\(\|\| view!/);
+  assert.equal(native.match(/<ReportControl is_topic=true/g)?.length, 1);
+  assert.match(native, /\(read_state_available && scope\.can_write\(\)\)\.then/);
+  assert.match(native, /\(can_reply && scope\.can_write\(\)\)\.then/);
+  assert.match(native, /share_href: full_topic[\s\S]*?topic_href\(&topic\.id, &topic\.effective_locale, &topic\.slug\)/);
+  assert.match(native, /clipboard\.write_text\(&url\)/);
 });

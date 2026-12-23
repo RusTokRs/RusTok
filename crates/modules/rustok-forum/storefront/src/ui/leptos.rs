@@ -101,6 +101,7 @@ pub struct ForumBlockLayout {
     pub tags: bool,
     pub composer: bool,
     pub breadcrumbs: bool,
+    pub actions: bool,
 }
 
 #[component]
@@ -152,6 +153,7 @@ fn ScopedForumView(
         block_layout.outline = false;
         block_layout.tags = false;
         block_layout.composer = false;
+        block_layout.actions = false;
     }
     let locale = route_context.locale.clone();
     let mutation_locale = route_context.locale.clone();
@@ -183,6 +185,8 @@ fn ScopedForumView(
     provide_context(composer_signal);
     let (inline_reply_target, set_inline_reply_target) = signal(None::<(String, String)>);
     let (breadcrumb_trail, set_breadcrumb_trail) = signal(None::<ForumBreadcrumbTrail>);
+    let (topic_actions, set_topic_actions) = signal(None::<ForumTopicActionTarget>);
+    let topic_actions = Memo::new(move |_| topic_actions.get());
 
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     // Category chosen from the community overview. The selected category is a route
@@ -344,6 +348,11 @@ fn ScopedForumView(
                                         return ().into_any();
                                     }
                                     set_read_state_available.set(scope.can_write() && data.read_state_available);
+                                    if block_layout.actions {
+                                        set_topic_actions.set(data.selected_topic.as_ref().map(|topic| {
+                                            ForumTopicActionTarget::new(topic, scope.can_write() && data.read_state_available, true)
+                                        }));
+                                    }
                                     if block_layout.composer {
                                         set_inline_reply_target.set(data.selected_topic.as_ref()
                                             .filter(|topic| forum_storefront_topic_accepts_reply(topic.status.as_str(), topic.is_locked))
@@ -367,6 +376,9 @@ fn ScopedForumView(
                                     }.into_any()
                                 },
                                 Err(err) => {
+                                    if block_layout.actions {
+                                        set_topic_actions.set(None);
+                                    }
                                     if block_layout.breadcrumbs {
                                         set_breadcrumb_trail.set(None);
                                     }
@@ -388,6 +400,13 @@ fn ScopedForumView(
                     <div data-rustok-forum-part-source="breadcrumbs-v1" lang=route_context.locale.clone()>
                         {move || breadcrumb_trail.get().map(|trail| view! {
                             <ForumBreadcrumbs trail />
+                        })}
+                    </div>
+                })}
+                {block_layout.actions.then(|| view! {
+                    <div data-rustok-forum-part-source="actions-v1" lang=route_context.locale.clone()>
+                        {move || topic_actions.get().map(|target| view! {
+                            <ForumTopicActions target mutation_busy on_mark_topic_read />
                         })}
                     </div>
                 })}
@@ -1493,14 +1512,7 @@ fn ForumThreadPanel(
     // The owner refuses replies into a locked or non-open topic, so the composer
     // affordances are hidden here instead of failing after submit.
     let scope = expect_context::<ForumAuth>();
-    let composer = use_context::<ComposerSignal>();
     let can_reply = forum_storefront_topic_accepts_reply(topic.status.as_str(), topic.is_locked);
-    let reply_label = t(locale.as_deref(), "forum.thread.reply", "Reply");
-    let reply_closed_label = t(
-        locale.as_deref(),
-        "forum.thread.replyClosed",
-        "Replies are closed for this topic.",
-    );
     let can_manage_solution = full_topic && topic.can_manage_solution && scope.can_write();
     let cover_url = RwSignal::new(topic.cover_url.clone());
     let on_cover_change = Callback::new(move |url: Option<String>| {
@@ -1595,16 +1607,6 @@ fn ForumThreadPanel(
     let content_lang = forum_storefront_content_lang(topic.effective_locale.as_str());
     let pinned_label = t(locale.as_deref(), "forum.topic.pinned", "Pinned");
     let locked_label = t(locale.as_deref(), "forum.topic.locked", "Locked");
-    let mark_read_label = t(
-        locale.as_deref(),
-        "forum.thread.markRead",
-        "Mark topic read",
-    );
-    let marking_read_label = t(
-        locale.as_deref(),
-        "forum.thread.markingRead",
-        "Marking read…",
-    );
     let slug_label = slug_message(
         locale.as_deref(),
         "forum.thread.slug",
@@ -1636,6 +1638,7 @@ fn ForumThreadPanel(
     );
     let paging_locale = locale.clone();
     let permalink_base = topic_href(&topic.id, &topic.effective_locale, &topic.slug);
+    let actions_target = ForumTopicActionTarget::new(&topic, read_state_available, full_topic);
     let linked_reply_unavailable = t(
         locale.as_deref(),
         "forum.thread.linkedReplyUnavailable",
@@ -1735,50 +1738,9 @@ fn ForumThreadPanel(
                     class="richtext text-sm leading-7 text-muted-foreground"
                 />
                 <SavedQuoteList references=topic.saved_quotes />
-                <div class="flex flex-wrap items-center gap-2">
-                    {read_state_available.then(|| {
-                        let topic_id = topic_id.clone();
-                        view! {
-                            <button
-                                type="button"
-                                class="inline-flex items-center justify-center rounded-xl border border-primary/30 bg-primary/5 px-4 py-2 text-sm font-semibold text-primary transition hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-60"
-                                disabled=move || mutation_busy.get()
-                                on:click=move |_| on_mark_topic_read.run(topic_id.clone())
-                            >
-                                {move || if mutation_busy.get() {
-                                    marking_read_label.clone()
-                                } else {
-                                    mark_read_label.clone()
-                                }}
-                            </button>
-                        }
-                    })}
-                    {(can_reply && scope.can_write()).then(|| {
-                        let topic_id = topic_id.clone();
-                        let topic_title = topic_title.clone();
-                        view! {
-                            <button
-                                type="button"
-                                class="inline-flex items-center justify-center rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
-                                on:click=move |_| {
-                                    if scope.can_write() && let Some(composer) = composer {
-                                        let _ = composer.try_update(|c| c.open_reply(topic_id.clone(), topic_title.clone(), None));
-                                    }
-                                }
-                            >
-                                {reply_label.clone()}
-                            </button>
-                        }
-                    })}
-                    {(!can_reply).then(|| {
-                        view! {
-                            <span class="text-xs text-muted-foreground">
-                                {reply_closed_label.clone()}
-                            </span>
-                        }
-                    })}
-                    <ReportControl is_topic=true target_id=topic_id.clone() />
-                </div>
+                {(!block_layout.actions).then(|| view! {
+                    <ForumTopicActions target=actions_target mutation_busy on_mark_topic_read />
+                })}
             </div>
 
             {if topic.tag_terms.is_empty() {
@@ -2432,6 +2394,160 @@ fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoVie
             }}
         </div>
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ForumTopicActionTarget {
+    id: String,
+    title: String,
+    can_reply: bool,
+    read_state_available: bool,
+    share_href: Option<String>,
+}
+
+impl ForumTopicActionTarget {
+    fn new(topic: &ForumTopicDetail, read_state_available: bool, full_topic: bool) -> Self {
+        Self {
+            id: topic.id.clone(),
+            title: topic.title.clone(),
+            can_reply: forum_storefront_topic_accepts_reply(topic.status.as_str(), topic.is_locked),
+            read_state_available,
+            share_href: full_topic
+                .then(|| topic_href(&topic.id, &topic.effective_locale, &topic.slug))
+                .flatten(),
+        }
+    }
+}
+
+#[component]
+fn ForumTopicActions(
+    target: ForumTopicActionTarget,
+    mutation_busy: ReadSignal<bool>,
+    on_mark_topic_read: Callback<String>,
+) -> impl IntoView {
+    let scope = expect_context::<ForumAuth>();
+    let composer = use_context::<ComposerSignal>();
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let reply_label = t(locale.as_deref(), "forum.thread.reply", "Reply");
+    let reply_closed_label = t(
+        locale.as_deref(),
+        "forum.thread.replyClosed",
+        "Replies are closed for this topic.",
+    );
+    let mark_read_label = t(
+        locale.as_deref(),
+        "forum.thread.markRead",
+        "Mark topic read",
+    );
+    let marking_read_label = t(
+        locale.as_deref(),
+        "forum.thread.markingRead",
+        "Marking read…",
+    );
+    let ForumTopicActionTarget {
+        id,
+        title,
+        can_reply,
+        read_state_available,
+        share_href,
+    } = target;
+    let read_id = id.clone();
+    let reply_id = id.clone();
+
+    view! {
+        <div class="flex flex-wrap items-center gap-2">
+            {share_href.map(|href| view! { <ForumTopicShare href /> })}
+            {(read_state_available && scope.can_write()).then(|| view! {
+                <button type="button"
+                    class="inline-flex items-center justify-center rounded-xl border border-primary/30 bg-primary/5 px-4 py-2 text-sm font-semibold text-primary transition hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-60"
+                    disabled=move || mutation_busy.get()
+                    on:click=move |_| on_mark_topic_read.run(read_id.clone())>
+                    {move || if mutation_busy.get() {
+                        marking_read_label.clone()
+                    } else {
+                        mark_read_label.clone()
+                    }}
+                </button>
+            })}
+            {(can_reply && scope.can_write()).then(|| view! {
+                <button type="button"
+                    class="inline-flex items-center justify-center rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
+                    on:click=move |_| {
+                        if scope.can_write() && let Some(composer) = composer {
+                            let _ = composer.try_update(|c| c.open_reply(reply_id.clone(), title.clone(), None));
+                        }
+                    }>
+                    {reply_label}
+                </button>
+            })}
+            {(!can_reply).then(|| view! {
+                <span class="text-xs text-muted-foreground">{reply_closed_label}</span>
+            })}
+            <ReportControl is_topic=true target_id=id />
+        </div>
+    }
+}
+
+#[component]
+fn ForumTopicShare(href: String) -> impl IntoView {
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let share = t(locale.as_deref(), "forum.thread.share", "Copy topic link");
+    let copied = t(
+        locale.as_deref(),
+        "forum.thread.shareCopied",
+        "Topic link copied",
+    );
+    let failed = t(
+        locale.as_deref(),
+        "forum.thread.shareFailed",
+        "Could not copy the link",
+    );
+    let permalink = t(locale.as_deref(), "forum.thread.permalink", "Open topic link");
+    let (result, set_result) = signal(None::<bool>);
+    let copy_href = href.clone();
+    view! {
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+            <button type="button"
+                class="rounded-xl border border-border bg-background px-3 py-2 text-sm font-medium text-foreground hover:bg-muted"
+                on:click=move |_| copy_forum_topic_link(&copy_href, set_result)>
+                {share}
+            </button>
+            <span role="status" class="text-xs text-muted-foreground">
+                {move || result.get().map(|ok| if ok { copied.clone() } else { failed.clone() })}
+            </span>
+            {move || (result.get() == Some(false)).then(|| view! {
+                <a href=href.clone() class="text-xs text-primary underline">{permalink.clone()}</a>
+            })}
+        </div>
+    }
+}
+
+fn copy_forum_topic_link(href: &str, result: WriteSignal<Option<bool>>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use leptos::wasm_bindgen::JsCast;
+        use wasm_bindgen_futures::JsFuture;
+
+        let clipboard_and_url = web_sys::window().and_then(|window| {
+            let origin = window.location().origin().ok()?;
+            let clipboard = js_sys::Reflect::get(&window.navigator(), &"clipboard".into())
+                .ok()?
+                .dyn_into::<web_sys::Clipboard>()
+                .ok()?;
+            Some((clipboard, format!("{origin}{href}")))
+        });
+        if let Some((clipboard, url)) = clipboard_and_url {
+            // Begin the permission-sensitive copy during the user's click.
+            let pending = clipboard.write_text(&url);
+            spawn_local(async move {
+                let _ = result.try_set(Some(JsFuture::from(pending).await.is_ok()));
+            });
+            return;
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = href;
+    let _ = result.try_set(Some(false));
 }
 
 #[component]
