@@ -182,12 +182,16 @@ pub fn leptos_features(
         // merely because the frontend edge is now optional.
         .chain((surface == LeptosSurface::Admin && installed("ai")).then(|| "ui-ai".to_owned()))
         // Optional Admin packages follow reviewed membership without
-        // admitting native Order or Commerce install/uninstall.
+        // admitting native Order, Commerce or SEO install/uninstall.
         .chain(
-            [("order", "ui-order"), ("commerce", "ui-commerce")]
-                .into_iter()
-                .filter(|(slug, _)| surface == LeptosSurface::Admin && installed(slug))
-                .map(|(_, feature)| feature.to_owned()),
+            [
+                ("order", "ui-order"),
+                ("commerce", "ui-commerce"),
+                ("seo", "ui-seo"),
+            ]
+            .into_iter()
+            .filter(|(slug, _)| surface == LeptosSurface::Admin && installed(slug))
+            .map(|(_, feature)| feature.to_owned()),
         )
         // Profiles has selectable Storefront UI, not live native membership
         // support. Its backend and other consumers still require Media.
@@ -540,7 +544,7 @@ loop = ["checkout"]
     }
 
     #[test]
-    fn order_and_commerce_admin_follow_their_owners_without_admitting_live_membership() {
+    fn optional_admin_packages_follow_owners_without_admitting_live_membership() {
         for mode in ["ssr", "hydrate", "csr"] {
             assert_eq!(
                 leptos_features(LeptosSurface::Admin, mode, |slug| slug == "order"),
@@ -564,14 +568,26 @@ loop = ["checkout"]
                 leptos_features(LeptosSurface::Storefront, mode, |slug| slug == "order"),
                 [mode]
             );
+            assert_eq!(
+                leptos_features(LeptosSurface::Admin, mode, |slug| slug == "seo"),
+                [mode, "ui-seo"]
+            );
+            assert_eq!(
+                leptos_features(LeptosSurface::Admin, mode, |slug| slug == "content"),
+                [mode]
+            );
+            assert_eq!(
+                leptos_features(LeptosSurface::Storefront, mode, |slug| slug == "seo"),
+                [mode]
+            );
         }
-        for slug in ["order", "commerce"] {
+        for slug in ["order", "commerce", "seo"] {
             assert!(!supports_native_membership_candidate(slug));
         }
     }
 
     #[test]
-    fn order_and_commerce_admin_cargo_preserve_defaults_without_implicit_activation() {
+    fn optional_admin_packages_preserve_defaults_without_implicit_activation() {
         let admin: toml::Value =
             toml::from_str(include_str!("../../../../apps/admin/Cargo.toml")).unwrap();
         let trunk: toml::Value =
@@ -585,7 +601,7 @@ loop = ["checkout"]
                 .iter()
                 .any(|edge| edge.as_str() == Some(item))
         };
-        for slug in ["order", "commerce"] {
+        for slug in ["order", "commerce", "seo"] {
             let dep = format!("rustok-{slug}-admin");
             let ui = format!("ui-{slug}");
             let dep_edge = format!("dep:{dep}");
@@ -621,6 +637,8 @@ loop = ["checkout"]
             assert!(server.features[&format!("mod-{slug}")].contains(&embed));
             assert!(!server.features["embed-admin"].contains(&embed));
         }
+        assert!(admin["dependencies"].get("rustok-seo").is_none());
+        assert!(server.features["embed-admin"].contains(&"seo-schema".to_owned()));
     }
 
     #[test]

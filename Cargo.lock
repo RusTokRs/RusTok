@@ -12732,7 +12732,6 @@ dependencies = [
  "rustok-region-admin",
  "rustok-search",
  "rustok-search-admin",
- "rustok-seo",
  "rustok-seo-admin",
  "rustok-storage",
  "rustok-tasks-admin",

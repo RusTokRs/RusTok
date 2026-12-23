@@ -1118,6 +1118,19 @@ mod tests {
         }
         assert_eq!(registry.contains("content"), cfg!(feature = "mod-content"));
 
+        #[cfg(feature = "embed-admin")]
+        if let Ok(expected) = std::env::var("RUSTOK_EXPECT_SEO_OWNER") {
+            assert!(matches!(expected.as_str(), "0" | "1"));
+            assert_eq!(registry.contains("seo"), expected == "1");
+            assert_eq!(
+                rustok_admin::app::modules::module_navigation_entries()
+                    .iter()
+                    .any(|entry| entry.module_slug == "seo"),
+                expected == "1",
+                "embedded Admin must expose SEO only in its selected composition"
+            );
+        }
+
         let app = mount_admin_only_richtext_assets(AxumRouter::new(), true, false);
         let frame = app
             .clone()

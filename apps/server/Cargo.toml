@@ -182,7 +182,7 @@ mod-translation = [
   "rustok-translation/graphql",
   "rustok-distribution/mod-translation",
 ]
-mod-seo       = ["dep:rustok-seo", "mod-content", "rustok-distribution/mod-seo", "seo-schema"]
+mod-seo       = ["dep:rustok-seo", "mod-content", "rustok-distribution/mod-seo", "rustok-admin?/ui-seo", "seo-schema"]
 mod-workflow  = ["dep:rustok-workflow", "rustok-distribution/mod-workflow", "workflow-schema"]
 mod-ai        = ["dep:rustok-ai", "rustok-distribution/mod-ai", "rustok-admin?/ui-ai", "rustok-migrations/ai-schema"]
 ai-translation = ["mod-ai", "mod-translation", "rustok-distribution/ai-translation"]
