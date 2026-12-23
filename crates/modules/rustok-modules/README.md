@@ -456,6 +456,11 @@ production readiness. The documented implementation and operational gaps include
   Historical exit proof requires the exact authenticated dispatch context,
   but a durable receipt does not itself measure a process or establish
   application readiness.
+- Native worker, traffic and ingress decisions likewise recheck authority,
+  the exact persisted receipt and live deadline before commit. One-use
+  consumption, dispatch and observation settlement deny rewritten receipts
+  and expired windows. Sustained serving lease/activation and physical
+  supervision still require separate owner and runtime evidence.
 - Release-safety closure still needs the release-admission installer and update
   coordinator, admission/recovery reconcilers and executor prefetch/readiness,
   authenticated outside-candidate deployment/process supervision, singular

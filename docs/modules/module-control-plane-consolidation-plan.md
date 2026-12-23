@@ -147,7 +147,11 @@ below wherever they differ.
   Native stop/launch decisions also recheck authority and database deadlines
   at commit, dispatch and boot settlement; only the authenticated agent
   path can record an exact historical exit. Legacy deadline-less dispatch
-  is never redelivered. Physical supervision remains a separate proof. R3-23 closed: UI collision checks read the admission-time
+  is never redelivered. Native worker/traffic/ingress authority and exact
+  receipt settlement are similarly fenced at commit; one-use consumption
+  and observation/dispatch writes recheck original deadlines after storage.
+  Serving lease/activation settlement and physical supervision remain
+  separate proofs. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in

@@ -1,6 +1,8 @@
 //! Worker authority belongs to Modules; committing it does not start workers
 //! or change assignments, readiness, ingress or the observed release.
-use super::native_drain::native_drain_transaction;
+use super::native_drain::{
+    ensure_native_authorization_live, native_drain_transaction, stored_native_deadline,
+};
 use super::native_launch::{
     load_confirmed_native_boot, load_confirmed_native_recovery_boot, load_current_launch_decision,
     load_launch_plan, load_recovery_launch_plan,
@@ -183,7 +185,27 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         {
             return Err(worker_admission_denied());
         }
-        persist_worker_admission(&tx, &command, now).await?;
+        let stored_expiry = persist_worker_admission(&tx, &command, now).await?;
+        if recovery {
+            self.authorizer
+                .authorize_native_recovery_worker_intent(&tx, &command)
+                .await?;
+        } else {
+            self.authorizer
+                .authorize_native_worker_intent(&tx, &command)
+                .await?;
+        }
+        let (current, current_launch_expiry) =
+            load_worker_plan(&tx, &command.boot, recovery).await?;
+        if current != plan || stored_expiry > current_launch_expiry {
+            return Err(ModuleStaticDistributionRolloutError::StaleRollout);
+        }
+        ensure_native_authorization_live(
+            &tx,
+            stored_expiry,
+            ModuleStaticNativeWorkerAuthorizationCommand::MAX_LIFETIME_SECONDS,
+        )
+        .await?;
         tx.commit().await.map_err(store_error)?;
         Ok(plan)
     }
@@ -239,7 +261,7 @@ async fn consume_worker_admission(
     ];
     let scope = format!(
         "rollout_id = {} AND plan_digest = {} AND evidence_digest = {}
-         AND admission_key = {} AND consumed_at IS NULL",
+         AND admission_key = {}",
         backend.placeholder(1),
         backend.placeholder(2),
         backend.placeholder(3),
@@ -248,7 +270,7 @@ async fn consume_worker_admission(
     let pending = tx
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
-            format!("SELECT expires_at FROM module_static_native_worker_admissions WHERE {scope}"),
+            format!("SELECT authorized_at, expires_at FROM module_static_native_worker_admissions WHERE {scope} AND consumed_at IS NULL"),
             handle.clone(),
         ))
         .await
@@ -257,21 +279,28 @@ async fn consume_worker_admission(
     let expires_at = backend
         .datetime_from_row(&pending, "expires_at")
         .map_err(store_error)?;
-    if expires_at > launch_expiry || expires_at <= rollout_lease_database_now(&tx).await? {
+    let authorized_at = backend
+        .datetime_from_row(&pending, "authorized_at")
+        .map_err(store_error)?;
+    let checked_at = rollout_lease_database_now(&tx).await?;
+    if !worker_admission_bounds(authorized_at, expires_at, launch_expiry)
+        || authorized_at > checked_at
+        || expires_at <= checked_at
+    {
         return Err(worker_admission_denied());
     }
     verify(&plan)?;
     let now = rollout_lease_database_now(&tx).await?;
-    if expires_at <= now {
+    if expires_at <= now || now < authorized_at {
         return Err(worker_admission_denied());
     }
-    let mut values = handle;
+    let mut values = handle.clone();
     values.push(backend.datetime_value(now));
     let updated = tx
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "UPDATE module_static_native_worker_admissions SET consumed_at = {} WHERE {scope}",
+                "UPDATE module_static_native_worker_admissions SET consumed_at = {} WHERE {scope} AND consumed_at IS NULL",
                 backend.placeholder(5)
             ),
             values,
@@ -281,8 +310,51 @@ async fn consume_worker_admission(
     if updated.rows_affected() != 1 {
         return Err(worker_admission_denied());
     }
+    let receipt = tx.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT authorized_at, expires_at, consumed_at FROM module_static_native_worker_admissions WHERE {scope} AND consumed_at IS NOT NULL"),
+        handle,
+    )).await.map_err(store_error)?.ok_or_else(worker_admission_denied)?;
+    if backend
+        .datetime_from_row(&receipt, "authorized_at")
+        .map_err(store_error)?
+        != authorized_at
+        || backend
+            .datetime_from_row(&receipt, "expires_at")
+            .map_err(store_error)?
+            != expires_at
+        || backend
+            .datetime_from_row(&receipt, "consumed_at")
+            .map_err(store_error)?
+            != now
+    {
+        return Err(worker_admission_denied());
+    }
+    let (current, current_launch_expiry) = load_worker_plan(&tx, &command.boot, recovery).await?;
+    if current != plan || expires_at > current_launch_expiry {
+        return Err(ModuleStaticDistributionRolloutError::StaleRollout);
+    }
+    ensure_native_authorization_live(
+        &tx,
+        expires_at,
+        ModuleStaticNativeWorkerAuthorizationCommand::MAX_LIFETIME_SECONDS,
+    )
+    .await?;
     tx.commit().await.map_err(store_error)?;
     Ok(plan)
+}
+
+fn worker_admission_bounds(
+    authorized_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+    launch_expiry: DateTime<Utc>,
+) -> bool {
+    authorized_at < expires_at
+        && expires_at <= launch_expiry
+        && expires_at - authorized_at
+            <= chrono::Duration::seconds(
+                ModuleStaticNativeWorkerAuthorizationCommand::MAX_LIFETIME_SECONDS,
+            )
 }
 
 fn valid_worker_evidence(boot: &ModuleStaticNativeLaunchBootReceipt, digest: &str) -> bool {
@@ -310,7 +382,7 @@ pub(super) async fn load_consumed_native_worker(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT consumed_at FROM module_static_native_worker_admissions
+                "SELECT authorized_at, expires_at, consumed_at FROM module_static_native_worker_admissions
             WHERE rollout_id = {} AND plan_digest = {} AND admission_key = {}
                 AND consumed_at IS NOT NULL",
                 backend.placeholder(1),
@@ -329,6 +401,19 @@ pub(super) async fn load_consumed_native_worker(
     let consumed_at = backend
         .datetime_from_row(&receipt, "consumed_at")
         .map_err(store_error)?;
+    let authorized_at = backend
+        .datetime_from_row(&receipt, "authorized_at")
+        .map_err(store_error)?;
+    let expires_at = backend
+        .datetime_from_row(&receipt, "expires_at")
+        .map_err(store_error)?;
+    if !worker_admission_bounds(authorized_at, expires_at, launch_expiry)
+        || consumed_at < authorized_at
+        || consumed_at >= expires_at
+        || consumed_at > rollout_lease_database_now(tx).await?
+    {
+        return Err(worker_admission_denied());
+    }
     Ok((plan, launch_expiry, consumed_at))
 }
 
@@ -377,7 +462,7 @@ async fn persist_worker_admission(
     tx: &DatabaseTransaction,
     command: &ModuleStaticNativeWorkerAuthorizationCommand,
     now: DateTime<Utc>,
-) -> Result<(), ModuleStaticDistributionRolloutError> {
+) -> Result<DateTime<Utc>, ModuleStaticDistributionRolloutError> {
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
     let digest = crate::idempotency::semantic_request_digest(command).map_err(promotion_error)?;
     let values = (1..=10)
@@ -403,19 +488,21 @@ async fn persist_worker_admission(
                 command.context.trace_id.clone().into(),
                 backend.uuid_value(command.context.correlation_id),
                 backend.datetime_value(now),
-                backend.datetime_value(command.expires_at),
+                backend.datetime_value(crate::backend::align_to_storage_precision(
+                    command.expires_at,
+                )),
             ],
         ))
         .await
         .map_err(store_error)?;
-    if inserted.rows_affected() == 1 {
-        return Ok(());
+    if inserted.rows_affected() > 1 {
+        return Err(ModuleStaticDistributionRolloutError::IdempotencyConflict);
     }
     let existing = tx
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT request_digest FROM module_static_native_worker_admissions
+                "SELECT request_digest, actor_id, trace_id, correlation_id, plan_digest, evidence_digest, authorized_at, expires_at FROM module_static_native_worker_admissions
             WHERE rollout_id = {} AND admission_key = {}",
                 backend.placeholder(1),
                 backend.placeholder(2)
@@ -427,11 +514,40 @@ async fn persist_worker_admission(
         ))
         .await
         .map_err(store_error)?;
-    if let Some(row) = existing {
-        let previous: String = row.try_get("", "request_digest").map_err(store_error)?;
-        if previous == digest {
-            return Ok(());
+    if let Some(row) = existing
+        && row
+            .try_get::<String>("", "request_digest")
+            .map_err(store_error)?
+            == digest
+        && row.try_get::<String>("", "trace_id").map_err(store_error)? == command.context.trace_id
+        && uuid_from_row(&row, "actor_id", backend).map_err(store_error)?
+            == command.context.actor_id
+        && uuid_from_row(&row, "correlation_id", backend).map_err(store_error)?
+            == command.context.correlation_id
+        && row
+            .try_get::<String>("", "plan_digest")
+            .map_err(store_error)?
+            == command.expected_plan_digest
+        && row
+            .try_get::<String>("", "evidence_digest")
+            .map_err(store_error)?
+            == command.worker_evidence_digest
+    {
+        let expiry = stored_native_deadline(
+            command.expires_at,
+            backend
+                .datetime_from_row(&row, "expires_at")
+                .map_err(store_error)?,
+        )?;
+        let authorized_at = backend
+            .datetime_from_row(&row, "authorized_at")
+            .map_err(store_error)?;
+        if !worker_admission_bounds(authorized_at, expiry, command.expires_at)
+            || (inserted.rows_affected() == 1 && authorized_at != now)
+        {
+            return Err(worker_admission_denied());
         }
+        return Ok(expiry);
     }
     Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
 }

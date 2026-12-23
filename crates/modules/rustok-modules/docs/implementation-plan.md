@@ -1407,7 +1407,14 @@ checks the exact trace and correlation on authorization/stop replay, and
 does not redeliver expired or deadline-less stop authority. Dispatch and
 boot settlement check live deadlines after storage. Late authenticated
 exit remains recordable; neither the owner record nor the boot PID proves
-physical process quiescence or application readiness.
+physical process quiescence or application readiness. Native worker, traffic
+and ingress authorization now rechecks independent authority, current owner
+facts and exact persisted context/deadline before commit. One-use worker and
+traffic consumption plus ingress dispatch and observation settlement verify the
+persisted receipt and original deadline after the guarded write. Read-only
+traffic/ingress checks cannot extend the decision or readiness freshness.
+Production serving lease/activation settlement and physical supervision
+remain separate work.
 Platform composition now uses the same platform-scoped context. Its receipt is
 isolated in the shared ledger's explicit `platform` namespace, keeps the full
 context in the request fingerprint, and rejects a tenant-scoped command before
