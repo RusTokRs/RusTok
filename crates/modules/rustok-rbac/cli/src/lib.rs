@@ -35,14 +35,18 @@ impl CommandProvider for RbacCommandProvider {
                 "rbac",
                 "repair-system-roles",
                 "Plan or apply canonical built-in role permission repair",
-            ),
+            )
+            .with_dry_run(),
         ]
     }
 
     async fn execute(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
         match (request.namespace.as_str(), request.name.as_str()) {
             ("rbac", "consistency-report") => self.consistency_report(request.args).await,
-            ("rbac", "repair-system-roles") => self.repair_system_roles(request.args).await,
+            ("rbac", "repair-system-roles") => {
+                self.repair_system_roles(request.args, request.dry_run)
+                    .await
+            }
             _ => Err(CliCoreError::UnknownCommand {
                 namespace: request.namespace,
                 name: request.name,
@@ -65,14 +69,20 @@ impl RbacCommandProvider {
             "system_roles_with_permission_drift_total": stats.system_roles_with_permission_drift_total,
             "missing_system_role_permissions_total": stats.missing_system_role_permissions_total,
             "extra_system_role_permissions_total": stats.extra_system_role_permissions_total,
+            "invalid_static_role_permission_links_total": stats.invalid_static_role_permission_links_total,
         });
-        write_output_if_requested(&args, &report)?;
+        write_output_if_requested(option_string(command_options(&args)?, "output")?, &report)?;
         Ok(CommandOutcome::success("RBAC consistency report collected").with_data(report))
     }
 
-    async fn repair_system_roles(&self, args: serde_json::Value) -> CliCoreResult<CommandOutcome> {
-        let options = command_options(&args);
-        let tenant_id = option_string(options, "tenant_id")
+    async fn repair_system_roles(
+        &self,
+        args: serde_json::Value,
+        dry_run: bool,
+    ) -> CliCoreResult<CommandOutcome> {
+        let options = command_options(&args)?;
+        let output = option_string(options, "output")?;
+        let tenant_id = option_string(options, "tenant_id")?
             .map(|raw| {
                 Uuid::parse_str(raw).map_err(|_| CliCoreError::InvalidInput {
                     message: "--tenant-id must be a UUID".to_string(),
@@ -87,6 +97,11 @@ impl RbacCommandProvider {
             });
         }
         let apply = option_bool(options, "apply")?;
+        if apply && dry_run {
+            return Err(CliCoreError::InvalidInput {
+                message: "--apply conflicts with --dry-run".to_string(),
+            });
+        }
         let all_tenants = option_bool(options, "all_tenants")?;
         if tenant_id.is_some() && all_tenants {
             return Err(CliCoreError::InvalidInput {
@@ -139,7 +154,15 @@ impl RbacCommandProvider {
                 serde_json::json!({ "all_tenants": true })
             },
         );
-        write_output_if_requested(&args, &data)?;
+        if let Err(error) = write_output_if_requested(output, &data) {
+            return Err(if apply {
+                command_failed(format!(
+                    "RBAC repair committed, but writing the report failed; durable generation: {durable_generation:?}; {error}"
+                ))
+            } else {
+                error
+            });
+        }
 
         let message = if apply {
             "RBAC system role repair applied with durable invalidation"
@@ -170,7 +193,9 @@ async fn apply_repair_with_generation(
         } else {
             None
         };
-    tx.commit().await.map_err(command_failed)?;
+    tx.commit().await.map_err(|error| command_failed(format!(
+        "RBAC repair commit outcome is uncertain; inspect persisted state before retrying: {error}"
+    )))?;
     report.applied = true;
     report.runtime_restart_required = false;
     Ok((report, durable_generation))
@@ -197,18 +222,32 @@ pub fn command_provider(runtime: &RuntimeComposition) -> Box<dyn CommandProvider
 
 fn command_options(
     args: &serde_json::Value,
-) -> Option<&serde_json::Map<String, serde_json::Value>> {
-    args.get("options").and_then(serde_json::Value::as_object)
+) -> CliCoreResult<Option<&serde_json::Map<String, serde_json::Value>>> {
+    match args.get("options") {
+        None => Ok(None),
+        Some(value) => value
+            .as_object()
+            .map(Some)
+            .ok_or_else(|| CliCoreError::InvalidInput {
+                message: "RBAC command options must be an object".into(),
+            }),
+    }
 }
 
 fn option_string<'a>(
     options: Option<&'a serde_json::Map<String, serde_json::Value>>,
     key: &str,
-) -> Option<&'a str> {
-    options?
-        .get(key)
-        .and_then(serde_json::Value::as_str)
+) -> CliCoreResult<Option<&'a str>> {
+    let Some(value) = options.and_then(|options| options.get(key)) else {
+        return Ok(None);
+    };
+    value
+        .as_str()
         .filter(|value| !value.trim().is_empty())
+        .map(Some)
+        .ok_or_else(|| CliCoreError::InvalidInput {
+            message: format!("--{} must be a non-empty string", key.replace('_', "-")),
+        })
 }
 
 fn option_bool(
@@ -235,13 +274,8 @@ fn option_bool(
     })
 }
 
-fn write_output_if_requested(
-    args: &serde_json::Value,
-    value: &serde_json::Value,
-) -> CliCoreResult<()> {
-    if let Some(path) =
-        command_options(args).and_then(|options| option_string(Some(options), "output"))
-    {
+fn write_output_if_requested(path: Option<&str>, value: &serde_json::Value) -> CliCoreResult<()> {
+    if let Some(path) = path {
         fs::write(
             path,
             serde_json::to_vec_pretty(value).map_err(command_failed)?,
@@ -381,6 +415,40 @@ mod tests {
         assert!(matches!(
             result,
             Err(CliCoreError::InvalidInput { ref message }) if message.contains("--apply requires")
+        ));
+    }
+
+    #[tokio::test]
+    async fn repair_refuses_malformed_scope_and_conflicting_dry_run_before_connecting() {
+        let runtime = RuntimeComposition::without_database(serde_json::json!({}));
+        let provider = command_provider(&runtime);
+        for invalid in [
+            serde_json::json!(null),
+            serde_json::json!(true),
+            serde_json::json!(""),
+            serde_json::json!(42),
+        ] {
+            let request = command_request(
+                "repair-system-roles",
+                serde_json::json!({
+                    "options": {"tenant_id": invalid, "apply": true, "all_tenants": true}
+                }),
+            );
+            assert!(matches!(
+                provider.execute(request).await,
+                Err(CliCoreError::InvalidInput { .. })
+            ));
+        }
+        let mut request = command_request(
+            "repair-system-roles",
+            serde_json::json!({
+                "options": {"apply": true, "all_tenants": true}
+            }),
+        );
+        request.dry_run = true;
+        assert!(matches!(
+            provider.execute(request).await,
+            Err(CliCoreError::InvalidInput { ref message }) if message.contains("--dry-run")
         ));
     }
 

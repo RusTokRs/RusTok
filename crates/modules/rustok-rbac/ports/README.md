@@ -5,7 +5,12 @@ It exposes the decision port, its request and response, and the shared call
 context and error type. The default contract does not depend on the RBAC engine, Core, or SeaORM.
 Native host registration tests belong to the owner; the portable package
 contains no direct storage or migration dependency, even for tests.
-Hosts own provider selection and supply authenticated context. Consumers
+Hosts own provider selection and supply authenticated context. The host supplies
+the admitted effective permission claims in `PortContext.claims`, already
+narrowed by the original credential and tenant module availability; the provider
+intersects those claims with current relation authority. Empty claims grant
+nothing. The provider enforces the read deadline, capped at 30 seconds.
+Decisions remain observations, not commit-time revocation fences. Consumers
 receive the port; they do not construct the grant resolver.
 
 The platform decision port checks the built-in permission vocabulary. It does not register
