@@ -2,18 +2,17 @@ use leptos::prelude::*;
 
 #[cfg(feature = "ssr")]
 use crate::model::{
-    AvailableModuleItem, AvailableOauthAppItem, ChannelAdminOption, ChannelAdminPage,
-    ChannelDetail, ChannelResolutionActionRecord, ChannelResolutionPolicySetDetail,
+    AvailableOauthAppItem, ChannelAdminOption, ChannelAdminPage, ChannelDetail,
+    ChannelModuleBindingRecord, ChannelResolutionActionRecord, ChannelResolutionPolicySetDetail,
     ChannelResolutionPredicateRecord, ChannelResolutionRuleDefinitionRecord,
     ResolvedChannelContext,
 };
 use crate::model::{
-    BindChannelModulePayload, BindChannelOauthAppPayload, ChannelAdminBootstrap,
-    ChannelAdminBootstrapRequest, ChannelModuleBindingRecord, ChannelOauthAppRecord, ChannelRecord,
-    ChannelResolutionPolicySetRecord, ChannelResolutionRuleRecord, ChannelTargetRecord,
-    CreateChannelPayload, CreateChannelTargetPayload, CreateResolutionPolicySetPayload,
-    CreateResolutionRulePayload, ReorderResolutionRulesPayload, UpdateChannelPayload,
-    UpdateResolutionRulePayload,
+    BindChannelOauthAppPayload, ChannelAdminBootstrap, ChannelAdminBootstrapRequest,
+    ChannelOauthAppRecord, ChannelRecord, ChannelResolutionPolicySetRecord,
+    ChannelResolutionRuleRecord, ChannelTargetRecord, CreateChannelPayload,
+    CreateChannelTargetPayload, CreateResolutionPolicySetPayload, CreateResolutionRulePayload,
+    ReorderResolutionRulesPayload, UpdateChannelPayload, UpdateResolutionRulePayload,
 };
 
 #[cfg(feature = "ssr")]
@@ -35,16 +34,6 @@ fn map_target_edit_state(row: crate::model::TargetEditState) -> rustok_channel::
         is_primary: row.is_primary,
         settings: row.settings,
     }
-}
-
-#[cfg(feature = "ssr")]
-fn map_module_binding_expectation(
-    expected: crate::model::BindingExpectation<crate::model::ModuleBindingState>,
-) -> rustok_channel::BindingExpectation<rustok_channel::ModuleBindingState> {
-    map_binding_expectation(expected, |value| rustok_channel::ModuleBindingState {
-        is_enabled: value.is_enabled,
-        settings: value.settings,
-    })
 }
 
 #[cfg(feature = "ssr")]
@@ -427,11 +416,9 @@ pub(super) async fn channel_bootstrap_native(
         use rustok_api::HostRuntimeContext;
         use rustok_api::{AuthContext, OptionalChannel, RequestContext, TenantContext};
         use rustok_channel::ChannelService;
-        use rustok_core::ModuleRegistry;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let db = runtime_ctx.db_clone();
-        let registry = expect_context::<ModuleRegistry>();
         let auth = leptos_axum::extract::<AuthContext>()
             .await
             .map_err(ServerFnError::new)?;
@@ -472,21 +459,6 @@ pub(super) async fn channel_bootstrap_native(
             )
             .await
             .map_err(map_owner_error)?;
-
-        let mut available_modules = registry
-            .list()
-            .into_iter()
-            .map(|module| AvailableModuleItem {
-                slug: module.slug().to_string(),
-                name: module.name().to_string(),
-                kind: if registry.is_core(module.slug()) {
-                    "core".to_string()
-                } else {
-                    "optional".to_string()
-                },
-            })
-            .collect::<Vec<_>>();
-        available_modules.sort_by(|left, right| left.slug.cmp(&right.slug));
 
         let oauth_apps = rustok_auth_ports::embedded::read_active_oauth_application_options(
             &db,
@@ -546,7 +518,7 @@ pub(super) async fn channel_bootstrap_native(
                 channels: catalog.legacy_names.channels,
                 policy_sets: catalog.legacy_names.policy_sets,
             },
-            available_modules,
+            available_modules: Vec::new(),
             oauth_apps,
         })
     }
@@ -897,57 +869,6 @@ pub(super) async fn channel_update_target_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "channel/bind-module")]
-pub(super) async fn channel_bind_module_native(
-    channel_id: String,
-    payload: BindChannelModulePayload,
-) -> Result<ChannelModuleBindingRecord, ServerFnError> {
-    #[cfg(feature = "ssr")]
-    {
-        use leptos::prelude::expect_context;
-        use rustok_api::HostRuntimeContext;
-        use rustok_api::{AuthContext, TenantContext};
-        use rustok_channel::{BindChannelModuleInput, ChannelService};
-
-        let runtime_ctx = expect_context::<HostRuntimeContext>();
-        let db = runtime_ctx.db_clone();
-        let auth = leptos_axum::extract::<AuthContext>()
-            .await
-            .map_err(ServerFnError::new)?;
-        let tenant = leptos_axum::extract::<TenantContext>()
-            .await
-            .map_err(ServerFnError::new)?;
-
-        ensure_manage_permission(&auth, tenant.id)?;
-
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
-        let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
-        ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
-        let binding = service
-            .bind_module_for_tenant_checked(
-                tenant.id,
-                channel_uuid,
-                BindChannelModuleInput {
-                    module_slug: payload.module_slug,
-                    is_enabled: payload.is_enabled,
-                    settings: payload.settings,
-                },
-                payload.expected.map(map_module_binding_expectation),
-            )
-            .await
-            .map_err(map_owner_error)?;
-
-        Ok(map_module_binding_record(binding))
-    }
-    #[cfg(not(feature = "ssr"))]
-    {
-        let _ = (channel_id, payload);
-        Err(ServerFnError::new(
-            "channel/bind-module requires the `ssr` feature",
-        ))
-    }
-}
-
 #[server(prefix = "/api/fn", endpoint = "channel/bind-oauth-app")]
 pub(super) async fn channel_bind_oauth_app_native(
     channel_id: String,
@@ -1045,55 +966,6 @@ pub(super) async fn channel_delete_target_native(
         let _ = (channel_id, target_id, expected);
         Err(ServerFnError::new(
             "channel/delete-target requires the `ssr` feature",
-        ))
-    }
-}
-
-#[server(prefix = "/api/fn", endpoint = "channel/delete-module-binding")]
-pub(super) async fn channel_delete_module_binding_native(
-    channel_id: String,
-    binding_id: String,
-    expected: crate::model::BindingExpectation<crate::model::ModuleBindingState>,
-) -> Result<ChannelModuleBindingRecord, ServerFnError> {
-    #[cfg(feature = "ssr")]
-    {
-        use leptos::prelude::expect_context;
-        use rustok_api::HostRuntimeContext;
-        use rustok_api::{AuthContext, TenantContext};
-        use rustok_channel::ChannelService;
-
-        let runtime_ctx = expect_context::<HostRuntimeContext>();
-        let db = runtime_ctx.db_clone();
-        let auth = leptos_axum::extract::<AuthContext>()
-            .await
-            .map_err(ServerFnError::new)?;
-        let tenant = leptos_axum::extract::<TenantContext>()
-            .await
-            .map_err(ServerFnError::new)?;
-
-        ensure_manage_permission(&auth, tenant.id)?;
-
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
-        let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
-        let binding_uuid = parse_uuid(&binding_id, "binding_id")?;
-        ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
-        let binding = service
-            .remove_module_binding_for_tenant_checked(
-                tenant.id,
-                channel_uuid,
-                binding_uuid,
-                Some(map_module_binding_expectation(expected)),
-            )
-            .await
-            .map_err(map_owner_error)?;
-
-        Ok(map_module_binding_record(binding))
-    }
-    #[cfg(not(feature = "ssr"))]
-    {
-        let _ = (channel_id, binding_id, expected);
-        Err(ServerFnError::new(
-            "channel/delete-module-binding requires the `ssr` feature",
         ))
     }
 }

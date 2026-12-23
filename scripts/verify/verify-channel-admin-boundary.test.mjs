@@ -186,13 +186,13 @@ pub fn update_resolution_rule_input() {}
 
 function channelControllerSource({ includeServerOwnedDto = false } = {}) {
   return `
-use rustok_channel::{AvailableChannelModuleItem, AvailableChannelOauthAppItem, ChannelBootstrapResponse};
+use rustok_channel::{AvailableChannelOauthAppItem, ChannelBootstrapResponse};
 pub fn controller() {
     let _ = "ChannelBootstrapResponse::<crate::context::ChannelContext>";
     let _ = "create_resolution_policy_set_input(tenant.id, input)";
     let _ = "create_resolution_rule_input(input)";
     let _ = "update_resolution_rule_input(input)";
-    let _ = "AvailableChannelModuleItem";
+    let _ = "available_modules: Vec::new()";
     let _ = "AvailableChannelOauthAppItem";
 }
 ${includeServerOwnedDto ? "struct CreateResolutionRuleRequest; fn build_rule_definition() {}" : ""}

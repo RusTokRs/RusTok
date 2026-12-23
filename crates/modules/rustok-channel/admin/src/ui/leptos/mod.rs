@@ -18,7 +18,7 @@ use crate::core::{
 };
 use crate::i18n::t;
 use crate::model::{
-    BindChannelModulePayload, BindChannelOauthAppPayload, ChannelAdminOption, ChannelAdminPage,
+    BindChannelOauthAppPayload, ChannelAdminOption, ChannelAdminPage,
     ChannelResolutionPolicySetDetail, CreateChannelPayload, CreateChannelTargetPayload,
     CreateResolutionPolicySetPayload,
 };
@@ -571,7 +571,6 @@ pub fn ChannelAdmin() -> impl IntoView {
                                                         name_revision=name_revision
                                                         edit_locale=bootstrap.exact_names.locale.clone()
                                                         section=section
-                                                        available_modules=bootstrap.available_modules.clone()
                                                         oauth_apps=bootstrap.oauth_apps.clone()
                                                         token=token.get()
                                                         tenant=tenant.get()

@@ -33,6 +33,7 @@ const FIXTURE_FILES = [
   "crates/modules/rustok-auth/ports/src/embedded.rs",
   "crates/modules/rustok-channel/Cargo.toml",
   "crates/modules/rustok-events-module/Cargo.toml",
+  "crates/modules/rustok-channel/admin/src/ui/leptos/channel_card.rs",
 ];
 
 function buildFixture(mutate = () => {}) {
@@ -408,4 +409,18 @@ test("fails when Channel reads Auth storage directly", () => {
   expectFailure(({ write, original }) => {
     write(SERVICE, 'const PRIVATE_QUERY: &str = "SELECT id FROM oauth_apps";\n' + original(SERVICE));
   }, "must not directly query private namespace or Auth tables");
+});
+
+
+test("fails when retired Channel module management reports success", () => {
+  expectFailure(({ write, original }) => {
+    write(CONTROLLER, original(CONTROLLER).replace("StatusCode::GONE", "StatusCode::OK"));
+  }, "Retired module bindings must not report mutation success");
+});
+
+test("fails when Channel admin reintroduces per-channel module management", () => {
+  const card = "crates/modules/rustok-channel/admin/src/ui/leptos/channel_card.rs";
+  expectFailure(({ write, original }) => {
+    write(card, original(card) + "\ntransport::bind_module(token, tenant, id, &payload);");
+  }, "Channel admin must not manage module availability");
 });

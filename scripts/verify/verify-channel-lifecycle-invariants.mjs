@@ -353,16 +353,30 @@ for (const [command, readOrWrite] of [
 for (const path of [CONTROLLER, "crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs"]) {
   const transport = read(path);
   for (const method of [
-    "add_target", "update_target", "delete_target", "bind_module", "remove_module_binding",
+    "add_target", "update_target", "delete_target",
     "bind_oauth_app", "revoke_oauth_app_binding",
   ]) {
     requirePattern(transport, new RegExp(`\\.${method}_for_tenant_checked\\(\\s*tenant\\.id,`), `${path} carries admitted scope into ${method}`);
     if (transport.includes(`.${method}_checked(`)) problems.push(`${path} uses unscoped ${method}`);
   }
+  for (const legacyWriter of ["bind_module", "remove_module_binding"]) {
+    if (transport.includes(`.${legacyWriter}_for_tenant_checked(`) || transport.includes(`.${legacyWriter}_checked(`))
+      problems.push(`${path} must not author Channel-level module availability`);
+  }
   for (const method of ["create_resolution_rule", "update_resolution_rule", "reorder_resolution_rules", "remove_resolution_rule"]) {
     requirePattern(transport, new RegExp(`\\.${method}_for_tenant\\(\\s*tenant\\.id,`), `${path} carries admitted scope into ${method}`);
     if (transport.includes(`.${method}(`)) problems.push(`${path} uses unscoped ${method}`);
   }
+}
+const retiredWriter = functionBody(read(CONTROLLER), "async fn retired_channel_module_binding(", "\n}");
+requireText(retiredWriter, "StatusCode::GONE", "Retired module bindings must not report mutation success");
+requireText(retiredWriter, "ensure_channel_manage_access(tenant.id, &current)?", "Retired route still enforces authenticated Channel scope");
+const channelAdminCard = read("crates/modules/rustok-channel/admin/src/ui/leptos/channel_card.rs");
+if (/transport::(?:bind_module|delete_module_binding)\(/.test(channelAdminCard))
+  problems.push("Channel admin must not manage module availability");
+for (const endpoint of ['endpoint = "channel/bind-module"', 'endpoint = "channel/delete-module-binding"']) {
+  if (read("crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs").includes(endpoint))
+    problems.push("Native Channel module availability writer must remain retired");
 }
 for (const body of [beginChannelChildWrite, beginRuleWrite]) {
   if (body.includes("ensure_channel_exists") || body.includes("policy_set_tenant_for_trusted_caller")) problems.push("scoped owner writer must never derive tenant from a resource ID");

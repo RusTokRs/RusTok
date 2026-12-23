@@ -30,11 +30,10 @@ use std::fmt::{Display, Formatter};
 use std::future::Future;
 
 use crate::model::{
-    BindChannelModulePayload, BindChannelOauthAppPayload, ChannelAdminBootstrap,
-    ChannelAdminBootstrapRequest, ChannelModuleBindingRecord, ChannelOauthAppRecord, ChannelRecord,
-    ChannelTargetRecord, CreateChannelPayload, CreateChannelTargetPayload,
-    CreateResolutionPolicySetPayload, CreateResolutionRulePayload, ReorderResolutionRulesPayload,
-    UpdateChannelPayload, UpdateResolutionRulePayload,
+    BindChannelOauthAppPayload, ChannelAdminBootstrap, ChannelAdminBootstrapRequest,
+    ChannelOauthAppRecord, ChannelRecord, ChannelTargetRecord, CreateChannelPayload,
+    CreateChannelTargetPayload, CreateResolutionPolicySetPayload, CreateResolutionRulePayload,
+    ReorderResolutionRulesPayload, UpdateChannelPayload, UpdateResolutionRulePayload,
 };
 
 /// Transport that a build can actually use for admin calls.
@@ -453,52 +452,6 @@ pub async fn delete_target(
             native_server_adapter::channel_delete_target_native(
                 channel_id.to_string(),
                 target_id.to_string(),
-                expected.clone(),
-            )
-        },
-        || rest_adapter::post_json(&path, expected, rest_token, rest_tenant),
-    )
-    .await
-}
-
-pub async fn bind_module(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    channel_id: &str,
-    payload: &BindChannelModulePayload,
-) -> Result<ChannelModuleBindingRecord, ApiError> {
-    let rest_token = token.clone();
-    let rest_tenant = tenant_slug.clone();
-    let path = format!("/api/channels/{channel_id}/modules");
-    dispatch(
-        "channel.admin.bind_module",
-        || {
-            native_server_adapter::channel_bind_module_native(
-                channel_id.to_string(),
-                payload.clone(),
-            )
-        },
-        || rest_adapter::post_json(&path, payload, rest_token, rest_tenant),
-    )
-    .await
-}
-
-pub async fn delete_module_binding(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    channel_id: &str,
-    binding_id: &str,
-    expected: &crate::model::BindingExpectation<crate::model::ModuleBindingState>,
-) -> Result<ChannelModuleBindingRecord, ApiError> {
-    let rest_token = token.clone();
-    let rest_tenant = tenant_slug.clone();
-    let path = format!("/api/channels/{channel_id}/modules/{binding_id}/remove");
-    dispatch(
-        "channel.admin.delete_module_binding",
-        || {
-            native_server_adapter::channel_delete_module_binding_native(
-                channel_id.to_string(),
-                binding_id.to_string(),
                 expected.clone(),
             )
         },
