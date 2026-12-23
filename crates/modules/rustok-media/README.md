@@ -214,3 +214,13 @@ authority: Taxonomy must still prove local retirement and authorize the exact
 generation before invoking the Media release port. No cleanup caller or
 runtime activation is added. SQLite regression source is authored; PostgreSQL
 concurrency and real remote execution remain unverified.
+
+
+### Host Translation authority
+
+The server exposes the embedded Media Translation provider only for a
+deployment-selected Media owner. A separately supplied asset read/write or
+admin authority does not implicitly authorize a local metadata writer; that
+deployment must publish an explicit Translation provider if it supports
+exact-locale operations. A public-image presentation binding alone does not
+replace asset ownership.

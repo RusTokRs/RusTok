@@ -6,6 +6,7 @@ on:
     paths:
       - "crates/modules/rustok-notifications/src/provider.rs"
       - "apps/server/src/services/notification_candidate_worker.rs"
+      - "apps/server/src/services/notification_fanout_worker.rs"
       - "apps/server/src/services/notification_recipient_policy.rs"
       - "apps/server/src/services/module_event_dispatcher.rs"
       - "apps/server/src/services/mod.rs"
@@ -14,6 +15,7 @@ on:
     paths:
       - "crates/modules/rustok-notifications/src/provider.rs"
       - "apps/server/src/services/notification_candidate_worker.rs"
+      - "apps/server/src/services/notification_fanout_worker.rs"
       - "apps/server/src/services/notification_recipient_policy.rs"
       - "apps/server/src/services/module_event_dispatcher.rs"
       - "apps/server/src/services/mod.rs"
@@ -59,3 +61,5 @@ jobs:
           grep -F 'test services::notification_recipient_policy::tests::recipient_policy_requires_selected_notifications_and_profiles ... ok' "$RUNNER_TEMP/notification-privacy-selection.log"
           cargo test --locked -p rustok-server --no-default-features --features mod-notifications,mod-profiles --lib services::notification_candidate_worker::tests::explicit_candidate_worker_requires_selected_owner_and_ready_privacy -- --exact | tee "$RUNNER_TEMP/notification-candidate-selection.log"
           grep -F 'test services::notification_candidate_worker::tests::explicit_candidate_worker_requires_selected_owner_and_ready_privacy ... ok' "$RUNNER_TEMP/notification-candidate-selection.log"
+          cargo test --locked -p rustok-server --no-default-features --features mod-notifications,mod-profiles --lib services::notification_fanout_worker::tests::explicit_fanout_requires_selected_owner_and_nonempty_source_registry -- --exact | tee "$RUNNER_TEMP/notification-fanout-selection.log"
+          grep -F 'test services::notification_fanout_worker::tests::explicit_fanout_requires_selected_owner_and_nonempty_source_registry ... ok' "$RUNNER_TEMP/notification-fanout-selection.log"

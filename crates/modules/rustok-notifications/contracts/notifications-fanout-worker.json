@@ -62,6 +62,7 @@
     "invalid_value_enabled": false,
     "requires_background_worker_host": true,
     "requires_materialized_nonempty_source_registry": true,
+    "explicit_enablement_with_missing_prerequisites_fails_startup": true,
     "requires_module_registry": true,
     "shared_stop_handle": true,
     "checks_between_source_records": true,

@@ -777,6 +777,56 @@ fn install_selected_product_translation_targets(
         })
 }
 
+#[cfg(feature = "mod-media")]
+fn has_selected_media_asset_authority(
+    ctx: &ServerRuntimeContext,
+    extensions: &ModuleRuntimeExtensions,
+) -> bool {
+    use rustok_media::{
+        MediaAdminProvider, MediaAssetPorts, MediaAssetReadPort, MediaAssetWritePort,
+    };
+    extensions.contains::<MediaAssetPorts>()
+        || extensions.contains::<Arc<dyn MediaAssetReadPort>>()
+        || extensions.contains::<Arc<dyn MediaAssetWritePort>>()
+        || extensions.contains::<MediaAdminProvider>()
+        || ctx.shared_contains::<MediaAssetPorts>()
+        || ctx.shared_contains::<Arc<dyn MediaAssetReadPort>>()
+        || ctx.shared_contains::<Arc<dyn MediaAssetWritePort>>()
+        || ctx.shared_contains::<MediaAdminProvider>()
+}
+
+#[cfg(feature = "mod-media")]
+fn install_selected_media_translation_target(
+    ctx: &ServerRuntimeContext,
+    extensions: &mut ModuleRuntimeExtensions,
+) -> Result<()> {
+    // An explicit translation provider may be supplied by the selected owner.
+    // Asset/admin ports do not expose the exact-locale translation contract.
+    let existing = rustok_translation_targets::translation_target_registry(extensions).is_some_and(
+        |registry| {
+            registry.descriptors().iter().any(|descriptor| {
+                descriptor.owner_slug.as_str() == "media"
+                    && descriptor.resource_kind.as_str() == "asset"
+            })
+        },
+    );
+    if existing || has_selected_media_asset_authority(ctx, extensions) {
+        return Ok(());
+    }
+    if let Some(storage) = ctx.shared_get::<rustok_storage::StorageRuntime>() {
+        let provider = rustok_media::MediaTranslationTargetProvider::new(Arc::new(
+            rustok_media::MediaService::new(ctx.db_clone(), storage),
+        ));
+        rustok_translation_targets::register_translation_target_provider(extensions, provider)
+            .map_err(|error| {
+                Error::Message(format!(
+                    "Media translation target provider registration failed: {error}"
+                ))
+            })?;
+    }
+    Ok(())
+}
+
 pub fn build_shared_runtime_extensions_with_host_providers(
     registry: &ModuleRegistry,
     settings: &RustokSettings,
@@ -1039,10 +1089,12 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
     // Finalize the selected Media presentation port before any capability factory,
     // event listener, scheduler, or API captures this extension generation.
-    crate::services::profile_media_public_image_runtime::register_profile_media_public_image_provider(
-        &runtime_ctx,
-        &mut extensions,
-    );
+    if registry.contains("media") {
+        crate::services::profile_media_public_image_runtime::register_profile_media_public_image_provider(
+            &runtime_ctx,
+            &mut extensions,
+        );
+    }
     #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
     install_category_media_retention_binding(&runtime_ctx, registry, &mut extensions)?;
     // Install before host capabilities snapshot extensions (including source factories).
@@ -1093,12 +1145,25 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     )));
 
     #[cfg(all(feature = "mod-seo", feature = "mod-media"))]
-    {
-        let selected = runtime_ctx
-            .shared_get::<rustok_media::MediaAssetPorts>()
+    if registry.contains("seo") && registry.contains("media") {
+        let selected = extensions
+            .get::<rustok_media::MediaAssetPorts>()
             .map(|ports| ports.read())
+            .or_else(|| {
+                extensions
+                    .get::<Arc<dyn rustok_media::MediaAssetReadPort>>()
+                    .cloned()
+            })
+            .or_else(|| {
+                runtime_ctx
+                    .shared_get::<rustok_media::MediaAssetPorts>()
+                    .map(|ports| ports.read())
+            })
             .or_else(|| runtime_ctx.shared_get::<Arc<dyn rustok_media::MediaAssetReadPort>>());
         let provider = selected.or_else(|| {
+            if has_selected_media_asset_authority(&runtime_ctx, &extensions) {
+                return None;
+            }
             runtime_ctx
                 .shared_get::<rustok_storage::StorageRuntime>()
                 .map(|storage| {
@@ -1113,20 +1178,12 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(feature = "mod-media")]
-    if let Some(storage) = runtime_ctx.shared_get::<rustok_storage::StorageRuntime>() {
-        let provider = rustok_media::MediaTranslationTargetProvider::new(Arc::new(
-            rustok_media::MediaService::new(db.clone(), storage),
-        ));
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Media translation target provider registration failed: {error}"
-                ))
-            })?;
+    if registry.contains("media") {
+        install_selected_media_translation_target(&runtime_ctx, &mut extensions)?;
     }
 
     #[cfg(feature = "mod-taxonomy")]
-    {
+    if registry.contains("taxonomy") {
         let owner_registry = extensions
             .get::<rustok_taxonomy::TaxonomyModuleTermTranslationOwnerRegistry>()
             .cloned()
@@ -1186,7 +1243,9 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(feature = "mod-blog")]
-    blog_public_comments_snapshot::register(&mut extensions, &runtime_ctx);
+    if registry.contains("blog") {
+        blog_public_comments_snapshot::register(&mut extensions, &runtime_ctx);
+    }
 
     #[cfg(feature = "mod-product")]
     if registry.contains("product") && !settings.runtime.is_registry_only() {
@@ -1206,7 +1265,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(feature = "mod-translation")]
-    {
+    if registry.contains("modules") {
         let provider =
             crate::static_settings_translation_target::StaticSettingsTranslationTargetProvider::new(
                 db.clone(),
@@ -1220,7 +1279,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(feature = "mod-fulfillment")]
-    {
+    if registry.contains("fulfillment") {
         let fulfillment_registry = runtime_ctx
             .shared_get::<rustok_fulfillment::providers::FulfillmentProviderRegistry>()
             .unwrap_or_else(|| {
@@ -2380,16 +2439,8 @@ mod tests {
 
         #[cfg(feature = "mod-media")]
         {
-            let from_extensions = extensions
-                .get::<rustok_media::MediaPublicImageProvider>()
-                .expect("Media public-image provider must be registered before any host snapshot");
-            let selected = runtime_ctx
-                .shared_get::<rustok_media::MediaPublicImageProvider>()
-                .expect("the same provider must be published for host consumers");
-            assert!(std::sync::Arc::ptr_eq(
-                &from_extensions.port(),
-                &selected.port()
-            ));
+            assert!(!extensions.contains::<rustok_media::MediaPublicImageProvider>());
+            assert!(!runtime_ctx.shared_contains::<rustok_media::MediaPublicImageProvider>());
         }
 
         let native_rbac = extensions
@@ -2407,7 +2458,7 @@ mod tests {
         assert!(extensions.contains::<rustok_mcp::McpManagementRuntime>());
         #[cfg(feature = "mod-media")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "media"
                         && descriptor.resource_kind.as_str() == "asset"
@@ -2415,7 +2466,7 @@ mod tests {
         );
         #[cfg(feature = "mod-taxonomy")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "taxonomy"
                         && descriptor.resource_kind.as_str() == "term"
@@ -2543,7 +2594,7 @@ mod tests {
         );
         #[cfg(feature = "mod-translation")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "modules"
                         && descriptor.resource_kind.as_str() == "static_settings"
@@ -2598,12 +2649,13 @@ mod tests {
                     }))
             );
             assert!(
-                extensions.contains::<rustok_fulfillment::providers::FulfillmentProviderRegistry>()
+                !extensions
+                    .contains::<rustok_fulfillment::providers::FulfillmentProviderRegistry>()
             );
             assert!(
-                runtime_ctx
-                    .shared_get::<rustok_fulfillment::providers::FulfillmentProviderRegistry>()
-                    .is_some()
+                !runtime_ctx
+                    .shared_contains::<rustok_fulfillment::providers::FulfillmentProviderRegistry>(
+                    )
             );
         }
         #[cfg(feature = "commerce-marketplace-financial")]
