@@ -375,6 +375,7 @@ function withFixture(options = {}) {
     'apps/next-admin/packages/rustok-product/src/transport/editor-commands.ts',
     ffaActionsSource(options)
   );
+  writeFixtureFile(root, 'crates/modules/rustok-product/ports/src/media.rs', productPortSource(options));
   writeFixtureFile(
     root,
     'crates/modules/rustok-product/src/media_reference.rs',

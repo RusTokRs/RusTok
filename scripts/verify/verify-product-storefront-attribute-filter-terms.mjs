@@ -91,9 +91,11 @@ requireMarkers('crates/modules/rustok-product/src/services/catalog/attribute_fil
   'ProductAttributeFilterValue::Option(value)',
 ]);
 
-requireMarkers('crates/modules/rustok-product/src/catalog_schema_read_port.rs', [
+requireMarkers('crates/modules/rustok-product/ports/src/schema.rs', [
   'async fn resolve_storefront_attribute_filters(',
   '"product.storefront_attribute_filter_resolution_unavailable"',
+]);
+requireMarkers('crates/modules/rustok-product/src/catalog_schema_read_port.rs', [
   '.resolve_storefront_attribute_filter_terms_before(',
   'context.locale.as_str()',
   'request.fallback_locale.as_str()',

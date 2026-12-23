@@ -9,7 +9,8 @@ Canonical public contract and domain architecture specification for `rustok-bran
 - `error`: Strongly typed domain error variants (`BrandError`, `BrandResult`).
 - `migrations`: SeaORM migration chain for brand schemas.
 - `module`: Lifecycle descriptor `BrandModule` implementing `RusToKModule`.
-- `ports`: Owner-defined cross-boundary port `BrandPort` and `BrandReadPort`.
+- `ports`: Runtime owner CRUD and directory/read traits `BrandPort` and `BrandReadPort`.
+- [`rustok-brand-ports`](ports/README.md): Published storage-neutral `BrandReferenceReadPort<Tx>` for native transaction-bound Brand association admission; Brand runtime implements the binding.
 - `services`: Domain service layer (`BrandService`).
 
 ## Platform Capability Bindings
@@ -35,7 +36,7 @@ Canonical public contract and domain architecture specification for `rustok-bran
   - `rustok-core`: Common module lifecycle traits (`RusToKModule`, `MigrationSource`, `ModuleKind`, `ModuleHealth`).
   - `rustok-api`: Standard permission definitions (`Permission`).
 - **Downstream Consumers:**
-  - `rustok-product`: Consumes `BrandReadPort` to validate and batch-load brand metadata.
+  - `rustok-product`: Native association writes consume selected `BrandReferenceReadPort<Tx>` from the pure ports package. It returns only active tenant-scoped IDs, with the native mutation fence held until transaction completion. The existing runtime read trait remains for directory/metadata consumers.
   - `rustok-commerce`: Exposes brand queries and mutations via GraphQL.
 - **Persistence Layer:**
   - SeaORM entities: `brand`, `brand_translation`, `brand_category`.
@@ -44,6 +45,12 @@ Canonical public contract and domain architecture specification for `rustok-bran
 ---
 
 ## Minimum Contract Set
+
+- **Published `BrandReferenceReadPort<Tx>`**: validates requested active Brand
+  identities in the borrowed native owner transaction; publication is storage-neutral.
+  The Product owner checks exact tenant/set correlation before replacing links.
+  No remote transaction adapter is advertised. The host selects
+  `in_process_brand_reference_port()` only if Brand is selected.
 
 - **`BrandPort` Trait:**
   ```rust
@@ -107,7 +114,7 @@ before requesting this selector projection.
 
 ### Events / Outbox Side Effects
 
-- Brand mutations (creation, update, deletion) are atomically transacted in PostgreSQL/SQLite.
+- Brand mutations (creation, update, deletion) are atomically transacted in PostgreSQL/SQLite with sealed `BrandLifecycleEvent` facts. Tenant and actor belong to the envelope. The host must supply the selected transactional writer; unavailable publication rolls back. `brand.deleted` requires acknowledged module delivery before the relay settles it.
 
 ---
 

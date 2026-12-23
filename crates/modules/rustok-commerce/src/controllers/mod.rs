@@ -153,6 +153,8 @@ impl CommerceHttpRuntime {
                 event_bus.clone(),
                 Some(product_pricing),
             )
+            .with_brand_reference_port(Some(rustok_brand::in_process_brand_reference_port()))
+            .expect("detached Product runtime retains its native owner")
             .with_shipping_profile_port(std::sync::Arc::new(crate::ShippingProfileService::new(
                 db.clone(),
             )))
@@ -580,7 +582,8 @@ impl CommerceHttpRuntime {
             region_read_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>(),
             pricing_read_port: runtime
-                .shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>(),
+                .shared_get::<Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>>()
+                .unwrap_or_else(|| runtime.shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>()),
             pricing_channel_runtime: runtime.shared_get::<rustok_pricing::PricingChannelRuntime>(),
             stored_channel_admission: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>(),
             channel_public_module_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>(),

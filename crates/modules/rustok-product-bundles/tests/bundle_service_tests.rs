@@ -136,7 +136,9 @@ async fn insert_test_variant(
 #[tokio::test]
 async fn creates_and_queries_bundle_with_translations_and_items() {
     let db = setup_test_db().await;
-    let service = BundleService::new(db.clone());
+    let service = BundleService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
     let tenant_id = Uuid::new_v4();
     let product_id_1 = Uuid::new_v4();
     let product_id_2 = Uuid::new_v4();
@@ -238,7 +240,9 @@ async fn bundle_listing_bounds_far_pages_and_breaks_creation_time_ties() {
         .await
         .expect("insert bundles with identical creation timestamps");
     }
-    let service = BundleService::new(db);
+    let service = BundleService::new(db).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
     let beyond = service
         .list_bundles(tenant, BundleFilter::default(), u64::MAX, 20, None)
         .await
@@ -373,7 +377,9 @@ async fn assert_postgres_bundle_snapshot(options: sea_orm::ConnectOptions, path:
     ))
     .await
     .unwrap();
-    let service = BundleService::new(db.clone());
+    let service = BundleService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
     let created = service
         .create_bundle(
             tenant,
@@ -480,7 +486,9 @@ async fn assert_postgres_bundle_snapshot(options: sea_orm::ConnectOptions, path:
 #[tokio::test]
 async fn rejects_duplicate_slug_within_tenant() {
     let db = setup_test_db().await;
-    let service = BundleService::new(db);
+    let service = BundleService::new(db).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
     let tenant_id = Uuid::new_v4();
 
     service
@@ -528,7 +536,9 @@ async fn rejects_duplicate_slug_within_tenant() {
 #[tokio::test]
 async fn updates_bundle_and_upserts_translations() {
     let db = setup_test_db().await;
-    let service = BundleService::new(db);
+    let service = BundleService::new(db).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
     let tenant_id = Uuid::new_v4();
 
     let created = service
@@ -594,7 +604,9 @@ async fn updates_bundle_and_upserts_translations() {
 #[tokio::test]
 async fn patches_bundle_translation_fields_and_preserves_tri_state_updates() {
     let db = setup_test_db().await;
-    let service = BundleService::new(db.clone());
+    let service = BundleService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
     let tenant_id = Uuid::new_v4();
     let owner_product_id = Uuid::new_v4();
     insert_test_product(&db, tenant_id, owner_product_id).await;
@@ -743,7 +755,9 @@ async fn patches_bundle_translation_fields_and_preserves_tri_state_updates() {
 #[tokio::test]
 async fn adds_and_removes_bundle_items() {
     let db = setup_test_db().await;
-    let service = BundleService::new(db.clone());
+    let service = BundleService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
     let tenant_id = Uuid::new_v4();
     let product_id = Uuid::new_v4();
 
@@ -811,7 +825,9 @@ async fn adds_and_removes_bundle_items() {
 #[tokio::test]
 async fn distinguishes_product_owned_bundles_from_component_membership() {
     let db = setup_test_db().await;
-    let service = BundleService::new(db.clone());
+    let service = BundleService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
     let tenant_id = Uuid::new_v4();
     let owner_product = Uuid::new_v4();
     let component_product = Uuid::new_v4();
@@ -903,7 +919,9 @@ async fn distinguishes_product_owned_bundles_from_component_membership() {
 #[tokio::test]
 async fn rejects_variant_from_a_different_selected_component_product() {
     let db = setup_test_db().await;
-    let service = BundleService::new(db.clone());
+    let service = BundleService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
     let tenant_id = Uuid::new_v4();
     let variant_product_id = Uuid::new_v4();
     let selected_product_id = Uuid::new_v4();
@@ -948,7 +966,9 @@ async fn rejects_variant_from_a_different_selected_component_product() {
 #[tokio::test]
 async fn rejects_invalid_bundle_values_before_writing() {
     let db = setup_test_db().await;
-    let service = BundleService::new(db.clone());
+    let service = BundleService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
     let tenant_id = Uuid::new_v4();
     let product_id = Uuid::new_v4();
     insert_test_product(&db, tenant_id, product_id).await;
@@ -1006,4 +1026,116 @@ async fn rejects_invalid_bundle_values_before_writing() {
         .await
         .expect_err("zero quantity must be rejected");
     assert!(matches!(invalid_item, BundleError::InvalidInput(_)));
+}
+
+#[tokio::test]
+async fn structural_proof_required_and_receipt_replays_without_product() {
+    use rustok_product_bundles::services::BundleCommandContext;
+    use rustok_product_ports::{
+        ProductStructuralReference, ProductStructuralReferencePort, ProductVariantParentReference,
+    };
+    use sea_orm::{DatabaseTransaction, DbErr};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+    use std::sync::Arc;
+
+    struct MalformedVariant;
+    #[async_trait::async_trait]
+    impl ProductStructuralReferencePort for MalformedVariant {
+        type Transaction = DatabaseTransaction;
+        type StorageError = DbErr;
+        async fn read_product_in_tx(
+            &self,
+            _: &DatabaseTransaction,
+            tenant_id: Uuid,
+            product_id: Uuid,
+        ) -> Result<Option<ProductStructuralReference>, DbErr> {
+            Ok(Some(ProductStructuralReference {
+                tenant_id,
+                product_id,
+            }))
+        }
+        async fn read_variant_parent_in_tx(
+            &self,
+            _: &DatabaseTransaction,
+            tenant_id: Uuid,
+            _: Uuid,
+        ) -> Result<Option<ProductVariantParentReference>, DbErr> {
+            Ok(Some(ProductVariantParentReference {
+                tenant_id,
+                variant_id: Uuid::new_v4(),
+                product_id: Uuid::new_v4(),
+            }))
+        }
+        async fn lock_product_in_tx(
+            &self,
+            _: &DatabaseTransaction,
+            _: Uuid,
+            _: Uuid,
+        ) -> Result<Option<ProductStructuralReference>, DbErr> {
+            panic!("Bundle must not acquire a competing Product source lock")
+        }
+    }
+    let db = setup_test_db().await;
+    rustok_outbox::SysEventsMigration
+        .up(&SchemaManager::new(&db))
+        .await
+        .unwrap();
+    let tenant_id = Uuid::new_v4();
+    let product_id = Uuid::new_v4();
+    let variant_id = Uuid::new_v4();
+    insert_test_product(&db, tenant_id, product_id).await;
+    insert_test_variant(&db, tenant_id, product_id, variant_id).await;
+    let input = CreateBundleInput {
+        bundle_product_id: None,
+        slug: "structural-proof".into(),
+        bundle_type: None,
+        status: None,
+        discount_type: None,
+        discount_value: None,
+        metadata: None,
+        translations: vec![BundleTranslationInput {
+            locale: "en".into(),
+            name: "Proof".into(),
+            description: None,
+        }],
+        items: vec![BundleItemInput {
+            product_id,
+            variant_id: Some(variant_id),
+            quantity: 1,
+            is_optional: Some(false),
+            discount_rate: None,
+            position: None,
+        }],
+    };
+    let missing = BundleService::new(db.clone());
+    assert!(matches!(
+        missing.create_bundle(tenant_id, input.clone()).await,
+        Err(BundleError::Database(_))
+    ));
+    let malformed = BundleService::new(db.clone())
+        .with_product_reference_port(Some(Arc::new(MalformedVariant)));
+    assert!(matches!(
+        malformed.create_bundle(tenant_id, input.clone()).await,
+        Err(BundleError::Database(_))
+    ));
+    assert!(matches!(
+        missing
+            .get_bundle_by_slug(tenant_id, "structural-proof", None)
+            .await,
+        Err(BundleError::SlugNotFound(_))
+    ));
+    let selected = BundleService::new(db).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
+    let context = BundleCommandContext::new(tenant_id, None, "structural-proof-bundle");
+    let created = selected
+        .create_bundle_idempotent(context, input.clone())
+        .await
+        .unwrap();
+    let replayed = missing
+        .create_bundle_idempotent(context, input)
+        .await
+        .unwrap();
+    assert_eq!(created.id, replayed.id);
+    assert_eq!(created.items[0].variant_id, Some(variant_id));
 }

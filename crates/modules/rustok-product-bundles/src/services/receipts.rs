@@ -101,7 +101,14 @@ impl BundleService {
             };
 
         let txn = self.database().begin().await?;
-        match create_bundle_in_tx(&txn, context.tenant_id, input).await {
+        match create_bundle_in_tx(
+            self.product_reference_port(),
+            &txn,
+            context.tenant_id,
+            input,
+        )
+        .await
+        {
             Ok(bundle) => {
                 complete_bundle_operation(txn, context, lease, &bundle).await?;
                 Ok(bundle)
@@ -136,7 +143,15 @@ impl BundleService {
         };
 
         let txn = self.database().begin().await?;
-        match add_bundle_item_in_tx(&txn, context.tenant_id, bundle_id, item).await {
+        match add_bundle_item_in_tx(
+            self.product_reference_port(),
+            &txn,
+            context.tenant_id,
+            bundle_id,
+            item,
+        )
+        .await
+        {
             Ok(created_item) => {
                 complete_bundle_operation(txn, context, lease, &created_item).await?;
                 Ok(created_item)
@@ -170,7 +185,15 @@ impl BundleService {
             };
 
         let txn = self.database().begin().await?;
-        match update_bundle_in_tx(&txn, context.tenant_id, bundle_id, input).await {
+        match update_bundle_in_tx(
+            self.product_reference_port(),
+            &txn,
+            context.tenant_id,
+            bundle_id,
+            input,
+        )
+        .await
+        {
             Ok(bundle) => {
                 complete_bundle_operation(txn, context, lease, &bundle).await?;
                 Ok(bundle)

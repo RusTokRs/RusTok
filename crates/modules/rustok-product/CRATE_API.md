@@ -99,11 +99,13 @@ moves them into `rustok-product-ports` with a runtime-independent build.
   inventory provisioning, SKU synchronization and guarded cleanup. Every projected level must
   resolve to a location owned by the requested tenant; missing/foreign bindings fail closed.
 - **Flex**: Custom fields and dynamic attribute schemas attached to product aggregates.
-- **Brand**: Cross-boundary collaboration with `rustok-brand`. Product owns the relational `product_brands` table mapping products to primary manufacturers and collaborative partner brands.
+- **Brand**: Product owns `product_brands`. New or replaced nonempty associations require a selected `rustok-brand-ports::BrandReferenceReadPort<Tx>` proof of the exact active tenant identities in the same native Product transaction. The pure contract does not import Brand runtime or storage. No Brand proof is needed to clear associations or omit them from an update. Required `brand.deleted` delivery invokes the selected native Product lifecycle authority; it cleans only matching tenant links, retains or deterministically promotes primary, advances Product revision and the existing Index refresh ledger, and is idempotent. Remote Product lifecycle and legacy dangling-link repair remain open.
 - **Events** publishes catalog lifecycle events through `rustok_core::events::TransactionalEventBus` in the owner transaction. Product Index captures causal metadata in Product and publishes through the configured writer. The standalone daemon uses the admitted PostgreSQL journal when bound, and otherwise uses Outbox before the cutover starts.
 - **SEO & Translation Targets**: Implements targets for search engine optimization and multi-locale translation engines.
 
 ## Minimum Contract Set
+
+- `ProductStructuralReferencePort`: Storage-neutral exact Product/tenant and SKU-parent reference plus source-group lock. Selected native owner binding shares the Bundle or Relations caller transaction; nonlocking references retain declared native foreign-key enforcement. No remote transaction promise. Listing uses the separate portable exact SKU identity read and validator.
 
 - `ProductCatalogCommandPort`: Core mutating command execution (create, update, publish, archive, delete products and variants) and selected-owner axis planning.
 - `ProductCatalogReadPort`: Read projections for admin and storefront consumers (`read_product_projection`, `read_variant_product_projection`, `list_published_products`).

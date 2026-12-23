@@ -63,10 +63,19 @@ Brand catalog, manufacturers, media presentation, and product associations.
 
 Resolved by [ADR 2026-11-04: Hybrid Brand Catalog and Product Binding](../../../../DECISIONS/2026-11-04-hybrid-brand-catalog-and-product-binding.md) (Phase 4 Contract completed):
 - `rustok-product::product_brands` is the sole canonical owner of product-to-brand bindings (`create_product` / `update_product` with `brands`, FK cascade on product deletion).
-- `rustok-brand` owns `brands`, `brand_translations`, and `brand_categories`, and exposes `BrandReadPort` for cross-module validation and batch metadata reads.
+- `rustok-brand` owns `brands`, `brand_translations`, and `brand_categories`. Product write admission uses [`rustok-brand-ports::BrandReferenceReadPort`](../ports/src/lib.rs), selected at native host composition, and shares the Product transaction. Brand read/directory operations still use the owner runtime trait. Brand create/update/delete publish sealed lifecycle facts atomically. Required BrandDeleted delivery invokes selected native Product cleanup; replays do not repeat Product revisions. External Brand/remote Product lifecycle, existing legacy dangling-link repair and public directory/read cutover remain open.
 - Contract migration `m20261126_000003_drop_brand_products` safely backfills any remaining valid `brand_products` rows into `product_brands` (when host tables are present) and drops `brand_products`. Legacy product-binding methods (`get_brand_for_product`, `assign_product_brand`, `unassign_product_brand`) and Commerce GraphQL fallbacks/mutations have been removed.
 
 ## Verification
+
+Native lifecycle batch (2026-12-23): 14 Brand integration tests passed,
+one PostgreSQL-specific test ignored without its URL. Real Outbox tests
+verify creation/update/delete facts, tenant identity, and rollback of each
+mutation on missing event writer. The event-family canonical schema tests
+(16) and Product binding/lifecycle integration (2) passed in the same run.
+BrandDeleted is required delivery; Product's selected native owner consumes
+the durable fact idempotently. See the [Product evidence](../../rustok-product/docs/implementation-plan.md#native-brand-lifecycle-and-selected-admin-read-evidence-2026-12-23).
+
 
 - `cargo test -p rustok-brand --lib --test brand`: crate contract and SQLite
   scenarios against the shipped migration chain. `sqlite_migration_and_owner_behavior`

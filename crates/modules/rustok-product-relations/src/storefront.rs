@@ -11,7 +11,7 @@ use rustok_pricing::{
     MAX_PRICE_RESOLUTION_VARIANTS, PriceResolutionContext, PricingReadPort,
     ResolveProductPricesRequest, ResolvedProductPricesSnapshot,
 };
-use rustok_product::{
+use rustok_product_ports::{
     ProductCatalogReadPort, ProductStatus, StorefrontProductListImage, StorefrontProductListPrice,
     StorefrontProductProjectionRequest, StorefrontProductProjectionSubject, dto::ProductResponse,
 };

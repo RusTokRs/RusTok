@@ -16,7 +16,7 @@ use crate::model::{
     ProductEffectiveFormAttribute,
 };
 #[cfg(feature = "ssr")]
-use rustok_product::ProductCatalogSchemaWritePort;
+use rustok_product_ports::ProductCatalogSchemaWritePort;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ApiError {
@@ -275,17 +275,6 @@ pub(super) fn map_product_internal_error() -> ServerFnError {
 }
 
 #[cfg(feature = "ssr")]
-fn map_product_service_error(
-    error: rustok_product::CommerceError,
-    operation: &'static str,
-) -> ServerFnError {
-    ServerFnError::new(
-        rustok_product::map_product_public_error(&error, operation, "product_admin_native_server")
-            .to_string(),
-    )
-}
-
-#[cfg(feature = "ssr")]
 fn empty_json() -> serde_json::Value {
     serde_json::Value::Object(Default::default())
 }
@@ -293,38 +282,38 @@ fn empty_json() -> serde_json::Value {
 #[cfg(feature = "ssr")]
 fn parse_attribute_value_type(
     value: &str,
-) -> Result<rustok_product::services::AttributeValueType, ServerFnError> {
-    rustok_product::services::AttributeValueType::from_storage(value.trim())
+) -> Result<rustok_product_ports::AttributeValueType, ServerFnError> {
+    rustok_product_ports::AttributeValueType::from_storage(value.trim())
         .map_err(|_| ServerFnError::new("attribute value type is not supported"))
 }
 
 #[cfg(feature = "ssr")]
 fn parse_category_kind(
     value: &str,
-) -> Result<rustok_product::services::CatalogCategoryKind, ServerFnError> {
-    rustok_product::services::CatalogCategoryKind::from_storage(value.trim())
+) -> Result<rustok_product_ports::CatalogCategoryKind, ServerFnError> {
+    rustok_product_ports::CatalogCategoryKind::from_storage(value.trim())
         .map_err(|_| ServerFnError::new("category kind is not supported"))
 }
 
 #[cfg(feature = "ssr")]
 fn parse_schema_mode(
     value: &str,
-) -> Result<rustok_product::services::CategorySchemaMode, ServerFnError> {
-    rustok_product::services::CategorySchemaMode::from_storage(value.trim())
+) -> Result<rustok_product_ports::CategorySchemaMode, ServerFnError> {
+    rustok_product_ports::CategorySchemaMode::from_storage(value.trim())
         .map_err(|_| ServerFnError::new("category schema mode is not supported"))
 }
 
 #[cfg(feature = "ssr")]
 fn parse_binding_kind(
     value: &str,
-) -> Result<rustok_product::services::CategoryAttributeBindingKind, ServerFnError> {
-    rustok_product::services::CategoryAttributeBindingKind::from_storage(value.trim())
+) -> Result<rustok_product_ports::CategoryAttributeBindingKind, ServerFnError> {
+    rustok_product_ports::CategoryAttributeBindingKind::from_storage(value.trim())
         .map_err(|_| ServerFnError::new("category attribute binding kind is not supported"))
 }
 
 #[cfg(feature = "ssr")]
 fn map_attribute_record(
-    value: rustok_product::services::ProductAttributeListRecord,
+    value: rustok_product_ports::ProductAttributeListRecord,
 ) -> ProductAttributeSummary {
     ProductAttributeSummary {
         id: value.id.to_string(),
@@ -342,7 +331,7 @@ fn map_attribute_record(
 
 #[cfg(feature = "ssr")]
 fn map_category_record(
-    value: rustok_product::services::CatalogCategoryListRecord,
+    value: rustok_product_ports::CatalogCategoryListRecord,
 ) -> CatalogCategorySummary {
     CatalogCategorySummary {
         id: value.id.to_string(),
@@ -398,7 +387,7 @@ fn first_non_empty(values: impl IntoIterator<Item = String>) -> String {
 
 #[cfg(feature = "ssr")]
 fn map_schema_record(
-    value: rustok_product::services::ProductAttributeSchemaListRecord,
+    value: rustok_product_ports::ProductAttributeSchemaListRecord,
 ) -> ProductAttributeSchemaSummary {
     ProductAttributeSchemaSummary {
         id: value.id.to_string(),
@@ -409,21 +398,21 @@ fn map_schema_record(
 
 #[cfg(feature = "ssr")]
 fn effective_attribute_source_name(
-    source: rustok_product::services::EffectiveAttributeSource,
+    source: rustok_product_ports::EffectiveAttributeSource,
 ) -> &'static str {
     match source {
-        rustok_product::services::EffectiveAttributeSource::Schema => "schema",
-        rustok_product::services::EffectiveAttributeSource::Inherited => "inherited",
-        rustok_product::services::EffectiveAttributeSource::CloneSnapshot => "clone_snapshot",
-        rustok_product::services::EffectiveAttributeSource::CategoryLocal => "category_local",
+        rustok_product_ports::EffectiveAttributeSource::Schema => "schema",
+        rustok_product_ports::EffectiveAttributeSource::Inherited => "inherited",
+        rustok_product_ports::EffectiveAttributeSource::CloneSnapshot => "clone_snapshot",
+        rustok_product_ports::EffectiveAttributeSource::CategoryLocal => "category_local",
     }
 }
 
 #[cfg(feature = "ssr")]
 fn map_attribute_value(
-    record: rustok_product::services::ProductAttributeValueRecord,
+    record: rustok_product_ports::ProductAttributeValueRecord,
 ) -> ProductAttributeValueItem {
-    use rustok_product::services::ProductAttributeValue;
+    use rustok_product_ports::ProductAttributeValue;
 
     let mut item = ProductAttributeValueItem {
         attribute_id: record.attribute_id.to_string(),
@@ -503,8 +492,8 @@ pub(super) fn parse_attribute_value_batches(
 #[cfg(feature = "ssr")]
 fn parse_attribute_value_patch(
     draft: ProductAttributeValuePatchDraft,
-) -> Result<rustok_product::services::ProductAttributeValuePatch, ServerFnError> {
-    use rustok_product::services::ProductAttributeValuePatchValue as Value;
+) -> Result<rustok_product_ports::ProductAttributeValuePatch, ServerFnError> {
+    use rustok_product_ports::ProductAttributeValuePatchValue as Value;
 
     let payload_count = [
         draft.text.is_some(),
@@ -567,7 +556,7 @@ fn parse_attribute_value_patch(
         "json" => Value::Json(draft.json.ok_or_else(missing)?),
         _ => return Err(ServerFnError::new("unsupported attribute value kind")),
     };
-    Ok(rustok_product::services::ProductAttributeValuePatch {
+    Ok(rustok_product_ports::ProductAttributeValuePatch {
         attribute_id: parse_uuid(&draft.attribute_id, "attribute_id")?,
         value,
     })
@@ -581,20 +570,6 @@ pub(super) fn product_taxonomy_port_from_context(
         .shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>()
         .ok_or_else(map_product_internal_error)?;
     Ok((factory.0)(runtime_ctx.db_clone()))
-}
-
-#[cfg(feature = "ssr")]
-fn service_from_context(
-    runtime_ctx: &rustok_api::HostRuntimeContext,
-) -> Result<rustok_product::ProductCatalogSchemaService, ServerFnError> {
-    let event_bus = runtime_ctx
-        .shared_get::<rustok_core::events::TransactionalEventBus>()
-        .ok_or_else(map_product_internal_error)?;
-    let taxonomy_port = product_taxonomy_port_from_context(runtime_ctx)?;
-    Ok(
-        rustok_product::ProductCatalogSchemaService::new(runtime_ctx.db_clone(), event_bus)
-            .with_taxonomy_port(taxonomy_port),
-    )
 }
 
 #[cfg(feature = "ssr")]
@@ -612,7 +587,7 @@ pub(super) async fn ensure_product_module_enabled(
 #[cfg(feature = "ssr")]
 async fn native_context() -> Result<
     (
-        rustok_product::ProductCatalogSchemaService,
+        rustok_api::HostRuntimeContext,
         rustok_api::AuthContext,
         rustok_api::TenantContext,
     ),
@@ -620,7 +595,6 @@ async fn native_context() -> Result<
 > {
     let runtime_ctx = leptos::prelude::use_context::<rustok_api::HostRuntimeContext>()
         .ok_or_else(map_product_internal_error)?;
-    let service = service_from_context(&runtime_ctx)?;
     let auth = leptos_axum::extract::<rustok_api::AuthContext>()
         .await
         .map_err(|_| ServerFnError::new("Authentication required"))?;
@@ -633,7 +607,42 @@ async fn native_context() -> Result<
         ));
     }
     ensure_product_module_enabled(&runtime_ctx, tenant.id).await?;
-    Ok((service, auth, tenant))
+    Ok((runtime_ctx, auth, tenant))
+}
+
+#[cfg(feature = "ssr")]
+fn schema_read_port(
+    host: &rustok_api::HostRuntimeContext,
+) -> Result<std::sync::Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>, ServerFnError> {
+    host.shared_get::<rustok_product::ProductCatalogReadRuntime>()
+        .and_then(|runtime| runtime.schema_read_port())
+        .ok_or_else(map_product_internal_error)
+}
+#[cfg(feature = "ssr")]
+fn schema_write_port(
+    host: &rustok_api::HostRuntimeContext,
+) -> Result<std::sync::Arc<dyn ProductCatalogSchemaWritePort>, ServerFnError> {
+    host.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
+        .and_then(|runtime| runtime.schema_write_port())
+        .ok_or_else(map_product_internal_error)
+}
+#[cfg(feature = "ssr")]
+fn schema_read_context(
+    auth: &rustok_api::AuthContext,
+    tenant: &rustok_api::TenantContext,
+    locale: &str,
+) -> rustok_api::PortContext {
+    let mut context = rustok_api::PortContext::new(
+        tenant.id.to_string(),
+        rustok_api::PortActor::user(auth.user_id.to_string()),
+        locale.trim(),
+        uuid::Uuid::new_v4().to_string(),
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
+    for permission in &auth.permissions {
+        context = context.with_claim(permission.to_string());
+    }
+    context
 }
 
 /// Shared authenticated admission for selected-provider Product aggregate commands. Client
@@ -742,7 +751,7 @@ pub(super) fn write_context(
             "Product mutation idempotency key must contain at most {MAX_PRODUCT_IDEMPOTENCY_KEY_LENGTH} bytes"
         )));
     }
-    let scoped_key = rustok_product::scoped_caller_idempotency_key(
+    let scoped_key = rustok_product_ports::scoped_caller_idempotency_key(
         tenant.id,
         auth.user_id,
         operation,
@@ -788,7 +797,7 @@ async fn product_admin_attributes_native(
 ) -> Result<ProductAttributeList, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_READ],
@@ -800,10 +809,10 @@ async fn product_admin_attributes_native(
                 "tenant_id does not match current tenant",
             ));
         }
-        let items = service
-            .list_attributes(tenant.id, locale.trim())
+        let items = schema_read_port(&host)?
+            .list_attributes(schema_read_context(&auth, &tenant, &locale))
             .await
-            .map_err(|error| map_product_service_error(error, "list_attributes"))?
+            .map_err(map_schema_port_error)?
             .into_iter()
             .map(map_attribute_record)
             .collect::<Vec<_>>();
@@ -832,7 +841,7 @@ async fn product_admin_categories_native(
 ) -> Result<CatalogCategoryList, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_READ],
@@ -844,10 +853,10 @@ async fn product_admin_categories_native(
                 "tenant_id does not match current tenant",
             ));
         }
-        let items = service
-            .list_categories(tenant.id, locale.trim())
+        let items = schema_read_port(&host)?
+            .list_categories(schema_read_context(&auth, &tenant, &locale))
             .await
-            .map_err(|error| map_product_service_error(error, "list_categories"))?
+            .map_err(map_schema_port_error)?
             .into_iter()
             .map(map_category_record)
             .collect::<Vec<_>>();
@@ -875,25 +884,25 @@ async fn product_admin_catalog_search_options_native(
 ) -> Result<ProductCatalogSearchOptions, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_READ],
             "products:read required",
         )?;
         let categories = structural_category_options(
-            service
-                .list_categories(tenant.id, locale.trim())
+            schema_read_port(&host)?
+                .list_categories(schema_read_context(&auth, &tenant, &locale))
                 .await
-                .map_err(|error| map_product_service_error(error, "catalog_search_categories"))?
+                .map_err(map_schema_port_error)?
                 .into_iter()
                 .map(map_category_record),
         );
         let attributes = filterable_attribute_options(
-            service
-                .list_attributes(tenant.id, locale.trim())
+            schema_read_port(&host)?
+                .list_attributes(schema_read_context(&auth, &tenant, &locale))
                 .await
-                .map_err(|error| map_product_service_error(error, "catalog_search_attributes"))?
+                .map_err(map_schema_port_error)?
                 .into_iter()
                 .map(map_attribute_record),
         );
@@ -923,7 +932,7 @@ async fn product_admin_attribute_schemas_native(
 ) -> Result<ProductAttributeSchemaList, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_READ],
@@ -935,10 +944,10 @@ async fn product_admin_attribute_schemas_native(
                 "tenant_id does not match current tenant",
             ));
         }
-        let items = service
-            .list_schemas(tenant.id, locale.trim())
+        let items = schema_read_port(&host)?
+            .list_schemas(schema_read_context(&auth, &tenant, &locale))
             .await
-            .map_err(|error| map_product_service_error(error, "list_schemas"))?
+            .map_err(map_schema_port_error)?
             .into_iter()
             .map(map_schema_record)
             .collect::<Vec<_>>();
@@ -969,7 +978,7 @@ async fn product_admin_effective_form_native(
 ) -> Result<Option<ProductEffectiveForm>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_READ],
@@ -981,105 +990,61 @@ async fn product_admin_effective_form_native(
                 "tenant_id does not match current tenant",
             ));
         }
-        let form = match (product_id, category_id) {
-            (Some(product_id), _) => service
-                .load_effective_form_for_product(tenant.id, parse_uuid(&product_id, "product_id")?)
-                .await
-                .map_err(|error| {
-                    map_product_service_error(error, "load_effective_form_for_product")
-                })?,
-            (None, Some(category_id)) => Some(
-                service
-                    .load_effective_form_for_category(
-                        tenant.id,
-                        parse_uuid(&category_id, "category_id")?,
-                        &[],
-                    )
-                    .await
-                    .map_err(|error| {
-                        map_product_service_error(error, "load_effective_form_for_category")
-                    })?,
-            ),
+        let subject = match (product_id, category_id) {
+            (Some(product_id), _) => rustok_product_ports::ProductEffectiveFormSubject::Product {
+                product_id: parse_uuid(&product_id, "product_id")?,
+            },
+            (None, Some(category_id)) => {
+                rustok_product_ports::ProductEffectiveFormSubject::Category {
+                    category_id: parse_uuid(&category_id, "category_id")?,
+                }
+            }
             (None, None) => {
                 return Err(ServerFnError::new(
                     "Either product_id or category_id is required",
                 ));
             }
         };
+        let form = schema_read_port(&host)?
+            .read_effective_form(
+                schema_read_context(&auth, &tenant, &locale),
+                rustok_product_ports::ProductEffectiveFormRequest { subject },
+            )
+            .await
+            .map_err(map_schema_port_error)?;
         let Some(form) = form else {
             return Ok(None);
         };
-        let group_labels = service
-            .load_effective_form_group_labels(tenant.id, form.category_id, locale.trim())
-            .await
-            .map_err(|error| {
-                map_product_service_error(error, "load_effective_form_group_labels")
-            })?;
-        let definitions = service
-            .list_attributes(tenant.id, locale.trim())
-            .await
-            .map_err(|error| map_product_service_error(error, "effective_form_attributes"))?
-            .into_iter()
-            .map(|attribute| (attribute.id, attribute))
-            .collect::<std::collections::HashMap<_, _>>();
-        let effective_attribute_ids = form
-            .attributes
-            .iter()
-            .map(|binding| binding.attribute_id)
-            .collect::<Vec<_>>();
-        let mut options_by_attribute = service
-            .list_attribute_options(tenant.id, &effective_attribute_ids, locale.trim())
-            .await
-            .map_err(|error| map_product_service_error(error, "effective_form_attribute_options"))?
-            .into_iter()
-            .fold(
-                std::collections::HashMap::<String, Vec<ProductAttributeOptionSummary>>::new(),
-                |mut map, option| {
-                    map.entry(option.attribute_id.to_string())
-                        .or_default()
-                        .push(ProductAttributeOptionSummary {
-                            id: option.id.to_string(),
-                            code: option.code,
-                            label: option.label,
-                            position: option.position,
-                        });
-                    map
-                },
-            );
         let attributes = form
             .attributes
             .into_iter()
-            .map(|binding| {
-                let definition = definitions.get(&binding.attribute_id).ok_or_else(|| {
-                    ServerFnError::new(format!(
-                        "attribute definition {} is missing",
-                        binding.attribute_id
-                    ))
-                })?;
-                Ok(ProductEffectiveFormAttribute {
-                    attribute_id: binding.attribute_id.to_string(),
-                    code: definition.code.clone(),
-                    label: definition.label.clone(),
-                    value_type: definition.value_type.as_str().to_string(),
-                    scope: definition.scope.clone(),
-                    is_localized: definition.is_localized,
-                    options: options_by_attribute
-                        .remove(&binding.attribute_id.to_string())
-                        .unwrap_or_default(),
-                    group_label: binding
-                        .group_code
-                        .as_ref()
-                        .and_then(|code| group_labels.get(code).cloned()),
-                    group_code: binding.group_code,
-                    is_required: binding.is_required,
-                    is_disabled: binding.is_disabled,
-                    position: binding.position,
-                    source: effective_attribute_source_name(binding.source).to_string(),
-                    variant_axis_policy: binding.variant_axis_policy,
-                    default_variant_axis: binding.default_variant_axis,
-                })
+            .map(|binding| ProductEffectiveFormAttribute {
+                attribute_id: binding.attribute_id.to_string(),
+                code: binding.code,
+                label: binding.label,
+                value_type: binding.value_type.as_str().to_string(),
+                scope: binding.scope,
+                is_localized: binding.is_localized,
+                options: binding
+                    .options
+                    .into_iter()
+                    .map(|option| ProductAttributeOptionSummary {
+                        id: option.id.to_string(),
+                        code: option.code,
+                        label: option.label,
+                        position: option.position,
+                    })
+                    .collect(),
+                group_label: binding.group_label,
+                group_code: binding.group_code,
+                is_required: binding.is_required,
+                is_disabled: binding.is_disabled,
+                position: binding.position,
+                source: effective_attribute_source_name(binding.source).to_string(),
+                variant_axis_policy: binding.variant_axis_policy,
+                default_variant_axis: binding.default_variant_axis,
             })
-            .collect::<Result<Vec<_>, ServerFnError>>()?;
+            .collect();
         Ok(Some(ProductEffectiveForm {
             category_id: form.category_id.to_string(),
             attributes,
@@ -1111,7 +1076,7 @@ async fn product_admin_attribute_values_native(
 ) -> Result<Vec<ProductAttributeValueItem>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_READ],
@@ -1123,14 +1088,15 @@ async fn product_admin_attribute_values_native(
                 "tenant_id does not match current tenant",
             ));
         }
-        service
-            .load_product_attribute_values(
-                tenant.id,
-                parse_uuid(&product_id, "product_id")?,
-                locale.trim(),
+        schema_read_port(&host)?
+            .read_product_attribute_values(
+                schema_read_context(&auth, &tenant, &locale),
+                rustok_product_ports::ProductAttributeValuesRequest {
+                    product_id: parse_uuid(&product_id, "product_id")?,
+                },
             )
             .await
-            .map_err(|error| map_product_service_error(error, "load_product_attribute_values"))
+            .map_err(map_schema_port_error)
             .map(|items| items.into_iter().map(map_attribute_value).collect())
     }
     #[cfg(not(feature = "ssr"))]
@@ -1156,7 +1122,7 @@ async fn product_admin_save_attribute_values_native(
 ) -> Result<Vec<ProductAttributeValueItem>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_MANAGE],
@@ -1175,7 +1141,7 @@ async fn product_admin_save_attribute_values_native(
         let product_id = parse_uuid(&product_id, "product_id")?;
         let locale = locale.trim().to_string();
         ProductCatalogSchemaWritePort::save_product_attribute_values(
-            &service,
+            schema_write_port(&host)?.as_ref(),
             write_context(
                 &auth,
                 &tenant,
@@ -1215,7 +1181,7 @@ async fn product_admin_clear_detached_attribute_values_native(
 ) -> Result<Vec<ProductAttributeValueItem>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_MANAGE],
@@ -1234,7 +1200,7 @@ async fn product_admin_clear_detached_attribute_values_native(
         let product_id = parse_uuid(&product_id, "product_id")?;
         let locale = locale.trim().to_string();
         ProductCatalogSchemaWritePort::clear_detached_product_attribute_values(
-            &service,
+            schema_write_port(&host)?.as_ref(),
             write_context(
                 &auth,
                 &tenant,
@@ -1279,7 +1245,7 @@ async fn product_admin_create_attribute_native(
 ) -> Result<bool, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_MANAGE],
@@ -1292,7 +1258,7 @@ async fn product_admin_create_attribute_native(
             ));
         }
         ProductCatalogSchemaWritePort::create_attribute(
-            &service,
+            schema_write_port(&host)?.as_ref(),
             write_context(
                 &auth,
                 &tenant,
@@ -1301,7 +1267,7 @@ async fn product_admin_create_attribute_native(
                 None,
                 &idempotency_key,
             )?,
-            rustok_product::services::CreateProductAttributeInput {
+            rustok_product_ports::CreateProductAttributeInput {
                 code: draft.code,
                 value_type: parse_attribute_value_type(&draft.value_type)?,
                 scope: draft.scope,
@@ -1319,7 +1285,7 @@ async fn product_admin_create_attribute_native(
                 validation: empty_json(),
                 default_value: None,
                 metadata: empty_json(),
-                translations: vec![rustok_product::services::AttributeTranslationInput {
+                translations: vec![rustok_product_ports::AttributeTranslationInput {
                     locale,
                     label: draft.label,
                     help_text: draft.help_text,
@@ -1354,7 +1320,7 @@ async fn product_admin_create_attribute_option_native(
 ) -> Result<bool, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_MANAGE],
@@ -1367,7 +1333,7 @@ async fn product_admin_create_attribute_option_native(
             ));
         }
         ProductCatalogSchemaWritePort::create_attribute_option(
-            &service,
+            schema_write_port(&host)?.as_ref(),
             write_context(
                 &auth,
                 &tenant,
@@ -1376,12 +1342,12 @@ async fn product_admin_create_attribute_option_native(
                 None,
                 &idempotency_key,
             )?,
-            rustok_product::services::CreateProductAttributeOptionInput {
+            rustok_product_ports::CreateProductAttributeOptionInput {
                 attribute_id: parse_uuid(&draft.attribute_id, "attribute_id")?,
                 code: draft.code,
                 position: draft.position,
                 metadata: empty_json(),
-                translations: vec![rustok_product::services::AttributeOptionTranslationInput {
+                translations: vec![rustok_product_ports::AttributeOptionTranslationInput {
                     locale,
                     label: draft.label,
                 }],
@@ -1413,7 +1379,7 @@ async fn product_admin_create_category_native(
 ) -> Result<bool, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_MANAGE],
@@ -1426,7 +1392,7 @@ async fn product_admin_create_category_native(
             ));
         }
         ProductCatalogSchemaWritePort::create_category(
-            &service,
+            schema_write_port(&host)?.as_ref(),
             write_context(
                 &auth,
                 &tenant,
@@ -1435,19 +1401,18 @@ async fn product_admin_create_category_native(
                 None,
                 &idempotency_key,
             )?,
-            rustok_product::services::CreateCatalogCategoryInput {
+            rustok_product_ports::CreateCatalogCategoryInput {
                 parent_id: parse_optional_uuid(draft.parent_id, "parent_id")?,
                 code: draft.code,
                 slug: draft.slug,
                 kind: parse_category_kind(&draft.kind)?,
                 position: 0,
-                rule_config:
-                    rustok_product::services::CreateCatalogCategoryInput::decode_rule_json(
-                        draft.rule_json.as_deref(),
-                    )
-                    .map_err(|error| ServerFnError::new(error.to_string()))?,
+                rule_config: rustok_product_ports::CreateCatalogCategoryInput::decode_rule_json(
+                    draft.rule_json.as_deref(),
+                )
+                .map_err(|error| ServerFnError::new(error.to_string()))?,
                 metadata: empty_json(),
-                translations: vec![rustok_product::services::CategoryTranslationInput {
+                translations: vec![rustok_product_ports::CategoryTranslationInput {
                     locale,
                     name: draft.name,
                     description: draft.description,
@@ -1482,7 +1447,7 @@ async fn product_admin_create_schema_native(
 ) -> Result<bool, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_MANAGE],
@@ -1495,7 +1460,7 @@ async fn product_admin_create_schema_native(
             ));
         }
         ProductCatalogSchemaWritePort::create_schema(
-            &service,
+            schema_write_port(&host)?.as_ref(),
             write_context(
                 &auth,
                 &tenant,
@@ -1504,10 +1469,10 @@ async fn product_admin_create_schema_native(
                 None,
                 &idempotency_key,
             )?,
-            rustok_product::services::CreateProductAttributeSchemaInput {
+            rustok_product_ports::CreateProductAttributeSchemaInput {
                 code: draft.code,
                 metadata: empty_json(),
-                translations: vec![rustok_product::services::SchemaTranslationInput {
+                translations: vec![rustok_product_ports::SchemaTranslationInput {
                     locale,
                     name: draft.name,
                     description: draft.description,
@@ -1539,7 +1504,7 @@ async fn product_admin_set_category_schema_mode_native(
 ) -> Result<bool, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_MANAGE],
@@ -1552,7 +1517,7 @@ async fn product_admin_set_category_schema_mode_native(
             ));
         }
         ProductCatalogSchemaWritePort::set_category_schema_mode(
-            &service,
+            schema_write_port(&host)?.as_ref(),
             write_context(
                 &auth,
                 &tenant,
@@ -1561,7 +1526,7 @@ async fn product_admin_set_category_schema_mode_native(
                 None,
                 &idempotency_key,
             )?,
-            rustok_product::services::SetCategorySchemaModeInput {
+            rustok_product_ports::SetCategorySchemaModeInput {
                 category_id: parse_uuid(&draft.category_id, "category_id")?,
                 mode: parse_schema_mode(&draft.mode)?,
                 schema_id: parse_optional_uuid(draft.schema_id, "schema_id")?,
@@ -1596,7 +1561,7 @@ async fn product_admin_bind_schema_attribute_native(
 ) -> Result<bool, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_MANAGE],
@@ -1609,7 +1574,7 @@ async fn product_admin_bind_schema_attribute_native(
             ));
         }
         ProductCatalogSchemaWritePort::bind_schema_attribute(
-            &service,
+            schema_write_port(&host)?.as_ref(),
             write_context(
                 &auth,
                 &tenant,
@@ -1618,7 +1583,7 @@ async fn product_admin_bind_schema_attribute_native(
                 None,
                 &idempotency_key,
             )?,
-            rustok_product::services::BindSchemaAttributeInput {
+            rustok_product_ports::BindSchemaAttributeInput {
                 schema_id: parse_uuid(&draft.schema_id, "schema_id")?,
                 attribute_id: parse_uuid(&draft.attribute_id, "attribute_id")?,
                 group_code: draft.group_code,
@@ -1630,7 +1595,7 @@ async fn product_admin_bind_schema_attribute_native(
                 variant_axis_policy: draft
                     .variant_axis_policy
                     .as_deref()
-                    .map(str::parse::<rustok_product::dto::VariantAxisPolicy>)
+                    .map(str::parse::<rustok_product_ports::VariantAxisPolicy>)
                     .transpose()
                     .map_err(|_| ServerFnError::new("Invalid variant axis policy"))?,
                 default_variant_axis: draft.default_variant_axis,
@@ -1663,7 +1628,7 @@ async fn product_admin_create_schema_group_native(
 ) -> Result<bool, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_MANAGE],
@@ -1676,7 +1641,7 @@ async fn product_admin_create_schema_group_native(
             ));
         }
         ProductCatalogSchemaWritePort::create_schema_group(
-            &service,
+            schema_write_port(&host)?.as_ref(),
             write_context(
                 &auth,
                 &tenant,
@@ -1685,12 +1650,12 @@ async fn product_admin_create_schema_group_native(
                 None,
                 &idempotency_key,
             )?,
-            rustok_product::services::CreateProductAttributeSchemaGroupInput {
+            rustok_product_ports::CreateProductAttributeSchemaGroupInput {
                 schema_id: parse_uuid(&draft.schema_id, "schema_id")?,
                 code: draft.code,
                 position: draft.position,
                 metadata: empty_json(),
-                translations: vec![rustok_product::services::AttributeGroupTranslationInput {
+                translations: vec![rustok_product_ports::AttributeGroupTranslationInput {
                     locale,
                     label: draft.label,
                 }],
@@ -1722,7 +1687,7 @@ async fn product_admin_create_category_group_native(
 ) -> Result<bool, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_MANAGE],
@@ -1735,7 +1700,7 @@ async fn product_admin_create_category_group_native(
             ));
         }
         ProductCatalogSchemaWritePort::create_category_group(
-            &service,
+            schema_write_port(&host)?.as_ref(),
             write_context(
                 &auth,
                 &tenant,
@@ -1744,12 +1709,12 @@ async fn product_admin_create_category_group_native(
                 None,
                 &idempotency_key,
             )?,
-            rustok_product::services::CreateCategoryAttributeGroupInput {
+            rustok_product_ports::CreateCategoryAttributeGroupInput {
                 category_id: parse_uuid(&draft.category_id, "category_id")?,
                 code: draft.code,
                 position: draft.position,
                 metadata: empty_json(),
-                translations: vec![rustok_product::services::AttributeGroupTranslationInput {
+                translations: vec![rustok_product_ports::AttributeGroupTranslationInput {
                     locale,
                     label: draft.label,
                 }],
@@ -1780,7 +1745,7 @@ async fn product_admin_bind_category_attribute_native(
 ) -> Result<bool, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (service, auth, tenant) = native_context().await?;
+        let (host, auth, tenant) = native_context().await?;
         ensure_permission(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_MANAGE],
@@ -1793,7 +1758,7 @@ async fn product_admin_bind_category_attribute_native(
             ));
         }
         ProductCatalogSchemaWritePort::bind_category_attribute(
-            &service,
+            schema_write_port(&host)?.as_ref(),
             write_context(
                 &auth,
                 &tenant,
@@ -1802,7 +1767,7 @@ async fn product_admin_bind_category_attribute_native(
                 None,
                 &idempotency_key,
             )?,
-            rustok_product::services::BindCategoryAttributeInput {
+            rustok_product_ports::BindCategoryAttributeInput {
                 category_id: parse_uuid(&draft.category_id, "category_id")?,
                 attribute_id: parse_uuid(&draft.attribute_id, "attribute_id")?,
                 group_code: draft.group_code,
@@ -1815,7 +1780,7 @@ async fn product_admin_bind_category_attribute_native(
                 variant_axis_policy: draft
                     .variant_axis_policy
                     .as_deref()
-                    .map(str::parse::<rustok_product::dto::VariantAxisPolicy>)
+                    .map(str::parse::<rustok_product_ports::VariantAxisPolicy>)
                     .transpose()
                     .map_err(|_| ServerFnError::new("Invalid variant axis policy"))?,
                 default_variant_axis: draft.default_variant_axis,
@@ -1900,13 +1865,21 @@ mod filterable_search_option_tests {
 
 #[cfg(all(test, feature = "ssr"))]
 mod taxonomy_factory_tests {
-    use super::product_taxonomy_port_from_context;
+    use super::{product_taxonomy_port_from_context, schema_read_port, schema_write_port};
     use rustok_product::ports::{
         NoopProductTaxonomyPort, ProductTaxonomyPortFactory, SharedProductTaxonomyPort,
     };
 
     fn noop_taxonomy_port(_db: sea_orm::DatabaseConnection) -> SharedProductTaxonomyPort {
         std::sync::Arc::new(NoopProductTaxonomyPort)
+    }
+
+    #[test]
+    fn schema_operations_refuse_missing_selected_owner_even_with_taxonomy_factory() {
+        let host = rustok_api::HostRuntimeContext::new(sea_orm::DatabaseConnection::default())
+            .with_shared_value(ProductTaxonomyPortFactory(noop_taxonomy_port));
+        assert!(schema_read_port(&host).is_err());
+        assert!(schema_write_port(&host).is_err());
     }
 
     #[test]

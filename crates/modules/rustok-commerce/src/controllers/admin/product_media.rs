@@ -69,7 +69,7 @@ fn map_error(error: PortError) -> HttpError {
 }
 fn maintenance(
     runtime: &CommerceHttpRuntime,
-) -> HttpResult<std::sync::Arc<dyn rustok_product::ProductMediaMaintenancePort>> {
+) -> HttpResult<std::sync::Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>> {
     runtime
         .product_catalog_command_runtime
         .media_maintenance_port()
@@ -82,14 +82,14 @@ fn maintenance(
         })
 }
 #[utoipa::path(get, path = "/admin/products/media-references/audit", tag = "admin", params(AuditQuery),
-    responses((status = 200, body = rustok_product::ProductMediaAuditPage), (status = 400, description = "Invalid maintenance request"), (status = 401, description = "Authentication required"), (status = 403, description = "Forbidden"), (status = 503, description = "Owner unavailable")))]
+    responses((status = 200, body = rustok_product_ports::ProductMediaAuditPage), (status = 400, description = "Invalid maintenance request"), (status = 401, description = "Authentication required"), (status = 403, description = "Forbidden"), (status = 503, description = "Owner unavailable")))]
 pub async fn audit(
     State(runtime): State<CommerceHttpRuntime>,
     tenant: TenantContext,
     auth: AuthContext,
     request: RequestContext,
     Query(query): Query<AuditQuery>,
-) -> HttpResult<Json<rustok_product::ProductMediaAuditPage>> {
+) -> HttpResult<Json<rustok_product_ports::ProductMediaAuditPage>> {
     ensure_scope(&tenant, &auth, &request)?;
     ensure_permissions(
         &auth,
@@ -117,7 +117,7 @@ pub async fn audit(
 }
 #[utoipa::path(post, path = "/admin/products/media-references/backfill", tag = "admin",
     params(("Idempotency-Key" = String, Header, description = "Caller-owned operator run key")), request_body = BackfillInput,
-    responses((status = 200, body = rustok_product::ProductMediaBackfillPage), (status = 400, description = "Invalid maintenance request"), (status = 401, description = "Authentication required"), (status = 403, description = "Forbidden"), (status = 503, description = "Owner unavailable")))]
+    responses((status = 200, body = rustok_product_ports::ProductMediaBackfillPage), (status = 400, description = "Invalid maintenance request"), (status = 401, description = "Authentication required"), (status = 403, description = "Forbidden"), (status = 503, description = "Owner unavailable")))]
 pub async fn backfill(
     State(runtime): State<CommerceHttpRuntime>,
     tenant: TenantContext,
@@ -125,7 +125,7 @@ pub async fn backfill(
     request: RequestContext,
     headers: HeaderMap,
     Json(input): Json<BackfillInput>,
-) -> HttpResult<Json<rustok_product::ProductMediaBackfillPage>> {
+) -> HttpResult<Json<rustok_product_ports::ProductMediaBackfillPage>> {
     ensure_scope(&tenant, &auth, &request)?;
     ensure_permissions(
         &auth,
@@ -154,14 +154,14 @@ pub struct ReleasesQuery {
     pub limit: u64,
 }
 #[utoipa::path(get, path = "/admin/products/media-references/releases", tag = "admin", params(ReleasesQuery),
-    responses((status = 200, body = rustok_product::ProductMediaReleasePage), (status = 400, description = "Invalid maintenance request"), (status = 401, description = "Authentication required"), (status = 403, description = "Forbidden"), (status = 503, description = "Owner unavailable")))]
+    responses((status = 200, body = rustok_product_ports::ProductMediaReleasePage), (status = 400, description = "Invalid maintenance request"), (status = 401, description = "Authentication required"), (status = 403, description = "Forbidden"), (status = 503, description = "Owner unavailable")))]
 pub async fn releases(
     State(runtime): State<CommerceHttpRuntime>,
     tenant: TenantContext,
     auth: AuthContext,
     request: RequestContext,
     Query(query): Query<ReleasesQuery>,
-) -> HttpResult<Json<rustok_product::ProductMediaReleasePage>> {
+) -> HttpResult<Json<rustok_product_ports::ProductMediaReleasePage>> {
     ensure_scope(&tenant, &auth, &request)?;
     ensure_permissions(
         &auth,

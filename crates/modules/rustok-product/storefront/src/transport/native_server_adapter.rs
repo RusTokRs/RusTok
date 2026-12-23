@@ -360,9 +360,8 @@ async fn storefront_catalog_search_options_native(
         let locale = rustok_api::normalize_locale_tag(&locale)
             .ok_or_else(|| ServerFnError::new("Invalid storefront locale"))?;
         let context = product_read_context(&scope, locale, scope.request.channel_slug.clone());
-        let service = product_read_runtime(&scope)
-            .schema_read_port()
-            .ok_or_else(map_product_internal_error)?;
+        let service = scope.host.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>>>()
+            .flatten().ok_or_else(map_product_internal_error)?;
         let categories = rustok_product::services::storefront_category_options(
             product_read_call(&scope, service.list_categories(context.clone()))
                 .await
@@ -455,7 +454,6 @@ pub(super) struct ProductBuyerScope {
     pub(super) host: rustok_api::HostRuntimeContext,
     pub(super) tenant: rustok_api::TenantContext,
     pub(super) request: rustok_api::RequestContext,
-    pub(super) events: rustok_core::events::TransactionalEventBus,
     auth: rustok_api::OptionalAuthContext,
     site_locales: Option<rustok_api::SiteLocaleAdmission>,
     deadline: tokio::time::Instant,
@@ -502,8 +500,11 @@ pub(super) async fn product_buyer_scope(
         admit_product_buyer_request(&host, tenant.id, &request, deadline)
             .await
             .map_err(|_| map_product_internal_error())?;
-        let events = host
-            .shared_get::<rustok_core::events::TransactionalEventBus>()
+        // A composed catalog-list runtime can still be present for owner
+        // infrastructure. The deployment's selected Product binding controls
+        // whether any mounted buyer projection may use it.
+        host.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()
+            .flatten()
             .ok_or_else(map_product_internal_error)?;
         let auth = leptos_axum::extract::<rustok_api::OptionalAuthContext>()
             .await
@@ -512,7 +513,6 @@ pub(super) async fn product_buyer_scope(
             host,
             tenant,
             request,
-            events,
             auth,
             site_locales: leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
                 .await
@@ -623,23 +623,33 @@ where
 #[cfg(feature = "ssr")]
 pub(super) fn product_read_port(
     scope: &ProductBuyerScope,
-) -> std::sync::Arc<dyn rustok_product::ProductCatalogReadPort> {
-    product_read_runtime(scope).read_port()
+) -> Result<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>, ServerFnError> {
+    scope
+        .host
+        .shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()
+        .flatten()
+        .ok_or_else(map_product_internal_error)
 }
 
 #[cfg(feature = "ssr")]
 pub(super) fn product_read_runtime(
     scope: &ProductBuyerScope,
-) -> rustok_product::ProductCatalogReadRuntime {
+) -> Result<rustok_product::ProductCatalogReadRuntime, ServerFnError> {
+    product_read_port(scope)?;
     scope
         .host
         .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-        .unwrap_or_else(|| {
-            rustok_product::ProductCatalogReadRuntime::in_process(
-                scope.host.db_clone(),
-                scope.events.clone(),
-            )
-        })
+        .ok_or_else(map_product_internal_error)
+}
+
+#[cfg(feature = "ssr")]
+fn selected_pricing_read_port(
+    scope: &ProductBuyerScope,
+) -> Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>> {
+    scope
+        .host
+        .shared_get::<Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>>()
+        .flatten()
 }
 
 #[cfg(feature = "ssr")]
@@ -690,9 +700,12 @@ async fn read_recommendations_for_detail(
             .decisions
             .iter()
             .any(|decision| decision.module_slug == "pricing" && decision.enabled);
+        let Ok(product) = product_read_port(scope) else {
+            return (ProductRecommendations::default(), false);
+        };
         let products = match rustok_product_relations::storefront::read_product_recommendations(
             scope.host.db_clone(),
-            product_read_port(scope),
+            product,
             product_read_context(scope, locale.to_owned(), scope.request.channel_slug.clone()),
             product_id,
             scope.tenant.default_locale.clone(),
@@ -733,17 +746,7 @@ async fn read_recommendations_for_detail(
         if !scope.channel_modules_available(&["pricing"]).await.ok()? {
             return None;
         }
-        let pricing = rustok_pricing::in_process_pricing_read_port(
-            scope.host.db_clone(),
-            scope.events.clone(),
-            product_read_runtime(scope),
-            scope
-                .host
-                .shared_get::<rustok_pricing::PricingChannelRuntime>(),
-            scope
-                .host
-                .shared_get::<rustok_pricing::PricingRegionReadPort>(),
-        );
+        let pricing = selected_pricing_read_port(scope)?;
         rustok_product_relations::storefront::attach_effective_recommendation_prices(
             &mut cards,
             pricing.as_ref(),
@@ -1112,7 +1115,7 @@ async fn storefront_product_detail_native(
         let locale = scope.locale(locale.as_deref());
         let product = product_read_call(
             &scope,
-            product_read_runtime(&scope).read_storefront_detail(
+            product_read_runtime(&scope)?.read_storefront_detail(
                 product_read_context(&scope, locale.clone(), scope.request.channel_slug.clone()),
                 rustok_product::StorefrontProductProjectionRequest {
                     subject,
@@ -1206,36 +1209,31 @@ async fn storefront_buyer_quote_native(
         };
         let snapshot = product_read_call(
             &scope,
-            rustok_pricing::in_process_pricing_read_port(
-                scope.host.db_clone(),
-                scope.events.clone(),
-                product_read_runtime(&scope),
-                scope
-                    .host
-                    .shared_get::<rustok_pricing::PricingChannelRuntime>(),
-                scope
-                    .host
-                    .shared_get::<rustok_pricing::PricingRegionReadPort>(),
-            )
-            .resolve_product_prices(
-                product_read_context(&scope, locale.clone(), selected_channel),
-                ResolveProductPricesRequest {
-                    product_id: Some(product_id),
-                    variant_ids: request
-                        .variant_ids
-                        .iter()
-                        .map(|id| parse(id))
-                        .collect::<Result<Vec<_>, _>>()?,
-                    pricing: PriceResolutionContext {
-                        currency_code: pricing.currency_code.clone(),
-                        region_id: pricing.region_id.as_deref().map(parse).transpose()?,
-                        price_list_id: pricing.price_list_id.as_deref().map(parse).transpose()?,
-                        channel_id: pricing.channel_id.as_deref().map(parse).transpose()?,
-                        channel_slug: pricing.channel_slug.clone(),
-                        quantity: Some(pricing.quantity),
+            selected_pricing_read_port(&scope)
+                .ok_or_else(map_product_internal_error)?
+                .resolve_product_prices(
+                    product_read_context(&scope, locale.clone(), selected_channel),
+                    ResolveProductPricesRequest {
+                        product_id: Some(product_id),
+                        variant_ids: request
+                            .variant_ids
+                            .iter()
+                            .map(|id| parse(id))
+                            .collect::<Result<Vec<_>, _>>()?,
+                        pricing: PriceResolutionContext {
+                            currency_code: pricing.currency_code.clone(),
+                            region_id: pricing.region_id.as_deref().map(parse).transpose()?,
+                            price_list_id: pricing
+                                .price_list_id
+                                .as_deref()
+                                .map(parse)
+                                .transpose()?,
+                            channel_id: pricing.channel_id.as_deref().map(parse).transpose()?,
+                            channel_slug: pricing.channel_slug.clone(),
+                            quantity: Some(pricing.quantity),
+                        },
                     },
-                },
-            ),
+                ),
         )
         .await
         .map_err(|error| {
@@ -1245,7 +1243,7 @@ async fn storefront_buyer_quote_native(
         let channel = snapshot.context.channel_slug.clone();
         let product = product_read_call(
             &scope,
-            product_read_port(&scope).read_storefront_product_projection(
+            product_read_port(&scope)?.read_storefront_product_projection(
                 product_read_context(&scope, locale.clone(), channel.clone()),
                 rustok_product::StorefrontProductProjectionRequest {
                     subject: rustok_product::StorefrontProductProjectionSubject::ProductId {

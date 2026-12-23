@@ -24,6 +24,9 @@ use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
 
 use crate::error::CommerceError;
+pub use rustok_product_ports::schema::{
+    ProductTaxonomyCategoryCopy, ProductTaxonomyCategoryCopySnapshot,
+};
 
 /// Input for synchronizing a newly created or updated product category translation into taxonomy.
 #[derive(Debug, Clone)]
@@ -38,22 +41,6 @@ pub struct ProductTaxonomyCategoryTranslationInput {
     pub description: Option<String>,
     pub parent_id: Option<Uuid>,
     pub position: i32,
-}
-
-/// Exact locale copy, never populated from fallback text.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ProductTaxonomyCategoryCopy {
-    pub name: String,
-    pub slug: String,
-    pub description: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ProductTaxonomyCategoryCopySnapshot {
-    pub category_id: Uuid,
-    pub locale: String,
-    pub owner_revision: i64,
-    pub copy: Option<ProductTaxonomyCategoryCopy>,
 }
 
 /// Exact Taxonomy-owned dependency facts for a deletion preflight.

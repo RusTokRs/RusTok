@@ -19,6 +19,7 @@
 
 mod auth_recovery_email;
 mod blog_comments_schedule_audit;
+mod brand_lifecycle;
 mod checkout_operation;
 mod contract;
 mod forms_submission;
@@ -53,6 +54,9 @@ pub use blog_comments_schedule_audit::{
     BLOG_COMMENTS_SCHEDULE_AUDIT_EVENT_SCHEMAS, BLOG_COMMENTS_SCHEDULE_AUDIT_EVENT_TYPE,
     BLOG_COMMENTS_SCHEDULE_AUDIT_SCHEMA_VERSION, BLOG_COMMENTS_SCHEDULE_AUDIT_STATE_KEY,
     BlogCommentsDelegationScheduleAuditEvent, blog_comments_schedule_audit_event_schema,
+};
+pub use brand_lifecycle::{
+    BRAND_LIFECYCLE_EVENT_SCHEMAS, BrandLifecycleEvent, brand_lifecycle_event_schema,
 };
 pub use checkout_operation::{
     CHECKOUT_OPERATION_ADMISSION_CHANGED_EVENT_TYPE, CHECKOUT_OPERATION_ADMISSION_CLOSED,
@@ -170,6 +174,7 @@ pub fn event_schema(event_type: &str) -> Option<&'static EventSchema> {
                 .iter()
                 .find(|schema| schema.event_type == event_type)
         })
+        .or_else(|| brand_lifecycle_event_schema(event_type))
         .or_else(|| marketplace_listing_event_schema(event_type))
         .or_else(|| marketplace_seller_event_schema(event_type))
         .or_else(|| product_index_refresh_event_schema(event_type))
@@ -191,6 +196,7 @@ pub fn event_schemas() -> impl Iterator<Item = &'static EventSchema> {
     EVENT_SCHEMAS
         .iter()
         .chain(BLOG_COMMENTS_SCHEDULE_AUDIT_EVENT_SCHEMAS.iter())
+        .chain(BRAND_LIFECYCLE_EVENT_SCHEMAS.iter())
         .chain(CHECKOUT_OPERATION_EVENT_SCHEMAS.iter())
         .chain(FORUM_MENTION_EVENT_SCHEMAS.iter())
         .chain(FORUM_SEARCH_PROJECTION_EVENT_SCHEMAS.iter())

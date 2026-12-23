@@ -2000,6 +2000,7 @@ pages-homepages-notAssigned = Не назначена
 pages-homepages-save = Сохранить назначение
 pages-homepages-saved = Назначение сохранено.
 pages-homepages-saveError = Не удалось подтвердить сохранение. Обновите данные и проверьте текущее назначение перед повторной попыткой.
+pages-homepages-forumLayoutInvalid = В опубликованном макете форума есть неподходящий, повторный или непустой блок. Исправьте и опубликуйте страницу заново или выберите другую.
 
 pages-homepages-webRouting-title = Веб-адреса
 pages-homepages-webRouting-inherit = Наследовать

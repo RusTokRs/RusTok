@@ -162,7 +162,7 @@ mod tests {
         );
         assert_eq!(
             domain.attribute_values[0].patches[0].value,
-            rustok_product::services::ProductAttributeValuePatchValue::Text("Blue".to_owned())
+            rustok_product_ports::ProductAttributeValuePatchValue::Text("Blue".to_owned())
         );
         assert_eq!(domain.prices[0].amount.to_string(), "12.000001");
         assert_eq!(

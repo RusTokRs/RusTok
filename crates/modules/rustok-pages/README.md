@@ -104,7 +104,11 @@ composer; unplaced parts remain in the workspace. The Forum Homepage, Forum Cate
 and Forum Topic starters provide editable layouts using these same slots; publish
 a page and assign it under Pages → Homepages for the desired channel and language.
 The isolated authoring canvas labels empty Forum slots in the editor language;
-these visual placeholders are not included in the published artifact. Shop, Blog, Forum and category decoration appear only if the required modules are
+these visual placeholders are not included in the published artifact.
+New Forum assignments validate the exact released HTML for the selected route type.
+Duplicate, non-empty, unsupported or incompatible Forum markers are rejected before
+the Channel assignment is changed. Existing layouts without live markers are
+still valid decoration; already assigned layouts retain the safe storefront fallback. Shop, Blog, Forum and category decoration appear only if the required modules are
 enabled in the selected channel. These assignments do not change Product,
 navigation, checkout or existing URLs. Channel owns the stored configuration and
 the revision used for updates; Pages owns the published artifact and rechecks its

@@ -5,6 +5,10 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::error::{CommerceError, CommerceResult};
+pub use rustok_product_ports::schema::{
+    AttributeValueType, CatalogCategoryKind, CategoryAttributeBindingKind, CategorySchemaMode,
+    EffectiveAttributeSource, SchemaResolutionError,
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -156,171 +160,6 @@ pub fn parse_virtual_category_rule_v1(value: &Value) -> CommerceResult<VirtualCa
     Ok(rule)
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CatalogCategoryKind {
-    Structural,
-    Collection,
-    Virtual,
-}
-
-impl CatalogCategoryKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Structural => "structural",
-            Self::Collection => "collection",
-            Self::Virtual => "virtual",
-        }
-    }
-
-    pub fn from_storage(value: &str) -> Result<Self, SchemaResolutionError> {
-        match value {
-            "structural" => Ok(Self::Structural),
-            "collection" => Ok(Self::Collection),
-            "virtual" => Ok(Self::Virtual),
-            _ => Err(SchemaResolutionError::InvalidStorageValue {
-                field: "catalog_categories.kind",
-                value: value.to_string(),
-            }),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AttributeValueType {
-    Text,
-    Textarea,
-    Richtext,
-    Integer,
-    Decimal,
-    Boolean,
-    Date,
-    Datetime,
-    Select,
-    Multiselect,
-    Json,
-}
-
-impl AttributeValueType {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Text => "text",
-            Self::Textarea => "textarea",
-            Self::Richtext => "richtext",
-            Self::Integer => "integer",
-            Self::Decimal => "decimal",
-            Self::Boolean => "boolean",
-            Self::Date => "date",
-            Self::Datetime => "datetime",
-            Self::Select => "select",
-            Self::Multiselect => "multiselect",
-            Self::Json => "json",
-        }
-    }
-
-    pub fn from_storage(value: &str) -> Result<Self, SchemaResolutionError> {
-        match value {
-            "text" => Ok(Self::Text),
-            "textarea" => Ok(Self::Textarea),
-            "richtext" => Ok(Self::Richtext),
-            "integer" => Ok(Self::Integer),
-            "decimal" => Ok(Self::Decimal),
-            "boolean" => Ok(Self::Boolean),
-            "date" => Ok(Self::Date),
-            "datetime" => Ok(Self::Datetime),
-            "select" => Ok(Self::Select),
-            "multiselect" => Ok(Self::Multiselect),
-            "json" => Ok(Self::Json),
-            _ => Err(SchemaResolutionError::InvalidStorageValue {
-                field: "product_attributes.value_type",
-                value: value.to_string(),
-            }),
-        }
-    }
-
-    /// True when a `code=value` attribute filter can be executed against this value type.
-    ///
-    /// `json` attributes are opaque payloads: they have no typed value column, no option dictionary
-    /// and no localized projection, so every filter boundary refuses them up front instead of
-    /// silently matching nothing.
-    pub fn is_attribute_filterable(self) -> bool {
-        !matches!(self, Self::Json)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CategorySchemaMode {
-    Inherit,
-    UseSchema,
-    CloneFromCategory,
-    Custom,
-}
-
-impl CategorySchemaMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Inherit => "inherit",
-            Self::UseSchema => "use_schema",
-            Self::CloneFromCategory => "clone_from_category",
-            Self::Custom => "custom",
-        }
-    }
-
-    pub fn from_storage(value: &str) -> Result<Self, SchemaResolutionError> {
-        match value {
-            "inherit" => Ok(Self::Inherit),
-            "use_schema" => Ok(Self::UseSchema),
-            "clone_from_category" => Ok(Self::CloneFromCategory),
-            "custom" => Ok(Self::Custom),
-            _ => Err(SchemaResolutionError::InvalidStorageValue {
-                field: "category_attribute_schema_assignments.mode",
-                value: value.to_string(),
-            }),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CategoryAttributeBindingKind {
-    Addition,
-    Override,
-    Removal,
-}
-
-impl CategoryAttributeBindingKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Addition => "addition",
-            Self::Override => "override",
-            Self::Removal => "removal",
-        }
-    }
-
-    pub fn from_storage(value: &str) -> Result<Self, SchemaResolutionError> {
-        match value {
-            "addition" => Ok(Self::Addition),
-            "override" => Ok(Self::Override),
-            "removal" => Ok(Self::Removal),
-            _ => Err(SchemaResolutionError::InvalidStorageValue {
-                field: "category_attributes.binding_kind",
-                value: value.to_string(),
-            }),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EffectiveAttributeSource {
-    Schema,
-    Inherited,
-    CloneSnapshot,
-    CategoryLocal,
-}
-
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttributeVisibilityOverrides {
@@ -442,15 +281,6 @@ pub struct EffectiveProductForm {
     pub category_id: Uuid,
     pub attributes: Vec<AttributeBinding>,
     pub detached_attribute_ids: Vec<Uuid>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum SchemaResolutionError {
-    CategoryNotFound(Uuid),
-    ParentCycle(Uuid),
-    SchemaNotFound(Uuid),
-    NonStructuralPrimaryCategory(Uuid),
-    InvalidStorageValue { field: &'static str, value: String },
 }
 
 pub fn resolve_effective_product_form(

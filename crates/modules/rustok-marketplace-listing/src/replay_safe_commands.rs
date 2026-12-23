@@ -1,7 +1,10 @@
 use chrono::Utc;
 use rustok_core::generate_id;
 use rustok_marketplace_seller::{MarketplaceSellerStatus, ReadMarketplaceSellerRequest};
-use rustok_product::VariantProductProjectionRequest;
+use rustok_product_ports::{
+    ProductVariantIdentitiesRequest, ProductVariantIdentityReadPort,
+    validate_variant_identities_response,
+};
 use sea_orm::{ActiveModelTrait, Set};
 use uuid::Uuid;
 use validator::Validate;
@@ -89,23 +92,23 @@ impl MarketplaceListingService {
             )
             .await
             .map_err(map_seller_port_error)?;
+        if seller.tenant_id != tenant_id || seller.id != input.seller_id {
+            return Err(MarketplaceListingError::SellerUnavailable(
+                "marketplace_seller.identity_invalid".into(),
+            ));
+        }
         if seller.status == MarketplaceSellerStatus::Closed {
             return Err(MarketplaceListingError::Validation(
                 "closed seller cannot create listings".to_string(),
             ));
         }
-        let product = self
-            .product_reader()
-            .read_variant_product_projection(
-                context.clone(),
-                VariantProductProjectionRequest {
-                    variant_id: input.master_variant_id,
-                    locale: None,
-                    fallback_locale: None,
-                },
-            )
-            .await
-            .map_err(map_product_port_error)?;
+        let master_product_id = resolve_master_product_id(
+            self.product_reader(),
+            &context,
+            input.master_variant_id,
+            None,
+        )
+        .await?;
 
         match admit(
             self.database(),
@@ -129,7 +132,7 @@ impl MarketplaceListingService {
                         actor_id,
                         locale: locale.as_str(),
                         seller_id: input.seller_id,
-                        master_product_id: product.id,
+                        master_product_id,
                         master_variant_id: input.master_variant_id,
                         seller_sku,
                         market_slug,
@@ -217,13 +220,18 @@ impl MarketplaceListingService {
         let seller = self
             .seller_reader()
             .read_seller(
-                context,
+                context.clone(),
                 ReadMarketplaceSellerRequest {
                     seller_id: current.seller_id,
                 },
             )
             .await
             .map_err(map_seller_port_error)?;
+        if seller.tenant_id != tenant_id || seller.id != current.seller_id {
+            return Err(MarketplaceListingError::SellerUnavailable(
+                "marketplace_seller.identity_invalid".into(),
+            ));
+        }
         if seller.status != MarketplaceSellerStatus::Active {
             return Err(MarketplaceListingError::Validation(format!(
                 "listing cannot execute {command_kind} while seller is not active"
@@ -236,6 +244,16 @@ impl MarketplaceListingService {
                 reasons.join(",")
             )));
         }
+        // A fresh activation must still refer to the exact admitted master SKU
+        // and parent. Replay of a committed command remains independent of
+        // owner availability. Buyer visibility remains Product's responsibility.
+        resolve_master_product_id(
+            self.product_reader(),
+            &context,
+            current.master_variant_id,
+            Some(current.master_product_id),
+        )
+        .await?;
 
         match admit(
             self.database(),
@@ -497,5 +515,126 @@ fn object_or_empty(
         _ => Err(MarketplaceListingError::Validation(format!(
             "{field} must be a JSON object"
         ))),
+    }
+}
+
+async fn resolve_master_product_id(
+    reader: Option<&dyn ProductVariantIdentityReadPort>,
+    context: &rustok_api::PortContext,
+    variant_id: Uuid,
+    expected_parent: Option<Uuid>,
+) -> MarketplaceListingResult<Uuid> {
+    let reader = reader.ok_or_else(|| {
+        MarketplaceListingError::ProductUnavailable("product.variant_identity_unavailable".into())
+    })?;
+    let request = ProductVariantIdentitiesRequest {
+        product_id: expected_parent,
+        variant_ids: vec![variant_id],
+    };
+    let identities = reader
+        .read_variant_identities(context.clone(), request.clone())
+        .await
+        .map_err(map_product_port_error)?;
+    validate_variant_identities_response(context, &request, &identities)
+        .map_err(map_product_port_error)?;
+    identities
+        .first()
+        .map(|identity| identity.product_id)
+        .ok_or_else(|| {
+            MarketplaceListingError::ProductUnavailable(
+                "product.variant_identity_unavailable".into(),
+            )
+        })
+}
+
+#[cfg(test)]
+mod product_identity_tests {
+    use super::*;
+    use rustok_api::{PortActor, PortError};
+    use rustok_product_ports::{ProductVariantIdentityListRequest, ProductVariantIdentitySnapshot};
+    struct Reader(Vec<ProductVariantIdentitySnapshot>);
+    #[async_trait::async_trait]
+    impl ProductVariantIdentityReadPort for Reader {
+        async fn read_variant_identities(
+            &self,
+            _: rustok_api::PortContext,
+            _: ProductVariantIdentitiesRequest,
+        ) -> Result<Vec<ProductVariantIdentitySnapshot>, PortError> {
+            Ok(self.0.clone())
+        }
+        async fn list_product_variant_identities(
+            &self,
+            _: rustok_api::PortContext,
+            _: ProductVariantIdentityListRequest,
+        ) -> Result<Vec<ProductVariantIdentitySnapshot>, PortError> {
+            panic!("listing needs only one exact SKU proof")
+        }
+    }
+
+    #[tokio::test]
+    async fn listing_admission_requires_selected_exact_tenant_and_sku() {
+        let tenant_id = Uuid::new_v4();
+        let variant_id = Uuid::new_v4();
+        let product_id = Uuid::new_v4();
+        let context = rustok_api::PortContext::new(
+            tenant_id.to_string(),
+            PortActor::service("listing-test"),
+            "en",
+            "listing-identity",
+        )
+        .with_deadline(std::time::Duration::from_secs(2));
+        let valid = ProductVariantIdentitySnapshot {
+            tenant_id,
+            variant_id,
+            product_id,
+        };
+        assert_eq!(
+            resolve_master_product_id(
+                Some(&Reader(vec![valid.clone()])),
+                &context,
+                variant_id,
+                None
+            )
+            .await
+            .unwrap(),
+            product_id
+        );
+        assert!(
+            resolve_master_product_id(None, &context, variant_id, None)
+                .await
+                .is_err()
+        );
+        assert!(
+            resolve_master_product_id(
+                Some(&Reader(vec![valid.clone()])),
+                &context,
+                variant_id,
+                Some(Uuid::new_v4())
+            )
+            .await
+            .is_err()
+        );
+        for malformed in [
+            vec![],
+            vec![ProductVariantIdentitySnapshot {
+                tenant_id: Uuid::new_v4(),
+                ..valid.clone()
+            }],
+            vec![ProductVariantIdentitySnapshot {
+                variant_id: Uuid::new_v4(),
+                ..valid.clone()
+            }],
+            vec![ProductVariantIdentitySnapshot {
+                product_id: Uuid::nil(),
+                ..valid.clone()
+            }],
+            vec![valid.clone(), valid.clone()],
+        ] {
+            assert!(
+                resolve_master_product_id(Some(&Reader(malformed)), &context, variant_id, None)
+                    .await
+                    .is_err()
+            );
+        }
     }
 }

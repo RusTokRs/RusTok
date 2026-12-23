@@ -109,7 +109,7 @@ for (const required of [
 
 // The scoped key derivation is owned by rustok-product so Commerce GraphQL and Product Admin
 // native calls produce the same owner receipt identity for one logical operation.
-const ownerSchemaPort = read("crates/modules/rustok-product/src/catalog_schema_write_port.rs");
+const ownerSchemaPort = read("crates/modules/rustok-product/ports/src/schema.rs");
 for (const required of [
   "pub fn scoped_caller_idempotency_key(",
   "PRODUCT_CALLER_IDEMPOTENCY_NAMESPACE: &str = \"commerce-graphql-product\"",

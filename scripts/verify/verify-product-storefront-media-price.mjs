@@ -79,6 +79,7 @@ const ffaProductsPath =
 const ffaEditorPath =
   'apps/next-admin/packages/rustok-product/src/pages/product-editor-page.tsx';
 const ffaActionsPath = 'apps/next-admin/packages/rustok-product/src/transport/editor-commands.ts';
+const productMediaContractPath = 'crates/modules/rustok-product/ports/src/media.rs';
 const productPortPath = 'crates/modules/rustok-product/src/media_reference.rs';
 const productRuntimePath = 'crates/modules/rustok-product/src/runtime.rs';
 const hostAdapterPath = 'apps/server/src/services/product_media_reference.rs';
@@ -111,6 +112,7 @@ const ffaProducts = readRepo(ffaProductsPath);
 const ffaEditor = readRepo(ffaEditorPath);
 const ffaActions = readRepo(ffaActionsPath);
 const productPort = readRepo(productPortPath);
+const productMediaContract = readRepo(productMediaContractPath);
 const productRuntime = readRepo(productRuntimePath);
 const hostAdapter = readRepo(hostAdapterPath);
 const hostComposition = readRepo(hostCompositionPath);
@@ -410,9 +412,9 @@ assertAbsent(
 
 // 7. Product's consumer boundary is installed inside the receipted owner.
 assertContains(
-  productPort,
+  productMediaContract,
   'pub trait ProductMediaReferencePort: Send + Sync {',
-  `${productPortPath}: Product must own its retention consumer boundary`
+  `${productMediaContractPath}: Product must own its retention consumer boundary`
 );
 assertContains(
   productPort,

@@ -103,7 +103,14 @@ impl ProductRelationService {
             };
 
         let txn = self.database().begin().await?;
-        match create_relation_in_tx(&txn, context.tenant_id, input).await {
+        match create_relation_in_tx(
+            self.product_reference_port(),
+            &txn,
+            context.tenant_id,
+            input,
+        )
+        .await
+        {
             Ok(relation) => {
                 complete_relation_operation(txn, context, lease, &relation).await?;
                 Ok(relation)
@@ -139,7 +146,15 @@ impl ProductRelationService {
             };
 
         let txn = self.database().begin().await?;
-        match update_relation_in_tx(&txn, context.tenant_id, relation_id, input).await {
+        match update_relation_in_tx(
+            self.product_reference_port(),
+            &txn,
+            context.tenant_id,
+            relation_id,
+            input,
+        )
+        .await
+        {
             Ok(relation) => {
                 complete_relation_operation(txn, context, lease, &relation).await?;
                 Ok(relation)
@@ -173,7 +188,14 @@ impl ProductRelationService {
             };
 
         let txn = self.database().begin().await?;
-        match delete_relation_in_tx(&txn, context.tenant_id, relation_id).await {
+        match delete_relation_in_tx(
+            self.product_reference_port(),
+            &txn,
+            context.tenant_id,
+            relation_id,
+        )
+        .await
+        {
             Ok(()) => {
                 complete_relation_operation(txn, context, lease, &()).await?;
                 Ok(())
@@ -207,7 +229,14 @@ impl ProductRelationService {
             };
 
         let txn = self.database().begin().await?;
-        match reorder_relations_in_tx(&txn, context.tenant_id, input).await {
+        match reorder_relations_in_tx(
+            self.product_reference_port(),
+            &txn,
+            context.tenant_id,
+            input,
+        )
+        .await
+        {
             Ok(relations) => {
                 complete_relation_operation(txn, context, lease, &relations).await?;
                 Ok(relations)

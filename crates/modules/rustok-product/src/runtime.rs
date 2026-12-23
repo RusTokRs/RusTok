@@ -102,6 +102,7 @@ pub struct ProductCatalogReadRuntime {
     variant_inventory_transaction_port:
         Option<Arc<crate::NativeProductVariantInventoryTransactionPort>>,
     variant_pricing_reference_port: Option<Arc<crate::NativeProductVariantPricingReferencePort>>,
+    structural_reference_port: Option<Arc<crate::NativeProductStructuralReferencePort>>,
     catalog_price_revision_port: Option<Arc<crate::NativeProductCatalogPriceRevisionPort>>,
     schema_read_port: Option<Arc<dyn ProductCatalogSchemaReadPort>>,
     storefront_attribute_filter_read_port:
@@ -127,6 +128,7 @@ impl ProductCatalogReadRuntime {
             variant_inventory_reference_read_port: None,
             variant_inventory_transaction_port: None,
             variant_pricing_reference_port: None,
+            structural_reference_port: None,
             catalog_price_revision_port: None,
             schema_read_port: None,
             storefront_attribute_filter_read_port: None,
@@ -215,6 +217,7 @@ impl ProductCatalogReadRuntime {
             .with_variant_pricing_reference_port(
                 crate::in_process_product_variant_pricing_reference_port(),
             )
+            .with_structural_reference_port(crate::in_process_product_structural_reference_port())
             .with_catalog_price_revision_port(
                 crate::in_process_product_catalog_price_revision_port(),
             )
@@ -270,6 +273,22 @@ impl ProductCatalogReadRuntime {
         &self,
     ) -> Option<Arc<crate::NativeProductVariantInventoryTransactionPort>> {
         self.variant_inventory_transaction_port.clone()
+    }
+
+    /// Native structural proof belongs to the same deployment-selected Product.
+    /// An external read owner has no implicit shared-transaction capability.
+    pub fn with_structural_reference_port(
+        mut self,
+        port: Arc<crate::NativeProductStructuralReferencePort>,
+    ) -> Self {
+        self.structural_reference_port = Some(port);
+        self
+    }
+
+    pub fn structural_reference_port(
+        &self,
+    ) -> Option<Arc<crate::NativeProductStructuralReferencePort>> {
+        self.structural_reference_port.clone()
     }
 
     pub fn with_variant_pricing_reference_port(
@@ -599,6 +618,33 @@ impl ProductCatalogCommandRuntime {
         runtime
     }
 
+    /// Configures or clears the native Brand owner inside Product's receipt boundary.
+    pub fn with_brand_reference_port(
+        mut self,
+        port: Option<Arc<crate::NativeBrandReferenceReadPort>>,
+    ) -> Result<Self, PortError> {
+        let catalog = self
+            .embedded_catalog
+            .take()
+            .ok_or_else(|| {
+                PortError::validation(
+                    "product.brand_owner_configuration_invalid",
+                    "Brand reference admission must be configured inside the Product owner",
+                )
+            })?
+            .with_brand_reference_port(port);
+        self.command_port = Arc::new(catalog.clone());
+        self.media_maintenance_port = Some(Arc::new(catalog.clone()));
+        self.embedded_catalog = Some(catalog);
+        Ok(self)
+    }
+
+    pub fn brand_reference_port(&self) -> Option<Arc<crate::NativeBrandReferenceReadPort>> {
+        self.embedded_catalog
+            .as_ref()
+            .and_then(|catalog| catalog.brand_reference_port.clone())
+    }
+
     pub fn with_inventory_port(
         mut self,
         port: Arc<crate::ports::NativeProductInventoryPort>,
@@ -663,6 +709,19 @@ impl ProductCatalogCommandRuntime {
 
     pub fn schema_write_port(&self) -> Option<Arc<dyn ProductCatalogSchemaWritePort>> {
         self.schema_write_port.clone()
+    }
+
+    /// Present only when the host selects this runtime's actual embedded Product owner.
+    pub fn register_brand_lifecycle_authority(&self, extensions: &mut ModuleRuntimeExtensions) {
+        let authority = if self.profile == ProductCatalogCommandProfile::EmbeddedNative {
+            self.embedded_catalog
+                .as_ref()
+                .cloned()
+                .map(crate::services::catalog::ProductBrandLifecycleAuthority::new)
+        } else {
+            None
+        };
+        extensions.insert(authority);
     }
 
     /// Registers Translation targets only for the embedded owner services this runtime

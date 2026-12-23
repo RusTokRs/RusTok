@@ -364,6 +364,7 @@ pages-homepages-no-channels = No active channels with Pages are available.
 pages-homepages-reload = Reload
 pages-homepages-saved = Assignment saved.
 pages-homepages-save-error = The save was not confirmed. Reload the current assignments before trying again.
+pages-homepages-forum-layout-invalid = This published Forum layout has incompatible, duplicate, or non-empty blocks. Correct and republish it or choose another page.
 pages-homepages-no-slots = No languages or homepage sections are available for this scope.
 pages-homepages-site = Website home
 pages-homepages-shop = Shop home

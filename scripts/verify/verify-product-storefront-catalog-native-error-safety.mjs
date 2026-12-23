@@ -72,7 +72,7 @@ for (const [source, name, operation, port] of [
     native,
     "storefront_catalog_search_options_native",
     '"storefront_catalog_search_options"',
-    "schema_read_port",
+    "ProductCatalogSchemaReadPort",
   ],
   [
     native,
@@ -127,7 +127,7 @@ for (const marker of [
   "extract::<rustok_api::TenantContext>()",
   "extract::<rustok_api::OptionalAuthContext>()",
   "admit_product_buyer_request(&host, tenant.id, &request, deadline)",
-  "shared_get::<rustok_core::events::TransactionalEventBus>()",
+  "Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>>",
   "tokio::time::timeout_at(",
 ])
   requireText(scope, marker, "shared trusted context admission");
@@ -143,7 +143,8 @@ requireText(
   "saturating_duration_since(tokio::time::Instant::now())",
   "remaining owner-port budget",
 );
-requireText(native, ".schema_read_port()", "selected schema capability");
+requireText(native, "Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>>", "selected schema capability");
+forbidText(native, "ProductCatalogReadRuntime::in_process", "no implicit local Product owner");
 requireText(native, "scope.host", "host-selected catalog runtime");
 requireText(native, "ProductCatalogReadRuntime", "selected runtime contract");
 

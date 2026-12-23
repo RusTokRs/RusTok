@@ -49,7 +49,7 @@ const adminSliceComplete = [
   complete("crates/modules/rustok-product/admin/src/catalog_controls.rs", ["ProductAdminListInput", "pub category_id: Option<String>", "pub sort_by: Option<String>", "pub sort_direction: Option<String>"]),
   complete("crates/modules/rustok-product/admin/src/ui/catalog_admin.rs", ['name="category_id"', 'name="sort_by"', 'name="sort_direction"', "provide_context(catalog_controls)"]),
   complete("crates/modules/rustok-product/admin/src/catalog_transport.rs", ["use_context::<ProductAdminListInput>()", "admin_catalog_native::fetch_products", "admin_catalog_graphql::fetch_products"]),
-  complete("crates/modules/rustok-product/admin/src/transport/admin_catalog_native.rs", ["AdminProductListQuery::try_from_transport", "list_admin_products_with_query"]),
+  complete("crates/modules/rustok-product/admin/src/transport/admin_catalog_native.rs", ["AdminProductListQuery::try_from_transport", "list_admin_products(", "shared_get::<Option<std::sync::Arc<dyn ProductCatalogReadPort>>>()"]),
   complete("crates/modules/rustok-product/admin/src/transport/admin_catalog_graphql.rs", ["AdminProductCatalogFilter", "categoryId", "sortBy", "sortDirection"]),
   (complete("crates/modules/rustok-product/src/services/catalog/admin_queries.rs", ["Column::Status.eq(", "PrimaryCategoryId.is_in(subtree)", "order_by_asc", "order_by_desc"]) ||
    complete("crates/modules/rustok-product/src/services/catalog/admin_queries.rs", ["Status.eq(status)", "PrimaryCategoryId.is_in(subtree)", "order_by_asc", "order_by_desc"])),

@@ -18,8 +18,11 @@ const root = process.env.RUSTOK_VERIFY_REPO_ROOT
 const read = (relative) =>
   fs.readFileSync(path.join(root, relative), "utf8").replace(/\r\n/g, "\n");
 const failures = [];
+const compactCall = (source) => source.replace(/\s+/g, "").replace(/,\)/g, ")");
 const need = (source, marker, label) => {
-  if (!(marker instanceof RegExp ? marker.test(source) : source.includes(marker))) {
+  const selectedCall = typeof marker === "string" && (marker.includes("self.product_reference_port()") || marker.includes("product_reference, txn"));
+  if (!(marker instanceof RegExp ? marker.test(source) :
+    selectedCall ? compactCall(source).includes(compactCall(marker)) : source.includes(marker))) {
     failures.push(`${label}: missing ${marker}`);
   }
 };
@@ -66,6 +69,7 @@ const productSqliteIdentityMigrationPath =
   "crates/modules/rustok-product/src/migrations/m20261017_000036_add_sqlite_tenant_identity_keys.rs";
 const productWriteTransactionPath =
   "crates/modules/rustok-product/src/services/write_transaction.rs";
+const productSchemaContractPath = "crates/modules/rustok-product/ports/src/schema.rs";
 const productSchemaWritePortPath =
   "crates/modules/rustok-product/src/catalog_schema_write_port.rs";
 const productSchemaAttributesPath =
@@ -113,6 +117,7 @@ for (const relative of [
   bundlesCreateMigrationPath,
   productSqliteIdentityMigrationPath,
   productWriteTransactionPath,
+  productSchemaContractPath,
   productSchemaWritePortPath,
   productSchemaAttributesPath,
   productTranslationTargetPath,
@@ -182,6 +187,7 @@ const productSqliteIdentityMigrationUp = slice(
 );
 const productWriteTransaction = read(productWriteTransactionPath);
 const productSchemaWritePort = read(productSchemaWritePortPath);
+const productSchemaContract = read(productSchemaContractPath);
 const productSchemaAttributes = read(productSchemaAttributesPath);
 const productTranslationTarget = read(productTranslationTargetPath);
 const productVariantTranslationTarget = read(productVariantTranslationTargetPath);
@@ -319,10 +325,10 @@ for (const marker of [
   "digest.update(operation.as_bytes());",
   "digest.update(caller_key.trim().as_bytes());",
 ]) {
-  need(productSchemaWritePort, marker, "deployed Product receipt key compatibility");
+  need(productSchemaContract, marker, "deployed Product receipt key compatibility");
 }
 forbid(
-  productSchemaWritePort,
+  productSchemaContract,
   "idempotency::scoped_caller_idempotency_key(",
   "deployed Product receipt key compatibility",
 );
@@ -523,7 +529,7 @@ for (const marker of [
   "txn.rollback().await",
   "async fn finish_failed_relation_operation(",
   ") -> Result<(), PortError>",
-  "create_relation_in_tx(&txn, context.tenant_id, input)",
+  "create_relation_in_tx(self.product_reference_port(), &txn, context.tenant_id, input)",
   "pub fn relation_command_error(error: &ProductRelationError) -> PortError",
 ]) {
   need(relationsReceipts, marker, "relations receipts");
@@ -567,7 +573,7 @@ for (const marker of [
   "let UpdateProductRelationInput {",
   "if let Some(metadata) = &metadata {",
   "validate_relation_metadata(metadata)?;",
-  "let relation = lock_relation_for_mutation(txn, tenant_id, relation_id).await?;",
+  "let relation = lock_relation_for_mutation(product_reference, txn, tenant_id, relation_id).await?;",
 ]) {
   need(relationsService, marker, "relation update validation before mutation");
 }
@@ -585,10 +591,10 @@ if (
 
 for (const marker of [
   "async fn lock_relation_for_mutation(",
-  "lock_product_reference_in_tx(txn, tenant_id, product_id).await?",
-  "lock_product_for_update(txn, tenant_id, relation.product_id).await?;",
-  "let relation = lock_relation_for_mutation(txn, tenant_id, relation_id).await?;",
-  "let model = lock_relation_for_mutation(txn, tenant_id, relation_id).await?;",
+  ".lock_product_in_tx(txn, tenant_id, product_id)",
+  "lock_product_for_update(product_reference, txn, tenant_id, relation.product_id).await?;",
+  "let relation = lock_relation_for_mutation(product_reference, txn, tenant_id, relation_id).await?;",
+  "let model = lock_relation_for_mutation(product_reference, txn, tenant_id, relation_id).await?;",
   "if delete.rows_affected != 1",
 ]) {
   need(relationsService, marker, "relation mutation lock and delete result");
@@ -598,13 +604,16 @@ for (const [start, end] of [
   ["pub(crate) async fn reorder_relations_in_tx(", "impl From<"],
 ]) {
   const mutation = slice(relationsService, start, end);
-  const lock = mutation.indexOf("lock_product_for_update(txn, tenant_id, product_id).await?;");
+  const lock = mutation.indexOf("lock_product_for_update(product_reference, txn, tenant_id, product_id).await?;");
   const group = mutation.indexOf("relation_group_in_tx(");
   if (lock < 0 || group < 0 || lock > group) {
     failures.push(`${start} must lock the source Product before reading the relation group`);
   }
 }
-forbid(relationsService, "rustok_product::entities", "relations catalog reference ownership");
+forbid(relationsService, "rustok_product::", "relations catalog reference ownership");
+forbid(bundlesService, "rustok_product::", "bundles catalog reference ownership");
+need(relationsService, "validate_product_proof(proof, tenant_id, product_id)?", "source Product lock must be exact");
+need(bundlesService, ".read_variant_parent_in_tx(txn, tenant_id, variant_id)", "bundle SKU proof must use the selected contract");
 forbid(relationsService, "UPDATE products", "relations catalog reference ownership");
 forbid(bundlesService, "rustok_product::entities", "bundles catalog reference ownership");
 const relationReceiptCommands = [
@@ -613,7 +622,7 @@ const relationReceiptCommands = [
     "pub async fn create_relation_idempotent(",
     "pub async fn update_relation_idempotent(",
     "admit_relation_operation(self, context, CREATE_RELATION_OPERATION, &request)",
-    "create_relation_in_tx(&txn, context.tenant_id, input)",
+    "create_relation_in_tx(self.product_reference_port(), &txn, context.tenant_id, input)",
     "complete_relation_operation(txn, context, lease, &relation).await?;",
   ],
   [
@@ -621,7 +630,7 @@ const relationReceiptCommands = [
     "pub async fn update_relation_idempotent(",
     "pub async fn delete_relation_idempotent(",
     "admit_relation_operation(self, context, UPDATE_RELATION_OPERATION, &request)",
-    "update_relation_in_tx(&txn, context.tenant_id, relation_id, input)",
+    "update_relation_in_tx(self.product_reference_port(), &txn, context.tenant_id, relation_id, input)",
     "complete_relation_operation(txn, context, lease, &relation).await?;",
   ],
   [
@@ -629,7 +638,7 @@ const relationReceiptCommands = [
     "pub async fn delete_relation_idempotent(",
     "pub async fn reorder_relations_idempotent(",
     "admit_relation_operation(self, context, DELETE_RELATION_OPERATION, &request)",
-    "delete_relation_in_tx(&txn, context.tenant_id, relation_id)",
+    "delete_relation_in_tx(self.product_reference_port(), &txn, context.tenant_id, relation_id)",
     "complete_relation_operation(txn, context, lease, &()).await?;",
   ],
   [
@@ -637,7 +646,7 @@ const relationReceiptCommands = [
     "pub async fn reorder_relations_idempotent(",
     "async fn admit_relation_operation",
     "admit_relation_operation(self, context, REORDER_RELATIONS_OPERATION, &request)",
-    "reorder_relations_in_tx(&txn, context.tenant_id, input)",
+    "reorder_relations_in_tx(self.product_reference_port(), &txn, context.tenant_id, input)",
     "complete_relation_operation(txn, context, lease, &relations).await?;",
   ],
 ];
@@ -661,7 +670,7 @@ const relationsPortMethod = slice(
 );
 need(
   relationsPortMethod,
-  "let relation = create_relation_in_tx(&txn, tenant_id, input).await?;",
+  "let relation = create_relation_in_tx(self.product_reference_port(), &txn, tenant_id, input).await?;",
   "relations port method",
 );
 need(relationsPortMethod, "txn.commit().await?;", "relations port method");
@@ -689,8 +698,8 @@ for (const marker of [
   "txn.rollback().await",
   "async fn finish_failed_bundle_operation(",
   ") -> Result<(), PortError>",
-  "create_bundle_in_tx(&txn, context.tenant_id, input)",
-  "add_bundle_item_in_tx(&txn, context.tenant_id, bundle_id, item)",
+  "create_bundle_in_tx(self.product_reference_port(), &txn, context.tenant_id, input)",
+  "add_bundle_item_in_tx(self.product_reference_port(), &txn, context.tenant_id, bundle_id, item)",
   "pub fn bundle_command_error(error: &BundleError) -> PortError",
   '"product_bundle.slug_conflict"',
   '"product_bundle.item_not_found"',
@@ -854,7 +863,7 @@ const bundleReceiptCommands = [
     "pub async fn create_bundle_idempotent(",
     "pub async fn add_bundle_item_idempotent(",
     "admit_bundle_operation(self, context, CREATE_BUNDLE_OPERATION, &request)",
-    "create_bundle_in_tx(&txn, context.tenant_id, input)",
+    "create_bundle_in_tx(self.product_reference_port(), &txn, context.tenant_id, input)",
     "complete_bundle_operation(txn, context, lease, &bundle).await?;",
   ],
   [
@@ -862,7 +871,7 @@ const bundleReceiptCommands = [
     "pub async fn add_bundle_item_idempotent(",
     "pub async fn update_bundle_idempotent(",
     "admit_bundle_operation(self, context, ADD_BUNDLE_ITEM_OPERATION, &request)",
-    "add_bundle_item_in_tx(&txn, context.tenant_id, bundle_id, item)",
+    "add_bundle_item_in_tx(self.product_reference_port(), &txn, context.tenant_id, bundle_id, item)",
     "complete_bundle_operation(txn, context, lease, &created_item).await?;",
   ],
   [
@@ -870,7 +879,7 @@ const bundleReceiptCommands = [
     "pub async fn update_bundle_idempotent(",
     "pub async fn delete_bundle_idempotent(",
     "admit_bundle_operation(self, context, UPDATE_BUNDLE_OPERATION, &request)",
-    "update_bundle_in_tx(&txn, context.tenant_id, bundle_id, input)",
+    "update_bundle_in_tx(self.product_reference_port(), &txn, context.tenant_id, bundle_id, input)",
     "complete_bundle_operation(txn, context, lease, &bundle).await?;",
   ],
   [
@@ -905,12 +914,12 @@ for (const [name, start, end, admission, write, completion] of bundleReceiptComm
 }
 need(
   bundlesService,
-  "let bundle = create_bundle_in_tx(&txn, tenant_id, input).await?;",
+  "let bundle = create_bundle_in_tx(self.product_reference_port(), &txn, tenant_id, input).await?;",
   "bundles port method",
 );
 need(
   bundlesService,
-  "let created_item = add_bundle_item_in_tx(&txn, tenant_id, bundle_id, item).await?;",
+  "let created_item = add_bundle_item_in_tx(self.product_reference_port(), &txn, tenant_id, bundle_id, item).await?;",
   "bundles port method",
 );
 for (const marker of ["BundleCommandContext", "BundleCommandError", "bundle_command_error"]) {

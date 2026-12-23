@@ -19,7 +19,7 @@ The module boundary strictly owns:
 
 ## Integration
 
-- **`rustok-product`**: Consumes `BrandReadPort` to validate brand IDs and resolve localized brand metadata for `product_brands`.
+- **`rustok-product`**: New associations require the selected storage-free [BrandReferenceReadPort](ports/README.md) in the Product transaction. Empty assignments need no Brand provider. Native reads for directory/metadata still use the runtime BrandReadPort. Brand create/update/delete write sealed lifecycle facts in the same transaction. Required BrandDeleted delivery invokes the selected Product owner; missing delivery or a failed Product cleanup is retryable.
 - **`rustok-media`**: References media assets (`logo_media_id`, `banner_media_id`).
 - **`rustok-commerce`**: Exposes brands via GraphQL queries and mutations.
 - **`rustok-product-admin`**: Embedded brand selector and management in catalog administration.

@@ -7,10 +7,9 @@ use rustok_api::{
 use std::time::Duration;
 use uuid::Uuid;
 
-use rustok_product::{
-    ProductCatalogCommandRuntime, ProductCatalogSchemaWritePort, scoped_caller_idempotency_key,
-};
+use rustok_product::ProductCatalogCommandRuntime;
 use rustok_product_bundles::scoped_caller_idempotency_key as scoped_bundle_caller_key;
+use rustok_product_ports::{ProductCatalogSchemaWritePort, scoped_caller_idempotency_key};
 use rustok_product_relations::scoped_caller_idempotency_key as scoped_relation_caller_key;
 
 use super::super::{
@@ -431,12 +430,16 @@ fn bundle_command_graphql_error(
 fn brand_logo_write_service(
     ctx: &Context<'_>,
     db: sea_orm::DatabaseConnection,
-) -> rustok_brand::BrandService {
+    actor_id: Uuid,
+) -> Result<rustok_brand::BrandService> {
     let provider = ctx
         .data_opt::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
         .and_then(|extensions| extensions.get::<rustok_media_ports::MediaPublicImageProvider>())
         .cloned();
-    rustok_brand::BrandService::new(db).with_logo_provider(provider)
+    let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
+    Ok(rustok_brand::BrandService::new(db)
+        .with_logo_provider(provider)
+        .with_event_bus(event_bus.clone(), Some(actor_id)))
 }
 
 fn brand_write_error(error: rustok_brand::BrandError) -> async_graphql::Error {
@@ -955,7 +958,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_relation_caller_key(tenant_id, user_id, operation, None, caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_relations::services::ProductRelationService::new(db.clone());
+        let service = rustok_product_relations::services::ProductRelationService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         let domain_input = rustok_product_relations::dto::CreateProductRelationInput {
             product_id: input.product_id,
             related_product_id: input.related_product_id,
@@ -999,7 +1005,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_relation_caller_key(tenant_id, user_id, operation, Some(id), caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_relations::services::ProductRelationService::new(db.clone());
+        let service = rustok_product_relations::services::ProductRelationService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         service
             .delete_relation_idempotent(
                 rustok_product_relations::ProductRelationCommandContext::new(
@@ -1034,7 +1043,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_relation_caller_key(tenant_id, user_id, operation, Some(product_id), caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_relations::services::ProductRelationService::new(db.clone());
+        let service = rustok_product_relations::services::ProductRelationService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         let domain_input = rustok_product_relations::dto::ReorderProductRelationsInput {
             product_id,
             // GraphQL accepts only the canonical enum variants, so this ingress conversion is
@@ -1071,9 +1083,9 @@ impl CommerceCatalogMutation {
             &[Permission::PRODUCTS_MANAGE],
             "Permission denied: products:manage required",
         )?;
-        let (tenant_id, _) = product_mutation_actor(ctx)?;
+        let (tenant_id, actor_id) = product_mutation_actor(ctx)?;
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = brand_logo_write_service(ctx, db.clone());
+        let service = brand_logo_write_service(ctx, db.clone(), actor_id)?;
         use rustok_brand::BrandPort;
         let created = service
             .create_brand(
@@ -1109,9 +1121,9 @@ impl CommerceCatalogMutation {
             &[Permission::PRODUCTS_MANAGE],
             "Permission denied: products:manage required",
         )?;
-        let (tenant_id, _) = product_mutation_actor(ctx)?;
+        let (tenant_id, actor_id) = product_mutation_actor(ctx)?;
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = brand_logo_write_service(ctx, db.clone());
+        let service = brand_logo_write_service(ctx, db.clone(), actor_id)?;
         use rustok_brand::BrandPort;
         let translations = input.name.map(|name| {
             vec![rustok_brand::dto::BrandTranslationInput {
@@ -1150,9 +1162,9 @@ impl CommerceCatalogMutation {
             &[Permission::PRODUCTS_MANAGE],
             "Permission denied: products:manage required",
         )?;
-        let (tenant_id, _) = product_mutation_actor(ctx)?;
+        let (tenant_id, actor_id) = product_mutation_actor(ctx)?;
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_brand::BrandService::new(db.clone());
+        let service = brand_logo_write_service(ctx, db.clone(), actor_id)?;
         use rustok_brand::BrandPort;
         service
             .delete_brand(tenant_id, id)
@@ -1179,7 +1191,10 @@ impl CommerceCatalogMutation {
         let operation = "create_bundle";
         let scoped_key = scoped_bundle_caller_key(tenant_id, user_id, operation, None, caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
+        let service = rustok_product_bundles::BundleService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         let bundle = service
             .create_bundle_idempotent(
                 rustok_product_bundles::BundleCommandContext::new(
@@ -1228,7 +1243,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_bundle_caller_key(tenant_id, user_id, operation, Some(id), caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
+        let service = rustok_product_bundles::BundleService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         let translations = bundle_translation_updates(
             input.name,
             input.description,
@@ -1276,7 +1294,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_bundle_caller_key(tenant_id, user_id, operation, Some(id), caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
+        let service = rustok_product_bundles::BundleService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         service
             .delete_bundle_idempotent(
                 rustok_product_bundles::BundleCommandContext::new(
@@ -1310,7 +1331,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_bundle_caller_key(tenant_id, user_id, operation, Some(bundle_id), caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
+        let service = rustok_product_bundles::BundleService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         let created_item = service
             .add_bundle_item_idempotent(
                 rustok_product_bundles::BundleCommandContext::new(
@@ -1352,7 +1376,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_bundle_caller_key(tenant_id, user_id, operation, Some(bundle_id), caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
+        let service = rustok_product_bundles::BundleService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         service
             .remove_bundle_item_idempotent(
                 rustok_product_bundles::BundleCommandContext::new(
@@ -1373,7 +1400,7 @@ impl CommerceCatalogMutation {
         ctx: &Context<'_>,
         idempotency_key: String,
         input: UpdateAttributeDefinitionInputObject,
-    ) -> Result<async_graphql::Json<rustok_product::services::AttributeDefinitionResult>> {
+    ) -> Result<async_graphql::Json<rustok_product_ports::AttributeDefinitionResult>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         require_commerce_permission(
             ctx,
@@ -1381,7 +1408,7 @@ impl CommerceCatalogMutation {
             "Permission denied: products:manage required",
         )?;
         let actor = product_mutation_actor(ctx)?;
-        let input: rustok_product::services::UpdateAttributeDefinitionInput = input.into();
+        let input: rustok_product_ports::UpdateAttributeDefinitionInput = input.into();
         let mut context = product_schema_write_context(
             ctx,
             actor,
@@ -1417,7 +1444,7 @@ impl CommerceCatalogMutation {
             Some(value) => value.0,
             None => serde_json::Value::Object(Default::default()),
         };
-        let domain_input = rustok_product::services::CreateProductAttributeInput {
+        let domain_input = rustok_product_ports::CreateProductAttributeInput {
             code: input.code,
             value_type: parse_attribute_value_type(&input.value_type)?,
             scope: input.scope.unwrap_or_else(|| "product".to_string()),
@@ -1435,7 +1462,7 @@ impl CommerceCatalogMutation {
             validation,
             default_value: None,
             metadata: serde_json::Value::Object(Default::default()),
-            translations: vec![rustok_product::services::AttributeTranslationInput {
+            translations: vec![rustok_product_ports::AttributeTranslationInput {
                 locale,
                 label: input.label,
                 help_text: input.help_text,
@@ -1473,12 +1500,12 @@ impl CommerceCatalogMutation {
             "Permission denied: products:manage required",
         )?;
         let (tenant_id, user_id) = product_mutation_actor(ctx)?;
-        let domain_input = rustok_product::services::CreateProductAttributeOptionInput {
+        let domain_input = rustok_product_ports::CreateProductAttributeOptionInput {
             attribute_id: input.attribute_id,
             code: input.code,
             position: input.position,
             metadata: serde_json::Value::Object(Default::default()),
-            translations: vec![rustok_product::services::AttributeOptionTranslationInput {
+            translations: vec![rustok_product_ports::AttributeOptionTranslationInput {
                 locale,
                 label: input.label,
             }],
@@ -1531,18 +1558,18 @@ impl CommerceCatalogMutation {
             "Permission denied: products:manage required",
         )?;
         let (tenant_id, user_id) = product_mutation_actor(ctx)?;
-        let domain_input = rustok_product::services::CreateCatalogCategoryInput {
+        let domain_input = rustok_product_ports::CreateCatalogCategoryInput {
             parent_id: input.parent_id,
             code: input.code,
             slug: input.slug,
             kind: parse_catalog_category_kind(&input.kind)?,
             position: 0,
-            rule_config: rustok_product::services::CreateCatalogCategoryInput::decode_rule_json(
+            rule_config: rustok_product_ports::CreateCatalogCategoryInput::decode_rule_json(
                 input.rule_json.as_deref(),
             )
             .map_err(invalid_catalog_input)?,
             metadata: serde_json::Value::Object(Default::default()),
-            translations: vec![rustok_product::services::CategoryTranslationInput {
+            translations: vec![rustok_product_ports::CategoryTranslationInput {
                 locale,
                 name: input.name,
                 description: input.description,
@@ -1587,7 +1614,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "delete_category",
         )?;
-        let domain_input = rustok_product::services::DeleteCatalogCategoryInput {
+        let domain_input = rustok_product_ports::DeleteCatalogCategoryInput {
             category_id: input.category_id,
             expected_owner_revision,
             expected_parent_id: input.expected_parent_id,
@@ -1620,7 +1647,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "update_category_seo",
         )?;
-        let domain_input = rustok_product::services::UpdateCatalogCategorySeoInput {
+        let domain_input = rustok_product_ports::UpdateCatalogCategorySeoInput {
             category_id: input.category_id,
             locale: input.locale,
             expected_resource_revision: input.expected_resource_revision,
@@ -1659,7 +1686,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "update_category_copy",
         )?;
-        let domain_input = rustok_product::services::UpdateCatalogCategoryCopyInput {
+        let domain_input = rustok_product_ports::UpdateCatalogCategoryCopyInput {
             category_id: input.category_id,
             locale: input.locale,
             expected_owner_revision,
@@ -1697,7 +1724,7 @@ impl CommerceCatalogMutation {
             idempotency_key,
             "move_category",
         )?;
-        let domain_input = rustok_product::services::MoveCatalogCategoryInput {
+        let domain_input = rustok_product_ports::MoveCatalogCategoryInput {
             category_id: input.category_id,
             expected_parent_id: input.expected_parent_id,
             expected_position: input.expected_position,
@@ -1730,10 +1757,10 @@ impl CommerceCatalogMutation {
             "Permission denied: products:manage required",
         )?;
         let (tenant_id, user_id) = product_mutation_actor(ctx)?;
-        let domain_input = rustok_product::services::CreateProductAttributeSchemaInput {
+        let domain_input = rustok_product_ports::CreateProductAttributeSchemaInput {
             code: input.code,
             metadata: serde_json::Value::Object(Default::default()),
-            translations: vec![rustok_product::services::SchemaTranslationInput {
+            translations: vec![rustok_product_ports::SchemaTranslationInput {
                 locale,
                 name: input.name,
                 description: input.description,
@@ -1767,12 +1794,12 @@ impl CommerceCatalogMutation {
             "Permission denied: products:manage required",
         )?;
         let (tenant_id, user_id) = product_mutation_actor(ctx)?;
-        let domain_input = rustok_product::services::CreateProductAttributeSchemaGroupInput {
+        let domain_input = rustok_product_ports::CreateProductAttributeSchemaGroupInput {
             schema_id: input.schema_id,
             code: input.code,
             position: input.position,
             metadata: serde_json::Value::Object(Default::default()),
-            translations: vec![rustok_product::services::AttributeGroupTranslationInput {
+            translations: vec![rustok_product_ports::AttributeGroupTranslationInput {
                 locale,
                 label: input.label,
             }],
@@ -1807,12 +1834,12 @@ impl CommerceCatalogMutation {
             "Permission denied: products:manage required",
         )?;
         let (tenant_id, user_id) = product_mutation_actor(ctx)?;
-        let domain_input = rustok_product::services::CreateCategoryAttributeGroupInput {
+        let domain_input = rustok_product_ports::CreateCategoryAttributeGroupInput {
             category_id: input.category_id,
             code: input.code,
             position: input.position,
             metadata: serde_json::Value::Object(Default::default()),
-            translations: vec![rustok_product::services::AttributeGroupTranslationInput {
+            translations: vec![rustok_product_ports::AttributeGroupTranslationInput {
                 locale,
                 label: input.label,
             }],
@@ -1846,7 +1873,7 @@ impl CommerceCatalogMutation {
             "Permission denied: products:manage required",
         )?;
         let (tenant_id, user_id) = product_mutation_actor(ctx)?;
-        let domain_input = rustok_product::services::SetCategorySchemaModeInput {
+        let domain_input = rustok_product_ports::SetCategorySchemaModeInput {
             category_id: input.category_id,
             mode: parse_category_schema_mode(&input.mode)?,
             schema_id: input.schema_id,
@@ -1885,7 +1912,7 @@ impl CommerceCatalogMutation {
             Some(value) => value.0,
             None => serde_json::Value::Object(Default::default()),
         };
-        let domain_input = rustok_product::services::BindSchemaAttributeInput {
+        let domain_input = rustok_product_ports::BindSchemaAttributeInput {
             schema_id: input.schema_id,
             attribute_id: input.attribute_id,
             group_code: input.group_code,
@@ -1897,7 +1924,7 @@ impl CommerceCatalogMutation {
             variant_axis_policy: input
                 .variant_axis_policy
                 .as_deref()
-                .map(str::parse::<rustok_product::dto::VariantAxisPolicy>)
+                .map(str::parse::<rustok_product_ports::VariantAxisPolicy>)
                 .transpose()
                 .map_err(invalid_catalog_input)?,
             default_variant_axis: input.default_variant_axis,
@@ -1936,7 +1963,7 @@ impl CommerceCatalogMutation {
             Some(value) => value.0,
             None => serde_json::Value::Object(Default::default()),
         };
-        let domain_input = rustok_product::services::BindCategoryAttributeInput {
+        let domain_input = rustok_product_ports::BindCategoryAttributeInput {
             category_id: input.category_id,
             attribute_id: input.attribute_id,
             group_code: input.group_code,
@@ -1949,7 +1976,7 @@ impl CommerceCatalogMutation {
             variant_axis_policy: input
                 .variant_axis_policy
                 .as_deref()
-                .map(str::parse::<rustok_product::dto::VariantAxisPolicy>)
+                .map(str::parse::<rustok_product_ports::VariantAxisPolicy>)
                 .transpose()
                 .map_err(invalid_catalog_input)?,
             default_variant_axis: input.default_variant_axis,
@@ -2112,8 +2139,8 @@ fn bundle_product_id_update(value: MaybeUndefined<Uuid>) -> Option<Option<Uuid>>
 
 pub(super) fn parse_product_attribute_value_patch(
     input: ProductAttributeValuePatchInput,
-) -> Result<rustok_product::services::ProductAttributeValuePatch> {
-    use rustok_product::services::ProductAttributeValuePatchValue as Value;
+) -> Result<rustok_product_ports::ProductAttributeValuePatch> {
+    use rustok_product_ports::ProductAttributeValuePatchValue as Value;
 
     let payload_count = [
         input.text.is_some(),
@@ -2173,14 +2200,14 @@ pub(super) fn parse_product_attribute_value_patch(
         }
         ProductAttributeValueInputKind::Json => Value::Json(input.json.ok_or_else(missing)?.0),
     };
-    Ok(rustok_product::services::ProductAttributeValuePatch {
+    Ok(rustok_product_ports::ProductAttributeValuePatch {
         attribute_id: input.attribute_id,
         value,
     })
 }
 
-fn parse_attribute_value_type(value: &str) -> Result<rustok_product::services::AttributeValueType> {
-    rustok_product::services::AttributeValueType::from_storage(value.trim())
+fn parse_attribute_value_type(value: &str) -> Result<rustok_product_ports::AttributeValueType> {
+    rustok_product_ports::AttributeValueType::from_storage(value.trim())
         .map_err(invalid_catalog_input)
 }
 
@@ -2227,22 +2254,20 @@ mod category_copy_revision_tests {
     }
 }
 
-fn parse_catalog_category_kind(
-    value: &str,
-) -> Result<rustok_product::services::CatalogCategoryKind> {
-    rustok_product::services::CatalogCategoryKind::from_storage(value.trim())
+fn parse_catalog_category_kind(value: &str) -> Result<rustok_product_ports::CatalogCategoryKind> {
+    rustok_product_ports::CatalogCategoryKind::from_storage(value.trim())
         .map_err(invalid_catalog_input)
 }
 
-fn parse_category_schema_mode(value: &str) -> Result<rustok_product::services::CategorySchemaMode> {
-    rustok_product::services::CategorySchemaMode::from_storage(value.trim())
+fn parse_category_schema_mode(value: &str) -> Result<rustok_product_ports::CategorySchemaMode> {
+    rustok_product_ports::CategorySchemaMode::from_storage(value.trim())
         .map_err(invalid_catalog_input)
 }
 
 fn parse_category_attribute_binding_kind(
     value: &str,
-) -> Result<rustok_product::services::CategoryAttributeBindingKind> {
-    rustok_product::services::CategoryAttributeBindingKind::from_storage(value.trim())
+) -> Result<rustok_product_ports::CategoryAttributeBindingKind> {
+    rustok_product_ports::CategoryAttributeBindingKind::from_storage(value.trim())
         .map_err(invalid_catalog_input)
 }
 

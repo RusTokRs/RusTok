@@ -169,7 +169,7 @@ test("presentation cannot promote an unsupported capability to a retry hint", ()
 test("native Cart decrement cannot reconstruct embedded Pricing", () => {
   const sources = changed(
     "nativeDecrement",
-    "rustok_pricing::in_process_pricing_read_port",
+    "super::buyer_native::selected_cart_workflow",
     "PricingService::new",
   );
   assert.ok(
@@ -234,4 +234,18 @@ test("mounted GraphQL pricing alias requires its selected runtime argument", () 
 test("region-scoped quote cannot ignore the selected Region owner", () => {
   const sources = changed("read", ".with_region_read_port(region)", ".with_region_read_port(None)");
   assert.ok(verifyPricingProductIdentityContext(sources).some((failure) => failure.includes("selected Region read service dependency")));
+});
+
+
+test("mounted explicit Pricing absence cannot revive a bare legacy provider", () => {
+  const sources = changed(
+    "checkoutRuntime",
+    ".unwrap_or_else(|| host.shared_get::<Arc<dyn PricingReadPort>>())",
+    ".flatten().or_else(|| host.shared_get::<Arc<dyn PricingReadPort>>())",
+  );
+  assert.ok(
+    verifyPricingProductIdentityContext(sources).some((failure) =>
+      failure.includes("present None must refuse Pricing"),
+    ),
+  );
 });

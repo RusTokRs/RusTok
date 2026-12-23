@@ -309,7 +309,7 @@ impl CommerceCheckoutMutation {
         .with_pricing_read_port(
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
                 .and_then(|inputs| {
-                    inputs.host().shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>()
+                    inputs.host().shared_get::<Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>>().unwrap_or_else(|| inputs.host().shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>())
                 }),
         )
         .with_region_read_port(

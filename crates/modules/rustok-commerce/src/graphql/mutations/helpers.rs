@@ -29,9 +29,7 @@ pub(crate) fn convert_product_brand_inputs(
         .map(|brand| crate::dto::ProductBrandInput {
             brand_id: brand.brand_id,
             is_primary: brand.is_primary.unwrap_or(false),
-            role: brand
-                .role
-                .unwrap_or_else(|| "manufacturer".to_string()),
+            role: brand.role.unwrap_or_else(|| "manufacturer".to_string()),
             position: brand.position.unwrap_or(0),
         })
         .collect()
@@ -902,9 +900,7 @@ mod variant_patch_tests {
             );
             assert_eq!(
                 batches[0].patches[0].value,
-                rustok_product::services::ProductAttributeValuePatchValue::Text(
-                    "Blue".to_owned()
-                )
+                rustok_product_ports::ProductAttributeValuePatchValue::Text("Blue".to_owned())
             );
         }
     }

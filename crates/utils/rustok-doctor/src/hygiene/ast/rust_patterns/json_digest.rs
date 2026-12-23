@@ -207,6 +207,26 @@ struct JsonCandidate<'a> {
     kind: JsonUse<'a>,
 }
 
+// Keep the shared query's 64-root / 128-accounted-call ceiling. Preserve
+// the admitted prefix instead of dropping every candidate when another
+// review shape is encountered. All families share this one admission cap.
+const MAX_FLOW_CANDIDATES: usize = 64;
+
+#[derive(Default)]
+struct JsonCandidates<'a>(Vec<JsonCandidate<'a>>);
+
+impl<'a> JsonCandidates<'a> {
+    fn is_full(&self) -> bool {
+        self.0.len() == MAX_FLOW_CANDIDATES
+    }
+
+    fn push(&mut self, candidate: JsonCandidate<'a>) {
+        if !self.is_full() {
+            self.0.push(candidate);
+        }
+    }
+}
+
 fn call_argument<'a>(expr: &'a Expr, names: &[&str]) -> Option<&'a Expr> {
     let Expr::Call(call) = strip_parens(expr) else {
         return None;
@@ -717,7 +737,7 @@ pub(super) struct JsonFindings {
 // All rule-owned shapes share one selected-root discovery and bounded
 // analysis pass, even when a file contains multiple families.
 fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> JsonFindings {
-    if candidates.is_empty() || candidates.len() > 64 {
+    if candidates.is_empty() {
         return JsonFindings::default();
     }
     let mut root_ids = std::collections::BTreeSet::new();
@@ -835,11 +855,14 @@ fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> JsonFind
 // and the common query retain a fixed file and lexical-suffix budget.
 fn count_candidates<'a>(
     root: &'a Block,
-    candidates: &mut Vec<JsonCandidate<'a>>,
+    candidates: &mut JsonCandidates<'a>,
     checked: bool,
     cast_guard: bool,
 ) {
-    if root.stmts.len() > 256 || root.stmts.iter().any(|stmt| matches!(stmt, Stmt::Item(_))) {
+    if candidates.is_full()
+        || root.stmts.len() > 256
+        || root.stmts.iter().any(|stmt| matches!(stmt, Stmt::Item(_)))
+    {
         return;
     }
     for block in std::iter::once(root).chain(root.stmts.iter().filter_map(|stmt| {
@@ -852,7 +875,7 @@ fn count_candidates<'a>(
             continue;
         }
         for index in 0..block.stmts.len() {
-            if candidates.len() > 64 {
+            if candidates.is_full() {
                 return;
             }
             let candidate = checked
@@ -936,7 +959,7 @@ pub(super) fn scan<'ast>(
     };
     let mut direct_digests = Vec::new();
     let mut inline_stateful = Vec::new();
-    let mut candidates = Vec::new();
+    let mut candidates = JsonCandidates::default();
     let mut visit_root = |sig: &syn::Signature, block: &'ast Block, outer: Option<&Generics>| {
         let unshadowed = |names: &[&str]| {
             !generic_shadow(&sig.generics, names)
@@ -950,17 +973,21 @@ pub(super) fn scan<'ast>(
                     StatefulUpdate::Named(candidate) => candidates.push(candidate),
                 }
             }
-            if let Some(candidate) = named_digest_candidate(block, imported) {
+            if !candidates.is_full()
+                && let Some(candidate) = named_digest_candidate(block, imported)
+            {
                 candidates.push(candidate);
             }
-            if !helpers.is_empty()
+            if !candidates.is_full()
+                && !helpers.is_empty()
                 && helpers.len() <= 64
                 && let Some(candidate) = local_digest_candidate(block, sig, outer, &helpers)
             {
                 candidates.push(candidate);
             }
         }
-        if fingerprint_enabled
+        if !candidates.is_full()
+            && fingerprint_enabled
             && unshadowed(&["ProjectHash", "fly"])
             && let Some(candidate) = fingerprint_candidate(block)
         {
@@ -989,7 +1016,7 @@ pub(super) fn scan<'ast>(
             _ => {}
         }
     }
-    let mut findings = flow_findings(file, &candidates);
+    let mut findings = flow_findings(file, &candidates.0);
     findings.direct_digests = direct_digests;
     findings.inline_stateful = inline_stateful;
     findings

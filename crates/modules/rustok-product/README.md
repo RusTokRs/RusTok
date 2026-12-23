@@ -869,3 +869,17 @@ generated templates retain precedence. Missing Product reader or PostgreSQL read
 failure is an error, not empty copy. SQLite has no Category SEO store by design.
 Separate-process binding, public category admission, sitemap, image projection
 and end-to-end verification remain open.
+
+
+### Brand association admission
+
+New or replaced nonempty Brand assignments require the selected
+[`BrandReferenceReadPort`](../rustok-brand/ports/README.md) within the same native
+Product transaction. Unknown, inactive, foreign-tenant, or unavailable Brand
+identities cannot be written. Empty associations and updates that omit brands
+do not require Brand. Standalone Product service has no configured native
+Brand authority and refuses new nonempty Brand associations. In native composition,
+required BrandDeleted delivery invokes Product-owned bounded cleanup transactions,
+with deterministic primary promotion and normal Product revision/Index refresh.
+The receipt is idempotent through absence of the deleted link. Legacy dangling links
+and remote Product lifecycle remain open in the implementation plan.

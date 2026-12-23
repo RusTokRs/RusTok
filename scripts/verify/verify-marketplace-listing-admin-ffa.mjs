@@ -155,8 +155,8 @@ for (const marker of [
   "MarketplaceListingRuntime",
   "MarketplaceSellerRuntime",
   "shared_read_port",
-  "ProductCatalogReadPort",
-  "server.shared_insert(runtime.clone())",
+  "variant_identity_read_port()",
+  "MarketplaceListingRuntime::new(ports)",
 ]) contains(source.serverRuntime, marker, files.serverRuntime);
 contains(
   source.serverManifest,

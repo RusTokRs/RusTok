@@ -27,7 +27,7 @@ Bundle mutations currently complete in the owner transaction with a durable comm
 
 ## Integration
 
-- **`rustok-product`**: Provides tenant-scoped catalog Product and Variant references for owners and component items.
+- **`rustok-product-ports`**: Host selects `ProductStructuralReferencePort` for exact tenant Product and SKU-parent proofs inside the Bundle transaction. Composite FKs remain the same-transaction deletion fence; no direct Product runtime or inverse Product lock.
 - **`rustok-product-bundles-admin`**: Dedicated FFA/FBA administration UI package.
 - **`rustok-commerce`**: Exposes Bundle queries and receipt-bound mutations via GraphQL.
 - **`rustok-outbox-storage`**: Supplies the shared SQL command receipt ledger.

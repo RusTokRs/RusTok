@@ -3181,6 +3181,59 @@ fn checked_json_byte_count_keeps_late_candidates_in_bounded_batch() {
 }
 
 #[test]
+fn json_flow_candidate_limit_preserves_admitted_roots_and_direct_reviews() {
+    use std::fmt::Write as _;
+
+    let mut source = String::from("use sha2::Sha256;\n");
+    for index in 0..64 {
+        writeln!(
+            source,
+            "fn count_{index}(value: &Value) -> Result<u64, Error> {{\n    let bytes = serde_json::to_vec(value)?; // admitted\n    u64::try_from(bytes.len()).map_err(size_error)\n}}",
+        )
+        .unwrap();
+    }
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/large_json_batch.rs"), source)
+            .into_iter()
+            .filter(|finding| {
+                finding.rule_name == "JSON Buffer Retained Only for a Checked Byte Count"
+            })
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// admitted").then_some(index + 1))
+        .collect();
+    assert_eq!(scan(&source), expected);
+
+    // Crossing the file admission ceiling must not erase already
+    // supported roots, including when later roots use another family.
+    source.push_str(
+        "fn overflow(value: &Value) -> Result<u64, Error> {\n    let bytes = serde_json::to_vec(value)?;\n    u64::try_from(bytes.len()).map_err(size_error)\n}\n",
+    );
+    source.push_str(
+        "fn named(value: &Value) -> Result<String, Error> {\n    let bytes = serde_json::to_vec(value)?;\n    let digest = Sha256::digest(bytes);\n    Ok(hex::encode(digest))\n}\n",
+    );
+    source.push_str(
+        "fn direct(value: &Value) -> Result<String, Error> {\n    Ok(hex::encode(Sha256::digest(serde_json::to_vec(value)?))) // direct\n}\n",
+    );
+    assert_eq!(scan(&source), expected);
+    let direct: Vec<_> = rustok_doctor::scan_source(Path::new("src/large_json_batch.rs"), &source)
+        .into_iter()
+        .filter(|finding| finding.rule_name == "JSON Buffer Materialized Only for a SHA-256 Digest")
+        .map(|finding| finding.line)
+        .collect();
+    let direct_line = source
+        .lines()
+        .position(|line| line.contains("// direct"))
+        .unwrap()
+        + 1;
+    assert_eq!(direct, [direct_line]);
+}
+
+#[test]
 fn json_string_size_review_preserves_retained_bytes() {
     let source = r#"
 fn direct(value: &Value) -> Result<usize, Error> {

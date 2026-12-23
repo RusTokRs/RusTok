@@ -2,7 +2,7 @@
 
 - Date: 2026-11-04
 - Decision status: Accepted
-- Implementation status: Implemented
+- Implementation status: In progress
 - Owners: rustok-brand, rustok-product
 - Extends: None
 - Supersedes: None
@@ -149,6 +149,25 @@ In accordance with `AGENTS.md` §2.1 (item 6):
 - **Brand as an EAV Attribute (Magento 2 model):** Rejected because flat attribute options do not natively support rich multilingual stories, media asset attachments (logos, hero banners), brand landing page routing, and primary/collaborative roles without complex secondary tables.
 - **Complete Monolithic Merger into `rustok-product`:** Rejected because brands possess independent marketing lifecycles (landing hubs `/brands/:slug`, alphabetical brand directories, and future non-product integrations such as blog posts, sponsorships, and distributor profiles) that should not inflate the core product catalog aggregate.
 - **Brand-owned Product Link (Status Quo):** Rejected due to lack of foreign key cascading, inability to prevent orphaned records upon product deletion, and violation of the aggregate root pattern where the Product aggregate must control its own attributes and relations.
+
+## Implementation status note (2026-12-23)
+
+The native Product write path now checks Brand through the storage-neutral
+`BrandReferenceReadPort<Tx>` in the Product transaction, rather than relying on
+a detached directory lookup. Brand applies the same active tenant predicate
+as its existing read API and takes a shared row/write fence until commit.
+Empty associations require no capability. Brand lifecycle create/update/delete facts are published atomically through the
+sealed event family. The tenant and optional actor are envelope fields; the
+payload is Brand-owned identity (and slug for create/update). Required
+BrandDeleted delivery refuses ACK without a selected native Product authority.
+Product cleans matching tenant links in bounded transactions, under the existing
+Product lock. It retains an existing primary or promotes the surviving link with
+lowest position and UUID, advances the document revision, and uses the normal
+ProductUpdated event and durable Index refresh ledger. A retry finds no removed
+link and emits no second revision. The current buyer Brand filter reads Product
+owner membership validated against active Brand; Index does not yet carry a
+separate materialized Brand-ID/name facet, so no such projection is claimed.
+Legacy dangling-link remediation and remote Product lifecycle remain open.
 
 ## Verification
 

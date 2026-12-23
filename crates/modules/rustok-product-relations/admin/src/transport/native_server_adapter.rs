@@ -129,7 +129,13 @@ async fn product_relations_command_native(
 
         ensure_tenant(&auth, &tenant, Permission::PRODUCTS_UPDATE)?;
 
-        let service = ProductRelationService::new(runtime.db_clone());
+        let service = ProductRelationService::new(runtime.db_clone()).with_product_reference_port(
+            runtime
+                .shared_get::<Option<
+                    std::sync::Arc<rustok_product_relations::NativeProductStructuralReferencePort>,
+                >>()
+                .flatten(),
+        );
 
         match command {
             ProductRelationsAdminCommand::Add { draft } => {

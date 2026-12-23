@@ -126,15 +126,20 @@ ${includeServerEndpoint ? '#[server(prefix = "/api/fn", endpoint = "bad")] async
 `;
 }
 
-function nativeAdapterSource({ panicHostContext = false } = {}) {
+function nativeAdapterSource({ panicHostContext = false, implicitSchemaOwner = false } = {}) {
   return `
 use leptos::prelude::*;
-use rustok_product::{ProductCatalogSchemaService, ProductPublicError};
+use rustok_product::ProductPublicError;
+use rustok_product_ports::{ProductCatalogSchemaReadPort, ProductCatalogSchemaWritePort};
+fn schema_read_port(host: &rustok_api::HostRuntimeContext) { host.shared_get::<rustok_product::ProductCatalogReadRuntime>().schema_read_port(); }
+fn schema_write_port(host: &rustok_api::HostRuntimeContext) { host.shared_get::<rustok_product::ProductCatalogCommandRuntime>().schema_write_port(); }
+fn read_form() { schema_read_port(&host)?.read_effective_form(); }
+fn write_form() { let _service = schema_write_port(&host)?.as_ref(); }
+
 ${panicHostContext
   ? "expect_context::<rustok_api::HostRuntimeContext>();"
   : "use_context::<rustok_api::HostRuntimeContext>();"}
-shared_get::<rustok_core::events::TransactionalEventBus>();
-runtime_ctx.db_clone();
+${implicitSchemaOwner ? "ProductCatalogSchemaService::new();" : ""}
 let _safe = ProductPublicError::internal();
 if auth.tenant_id != tenant.id {}
 
@@ -144,37 +149,37 @@ pub async fn save_product_attribute_values(locale: String) {}
 pub async fn clear_detached_product_attribute_values(locale: String) {}
 
 #[server(prefix = "/api/fn", endpoint = "product/admin/attributes")]
-async fn product_admin_attributes_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; let _auth = leptos_axum::extract::<rustok_api::AuthContext>; let _tenant = leptos_axum::extract::<rustok_api::TenantContext>; }
+async fn product_admin_attributes_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; let _auth = leptos_axum::extract::<rustok_api::AuthContext>; let _tenant = leptos_axum::extract::<rustok_api::TenantContext>; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/categories")]
-async fn product_admin_categories_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_categories_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/attribute-schemas")]
-async fn product_admin_attribute_schemas_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_attribute_schemas_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/effective-form")]
-async fn product_admin_effective_form_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_effective_form_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/attribute-values")]
-async fn product_admin_attribute_values_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_attribute_values_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/save-attribute-values")]
-async fn product_admin_save_attribute_values_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_save_attribute_values_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/clear-detached-attribute-values")]
-async fn product_admin_clear_detached_attribute_values_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_clear_detached_attribute_values_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/create-attribute")]
-async fn product_admin_create_attribute_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_create_attribute_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/create-attribute-option")]
-async fn product_admin_create_attribute_option_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_create_attribute_option_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/create-category")]
-async fn product_admin_create_category_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_create_category_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/create-attribute-schema")]
-async fn product_admin_create_schema_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_create_schema_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/create-schema-group")]
-async fn product_admin_create_schema_group_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_create_schema_group_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/create-category-group")]
-async fn product_admin_create_category_group_native(tenant_id: String, locale: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_create_category_group_native(tenant_id: String, locale: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/set-category-schema-mode")]
-async fn product_admin_set_category_schema_mode_native(tenant_id: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_set_category_schema_mode_native(tenant_id: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/bind-schema-attribute")]
-async fn product_admin_bind_schema_attribute_native(tenant_id: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_bind_schema_attribute_native(tenant_id: String) { let _service = schema_read_port(&host)?; }
 #[server(prefix = "/api/fn", endpoint = "product/admin/bind-category-attribute")]
-async fn product_admin_bind_category_attribute_native(tenant_id: String) { let _service = ProductCatalogSchemaService::new; }
+async fn product_admin_bind_category_attribute_native(tenant_id: String) { let _service = schema_read_port(&host)?; }
 `;
 }
 
@@ -188,7 +193,7 @@ async fn product_admin_catalog_list_native() {
   ${panicHostContext
     ? "expect_context::<rustok_api::HostRuntimeContext>();"
     : "use_context::<rustok_api::HostRuntimeContext>();"}
-  shared_get::<rustok_core::events::TransactionalEventBus>();
+  shared_get::<Option<std::sync::Arc<dyn ProductCatalogReadPort>>>().flatten();
   let _safe = ProductPublicError::internal();
   if auth.tenant_id != tenant.id {}
 }
@@ -505,6 +510,18 @@ test("product admin boundary verifier rejects catalog locale fallback in GraphQL
     const result = runVerifier(root);
     assert.notEqual(result.status, 0, "Expected catalog locale fallback fixture to fail");
     assert.match(result.stderr, /must not invent optional\/fallback locale/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test("native schema adapter cannot silently construct an unselected owner", () => {
+  const root = withFixture({ implicitSchemaOwner: true });
+  try {
+    const result = runVerifier(root);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /schema requests must never construct a local owner service/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

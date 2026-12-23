@@ -263,6 +263,14 @@ The original source change recorded six family definitions without execution.
 The current digest includes the Inventory source family.
 [Digest admission](docs/event-contract-digest-admission.md#localized-record-index-refresh-admission).
 
+## Brand lifecycle (2026-12-23)
+
+The sealed v1 `BrandLifecycleEvent` family publishes `brand.created`,
+`brand.updated` and `brand.deleted`. Tenant and actor are envelope-scoped;
+create/update carry Brand UUID and slug, delete carries the UUID alone.
+Deletion requires module acknowledgement; missing Product lifecycle authority
+or a failed cleanup refuses settlement. Create/update are ordinary owner facts.
+
 ## Taxonomy Category Media detachment (2026-12-15; source only)
 
 The sealed `taxonomy.category_media.detached` v1 contract contains only the

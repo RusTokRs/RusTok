@@ -760,11 +760,11 @@ fn install_selected_notification_sources(
     Ok(())
 }
 
-/// Translation is a read/write capability pair. A deployment-selected remote
-/// owner (including a mixed local/remote profile) must never gain a hidden local
+/// Select native Product-owned background capabilities (translation and Brand
+/// lifecycle). A remote owner or mixed profile must never gain a hidden local
 /// mutation or read path merely because the Product crate is linked.
 #[cfg(feature = "mod-product")]
-fn install_selected_product_translation_targets(
+fn install_selected_product_owner_extensions(
     runtime_ctx: &ServerRuntimeContext,
     extensions: &mut ModuleRuntimeExtensions,
 ) -> Result<()> {
@@ -794,6 +794,9 @@ fn install_selected_product_translation_targets(
             crate::services::event_bus::transactional_event_bus_from_context(runtime_ctx),
         )
     });
+    // Bind cleanup to the actual selected native command owner; a remote
+    // Product profile must not silently mutate the local Product storage.
+    command.register_brand_lifecycle_authority(extensions);
     command
         .register_translation_target_providers(&read, extensions)
         .map_err(|error| {
@@ -1333,7 +1336,7 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "mod-product")]
     if registry.contains("product") && !settings.runtime.is_registry_only() {
-        install_selected_product_translation_targets(&runtime_ctx, &mut extensions)?;
+        install_selected_product_owner_extensions(&runtime_ctx, &mut extensions)?;
     }
 
     if registry.contains("channel") {

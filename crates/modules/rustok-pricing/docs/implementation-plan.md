@@ -43,14 +43,31 @@ pairs, not a deployment recipe; Automation/Workflow are excluded from the
 reviewed slice. The remaining Pricing strict blocker is its service-only
 Channel runtime. No new transport or cross-database write claim.
 
-497 scoped owner tests passed (99 Pricing, 334 Product and 64 Product ports,
-two preexisting Product ignores); 10 Pricing public runtime integration cases
-passed. The eight moved identity-validation cases are counted once.
-The selected external fixture executes without either Product runtime
-construction or Product tables, and refuses an external write. FBA table
-guard and five inventory tests passed; selected Product/Pricing source guard
-17/17 and Product runtime-composition guard 7/7. Mounted API, consumer and
-separate-process execution are recorded separately from owner tests.
+Final local verification after the cutover and merge `8285174345`: 497
+scoped owner tests (99 Pricing, 334 Product and 64 Product ports; two
+preexisting Product cases ignored), 10 Pricing public runtime, 100 Commerce
+Pricing, 123 Commerce Catalog, 31 Pricing GraphQL and 51 Pricing Admin
+SSR tests passed (812 executed Rust cases in total; unrelated GraphQL
+cases filtered out). The eight moved identity-validation cases are counted
+once. The selected external fixture executes without Product runtime
+construction or Product tables, and refuses an external write. Native
+tenant-mismatched preview refuses without exposing a price. Five stale
+transport assertions were aligned to the existing safe owner/GraphQL error
+copy and rerun; Admin preview explicitly checks that private cause text is
+not returned. Strict Clippy passed after removing an unnecessary test clone.
+
+The Commerce server and all four affected SSR libraries compiled, Commerce,
+Distribution and Pricing Admin test targets type-checked (including the
+native PostgreSQL named-quote and Index baseline targets), and the standalone
+Pricing service and separate-process storefront test target compiled. The
+ecommerce-schema smoke target compiled with the explicit checkout schema and
+Commerce/owner server features. No PostgreSQL execution: the isolated database URL was not configured. FBA
+table guard and five inventory tests passed; selected Product/Pricing source
+guard 17/17, Product runtime-composition guard 7/7 and current public
+error-safety v2 guard 78/78. The older historical
+`verify-pricing-owner-port-error-safety.mjs` still refers to removed monolithic
+source paths; the current v2 verifier checks the split source. This is not
+installed-host or separate-process runtime acceptance.
 
 ## Selected Product SKU commands and catalog-price revision — 2026-12-23
 

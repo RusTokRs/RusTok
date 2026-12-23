@@ -9,6 +9,283 @@ For product options, start with the [catalog vocabulary](../README.md#attributes
 and follow [Variant axis delivery](#variant-axis-delivery). The dated reviews below
 record separate work with their own scope and evidence.
 
+## Cross-owner public contract inventory — 2026-12-23 (CodeGraph audit)
+
+Reviewed base `abf061b9e1`. This is a boundary audit and an open migration
+queue, not certification of Product business logic, UI parity or detached
+deployment. Automation/Workflow are excluded from behavioral review. Refresh
+the graph and compare the actual selected feature profiles before each cutover.
+
+### Evidence and coverage
+
+- Existing CodeGraph index synchronized 243 changed files. It reports 11,272
+  files, 263,676 nodes and 1,029,816 edges, with 929,663 unresolved references
+  across the repository. Exact callers were checked after synchronization.
+  A cross-boundary Rust edge export produced 9,267 candidates; common method
+  names, trait dispatch, inline tests and inferred imports produce false
+  edges. Do **not** treat that count as dependency pairs. Each finding below
+  is corroborated by a concrete source path or a declared owner contract.
+- At the audit base, compare locked Cargo metadata for **all workspace packages**,
+  not just the native-owner FBA rows: 14 other packages declared a normal/build dependency
+  on Product runtime. Four are native domain owners (Commerce, Marketplace
+  Listing, Product Bundles, Product Relations); three are host/schema
+  composition (server, Distribution, migrations); the remaining seven are
+  native SSR UI packages (Inventory Admin, Pricing Admin, Product Admin,
+  Cart Storefront, Pricing Storefront, Order Storefront, Product Storefront).
+  Product Admin/Storefront are the same owner's UI, not two foreign domain
+  owners. Pricing and Inventory domain roots import Product ports only.
+- Product's declared outbound runtime edges are Flex and Events. Flex is
+  **migration-only** (workspace defaults disabled); Events is **service-only**.
+  Public direct ports: Channel, Flex, Media, Pricing, Search, Taxonomy.
+  Product's package requirement on Taxonomy is not a Cargo runtime import.
+- Cross-check real calls, direct foreign-table SQL, owner DTO/trait definitions
+  outside `ports/`, raw reference helpers, runtime fallback construction,
+  cross-owner foreign keys, lifecycle events and ADR obligations. In particular,
+  a **missing** dependency such as Brand validation cannot appear in a Cargo
+  dependency graph. CodeGraph misses dynamic dispatch and SQL-built edges;
+  source and manifest review supplement it, not the reverse.
+
+### Schema, Media and Shipping Profile contract cutover (2026-12-23)
+
+- Five existing interfaces are now declared in the pure Product ports package, with
+  the same wire shapes and receipt-key namespace. Lifecycle SQL uses private
+  owner row projections mapped into the public DTOs; ORM derives are absent from
+  the public declarations. Owner validation, receipt admission, SQL, and Media
+  maintenance behavior remain in the runtime.
+- Commerce now imports Product ports as a normal optional server dependency.
+  Its mounted GraphQL schema operations, admin Media maintenance and Shipping
+  Profile implementation use those declarations directly. Product Admin native
+  schema handlers resolve the selected read/write capabilities from host runtime
+  composition and fail closed if absent, even if a Taxonomy factory exists.
+- Existing index caller trace: `service_from_context` → `native_context` →
+  17 handlers; the trace was stale after editing and was checked against current
+  source. No full graph rebuild or claim of independently deployed schema RPCs.
+  Category image command, direct pure host publication for arbitrary independent
+  consumers, Taxonomy native transaction contract, and storefront fallbacks
+  remain separate. Full reviewed inventory: 59 public pairs, 60 runtime pairs;
+  20/27 strict package layout from previous check, unchanged scope.
+- Verification: default native server library (including SSR) compiled in 4m07s.
+  Product lib: 334 passed, two opt-in tests ignored. Product ports lib: 67 passed,
+  including the original caller-key digest golden vector, bounded JSON precision
+  and strict lifecycle DTO serialization. Product Admin SSR lib: 179 passed
+  (including missing selected schema provider with a Taxonomy factory), three
+  existing UI source-string tests failed on unchanged files:
+  `catalog_quick_and_bulk_actions_share_the_durable_serial_dispatch`,
+  `media_recovery_is_mounted_before_the_document_lock_and_fences_settlement`,
+  and `mounted_document_save_and_retry_share_immutable_owner_gateway`. The
+  expected literals were absent on the pre-change HEAD as well. 94 source
+  mutation tests passed, one older catalog schema fixture failed on its
+  existing transaction-source marker. Updated targeted schema read/write,
+  lifecycle, attribute validation, Shipping Profile, Media retention, Admin
+  boundary and receipt guards passed; older broad catalog/media-price/Taxonomy
+  source checks still report unrelated pre-existing marker drift. No full
+  workspace test, PostgreSQL execution or browser runtime proof is claimed.
+  Base and gRPC-client Product ports normal/build Cargo graphs are free of
+  Product runtime and ORM/SQLx. Architecture table and staged remediation gate
+  passed.
+
+
+### Mounted Cart, Pricing and Product Storefront selection (2026-12-23)
+
+- Existing CodeGraph caller queries on the audit index found eight Pricing
+  Admin callers of `product_read_runtime` and five Product Storefront callers
+  of its same-named helper. The index is stale after changes; current source
+  confirms all five production embedded Product fallback constructors in the
+  four native UI packages are gone. The remaining constructors in Pricing
+  Admin are deliberate owner test fixtures.
+- The host publishes explicit optional pure Product read and schema-read
+  capabilities, the selected Product pricing proof bundle, selected Pricing
+  read and Inventory availability ports. None is authoritative, not a reason
+  to rebuild an embedded owner. A synthesized Pricing read port remains only
+  in its optional output slot; the legacy bare Arc remains an explicit input.
+  Commerce mounted checkout/REST/GraphQL honor present None, preserving
+  detached explicit-port compatibility when the optional slot is absent.
+- Cart creates one workflow from those selected ports for add and decrement
+  (quantity-one removal still needs only the selected Cart owner).
+  Inventory checkout uses the same durable storage and event bus while
+  synthesizing its Product-dependent binding per host, not retaining a stale
+  Product selection from an earlier host. Explicit server-owned Inventory
+  runtime is preserved.
+- Pricing Admin uses the explicitly selected pricing proof bundle, including
+  native write/revision participants only when present. Pricing Storefront
+  and Product buyer quote/recommendation pricing use the selected Pricing
+  reader. Product Storefront catalog read/schema/facet paths use pure
+  contracts; the existing same-owner runtime remains for decorated detail
+  and selected catalog-list execution. Missing deployment Product binding
+  refuses all native buyer entry points after request/Channel admission.
+- Locked metadata: other workspace packages with normal/build Product-runtime imports
+  decreased from ten to seven (Cart Storefront, Pricing Admin, Pricing
+  Storefront removed). Cart Storefront also imports Inventory ports rather
+  than the Inventory owner. Pricing Admin tests retain Product as a dev fixture.
+  The domain-owner inventory remains 59 public / 60 runtime pairs
+  (reviewed), because these are UI package edges. The canonical table matches
+  locked metadata. No claim that Commerce's transitive runtime graph is gone.
+- Native default server library and SSR compiled with locked metadata (2m31s).
+  Five targeted source guards plus checkout execution admission and shipping
+  transport parity passed. All 18 source mutation regressions passed, including
+  explicit None refusing a legacy bare Pricing provider. The older native
+  checkout catalog source guard expects `CheckoutPlanBuilder::new`, absent
+  in the unchanged staged checkout implementation. The architecture table and
+  staged remediation gate passed. The focused server host-composition test
+  command was interrupted during cold test-profile dependency compilation
+  (exit 130), before any host tests executed, to avoid spending the remainder
+  of this slice on a full default server test build. No additional Cargo
+  process remains; built dependencies stay in the primary target for reuse.
+  New host-selection, Cart absence and Pricing Admin absence regressions are
+  authored, not executed. No host or browser runtime result is claimed.
+
+
+### Open work (rank by risk and actual consumption, not by import count)
+
+| Priority / direction | Concrete operation and evidence | Public contract migration / acceptance |
+| --- | --- | --- |
+| **P0 Product ↔ Brand (native admission and lifecycle implemented)** | [Brand ADR](../../../../DECISIONS/2026-11-04-hybrid-brand-catalog-and-product-binding.md#2-rustok-product-owns-product-to-brand-bindings) requires selected tenant-active Brand validation before assignment and `BrandDeleted` cleanup. On the audit base, CodeGraph identified `sync_product_brands_in_tx` as called by `create_product` and `update_product` ([commands.rs:296,709,1196](../src/services/catalog/commands.rs)); it checked not-nil, duplicates and primary only, inserting `brand_id` without a Brand read. `product_brands` has Product FK but not Brand FK ([migration](../src/migrations/m20261104_000039_create_product_brands.rs)). CodeGraph's only actual `BrandReadPort::validate_brand_ids` caller is the Commerce storefront **filter**, constructing BrandService locally ([product_catalog.rs:205](../../rustok-commerce/src/graphql/product_catalog.rs)), not Product owner write. [On the audit base, Brand deletion](../../rustok-brand/src/services/brand/commands.rs#L224) deleted and committed without a BrandDeleted publication; no matching consumer/event was found. | Native slice publishes the storage-free [Brand reference read](../../rustok-brand/ports/src/lib.rs) and explicitly selects it inside Product owner composition without a hard deployment cycle. Every link write now invokes admission in the same transaction, before replacing links (Brand requires Product today; empty association lists remain valid when Brand is absent). Native admission rejects foreign, missing, inactive and unavailable providers before new assignment. Sealed BrandDeleted delivery is required; selected Product handles it in bounded native transactions, removes only matching tenant links, preserves or deterministically promotes primary, advances Product revision and publishes normal ProductUpdated/Index refresh. Replay finds no link and emits no extra revision. The existing `catalog_service_handles_product_brands_lifecycle` test **passed 1/1** on the audit base ([fixture](../tests/product_brands.rs#L544)): it creates random Brand UUIDs without a Brand table/provider and explicitly expects persistence. That is reproduction of the missing admission, not validation success. The obsolete positive fixture has been replaced with the real selected Brand authority. Legacy invalid associations and remote lifecycle remain unverified; current Brand filter uses Product owner membership rather than a materialized Brand facet. Also resolve Brand's separate category identity policy: [assign_brand_category](../../rustok-brand/src/services/brand/commands.rs#L268) checks a nonnil category UUID but no selected category authority. Determine whether the reference is canonical Taxonomy or Product category before publishing the relevant port. |
+| **P0 Inventory Admin → Product / Product Admin owner UI (native bypass removed)** | CodeGraph: `product_catalog_service_from_context` → `inventory_products_native` and `inventory_product_native` ([native_server_adapter.rs:301,626,694](../../rustok-inventory/admin/src/transport/native_server_adapter.rs)). Each constructs `CatalogService::new` and calls owner list/detail instead of the selected runtime. Product Admin list and facets likewise construct CatalogService ([admin_catalog_native.rs:281,456](../admin/src/transport/admin_catalog_native.rs)), despite existing owner ports. | Host publishes the selected pure ProductCatalogReadPort binding (or explicit absence). Inventory Admin now uses only Product ports for list/detail, scopes auth tenant/locale and validates returned detail tenant and ID; Product Admin list/facets reuse the same selected port. No local CatalogService fallback. Both preserve existing permission gates and safe provider errors. Broader native/GraphQL behavior and external runtime parity remain unverified until executed. |
+| **P1 Product Bundles → Product (native structural proof implemented)** | Audit-base CodeGraph: `validate_product_ref_in_tx` calls `product_exists_in_tx`; `validate_variant_ref_in_tx` calls `variant_parent_in_tx` ([bundle_service.rs:60-114](../../rustok-product-bundles/src/services/bundle_service.rs)). Both formerly imported Product runtime's SQL helpers. These are owner reference proofs, not Product merchandising reads. | Selected storage-neutral [ProductStructuralReferencePort](../ports/src/structural_reference.rs) verifies exact Product/tenant and SKU parent in the borrowed Bundle transaction. Composite FKs remain the native concurrent deletion fence; Bundle does not acquire inverse Product locks. Absent/malformed proof refuses new links; receipt replay bypasses live authority. Existing FK-driven lifecycle reconciliation remains open. |
+| **P1 Product Relations → Product (native proof implemented) / Pricing (open)** | Audit-base CodeGraph: `create_relation_in_tx` calls `product_exists_in_tx`; `lock_product_for_update` calls `lock_product_reference_in_tx` ([relation_service.rs:53,224](../../rustok-product-relations/src/services/relation_service.rs)); reload after source lock serializes update/delete/reorder. [Storefront recommendations](../../rustok-product-relations/src/storefront.rs) already use ProductCatalogReadPort/DTOs via runtime reexports, but quote via PricingReadPort from the Pricing owner root. | Shares the native structural reference port. Source Product lock/reload and nonlocking target proof preserve reciprocal relation inserts, group ordering and receipts. Pure Product DTOs/read traits in storefront. Pricing quote trait still declared in Pricing runtime; native FK cascade lifecycle reconciliation remains open. |
+| **P1 Marketplace Listing → Product (exact identity + activation admission implemented)** | Audit-base CodeGraph: `create_listing_replay_safe` calls the **existing public** `ProductCatalogReadPort::read_variant_product_projection` ([replay_safe_commands.rs:97](../../rustok-marketplace-listing/src/replay_safe_commands.rs)); service and DTO reexports use Product root. The create path passes `product.id` into its receipt-bound insert without checking returned tenant or exact requested SKU/parent; the later publication/reactivation path revalidates Seller and terms, not Product. Listing master IDs have no Product FK. Buyer shadow comparison separately consumes Product-admitted candidate pairs. | Selected pure ProductVariantIdentityReadPort and exact response validator admit one tenant/SKU/parent. Fresh publish/reactivate rechecks the previously stored exact pair. Missing or malformed proof fails closed, completed receipt replay remains independent. Listing has no native Product FK and the identity read is not distributed transaction proof; seller runtime and Product delete/unpublish invalidation/serving policy remain open. |
+| **P1 Commerce/Product UI → Product schema (portable/selected; category image open)** | CodeGraph finds Commerce `product_schema_read_port` ([graphql/query.rs:113](../../rustok-commerce/src/graphql/query.rs)) and `product_schema_write_port` ([graphql/mutations/catalog.rs:258](../../rustok-commerce/src/graphql/mutations/catalog.rs)); Product attribute lifecycle native UI also consumes them. `ProductCatalogSchemaReadPort` / `ProductCatalogSchemaWritePort` were declared only in runtime adapters on the audit base; now published in [Product ports](../ports/src/schema.rs). Audit-base requests/results and GraphQL bindings referenced `services::*` types; those call sites now import the pure declarations. Separate category-image helper is called directly from [Commerce GraphQL](../../rustok-commerce/src/graphql/category_image_admin.rs). | Publish existing schema DTOs and typed operations (attribute definitions/options/lifecycle, category directory/move/copy/SEO, schemas/groups/bindings, effective forms and Product/SKU attribute values); keep receipts, revisions, validation, owner persistence and Taxonomy/Media composition inside Product. Use selected read/write capability for category image or a narrow typed image operation with Taxonomy revision and owner admission. Test stale revision, missing attached schema, exact locale, rollback, native/GraphQL parity. Do not claim remote schema operations that are not published on a transport.  CodeGraph on the existing index reported 17 callers of the former local `native_context` owner constructor; current source cross-check confirms six read handlers and eleven write handlers now select the existing owner ports. The effective-form projection is no longer assembled by the client-side native adapter. No implicit SchemaService. |
+| **P1 Product ↔ Commerce shipping profiles; Product ↔ Media (published contracts)** | [ProductShippingProfilePort](../ports/src/shipping_profile.rs) is an existing selected, transport-neutral read contract implemented by [Commerce ShippingProfileService](../../rustok-commerce/src/services/shipping_profile.rs#L590), now published in Product ports. [ProductMediaReferencePort](../ports/src/media.rs) is implemented by the server adapter (retain/release/lookup/list); [ProductMediaMaintenancePort](../ports/src/media.rs) is used by [Commerce admin REST](../../rustok-commerce/src/controllers/admin/product_media.rs#L72). CodeGraph confirms the type consumers. | Publish the existing pure declarations and their DTOs; host composes owner implementations, including bounded retention/release. Preserve Product receipt ordering, idempotency, tenant/deadline, fail-closed missing shipping/media authority, detached compatibility and the same-owner maintenance binding. Test image retain/release/cleanup, media failure, explicit shipping-profile slug not found, and replay. |
+| **P1 Product ↔ Taxonomy native transaction** | Portable term names and hierarchy reads already migrated. The remaining [ProductTaxonomyPort](../src/ports/taxonomy.rs) still borrows DatabaseTransaction and CommerceError; category copy/move DTOs have moved to Product ports. CodeGraph confirms [Distribution adapter](../../rustok-distribution/src/product_taxonomy_port.rs#L256) and Product read/write consumers. | Move declaration/types to Product ports with generic borrowed transaction/connection and typed domain+host errors as in Pricing/Inventory. Preserve existing Taxonomy native lock/order/revision, tag writes and same-snapshot name resolution; no remote transaction substitution. Test actual category copy/move/reorder and failure rollback across both owners. |
+| **P1 Mounted native host selection (UI fallback cutover implemented) / Commerce compatibility (open)** | Cart native [buyer add](../../rustok-cart/storefront/src/transport/buyer_native.rs#L235) and [decrement](../../rustok-cart/storefront/src/transport/native_server_adapter_ssr.rs#L281), [Pricing Storefront](../../rustok-pricing/storefront/src/transport/native_server_adapter.rs#L386), [Pricing Admin](../../rustok-pricing/admin/src/transport/native_server_adapter/context.rs#L128), [Product Storefront](../storefront/src/transport/native_server_adapter.rs#L633) constructed embedded Product when runtime registration was missing on the audit base. All five fallback constructors are removed. Cart selects public Product, Pricing and Inventory capabilities; Pricing Admin selects Product read/proof bindings; Pricing Storefront and Product Storefront use selected read capabilities and fail closed on absence. Order Storefront requires a selected runtime, but consumes its concrete carrier. Commerce [REST](../../rustok-commerce/src/controllers/mod.rs#L140) and [GraphQL compatibility](../../rustok-commerce/src/graphql_runtime.rs#L439) compose embedded baselines; separate [JournaledCheckoutService](../../rustok-commerce/src/services/journaled_checkout.rs#L112) constructs CatalogService. No current mounted caller of that last compatibility service was identified. | Use explicit host-selected narrow port carriers (Pricing already has the pattern). Distinguish mounted host absence/owner disabled from an explicitly detached embedded test profile. Never select a local owner after a chosen provider fails. Retain composition roots in server/Distribution rather than removing their legitimate owner imports. Review Commerce's runtime reexported DTOs and public error mapping; leave implementation/ORM errors inside Product. Do not require a separate package or publish unused compatibility APIs. |
+| **P2 Product deletion → Bundles / Relations / Commerce collections** | Product commands explicitly clean Inventory and Pricing, then delete Product/SKU and emit ProductDeleted/VariantDeleted ([commands.rs:1507,2194](../src/services/catalog/commands.rs)). However DB cascades also silently mutate foreign owner rows: [Bundle owner/item Product+SKU FKs](../../rustok-product-bundles/src/migrations/m20261017_000004_enforce_bundle_tenant_integrity.rs), [Relations source and target FKs](../../rustok-product-relations/src/migrations/m20260921_000002_enforce_product_foreign_keys.rs), [Commerce collection/category-product links](../../rustok-commerce/src/migrations/m20250130_000017_create_commerce_collections.rs). Those lifecycle edges are not Cargo dependencies or normal call edges. | Preserve native FK integrity today; first verify required Bundle/Relation/Collection owner invariants on Product/SKU deletion, unpublication and replay (including affected surviving bundles, revisions/events and Index refresh). Where an explicit owner action is needed, use native transaction participant or durable idempotent owner event, depending on invariant. Do not remove constraints or claim cross-database atomicity just to satisfy FBA. |
+| **P2 Product → Flex migration; Product → Events service** | Product's Flex direct dependency is a `migrations` feature (workspace default disabled); [cache-generation migration](../src/migrations/m20260716_000002_add_product_field_cache_generation_trigger.rs) calls Flex schema helpers, no ordinary Flex runtime calls found. Product donor reads its owned `product_field_definitions` in the shared native write snapshot; selected Flex read/projection already exists. Product standalone [service.rs:291](../src/bin/service.rs#L291) calls Events `database_publisher`; ordinary server code uses the host TransactionalEventBus. | Separate migration-owned schema prerequisite/helper from runtime classification, preserving historical migration identity, shared generation trigger and atomic receipts; do not replace borrowed donor schema snapshot with unrelated remote read. Move standalone Events provider selection to explicit composition/published transport factory, keep actual transactional delivery semantics. Both edges still block Product's strict layout; no new ordinary Product→Flex or Product→Events domain API is required. |
+| **P2 Product ↔ Search/Index native composition** | Distribution [named search](../../rustok-distribution/src/product_search.rs#L64) receives Arc<CatalogService> and calls native candidate admission and channel copy projection; [axis-filter helper](../../rustok-distribution/src/product_index/attribute_terms.rs#L49) uses concrete CatalogService for owner category resolution. Product [search source factory](../src/search_projection.rs) uses selected Product catalog with Search embedded ports. `ProductStorefrontCatalogListPort` and `ProductStorefrontStockHydrator` are pure host binding traits in runtime, with real Distribution and server implementations. | Preserve trusted Product-owned SQL definitions in Distribution native composition as in Pricing/Inventory fences. Where Distribution calls owner business operations directly, publish selected native snapshot/axis/copy contract with generic handle and owner facts; keep one borrowed snapshot, exact locale/tenant/channel/EAV/revision evidence. Move pure list/stock binding types (and carrier) to ports if consumers need them. Channel/Search embedded ports still have storage dependencies in their own packages, separate FBA work. Do not turn internal graph comparisons into storefront serving. |
+| **P3 Native comparison / unused legacy helpers** | [Commerce collection membership](../../rustok-commerce/src/collection_membership.rs#L162) joins Products; [Product tag membership](../src/tag_membership.rs#L83) joins Taxonomy terms. CodeGraph actual callers are respectively `exercise_dynamic` in federated_collections and `exercise` in federated_tag_filter PostgreSQL diagnostics only. [Commerce foundation title search](../../rustok-commerce-foundation/src/search.rs) references Product translation tables; CodeGraph found tests/reexports, no in-tree production caller. | Do not count these as active mounted consumer migrations or publish private SQL as a public DTO. If comparison becomes a supported operation, select Product/TAX native projection or upper composition, preserve exact shared snapshot and complete scope; otherwise keep explicitly non-serving or remove unused helper after impact review. |
+
+The nullable Product `seller_id` remains an opaque string identity used by
+cart/order/fulfillment, not necessarily the Marketplace Seller UUID. Clarify
+its owning identity and admission policy before adding a dependency; do not
+conflate it with Listing's UUID seller. Product's internal
+`ProductIndexRefreshEventFactory` has no verified external business consumer;
+it need not become a public port merely because it is a trait. AI Product
+runtime references identified outside its manifest are inline dev fixtures;
+the production adapter is composed at Distribution. Tenant/Taxonomy schema
+prerequisites and existing Inventory/Pricing native proof contracts must not
+be counted as newly discovered runtime dependencies.
+
+### Native Brand admission evidence (2026-12-23)
+
+- `cargo test --locked --offline -p rustok-product --test product_brands`: 2/2
+  passed. Native Product uses the real Brand owner migrated into the shared
+  test store. Unknown, foreign, inactive, missing and malformed providers
+  refuse create/update; rejected writes preserve existing links and revision.
+  A successful public command receipt replays its original snapshot with
+  Brand unavailable; explicit clearing still works without Brand.
+- `cargo test --locked --offline -p rustok-brand --lib --test brand`: 17
+  passed, one PostgreSQL-specific test ignored because its test URL is unset.
+  The latter now asserts the PostgreSQL shared-lock conflict with a concurrent
+  owner writer using NOWAIT; this lock behavior is authored, not executed.
+- `cargo check --locked --offline -p rustok-server --tests` passed, including
+  default embedded admin/storefront and compilation of the selected-provider
+  composition regression. The server test was not executed.
+- `cargo check --locked --offline -p rustok-product --features service --bin rustok-product-catalog-service`
+  passed; the standalone service remains fail-closed for nonempty Brand assignments
+  without a native Brand authority.
+- Refreshed CodeGraph: 14 changed source files, 574 indexed nodes. The two
+  callers of the only `sync_product_brands_in_tx` writer are create and update;
+  its mandatory call to `admit_product_brands_in_tx` is the single proof path.
+  Supplemented by source review because unresolved dynamic graph references
+  remain. This is a targeted closure check, not proof of all Brand lifecycle paths.
+- Strict FBA 20/27 reviewed packages; the new Brand package passes.
+  Normal/build dependency graph of the pure Brand package excludes SeaORM/SQLx
+  and the Product service graph excludes Brand runtime. Board and inventory
+  checks pass. No standalone remote Brand adapter is claimed. Native deletion lifecycle
+  was implemented in the following slice.
+
+### Native Brand lifecycle and selected admin read evidence (2026-12-23)
+
+- One targeted batch (`cargo test --locked --offline -p rustok-events -p rustok-brand
+  -p rustok-product --test canonical_contracts --test brand --test product_brands`)
+  passed 32 tests (16 contract, 14 Brand, 2 Product). The PostgreSQL fixture
+  remains ignored without its test URL. Actual SQLite Outbox rows prove
+  atomic lifecycle publication; absent writer rolls back create/update/delete.
+  Product consumes the committed BrandDeleted envelope through acknowledged
+  module delivery; absence of selected listener refuses ACK, mismatched tenant
+  does not mutate the Product, failed Product event publication rolls back
+  links/revision, replay produces no additional update, primary promotion and
+  final association removal are covered. The root event digests are unchanged;
+  the canonical generator updated registry/payload/envelope digests.
+- Inventory Admin list/detail and Product Admin list/facets share the selected
+  public ProductCatalogReadPort. Inventory Admin has no direct Product runtime
+  manifest edge; detail checks exact response tenant and Product ID, both
+  screens keep tenant admission and actual permissions. Missing/disabled owner
+  does not create a local catalog. Host-level external binding and deselection
+  regression authored (not executed). Default embedded server library
+  `cargo check --offline -p rustok-server --lib` passed, including Brand,
+  Inventory and Product Admin SSR compilation. Inventory Admin's 10
+  source-boundary tests passed, and its SSR normal/build Cargo tree contains
+  no `rustok-product` runtime. Broader SSR/browser behavior and external
+  transport parity are not claimed.
+- Product admin boundary source guard passed; the reviewed FBA table matches
+  locked metadata. Across the old admin/facet/control source test suites,
+  56/61 cases passed; remaining five are stale cap/selection expectations and
+  Next extensionless pagination-import harness failures in unchanged sources.
+  The broader legacy source guards still report unrelated stale markers;
+  this change updates only the selected-read boundary checks.
+
+### Native structural + Listing identity evidence (2026-12-23)
+
+- Original CodeGraph caller paths reconfirmed from the audit-base index; source
+  review and locked Cargo metadata verify the replacements without treating a
+  stale graph as proof. Only the Product owner retains its internal SQL
+  existence and source lock helpers. Three normal/build runtime links targeting
+  Product become public ports links: Bundles, Relations and Marketplace Listing.
+  Current all-workspace locked metadata reports ten non-Product packages with
+  normal/build Product runtime declarations; only Commerce is another native
+  domain owner. The others are host/schema composition or native SSR UI. The
+  original audit counted 14, including since-migrated Inventory Admin.
+- The selected generic [ProductStructuralReferencePort](../ports/src/structural_reference.rs)
+  carries exact Product/tenant and SKU-parent identifiers with borrowed native
+  transaction + typed storage error. Bundles uses nonlocking proof and retains
+  its composite FK checks; Relations acquires source Product NO KEY UPDATE,
+  reloads the relation, and checks target identity without taking a second source
+  lock. The receipt protocol remains owner-local. No distributed transaction is
+  implied, and hidden FK cascade effects remain separate lifecycle work.
+- Marketplace admission reads only one selected ProductVariantIdentityReadPort
+  identity (not a full Product document). Both create and fresh activation
+  require exact owner response; activation checks the previously saved parent.
+  Completed receipts replay before dependency IO. Product buyer visibility/
+  deletion invalidation and the Seller owner runtime remain separate.
+- Combined `cargo test --offline -p rustok-product-bundles -p rustok-product-relations
+  -p rustok-marketplace-listing --lib --test bundle_service_tests --test relation_service_tests`:
+  55 passed, six PostgreSQL-specific tests ignored without disposable stores.
+  New cases prove missing/malformed selected reference refusal with real local
+  owner rows present, Bundle/Relation receipt replay without the owner,
+  exact Listing identity and absent/wrong provider. Existing owner invariants,
+  reorder, migration, storefront quote and receipt rollback passed.
+- Default embedded server library including native SSR packages compiled with
+  `cargo check --locked --offline -p rustok-server --lib`. Normal/build Cargo
+  trees for Bundles, Relations and Marketplace Listing contain no Product
+  runtime; actual Product owner test dependencies are dev-only.
+- Native receipt source contract guard passed and its 51 mutation tests passed;
+  Marketplace Listing boundary and admin FFA source guards passed. Locked board
+  now 58 public and 60 runtime import pairs in the reviewed scope; 20/27 strict
+  packages unchanged. Pricing quote and Buyer remote lifecycle remain open.
+
+### Completion gate for each row
+
+1. Identify every actual production call and injected provider; distinguish
+   owner-local helpers, published operations, UI/native composition, migration
+   dependencies and non-serving comparisons. Check normal/build graphs for
+   root **and service** features plus affected SSR host packages (dev edges
+   do not count).
+2. Verify the selected contract is in the owner public package and does not
+   import owner runtime or ORM. For native participants, retain the same
+   transaction/error type through generic handles; no remote atomicity claim.
+3. Trace read/command, missing/foreign/malformed/unavailable provider,
+   authorization, tenant/channel/locale, replay, revision/lock and error
+   behavior. Test via the real consumer, not just its mock owner.
+4. Trace foreign SQL, FK/trigger effects and event/outbox producer/consumer
+   lifecycle, including missing dependencies required by ADRs. For intentional
+   native SQL fences use the owner definition selected by system composition;
+   do not publish arbitrary SQL or count PostgreSQL compile as execution.
+5. Recheck actual Cargo/CodeGraph delta, table/registry/evidence and affected
+   native/SSR/service profiles; preserve external independent-repo/deployment
+   checks as separate gates. Generated consumers must use the same public
+   declarations without a foreign runtime dependency. Keep unchecked rows
+   open and re-run the boundary audit before declaring Product complete.
+
 ## Portable Pricing read bindings and identity validation — 2026-12-23
 
 The Product ports package owns the catalog-read execution profile,

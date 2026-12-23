@@ -288,21 +288,14 @@ async fn storefront_pricing_native(
         use leptos::prelude::expect_context;
         use rustok_api::HostRuntimeContext;
         use rustok_channel_ports::{
-            ActiveChannelSelectionPort, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM,
-            ChannelPublicOptionsReadPort,
+            CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort,
         };
-        use rustok_core::events::TransactionalEventBus;
         use rustok_pricing::{
-            InProcessPricingReadPort, PriceResolutionContext, PricingReadPort, PricingService,
-            ResolveProductPricesRequest, StorefrontProductPricingListRequest,
-            StorefrontProductPricingProjectionRequest,
+            PriceResolutionContext, PricingReadPort, ResolveProductPricesRequest,
+            StorefrontProductPricingListRequest, StorefrontProductPricingProjectionRequest,
         };
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
-        let event_bus = runtime_ctx
-            .shared_get::<TransactionalEventBus>()
-            .ok_or_else(|| map_runtime_dependency_error("TransactionalEventBus"))?;
-        let db = runtime_ctx.db_clone();
         let request_context = Some(
             leptos_axum::extract::<rustok_api::RequestContext>()
                 .await
@@ -374,28 +367,10 @@ async fn storefront_pricing_native(
             }
         });
 
-        let channel_runtime = runtime_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>();
-        let channel_selection = match channel_runtime.as_ref() {
-            Some(runtime) => runtime.active_selection(),
-            None => runtime_ctx.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>(),
-        };
-        let pricing_service = PricingService::new_with_product_catalog_read_runtime(
-            db.clone(),
-            event_bus.clone(),
-            runtime_ctx
-                .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-                .unwrap_or_else(|| {
-                    rustok_product::ProductCatalogReadRuntime::in_process(
-                        db.clone(),
-                        event_bus.clone(),
-                    )
-                }),
-        )
-        .with_channel_runtime(channel_runtime)
-        .with_region_read_port(runtime_ctx.shared_get::<rustok_pricing::PricingRegionReadPort>());
-        let pricing_read_port = InProcessPricingReadPort::from_service(
-            pricing_service.with_channel_selection(channel_selection),
-        );
+        let pricing_read_port = runtime_ctx
+            .shared_get::<Option<std::sync::Arc<dyn PricingReadPort>>>()
+            .flatten()
+            .ok_or_else(|| map_runtime_dependency_error("Selected PricingReadPort"))?;
         let trusted = request_context
             .as_ref()
             .ok_or_else(|| map_runtime_dependency_error("RequestContext"))?;
@@ -508,7 +483,7 @@ async fn storefront_pricing_native(
                 .read_storefront_product_pricing_projection(
                     detail_context,
                     StorefrontProductPricingProjectionRequest {
-                        subject: rustok_product::StorefrontProductProjectionSubject::Handle {
+                        subject: rustok_product_ports::StorefrontProductProjectionSubject::Handle {
                             handle,
                         },
                         fallback_locale: Some(tenant.default_locale.clone()),

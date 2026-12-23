@@ -84,14 +84,18 @@ fn product_admin_read_port_context(
     user_id: uuid::Uuid,
     locale: &str,
     request_context: &rustok_api::RequestContext,
+    permissions: &[rustok_api::Permission],
 ) -> PortContext {
-    let context = PortContext::new(
+    let mut context = PortContext::new(
         tenant_id.to_string(),
         PortActor::user(user_id.to_string()),
         locale.to_string(),
         request_context.correlation_id.clone(),
     )
     .with_deadline(Duration::from_secs(2));
+    for permission in permissions {
+        context = context.with_claim(permission.to_string());
+    }
 
     match request_context.channel_slug.as_deref() {
         Some(channel) => context.with_channel(channel),
@@ -107,11 +111,7 @@ fn map_product_port_error(
 ) -> ServerFnError {
     let (message, public_code, public_kind, retryable) = match &error.kind {
         PortErrorKind::Validation => (
-            if error.message.trim().is_empty() {
-                "Product request is invalid"
-            } else {
-                error.message.as_str()
-            },
+            "Product request is invalid",
             "PRODUCT_VALIDATION",
             "validation",
             false,
@@ -219,12 +219,9 @@ async fn product_admin_catalog_list_native(
 ) -> Result<ProductList, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use rustok_product::{AdminProductListQuery, CatalogService};
+        use rustok_product::AdminProductListQuery;
 
         let runtime_ctx = use_context::<rustok_api::HostRuntimeContext>()
-            .ok_or_else(map_product_internal_error)?;
-        let event_bus = runtime_ctx
-            .shared_get::<rustok_core::events::TransactionalEventBus>()
             .ok_or_else(map_product_internal_error)?;
         let auth = leptos_axum::extract::<rustok_api::AuthContext>()
             .await
@@ -274,17 +271,16 @@ async fn product_admin_catalog_list_native(
             attribute_filters,
         )
         .map_err(|error| map_product_service_error(error, "admin_catalog_list_input"))?;
-        let taxonomy_port =
-            crate::transport::native_server_adapter::product_taxonomy_port_from_context(
-                &runtime_ctx,
-            )?;
-        let service = CatalogService::new(runtime_ctx.db_clone(), event_bus)
-            .with_taxonomy_port(taxonomy_port);
+        let service = runtime_ctx
+            .shared_get::<Option<std::sync::Arc<dyn ProductCatalogReadPort>>>()
+            .flatten()
+            .ok_or_else(map_product_internal_error)?;
         let port_context = product_admin_read_port_context(
             tenant.id,
             auth.user_id,
             requested_locale.as_str(),
             &request_context,
+            &auth.permissions,
         );
         let products = service
             .list_admin_products(
@@ -394,12 +390,9 @@ async fn product_admin_catalog_facets_native(
 ) -> Result<Vec<crate::model::AdminCatalogFacet>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use rustok_product::{AdminProductListQuery, CatalogService};
+        use rustok_product::AdminProductListQuery;
 
         let runtime_ctx = use_context::<rustok_api::HostRuntimeContext>()
-            .ok_or_else(map_product_internal_error)?;
-        let event_bus = runtime_ctx
-            .shared_get::<rustok_core::events::TransactionalEventBus>()
             .ok_or_else(map_product_internal_error)?;
         let auth = leptos_axum::extract::<rustok_api::AuthContext>()
             .await
@@ -449,17 +442,16 @@ async fn product_admin_catalog_facets_native(
             attribute_filters,
         )
         .map_err(|error| map_product_service_error(error, "admin_catalog_facets_input"))?;
-        let taxonomy_port =
-            crate::transport::native_server_adapter::product_taxonomy_port_from_context(
-                &runtime_ctx,
-            )?;
-        let service = CatalogService::new(runtime_ctx.db_clone(), event_bus)
-            .with_taxonomy_port(taxonomy_port);
+        let service = runtime_ctx
+            .shared_get::<Option<std::sync::Arc<dyn ProductCatalogReadPort>>>()
+            .flatten()
+            .ok_or_else(map_product_internal_error)?;
         let port_context = product_admin_read_port_context(
             tenant.id,
             auth.user_id,
             requested_locale.as_str(),
             &request_context,
+            &auth.permissions,
         );
         let facets = service
             .load_admin_catalog_facets(

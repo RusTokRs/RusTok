@@ -1,6 +1,6 @@
 use sea_orm::{
-    ColumnTrait, Condition, EntityTrait, Order, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseTransaction, EntityTrait,
+    Order, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
     sea_query::{CaseStatement, Expr, ExprTrait, Func, LikeExpr, Query},
 };
 use uuid::Uuid;
@@ -293,10 +293,7 @@ impl BrandService {
             return Ok(Vec::new());
         }
 
-        let valid_rows = Brand::find()
-            .filter(BrandColumn::TenantId.eq(tenant_id))
-            .filter(BrandColumn::IsActive.eq(true))
-            .filter(BrandColumn::Id.is_in(brand_ids.to_vec()))
+        let valid_rows = active_brand_references(tenant_id, brand_ids)
             .all(&self.db)
             .await?;
 
@@ -366,5 +363,81 @@ impl BrandService {
             .await?;
 
         assemble_brand_list(&self.db, brands, locale).await
+    }
+}
+
+fn active_brand_references(tenant_id: Uuid, brand_ids: &[Uuid]) -> sea_orm::Select<Brand> {
+    Brand::find()
+        .filter(BrandColumn::TenantId.eq(tenant_id))
+        .filter(BrandColumn::IsActive.eq(true))
+        .filter(BrandColumn::Id.is_in(brand_ids.to_vec()))
+        .order_by_asc(BrandColumn::Id)
+}
+
+pub(super) struct NativeBrandReferenceReader;
+
+#[async_trait::async_trait]
+impl rustok_brand_ports::BrandReferenceReadPort<DatabaseTransaction>
+    for NativeBrandReferenceReader
+{
+    async fn validate_brand_ids_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        brand_ids: &[Uuid],
+    ) -> Result<rustok_brand_ports::BrandReferenceAdmission, rustok_api::PortError> {
+        use rustok_api::PortError;
+        use rustok_brand_ports::BrandReferenceAdmission;
+        if tenant_id.is_nil() || brand_ids.iter().any(Uuid::is_nil) {
+            return Err(PortError::validation(
+                "brand.reference_invalid",
+                "Invalid Brand reference",
+            ));
+        }
+        if brand_ids.is_empty() {
+            return Ok(BrandReferenceAdmission {
+                tenant_id,
+                brand_ids: Vec::new(),
+            });
+        }
+
+        let query = active_brand_references(tenant_id, brand_ids);
+        let rows = match transaction.get_database_backend() {
+            DatabaseBackend::Postgres => query.lock_shared().all(transaction).await,
+            DatabaseBackend::Sqlite => {
+                // SQLite serializes writers. Reserve the writer before reading, even
+                // when the caller has not yet acquired its own write fence.
+                use sea_orm::sea_query::Expr;
+                Brand::update_many()
+                    .col_expr(BrandColumn::UpdatedAt, Expr::col(BrandColumn::UpdatedAt))
+                    .filter(BrandColumn::TenantId.eq(tenant_id))
+                    .filter(BrandColumn::Id.is_in(brand_ids.to_vec()))
+                    .exec(transaction)
+                    .await
+                    .map_err(|error| {
+                        tracing::warn!(%error, "Brand reference fence unavailable");
+                        PortError::unavailable(
+                            "brand.reference_unavailable",
+                            "Brand reference unavailable",
+                        )
+                    })?;
+                query.all(transaction).await
+            }
+            _ => {
+                return Err(PortError::unavailable(
+                    "brand.reference_unavailable",
+                    "Brand reference unavailable",
+                ));
+            }
+        }
+        .map_err(|error| {
+            tracing::warn!(%error, "Brand reference read unavailable");
+            PortError::unavailable("brand.reference_unavailable", "Brand reference unavailable")
+        })?;
+
+        Ok(BrandReferenceAdmission {
+            tenant_id,
+            brand_ids: rows.into_iter().map(|row| row.id).collect(),
+        })
     }
 }

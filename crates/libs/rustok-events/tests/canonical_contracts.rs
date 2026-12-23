@@ -957,3 +957,47 @@ fn shared_event_schemas_reject_direct_contact_and_secret_field_names() {
         }
     }
 }
+
+mod brand_lifecycle_contract {
+    use rustok_events::{
+        BrandLifecycleEvent, ContractEventEnvelope, ContractEventPayload, ValidateEvent,
+    };
+    use uuid::Uuid;
+    #[test]
+    fn lifecycle_facts_are_registered_and_deletion_requires_acknowledgement() {
+        let tenant = Uuid::new_v4();
+        let brand_id = Uuid::new_v4();
+        for event in [
+            BrandLifecycleEvent::BrandCreated {
+                brand_id,
+                slug: "example".into(),
+            },
+            BrandLifecycleEvent::BrandUpdated {
+                brand_id,
+                slug: "example".into(),
+            },
+            BrandLifecycleEvent::BrandDeleted { brand_id },
+        ] {
+            let required = matches!(event, BrandLifecycleEvent::BrandDeleted { .. });
+            let envelope = ContractEventEnvelope::new(tenant, None, event.clone()).unwrap();
+            let wire = serde_json::to_value(&envelope).unwrap();
+            let decoded: ContractEventEnvelope = serde_json::from_value(wire).unwrap();
+            assert_eq!(
+                decoded.payload().unwrap(),
+                &ContractEventPayload::BrandLifecycle(event)
+            );
+            assert_eq!(
+                decoded.payload().unwrap().requires_module_delivery(),
+                required
+            );
+            assert!(rustok_events::event_schema(decoded.event_type()).is_some());
+        }
+        assert!(
+            BrandLifecycleEvent::BrandDeleted {
+                brand_id: Uuid::nil()
+            }
+            .validate()
+            .is_err()
+        );
+    }
+}

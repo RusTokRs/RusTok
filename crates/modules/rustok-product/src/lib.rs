@@ -248,3 +248,11 @@ mod tests;
 
 #[cfg(feature = "migrations")]
 mod slug;
+
+#[cfg(feature = "server")]
+pub use services::catalog::NativeBrandReferenceReadPort;
+
+#[cfg(feature = "server")]
+pub use services::catalog_references::{
+    NativeProductStructuralReferencePort, in_process_product_structural_reference_port,
+};

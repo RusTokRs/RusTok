@@ -60,7 +60,7 @@ metadata or duplicate Product/Seller presentation in the meantime.
 
 ## Interactions
 
-The module consumes `MarketplaceSellerReadPort`, `ProductCatalogReadPort`, and an
+The module consumes `MarketplaceSellerReadPort`, selected `rustok-product-ports::ProductVariantIdentityReadPort`, and an
 injected `TransactionalEventBus`. It owns no seller or product entities and declares
 no cross-module database foreign keys. `rustok-marketplace` consumes its read
 projections through a typed port. External consumers receive sealed listing lifecycle

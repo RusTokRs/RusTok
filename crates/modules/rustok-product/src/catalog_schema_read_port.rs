@@ -7,11 +7,10 @@ use uuid::Uuid;
 use crate::ports::{product_owner_error_facts, product_port_context_facts};
 
 use crate::services::{
-    AttributeLifecycleRequest, AttributeLifecycleWorkspace, AttributeValueType,
-    CatalogCategoryListRecord, CatalogCategoryMoveSnapshot, CatalogCategoryPlacementRecord,
-    EffectiveAttributeSource, ProductAttributeListRecord, ProductAttributeOptionListRecord,
-    ProductAttributeSchemaListRecord, ProductAttributeValueRecord, ProductCatalogSchemaService,
-    ProductResolvedAttributeFilter,
+    AttributeLifecycleRequest, AttributeLifecycleWorkspace, CatalogCategoryListRecord,
+    CatalogCategoryMoveSnapshot, CatalogCategoryPlacementRecord, ProductAttributeListRecord,
+    ProductAttributeOptionListRecord, ProductAttributeSchemaListRecord,
+    ProductAttributeValueRecord, ProductCatalogSchemaService, ProductResolvedAttributeFilter,
 };
 
 const LIST_ATTRIBUTES_OPERATION: &str = "list_catalog_attributes";
@@ -22,205 +21,12 @@ const READ_PRODUCT_ATTRIBUTE_VALUES_OPERATION: &str = "read_product_attribute_va
 const READ_VARIANT_ATTRIBUTE_VALUES_OPERATION: &str = "read_variant_attribute_values";
 const RESOLVE_STOREFRONT_ATTRIBUTE_FILTERS_OPERATION: &str = "resolve_storefront_attribute_filters";
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ProductEffectiveFormSubject {
-    Product { product_id: Uuid },
-    Category { category_id: Uuid },
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub struct ProductEffectiveFormRequest {
-    pub subject: ProductEffectiveFormSubject,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct ProductEffectiveFormProjection {
-    pub category_id: Uuid,
-    pub attributes: Vec<ProductEffectiveFormAttributeProjection>,
-    pub detached_attribute_ids: Vec<Uuid>,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct ProductEffectiveFormAttributeProjection {
-    pub attribute_id: Uuid,
-    pub code: String,
-    pub label: String,
-    pub value_type: AttributeValueType,
-    pub scope: String,
-    pub is_localized: bool,
-    pub options: Vec<ProductAttributeOptionListRecord>,
-    pub group_code: Option<String>,
-    pub group_label: Option<String>,
-    pub is_required: bool,
-    pub is_disabled: bool,
-    pub position: i32,
-    pub source: EffectiveAttributeSource,
-    pub variant_axis_policy: String,
-    pub default_variant_axis: bool,
-    /// Effective validation rule object: the attribute-level `validation` merged with every
-    /// schema/category `validation_overrides` that applies to this binding.
-    #[serde(default)]
-    pub validation: serde_json::Value,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub struct ProductAttributeValuesRequest {
-    pub product_id: Uuid,
-}
-
 pub use rustok_product_ports::ProductStorefrontAttributeFilterResolutionRequest;
-
-/// Optional Product-owned read boundary for catalog schema directory, effective-form,
-/// Product/Variant attribute-value projections, and Storefront attribute-filter resolution.
-#[async_trait]
-pub trait ProductCatalogSchemaReadPort: Send + Sync {
-    /// Bounded administration projection, including retained archived definitions on request.
-    async fn read_attribute_lifecycle(
-        &self,
-        context: PortContext,
-        request: AttributeLifecycleRequest,
-    ) -> Result<AttributeLifecycleWorkspace, PortError>;
-
-    async fn list_attributes(
-        &self,
-        context: PortContext,
-    ) -> Result<Vec<ProductAttributeListRecord>, PortError>;
-
-    async fn list_categories(
-        &self,
-        context: PortContext,
-    ) -> Result<Vec<CatalogCategoryListRecord>, PortError>;
-
-    /// Advisory owner-local category deletion dependency snapshot.
-    async fn read_category_delete_preflight(
-        &self,
-        _context: PortContext,
-        _category_id: Uuid,
-    ) -> Result<crate::services::CatalogCategoryDeletePreflight, PortError> {
-        Err(PortError::unavailable(
-            "product.category_delete_preflight_unavailable",
-            "product category deletion preflight is unavailable",
-        ))
-    }
-
-    /// Exact Product SEO locale and revision, with no fallback.
-    async fn read_category_seo(
-        &self,
-        _context: PortContext,
-        _category_id: Uuid,
-    ) -> Result<crate::services::CatalogCategorySeoSnapshot, PortError> {
-        Err(PortError::unavailable(
-            "product.category_seo_unavailable",
-            "product category SEO is unavailable",
-        ))
-    }
-
-    /// Optional exact localized category copy and owner revision for editing.
-    async fn read_category_copy(
-        &self,
-        _context: PortContext,
-        _category_id: Uuid,
-    ) -> Result<crate::ports::ProductTaxonomyCategoryCopySnapshot, PortError> {
-        Err(PortError::unavailable(
-            "product.category_copy_unavailable",
-            "product category copy is unavailable",
-        ))
-    }
-
-    /// Optional exact placement read for the category move compare contract.
-    async fn read_category_placement(
-        &self,
-        _context: PortContext,
-        _category_id: Uuid,
-    ) -> Result<CatalogCategoryPlacementRecord, PortError> {
-        Err(PortError::unavailable(
-            "product.category_placement_unavailable",
-            "product category placement is unavailable",
-        ))
-    }
-
-    async fn read_category_move_snapshot(
-        &self,
-        _context: PortContext,
-        _category_id: Uuid,
-        _destination_parent_id: Option<Option<Uuid>>,
-    ) -> Result<CatalogCategoryMoveSnapshot, PortError> {
-        Err(PortError::unavailable(
-            "product.category_move_snapshot_unavailable",
-            "product category move snapshot is unavailable",
-        ))
-    }
-
-    async fn list_schemas(
-        &self,
-        context: PortContext,
-    ) -> Result<Vec<ProductAttributeSchemaListRecord>, PortError>;
-
-    /// Optional effective-form projection. Existing schema-directory adapters remain
-    /// source-compatible until they explicitly support this aggregate projection.
-    async fn read_effective_form(
-        &self,
-        _context: PortContext,
-        _request: ProductEffectiveFormRequest,
-    ) -> Result<Option<ProductEffectiveFormProjection>, PortError> {
-        Err(PortError::unavailable(
-            "product.effective_form_unavailable",
-            "product effective form is unavailable",
-        ))
-    }
-
-    /// Optional product attribute-value projection. Existing schema-directory adapters
-    /// remain source-compatible until they explicitly support this owner read.
-    async fn read_product_attribute_values(
-        &self,
-        _context: PortContext,
-        _request: ProductAttributeValuesRequest,
-    ) -> Result<Vec<ProductAttributeValueRecord>, PortError> {
-        Err(PortError::unavailable(
-            "product.attribute_values_unavailable",
-            "product attribute values are unavailable",
-        ))
-    }
-
-    /// Optional Variant attribute-value projection. Existing schema-directory adapters
-    /// remain source-compatible until they explicitly support this owner read.
-    async fn read_variant_attribute_values(
-        &self,
-        _context: PortContext,
-        _variant_id: Uuid,
-    ) -> Result<Vec<ProductAttributeValueRecord>, PortError> {
-        Err(PortError::unavailable(
-            "product.variant_attribute_values_unavailable",
-            "product variant attribute values are unavailable",
-        ))
-    }
-
-    /// Resolves the current structural subtree; an empty result matches no products.
-    async fn resolve_storefront_category_subtree(
-        &self,
-        _context: PortContext,
-        _category_id: Uuid,
-    ) -> Result<Vec<Uuid>, PortError> {
-        Err(PortError::unavailable(
-            "product.storefront_category_subtree_unavailable",
-            "product storefront category resolution is unavailable",
-        ))
-    }
-
-    /// Optional Product-owned Storefront filter resolver. Consumers receive canonical Product term
-    /// expressions and never resolve attribute/option storage identities themselves.
-    async fn resolve_storefront_attribute_filters(
-        &self,
-        _context: PortContext,
-        _request: ProductStorefrontAttributeFilterResolutionRequest,
-    ) -> Result<Vec<ProductResolvedAttributeFilter>, PortError> {
-        Err(PortError::unavailable(
-            "product.storefront_attribute_filter_resolution_unavailable",
-            "product storefront attribute filter resolution is unavailable",
-        ))
-    }
-}
+pub use rustok_product_ports::schema::{
+    ProductAttributeValuesRequest, ProductCatalogSchemaReadPort,
+    ProductEffectiveFormAttributeProjection, ProductEffectiveFormProjection,
+    ProductEffectiveFormRequest, ProductEffectiveFormSubject,
+};
 
 #[async_trait]
 impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {

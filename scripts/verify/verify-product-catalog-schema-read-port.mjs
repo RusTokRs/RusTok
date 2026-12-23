@@ -34,6 +34,7 @@ function resolverSlice(source, name, nextName) {
   return source.slice(start, end < 0 ? source.length : end);
 }
 
+const declaration = read("crates/modules/rustok-product/ports/src/schema.rs");
 const port = read("crates/modules/rustok-product/src/catalog_schema_read_port.rs");
 for (const required of [
   "pub trait ProductCatalogSchemaReadPort",
@@ -51,6 +52,10 @@ for (const required of [
   "product effective form is unavailable",
   '"product.attribute_values_unavailable"',
   "product attribute values are unavailable",
+ ]) {
+  requireText(declaration, required, `portable schema read declaration must contain ${required}`);
+}
+for (const required of [
   "require_policy(PortCallPolicy::read())",
   "ProductCatalogSchemaService::list_attributes(",
   "ProductCatalogSchemaService::list_categories(",
@@ -72,7 +77,7 @@ const runtime = read("crates/modules/rustok-product/src/runtime.rs");
 for (const required of [
   "schema_read_port: Option<Arc<dyn ProductCatalogSchemaReadPort>>",
   "schema_read_port: None",
-  ".with_schema_read_port(Arc::new(schema_service))",
+  ".with_schema_read_port(schema_service.clone())",
   "pub fn with_schema_read_port(",
   "pub fn schema_read_port(&self)",
 ]) {
@@ -145,9 +150,9 @@ const effectiveForm = resolverSlice(
   "product_attribute_values",
 );
 for (const required of [
-  "rustok_product::ProductEffectiveFormSubject::Product",
-  "rustok_product::ProductEffectiveFormSubject::Category",
-  "rustok_product::ProductEffectiveFormRequest",
+  "rustok_product_ports::ProductEffectiveFormSubject::Product",
+  "rustok_product_ports::ProductEffectiveFormSubject::Category",
+  "rustok_product_ports::ProductEffectiveFormRequest",
 ]) {
   requireText(
     effectiveForm,
@@ -163,7 +168,7 @@ const attributeValues = resolverSlice(
 );
 requireText(
   attributeValues,
-  "rustok_product::ProductAttributeValuesRequest",
+  "rustok_product_ports::ProductAttributeValuesRequest",
   "productAttributeValues owner-port cutover must construct ProductAttributeValuesRequest",
 );
 
@@ -175,8 +180,8 @@ const storefrontSearchOptions = resolverSlice(
 for (const required of [
   "require_module_enabled(ctx, PRODUCT_MODULE_SLUG)",
   "super::require_catalog_channel_enabled(ctx)",
-  "let locale = locale.trim();",
-  "if locale.is_empty()",
+  "if locale.trim().is_empty()",
+  "rustok_api::normalize_locale_tag(&locale)",
   "ctx.data::<TenantContext>()",
   'rustok_api::PortActor::service("commerce-storefront-graphql")',
   "product_schema_read_port_context(",
@@ -184,9 +189,8 @@ for (const required of [
   ".list_categories(port_context.clone())",
   ".list_attributes(port_context.clone())",
   "product_catalog_port_error(",
-  "first_non_empty([category.path, category.name, category.code])",
-  "attribute.is_filterable || attribute.is_sortable",
-  'format!("{label} ({})", attribute.code)',
+  "storefront_category_options(categories)",
+  ".into_search_filter_option()",
 ]) {
   requireText(
     storefrontSearchOptions,

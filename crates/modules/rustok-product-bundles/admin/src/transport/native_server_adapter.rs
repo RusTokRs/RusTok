@@ -226,7 +226,16 @@ async fn bundle_command_native(
         };
         ensure_tenant(&auth, &tenant, required_permission)?;
 
-        let service = BundleService::new(runtime.db_clone());
+        let service =
+            BundleService::new(runtime.db_clone()).with_product_reference_port(
+                runtime
+                    .shared_get::<Option<
+                        std::sync::Arc<
+                            rustok_product_bundles::NativeProductStructuralReferencePort,
+                        >,
+                    >>()
+                    .flatten(),
+            );
 
         match command {
             BundleAdminCommand::Create { draft } => {

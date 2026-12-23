@@ -2008,6 +2008,7 @@ pages-homepages-notAssigned = Not assigned
 pages-homepages-save = Save assignment
 pages-homepages-saved = Assignment saved.
 pages-homepages-saveError = Could not confirm the save. Reload to check the current assignment before retrying.
+pages-homepages-forumLayoutInvalid = This published Forum layout has incompatible, duplicate, or non-empty blocks. Correct and republish the page, or choose a different page.
 
 pages-homepages-webRouting-title = Web URLs
 pages-homepages-webRouting-inherit = Inherit

@@ -62,7 +62,7 @@ const contextHelper = adminNative.slice(adminNative.indexOf('async fn require_re
 requireAll(contextHelper, [
   'extract::<rustok_api::RequestContext>()', '.map_err(|_|',
   'ProductPublicError::internal()', 'request_context_rejected = true',
-  'correlation_id = %public.correlation_id', 'ServerFnError::new(public.to_string())',
+  'correlation_id_present =', 'correlation_id_length =', 'ServerFnError::new(public.to_string())',
 ], 'admin trusted context admission');
 reject(contextHelper, ['.ok()', 'error = ?error', 'error = %error', 'context.correlation_id', 'std::fmt::Debug'], 'admin context payload or fallback');
 const contextReads = adminNative.split(/async fn product_admin_catalog_(?:list|facets)_native\(/).slice(1);
@@ -73,12 +73,13 @@ for (const [index, block] of contextReads.entries()) {
     `require_request_context("${operation}").await?;`,
     'has_any_effective_permission(', 'Permission::PRODUCTS_LIST', 'Permission::PRODUCTS_READ',
     'requested_tenant_id != tenant.id || auth.tenant_id != tenant.id',
-    '.unwrap_or(request_context.locale)',
+    '.unwrap_or_else(|| request_context.locale.clone())',
   ], `${operation}: required context and existing authority`);
   reject(block, ['.ok()', 'request_context.map('], `${operation}: swallowed context rejection`);
   const authority = block.indexOf('requested_tenant_id != tenant.id || auth.tenant_id != tenant.id');
   const admission = block.indexOf('require_request_context(');
-  const owner = block.indexOf('CatalogService::new(');
+  const owner = block.indexOf('shared_get::<Option<std::sync::Arc<dyn ProductCatalogReadPort>>>()');
+  reject(block, ['CatalogService::new('], `${operation}: local catalog fallback`);
   if (!(authority >= 0 && authority < admission && admission < owner)) failures.push(`${operation}: admission must precede owner reads`);
 }
 
@@ -219,7 +220,7 @@ requireAll(
   [
     'endpoint = "product/admin/catalog-facets"',
     "async fn product_admin_catalog_facets_native(",
-    "admin_catalog_facets(",
+    ".load_admin_catalog_facets(",
     "pub(crate) async fn fetch_admin_catalog_facets(",
     "PRODUCTS_LIST",
   ],

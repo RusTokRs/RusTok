@@ -46,14 +46,14 @@ export function run() {
   check(policy, /tokio::time::timeout/, 'policy IO must be bounded');
   check(policy, /PortErrorKind::NotFound/, 'only authoritative missing profile may terminally reject');
   check(policy, /!error.retryable/, 'retryable NotFound must not finalize rejection');
-  const providerAdmission = provider.slice(provider.indexOf('impl rustok_product::ProductShippingProfilePort'));
+  const providerAdmission = provider.slice(provider.indexOf('impl rustok_product_ports::ProductShippingProfilePort'));
   if (/error.to_string\(|format!\(/.test(providerAdmission)) errors.push('shipping provider errors must not expose owner payloads');
   if (/error.to_string\(|tracing::/.test(policy)) errors.push('policy must not expose or log raw provider errors');
 
   if (/rustok_commerce|shipping_profile::Entity/.test(policy)) errors.push('Product must not import foreign owner/storage');
   check(runtime, /with_shipping_profile_port[\s\S]*embedded_catalog[\s\S]*self.command_port = Arc::new\(catalog.clone\(\)\)/,
     'policy must be installed inside the embedded owner, not a proxy decorator');
-  check(provider, /impl rustok_product::ProductShippingProfilePort for ShippingProfileService/, 'Commerce must implement neutral consumer port');
+  check(provider, /impl rustok_product_ports::ProductShippingProfilePort for ShippingProfileService/, 'Commerce must implement neutral consumer port');
   check(provider, /ensure_shipping_profile_slug_exists\(tenant, &slug\)/, 'first execution must validate active owner profiles');
   check(host, /ProductCatalogCommandProfile::EmbeddedNative[\s\S]*shipping_profile_port\(\).is_none\(\)/,
     'host must preserve preconfigured and external owners');

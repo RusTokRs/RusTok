@@ -16,6 +16,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 async-trait.workspace = true
 chrono.workspace = true
 rustok-api.workspace = true
+rustok-brand-ports.workspace = true
 rustok-core.workspace = true
 rustok-events.workspace = true
 rustok-media-ports.workspace = true
@@ -30,6 +31,7 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-outbox-storage.workspace = true
 
 [lints]
 workspace = true

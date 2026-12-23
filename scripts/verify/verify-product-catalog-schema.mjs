@@ -58,6 +58,7 @@ const schemaEffectiveFormsPath =
   'crates/modules/rustok-product/src/services/catalog_schema_service/effective_forms.rs';
 const schemaVirtualCategoriesPath =
   'crates/modules/rustok-product/src/services/catalog_schema_service/virtual_categories.rs';
+const schemaContractPath = 'crates/modules/rustok-product/ports/src/schema.rs';
 const schemaResolverPath = 'crates/modules/rustok-product/src/services/catalog_schema.rs';
 const catalogServicePath = 'crates/modules/rustok-product/src/services/catalog.rs';
 const catalogCommandsPath = 'crates/modules/rustok-product/src/services/catalog/commands.rs';
@@ -115,6 +116,7 @@ const schemaServiceAggregate = [
   schemaVirtualCategories,
 ].join('\n');
 const schemaResolver = read(schemaResolverPath);
+const schemaContract = read(schemaContractPath);
 const catalogService = read(catalogServicePath);
 const catalogCommands = read(catalogCommandsPath);
 const catalogQueries = read(catalogQueriesPath);
@@ -444,7 +446,7 @@ for (const marker of [
   '.filter(|attribute_id| !effective_ids.contains(attribute_id))',
   'detached_attribute_ids',
 ]) {
-  requireSource(schemaResolver, marker, schemaResolverPath);
+  requireSource(schemaContract + "\n" + schemaResolver, marker, schemaContractPath + " / " + schemaResolverPath);
 }
 
 for (const marker of [

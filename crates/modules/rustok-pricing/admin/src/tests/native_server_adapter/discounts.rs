@@ -489,7 +489,9 @@ async fn admin_pricing_native_preview_variant_discount_rejects_future_price_list
     .await
     .expect_err("future list should be rejected");
 
-    assert!(error.to_string().contains("not active yet"));
+    let public = error.to_string();
+    assert!(public.contains("pricing request is invalid"), "{public}");
+    assert!(!public.contains("not active yet"));
 }
 
 #[tokio::test]
@@ -548,7 +550,9 @@ async fn admin_pricing_native_preview_variant_discount_rejects_expired_price_lis
     .await
     .expect_err("expired list should be rejected");
 
-    assert!(error.to_string().contains("already expired"));
+    let public = error.to_string();
+    assert!(public.contains("pricing request is invalid"), "{public}");
+    assert!(!public.contains("already expired"));
 }
 
 #[tokio::test]
@@ -625,11 +629,9 @@ async fn admin_pricing_native_preview_variant_discount_rejects_channel_mismatch_
     .await
     .expect_err("mismatched channel should be rejected");
 
-    assert!(
-        error
-            .to_string()
-            .contains("price_list_id is not available for the requested channel")
-    );
+    let public = error.to_string();
+    assert!(public.contains("pricing request is invalid"), "{public}");
+    assert!(!public.contains("price_list_id is not available for the requested channel"));
 }
 
 #[tokio::test]

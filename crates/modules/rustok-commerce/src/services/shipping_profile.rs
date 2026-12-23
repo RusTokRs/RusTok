@@ -587,7 +587,7 @@ fn shipping_profile_translation_search_condition(
 /// Trusted owner adapter for Product's explicit profile admission. Receipt replay
 /// belongs to Product; this provider never inspects foreign receipt persistence.
 #[async_trait::async_trait]
-impl rustok_product::ProductShippingProfilePort for ShippingProfileService {
+impl rustok_product_ports::ProductShippingProfilePort for ShippingProfileService {
     async fn validate(
         &self,
         context: rustok_api::PortContext,

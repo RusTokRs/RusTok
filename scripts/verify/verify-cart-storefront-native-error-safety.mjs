@@ -68,7 +68,6 @@ for (const marker of [
   "fn context_extraction_error<E>",
   "fn tenant_context_error<E>",
   "fn auth_context_error<E>",
-  "fn transactional_event_bus_from_runtime",
   "fn cart_input_error",
   "fn customer_error",
   "std::any::type_name::<E>()",
@@ -90,6 +89,11 @@ for (const marker of [
   "error = %error",
 ])
   forbid(safe, marker, "no old raw owner bypass/payload mapper");
+require(buyer, "fn selected_cart_workflow(", "Cart commands share selected workflow");
+require(buyer, "cart.selected_owner_unavailable", "missing selected owner has a static error");
+for (const marker of ["ProductCatalogReadRuntime::in_process", "in_process_pricing_read_port(", "in_process_inventory_reservation_port("]) {
+  forbid(buyer + safe, marker, "no local Product/Pricing/Inventory bypass");
+}
 for (const marker of [
   "pub(super) fn port_error",
   "kind = ?error.kind",

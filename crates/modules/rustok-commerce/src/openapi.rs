@@ -89,11 +89,11 @@ mod marketplace_financial;
     components(
         schemas(
             rustok_web::ErrorBody,
-            rustok_product::ProductMediaAuditIssue,
-            rustok_product::ProductMediaAuditPage,
-            rustok_product::ProductMediaBackfillPage,
-            rustok_product::ProductMediaReleaseStatus,
-            rustok_product::ProductMediaReleasePage,
+            rustok_product_ports::ProductMediaAuditIssue,
+            rustok_product_ports::ProductMediaAuditPage,
+            rustok_product_ports::ProductMediaBackfillPage,
+            rustok_product_ports::ProductMediaReleaseStatus,
+            rustok_product_ports::ProductMediaReleasePage,
             crate::controllers::admin::product_media::AuditQuery,
             crate::controllers::admin::product_media::BackfillInput,
             crate::controllers::admin::product_media::ReleasesQuery,

@@ -88,8 +88,11 @@ share selected-function binding, CFG and fixpoint analysis. The query
 indexes local occurrences once per root and charges bounded source/operand
 walks only for selected sinks. This remains a bounded single-use check:
 unknown effects, conditional or unsupported shapes and exhausted work
-can withhold the corresponding advisory. It does not establish general
-type, alias or interprocedural semantics, and the wider D03 migration
+can withhold the corresponding advisory. The six families admit at most
+64 candidates per file in deterministic traversal order; further candidates
+are not assessed by this query, but do not erase findings for the admitted
+prefix. Direct non-flow reviews remain independent of this admission limit.
+It does not establish general type, alias or interprocedural semantics, and the wider D03 migration
 is not complete. A file-local helper call must additionally have
 an unbound callee in the root's lexical binding analysis, while the
 rule independently verifies its private root definition and exact digest

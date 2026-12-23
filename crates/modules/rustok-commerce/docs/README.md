@@ -173,6 +173,8 @@ Slice 10.6 fixes the structural shape `core_transport_ui`: admin and storefront 
 
 ## Product Shipping Profile admission
 
+Commerce directly depends on the ORM-free `rustok-product-ports` package for Product schema read/write DTOs, Media maintenance and Shipping Profile contracts. Mounted GraphQL/REST use selected schema and Media capabilities, not local database queries. Remaining Product runtime integration is tracked separately.
+
 Commerce implements Product's neutral ProductShippingProfilePort using the typed active
 Shipping Profile registry. Product invokes it inside first receipt execution, before its
 write transaction, not as a REST/GraphQL preflight. Completed receipts replay without a

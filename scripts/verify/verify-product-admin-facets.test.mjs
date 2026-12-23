@@ -194,9 +194,10 @@ test("both native catalog reads propagate trusted context rejection before owner
   for (const [index, block] of blocks.entries()) {
     const operation = index === 0 ? "admin_catalog_list" : "admin_catalog_facets";
     assert.ok(block.includes(`require_request_context("${operation}").await?;`));
-    assert.ok(block.indexOf("require_request_context(") < block.indexOf("CatalogService::new("));
+    assert.ok(block.indexOf("require_request_context(") < block.indexOf("shared_get::<Option<std::sync::Arc<dyn ProductCatalogReadPort>>>()"));
+    assert.ok(!block.includes("CatalogService::new("));
     assert.ok(block.includes("requested_tenant_id != tenant.id || auth.tenant_id != tenant.id"));
-    assert.ok(block.includes(".unwrap_or(request_context.locale)"));
+    assert.ok(block.includes(".unwrap_or_else(|| request_context.locale.clone())"));
     assert.ok(!block.includes(".ok()"));
   }
 });
@@ -204,6 +205,7 @@ test("admin context rejection diagnostics use only static fields and fresh owner
   const helper = adminNative.slice(adminNative.indexOf("async fn require_request_context("), adminNative.indexOf("fn map_product_service_error("));
   assert.ok(helper.includes(".map_err(|_|"));
   assert.ok(helper.includes("ProductPublicError::internal()"));
-  assert.ok(helper.includes("correlation_id = %public.correlation_id"));
+  assert.ok(helper.includes("correlation_id_present ="));
+  assert.ok(helper.includes("correlation_id_length ="));
   assert.ok(!/error = [?%]error|context\.correlation_id|\.ok\(\)/.test(helper));
 });

@@ -24,7 +24,7 @@
 - **Database Migrations**: Sea-ORM migrations defined in `src/migrations/mod.rs` (bundle tables, item relationships, translation locales, and composite foreign keys).
 
 ## Domain Collaborations
-- **Product**: Extends `rustok-product` with bundle configurations, kits, item groupings, and package pricing.
+- **Product**: Selected storage-neutral ProductStructuralReferencePort proves Product and SKU-parent references in the Bundle transaction. No direct Product runtime; native composite FKs and receipt ordering are preserved. Missing/malformed proof refuses nonempty writes, completed replay does not consult Product.
 - **Outbox**: Provides the durable idempotency receipt ledger through `rustok_outbox::idempotency`. Bundle lifecycle events are not currently published.
 - **Commerce**: Ingress points for cart, checkout, and admin bundle management.
 

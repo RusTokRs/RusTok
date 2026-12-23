@@ -60,7 +60,9 @@ async fn insert_test_product(db: &DatabaseConnection, tenant_id: Uuid, product_i
 #[tokio::test]
 async fn rejects_cross_tenant_endpoints() {
     let db = setup_test_db().await;
-    let service = ProductRelationService::new(db.clone());
+    let service = ProductRelationService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
     let tenant_id = Uuid::new_v4();
     let local_id = Uuid::new_v4();
     let foreign_id = Uuid::new_v4();
@@ -96,7 +98,9 @@ async fn rejects_cross_tenant_endpoints() {
 #[tokio::test]
 async fn rejects_self_relation() {
     let db = setup_test_db().await;
-    let service = ProductRelationService::new(db.clone());
+    let service = ProductRelationService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
 
     let tenant_id = Uuid::new_v4();
     let product_id = Uuid::new_v4();
@@ -125,7 +129,9 @@ async fn rejects_self_relation() {
 #[tokio::test]
 async fn creates_and_queries_relations() {
     let db = setup_test_db().await;
-    let service = ProductRelationService::new(db.clone());
+    let service = ProductRelationService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
 
     let tenant_id = Uuid::new_v4();
     let product_a = Uuid::new_v4();
@@ -201,7 +207,9 @@ async fn creates_and_queries_relations() {
 #[tokio::test]
 async fn rejects_duplicate_relation_pair_and_type() {
     let db = setup_test_db().await;
-    let service = ProductRelationService::new(db.clone());
+    let service = ProductRelationService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
 
     let tenant_id = Uuid::new_v4();
     let product_a = Uuid::new_v4();
@@ -250,7 +258,9 @@ async fn rejects_duplicate_relation_pair_and_type() {
 #[tokio::test]
 async fn maintains_complete_unique_relation_ordering() {
     let db = setup_test_db().await;
-    let service = ProductRelationService::new(db.clone());
+    let service = ProductRelationService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
 
     let tenant_id = Uuid::new_v4();
     let product_a = Uuid::new_v4();
@@ -390,7 +400,9 @@ async fn maintains_complete_unique_relation_ordering() {
 #[tokio::test]
 async fn idempotent_relation_commands_replay_each_supported_response() {
     let db = setup_test_db().await;
-    let service = ProductRelationService::new(db.clone());
+    let service = ProductRelationService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
     let tenant_id = Uuid::new_v4();
     let product_a = Uuid::new_v4();
     let product_b = Uuid::new_v4();
@@ -413,7 +425,7 @@ async fn idempotent_relation_commands_replay_each_supported_response() {
         )
         .await
         .expect("initial receipt-bound relation create must succeed");
-    let first_replay = service
+    let first_replay = ProductRelationService::new(db.clone())
         .create_relation_idempotent(
             ProductRelationCommandContext::new(tenant_id, None, "relation-create-first"),
             first_input,
@@ -521,4 +533,94 @@ async fn migrations_rollback_and_reapply_cleanly_on_sqlite() {
             .await
             .expect("relation migration re-apply should succeed on SQLite");
     }
+}
+
+#[tokio::test]
+async fn selected_source_lock_is_required_and_malformed_proof_is_refused() {
+    use rustok_product_ports::{
+        ProductStructuralReference, ProductStructuralReferencePort, ProductVariantParentReference,
+    };
+    use sea_orm::{DatabaseTransaction, DbErr};
+    use std::sync::Arc;
+    struct WrongSource;
+    #[async_trait::async_trait]
+    impl ProductStructuralReferencePort for WrongSource {
+        type Transaction = DatabaseTransaction;
+        type StorageError = DbErr;
+        async fn read_product_in_tx(
+            &self,
+            _: &DatabaseTransaction,
+            _: Uuid,
+            _: Uuid,
+        ) -> Result<Option<ProductStructuralReference>, DbErr> {
+            panic!("source proof must be checked before target")
+        }
+        async fn read_variant_parent_in_tx(
+            &self,
+            _: &DatabaseTransaction,
+            _: Uuid,
+            _: Uuid,
+        ) -> Result<Option<ProductVariantParentReference>, DbErr> {
+            panic!("Relations need no SKU read")
+        }
+        async fn lock_product_in_tx(
+            &self,
+            _: &DatabaseTransaction,
+            tenant_id: Uuid,
+            _: Uuid,
+        ) -> Result<Option<ProductStructuralReference>, DbErr> {
+            Ok(Some(ProductStructuralReference {
+                tenant_id,
+                product_id: Uuid::new_v4(),
+            }))
+        }
+    }
+    let db = setup_test_db().await;
+    let tenant = Uuid::new_v4();
+    let source = Uuid::new_v4();
+    let target = Uuid::new_v4();
+    insert_test_product(&db, tenant, source).await;
+    insert_test_product(&db, tenant, target).await;
+    let input = CreateProductRelationInput {
+        product_id: source,
+        related_product_id: target,
+        relation_type: RelationType::Related,
+        position: None,
+        metadata: None,
+    };
+    let missing = ProductRelationService::new(db.clone());
+    assert!(matches!(
+        missing.create_relation(tenant, None, input.clone()).await,
+        Err(ProductRelationError::Database(_))
+    ));
+    let malformed = ProductRelationService::new(db.clone())
+        .with_product_reference_port(Some(Arc::new(WrongSource)));
+    assert!(matches!(
+        malformed.create_relation(tenant, None, input.clone()).await,
+        Err(ProductRelationError::Database(_))
+    ));
+    assert!(
+        missing
+            .list_relations(tenant, source, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let selected = ProductRelationService::new(db).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
+    let created = selected.create_relation(tenant, None, input).await.unwrap();
+    assert_eq!(created.related_product_id, target);
+    assert!(matches!(
+        missing.delete_relation(tenant, None, created.id).await,
+        Err(ProductRelationError::Database(_))
+    ));
+    assert_eq!(
+        selected.get_relation(tenant, created.id).await.unwrap().id,
+        created.id
+    );
+    selected
+        .delete_relation(tenant, None, created.id)
+        .await
+        .unwrap();
 }

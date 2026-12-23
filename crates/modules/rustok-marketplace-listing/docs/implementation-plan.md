@@ -26,3 +26,16 @@ Status: `in_progress`.
 ## Change rules
 
 Changes must align with the unified Marketplace Family architecture in `crates/modules/rustok-commerce/docs/implementation-plan.md`.
+
+
+### Exact Product SKU admission (2026-12-23)
+
+Listing now uses the existing pure ProductVariantIdentityReadPort and its
+exact response validator; no Product runtime dependency or full document
+projection is required. Create checks one requested SKU and nonnil parent
+within the admitted tenant. Fresh publish/reactivate additionally verifies
+the same saved Product/SKU identities and exact Seller/tenant. Completed
+receipt lookup short-circuits those owner reads. The selected read is not
+a distributed lock or delete invalidation; buyer admission and retained
+offers' deletion/unpublish policy remain separate. An external Product
+provider without the identity capability cannot create/activate new listings.

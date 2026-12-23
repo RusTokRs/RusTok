@@ -84,6 +84,7 @@ const paths = {
   variantValues:
     "crates/modules/rustok-product/src/services/catalog_schema_service/values/variant.rs",
   bindings: "crates/modules/rustok-product/src/services/catalog_schema.rs",
+  schemaContract: "crates/modules/rustok-product/ports/src/schema.rs",
   readPort: "crates/modules/rustok-product/src/catalog_schema_read_port.rs",
   publicError: "crates/modules/rustok-product/src/public_error.rs",
   manifest: "crates/modules/rustok-product/Cargo.toml",
@@ -102,6 +103,7 @@ const values = readRepo(paths.values);
 const variantValues = readRepo(paths.variantValues);
 const bindings = readRepo(paths.bindings);
 const readPort = readRepo(paths.readPort);
+const schemaContract = readRepo(paths.schemaContract);
 const publicError = readRepo(paths.publicError);
 const manifest = readRepo(paths.manifest);
 const commerceTypes = readRepo(paths.commerceTypes);
@@ -251,9 +253,9 @@ assertContains(
   `${paths.bindings}: category-local additions start from the attribute base rules`,
 );
 
-if (!/is_localized:\s*bool,[\s\S]*?validation:\s*Value,/.test(schemaService)) {
+if (!/is_localized:\s*bool,[\s\S]*?validation:\s*Value,/.test(schemaContract)) {
   failures.push(
-    `${paths.schemaService}: write definitions must expose the declared rule object`,
+    `${paths.schemaContract}: write definitions must expose the declared rule object`,
   );
 }
 assertContains(
@@ -465,9 +467,9 @@ for (const signature of [
 
 // 7. Read surfaces expose the merged rules.
 assertContains(
-  readPort,
+  schemaContract,
   "pub validation: serde_json::Value,",
-  `${paths.readPort}: the effective-form projection must expose merged rules`,
+  `${paths.schemaContract}: the effective-form projection must expose merged rules`,
 );
 assertContains(
   readPort,

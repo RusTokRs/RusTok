@@ -122,21 +122,22 @@ async fn storefront_catalog_facets_native(
         }
         let facets = super::native_server_adapter::product_read_call(
             &scope,
-            super::native_server_adapter::product_read_port(&scope).load_storefront_catalog_facets(
-                super::native_server_adapter::product_read_context(
-                    &scope,
-                    requested_locale.clone(),
-                    public_channel_slug.clone(),
+            super::native_server_adapter::product_read_port(&scope)?
+                .load_storefront_catalog_facets(
+                    super::native_server_adapter::product_read_context(
+                        &scope,
+                        requested_locale.clone(),
+                        public_channel_slug.clone(),
+                    ),
+                    rustok_product::StorefrontCatalogFacetsRequest {
+                        brand_id,
+                        locale: Some(requested_locale),
+                        fallback_locale: Some(scope.tenant.default_locale.clone()),
+                        public_channel_slug,
+                        query: list_query,
+                        facet_codes,
+                    },
                 ),
-                rustok_product::StorefrontCatalogFacetsRequest {
-                    brand_id,
-                    locale: Some(requested_locale),
-                    fallback_locale: Some(scope.tenant.default_locale.clone()),
-                    public_channel_slug,
-                    query: list_query,
-                    facet_codes,
-                },
-            ),
         )
         .await
         .map_err(super::native_server_adapter::map_product_port_error)?;

@@ -463,6 +463,16 @@ pub(crate) fn product_catalog_read_runtime_for_current_graphql_scope(
         })
 }
 
+/// The mounted GraphQL scope retains the deployment-selected Product owner.
+/// Only an explicitly detached schema uses the native shared-transaction
+/// compatibility proof. External read owners never fall back to local tables.
+pub(crate) fn product_structural_reference_for_current_graphql_scope()
+-> Option<Arc<rustok_product::NativeProductStructuralReferencePort>> {
+    CURRENT_COMMERCE_PRODUCT_CATALOG_READ_RUNTIME
+        .try_with(|runtime| runtime.structural_reference_port())
+        .unwrap_or_else(|_| Some(rustok_product::in_process_product_structural_reference_port()))
+}
+
 pub(crate) fn product_catalog_command_runtime_for_current_graphql_scope(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
@@ -479,7 +489,8 @@ pub(crate) fn product_catalog_command_runtime_for_current_graphql_scope(
                 Some(pricing),
                 Some(inventory),
                 None,
-            );
+            ).with_brand_reference_port(Some(rustok_brand::in_process_brand_reference_port()))
+                .expect("detached Product runtime retains its native owner");
             runtime
                 .clone()
                 .with_shipping_profile_port(std::sync::Arc::new(crate::ShippingProfileService::new(db)))

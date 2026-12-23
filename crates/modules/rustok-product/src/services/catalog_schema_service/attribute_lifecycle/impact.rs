@@ -43,7 +43,11 @@ impl Default for InspectionBudget {
     }
 }
 
-impl AttributeReferenceImpact {
+trait ObserveAttributeReference {
+    fn observe(&mut self, kind: AttributeReferenceKind, resource_id: Uuid);
+}
+
+impl ObserveAttributeReference for AttributeReferenceImpact {
     fn observe(&mut self, kind: AttributeReferenceKind, resource_id: Uuid) {
         if resource_id.is_nil() {
             self.inspection_complete = false;

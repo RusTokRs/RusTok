@@ -40,6 +40,37 @@ pub(super) fn port_error(error: rustok_api::PortError) -> ServerFnError {
 }
 
 #[cfg(feature = "ssr")]
+pub(super) fn selected_cart_workflow(
+    host: &rustok_api::HostRuntimeContext,
+    cart: std::sync::Arc<dyn rustok_cart::CartStorefrontPort>,
+) -> Result<rustok_commerce::storefront_cart_runtime::StorefrontCartRuntime, ServerFnError> {
+    use std::sync::Arc;
+    let unavailable = || {
+        port_error(rustok_api::PortError::unavailable(
+            "cart.selected_owner_unavailable",
+            "Selected cart workflow owner is unavailable",
+        ))
+    };
+    let product = host
+        .shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()
+        .flatten()
+        .ok_or_else(unavailable)?;
+    let pricing = host
+        .shared_get::<Option<Arc<dyn rustok_pricing::PricingReadPort>>>()
+        .flatten()
+        .ok_or_else(unavailable)?;
+    let inventory = host
+        .shared_get::<Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>>>()
+        .flatten()
+        .ok_or_else(unavailable)?;
+    Ok(
+        rustok_commerce::storefront_cart_runtime::StorefrontCartRuntime::new(
+            product, pricing, cart, inventory,
+        ),
+    )
+}
+
+#[cfg(feature = "ssr")]
 pub(super) struct BuyerScope {
     pub(super) host: rustok_api::HostRuntimeContext,
     pub(super) tenant: rustok_api::TenantContext,
@@ -221,61 +252,10 @@ async fn storefront_cart_add_variant_native(
         .map_err(|error| ServerFnError::new(error.to_string()))?;
     #[cfg(feature = "ssr")]
     {
-        use rustok_commerce::storefront_cart_runtime::{
-            StorefrontCartAddCommand, StorefrontCartRuntime,
-        };
+        use rustok_commerce::storefront_cart_runtime::StorefrontCartAddCommand;
         let scope = buyer_scope("add_variant").await?;
         let port = selected_cart_storefront_port(&scope.host).map_err(port_error)?;
-        let events = super::native_server_adapter_ssr::transactional_event_bus_from_runtime(
-            &scope.host,
-            "cart/storefront-add-variant",
-        )?;
-        let product = scope
-            .host
-            .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-            .unwrap_or_else(|| {
-                rustok_product::ProductCatalogReadRuntime::in_process(
-                    scope.host.db_clone(),
-                    events.clone(),
-                )
-            });
-        let inventory_product = if scope
-            .host
-            .shared_get::<rustok_core::ModuleRegistry>()
-            .is_some_and(|registry| !registry.contains("product"))
-        {
-            rustok_inventory::InventoryProductAvailabilityRuntime::default()
-        } else {
-            scope
-                .host
-                .shared_get::<rustok_inventory::InventoryProductAvailabilityRuntime>()
-                .unwrap_or_else(|| {
-                    rustok_inventory::InventoryProductAvailabilityRuntime::new(
-                        product.variant_inventory_reference_read_port(),
-                    )
-                    .with_native_reference(product.variant_inventory_transaction_port())
-                })
-        };
-        let runtime = StorefrontCartRuntime::new(
-            product.read_port(),
-            rustok_pricing::in_process_pricing_read_port(
-                scope.host.db_clone(),
-                events.clone(),
-                product,
-                scope
-                    .host
-                    .shared_get::<rustok_pricing::PricingChannelRuntime>(),
-                scope
-                    .host
-                    .shared_get::<rustok_pricing::PricingRegionReadPort>(),
-            ),
-            port,
-            rustok_inventory::in_process_inventory_reservation_port(
-                inventory_product,
-                scope.host.db_clone(),
-                events,
-            ),
-        );
+        let runtime = selected_cart_workflow(&scope.host, port)?;
         let parse = |value: &str| {
             uuid::Uuid::parse_str(value.trim())
                 .map_err(|_| ServerFnError::new("Invalid cart buyer identity"))
@@ -319,7 +299,7 @@ async fn storefront_cart_add_variant_native(
 
 #[cfg(all(test, feature = "ssr"))]
 mod tests {
-    use super::selected_cart_storefront_port;
+    use super::{selected_cart_storefront_port, selected_cart_workflow};
     use std::sync::Arc;
 
     #[test]
@@ -337,6 +317,10 @@ mod tests {
 
         let port = rustok_cart::in_process_cart_storefront_port(db);
         let host = host.with_shared_value(port.clone());
+        assert!(
+            selected_cart_workflow(&host, port.clone()).is_err(),
+            "a Cart port alone must not synthesize Product, Pricing or Inventory providers"
+        );
         let first = selected_cart_storefront_port(&host).expect("selected Cart provider");
         let second = selected_cart_storefront_port(&host).expect("same host Cart provider");
         assert!(Arc::ptr_eq(&port, &first));

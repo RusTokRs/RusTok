@@ -37,6 +37,7 @@ server = [
     "dep:rustok-outbox-storage",
     "dep:rustok-pricing-ports",
     "dep:rustok-product-ports",
+    "dep:rustok-brand-ports",
     "dep:rustok-seo-targets",
     "dep:rustok-taxonomy-ports",
     "dep:rustok-translation-targets",
@@ -59,6 +60,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [dependencies]
+rustok-brand-ports = { workspace = true, optional = true }
 rustok-channel-ports = { workspace = true, optional = true }
 rustok-media-ports = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
@@ -99,6 +101,7 @@ hex = { workspace = true, optional = true }
 regex = { version = "1.12", optional = true }
 
 [dev-dependencies]
+rustok-brand.workspace = true
 flex = { workspace = true, features = ["attached"] }
 tokio.workspace = true
 flex-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }

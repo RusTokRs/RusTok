@@ -13,6 +13,13 @@ use crate::{
 
 const CHANNEL_DEFAULT: &str = "channel-default";
 
+#[derive(Clone)]
+enum AssignmentWarning {
+    Saved,
+    Unknown,
+    InvalidLayout(String),
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct Session {
     pub(super) tenant: String,
@@ -142,7 +149,7 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
             Some((scope, epoch, result))
         },
     );
-    let warning = RwSignal::new(None::<(Scope, bool)>);
+    let warning = RwSignal::new(None::<(Scope, AssignmentWarning)>);
     // An uncertain command retires the observed revision until the operator
     // explicitly reloads; it is never retried against a stale workspace.
     let reconcile = RwSignal::new(None::<(Scope, u64)>);
@@ -299,13 +306,23 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
                                 {
                                     last_edited.set(Some((expected.clone(), requested_locale, requested_section)));
                                     acknowledged.set(Some((expected.clone(), snapshot)));
-                                    warning.set(Some((expected, true)));
+                                    warning.set(Some((expected, AssignmentWarning::Saved)));
                                     routing_refresh.update(|epoch| *epoch = epoch.wrapping_add(1));
+                                }
+                                Err(error) if error.extensions.as_ref().is_some_and(|metadata|
+                                    metadata.code.as_deref() == Some("PAGES_FORUM_LAYOUT_INVALID")
+                                    && metadata.outcome.as_deref() == Some("rejected")) =>
+                                {
+                                    let detail = match error.error {
+                                        rustok_graphql::GraphqlHttpError::Graphql(message) => message,
+                                        _ => String::new(),
+                                    };
+                                    warning.set(Some((expected, AssignmentWarning::InvalidLayout(detail))));
                                 }
                                 _ => {
                                     reconcile.set(Some((expected.clone(), refresh.get_untracked().wrapping_add(1))));
                                     routing_refresh.update(|epoch| *epoch = epoch.wrapping_add(1));
-                                    warning.set(Some((expected, false)));
+                                    warning.set(Some((expected, AssignmentWarning::Unknown)));
                                 }
                             }
                         });
@@ -339,18 +356,23 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
                     />
                 })
             }}
-            {move || warning.get().filter(|(owner, _)| scope.get().as_ref() == Some(owner)).map(|(_, saved)| {
-                if saved {
-                    view! { <p role="status">{text("pages-homepages-saved", "Assignment saved.")}</p> }.into_any()
-                } else {
-                    view! {
+            {move || warning.get().filter(|(owner, _)| scope.get().as_ref() == Some(owner)).map(|(_, warning)| {
+                match warning {
+                    AssignmentWarning::Saved => view! { <p role="status">{text("pages-homepages-saved", "Assignment saved.")}</p> }.into_any(),
+                    AssignmentWarning::InvalidLayout(detail) => view! {
+                        <div class="space-y-1" role="alert">
+                            <p>{text("pages-homepages-forum-layout-invalid", "This published Forum layout has incompatible, duplicate, or non-empty blocks. Correct and republish it or choose another page.")}</p>
+                            <p class="text-sm">{detail}</p>
+                        </div>
+                    }.into_any(),
+                    AssignmentWarning::Unknown => view! {
                         <div class="space-y-2">
                             <p role="alert">{text("pages-homepages-save-error", "The save was not confirmed. Reload the current assignments before trying again.")}</p>
                             <Button variant=ButtonVariant::Outline on_click=Box::new(reload)>
                                 {text("pages-homepages-reload", "Reload")}
                             </Button>
                         </div>
-                    }.into_any()
+                    }.into_any(),
                 }
             })}
         </section>

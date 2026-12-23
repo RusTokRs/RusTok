@@ -5,7 +5,7 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_marketplace_seller::{
     MarketplaceSellerReadPort, MarketplaceSellerStatus, ReadMarketplaceSellerRequest,
 };
-use rustok_product::ProductCatalogReadPort;
+use rustok_product_ports::ProductVariantIdentityReadPort;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
     QueryFilter, QueryOrder,
@@ -27,7 +27,7 @@ pub struct MarketplaceListingService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     seller_reader: Arc<dyn MarketplaceSellerReadPort>,
-    product_reader: Arc<dyn ProductCatalogReadPort>,
+    product_reader: Option<Arc<dyn ProductVariantIdentityReadPort>>,
 }
 
 impl MarketplaceListingService {
@@ -35,7 +35,7 @@ impl MarketplaceListingService {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         seller_reader: Arc<dyn MarketplaceSellerReadPort>,
-        product_reader: Arc<dyn ProductCatalogReadPort>,
+        product_reader: Option<Arc<dyn ProductVariantIdentityReadPort>>,
     ) -> Self {
         Self {
             db,
@@ -57,8 +57,8 @@ impl MarketplaceListingService {
         self.seller_reader.as_ref()
     }
 
-    pub(crate) fn product_reader(&self) -> &dyn ProductCatalogReadPort {
-        self.product_reader.as_ref()
+    pub(crate) fn product_reader(&self) -> Option<&dyn ProductVariantIdentityReadPort> {
+        self.product_reader.as_deref()
     }
 
     pub async fn get_listing(
@@ -391,9 +391,13 @@ pub(crate) fn map_seller_port_error(error: rustok_api::PortError) -> Marketplace
 pub(crate) fn map_product_port_error(error: rustok_api::PortError) -> MarketplaceListingError {
     match error.kind {
         PortErrorKind::Validation | PortErrorKind::NotFound | PortErrorKind::Conflict => {
-            MarketplaceListingError::Validation(error.message)
+            MarketplaceListingError::Validation(
+                "master variant identity could not be verified".into(),
+            )
         }
-        _ => MarketplaceListingError::ProductUnavailable(error.code),
+        _ => MarketplaceListingError::ProductUnavailable(
+            "product.variant_identity_unavailable".into(),
+        ),
     }
 }
 

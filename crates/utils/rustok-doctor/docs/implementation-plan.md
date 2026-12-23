@@ -675,6 +675,51 @@ Strict three-Rust-file source delta one baseline match, zero new
 findings/AST failures, exit 0, worker 1/4 JSON equal. No Product scan,
 owner edits or manually dispatched full CI.
 
+### D03: bounded candidate admission without batch-wide loss — 2026-12-23
+
+The six selected-root JSON consumers previously collected candidates
+before the admission test. A file with precisely 64 eligible named
+byte-count roots reported all 64, but appending a 65th caused the
+entire batch to return no observations. This is a reproducible Doctor
+reliability defect, not a newly discovered owner-code defect. Multiple
+consumer families also shared this failure boundary.
+
+The common admission container now retains at most 64 candidates in
+existing traversal order. All six families use it, and count/guard
+selection stops when full. Named stateful selection is also bounded at
+admission; direct non-flow digest/update reviews still run after the
+limit. The same single selected-root query, 64-root/128-accounted-call
+ceilings, 500,000 work ceiling, and source proof requirements remain
+unchanged. This is intentionally partial advisory coverage: candidates
+after the admitted prefix are not assessed, and other work or semantic
+limits can still withhold an advisory. It is not a claim of exhaustive
+data-flow coverage or an activation of any new rule.
+
+The regression compares the exact 64 supported roots before and after
+adding additional checked-count and named-digest candidates, followed by
+a direct inline digest. On `f457654` the over-limit fixture lost all
+64 selected-root findings; the candidate preserves all 64 plus the
+independent inline observation. The previous 48-root / unrelated-node
+work-budget regression remains intact.
+
+Standalone CLI replay of 65 checked-count functions plus a direct digest:
+1→65 findings (64 recovered checked-count advisories, one unchanged
+direct digest), zero parse failures, byte-identical candidate JSON at
+workers 1 and 4. Actual previous-head corpus comparison on 1,170 Rust
+files in Modules, Page Builder, Pages, Blog, Sandbox, Installer and Docs:
+274 findings on both versions, every JSON report byte-identical, no AST
+failures. Eight refreshed Pages/Page Builder Rust files from captured
+main `363bd463` were also compared (two unchanged findings, zero AST
+failures). Doctor's 61-package dependency closure is identical between
+previous head and captured main.
+
+Nine targeted hygiene tests and seven targeted common-flow tests passed;
+strict Doctor Clippy, format, remediation/architecture checks passed.
+Strict two-Rust-file delta: zero baseline matches, zero new findings or
+parse failures, exit 0, worker 1/4 JSON equal. No Product scan, owner code
+edit, new executable ID, or manual full CI run. This closes the observed
+batch-admission regression; further coverage work requires a new witness.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

@@ -82,3 +82,13 @@ the bounded SQLite tests and full native/GraphQL runtime parity.
 - Any schema modification requires an ExpandContract migration script.
 - Transport additions must preserve parallel GraphQL and native server function parity.
 - Admin UI changes must update both English and Russian locale resources synchronously.
+
+
+### Product structural reference cutover (2026-12-23)
+
+The selected pure Product port supplies the source Product lock (PostgreSQL
+NO KEY UPDATE) and nonlocking target proof under the same borrowed transaction.
+The relation owner reloads after the source lock, retaining current reorder,
+receipt and deletion semantics. No Product runtime or raw Product SQL remains
+in Relations. Storefront Product reads use pure DTOs; Pricing quote declaration
+and native FK-cascade lifecycle reconciliation remain separate.

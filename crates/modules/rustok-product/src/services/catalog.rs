@@ -3,6 +3,8 @@ mod attached_localized_storage;
 mod attached_values;
 pub use attached_values::ProductAttachedValuesWriteAdmission;
 mod attribute_filters;
+mod brand_lifecycle;
+pub(crate) use brand_lifecycle::ProductBrandLifecycleAuthority;
 mod commands;
 pub mod concurrency;
 mod facets;
@@ -169,12 +171,17 @@ mod tests {
     }
 }
 
+/// Native host binding of the storage-neutral Brand reference contract.
+pub type NativeBrandReferenceReadPort =
+    dyn rustok_brand_ports::BrandReferenceReadPort<sea_orm::DatabaseTransaction>;
+
 #[derive(Clone)]
 pub struct CatalogService {
     pub(crate) db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     pub(crate) shipping_profile_port: Option<std::sync::Arc<dyn crate::ProductShippingProfilePort>>,
     pub(crate) media_reference_port: Option<std::sync::Arc<dyn crate::ProductMediaReferencePort>>,
+    pub(crate) brand_reference_port: Option<std::sync::Arc<NativeBrandReferenceReadPort>>,
     pub(crate) pricing_port: Option<std::sync::Arc<NativeProductPricingPort>>,
     pub(crate) storefront_card_price_port:
         Option<std::sync::Arc<dyn rustok_pricing_ports::StorefrontCardPriceReadPort>>,
@@ -197,6 +204,7 @@ impl CatalogService {
             event_bus,
             media_reference_port: None,
             shipping_profile_port: None,
+            brand_reference_port: None,
             pricing_port: None,
             storefront_card_price_port: None,
             inventory_port: None,
@@ -236,6 +244,14 @@ impl CatalogService {
         port: std::sync::Arc<dyn crate::ProductMediaReferencePort>,
     ) -> Self {
         self.media_reference_port = Some(crate::media_reference::bound_media_reference_port(port));
+        self
+    }
+
+    pub fn with_brand_reference_port(
+        mut self,
+        port: Option<std::sync::Arc<NativeBrandReferenceReadPort>>,
+    ) -> Self {
+        self.brand_reference_port = port;
         self
     }
 

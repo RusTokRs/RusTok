@@ -32,6 +32,7 @@ const verifierInputs = [
   "crates/modules/rustok-product-bundles/src/migrations/m20260916_000001_create_bundles.rs",
   "crates/modules/rustok-product/src/migrations/m20261017_000036_add_sqlite_tenant_identity_keys.rs",
   "crates/modules/rustok-product/src/services/write_transaction.rs",
+  "crates/modules/rustok-product/ports/src/schema.rs",
   "crates/modules/rustok-product/src/catalog_schema_write_port.rs",
   "crates/modules/rustok-product/src/services/catalog_schema_service/attributes.rs",
   "crates/modules/rustok-product/src/translation_target.rs",
@@ -122,8 +123,8 @@ test("rejects a create that skips the source Product lock", () => {
   const fixtureRoot = writeFixture({
     [relative]: replaceRequired(
       relative,
-      "lock_product_for_update(txn, tenant_id, product_id).await?;\n    if !product_exists_in_tx",
-      "if !product_exists_in_tx",
+      "lock_product_for_update(product_reference, txn, tenant_id, product_id).await?;\n    let provider",
+      "let provider",
     ),
   });
   const result = runVerifier(fixtureRoot);
@@ -506,7 +507,7 @@ test("caller-key scoping must length-frame untrusted caller bytes", () => {
 });
 
 test("deployed Product receipt keys cannot silently switch to the framed key formula", () => {
-  const relative = "crates/modules/rustok-product/src/catalog_schema_write_port.rs";
+  const relative = "crates/modules/rustok-product/ports/src/schema.rs";
   const fixtureRoot = writeFixture({
     [relative]: replaceRequired(
       relative,
