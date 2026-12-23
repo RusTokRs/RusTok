@@ -11,7 +11,7 @@ use rustok_ui_leptos::{Button, ButtonVariant, Size, TableOfContents, TocItem};
 
 use super::category_media::{ForumCategoryCover, ForumCategoryImage, ForumTopicCoverBanner};
 use super::category_overview::CategoryOverview;
-use super::composer::{ComposerSignal, ForumComposer};
+use super::composer::{ComposerSignal, ForumComposer, ForumNewTopicTarget};
 use super::member_card::{ForumAuthorBadge, member_card_context};
 use super::timeline::{TimelineScroller, thread_reading_position};
 use super::topic_cover::TopicCoverEditor;
@@ -27,7 +27,8 @@ pub enum ForumViewMode {
 }
 use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, FORUM_THREAD_REPLIES_ANCHOR,
-    ForumStorefrontCategoryRailLabels, category_context, category_href, forum_query_uuid,
+    ForumRelatedTopicRow, ForumStorefrontCategoryRailLabels, category_context, category_href,
+    forum_query_uuid, forum_related_topic_rows,
     forum_storefront_category_card_class, forum_storefront_category_card_view_model,
     forum_storefront_discussion_return_href, forum_storefront_feed_href,
     forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
@@ -99,6 +100,13 @@ pub struct ForumBlockLayout {
     pub replies: bool,
     pub outline: bool,
     pub tags: bool,
+    pub composer: bool,
+    pub breadcrumbs: bool,
+    pub actions: bool,
+    pub new_topic: bool,
+    pub listing_header: bool,
+    pub feed_filters: bool,
+    pub related_topics: bool,
 }
 
 #[component]
@@ -144,25 +152,20 @@ fn ScopedForumView(
     if full_topic {
         block_layout.categories = false;
         block_layout.topics = false;
+        block_layout.new_topic = false;
+        block_layout.listing_header = false;
+        block_layout.feed_filters = false;
     } else {
         block_layout.opening = false;
         block_layout.replies = false;
         block_layout.outline = false;
         block_layout.tags = false;
+        block_layout.composer = false;
+        block_layout.actions = false;
+        block_layout.related_topics = false;
     }
     let locale = route_context.locale.clone();
     let mutation_locale = route_context.locale.clone();
-    let badge_label = t(locale.as_deref(), "forum.badge", "forum");
-    let title_label = t(
-        locale.as_deref(),
-        "forum.title",
-        "Community threads from the module package",
-    );
-    let subtitle_label = t(
-        locale.as_deref(),
-        "forum.subtitle",
-        "A NodeBB-inspired storefront surface that reads categories, topic feed, and thread replies through the forum module's public GraphQL contract.",
-    );
     let load_error_label = t(
         locale.as_deref(),
         "forum.error.loadStorefront",
@@ -178,21 +181,31 @@ fn ScopedForumView(
     // category/search refresh must not discard an open or pending submission.
     let composer_signal: ComposerSignal = RwSignal::new(ComposerState::default());
     provide_context(composer_signal);
+    let (inline_reply_target, set_inline_reply_target) = signal(None::<(String, String)>);
+    let (inline_topic_page, set_inline_topic_page) =
+        signal(None::<(ForumResourceKey, ForumNewTopicTarget)>);
+    let (breadcrumb_trail, set_breadcrumb_trail) = signal(None::<ForumBreadcrumbTrail>);
+    let (topic_actions, set_topic_actions) = signal(None::<ForumTopicActionTarget>);
+    let topic_actions = Memo::new(move |_| topic_actions.get());
 
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     // Category chosen from the community overview. The selected category is a route
     // query value, so an in-page switch is kept as a local override that feeds the
     // same read transport instead of inventing a second selection source.
     let (category_override, set_category_override) = signal(Option::<String>::None);
-    let mut initial_selection = crate::model::ForumTopicSelection {
-        search: read_route_query_value(&route_context, "search")
-            .as_deref()
-            .and_then(forum_storefront_search_query)
-            .map(str::to_owned),
-        tag_id: read_route_query_value(&route_context, "tag")
-            .as_deref()
-            .and_then(forum_query_uuid),
-        ..Default::default()
+    let mut initial_selection = if full_topic {
+        crate::model::ForumTopicSelection::default()
+    } else {
+        crate::model::ForumTopicSelection {
+            search: read_route_query_value(&route_context, "search")
+                .as_deref()
+                .and_then(forum_storefront_search_query)
+                .map(str::to_owned),
+            tag_id: read_route_query_value(&route_context, "tag")
+                .as_deref()
+                .and_then(forum_query_uuid),
+            ..Default::default()
+        }
     };
     if !full_topic
         && let Some(mode) = read_route_query_value(&route_context, "tab")
@@ -216,6 +229,16 @@ fn ScopedForumView(
         selection,
     );
     let resource_key = Memo::new(move |_| source());
+    // Stable editor roots may outlive a requested page; do not use an old
+    // category list for a new draft while the current page is loading.
+    let inline_topic_target = Memo::new(move |_| {
+        let current = resource_key.get();
+        inline_topic_page.with(|page| {
+            page.as_ref()
+                .filter(|(key, _)| key == &current)
+                .map(|(_, target)| target.clone())
+        })
+    });
     let reset_index_href = route_context.module_route_base("forum");
     let route_has_search_filters = read_route_query_value(&route_context, "search").is_some()
         || read_route_query_value(&route_context, "tab").is_some();
@@ -292,19 +315,10 @@ fn ScopedForumView(
     });
 
     view! {
-        <section class="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-8 shadow-sm">
-            <div class:hidden=full_topic class="max-w-4xl space-y-3">
-                <span class="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
-                    <span class="h-2 w-2 rounded-full bg-amber-500"></span>
-                    {badge_label}
-                </span>
-                <h2 class="text-3xl font-semibold text-card-foreground">
-                    {title_label}
-                </h2>
-                <p class="text-sm leading-6 text-muted-foreground">
-                    {subtitle_label}
-                </p>
-            </div>
+        <section data-rustok-forum-scope-root="true" class="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-8 shadow-sm">
+            {(!full_topic && !block_layout.listing_header).then(|| view! {
+                <ForumListingIntro locale=route_context.locale.clone() />
+            })}
 
             <div class="mt-8 space-y-4">
                 {move || mutation_error.get().map(|error| view! {
@@ -313,7 +327,9 @@ fn ScopedForumView(
                     </div>
                 })}
                 {(!full_topic).then(|| view! {
-                    <div lang=route_context.locale.clone() data-rustok-forum-feed-controls-source=block_layout.topics.then_some("true")>
+                    <div lang=route_context.locale.clone()
+                        data-rustok-forum-feed-controls-source=(block_layout.topics && !block_layout.feed_filters).then_some("true")
+                        data-rustok-forum-part-source=block_layout.feed_filters.then_some("feed-filters-v1")>
                         <ForumFeedControls selection read_state_available reset_filters_href />
                     </div>
                 })}
@@ -339,6 +355,24 @@ fn ScopedForumView(
                                         return ().into_any();
                                     }
                                     set_read_state_available.set(scope.can_write() && data.read_state_available);
+                                    if block_layout.new_topic {
+                                        set_inline_topic_page.set(
+                                            ForumNewTopicTarget::from_listing(
+                                                page_key.0.as_deref(),
+                                                &data.categories.items,
+                                            ).map(|target| (page_key.clone(), target))
+                                        );
+                                    }
+                                    if block_layout.actions {
+                                        set_topic_actions.set(data.selected_topic.as_ref().map(|topic| {
+                                            ForumTopicActionTarget::new(topic, scope.can_write() && data.read_state_available, true)
+                                        }));
+                                    }
+                                    if block_layout.composer {
+                                        set_inline_reply_target.set(data.selected_topic.as_ref()
+                                            .filter(|topic| forum_storefront_topic_accepts_reply(topic.status.as_str(), topic.is_locked))
+                                            .map(|topic| (topic.id.clone(), topic.title.clone())));
+                                    }
                                     view! {
                                         <ForumShowcase
                                             resource_key
@@ -346,6 +380,7 @@ fn ScopedForumView(
                                             reset_filters_href
                                             full_topic
                                             block_layout
+                                            set_breadcrumb_trail
                                             data
                                             selection
                                             on_mark_topic_read
@@ -355,17 +390,87 @@ fn ScopedForumView(
                                         />
                                     }.into_any()
                                 },
-                                Err(err) => view! {
-                                    <div class="rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-                                        {format!("{}: {err}", load_error_label)}
-                                    </div>
-                                }.into_any(),
+                                Err(err) => {
+                                    if block_layout.new_topic {
+                                        set_inline_topic_page.set(None);
+                                    }
+                                    if block_layout.actions {
+                                        set_topic_actions.set(None);
+                                    }
+                                    if block_layout.breadcrumbs {
+                                        set_breadcrumb_trail.set(None);
+                                    }
+                                    if block_layout.composer {
+                                        set_inline_reply_target.set(None);
+                                    }
+                                    view! {
+                                        <div class="rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+                                            {format!("{}: {err}", load_error_label)}
+                                        </div>
+                                    }.into_any()
+                                },
                             }
                         })
                     }}
                 </Suspense>
+                {block_layout.breadcrumbs.then(|| view! {
+                    // The movable source outlives refreshes of the authorized result.
+                    <div data-rustok-forum-part-source="breadcrumbs-v1" lang=route_context.locale.clone()>
+                        {move || breadcrumb_trail.get().map(|trail| view! {
+                            <ForumBreadcrumbs trail />
+                        })}
+                    </div>
+                })}
+                {block_layout.actions.then(|| view! {
+                    <div data-rustok-forum-part-source="actions-v1" lang=route_context.locale.clone()>
+                        {move || topic_actions.get().map(|target| view! {
+                            <ForumTopicActions target mutation_busy on_mark_topic_read />
+                        })}
+                    </div>
+                })}
+                {block_layout.new_topic.then(|| view! {
+                    <div data-rustok-forum-part-source="new-topic-v1" class="min-w-0" lang=route_context.locale.clone() dir="auto">
+                        <ForumComposer inline_topic_target on_submitted=on_post_submitted />
+                    </div>
+                })}
+                {block_layout.composer.then(|| view! {
+                    // Outside the refreshed resource subtree: one stable owner
+                    // root survives reply submission and read-state refresh.
+                    <div data-rustok-forum-part-source="composer-v1" class="min-w-0" lang=route_context.locale.clone() dir="auto">
+                        <ForumComposer inline_reply_target on_submitted=on_post_submitted />
+                    </div>
+                })}
             </div>
         </section>
+    }
+}
+
+#[component]
+fn ForumListingIntro(locale: Option<String>) -> impl IntoView {
+    let badge_label = t(locale.as_deref(), "forum.badge", "forum");
+    let title_label = t(
+        locale.as_deref(),
+        "forum.title",
+        "Community threads from the module package",
+    );
+    let subtitle_label = t(
+        locale.as_deref(),
+        "forum.subtitle",
+        "A NodeBB-inspired storefront surface that reads categories, topic feed, and thread replies through the forum module's public GraphQL contract.",
+    );
+    view! {
+        <div class="max-w-4xl space-y-3">
+            <span class="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
+                <span class="h-2 w-2 rounded-full bg-amber-500"></span>
+                {badge_label}
+            </span>
+            <h2 class="text-3xl font-semibold text-card-foreground">
+                {title_label}
+            </h2>
+            <p class="text-sm leading-6 text-muted-foreground">
+                {subtitle_label}
+            </p>
+        </div>
     }
 }
 
@@ -376,6 +481,7 @@ fn ForumShowcase(
     reset_filters_href: Memo<Option<String>>,
     full_topic: bool,
     block_layout: ForumBlockLayout,
+    set_breadcrumb_trail: WriteSignal<Option<ForumBreadcrumbTrail>>,
     data: StorefrontForumData,
     selection: RwSignal<crate::model::ForumTopicSelection>,
     on_post_submitted: Callback<String>,
@@ -451,6 +557,25 @@ fn ForumShowcase(
             return_tab.as_deref(),
         )
     });
+    let related_rows = if full_topic {
+        selected_topic.as_ref().map_or_else(Vec::new, |topic| {
+            forum_related_topic_rows(&topics.items, &topic.id, &topic.category_id)
+                .into_iter()
+                .map(|mut row| {
+                    row.href = forum_storefront_topic_feed_href(
+                        &row.href,
+                        return_category.as_deref(),
+                        return_tag.as_deref(),
+                        return_search.as_deref(),
+                        return_tab.as_deref(),
+                    );
+                    row
+                })
+                .collect()
+        })
+    } else {
+        Vec::new()
+    };
     let tag_id = topic_selection.tag_id;
     let feed_tab = topic_selection.mode().query_value();
     let solution_route = selected_topic.as_ref().and_then(|topic| {
@@ -494,6 +619,68 @@ fn ForumShowcase(
     } else {
         (tag_id, search, feed_tab)
     };
+    let filtered_index_href = breadcrumb_search.with_value(|query| {
+        forum_storefront_feed_href(
+            &index_href,
+            breadcrumb_tag,
+            query.as_deref(),
+            breadcrumb_tab,
+        )
+    });
+    let index_current = !full_topic && selected_category_id.is_none();
+    let mut breadcrumb_items = vec![ForumBreadcrumbItem {
+        label: t(showcase_locale.as_deref(), "forum.badge", "Forum"),
+        lang: showcase_locale.clone(),
+        href: (!index_current).then_some(filtered_index_href),
+        current: index_current,
+    }];
+    if let Some(links) = category_links.as_ref() {
+        breadcrumb_items.extend(links.ancestors.iter().filter_map(|category| {
+            let href = category_href(&category.effective_locale, &category.slug)?;
+            let href = breadcrumb_search.with_value(|query| {
+                forum_storefront_feed_href(
+                    &href,
+                    breadcrumb_tag,
+                    query.as_deref(),
+                    breadcrumb_tab,
+                )
+            });
+            Some(ForumBreadcrumbItem {
+                label: category.name.clone(),
+                lang: Some(category.effective_locale.clone()),
+                href: Some(href),
+                current: false,
+            })
+        }));
+    }
+    if let Some(category) = category_header.as_ref() {
+        breadcrumb_items.push(ForumBreadcrumbItem {
+            label: category.name.clone(),
+            lang: Some(category.effective_locale.clone()),
+            href: None,
+            current: true,
+        });
+    }
+    if full_topic && let Some(topic) = selected_topic.as_ref() {
+        breadcrumb_items.push(ForumBreadcrumbItem {
+            label: topic.title.clone(),
+            lang: Some(topic.effective_locale.clone()),
+            href: None,
+            current: true,
+        });
+    }
+    let trail = ForumBreadcrumbTrail {
+        label: t(
+            showcase_locale.as_deref(),
+            "forum.categories.label",
+            "Categories",
+        ),
+        back: discussion_href.clone().map(|href| (href, back_label)),
+        items: breadcrumb_items,
+    };
+    if block_layout.breadcrumbs {
+        set_breadcrumb_trail.set(Some(trail.clone()));
+    }
     let category_href = category_header
         .as_ref()
         .and_then(|category| category_href(&category.effective_locale, &category.slug));
@@ -605,6 +792,12 @@ fn ForumShowcase(
     let thread_locale = showcase_locale.clone();
     // Identity travels with the fetched page. A retained/late result must not
     // acquire the identity of a newer request while its subtree is mounted.
+    // A topic preview on the forum index must not turn the placed header into
+    // a category header. Only the listing route owns that choice.
+    let placed_index = block_layout.listing_header && page_key.0.is_none();
+    let show_listing_intro =
+        block_layout.listing_header && (placed_index || category_header.is_none());
+
     let topic_page_key = page_key;
     let reply_page_key = topic_page_key.clone();
     let paging_selection = topic_selection.clone();
@@ -844,52 +1037,55 @@ fn ForumShowcase(
     }
 
     view! {
-        <div class="space-y-6">
-            {discussion_href.map(|href| view! {
-                <a href=href class="inline-flex text-sm text-primary underline">{back_label}</a>
-            })}
-            <ForumCategoryContext
-                header=category_header links=category_links index_href
-                tag_id=breadcrumb_tag search=breadcrumb_search feed_tab=breadcrumb_tab
-                locale=category_locale
-            />
-            {tag_filter}
-            {search_link}
-            // View Mode Switcher
-            <div class:hidden={full_topic || split_layout} class="flex items-center justify-end">
-                <div class="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">
-                    <button
-                        type="button"
-                        class=move || format!(
-                            "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition {}",
-                            if view_mode.get() == ForumViewMode::Topics {
-                                "bg-primary text-primary-foreground shadow-xs"
-                            } else {
-                                "text-muted-foreground hover:text-foreground"
-                            }
-                        )
-                        on:click=move |_| set_view_mode.set(ForumViewMode::Topics)
-                    >
-                        <span>"💬"</span>
-                        <span>{discussions_label}</span>
-                    </button>
-                    <button
-                        type="button"
-                        class=move || format!(
-                            "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition {}",
-                            if view_mode.get() == ForumViewMode::Categories {
-                                "bg-primary text-primary-foreground shadow-xs"
-                            } else {
-                                "text-muted-foreground hover:text-foreground"
-                            }
-                        )
-                        on:click=move |_| set_view_mode.set(ForumViewMode::Categories)
-                    >
-                        <span>"📁"</span>
-                        <span>{categories_switch_label}</span>
-                    </button>
+        <div data-rustok-forum-result-root="true" class="space-y-6">
+            {(!block_layout.breadcrumbs).then(|| view! { <ForumBreadcrumbs trail /> })}
+            <div class:hidden=full_topic class="space-y-4 min-w-0" lang=overview_locale.get_value() dir="auto"
+                data-rustok-forum-part-source=block_layout.listing_header.then_some("listing-header-v1")>
+                {show_listing_intro.then(|| view! { <ForumListingIntro locale=overview_locale.get_value() /> })}
+                <ForumCategoryContext
+                    header={if placed_index { None } else { category_header }}
+                    links={if placed_index { None } else { category_links }}
+                    tag_id=breadcrumb_tag search=breadcrumb_search feed_tab=breadcrumb_tab
+                    locale=category_locale
+                />
+                // View Mode Switcher
+                <div class:hidden={full_topic || split_layout} class="flex items-center justify-end">
+                    <div class="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">
+                        <button
+                            type="button"
+                            class=move || format!(
+                                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition {}",
+                                if view_mode.get() == ForumViewMode::Topics {
+                                    "bg-primary text-primary-foreground shadow-xs"
+                                } else {
+                                    "text-muted-foreground hover:text-foreground"
+                                }
+                            )
+                            on:click=move |_| set_view_mode.set(ForumViewMode::Topics)
+                        >
+                            <span>"💬"</span>
+                            <span>{discussions_label}</span>
+                        </button>
+                        <button
+                            type="button"
+                            class=move || format!(
+                                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition {}",
+                                if view_mode.get() == ForumViewMode::Categories {
+                                    "bg-primary text-primary-foreground shadow-xs"
+                                } else {
+                                    "text-muted-foreground hover:text-foreground"
+                                }
+                            )
+                            on:click=move |_| set_view_mode.set(ForumViewMode::Categories)
+                        >
+                            <span>"📁"</span>
+                            <span>{categories_switch_label}</span>
+                        </button>
+                    </div>
                 </div>
             </div>
+            {tag_filter}
+            {search_link}
 
             {block_layout.categories.then(|| view! {
                 <div lang=overview_locale.get_value() dir="auto" data-rustok-forum-part-source="categories-v1">
@@ -940,6 +1136,7 @@ fn ForumShowcase(
                             {(!full_topic).then(|| view! {
                             <div class="min-w-0" lang=overview_locale.get_value() dir="auto" data-rustok-forum-part-source=block_layout.topics.then_some("topics-v1")>
                             <ForumTopicFeed
+                                hide_new_topic=block_layout.new_topic
                                 topics=topics_page
                                 selection
                                 applied_selection=topic_selection.clone()
@@ -983,12 +1180,44 @@ fn ForumShowcase(
                     }.into_any()
                 }
             }}
+            {(full_topic && !related_rows.is_empty()).then(|| view! {
+                <div lang=overview_locale.get_value() data-rustok-forum-part-source=block_layout.related_topics.then_some("related-topics-v1")>
+                    <ForumRelatedTopics rows=related_rows locale=overview_locale.get_value() />
+                </div>
+            })}
         </div>
 
-        <ForumComposer
-            categories=composer_categories
-            on_submitted=on_post_submitted
-        />
+        {(!block_layout.composer && !block_layout.new_topic).then(|| view! {
+            <ForumComposer
+                categories=composer_categories
+                on_submitted=on_post_submitted
+            />
+        })}
+    }
+}
+
+#[component]
+fn ForumRelatedTopics(rows: Vec<ForumRelatedTopicRow>, locale: Option<String>) -> impl IntoView {
+    let heading = t(
+        locale.as_deref(),
+        "forum.thread.relatedTopics",
+        "Other topics in this category",
+    );
+    let replies = t(locale.as_deref(), "forum.thread.repliesTitle", "Replies");
+    view! {
+        <section aria-label=heading.clone() class="min-w-0 space-y-3 rounded-[1.75rem] border border-border bg-card p-4 sm:p-6">
+            <h2 class="text-lg font-semibold text-card-foreground">{heading}</h2>
+            <ul class="divide-y divide-border">
+                {rows.into_iter().map(|row| view! {
+                    <li>
+                        <a href=row.href class="flex min-w-0 flex-wrap items-center justify-between gap-2 py-3 text-sm hover:text-primary">
+                            <bdi lang=row.locale dir="auto" class="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{row.title}</bdi>
+                            <span class="shrink-0 text-xs text-muted-foreground">{row.reply_count} " " {replies.clone()}</span>
+                        </a>
+                    </li>
+                }).collect_view()}
+            </ul>
+        </section>
     }
 }
 
@@ -997,28 +1226,67 @@ struct ForumCategoryLinks {
     children: Vec<ForumCategoryListItem>,
 }
 
+#[derive(Clone)]
+struct ForumBreadcrumbItem {
+    label: String,
+    lang: Option<String>,
+    href: Option<String>,
+    current: bool,
+}
+
+#[derive(Clone)]
+struct ForumBreadcrumbTrail {
+    label: String,
+    back: Option<(String, String)>,
+    items: Vec<ForumBreadcrumbItem>,
+}
+
+#[component]
+fn ForumBreadcrumbs(trail: ForumBreadcrumbTrail) -> impl IntoView {
+    let ForumBreadcrumbTrail { label, back, items } = trail;
+    let has_back = back.is_some();
+    view! {
+        <nav aria-label=label class="flex min-w-0 flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            {back.map(|(href, label)| view! {
+                <a href=href class="inline-flex items-center gap-1.5 font-medium text-primary hover:underline">
+                    <span aria-hidden="true">"←"</span>{label}
+                </a>
+            })}
+            <ol class="flex min-w-0 flex-wrap items-center gap-2">
+                {items.into_iter().enumerate().map(|(index, item)| view! {
+                    <li class="flex min-w-0 items-baseline gap-2">
+                        {(has_back || index > 0).then(|| view! { <span aria-hidden="true">"/"</span> })}
+                        {if let Some(href) = item.href {
+                            view! {
+                                <a href=href class="min-w-0 hover:underline">
+                                    <bdi lang=item.lang dir="auto" class="[overflow-wrap:anywhere]">{item.label}</bdi>
+                                </a>
+                            }.into_any()
+                        } else {
+                            view! {
+                                <bdi lang=item.lang dir="auto" aria-current=item.current.then_some("page")
+                                    class="min-w-0 font-semibold text-foreground [overflow-wrap:anywhere]">{item.label}</bdi>
+                            }.into_any()
+                        }}
+                    </li>
+                }).collect_view()}
+            </ol>
+        </nav>
+    }
+}
+
 #[component]
 fn ForumCategoryContext(
     header: Option<ForumCategoryListItem>,
     links: Option<ForumCategoryLinks>,
-    index_href: String,
     tag_id: Option<uuid::Uuid>,
     search: StoredValue<Option<String>>,
     feed_tab: Option<&'static str>,
     locale: Option<String>,
 ) -> impl IntoView {
-    let Some(ForumCategoryLinks {
-        ancestors,
-        children,
-    }) = links
-    else {
+    let Some(ForumCategoryLinks { children, .. }) = links else {
         return ().into_any();
     };
-    let categories_label = t(locale.as_deref(), "forum.categories.label", "Categories");
-    let index_label = t(locale.as_deref(), "forum.badge", "Forum");
-    let filtered_index_href = search.with_value(|query| {
-        forum_storefront_feed_href(&index_href, tag_id, query.as_deref(), feed_tab)
-    });
     let children_label = t(
         locale.as_deref(),
         "forum.categories.subcategories",
@@ -1026,17 +1294,6 @@ fn ForumCategoryContext(
     );
     view! {
         <div class="space-y-4">
-            <nav aria-label=categories_label class="flex flex-wrap gap-2 text-sm text-muted-foreground">
-                <a href=filtered_index_href class="hover:underline">{index_label}</a>
-                {ancestors.into_iter().filter_map(|category| {
-                    let href = category_href(&category.effective_locale, &category.slug)?;
-                    let href = search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref(), feed_tab));
-                    Some(view! {
-                        <span aria-hidden="true">"/"</span>
-                        <a href=href lang=category.effective_locale dir="auto" class="hover:underline">{category.name}</a>
-                    })
-                }).collect_view()}
-            </nav>
             {header.map(|category| view! {
                 <div lang=category.effective_locale dir="auto">
                     <ForumCategoryCover url=category.cover_url.clone() />
@@ -1368,14 +1625,7 @@ fn ForumThreadPanel(
     // The owner refuses replies into a locked or non-open topic, so the composer
     // affordances are hidden here instead of failing after submit.
     let scope = expect_context::<ForumAuth>();
-    let composer = use_context::<ComposerSignal>();
     let can_reply = forum_storefront_topic_accepts_reply(topic.status.as_str(), topic.is_locked);
-    let reply_label = t(locale.as_deref(), "forum.thread.reply", "Reply");
-    let reply_closed_label = t(
-        locale.as_deref(),
-        "forum.thread.replyClosed",
-        "Replies are closed for this topic.",
-    );
     let can_manage_solution = full_topic && topic.can_manage_solution && scope.can_write();
     let cover_url = RwSignal::new(topic.cover_url.clone());
     let on_cover_change = Callback::new(move |url: Option<String>| {
@@ -1470,16 +1720,6 @@ fn ForumThreadPanel(
     let content_lang = forum_storefront_content_lang(topic.effective_locale.as_str());
     let pinned_label = t(locale.as_deref(), "forum.topic.pinned", "Pinned");
     let locked_label = t(locale.as_deref(), "forum.topic.locked", "Locked");
-    let mark_read_label = t(
-        locale.as_deref(),
-        "forum.thread.markRead",
-        "Mark topic read",
-    );
-    let marking_read_label = t(
-        locale.as_deref(),
-        "forum.thread.markingRead",
-        "Marking read…",
-    );
     let slug_label = slug_message(
         locale.as_deref(),
         "forum.thread.slug",
@@ -1511,6 +1751,7 @@ fn ForumThreadPanel(
     );
     let paging_locale = locale.clone();
     let permalink_base = topic_href(&topic.id, &topic.effective_locale, &topic.slug);
+    let actions_target = ForumTopicActionTarget::new(&topic, read_state_available, full_topic);
     let linked_reply_unavailable = t(
         locale.as_deref(),
         "forum.thread.linkedReplyUnavailable",
@@ -1610,50 +1851,9 @@ fn ForumThreadPanel(
                     class="richtext text-sm leading-7 text-muted-foreground"
                 />
                 <SavedQuoteList references=topic.saved_quotes />
-                <div class="flex flex-wrap items-center gap-2">
-                    {read_state_available.then(|| {
-                        let topic_id = topic_id.clone();
-                        view! {
-                            <button
-                                type="button"
-                                class="inline-flex items-center justify-center rounded-xl border border-primary/30 bg-primary/5 px-4 py-2 text-sm font-semibold text-primary transition hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-60"
-                                disabled=move || mutation_busy.get()
-                                on:click=move |_| on_mark_topic_read.run(topic_id.clone())
-                            >
-                                {move || if mutation_busy.get() {
-                                    marking_read_label.clone()
-                                } else {
-                                    mark_read_label.clone()
-                                }}
-                            </button>
-                        }
-                    })}
-                    {(can_reply && scope.can_write()).then(|| {
-                        let topic_id = topic_id.clone();
-                        let topic_title = topic_title.clone();
-                        view! {
-                            <button
-                                type="button"
-                                class="inline-flex items-center justify-center rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
-                                on:click=move |_| {
-                                    if scope.can_write() && let Some(composer) = composer {
-                                        let _ = composer.try_update(|c| c.open_reply(topic_id.clone(), topic_title.clone(), None));
-                                    }
-                                }
-                            >
-                                {reply_label.clone()}
-                            </button>
-                        }
-                    })}
-                    {(!can_reply).then(|| {
-                        view! {
-                            <span class="text-xs text-muted-foreground">
-                                {reply_closed_label.clone()}
-                            </span>
-                        }
-                    })}
-                    <ReportControl is_topic=true target_id=topic_id.clone() />
-                </div>
+                {(!block_layout.actions).then(|| view! {
+                    <ForumTopicActions target=actions_target mutation_busy on_mark_topic_read />
+                })}
             </div>
 
             {if topic.tag_terms.is_empty() {
@@ -2307,6 +2507,160 @@ fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoVie
             }}
         </div>
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ForumTopicActionTarget {
+    id: String,
+    title: String,
+    can_reply: bool,
+    read_state_available: bool,
+    share_href: Option<String>,
+}
+
+impl ForumTopicActionTarget {
+    fn new(topic: &ForumTopicDetail, read_state_available: bool, full_topic: bool) -> Self {
+        Self {
+            id: topic.id.clone(),
+            title: topic.title.clone(),
+            can_reply: forum_storefront_topic_accepts_reply(topic.status.as_str(), topic.is_locked),
+            read_state_available,
+            share_href: full_topic
+                .then(|| topic_href(&topic.id, &topic.effective_locale, &topic.slug))
+                .flatten(),
+        }
+    }
+}
+
+#[component]
+fn ForumTopicActions(
+    target: ForumTopicActionTarget,
+    mutation_busy: ReadSignal<bool>,
+    on_mark_topic_read: Callback<String>,
+) -> impl IntoView {
+    let scope = expect_context::<ForumAuth>();
+    let composer = use_context::<ComposerSignal>();
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let reply_label = t(locale.as_deref(), "forum.thread.reply", "Reply");
+    let reply_closed_label = t(
+        locale.as_deref(),
+        "forum.thread.replyClosed",
+        "Replies are closed for this topic.",
+    );
+    let mark_read_label = t(
+        locale.as_deref(),
+        "forum.thread.markRead",
+        "Mark topic read",
+    );
+    let marking_read_label = t(
+        locale.as_deref(),
+        "forum.thread.markingRead",
+        "Marking read…",
+    );
+    let ForumTopicActionTarget {
+        id,
+        title,
+        can_reply,
+        read_state_available,
+        share_href,
+    } = target;
+    let read_id = id.clone();
+    let reply_id = id.clone();
+
+    view! {
+        <div class="flex flex-wrap items-center gap-2">
+            {share_href.map(|href| view! { <ForumTopicShare href /> })}
+            {(read_state_available && scope.can_write()).then(|| view! {
+                <button type="button"
+                    class="inline-flex items-center justify-center rounded-xl border border-primary/30 bg-primary/5 px-4 py-2 text-sm font-semibold text-primary transition hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-60"
+                    disabled=move || mutation_busy.get()
+                    on:click=move |_| on_mark_topic_read.run(read_id.clone())>
+                    {move || if mutation_busy.get() {
+                        marking_read_label.clone()
+                    } else {
+                        mark_read_label.clone()
+                    }}
+                </button>
+            })}
+            {(can_reply && scope.can_write()).then(|| view! {
+                <button type="button"
+                    class="inline-flex items-center justify-center rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
+                    on:click=move |_| {
+                        if scope.can_write() && let Some(composer) = composer {
+                            let _ = composer.try_update(|c| c.open_reply(reply_id.clone(), title.clone(), None));
+                        }
+                    }>
+                    {reply_label}
+                </button>
+            })}
+            {(!can_reply).then(|| view! {
+                <span class="text-xs text-muted-foreground">{reply_closed_label}</span>
+            })}
+            <ReportControl is_topic=true target_id=id />
+        </div>
+    }
+}
+
+#[component]
+fn ForumTopicShare(href: String) -> impl IntoView {
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let share = t(locale.as_deref(), "forum.thread.share", "Copy topic link");
+    let copied = t(
+        locale.as_deref(),
+        "forum.thread.shareCopied",
+        "Topic link copied",
+    );
+    let failed = t(
+        locale.as_deref(),
+        "forum.thread.shareFailed",
+        "Could not copy the link",
+    );
+    let permalink = t(locale.as_deref(), "forum.thread.permalink", "Open topic link");
+    let (result, set_result) = signal(None::<bool>);
+    let copy_href = href.clone();
+    view! {
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+            <button type="button"
+                class="rounded-xl border border-border bg-background px-3 py-2 text-sm font-medium text-foreground hover:bg-muted"
+                on:click=move |_| copy_forum_topic_link(&copy_href, set_result)>
+                {share}
+            </button>
+            <span role="status" class="text-xs text-muted-foreground">
+                {move || result.get().map(|ok| if ok { copied.clone() } else { failed.clone() })}
+            </span>
+            {move || (result.get() == Some(false)).then(|| view! {
+                <a href=href.clone() class="text-xs text-primary underline">{permalink.clone()}</a>
+            })}
+        </div>
+    }
+}
+
+fn copy_forum_topic_link(href: &str, result: WriteSignal<Option<bool>>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use leptos::wasm_bindgen::JsCast;
+        use wasm_bindgen_futures::JsFuture;
+
+        let clipboard_and_url = web_sys::window().and_then(|window| {
+            let origin = window.location().origin().ok()?;
+            let clipboard = js_sys::Reflect::get(&window.navigator(), &"clipboard".into())
+                .ok()?
+                .dyn_into::<web_sys::Clipboard>()
+                .ok()?;
+            Some((clipboard, format!("{origin}{href}")))
+        });
+        if let Some((clipboard, url)) = clipboard_and_url {
+            // Begin the permission-sensitive copy during the user's click.
+            let pending = clipboard.write_text(&url);
+            spawn_local(async move {
+                let _ = result.try_set(Some(JsFuture::from(pending).await.is_ok()));
+            });
+            return;
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = href;
+    let _ = result.try_set(Some(false));
 }
 
 #[component]

@@ -764,6 +764,38 @@ pub(crate) async fn validate_native_http_admission(
     }
 }
 
+/// Reuse the original middleware admission for protected native HTTP reads,
+/// including a final check before releasing any materialized result. Unlike
+/// document resources this must stay on the admitting task; no new scope or
+/// credential is minted if it is lost.
+pub(crate) struct NativeHttpReadAuthority(pub(crate) ServerAuthRuntime);
+
+impl rustok_api::request::NativeDocumentReadAuthority for NativeHttpReadAuthority {
+    fn run<'a>(
+        &'a self,
+        mut parts: axum::http::request::Parts,
+        read: rustok_api::request::NativeReadFuture<'a, ()>,
+    ) -> rustok_api::request::NativeReadFuture<'a, Result<(), rustok_api::request::NativeReadError>>
+    {
+        Box::pin(async move {
+            if !matches!(
+                validate_native_http_admission(&mut parts, &self.0).await,
+                Ok(true)
+            ) {
+                return Err(rustok_api::request::NativeReadError);
+            }
+            read.await;
+            if !matches!(
+                validate_native_http_admission(&mut parts, &self.0).await,
+                Ok(true)
+            ) {
+                return Err(rustok_api::request::NativeReadError);
+            }
+            Ok(())
+        })
+    }
+}
+
 /// No second request or renewed grants: the original direct scope is shared
 /// with the lifetime owner in HTTP admission. Resource futures may run on
 /// independent Tokio tasks; only the exact admitted read is scoped.

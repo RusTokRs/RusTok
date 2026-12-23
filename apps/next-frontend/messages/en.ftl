@@ -730,6 +730,7 @@ Blog-editorial-unavailable = Blog articles are temporarily unavailable.
 
 Forum-tags = Tags
 Forum-threadContents = In this discussion
+Forum-relatedTopics = Other topics in this category
 Forum-inReplyToPost = In reply to post #{ $number }
 Forum-previewTopic = Preview topic
 

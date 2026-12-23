@@ -304,6 +304,13 @@ pub fn StaticLandingStorefront(
     #[prop(default = false)] forum_replies_enabled: bool,
     #[prop(default = false)] forum_outline_enabled: bool,
     #[prop(default = false)] forum_tags_enabled: bool,
+    #[prop(default = false)] forum_composer_enabled: bool,
+    #[prop(default = false)] forum_breadcrumbs_enabled: bool,
+    #[prop(default = false)] forum_actions_enabled: bool,
+    #[prop(default = false)] forum_new_topic_enabled: bool,
+    #[prop(default = false)] forum_listing_header_enabled: bool,
+    #[prop(default = false)] forum_feed_filters_enabled: bool,
+    #[prop(default = false)] forum_related_topics_enabled: bool,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| "rustok-page-builder-storefront".to_string());
     let page_id = page_id.unwrap_or_default();
@@ -348,7 +355,14 @@ pub fn StaticLandingStorefront(
                     data-rustok-forum-opening-enabled=forum_opening_enabled.then_some("true")
                     data-rustok-forum-replies-enabled=forum_replies_enabled.then_some("true")
                     data-rustok-forum-outline-enabled=forum_outline_enabled.then_some("true")
-                    data-rustok-forum-tags-enabled=forum_tags_enabled.then_some("true")>{body}</div>
+                    data-rustok-forum-tags-enabled=forum_tags_enabled.then_some("true")
+                    data-rustok-forum-composer-enabled=forum_composer_enabled.then_some("true")
+                    data-rustok-forum-breadcrumbs-enabled=forum_breadcrumbs_enabled.then_some("true")
+                    data-rustok-forum-actions-enabled=forum_actions_enabled.then_some("true")
+                    data-rustok-forum-new-topic-enabled=forum_new_topic_enabled.then_some("true")
+                    data-rustok-forum-listing-header-enabled=forum_listing_header_enabled.then_some("true")
+                    data-rustok-forum-feed-filters-enabled=forum_feed_filters_enabled.then_some("true")
+                    data-rustok-forum-related-topics-enabled=forum_related_topics_enabled.then_some("true")>{body}</div>
             })}
             <LandingBridgeFeedback />
             {has_actions.then(|| view! {

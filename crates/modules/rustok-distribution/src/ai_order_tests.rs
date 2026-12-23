@@ -1,15 +1,18 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use rustok_ai::order_status_reader::SharedAiOrderStatusReaderFactory;
 use rustok_api::{
-    HostRuntimeContext, Permission, PortActor, PortContext, PortErrorKind,
+    HostRuntimeContext, Permission, PortActor, PortContext, PortError, PortErrorKind,
     module_policy::{
         ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
         ModuleEffectivePolicyReaderError, ModuleEffectivePolicyView,
         SharedModuleEffectivePolicyReader,
+    },
+    tenant_rbac::{
+        PersistedUserAuthority, PersistedUserAuthorityReader, SharedPersistedUserAuthorityReader,
     },
 };
 use rustok_core::ModuleRegistry;
@@ -51,6 +54,33 @@ impl ModuleEffectivePolicyReader for TenantPolicy {
     }
 }
 
+struct ScopeChangesDuringRead {
+    original: SharedPersistedUserAuthorityReader,
+    observations: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl PersistedUserAuthorityReader for ScopeChangesDuringRead {
+    async fn read(
+        &self,
+        tenant_id: Uuid,
+        user_id: Uuid,
+        include_role: bool,
+    ) -> Result<PersistedUserAuthority, PortError> {
+        let mut authority = self
+            .original
+            .0
+            .read(tenant_id, user_id, include_role)
+            .await?;
+        if self.observations.fetch_add(1, Ordering::SeqCst) > 0 {
+            // The status query started under staff authority but the actor's
+            // live scope narrowed before the result could leave the owner.
+            authority.role_slug = Some("customer".into());
+        }
+        Ok(authority)
+    }
+}
+
 fn context(tenant: Uuid, actor: PortActor) -> PortContext {
     PortContext::new(tenant.to_string(), actor, "en", "ai-order-test")
         .with_deadline(std::time::Duration::from_secs(3))
@@ -70,7 +100,7 @@ async fn insert_actor(db: &DatabaseConnection, tenant: Uuid, slug: &str) -> Port
             vec![role.into(), permission.into()],
         ),
         (
-            "INSERT INTO users VALUES (?, ?)",
+            "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
             vec![user.into(), tenant.into()],
         ),
         (
@@ -102,7 +132,8 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
         "CREATE TABLE orders (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, status TEXT NOT NULL,
          paid_at TEXT, shipped_at TEXT, delivered_at TEXT, total_amount DECIMAL NOT NULL,
          private_metadata TEXT NOT NULL);
-         CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL);
+         CREATE TABLE tenants (id UUID PRIMARY KEY, is_active BOOLEAN NOT NULL DEFAULT TRUE);
+         CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, status TEXT NOT NULL DEFAULT 'active');
          CREATE TABLE roles (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, slug TEXT NOT NULL);
          CREATE TABLE user_roles (user_id UUID NOT NULL, role_id UUID NOT NULL);
          CREATE TABLE role_permissions (role_id UUID, permission_id UUID);
@@ -136,6 +167,13 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
     for id in [tenant, foreign_tenant] {
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
+            "INSERT INTO tenants (id) VALUES (?)",
+            [id.into()],
+        ))
+        .await
+        .unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
             "INSERT INTO tenant_identity_keys VALUES (?)",
             [id.into()],
         ))
@@ -166,7 +204,7 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
         .await
         .unwrap_err();
     assert_eq!(denied.kind, PortErrorKind::Forbidden);
-    let permissions = [Permission::ORDERS_READ];
+    let permissions = [Permission::ORDERS_MANAGE];
     let read = || reader.read_order_status(request.clone(), &permissions, order_id);
     assert_eq!(
         read().await.unwrap_err().code,
@@ -282,14 +320,14 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
     let foreign = reader
         .read_order_status(
             context(foreign_tenant, foreign_actor),
-            &[Permission::ORDERS_READ],
+            &permissions,
             order_id,
         )
         .await
         .unwrap_err();
     assert_eq!(foreign.code, "order.order_not_found");
     let status = reader
-        .read_order_status(request.clone(), &[Permission::ORDERS_READ], order_id)
+        .read_order_status(request.clone(), &permissions, order_id)
         .await
         .unwrap();
     assert_eq!(status.order_id, order_id);
@@ -300,6 +338,24 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
     let projected = serde_json::to_value(status).unwrap();
     assert_eq!(projected.as_object().unwrap().len(), 6);
     assert!(projected.get("private_metadata").is_none());
+
+    let changing = Arc::new(ScopeChangesDuringRead {
+        original: DatabasePersistedUserAuthorityReader::shared(db.clone()),
+        observations: AtomicUsize::new(0),
+    });
+    let revocation_host = host
+        .clone()
+        .with_shared_value(SharedPersistedUserAuthorityReader(changing.clone()));
+    let revocation_reader = (factory.0)(&revocation_host).unwrap();
+    assert_eq!(
+        revocation_reader
+            .read_order_status(request.clone(), &permissions, order_id)
+            .await
+            .unwrap_err()
+            .code,
+        "ai_order.status_permission_denied",
+    );
+    assert_eq!(changing.observations.load(Ordering::SeqCst), 2);
 
     db.execute_unprepared("DELETE FROM platform_state")
         .await
@@ -323,9 +379,31 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
     assert_eq!(
         read().await.unwrap_err().code,
         "ai_order.status_permission_denied",
-        "the live role restriction applies even if the request still carries read permission"
+        "the live role restriction applies even if the admitted snapshot had tenant-wide scope"
+    );
+    let admitted_own = [Permission::ORDERS_READ];
+    let original_own_request = request.clone().with_role("customer");
+    assert_eq!(
+        reader
+            .read_order_status(original_own_request.clone(), &admitted_own, order_id)
+            .await
+            .unwrap_err()
+            .code,
+        "ai_order.status_permission_denied"
     );
     change_role("manager").await.unwrap();
+    // A staff promotion or an agent-supplied staff role label cannot make an
+    // originally own-scoped permission snapshot tenant-wide.
+    for context in [original_own_request, request.clone().with_role("manager")] {
+        assert_eq!(
+            reader
+                .read_order_status(context, &admitted_own, order_id)
+                .await
+                .unwrap_err()
+                .code,
+            "ai_order.status_permission_denied"
+        );
+    }
     assert!(read().await.is_ok());
     db.execute_unprepared("DELETE FROM role_permissions")
         .await

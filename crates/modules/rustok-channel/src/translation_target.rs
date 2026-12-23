@@ -5,7 +5,9 @@ use rustok_api::{
     Action, PortActor, PortContext, PortError, Resource, RuntimeLocale, TenantLocale,
 };
 use rustok_core::{ModuleRuntimeExtensions, PermissionScope, SecurityContext};
-use rustok_outbox_storage::idempotency::{self, Admission, Lease, OwnerOperationScope};
+use rustok_events_module::owner_operation_receipts::{
+    self as idempotency, Admission, Lease, OwnerOperationScope,
+};
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OpaqueCursor, OpaqueRevision, OwnerSlug,
     ReadTranslationResourceRequest, ResourceId, ResourceKind, TranslationApplicationReceipt,

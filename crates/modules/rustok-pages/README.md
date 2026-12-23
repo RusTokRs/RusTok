@@ -98,13 +98,45 @@ data. Existing assignments without the block keep the live view after their
 published content. Duplicate markers never duplicate the workspace. The category directory and topic feed can also be inserted as separate blocks
 on the Forum homepage/category layout; they use the same authorized route and
 selection state as the workspace. Unplaced thread preview/composer remain in the
-workspace. On the topic layout, opening post, replies, outline/timeline and topic tags are independent
-blocks. They retain the one route-owned thread, reply cursor, numbering and
-composer; unplaced parts remain in the workspace. The Forum Homepage, Forum Category
+workspace. On the topic layout, opening post, replies, outline/timeline, topic tags and reply composer are independent
+blocks. They retain the one route-owned thread, reply cursor, numbering and draft;
+the reply composer is inline at its slot, otherwise it remains the floating drawer.
+Unplaced parts remain in the workspace. The breadcrumbs block works on all three
+Forum page types and carries the same authorized category hierarchy and feed filters.
+The new topic composer block places the single listing editor on the Forum home
+or category layout, with the admitted category preselected when available. A reply
+from a preview still uses the floating drawer, and layouts without a new topic
+marker retain the existing feed action.
+The listing header block places the current category cover, icon, localized title,
+description and direct subcategories (or the forum introduction on the index)
+without moving the topic feed. The topic page cannot host this listing block.
+The feed filters block moves the existing search, tabs and reset controls away
+from the topic list while keeping one shared selection and cursor-backed read.
+Older layouts without a filter marker keep the controls with the topic feed.
+The topic-only other-topics block shows up to five audience-visible discussions
+from the current topic's own category, omits the current topic and retains the
+original discussion return filters. It is omitted when no candidates are available.
+The topic actions block places the existing share/reply controls (and available native
+read-state/report controls) without changing their permission checks or duplicating the handler. In the native
+storefront, the admitted workspace tracks moved parts by their resource/viewer owner:
+refreshing a result retires only its previous live nodes and places the new nodes in
+the same slots, while stable controls and the composer retain their state.
+The Next.js host keeps one stable portal container across artifact revisions and
+fallbacks; changing route-compatible target positions does not remount the Forum owner. The Forum Homepage, Forum Category
 and Forum Topic starters provide editable layouts using these same slots; publish
 a page and assign it under Pages → Homepages for the desired channel and language.
-The isolated authoring canvas labels empty Forum slots in the editor language;
-these visual placeholders are not included in the published artifact. Shop, Blog, Forum and category decoration appear only if the required modules are
+The localized block palette and isolated authoring canvas show which page family
+accepts each Forum slot: any Forum page, home/category, or topic. Canvas labels
+are only editor hints, not included in the published artifact.
+New Forum assignments validate the exact released HTML for the selected route type.
+Duplicate, non-empty, unsupported or incompatible Forum markers are rejected before
+the Channel assignment is changed. Layouts without live markers remain valid
+decoration. Because a page can be published, rolled back or rebound after assignment,
+Pages revalidates the selected immutable artifact (including an authorized locale
+fallback) on each public Forum section read. An incompatible artifact is omitted;
+the built-in Forum view remains available and the Channel assignment is unchanged.
+Republishing a compatible layout restores it automatically. Shop, Blog, Forum and
+category decoration appear only if the required modules are
 enabled in the selected channel. These assignments do not change Product,
 navigation, checkout or existing URLs. Channel owns the stored configuration and
 the revision used for updates; Pages owns the published artifact and rechecks its

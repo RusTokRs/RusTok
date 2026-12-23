@@ -597,17 +597,21 @@ pub(crate) async fn save_homepage_assignment(
     token: Option<String>,
     tenant_slug: Option<String>,
     input: crate::model::HomepageAssignmentInput,
-) -> Result<crate::model::HomepageWorkspace, ApiError> {
+) -> Result<crate::model::HomepageWorkspace, GraphqlOperationError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Response {
         set_pages_homepage_assignment: crate::model::HomepageWorkspace,
     }
-    let response: Response = request(
-        HOMEPAGE_ASSIGNMENT_MUTATION,
-        serde_json::json!({ "input": input }),
+    let response: Response = execute_with_metadata(
+        &graphql_url(),
+        GraphqlRequest::new(
+            HOMEPAGE_ASSIGNMENT_MUTATION,
+            Some(serde_json::json!({ "input": input })),
+        ),
         token,
         tenant_slug,
+        None,
     )
     .await?;
     Ok(response.set_pages_homepage_assignment)

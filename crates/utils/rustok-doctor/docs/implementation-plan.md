@@ -52,6 +52,1194 @@ redesign is not a prerequisite for shipping the already working quality tool.
   (older base). No new executable IDs, Product edits or manual full
   CI dispatch; earlier candidate counts above are historical.
 
+### Integrated maintenance tranche and freeze — 2026-12-23
+
+The maintainer approved integration and starting a fresh PR.
+[PR #4925](https://github.com/RusTokRs/RusTok/pull/4925) was merged
+normally as `924fbd161add7aa20deda6ffc82f17774d541223` with first parent
+`414a57cf4d4b5c7ecd8b5c72b91e2723753df04e` and PR head
+`b4bcfd7df16c76eaa8fc56b00fb310e2041d09de`. GitHub reports the merge
+complete. The Doctor sources/tests, manifests, lock, toolchain, xtask and
+Doctor workflow of the integrated revision match the final PR head.
+The 24-file delta contains only Doctor, its CI helper/job, and the
+canonical pattern catalog. Concurrent main owner changes were retained.
+
+The last completed Doctor package evidence before integration is
+[run 51384587086, job 158765091317](https://github.com/RusTokRs/RusTok/actions/runs/51384587086/job/158765091317):
+actual shallow merge checkout `669ba5447cc1e528576060037f450f6b65f8d9ec`,
+head `7eea2a1e5fff221688de438cb26e9fc4d4019316`, base
+`a72648e438bc2732633e06a78853fcef936f7a27`. The locked package suite
+passed **591 / 0 / 6** (331 library, 87 CLI, 143 hygiene, 30 logic);
+the corrected PR-parent verifier and strict new-findings gate both passed.
+This is exact earlier-head evidence, not a package suite on the final
+`b4bcfd7` or the integrated revision. Automatic main CI on `924fbd1`
+(run 51390066788, Doctor job 158783850457) was canceled as main advanced.
+The latest main `887b9ade4b1eb1f6ccec21bf5642499f59161d54` has identical
+Doctor, dependency, toolchain, xtask, workflow and selected Blog/Worker
+corpus inputs; its automatic CI run 51390627836 was pending. No manual
+workspace CI or package-wide test was dispatched.
+
+Freeze the quality rule set for acceptance: 832 catalog entries,
+219 native source rules (149 ordinary quality; 70 contract review),
+11 compiler imports and 602 owner-review records. These are inventory
+counts, not independent proof of defects. The old native format-append
+matcher is owned by opt-in Clippy; no ID deleted. The maintenance tranche
+retains reproducible witness/negative-control evidence, including the
+Pages build-read failure and the confirmed compiler-overlap register.
+
+**Current integrated local acceptance packet.** On exact
+`924fbd161add7aa20deda6ffc82f17774d541223` use Rust/Cargo 1.100.1,
+locked offline standalone release build and debug xtask build. Both
+entry points produce byte-identical coverage JSON (832/219/11/602),
+strict delta JSON against the actual first parent, and a representative
+Module Build Worker scan (9 files; 14 findings; zero parse failures).
+Workers 1/4 and xtask worker 4 agree; the strict delta returns **0**
+for 17 Rust files, 14 matching baseline findings omitted, zero AST
+failures and zero blocking findings. It retains three already documented
+P2 heuristic `P-RUST-ERROR-TYPE-ERASURE` notices at
+`src/discovery/index.rs:42/115/177`; these text-error boundary observations
+are not newly inferred defects and do not require a blind conversion.
+A fresh isolated Git fixture returns 0/1/2 for clean/advisory,
+new high-confidence include, and malformed source, with identical
+annotations at both entry points. A second isolated 24-file CRLF/
+Unicode staged fixture produces 192 findings and zero AST failures,
+identical JSON/CSV/Markdown/advisory patch at 1/4 workers and xtask,
+successful `git apply --cached --check`, and leaves the intentionally
+different working-tree file unchanged. No patch was applied.
+
+Fresh isolated release timing on the current non-Product Blog source
+(291 Rust files, 31 findings, zero AST failures), three runs per
+worker count, byte-identical JSON across all nine runs. Wall-time
+seconds and peak RSS KiB medians using monotonic time and wait4:
+
+| Workers | Median wall seconds | Median peak RSS KiB |
+| --- | ---: | ---: |
+| 1 | 1.856 | 25,884 |
+| 2 | 1.823 | 30,136 |
+| 4 | 0.913 | 38,280 |
+
+Sample range 0.747–2.502 s; cloud allocation and corpus changed since
+the earlier rehearsal, so these are current measurements, not a
+claimed improvement factor or a hard throughput gate. No Product
+scan, app edits, package-wide test or manual full CI.
+
+Immediately before the new PR, refreshed main to
+`8285174345689edcf75f2d1370333fd1c1731902`; the relevant Doctor,
+dependency, workflow/CI, xtask and selected Blog/Worker inputs are
+unchanged from the tested integrated revision. Automatically triggered
+CI run 51390869574 remained pending. Local quality acceptance is
+recorded; exact integrated/equivalent package result remains
+outstanding (D00.3 / quality-scope D09), without blocking maintenance
+as the maintainer previously decided. Record a completed matching
+Doctor job when available, not an unrelated workspace job or a
+canceled run.
+
+The next PR records integration and current quality-scope acceptance
+without adding rules or rewriting application sources. Continue D01–D03
+shared-flow adoption only through concrete high-value witnessed gaps
+and two real consumers; D04–D05 remain evidence/deferred migrations, and
+D06–D08 are a separate security initiative. Do not reopen parked
+no-signal screens. The 2026-12-20 internal release decision remains
+historical; this is an acceptance record, not a claim the full redesign
+is finished.
+
+### D03: shared single-use origins with two real rule consumers — 2026-12-23
+
+[PR #4926](https://github.com/RusTokRs/RusTok/pull/4926) initial head
+`9d47f371477fce3ddd8de3e6ab9624b824f032d2`; refreshed main
+`7bec2fb3702ad433c44c56cc272ef8e4da2d6c4d`. Doctor, dependency/toolchain,
+workflow and the three selected owner source files match the initial base.
+The quality rule set is still frozen: no public producer or rule ID changed.
+Start the next shared-flow slice with real evidence rather than re-running
+the parked SQL/validation, event/cache or join-result discovery.
+
+The existing strict named-origin preview cannot establish the local
+serialized buffer across the unknown call at SHA-256 initialization
+(the first actual Installer replay returned no pairs and incomplete).
+The digest and domain-prefix operations are independent of that buffer
+in these particular owner functions, but the generic engine must not
+globally mark arbitrary calls transparent.
+
+Add a **test-only** bounded single-modeled-use origin query using the
+existing file/root discovery, CFG, reaching definitions and solver
+reachability. A consumer selects a sink operand, classifies its source,
+and supplies at most 128 exact live AST call identities whose effects
+it independently accounts for. A per-query barrier vector recognizes
+only those exact Call nodes; the ordinary reverse links, lattice,
+transfer, unknown call handling and production scan are unchanged.
+Require a direct local value use, a single declaration origin, exactly
+one modeled occurrence of that binding in its root, definition/use/sink
+dominance, no unresolved reaching origin or hidden consumer on the
+route, and no optional/conditional evidence. Bound aggregate query
+work; exhaustion is incomplete, not success. This establishes local
+pre-sink provenance, not global liveness, alias/type inference, or an
+absence of opaque post-sink/deferred effects.
+
+Two distinct rule consumers exercise the same generic mechanism:
+
+| Consumer | Actual owner evidence | Outcome |
+| --- | --- | --- |
+| Existing JSON-buffer/SHA-256 materialization review | Installer receipt.rs:160→162, Sandbox harness.rs:125→128 | Each has one complete origin-to-update witness; without the owner-selected constructor/prefix effects both remain incomplete and emit no pair. |
+| Existing I/O-error discard review | Pages build.rs:22→23 | One complete origin-to-write witness without excluding any calls; propagated-error, extra read, and shadowed-value controls are clean. |
+
+The stateful digest preview considers only explicit root SHA-256 imports
+and the selected real method, fresh constructor, and byte-string
+domain-prefix call. The rule-owned evidence identifies exact calls;
+the generic query contains no SHA/JSON/filesystem logic. Explicit
+unknown calls, modeled repeated reads, hidden macro consumers, shadowing,
+branch replacement, cfg-conditional root and over-budget effect list
+remain excluded. These are two **test-only rule consumers** over three
+real owner locations, not two published production consumers or D03
+exit acceptance. In particular the Pages defect is already reported
+by the shipped source scanner; this replay checks the independently
+useful origin-to-write chain. Owner methods were not edited.
+
+Typed Rust 1.100.1, serde_json 1.0.157, sha2 0.11.3 reduced replay
+preserves the exact SHA-256 with and without the Sandbox domain prefix
+and the error after a deliberately partial failing Serialize; finalize
+only after successful serialization. 13,931,501 encoded bytes, three
+isolated release runs per combination: median peak RSS KiB
+28,432 → 14,644 (plain), 28,432 → 14,608 (domain prefix).
+This is isolated ~13.5 MiB avoided output materialization with identical
+digest/error, not a measured production RSS or an unconditional rewrite.
+Pinned Clippy all/pedantic/nursery emitted no warning.
+
+Six targeted regressions passed: three shared-flow tests (including
+actual corpus and uncertainty/budget controls), two existing native
+JSON digest / file-read-default tests and the CLI catalog test. Strict
+Doctor Clippy, fmt, staged remediation and architecture checks passed.
+Strict delta five Rust files, zero findings / parse failures, exit 0;
+1/4-worker JSON identical. Existing standalone release from integrated
+main and newly built standalone debug reports were byte-identical on
+the three selected owner files (Installer 0, Sandbox 1, Pages 1
+findings; zero parse failures). No owner code or Product edits/scans,
+no manual full CI. D03 production cutover and complete exit remain open.
+
+The next slice must evaluate production eligibility on the complete
+selected roots, prove absence of independently used bytes including
+hidden/deferred effects, preserve domain prefix and error semantics,
+and measure added analysis cost before enabling a rule-owned
+production adapter. Keep the current default scanner and all existing
+diagnostics unchanged until then.
+
+### D03: first selected-root production consumer — 2026-12-23
+
+Enable the existing code-quality advisory P-RUST-INTERMEDIATE-COLLECT
+for the witnessed stateful JSON SHA-256 suffix (no new IDs). The adapter
+requires an immutable propagated JSON buffer, fresh imported SHA-256
+constructor, at most one literal/root byte-string constant prefix, direct
+move into the same hasher and exact finalization/return wrappers. Unknown
+post-sink code, conditional/test roots, a borrowed or reused buffer,
+prefix shadowing, arbitrary prefix calls and hidden format capture do not
+qualify. It checks exact initializer/sink AST identities through the
+shared single-use origin query; ordinary unknown effects remain intact.
+No owner rewrite or automatic patch application.
+
+A prefilter admits at most 64 exact function/method bodies per file;
+the common discovery keeps enclosing cfg/test context, but bindings,
+CFG, reaching links and fixpoints are built only for selected bodies.
+The 128 exact-call and shared query budgets remain, and a file without
+a suffix candidate incurs no shared flow analysis. This is a narrowly
+integrated production consumer, not a global D03 migration or type
+proof. Direct inline digest-update expressions in migrations remain
+unassessed; do not duplicate the existing direct digest or JSON-size
+rules. Pages read-to-write remains a test-only shared-flow consumer;
+its existing native warning is unchanged.
+
+Six focused tests cover the two owner shapes through the public source
+scanner, existing direct digest parity, selected-root cfg/identity,
+hidden/extra use, shadowing, unknown effects and budget boundaries.
+Strict Doctor-only Clippy and fmt passed. The prior typed plain/domain
+digest replay (13,931,501 bytes, ~13.5 MiB avoided peak allocation)
+remains applicable because no owner byte or error contract changed.
+
+Exact previous PR head `93981b1` versus selected-root candidate,
+locked debug binaries, five interleaved runs per file, workers=1:
+Installer receipt 0→1 (line 160), Sandbox harness 1→2 (line 125);
+Migration schema_diff 0→0 and Pages build script 1→1. All previous
+findings are byte-identical as JSON objects, no AST failures. Median
+wall ms before→after: 148.6→125.4, 144.0→133.7, 184.7→161.1,
+52.5→46.5 respectively. These noisy small-file measurements show no
+measurable added latency, not a claimed scanner speedup or release
+performance gate. No Product scan, no owner edits, no manual full CI.
+
+### D03: second selected-root consumer — failure-to-fingerprint review — 2026-12-23
+
+The shared single-use query now also accepts an explicitly selected shared
+reference to a direct local, requiring the matching SharedBorrow access;
+mutable/indirect places, additional occurrences, ambiguous origins and
+unaccounted effects remain excluded. The existing stateful digest consumer
+still selects the moved bytes. Both consumers share one selected-root
+discovery/binding/CFG/fixpoint pass even for a mixed file, with the same
+64 body/128 exact-call limits rather than one budget per shape.
+
+Extend existing P-ANTI-SWALLOW (no new rule IDs) for the historical Fly
+baseline/snapshot return shape: qualified `serde_json::to_vec(...)`
+defaulted to empty bytes, immutable local, exact imported
+`ProjectHash::from_bytes(&bytes).hex()` tail. The rule requires the local
+declaration identity and single shared borrow; it does not infer that a
+specific Serialize implementation can fail. This is an advisory, not a
+rewrite, and intentional explicit rejection or propagated errors stay out.
+
+Actual historical corpus: `61654c5ed3deca722896cb96f71efd8f362c091e`
+(before `aa857dc06c128effc62516ee900f350cfcca2bea`) at
+`crates/ui/fly/src/runtime_scenario_release.rs:45` and
+`runtime_scenario_snapshot.rs:328` changed 0→1 each; both corrected
+full files 0→0. Current Page Builder release/snapshot 0→0 and AI
+policy's concrete serde_json::Value digest 0→0; the latter typed
+already-parsed value is not evidence of a reachable encoding failure.
+Do not rescan these clean sites without new evidence. The historical
+third baseline predicate, involving a separate short-circuit guard and
+field comparison, and the older GrapesJsCodec multi-fallback path remain
+unassessed: no general hash-name matcher or unknown-call exclusions were
+introduced. Installer/Sandbox/Pages existing warnings unchanged in replay.
+A pinned Rust 1.100.1 / serde_json 1.0.157 reduced typed replay used
+the same ProjectHash calculation and two distinct maps with non-string
+keys; both serializers failed and the old shape returned the same
+nonempty fingerprint. The explicit rejection produced empty sentinels,
+and the successful string-key map kept its exact fingerprint. Clippy
+all/pedantic/nursery emitted four unrelated literal/control/assert style
+warnings, none on the error-to-fingerprint path. This is a reproducible
+mechanism, not proof that these historical domain types encountered a
+serialization failure in production.
+
+Seven focused tests passed (three hygiene, four shared-flow/root),
+including a mixed file yielding both the new warning and previous
+stateful digest advisory. Strict Doctor Clippy and fmt passed. Ten
+before/after/current file replays used exact prior PR head `6b7ab31`
+and candidate binaries: no existing JSON finding changed, no AST
+failure. No Product or owner edits, no full CI.
+
+### D03: third selected-root consumer — checked JSON byte count — 2026-12-23
+
+Existing P-RUST-INTERMEDIATE-COLLECT now detects the witnessed named
+`serde_json::to_vec/to_string(...)?` buffer consumed only by
+`u64::try_from(buffer.len()).map_err(...)` at a direct function/method
+tail or adjacent propagated local declaration (including a direct for
+loop). The result is an integer length, not the encoded data. The common
+selected-root single-use query verifies the exact declaration→len use
+and shared budgets. The existing lexical LengthUses review is reused
+with a separate checked-count mode: 32 statements/512 units, plain
+typed bindings, type-only generic arguments, explicit local closure
+bodies, simple optional patterns, and bounded conventional vec! tokens.
+Unknown/deferred execution outside that admitted syntax, raw-spelling
+reuse, extra reads, independent byte consumers, unknown/nested macros,
+conditional roots and exhausted work withhold the advisory. Ordinary
+size-guard behavior and its old budget are unchanged.
+
+All three consumer families now share one selected-root discovery,
+bindings, CFG and fixpoint pass per file; deduplicate roots and retain
+64 candidates/128 accounted-call limits. Files without a qualified
+serializer and explicit checked u64 signature are not admitted to the
+new flow work. No new rule IDs; no owner source change.
+
+Exact previous PR head `710babf` versus candidate on eleven real
+non-Product files: two new source review locations:
+`rustok-modules/src/data/validation.rs:61` (size helper),
+`rustok-modules/src/data_copier.rs:717` (inside record-copy loop).
+The existing data copier observation at 625 is unchanged. Nine controls
+remain byte-identical as individual JSON finding objects: Modules
+principal history, Pages cache, backup archive, release overlay, AI
+agent safety, Worker artifact descriptor, Page Builder publish runtime,
+Sandbox harness and Installer receipt. Zero AST failures. No
+independently retained buffers were newly reported on this corpus.
+
+Ten targeted regressions (six hygiene and four shared-flow/root tests)
+passed, including all three selected consumers in one mixed file and
+post-count reuse/hidden macro/conditional controls. Doctor-only strict
+Clippy and fmt passed. A freshly typed locked Rust 1.100.1 /
+serde_json 1.0.157 reduced replay kept `u64::try_from` in both variants:
+20,006,011 encoded bytes and identical encoding error on a non-string-key
+map. Three isolated debug process runs per variant, median peak RSS
+KiB 52,088 → 32,572 (~19 MiB avoided). Clippy all/pedantic/nursery
+reported no warning. This is an isolated allocation measurement,
+not a production RSS prediction or a mandatory fix.
+
+Complete Modules src scoped source scan (workers=4): 402 files,
+77→79 findings, exactly those two additions, no lost finding or AST
+failure. No Product scan, no owner edits, no manually dispatched full CI.
+
+### D03: shared-query batch completeness — 2026-12-23
+
+The three selected-root JSON consumers reuse a single-use provenance
+query. Its previous batch projection charged 129 work units for every
+CFG node, even when no sink was selected, and repeatedly scanned all
+local uses for each candidate. A reproducible scanner stress fixture
+(48 separate checked JSON length functions, 100 unrelated literal
+statements per function) returned only the first 30 of 48 valid
+advisories on exact PR head `d6f5331`; no AST parse failure was reported.
+This is a Doctor batch-coverage defect, not 18 new defects in owner code.
+
+The common projection now indexes paths and saturated (0/1/multiple)
+occurrence counts by root-local binding identity in one pass. Writes,
+detached reads, shared borrows and separate shadowed bindings retain
+their previous meanings. It charges a node visit once and charges
+bounded operand/origin walks only for selected, reachable sinks.
+A shared reference has an additional bounded walk charge. All dominance,
+reaching, hidden-effect, conditional-root, candidate and accounted-call
+bounds remain unchanged; no budget ceiling is raised. Exhausted projection
+still returns incomplete. The query does not claim full Rust liveness.
+
+A focused shared-query stress case with 5,184 CFG nodes would previously
+consume at least 668,736 units from node visits alone (500,000 ceiling);
+the revised projection completed 48 outputs at 100,704 charged work
+units. A one-unit budget still returns incomplete without findings.
+A standalone CLI replay of the 48-function fixture returns all 48
+advisories (previous 30 preserved, no parse failure). This work-unit
+comparison is not a measured production latency improvement. Exact
+before/after ordinary JSON reports on all 402 Modules source files
+(79 findings), Installer receipt and Sandbox harness are byte-identical;
+no new rule IDs, owner findings or owner modifications.
+
+Thirteen focused tests (six shared-flow/root and seven hygiene) passed,
+including the public scanner's late-candidate regression. Strict
+Doctor Clippy, fmt, architecture/remediation gates passed. Strict
+two-Rust-file delta: zero new findings or AST failures, exit 0, identical
+one/four-worker JSON. The 48-function report is likewise byte-identical
+at one and four workers. No Product scan or manually dispatched full CI.
+
+### D02/D03: relational operand evaluation and casted JSON size guards — 2026-12-23
+
+The previously unassessed Modules dispatcher witness is now assessed:
+`crates/modules/rustok-modules/src/dispatcher.rs:605,631` serializes
+request/response values to complete temporary buffers solely to compare
+their byte lengths against field limits. The previous graph treated
+ordering operators and casts as wholly opaque, hiding the inner len()
+call. Lower the operands of <, <=, >, >= in Rust evaluation order and
+lower a cast's operand before retaining an opaque conversion node.
+Overloaded operator/conversion effects and unknown exits remain opaque;
+both branch possibilities, early returns, question-mark residuals and
+resource ceilings remain intact. No ordering/type inference added.
+
+Existing P-RUST-INTERMEDIATE-COLLECT now admits a narrow fourth
+selected-root consumer: propagated JSON local, adjacent returning
+`buffer.len() as u64 > local.field` guard, exact single-use provenance
+and bounded suffix review. The existing shared 64/128 and 32/512
+candidate/lexical bounds apply. Only the new suffix accepts explicit
+qualified `serde_json::json!` tokens without possible binding capture
+or nested macros, including the dispatcher's request envelope after the
+first guard. Unknown calls before the selected use, writes, additional
+reads, retained bytes, custom/nested macros, conditional roots and
+unsupported casts withhold the advisory. Existing plain length guards
+and checked conversions are not broadened. Keep operator and macro
+semantics conservative, no application edits or auto-repair.
+
+Exact b43b4f5 versus candidate on 402 Modules src files: 79→81, exactly
+the two dispatcher locations; no lost or modified finding objects or
+AST failures. Blog src (156 files, 16 findings) remained identical.
+A separate pinned typed Rust 1.100.1 / serde_json 1.0.157 reduced
+replay serializes 18,000,011 bytes, compares limit below/equal/above
+and zero, and tests a non-string-key map's serialization error. Counting
+writer retains the same cast and guard result/error. Three isolated
+debug processes per variant median peak RSS 38,664→24,632 KiB
+(~13.7 MiB avoided); Clippy all/pedantic/nursery reported only two
+unrelated needless_bool suggestions in the reduced bool-return control.
+These are allocation observations, not production latency/contract proof.
+Do not switch to early rejection if that changes serialization errors.
+
+51 scoped tests passed: 43 graph/solver/shared-flow/root and
+8 hygiene fixtures, including all four consumers in one file, both
+guard witnesses, multiline cast spelling and retained/hidden-use controls.
+Strict Doctor Clippy, fmt, architecture/remediation passed. Strict
+five-Rust-file delta: one baseline match, zero new findings/AST failures,
+exit 0, one/four-worker JSON equal. Dispatcher also has worker parity;
+Installer receipt, Sandbox harness, Pages build script and the refreshed
+main Modules reconciliation file remain byte-identical between binaries.
+
+The Fly symbol loop/match suffix and direct inline migration digest
+updates are still unassessed by this shape. No reason to repeat the
+previous exploration without a separate supported witness. No new IDs,
+Product scan, owner-code edit or manual full CI.
+
+### D03: stateful and named-result digest review — 2026-12-23
+
+Resolve the previously unassessed direct inline migration digest
+updates and a separate current Pages browser-intent fingerprint.
+`rustok-migrations/src/schema_diff.rs:296,307` materializes a JSON
+Vec immediately inside `hasher.update(serde_json::to_vec(...)?)`;
+`rustok-pages/admin/src/browser_intent.rs:936` binds a JSON Vec,
+moves it into `Sha256::digest`, then binds/formats that digest at the
+return boundary. Review both forms under existing
+P-RUST-INTERMEDIATE-COLLECT, no new IDs or owner edits.
+
+The stateful suffix recognizer now shares constructor, optional
+literal/root-constant domain prefix, exact update and return
+finalization checks between inline and named buffers. Inline
+serialization needs no flow work; the named stateful shape retains
+its exact shared single-use proof. The named digest-result adapter
+reuses the existing return wrapper traversal and the same bounded
+selected-root origin query (fifth production consumer family).
+The direct and flow findings remain separately attributed, no
+additional CFG pass, no higher bounds. Borrowed or reused buffers,
+arbitrary prefix calls, independent code after the update,
+conditional roots, local-item shadows and unsupported tails
+remain outside the admitted shape.
+
+Exact bf07664 vs candidate: Migrations src 99 files, 28→30;
+Pages admin src 44 files, 36→37; Modules src 402 files, 81→81.
+Exactly three additions at the locations above, no lost/changed
+finding objects or AST failures. Nine real-file replays also preserve
+Installer receipt, Sandbox harness, Auth's conditional Option digest,
+Modules publication smoke (fixed tiny scenario), transition receipt
+expect/borrow and authoring concatenation, and AI policy. The latter
+expect/borrow/concat/conditional variants are not evidence of safety;
+no broader case was activated. Do not re-search without new evidence.
+
+Pinned typed Rust 1.100.1 / serde_json 1.0.157 / sha2 0.11.3:
+15,000,019 serialized bytes, equal plain and domain-prefixed SHA-256
+formats, identical serialization error on invalid non-string-key map.
+Median debug peak RSS KiB (three isolated processes per mode):
+inline 33,828→20,708; plain named result 33,824→20,760 (~12.8 MiB).
+Clippy all/pedantic/nursery reports only opt-in format_collect for
+formatting the fixed-size digest; no warning on full JSON materialization.
+Do not duplicate that formatting lint or claim production latency.
+
+15 focused tests (6 shared-flow/root, 9 hygiene) passed, including
+all five shared consumers in one source, inline prefix/no-prefix,
+borrowed/reused/custom/conditional/tail controls. Strict Doctor
+Clippy, fmt, architecture/remediation passed; strict three-Rust-file
+delta one baseline match, zero new findings/AST failures, exit 0,
+1/4-worker report parity including both real owner files.
+No Product scan or manually dispatched full CI.
+
+### D03: exact file-local digest helper and callee binding — 2026-12-23
+
+The sixth selected-root consumer extends existing
+P-RUST-INTERMEDIATE-COLLECT across one proven private file-root call,
+not a guessed function name. Three current Page Builder helpers
+serialize a value into an otherwise unused Vec, then immediately
+return the digest via a direct local helper taking `&[u8]`:
+`static_publish_policy.rs:1546`,
+`static_landing_materialization.rs:263` and
+`domain/landing_contract.rs:741`. Their callers hash policy,
+runtime snapshots and document/registry/pages representations;
+these are real source-review locations, not measured production
+latency or contract failures.
+
+The exact helper owner must be private, unconditional, synchronous,
+non-generic, one byte-slice parameter and String result, and one
+direct SHA-256/hex expression (qualified hex encode or exact
+lowercase byte iterator formatting). No arbitrary callbacks,
+other statements, qualified/cross-file calls, recursion or
+transitive inference. The existing shared single-use query now
+accepts a selected operand with an optional requirement that the
+bare callee is lexically unbound. The rule independently admits the
+root helper; the query rejects resolved local callables, parameters,
+conditional or unknown bindings and checks the original single shared
+borrow, exact declaration, dominance and pre-sink barriers. Unbound
+is not global name resolution. All six consumers still use one
+selected-root pass with unchanged candidate/call/solver ceilings.
+
+Exact 7b8f705 versus candidate: Page Builder src 49 files,
+11→14 (only the three named locations), Modules src 402 files
+81→81, Groups src 63 files 21→21. All prior finding objects
+preserved, no AST failures. Separate real controls: Worker
+native_admin imported helper, Groups qualified helper, Modules
+authoring concat and Page Builder non-tail section snapshot
+(`:286`) remain unassessed by this narrow shape. The concat
+exploration found a two-slice concat on authoring request identity
+metadata (not scenario/archive content) and Groups' bounded
+16+160-byte key; no demonstrated high-scale case for a new concat
+detector. Do not repeat or broaden that search without material
+new evidence.
+
+Pinned typed one-level helper replay on the previous 15,000,019
+JSON bytes preserves exact digest and serialization error behavior;
+Clippy all/pedantic/nursery gives only two format_collect warnings
+for the fixed-size digest, not the encoded JSON allocation.
+Reuse the previous plain hash isolated peak RSS evidence
+(33,824→20,760 KiB); no new memory benchmark and no production
+performance claim. 17 focused tests (7 shared-flow/root, 10 hygiene)
+passed, all six shared consumers in one file, including caller
+parameter/local/conditional/macro shadows and helper body negative
+controls. Strict Doctor Clippy, fmt, architecture/remediation passed;
+strict six-Rust-file delta one baseline match, no new finding or
+AST failure, exit 0, 1/4 JSON parity; Page Builder corpus also
+identical across worker counts. No new IDs, Product scans, owner-code
+edits or manually dispatched full CI.
+
+### Failure propagation: configured HTTP clients and build-script write evidence — 2026-12-23
+
+Return to error-preservation review outside JSON buffers. Historical
+Modules change `ffff950c8` replaced a configured HTTP capability
+client's build().unwrap_or_default() with a propagated construction
+error. The old builder specified a timeout and redirect policy; a
+default client is not equivalent to the configured one. Exact historical
+parent/repaired capability_http.rs replay changes 0→1 / 0→0 with
+the new scanner. This is a source-level unsafe fallback, not proof of a
+real deployed construction failure.
+
+Existing P-ANTI-SWALLOW now recognizes explicitly configured reqwest
+Client::builder (qualified or direct unrenamed module/root Client import),
+one or more witnessed timeout/redirect steps, build and immediate
+unwrap_or_default. Bounded lexical module/function traversal includes
+real non-test feature-gated constructors. It excludes unconfigured,
+unrelated/custom/unknown chains, local items, shadowing generics,
+renamed conflicting imports, conditional syntax and deferred bodies.
+No blanket builder-name warning, no automatic remediation or new ID.
+The pinned reqwest 0.13.5 implementation confirms that timeout is
+optional by default and Client::default uses Client::new, which constructs
+from fresh defaults and can panic if initialization fails again.
+
+Exact 870d28c vs candidate on Core src 56 files 7→8,
+Security src 21 files 2→4, Modules src 402 files 81→81:
+only three current review sites, Core security/audit.rs:87 and
+Security adapters/captcha.rs:114,172. All other JSON finding objects
+preserved; 0 AST failures. The prior Modules fix stays clean;
+no changes to owner code or business policy.
+
+The build-script-only P-RUST-IO-ERROR-DISCARDED producer now also
+uses the shared bounded selected-root query to annotate exact
+read→write consequence. The actual Pages build.rs finding remains
+one advisory at line 22, additionally demonstrates the same defaulted
+local buffer reaching the standard write at line 23; the preceding
+runtime reproduction (empty derived file on missing read) is reused,
+not repeated. If binding, flow or work is uncertain the ordinary read
+warning remains. Ordinary library scans and other build-script rules
+are unchanged, no whole-file flow when no selected read candidate.
+
+Pinned typed reqwest 0.13.5 reduced control (default features disabled,
+no network request) forces a builder error with an invalid header:
+the failed configured build is an Err; the fallback Debug
+configuration equals an ordinary default and differs from the valid
+client with timeout/redirect configured. Clippy all/pedantic/nursery
+does not report the fallback. This deterministic control does not
+assert that the exact production timeout-only constructors fail
+under ordinary conditions. Fifteen focused tests (7 shared
+flow/root, 8 hygiene), strict Doctor Clippy/fmt and staged
+architecture/remediation passed. Strict five-Rust-file delta:
+one existing finding omitted, 0 new/0 parse, exit 0, worker 1/4
+JSON equal; Security corpus also byte-identical between worker counts.
+No Product scan, owner-code edits, new IDs or manual full CI.
+
+### Failure propagation: directory entries and compiler-owned discarded options — 2026-12-23
+
+Historical runtime layout change `551b39098` corrected an inventory
+that silently filtered per-entry errors from `std::fs::read_dir`.
+A successful directory open does not imply every iterator item succeeds.
+Existing P-RUST-IO-ERROR-DISCARDED now reviews that exact qualified
+iterator with propagated opening error (optional map_err) and
+immediate filter_map(Result::ok). No generic iterator inference,
+unqualified aliases, closure variants, flatten, or new ID.
+Historical parent layout.rs 2→3 (line 481 only), repaired 1→1;
+typed pinned read_dir control and a Result-entry replay preserve the
+observed distinction between missing an item and returning its error.
+Clippy all/pedantic/nursery and opt-in unused_results did not flag this
+inventory shape.
+
+Four actual Docs source-review locations
+`rustok-docs/src/domain/document.rs:26,142,145,146` discard
+the results of setting a peer ID and deleting text/metadata with .ok().
+Pinned Loro 1.19.1 APIs return Result:
+[peer ID](https://docs.rs/loro/1.19.1/loro/struct.LoroDoc.html#method.set_peer_id),
+[text deletion](https://docs.rs/loro/1.19.1/loro/struct.LoroText.html#method.delete),
+[map deletion](https://docs.rs/loro/1.19.1/loro/struct.LoroMap.html#method.delete).
+Historical telemetry `ea5f3a523` fixed the same discarded .ok() on
+metrics encoding. These are reviewable loss-of-error paths, not
+assertions that all concrete operations fail in production.
+
+The exploratory source matcher did detect four current sites and one
+historical telemetry site. However, actual pinned rustc
+`-W unused-results` already identifies the ignored Option
+(default and Clippy all/pedantic/nursery did not). Following compiler
+ownership, do not ship this duplicate native matcher. The supplemental
+Cargo-diagnostic adapter under existing P-ANTI-SWALLOW imports
+`unused_results` only with the unused Option diagnostic and exact
+bounded highlighted call.ok() statement. Other result types, used
+Options, non-statement spans, wildcard bindings, and existing specialized
+transaction/event/qualified filesystem source shapes are not imported.
+Source matching is validated by the existing stale-span guard.
+Actual Cargo JSON replay on typed operation control: zero native,
+one imported Rustc observation at the exact line, exit 0. Local Docs
+package was not compiled; source-signature review and typed control are
+distinct from package diagnostics. To exercise the import on Docs,
+capture selected production Cargo checking with `-W unused-results`
+and use the existing `--cargo-diagnostics` input. No new rule ID.
+
+Current scoped scans: Docs 23 files/6 findings, Runtime 10/1,
+Telemetry 11/5, Core 56/8 and Page Builder admin 71/17 are unchanged
+by the final ordinary scanner. Historical telemetry has no native
+addition, since compiler owns this fact. Current read_dir discovery
+found no non-test native witness beyond the historical fix; do not
+repeat without new evidence. Current .ok().flatten() uses include
+explicit fail-closed authority and best-effort timeout controls
+(host context, cart, Blog, Auth). No blanket rule; Pages historical
+draft-load failure depends on the caller's error/absence behavior,
+and general contract-dependent inference remains deferred.
+
+Seven focused tests passed (six hygiene and one compiler span/selection
+test), strict Doctor Clippy/fmt and architecture/remediation passed.
+Actual compiler import also matched at workers 1 and 4; modifying the
+captured source line rejected the stale diagnostic with exit 2.
+Strict three-Rust-file source delta one baseline match, zero new
+findings/AST failures, exit 0, worker 1/4 JSON equal. No Product scan,
+owner edits or manually dispatched full CI.
+
+### D03: bounded candidate admission without batch-wide loss — 2026-12-23
+
+The six selected-root JSON consumers previously collected candidates
+before the admission test. A file with precisely 64 eligible named
+byte-count roots reported all 64, but appending a 65th caused the
+entire batch to return no observations. This is a reproducible Doctor
+reliability defect, not a newly discovered owner-code defect. Multiple
+consumer families also shared this failure boundary.
+
+The common admission container now retains at most 64 candidates in
+existing traversal order. All six families use it, and count/guard
+selection stops when full. Named stateful selection is also bounded at
+admission; direct non-flow digest/update reviews still run after the
+limit. The same single selected-root query, 64-root/128-accounted-call
+ceilings, 500,000 work ceiling, and source proof requirements remain
+unchanged. This is intentionally partial advisory coverage: candidates
+after the admitted prefix are not assessed, and other work or semantic
+limits can still withhold an advisory. It is not a claim of exhaustive
+data-flow coverage or an activation of any new rule.
+
+The regression compares the exact 64 supported roots before and after
+adding additional checked-count and named-digest candidates, followed by
+a direct inline digest. On `f457654` the over-limit fixture lost all
+64 selected-root findings; the candidate preserves all 64 plus the
+independent inline observation. The previous 48-root / unrelated-node
+work-budget regression remains intact.
+
+Standalone CLI replay of 65 checked-count functions plus a direct digest:
+1→65 findings (64 recovered checked-count advisories, one unchanged
+direct digest), zero parse failures, byte-identical candidate JSON at
+workers 1 and 4. Actual previous-head corpus comparison on 1,170 Rust
+files in Modules, Page Builder, Pages, Blog, Sandbox, Installer and Docs:
+274 findings on both versions, every JSON report byte-identical, no AST
+failures. Eight refreshed Pages/Page Builder Rust files from captured
+main `363bd463` were also compared (two unchanged findings, zero AST
+failures). Doctor's 61-package dependency closure is identical between
+previous head and captured main.
+
+Nine targeted hygiene tests and seven targeted common-flow tests passed;
+strict Doctor Clippy, format, remediation/architecture checks passed.
+Strict two-Rust-file delta: zero baseline matches, zero new findings or
+parse failures, exit 0, worker 1/4 JSON equal. No Product scan, owner code
+edit, new executable ID, or manual full CI run. This closes the observed
+batch-admission regression; further coverage work requires a new witness.
+
+### D03: isolate selected top-level roots from unrelated discovery — 2026-12-23
+
+The shared single-use query already limited binding, CFG and fixpoint
+analysis to exact selected roots, but its initial discovery still traversed
+every execution root. An unrelated function with 50 nested blocks preceding
+a supported checked-count function exhausted discovery nesting and hid the
+later advisory. Inserting the same independent function before the real
+Pages build script likewise removed the existing read-to-write consequence
+while keeping the original I/O review. Both reproduce on `7ac1b8f`; the
+ordinary standalone scans have zero AST parse failures.
+
+All six JSON consumers and the build-script consumer select exact file-root
+functions or direct methods of file-level implementations. Selected-root
+discovery now uses an identity set and visits only top-level item/member
+headers, preserving file/item/member cfg and test context. It registers the
+requested root without recursively discovering its body or inline modules.
+The selected body still receives ordinary bounded binding, CFG, fixpoint
+and opaque-effect checks. Full-file discovery is unchanged, including
+its depth and resource failure status. Unsupported nested, detached,
+and test-only identities are not admitted; no new rule or proof shape.
+The 64-root/128-accounted-call and 500,000 work ceilings are unchanged.
+
+Standalone CLI replay: checked-count advisory 0→1 at line 3; augmented
+Pages build script retains one original file-read observation and recovers
+its exact write consequence (read line 23, write line 24). Both after
+reports byte-identical at workers 1/4, no parse failures. The real
+unmodified Pages owner file and corrected/reuse/shadow controls remain
+covered by the existing focused shared-flow fixture. This is analyzer
+reliability evidence, not a new owner defect.
+
+Current real corpus on exact previous head `7ac1b8f` (main parent
+`363bd463`): 1,172 Rust files in Modules, Page Builder, Pages, Blog,
+Sandbox, Installer and Docs; all seven reports byte-identical (274
+findings), zero AST parse failures. Nine focused hygiene tests and ten
+common binding/flow tests passed, including the selected-root local-depth
+failure and independent later root, conditional/test identity, full-file
+aggregate budget and real owner build-script controls. Strict source
+delta on five Rust files: three baseline matches omitted, zero new
+findings or parse failures, exit 0, identical worker 1/4 JSON.
+No new IDs, owner edits, Product scan or manually dispatched full CI.
+
+### Integrated selected-root tranche and D09 input safety — 2026-12-23
+
+[PR #4926](https://github.com/RusTokRs/RusTok/pull/4926) was manually
+merged at the maintainer's direction as
+`60f717367e0fa7636331c123ef5353e3faf43cf3`, first parent
+`ee8ac4713cc2b902ba7166eedb7efb21fe541b3a`, final PR head
+`05bb0f7d737f9730999288fad110119aa3782c89`. The integrated Doctor
+source/test/contract, dependency, toolchain, xtask and workflow inputs
+match the final PR head. No unrelated owner changes were reverted.
+The latest completed known Doctor package result before this integration
+was [run 51421303970, job 158894909290](https://github.com/RusTokRs/RusTok/actions/runs/51421303970/job/158894909290)
+on actual merge checkout `872395ce` of `c232c92` into `419b80d8`:
+609 passed, zero failed, six ignored; strict actual-parent gate scanned
+11 Rust files with zero new findings. This is earlier-head evidence;
+not an exact package run on the integrated revision. The six JSON and
+one build-script selected-root consumers are shipped; wider D03 and
+contract-dependent stages are not declared complete.
+
+Input resilience defect on the integrated `60f7173` local Debug binary:
+a syntactically balanced source with 512 nested block expressions aborts
+the Doctor worker process with a stack overflow, losing the entire
+report. 1,024 nested parenthesis, block and array expressions also
+abort. Local 32/64/96/128/192/256-nesting fixtures of all three kinds
+completed; 512 parentheses/arrays also completed. This is a reproducible
+analyzer defect, not a claim about a current owner failure or a new
+quality rule.
+
+Use the already built lexical syntax mask before recursive parsing and
+a fixed stack of 128 physical delimiters, tracking matching closes.
+An excessive group reports the first offending line as incomplete AST
+coverage and leaves ordinary lexical findings intact. Literal strings,
+raw strings, character literals and comments do not consume this
+budget. This is a deliberately conservative syntactic admission bound,
+not general parser stack-safety, Rust validity or an angle-bracket/
+operator-chain recursion proof. The same owner-selected pagination
+entry point uses this guard for both source and DTO, returning an error
+instead of a partial owner verdict. No new dependency or executable
+rule ID.
+
+CLI replay of all four previously aborting fixtures now returns
+exit 2 under strict mode, with one preserved lexical include finding,
+one AST coverage error at line 2, and no abort. The exact 128 physical
+group boundary (127 nested groups plus the function body) still parses
+for parentheses, blocks and arrays; the lexical high-confidence
+include produces its normal exit 1. A 22-file serial/parallel comparison
+retains other files and identical JSON, including the raw-string and
+comment controls. Both staged-source and baseline-only depth failures
+return exit 2 with the correct baseline flag. The pagination command
+rejects both over-limit source and DTO. Sixteen focused CLI/lexical/
+pagination tests passed, one historical archive test ignored.
+Actual integrated corpus: 1,172 Rust files, 274 findings, seven
+byte-identical reports before/after, zero parse failures. Eight refreshed
+Pages/Page Builder Rust files from main `14bb8024` retain three findings,
+zero AST failures. Doctor/dependency/toolchain/workflow inputs are
+unchanged. Strict changed-file gate (four Rust files) returns 0, no
+baseline matches, new findings or parse failures, 1/4 JSON equal.
+Remediation and architecture checks passed. No Product scan, owner code
+edits or manual full CI.
+
+### D09: bound recursive punctuation without physical-group nesting — 2026-12-23
+
+On `c01ad6e` (first #4927 candidate), the physical-delimiter bound
+still allowed a worker stack overflow in five distinct balanced syntax
+fixtures: 256 nested Option type parameters, 512 nested Result types
+with commas, 512 postfix method calls, 2,048 unary negations and 8,192
+binary boolean operations. These are local source-analysis failures,
+not demonstrated owner-code defects. Controls at 128 and 256 postfix,
+128 nested Option types, 1,024 unary and 2,048 binary operations
+completed; mixed physical-group and angle/operator controls within the
+separate 128 limits also completed on the baseline.
+
+The common preflight now tracks two independent ceilings over the
+existing comment/literal-masked view: physical depth and active
+recursive punctuation, each 128. A fixed frame stack accounts for
+operator/method-chain punctuation and unmatched angle candidates.
+Commas reset sibling operator counts but retain angles (generic
+argument lists can be recursive); semicolons and independent braces
+followed by an identifier/attribute (excluding `as` and `else`)
+reset sequence counts. Matched group closes release the child counter;
+nested frames share the active punctuation budget. Arrow punctuation
+and matched angle candidates do not consume artificial recursion work.
+Attached identifier! macro token trees remain physically bounded but
+do not count their flat punctuation as Rust expression recursion.
+Postfix/operators and `as`/`else` after a block preserve the parent
+counter. No new AST parser, crate dependency,
+or pattern ID. This is conservative lexical admission, not a type
+or grammar resolver: comparisons and other ambiguous angle tokens
+can contribute to the budget. It does not claim to cover all possible
+Rust recursion. Ordinary reports preserve lexical findings and mark
+AST coverage incomplete, with the same gate/only-new contract;
+pagination-review rejects the corresponding source or DTO with exit 2.
+
+The first exploratory counter wrongly marked six real files incomplete:
+Modules distribution_bootstrap/governance commands, Pages provider_health_binding
+(adjacent guard blocks), and Blog/Page Builder/Pages Leptos view macro
+token trees. Three existing findings in Pages were lost by that rough
+version. It is not a shipping candidate. The common boundary refinement
+preserves independent adjacent guards and treats the opaque macro groups
+as token trees, while retaining flat chain and physical delimiter bounds.
+The corresponding local synthetic controls cover long independent guard
+sequences, view-like macro markup, deeply nested macro groups, and a
+postfix chain continuing after a block.
+
+Final standalone CLI replay: all five previously fatal shapes return
+exit 2 under strict mode with the correct line and retained lexical
+include findings; 25 files serial versus parallel (including 20 clean
+neighbors) produce byte-identical JSON. Both pagination source/DTO
+guards reject with exit 2; earlier delimiter, lexical, staged and
+baseline failure regressions still pass. The exact 128 angle-candidate
+boundary parses, 129 reports incomplete. Seven CLI tests and nine
+focused unit/pagination tests passed, one historical replay ignored;
+strict Doctor Clippy/fmt, remediation and architecture passed.
+The refined version restored all six real source controls and all
+three previously lost Pages findings: 1,172 Rust files, 274 total
+findings, seven byte-identical reports against `c01ad6e`, zero AST
+failures. Eight refreshed Pages/Page Builder Rust files from captured
+main `c54a3818` retain three findings, zero parse failures.
+Strict delta on three Rust files: exit 0, zero baseline matches,
+new findings and parse failures, worker 1/4 JSON identical.
+No owner code changes, Product scan or manual full CI.
+
+### D09: bound whole-source and manifest admission — 2026-12-23
+
+The integrated input limits bounded recursion but the CLI still read
+entire working-tree files or Git blob payloads before allocating three
+lexical buffers and one line view per physical line. On `483b0de`,
+an 8 MiB comment-only file consumed 51,024 KiB peak RSS, a 1 MiB
+newline-only file consumed 97,020 KiB, and staged review of both plus a
+small Rust source consumed 114,496 KiB (local Debug executable and
+wait4 child-process peak RSS). All returned ordinary exit 0 without
+any admission limit. These are Doctor resource replays, not owner defects.
+The selected real corpus plus Doctor/xtask sources had 1,317 Rust files;
+the largest was 430,918 bytes, well below the chosen envelope.
+
+Full-source hygiene now caps each Rust snapshot version at 2 MiB and
+65,536 lexical lines, before creating lexical views or parsing. Working
+files check open-file metadata then read at most cap+1 bytes, so growth
+after metadata cannot allocate an unbounded input. The existing Git
+batch header supplies the declared blob size before Doctor reads its
+body. An over-limit frame is stopped and reaped without reading the
+payload; the next accepted blob starts a new lazy batch. Normal accepted
+blobs still share the batch. This bounds Doctor's payload allocation;
+it is not a claim about Git's internal implementation memory or all
+downstream AST/diagnostic allocations. The line cap prevents tiny lines
+from amplifying the lexical line-view index. Direct finding-only library
+entry points use the same input admission check; the CLI carries the
+explicit status.
+
+Rejected Rust versions produce an incomplete coverage entry, with
+optional `lexical_skipped: true` in the existing JSON array, not
+partial lexical or compiler findings from truncated source. Other
+versions continue, strict/threshold gates return exit 2, and normal
+reports retain the previous policy for incomplete coverage. In explicit
+Cargo-diagnostic mode an unadmitted current version is an operational
+exit 2 even without a gate, since imported spans cannot be verified;
+admitted files retain their valid diagnostics. Baseline
+and staged flags reflect their selected versions, not the working
+copy. Required current/baseline Cargo manifests use a 1 MiB bound; an
+over-limit required manifest returns an operational error, while
+invalid/over-limit old context in current-only selection cannot prove
+unchanged dependencies. The independent streaming hotspots path is
+unchanged. No new rule or dependency.
+
+Local same-input replay with the admitted-source guard: 8 MiB comment
+file 51,024→7,508 KiB peak RSS; 1 MiB newline file
+97,020→8,252 KiB; staged selection 114,496→15,244 KiB. All three now
+produce an explicit strict exit 2 and coverage failures, with the
+small staged file's include finding preserved. Measured local Debug
+elapsed time 3.90→0.09 s, 5.78→0.11 s, 8.44→0.70 s respectively:
+one replay each, not a general throughput benchmark.
+The initial 23-file serial/parallel working-source regression, oversized
+index/current-versus-baseline and required-manifest tests passed. Corpus
+on the exact previous PR head: 1,172 real Rust files, 274 findings,
+seven byte-identical reports, no AST failures. The final compiler-import
+guard additionally handles source admission failure without silently
+accepting unverified spans. Targeted regression coverage also keeps
+invalid staged UTF-8, malformed/changed manifest contexts, patch/index
+selection, streaming hotspots and Cargo diagnostic joins operational.
+The initial source delta exposed three internal P2 text-conversion
+advisories in the new working-tree reader; the filesystem operations now
+retain typed `io::Result` through admission and convert once at the
+existing operator-report boundary with explicit context, rather than
+erasing each error prematurely. Final focused checks: 20 distinct CLI
+tests (including four new input-admission regressions) and 11 source/
+discovery unit tests passed; the four new tests were replayed after the
+typed-reader refinement. Strict Doctor Clippy, fmt, remediation and
+architecture passed. Final strict delta on six Rust files (eight baseline
+matches omitted) returned exit 0 with no new findings or AST failures,
+byte-identical worker 1/4 JSON. The six refreshed Pages/Page Builder Rust
+files from captured main `25e3238c` retain three identical findings
+and zero parse failures. Latest main `085c8ab7` changes no relevant
+Rust, Doctor dependency, workflow or toolchain input. No Product scan,
+owner edits or manual full CI.
+
+The previous #4927 head `c01ad6e` has a subsequently verified
+[Doctor package job 158926263469, run 51431772783](https://github.com/RusTokRs/RusTok/actions/runs/51431772783/job/158926263469)
+on actual merge checkout `5da78589` into `14bb8024`:
+619 passed, zero failed, six ignored; strict actual-parent gate passed.
+This is earlier-head evidence, not a package run on this candidate.
+
+### D09: bounded Cargo record and diagnostic evidence import — 2026-12-24
+
+On `2924e68` the compiler bridge parsed the optional rustc
+`unused_results` highlighted statement before checking whether the
+diagnostic belonged to a selected source, bypassing the shared AST
+admission bound. A synthetic selected highlight of 3,500 nested braces
+(under the existing 8,192-byte fragment cap) aborts the main process
+with stack overflow. A 16 MiB single Cargo artifact record was also
+read and accepted (23,688 KiB peak RSS), and 100,000 exact duplicate
+selected compiler messages retained repeated span objects until final
+finding deduplication (49,172 KiB peak RSS). This is local capture
+replay evidence, not a current owner-code defect.
+
+Bound record read to 4 MiB plus a one-byte over-limit probe before
+JSON/UTF-8 parsing; preserve Cargo stream/BOM/finished-record checks.
+The compiler bridge resolves and selects a source path before invoking
+the narrow highlighted-statement matcher, which now shares the original
+source lexical syntax admission before recursive fragment parsing.
+An admitted selected highlight exceeding the syntax budget returns
+a capture error before any partial report instead of aborting or
+silently treating it as a successful import. Unselected highlights
+do not spend fragment parsing work.
+
+Exact verification witnesses are coalesced on normalized selected path,
+lint code, line range, column and source text before retention. Distinct
+or conflicting text/ranges at the same output key are not coalesced:
+all must pass existing stale-source verification. Bound the retained
+unique observations (100,000) and accounted evidence storage (32 MiB,
+including text vector slots so empty lines cannot bypass the budget).
+Cap canonical path alias cache to 4,096 paths and 1 MiB of path bytes;
+uncached resolutions still use ordinary canonicalization and do not
+drop diagnostics. These are admission/accounting bounds, not exact
+heap usage or a total capture duration bound. No new lint, dependency,
+owner or Product change.
+
+Same-input local Debug replay: the 100,000-message duplicate capture
+peaked at 49,172→15,280 KiB RSS with identical finding JSON; the 16 MiB
+record now exits 2 at the record admission boundary (23,688→11,284 KiB),
+and the formerly aborting 3,500-brace selected fragment exits 2 with its
+capture line and the nesting limit (17,860→7,960 KiB).
+These one-run wait4 peak-RSS values are local resource evidence, not
+general throughput or aggregate memory claims. No partial output is
+written for either rejected capture. An unselected deep fragment is
+ignored and a subsequent selected valid diagnostic is retained.
+A real pinned Cargo/rustc capture of an opt-in `unused_results`
+diagnostic on a typed Result converted through `.ok();` retains the
+same one imported P-ANTI-SWALLOW finding and byte-identical JSON.
+Small injected evidence-limit tests verify exact-duplicate coalescing,
+retention of conflicting text, stale-span rejection, and separate record,
+observation and storage ceilings.
+
+Six targeted CLI and nine compiler/source unit tests passed (no
+failures); strict source delta on three Rust files is worker 1/4
+byte-identical, exit 0, no new findings or AST failures, zero baseline
+matches. Remediation and architecture passed. Ordinary scanner comparison
+on 1,172 real Rust files: all 274 findings preserved, seven byte-identical
+reports and zero AST failures. No Product scan or manually dispatched
+full CI. Main refreshed to `ebc04fa6`; no relevant owner, Doctor
+dependency, toolchain or workflow source changed from the previous
+captured base.
+
+### D09: distribute heterogeneous files without losing report order — 2026-12-24
+
+On `f2c05d3`, source workers were assigned contiguous equal-count
+chunks of sorted paths. A 48-file local replay containing twelve
+copies of real Modules `distribution_rollout.rs` (430,918 bytes each)
+followed by 36 small valid sources gave the first of four workers the
+entire heavy workload and the other three only tiny files. The
+baseline Debug scanner completed in 10.64/11.08 seconds at one worker
+group's effective workload (four requested workers). This is a
+controlled analyzer workload, not a new Modules defect.
+
+Workers now claim an atomic target index when idle and retain the
+same per-worker lazy Git reader and shared immutable manifest/diagnostic
+inputs. Output carries target indices and is reconciled in original
+selection order; the count and index sequence must be complete before
+reporting. For source errors, a shared cutoff prevents claiming
+higher-index work unnecessarily while letting earlier claimed files
+finish. The earliest target error by selection order is returned
+rather than whichever worker happened to finish first, with cleanup
+context retained. Worker infrastructure errors and reader cleanup
+remain explicit, without partial successful reports. Small scans
+(up to twenty files) stay serial. Larger scans use the requested
+worker upper bound with a ceiling of 32 concurrent hygiene workers;
+the same source/manifest/AST/report ownership and limits are unchanged.
+No new rule, owner or Product change.
+
+Dynamic claiming alone was not a performance improvement in the
+controlled replay (old 13.445/11.971 s versus dynamic
+13.339/11.730 s, same four workers). A separate paired replay observed
+12.63 s CPU / 12.31 s elapsed in the old scanner versus 53.24 s CPU /
+14.19 s elapsed with dynamic claims. The pinned regex library documents
+contention on shared search caches for many short haystacks; its
+read-only compiled automata remain shared when a Regex is cloned.
+The common hygiene/SQL pattern macro now compiles each existing
+pattern once and lazily clones its search state once per scanner thread.
+Local Rc handles reuse the thread-local clone, not a global mutable
+search cache. Pattern text, captures and output rules are unchanged.
+
+The same four-worker replay after both changes completes in
+8.313/7.683 s (30.41/28.98 CPU seconds), approximately 1.5–1.7 times
+faster than the prior paired four-worker baseline. All report bytes
+match including the original capture. Single-worker controls:
+8.743 s before versus 8.816 s afterward, comparable at this sample
+size. This is local Debug timing, not a general throughput claim;
+the dynamic-only CPU amplification is observed, and the regex-cache
+change reduces it but does not prove it was the sole cause. Parallel
+heavy work also raises measured peak RSS from roughly 46 MiB to
+99–102 MiB on this skewed case; the worker/source caps bound admission,
+and serial execution retains its previous memory profile. This is
+the explicit memory/concurrency tradeoff.
+
+Final real-source regression against `f2c05d3` (owner Rust inputs
+unchanged from the preceding capture): 1,172 files and 274 findings,
+seven byte-identical reports, zero AST failures. Strict delta on four
+Rust files, three baseline matches omitted, zero new findings and
+parse failures, exit 0 at workers 1 and 4 with identical JSON.
+Remediation/architecture passed. Eight focused CLI regressions, four
+hygiene/SQL fixtures and two worker/cache unit tests passed (14 total),
+including a 48-file uneven workload,
+the worker-request ceiling, staged/baseline/patch parity and a
+deliberately later fast input error that must not supersede an earlier
+stale diagnostic. Main `d4eb30fc` refreshed with no relevant Doctor,
+owner Rust, dependency, toolchain or workflow changes from the
+previous base. No Product or owner code edits, no manual full CI.
+
+### D09: pinned release workload and CLI acceptance — 2026-12-24
+
+Compare the first PR #4927 source revision `c01ad6e` and the complete
+candidate `1612d75`, independently compiled with the pinned Rust
+1.100.1 toolchain and locked Cargo release profile. Both binaries scan
+exactly the same checked-out owner inputs at `1612d75`; this is an
+incremental D09 comparison, not the original D00 benchmark. Seven
+separate owner scans (Modules, Page Builder, Pages, Blog, Sandbox,
+Installer, Docs) total 1,172 files, 274 findings, zero AST failures.
+Two paired observations per worker count, alternating old/new order,
+no concurrent builds or other scanner workload. Wall and CPU seconds
+are medians across the two summed seven-process runs; RSS is the
+largest individual process peak across both repetitions. Outputs
+are byte-identical in all twelve runs.
+
+| Requested workers | Old wall s | New wall s | Old CPU s | New CPU s | Old peak KiB | New peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 16.649 | 16.088 | 16.078 | 15.969 | 41,652 | 42,008 |
+| 2 | 16.134 | 15.790 | 26.919 | 30.139 | 58,740 | 57,468 |
+| 4 | 15.607 | 13.117 | 42.362 | 47.446 | 75,740 | 83,104 |
+
+The observed four-worker ordinary workload is about 16% shorter
+in elapsed time (about 1.19x throughput) at the cost of about 10%
+higher peak RSS and 12% more CPU. One/two-worker time differences
+are small; two measurements do not justify a universal budget.
+The same 48-file deliberately skewed fixture (12 heavy real file
+copies, 36 tiny files) retains all 12 findings and byte-identical
+reports. Release results expose a tradeoff not visible from the
+earlier Debug speedup:
+
+| Requested workers | Old wall s | New wall s | Old CPU s | New CPU s | Old peak KiB | New peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3.950 | 3.615 | 3.895 | 3.585 | 40,232 | 40,476 |
+| 2 | 3.397 | 3.149 | 3.526 | 6.112 | 41,400 | 60,948 |
+| 4 | 3.532 | 3.609 | 3.654 | 13.328 | 42,632 | 97,776 |
+
+The four-worker skew case has no elapsed improvement in release
+and substantially higher simultaneous memory/CPU cost. Do not
+interpret the earlier Debug replay as a release guarantee; prefer
+lower worker counts for memory-constrained or heavy-file-heavy
+workloads until a resource-weighted admission improvement is
+measured on both real and skewed inputs. No new detector or
+performance threshold is introduced.
+
+Independent current-source Debug standalone/xtask replay used 30
+tracked changed Rust files and one untracked file (so true parallel
+scanning is exercised). All five Git selectors (staged, diff,
+changed, diff-only-new, changed-only-new) preserve exact JSON,
+CSV, Markdown and patch bytes at 1/2/4 workers across both entry
+points; findings counts 31/31/32/30/31 respectively. Index and
+source bytes remain unchanged. Inclusive contract advisory JSON,
+CSV and Markdown also match at workers 1/4. The independently
+compiled release binary retains the deep recursive syntax failure,
+lexical evidence and strict exit 2 byte-identical to Debug. Coverage
+output is identical from Release, Debug and xtask: 832 catalog
+entries, 219 native source IDs (70 contract-review), 11 compiler
+imports and 602 owner-review entries. No owner or Product code
+changes and no manual full CI.
+
+Refreshed main `20573bcf`: Doctor sources, workflows, toolchain,
+xtask and the 61-package locked Doctor closure are unchanged; eight
+changed Page Builder/Pages Rust files replayed with both release
+binaries yield three identical findings and no parse failures.
+D09.2/D09.4 now have additional pinned evidence, but remain open
+for the original D00-equivalent benchmark, wider stress corpus,
+resource-weighted scheduling measurements, agreed resource budget,
+and exact-head automatic package acceptance. The scope is frozen
+for maintainer integration rather than adding speculative rules.
+
+### D09: bound concurrent heavy AST allocation — 2026-12-24
+
+The pinned release acceptance above showed that four workers on a
+skewed 48-file workload increased peak RSS from 42,632 to 97,776 KiB
+and CPU from 3.654 to 13.328 s without improving elapsed time.
+Keep dynamic claims and ordered reports, but admit lexical/AST work
+against the actual successfully read source length (no extra Git size
+query or filesystem metadata guess). A shared 512 KiB active-work
+weight budget uses a 16 KiB floor and clamps a larger admitted source
+to the full budget so it can always run exclusively. The permit is
+released after each source version, including baseline, successful
+analysis, propagated import error and unwinding; baseline/current
+versions never hold two permits. Input admission and Git cleanup are
+unchanged. This is a weight heuristic, not a process RSS cap.
+
+The first Debug experiment with weight admission alone lowered CPU
+on the skewed workload (44.566/32.810 to 16.011/12.835 s), but peak
+RSS barely changed (99,388/99,628 to 94,484/99,032 KiB). Serializing
+large trees alone cannot avoid per-thread allocator/search-cache
+retention when different threads take successive large sources.
+Therefore versions at least 256 KiB use one persistent heavy AST
+lane in parallel mode. The requesting worker waits for its owned
+result, keeping its own Git reader and permit; the extra helper
+does not increase the number of simultaneous source scans. Waiting
+bounded source buffers and retained findings/patch data are outside
+the active-weight budget. The lane is joined explicitly after all
+worker senders have closed. Transport/worker failures remain
+operational; errors with a target retain its original selection
+index. No new source rejection or rule, and no automatic repair.
+
+In a paired Debug experiment, the combined design on the same
+four-worker skewed fixture reduced peak RSS from 101,712/99,320
+to 45,844/45,236 KiB and CPU from 45.110/41.286 to 16.365/15.984 s,
+with higher elapsed time (12.419/10.674 to 15.979/15.682 s).
+This is a deliberate resource-vs-wall-time tradeoff, not a speed
+claim for Debug.
+
+Pinned Rust 1.100.1 locked release comparison, previous `1612d75`
+source vs the new candidate; identical owner checkout used in the
+preceding acceptance. Two paired repetitions, alternating execution
+order, no other local compiler/scanner workload; wall/CPU medians,
+peak RSS is maximum individual process RSS. The ordinary four-worker
+case has a third paired repetition to check timing variability.
+
+| Requested workers | Old wall s | New wall s | Old CPU s | New CPU s | Old peak KiB | New peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary 1 | 21.826 | 21.404 | 21.047 | 21.230 | 41,952 | 42,020 |
+| Ordinary 2 | 17.294 | 15.422 | 32.642 | 28.806 | 59,188 | 71,560 |
+| Ordinary 4 (3 pairs) | 13.208 | 13.603 | 45.725 | 46.807 | 83,872 | 90,488 |
+| Skew 1 | 4.271 | 3.684 | 4.233 | 3.631 | 40,420 | 40,524 |
+| Skew 2 | 3.435 | 3.625 | 6.518 | 3.625 | 61,352 | 40,604 |
+| Skew 4 | 2.992 | 3.208 | 10.128 | 3.185 | 98,124 | 41,940 |
+
+On skewed four-worker release input, peak RSS fell about 57% and
+CPU time about 69% at approximately 7% longer elapsed time. Ordinary
+four-worker elapsed samples were 13.247/13.204/13.208 versus
+13.603/16.365/11.609 s; median about 3% slower, peak RSS about 8%
+higher, so no universal speed or memory improvement is claimed.
+Ordinary two-worker peak RSS rose; one-worker memory is comparable.
+The dedicated lane confines heavy allocations and provides a concrete
+resource guardrail, with an explicit ordinary-workload tradeoff.
+Further admission tuning needs evidence rather than more arbitrary
+limits. All 1,172 real files, 274 findings, and 48 skewed files,
+12 findings, have byte-identical JSON across variants/1/2/4 workers
+and all repetitions, with no AST failures.
+
+Focused verification: three scanner unit tests and eight CLI tests
+passed, including large current/index/baseline versions, exclusive
+oversize-weight admission, waiting/RAII cleanup, earliest target
+stale-span error via the heavy lane despite later fast invalid UTF-8,
+Git batch recovery, and report/patch order. Strict Clippy and fmt
+passed. Strict delta of two Rust files at 1/4 workers and Release
+matches Debug: exit 0, no blocking findings/parse failures, three
+baseline matches and one visible heuristic advisory
+P-RUST-LOCK-FOR-ATOMIC. The scalar mutex is intentional here because
+the condition-variable wait/recheck and weight reservation must
+share the same lock; replacing it with a standalone atomic would
+not implement that coordination. The advisory is not hidden or
+suppressed. Coverage output remains 832 catalog entries. Main
+refreshed to `11898715`: no Doctor/dependency/xtask/toolchain/workflow
+changes; 19 newly changed owner Rust files yielded four byte-identical
+findings without AST failures. Product and owner code untouched;
+full CI not manually dispatched. Broader D09 acceptance remains open.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
@@ -865,7 +2053,7 @@ Product scans or manually dispatched full CI.
 
 ### Next actions, in order
 
-1. #4923 and #4924 are integrated. Preserve concurrent catalog, source
+1. #4923, #4924 and #4925 are integrated. Preserve concurrent catalog, source
    and dependency changes. Reuse verification only where the relevant
    exact inputs match; no additional parallel PR workflows, Product scans
    or full manual workspace CI.

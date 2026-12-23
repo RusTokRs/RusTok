@@ -225,7 +225,8 @@ pub(super) mod fixtures {
 
     pub(crate) async fn prepare(db: &DatabaseConnection, owner: &str, key: &str) {
         db.execute_unprepared(
-            "CREATE TABLE IF NOT EXISTS users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL);
+            "CREATE TABLE IF NOT EXISTS tenants (id UUID PRIMARY KEY, is_active BOOLEAN NOT NULL DEFAULT TRUE);
+             CREATE TABLE IF NOT EXISTS users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, status TEXT NOT NULL DEFAULT 'active');
              CREATE TABLE IF NOT EXISTS roles (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, slug TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS user_roles (user_id UUID NOT NULL, role_id UUID NOT NULL);
              CREATE TABLE role_permissions (role_id UUID, permission_id UUID);
@@ -255,13 +256,19 @@ pub(super) mod fixtures {
     ) {
         execute(
             db,
+            "INSERT OR IGNORE INTO tenants (id) VALUES (?)",
+            [tenant.into()],
+        )
+        .await;
+        execute(
+            db,
             "INSERT OR IGNORE INTO tenant_identity_keys VALUES (?)",
             [tenant.into()],
         )
         .await;
         execute(
             db,
-            "INSERT OR IGNORE INTO users VALUES (?, ?)",
+            "INSERT OR IGNORE INTO users (id, tenant_id) VALUES (?, ?)",
             [user.into(), tenant.into()],
         )
         .await;

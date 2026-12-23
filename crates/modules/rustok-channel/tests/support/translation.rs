@@ -7,7 +7,7 @@ use rustok_channel::{
     translation_target::register_channel_translation_target_provider,
 };
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_outbox_storage::migration::prepare_owner_operation_receipt_schema;
+use rustok_events_module::owner_operation_receipts::prepare_owner_operation_receipt_schema;
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OwnerSlug, ReadTranslationResourceRequest, ResourceKind,
     TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,

@@ -64,7 +64,7 @@ async fn insert_actor(db: &DatabaseConnection, tenant: Uuid, slug: &str) -> Port
     let role = Uuid::new_v4();
     for (sql, values) in [
         (
-            "INSERT INTO users VALUES (?, ?)",
+            "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
             vec![user.into(), tenant.into()],
         ),
         (
@@ -120,7 +120,7 @@ async fn registered_binding_saves_localized_drafts_and_rejects_stale_or_public_t
         migration.up(&manager).await.unwrap();
     }
     db.execute_unprepared(
-        "CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL);
+        "CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, status TEXT NOT NULL DEFAULT 'active');
          CREATE TABLE roles (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, slug TEXT NOT NULL);
          CREATE TABLE user_roles (user_id UUID NOT NULL, role_id UUID NOT NULL)",
     )

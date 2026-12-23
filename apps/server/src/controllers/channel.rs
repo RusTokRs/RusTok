@@ -7,15 +7,13 @@ use axum::{
 };
 use rustok_api::{Permission, has_effective_permission};
 use rustok_channel::{
-    AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleRequest,
-    BindChannelOauthAppRequest, BindingExpectation, ChannelBootstrapRequest,
-    ChannelBootstrapResponse, ChannelResponse, ChannelService, ChannelTargetResponse,
-    CreateChannelRequest, CreateChannelTargetRequest, ModuleBindingState,
+    AvailableChannelOauthAppItem, BindChannelOauthAppRequest, BindingExpectation,
+    ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelResponse, ChannelService,
+    ChannelTargetResponse, CreateChannelRequest, CreateChannelTargetRequest,
     ReorderChannelResolutionRulesInput, ReorderResolutionRulesRequest, SetChannelActiveRequest,
     TargetEditState, UpdateChannelRequest, UpdateChannelTargetRequest, create_channel_input,
     create_resolution_policy_set_input, create_resolution_rule_input, update_resolution_rule_input,
 };
-use rustok_core::ModuleRegistry;
 use rustok_web::json_response;
 use uuid::Uuid;
 
@@ -23,12 +21,10 @@ use crate::context::OptionalChannel;
 use crate::error::{Error, Result, http_error};
 use crate::extractors::{auth::CurrentUser, tenant::CurrentTenant};
 use crate::middleware::channel::invalidate_tenant_channel_cache;
-use crate::models::oauth_apps;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 async fn bootstrap(
     State(ctx): State<ServerRuntimeContext>,
-    Extension(registry): Extension<ModuleRegistry>,
     CurrentTenant(tenant): CurrentTenant,
     resolved_locale: Option<Extension<rustok_api::ResolvedRequestLocale>>,
     site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
@@ -56,22 +52,7 @@ async fn bootstrap(
         .await
         .map_err(map_channel_error)?;
 
-    let mut available_modules = registry
-        .list()
-        .into_iter()
-        .map(|module| AvailableChannelModuleItem {
-            slug: module.slug().to_string(),
-            name: module.name().to_string(),
-            kind: if registry.is_core(module.slug()) {
-                "core".to_string()
-            } else {
-                "optional".to_string()
-            },
-        })
-        .collect::<Vec<_>>();
-    available_modules.sort_by(|left, right| left.slug.cmp(&right.slug));
-
-    let mut oauth_apps = oauth_apps::Entity::find_active_hydrated_for_locale_by_tenant(
+    let mut oauth_apps = rustok_auth_ports::embedded::read_active_oauth_application_options(
         ctx.db(),
         tenant.id,
         resolved_locale
@@ -93,7 +74,7 @@ async fn bootstrap(
         name: app.name.clone(),
         slug: app.slug.clone(),
         app_type: app.app_type.clone(),
-        is_active: app.is_active(),
+        is_active: app.is_active,
     })
     .collect::<Vec<_>>();
     oauth_apps.sort_by(|left, right| left.slug.cmp(&right.slug));
@@ -109,7 +90,7 @@ async fn bootstrap(
         channel_options: catalog.channel_options,
         legacy_names: catalog.legacy_names,
         exact_names: catalog.exact_names,
-        available_modules,
+        available_modules: Vec::new(),
         oauth_apps,
     }))
 }
@@ -306,7 +287,7 @@ async fn create_target(
 
     let service = ChannelService::new(ctx.db_clone());
     let target: ChannelTargetResponse = service
-        .add_target_checked(channel_id, input, request.expected)
+        .add_target_for_tenant_checked(tenant.id, channel_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -371,9 +352,9 @@ async fn update_target(
         ));
     }
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let target: ChannelTargetResponse = service
-        .update_target_checked(channel_id, target_id, input, request.expected)
+        .update_target_for_tenant_checked(tenant.id, channel_id, target_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -418,9 +399,9 @@ async fn delete_target_with_expectation(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let target: ChannelTargetResponse = service
-        .delete_target_checked(channel_id, target_id, expected)
+        .delete_target_for_tenant_checked(tenant.id, channel_id, target_id, expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -428,40 +409,18 @@ async fn delete_target_with_expectation(
     Ok(json_response(target))
 }
 
-async fn bind_module(
-    State(ctx): State<ServerRuntimeContext>,
+/// Old clients must receive an explicit retirement response, not a successful
+/// no-op or an opportunity to mutate inherited module policy.
+async fn retired_channel_module_binding(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
-    Path(channel_id): Path<Uuid>,
-    Json(request): Json<BindChannelModuleRequest>,
 ) -> Result<Response> {
-    let mut input = request.input;
-    tracing::debug!(
-        tenant_id = %tenant.id,
-        user_id = %current.user.id,
-        channel_id = %channel_id,
-        module_slug_len = input.module_slug.len(),
-        "Handling bind module to channel request"
-    );
-
     ensure_channel_manage_access(tenant.id, &current)?;
-    ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
-
-    input.module_slug = input.module_slug.trim().to_string();
-    if input.module_slug.is_empty() {
-        return Err(Error::BadRequest(
-            "module_slug must not be empty".to_string(),
-        ));
-    }
-
-    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
-    let binding = service
-        .bind_module_checked(channel_id, input, request.expected)
-        .await
-        .map_err(map_channel_error)?;
-    invalidate_channel_resolution_cache(&ctx, tenant.id).await;
-
-    Ok(json_response(binding))
+    Err(http_error(rustok_web::HttpError::new(
+        StatusCode::GONE,
+        "channel_module_binding_retired",
+        "Manage module availability through Module Manager or Tenant",
+    )))
 }
 
 async fn bind_oauth_app(
@@ -485,54 +444,7 @@ async fn bind_oauth_app(
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service
-        .bind_oauth_app_checked(channel_id, input, request.expected)
-        .await
-        .map_err(map_channel_error)?;
-    invalidate_channel_resolution_cache(&ctx, tenant.id).await;
-
-    Ok(json_response(binding))
-}
-
-async fn delete_module_binding(
-    state: State<ServerRuntimeContext>,
-    tenant: CurrentTenant,
-    current: CurrentUser,
-    path: Path<(Uuid, Uuid)>,
-) -> Result<Response> {
-    delete_module_binding_with_expectation(state, tenant, current, path, None).await
-}
-
-async fn delete_module_binding_observed(
-    state: State<ServerRuntimeContext>,
-    tenant: CurrentTenant,
-    current: CurrentUser,
-    path: Path<(Uuid, Uuid)>,
-    Json(expected): Json<BindingExpectation<ModuleBindingState>>,
-) -> Result<Response> {
-    delete_module_binding_with_expectation(state, tenant, current, path, Some(expected)).await
-}
-
-async fn delete_module_binding_with_expectation(
-    State(ctx): State<ServerRuntimeContext>,
-    CurrentTenant(tenant): CurrentTenant,
-    current: CurrentUser,
-    Path((channel_id, binding_id)): Path<(Uuid, Uuid)>,
-    expected: Option<BindingExpectation<ModuleBindingState>>,
-) -> Result<Response> {
-    tracing::debug!(
-        tenant_id = %tenant.id,
-        user_id = %current.user.id,
-        channel_id = %channel_id,
-        binding_id = %binding_id,
-        "Handling delete module binding request"
-    );
-
-    ensure_channel_manage_access(tenant.id, &current)?;
-    ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
-
-    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
-    let binding = service
-        .remove_module_binding_checked(channel_id, binding_id, expected)
+        .bind_oauth_app_for_tenant_checked(tenant.id, channel_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -579,7 +491,7 @@ async fn delete_oauth_app_binding_with_expectation(
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service
-        .revoke_oauth_app_binding_checked(channel_id, binding_id, expected)
+        .revoke_oauth_app_binding_for_tenant_checked(tenant.id, channel_id, binding_id, expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -672,13 +584,10 @@ async fn create_resolution_rule(
     ensure_policy_set_belongs_to_tenant(&ctx, tenant.id, policy_set_id).await?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, input.action_channel_id).await?;
 
-    if let Some(oauth_app_id) = input.oauth_app_id {
-        ensure_oauth_app_belongs_to_tenant(&ctx, tenant.id, oauth_app_id).await?;
-    }
-
     let service = ChannelService::new(ctx.db_clone());
     let rule = service
-        .create_resolution_rule(
+        .create_resolution_rule_for_tenant(
+            tenant.id,
             policy_set_id,
             create_resolution_rule_input(input).map_err(map_channel_error)?,
         )
@@ -711,18 +620,14 @@ async fn update_resolution_rule(
         ensure_channel_belongs_to_tenant(&ctx, tenant.id, edit.value).await?;
     }
 
-    if let Some(edit) = &input.oauth_app_id {
-        let trimmed = edit.value.trim();
-        if !trimmed.is_empty() {
-            let app_uuid = Uuid::parse_str(trimmed)
-                .map_err(|_| Error::BadRequest("Invalid oauth_app_id UUID".to_string()))?;
-            ensure_oauth_app_belongs_to_tenant(&ctx, tenant.id, app_uuid).await?;
-        }
-    }
-
     let service = ChannelService::new(ctx.db_clone());
     let rule = service
-        .update_resolution_rule(policy_set_id, rule_id, update_resolution_rule_input(input))
+        .update_resolution_rule_for_tenant(
+            tenant.id,
+            policy_set_id,
+            rule_id,
+            update_resolution_rule_input(input),
+        )
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -750,7 +655,8 @@ async fn reorder_resolution_rules(
 
     let service = ChannelService::new(ctx.db_clone());
     let rules = service
-        .reorder_resolution_rules(
+        .reorder_resolution_rules_for_tenant(
+            tenant.id,
             policy_set_id,
             ReorderChannelResolutionRulesInput {
                 expected_rule_ids: input.expected_rule_ids,
@@ -833,7 +739,7 @@ async fn delete_resolution_rule(
 
     let service = ChannelService::new(ctx.db_clone());
     let rule = service
-        .remove_resolution_rule(policy_set_id, rule_id)
+        .remove_resolution_rule_for_tenant(tenant.id, policy_set_id, rule_id)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -884,26 +790,6 @@ async fn ensure_policy_set_belongs_to_tenant(
         .get_resolution_policy_set_for_tenant(tenant_id, policy_set_id)
         .await
         .map_err(map_channel_error)?;
-    Ok(())
-}
-
-/// Proves the OAuth app is an active app of the caller's tenant.
-///
-/// A foreign or unknown identifier answers `404`, exactly like
-/// `ensure_channel_belongs_to_tenant` and `ensure_policy_set_belongs_to_tenant`:
-/// answering `400` here made the response code itself disclose that the app
-/// exists in another tenant.
-async fn ensure_oauth_app_belongs_to_tenant(
-    ctx: &ServerRuntimeContext,
-    tenant_id: Uuid,
-    oauth_app_id: Uuid,
-) -> Result<()> {
-    let oauth_apps = oauth_apps::Entity::find_active_by_tenant(ctx.db(), tenant_id)
-        .await
-        .map_err(Error::from)?;
-    if !oauth_apps.iter().any(|app| app.id == oauth_app_id) {
-        return Err(Error::NotFound);
-    }
     Ok(())
 }
 
@@ -1009,14 +895,17 @@ pub fn router() -> crate::routes::ServerRouter {
             "/api/channels/{channel_id}/targets/{target_id}/remove",
             post(delete_target_observed),
         )
-        .route("/api/channels/{channel_id}/modules", post(bind_module))
+        .route(
+            "/api/channels/{channel_id}/modules",
+            post(retired_channel_module_binding),
+        )
         .route(
             "/api/channels/{channel_id}/modules/{binding_id}",
-            delete(delete_module_binding),
+            delete(retired_channel_module_binding),
         )
         .route(
             "/api/channels/{channel_id}/modules/{binding_id}/remove",
-            post(delete_module_binding_observed),
+            post(retired_channel_module_binding),
         )
         .route(
             "/api/channels/{channel_id}/oauth-apps",

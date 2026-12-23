@@ -339,22 +339,19 @@ async fn resolve_request_facts(
             .and_then(|auth| auth.0.client_id)
     {
         facts.oauth_app_id =
-            crate::models::oauth_apps::Entity::find_active_security_by_client_id_scoped(
+            rustok_auth_ports::embedded::read_active_oauth_application_id_by_client(
                 ctx.db(),
                 tenant_id,
                 client_id,
             )
             .await
-            .map_err(|error| {
+            .map_err(|_| {
                 tracing::error!(
-                    %error,
-                    tenant_id = %tenant_id,
-                    client_id = %client_id,
+                    error_code = "channel_oauth_identity_lookup_failed",
                     "Failed to resolve OAuth app identity for channel resolution"
                 );
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR
-            })?
-            .map(|app| app.id);
+            })?;
     }
 
     Ok(facts)

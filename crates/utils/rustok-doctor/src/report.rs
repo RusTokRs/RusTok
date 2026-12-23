@@ -40,17 +40,32 @@ fn column(finding: &Finding) -> Option<usize> {
 pub(crate) struct AstParseFailure {
     pub file: String,
     pub baseline: bool,
+    // Preserve the existing JSON shape for ordinary AST failures. An
+    // admission rejection skipped lexical and compiler-source review too.
+    #[serde(skip_serializing_if = "is_false")]
+    pub lexical_skipped: bool,
     pub message: String,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 pub(crate) fn ast_status(failures: &[AstParseFailure]) -> Vec<String> {
     if failures.is_empty() {
         return Vec::new();
     }
-    let mut lines = vec![format!(
-        "AST coverage incomplete: {} file version(s) could not be parsed; lexical checks continued.",
-        failures.len()
-    )];
+    let mut lines = vec![if failures.iter().any(|failure| failure.lexical_skipped) {
+        format!(
+            "AST coverage incomplete: {} file version(s) could not be analyzed; lexical checks continued only for admitted source.",
+            failures.len()
+        )
+    } else {
+        format!(
+            "AST coverage incomplete: {} file version(s) could not be parsed; lexical checks continued.",
+            failures.len()
+        )
+    }];
     lines.extend(failures.iter().map(|failure| {
         let phase = if failure.baseline {
             "baseline"

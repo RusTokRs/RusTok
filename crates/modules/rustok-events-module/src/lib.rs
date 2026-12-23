@@ -142,11 +142,13 @@ pub use rustok_iggy::{
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
 pub use rustok_iggy::{IggyCutoverBoundary as OfflineContractBoundary, MODULE_BUILD_TOPIC};
 /// Shared operation receipts are used regardless of the active delivery route.
-#[cfg(feature = "receipt-retention")]
+#[cfg(feature = "owner-operation-receipts")]
 pub mod owner_operation_receipts {
     pub use rustok_outbox_storage::idempotency::{
         Admission, Lease, OwnerOperationScope, admit, complete, fail, scoped_caller_idempotency_key,
     };
+    /// Prepare the shared receipt schema for isolated owner fixtures or migrations.
+    pub use rustok_outbox_storage::migration::prepare_owner_operation_receipt_schema;
 }
 #[cfg(feature = "receipt-retention")]
 mod outbox_settings;

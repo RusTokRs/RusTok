@@ -104,7 +104,7 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
             ServerFnError::new("RBAC admin access is denied")
         })?;
 
-        if auth.user_id.is_nil() {
+        if auth.user_id.is_nil() || auth.session_id.is_nil() {
             return Err(ServerFnError::new("RBAC admin access is denied"));
         }
 
@@ -114,24 +114,45 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
             ));
         }
 
-        let runtime_ctx = use_context::<HostRuntimeContext>()
-            .ok_or_else(|| ServerFnError::new("RBAC host context is temporarily unavailable"))?;
-        let provider = runtime_ctx
-            .shared_get::<RbacModuleAvailabilityHandle>()
-            .ok_or_else(|| ServerFnError::new("RBAC module policy is temporarily unavailable"))?;
-        let availability = provider
-            .0
-            .permission_availability(&tenant.id)
+        // The HTTP route validates at dispatch, but RBAC reads may finish
+        // after a role, session or tenant is revoked. SSR resources may also
+        // run on another task. Use the host's original protected read scope,
+        // and only release the completed bootstrap if it remains admitted.
+        let read_scope = leptos_axum::extract::<rustok_api::request::NativeReadScope>()
             .await
             .map_err(|error| {
                 rbac_admin_context_error(
                     error,
-                    "module_policy",
-                    "RBAC module policy is temporarily unavailable",
+                    "authority",
+                    "RBAC read authority is temporarily unavailable",
                 )
             })?;
-        let catalog =
-            load_tenant_permission_catalog_on(runtime_ctx.db(), tenant.id, Some(&availability))
+        read_scope
+            .read_authenticated(async move {
+                let runtime_ctx = use_context::<HostRuntimeContext>().ok_or_else(|| {
+                    ServerFnError::new("RBAC host context is temporarily unavailable")
+                })?;
+                let provider = runtime_ctx
+                    .shared_get::<RbacModuleAvailabilityHandle>()
+                    .ok_or_else(|| {
+                        ServerFnError::new("RBAC module policy is temporarily unavailable")
+                    })?;
+                let availability = provider
+                    .0
+                    .permission_availability(&tenant.id)
+                    .await
+                    .map_err(|error| {
+                        rbac_admin_context_error(
+                            error,
+                            "module_policy",
+                            "RBAC module policy is temporarily unavailable",
+                        )
+                    })?;
+                let catalog = load_tenant_permission_catalog_on(
+                    runtime_ctx.db(),
+                    tenant.id,
+                    Some(&availability),
+                )
                 .await
                 .map_err(|error| {
                     rbac_admin_context_error(
@@ -140,85 +161,90 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
                         "RBAC permission catalog is temporarily unavailable",
                     )
                 })?;
-        let mut groups = BTreeMap::<String, RbacModulePermissionGroup>::new();
-        for item in catalog {
-            let module_slug = item.module_slug.unwrap_or(item.resource);
-            let group =
-                groups
-                    .entry(module_slug.clone())
-                    .or_insert_with(|| RbacModulePermissionGroup {
-                        module_slug,
-                        permissions: Vec::new(),
-                        inactive_permissions: Vec::new(),
+                let mut groups = BTreeMap::<String, RbacModulePermissionGroup>::new();
+                for item in catalog {
+                    let module_slug = item.module_slug.unwrap_or(item.resource);
+                    let group = groups.entry(module_slug.clone()).or_insert_with(|| {
+                        RbacModulePermissionGroup {
+                            module_slug,
+                            permissions: Vec::new(),
+                            inactive_permissions: Vec::new(),
+                        }
                     });
-            if item.module_status == "disabled" {
-                group.inactive_permissions.push(item.id.clone());
-            }
-            group.permissions.push(item.id);
-        }
-        let module_permissions = groups.into_values().collect();
+                    if item.module_status == "disabled" {
+                        group.inactive_permissions.push(item.id.clone());
+                    }
+                    group.permissions.push(item.id);
+                }
+                let module_permissions = groups.into_values().collect();
 
-        let mut granted_permissions = auth
-            .permissions
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        granted_permissions.sort();
-        granted_permissions.dedup();
+                let mut granted_permissions = auth
+                    .permissions
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>();
+                granted_permissions.sort();
+                granted_permissions.dedup();
 
-        let locale = leptos_axum::extract::<RequestContext>()
-            .await
-            .ok()
-            .map(|ctx| ctx.locale);
-        let role_records = load_tenant_roles_overview_on(
-            runtime_ctx.db(),
-            tenant.id,
-            Some(&availability),
-            locale.as_deref(),
-        )
-        .await
-        .map_err(|error| {
-            rbac_admin_context_error(
-                error,
-                "roles",
-                "RBAC role directory is temporarily unavailable",
-            )
-        })?;
+                let locale = leptos_axum::extract::<RequestContext>()
+                    .await
+                    .ok()
+                    .map(|ctx| ctx.locale);
+                let role_records = load_tenant_roles_overview_on(
+                    runtime_ctx.db(),
+                    tenant.id,
+                    Some(&availability),
+                    locale.as_deref(),
+                )
+                .await
+                .map_err(|error| {
+                    rbac_admin_context_error(
+                        error,
+                        "roles",
+                        "RBAC role directory is temporarily unavailable",
+                    )
+                })?;
 
-        let roles = role_records
-            .into_iter()
-            .map(|record| RbacRoleInfo {
-                id: record.id.map(|id| id.to_string()),
-                grant_snapshot: record.grant_snapshot,
-                metadata_snapshot: record.metadata_snapshot,
-                slug: record.slug,
-                display_name: record.display_name,
-                description: record.description,
-                is_system: record.is_system,
-                permissions: record.permissions,
-                inactive_permissions: record.inactive_permissions,
+                let roles = role_records
+                    .into_iter()
+                    .map(|record| RbacRoleInfo {
+                        id: record.id.map(|id| id.to_string()),
+                        grant_snapshot: record.grant_snapshot,
+                        metadata_snapshot: record.metadata_snapshot,
+                        slug: record.slug,
+                        display_name: record.display_name,
+                        description: record.description,
+                        is_system: record.is_system,
+                        permissions: record.permissions,
+                        inactive_permissions: record.inactive_permissions,
+                    })
+                    .collect();
+
+                let write = RbacWriteCapabilities::from_admitted_permissions(&auth.permissions);
+                Ok(RbacAdminBootstrap {
+                    role_assignment_history_allowed:
+                        rustok_rbac::has_role_assignment_history_permission(&auth.permissions),
+                    write_capabilities: crate::model::RbacWriteCapabilities {
+                        manage_role_definitions: write.manage_role_definitions,
+                        assign_user_roles: write.assign_user_roles,
+                    },
+                    mutation_scope: Some(RbacMutationScope::Native {
+                        tenant_id: tenant.id,
+                        session_id: auth.session_id,
+                    }),
+                    tenant_slug: tenant.slug,
+                    current_user_id: auth.user_id.to_string(),
+                    inferred_role: format!(
+                        "{:?}",
+                        infer_user_role_from_permissions(&auth.permissions)
+                    ),
+                    granted_permissions,
+                    module_permissions,
+                    roles,
+                })
             })
-            .collect();
-
-        let write = RbacWriteCapabilities::from_admitted_permissions(&auth.permissions);
-        Ok(RbacAdminBootstrap {
-            role_assignment_history_allowed: !auth.session_id.is_nil()
-                && rustok_rbac::has_role_assignment_history_permission(&auth.permissions),
-            write_capabilities: crate::model::RbacWriteCapabilities {
-                manage_role_definitions: write.manage_role_definitions,
-                assign_user_roles: write.assign_user_roles,
-            },
-            mutation_scope: (!auth.session_id.is_nil()).then_some(RbacMutationScope::Native {
-                tenant_id: tenant.id,
-                session_id: auth.session_id,
-            }),
-            tenant_slug: tenant.slug,
-            current_user_id: auth.user_id.to_string(),
-            inferred_role: format!("{:?}", infer_user_role_from_permissions(&auth.permissions)),
-            granted_permissions,
-            module_permissions,
-            roles,
-        })
+            .await
+            .map_err(|_| ServerFnError::new("RBAC read authority is temporarily unavailable"))?
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -408,9 +434,8 @@ pub async fn create_role_native(
             scope,
         )
         .await?;
-        decode_owner_role_mutation(data, "createRole")?
-            .confirm_creation(&draft.slug)
-            .map_err(ServerFnError::new)
+        let role = decode_owner_role_mutation(data, "createRole")?;
+        draft.confirm_receipt(role).map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -437,10 +462,7 @@ pub async fn update_role_native(
         )
         .await?;
         let role = decode_owner_role_mutation(data, "updateRole")?;
-        update
-            .target
-            .confirm_update(role)
-            .map_err(ServerFnError::new)
+        update.confirm_receipt(role).map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {

@@ -10,7 +10,7 @@ use rustok_api::{
 };
 use rustok_cart::{CartStorefrontReadRequest, contextual_cart_storefront_port};
 use rustok_channel_ports::{
-    CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort, StoredChannelAdmissionPort,
+    ActiveChannelSelectionPort, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort,
 };
 use rustok_core::events::TransactionalEventBus;
 use rustok_customer::read_customer_projection_by_user;
@@ -3225,7 +3225,7 @@ pub(super) async fn resolve_cart_shipping_channel(
 ) -> Result<Option<String>> {
     let channel_admission = ctx
         .data_opt::<GraphqlRuntimeInputs>()
-        .and_then(|inputs| inputs.shared_get::<std::sync::Arc<dyn StoredChannelAdmissionPort>>());
+        .and_then(|inputs| inputs.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>());
     crate::storefront_channel::resolve_cart_channel_with_port(
         channel_admission.as_deref(),
         &graphql_cart_port_context(tenant_id, cart.id),

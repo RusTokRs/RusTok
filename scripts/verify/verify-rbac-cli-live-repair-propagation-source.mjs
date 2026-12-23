@@ -123,7 +123,8 @@ requireText(
 
 for (const marker of [
   '"repair-system-roles"',
-  "self.repair_system_roles(request.args).await",
+  "self.repair_system_roles(request.args, request.dry_run)",
+  '"--apply conflicts with --dry-run"',
   "apply_repair_with_generation(&db, tenant_id).await?",
   "apply_system_role_repair_in_transaction(&tx, tenant_id)",
   "flush_static_relation_invalidation_generation(&tx)",

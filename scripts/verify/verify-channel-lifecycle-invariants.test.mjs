@@ -28,6 +28,12 @@ const FIXTURE_FILES = [
   "crates/modules/rustok-channel/src/translation_target.rs",
   "crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs",
   "crates/modules/rustok-channel/src/migrations/m20261213_000018_unique_channel_target_identity.rs",
+  "crates/modules/rustok-channel/src/homepage_assignments.rs",
+  "crates/modules/rustok-channel/src/homepage_web_routing.rs",
+  "crates/modules/rustok-auth/ports/src/embedded.rs",
+  "crates/modules/rustok-channel/Cargo.toml",
+  "crates/modules/rustok-events-module/Cargo.toml",
+  "crates/modules/rustok-channel/admin/src/ui/leptos/channel_card.rs",
 ];
 
 function buildFixture(mutate = () => {}) {
@@ -281,7 +287,7 @@ test("fails when a foreign OAuth app answers 400 instead of 404", () => {
     write(
       CONTROLLER,
       original(CONTROLLER)
-        .replace("    if !oauth_apps.iter().any(|app| app.id == oauth_app_id) {\n        return Err(Error::NotFound);", '    if !oauth_apps.iter().any(|app| app.id == oauth_app_id) {\n        return Err(Error::BadRequest("OAuth app does not belong to the current tenant".to_string()));'),
+        .replace("ChannelError::NotFound(_) => Error::NotFound,", 'ChannelError::NotFound(_) => Error::BadRequest("OAuth app does not belong to the current tenant".to_string()),'),
     );
   }, "must not answer 400");
 });
@@ -328,8 +334,8 @@ test("fails when a compatibility wrapper bypasses the checked writer", () => {
 test("fails when a checked target writer bypasses lifecycle admission", () => {
   expectFailure(({ write, original }) => {
     write(SERVICE, original(SERVICE).replace(
-      "let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;",
-      "let (txn, tenant_id) = self.begin_unchecked_write(channel_id).await?;",
+      ".begin_channel_child_write(tenant_id, channel_id)",
+      ".begin_unchecked_write(tenant_id, channel_id)",
     ));
   }, "add_target admits the parent before touching targets");
 });
@@ -351,4 +357,70 @@ test("fails when the non-web uniqueness index loses its channel scope", () => {
       "(channel_id, target_type, value)", "(target_type, value)",
     ));
   }, "non-web target identity is channel-scoped in storage");
+});
+
+test("fails when REST child mutation re-discovers owner namespace", () => {
+  expectFailure(({ write, original }) => {
+    const file = "apps/server/src/controllers/channel.rs";
+    write(file, original(file).replace(
+      ".add_target_for_tenant_checked(tenant.id, channel_id,",
+      ".add_target_checked(channel_id,",
+    ));
+  }, "carries admitted scope into add_target");
+});
+
+test("fails when the native policy writer loses admitted namespace", () => {
+  expectFailure(({ write, original }) => {
+    const file = "crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs";
+    write(file, original(file).replace(
+      ".remove_resolution_rule_for_tenant(tenant.id, policy_set_uuid,",
+      ".remove_resolution_rule(policy_set_uuid,",
+    ));
+  }, "carries admitted scope into remove_resolution_rule");
+});
+
+
+test("fails when target deletion leaves its homepage profile behind", () => {
+  expectFailure(({ write, original }) => {
+    const source = original(SERVICE);
+    const start = source.indexOf("pub async fn delete_target_for_tenant_checked(");
+    write(SERVICE, source.slice(0, start) + source.slice(start).replace(
+      "remove_target_homepage_profile_on", "ignore_target_homepage_profile_on",
+    ));
+  }, "target deletion retires its homepage profile");
+});
+
+test("fails when a stale Web routing target silently inherits", () => {
+  expectFailure(({ write, original }) => {
+    const file = "crates/modules/rustok-channel/src/homepage_web_routing.rs";
+    write(file, original(file) + "\nenum WebRoutingTargetPolicy { InheritIfMissing }\n");
+  }, "stale Web routing target must not inherit");
+});
+
+
+test("fails when Channel depends directly on the Tenant engine", () => {
+  const manifest = "crates/modules/rustok-channel/Cargo.toml";
+  expectFailure(({ write, original }) => {
+    write(manifest, original(manifest).replace("[dependencies]", "[dependencies]\nrustok-tenant.workspace = true"));
+  }, "must not require the Tenant engine");
+});
+
+test("fails when Channel reads Auth storage directly", () => {
+  expectFailure(({ write, original }) => {
+    write(SERVICE, 'const PRIVATE_QUERY: &str = "SELECT id FROM oauth_apps";\n' + original(SERVICE));
+  }, "must not directly query private namespace or Auth tables");
+});
+
+
+test("fails when retired Channel module management reports success", () => {
+  expectFailure(({ write, original }) => {
+    write(CONTROLLER, original(CONTROLLER).replace("StatusCode::GONE", "StatusCode::OK"));
+  }, "Retired module bindings must not report mutation success");
+});
+
+test("fails when Channel admin reintroduces per-channel module management", () => {
+  const card = "crates/modules/rustok-channel/admin/src/ui/leptos/channel_card.rs";
+  expectFailure(({ write, original }) => {
+    write(card, original(card) + "\ntransport::bind_module(token, tenant, id, &payload);");
+  }, "Channel admin must not manage module availability");
 });

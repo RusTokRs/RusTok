@@ -254,7 +254,13 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
 
     let manager = SchemaManager::new(&db);
     SysEventsMigration.up(&manager).await?;
-    for migration in ChannelModule.migrations() {
+    for migration in ChannelModule
+        .migrations()
+        .into_iter()
+        .take_while(|migration| {
+            migration.name() != rustok_channel::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
+        })
+    {
         migration.up(&manager).await?;
     }
     for migration in PagesModule.migrations() {

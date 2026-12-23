@@ -1,4 +1,4 @@
-import type { ForumCategoryListItem } from '../api/forum';
+import type { ForumCategoryListItem, ForumTopicListItem } from '../api/forum';
 import type { TopicFilterTab } from './topic-feed-selection';
 
 const ROUTE_LOCALE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
@@ -118,12 +118,47 @@ export function forumCategoryHref(locale: string, slug: string): string | undefi
   return validForumRouteSegments(locale, slug) ? `/${locale}/forum/c/${slug}` : undefined;
 }
 
-export function forumReplyHref(topic: { id: string; effectiveLocale: string; slug: string }, replyId: string): string | undefined {
+export function forumTopicHref(topic: { id: string; effectiveLocale: string; slug: string }): string | undefined {
   const { id, effectiveLocale, slug } = topic;
-  if (!validForumRouteSegments(effectiveLocale, slug) ||
-      !ROUTE_UUID.test(id)) return undefined;
+  if (!validForumRouteSegments(effectiveLocale, slug) || !normalizeForumQueryUuid(id)) return undefined;
   const shortId = id.replaceAll('-', '').toLowerCase().slice(0, 16);
-  return `/${effectiveLocale}/forum/t/${shortId}/${slug}?reply=${encodeURIComponent(replyId)}`;
+  return `/${effectiveLocale}/forum/t/${shortId}/${slug}`;
+}
+
+export function forumReplyHref(topic: { id: string; effectiveLocale: string; slug: string }, replyId: string): string | undefined {
+  const href = forumTopicHref(topic);
+  return href ? `${href}?reply=${encodeURIComponent(replyId)}` : undefined;
+}
+
+/** Suggestions are a bounded projection of the already audience-admitted category page,
+ * never a new discovery/search surface and never the current discussion.
+ */
+export function forumRelatedTopics(
+  items: ForumTopicListItem[], current: { id: string; categoryId: string }, context: ForumFeedContext,
+): Array<{ topic: ForumTopicListItem; href: string }> {
+  const seen = new Set([current.id.toLowerCase()]);
+  const result: Array<{ topic: ForumTopicListItem; href: string }> = [];
+  for (const item of items) {
+    if (item.categoryId !== current.categoryId || seen.has(item.id.toLowerCase())) continue;
+    const href = forumTopicHref(item);
+    if (!href) continue;
+    seen.add(item.id.toLowerCase());
+    result.push({ topic: item, href: forumTopicFeedHref(href, context) });
+    if (result.length === 5) break;
+  }
+  return result;
+}
+
+/** Open a placed new-topic form only from the current viewer's admitted category list.
+ * A previewed topic must never supply the category of a new discussion on the index.
+ */
+export function forumNewTopicTarget(
+  items: ForumCategoryListItem[], requestedCategoryId: string | null,
+): { categoryId: string | null } | null {
+  if (!items.length) return null;
+  if (requestedCategoryId === null) return { categoryId: null };
+  const id = normalizeForumQueryUuid(requestedCategoryId);
+  return id && items.some(item => item.id === id) ? { categoryId: id } : null;
 }
 
 /** Ancestors are drawn exclusively from the current viewer's category list. */
@@ -154,4 +189,49 @@ export function forumCategoryLink(
   const href = forumCategoryHref(category.effectiveLocale, category.slug) ??
     `${indexHref}?category=${encodeURIComponent(category.id)}`;
   return forumFeedHref(href, tagId, search, tab);
+}
+
+
+export type ForumBreadcrumbItem = {
+  id: string;
+  label: string;
+  lang?: string;
+  href?: string;
+  current?: boolean;
+};
+
+/** Only admitted categories form the trail. Feed state is reused, never topic identity. */
+export function forumBreadcrumbTrail(
+  indexHref: string,
+  indexLabel: string,
+  categories: ForumCategoryListItem[],
+  categoryId: string | null,
+  filters: ForumFeedContext,
+  topic?: { id: string; title: string; effectiveLocale: string },
+): ForumBreadcrumbItem[] {
+  const tag = normalizeForumTagId(filters.tag);
+  const search = normalizeForumSearch(filters.search);
+  const tab = normalizeForumFeedTab(filters.tab);
+  const { ancestors, current } = forumCategoryContext(categories, categoryId);
+  const indexCurrent = !categoryId && !topic;
+  const items: ForumBreadcrumbItem[] = [{
+    id: 'forum',
+    label: indexLabel,
+    href: indexCurrent ? undefined : forumFeedHref(indexHref, tag, search, tab),
+    current: indexCurrent,
+  }];
+  for (const category of [...ancestors, ...(current ? [current] : [])]) {
+    const isCurrent = !topic && category.id === current?.id;
+    items.push({
+      id: category.id,
+      label: category.name,
+      lang: category.effectiveLocale,
+      href: isCurrent ? undefined : forumCategoryLink(category, indexHref, tag, search, tab),
+      current: isCurrent,
+    });
+  }
+  if (topic) {
+    items.push({ id: topic.id, label: topic.title, lang: topic.effectiveLocale, current: true });
+  }
+  return items;
 }

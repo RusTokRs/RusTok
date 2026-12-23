@@ -2002,6 +2002,10 @@ shared-sandbox execution. The generic event dispatcher accepts only an exact
 valid platform event type; wildcard syntax is reserved for admitted
 subscriptions and cannot enter a delivered execution envelope.
 
+**Superseded:** Channel now proves frontend identity only. Module availability is
+platform/Tenant/maintenance policy, with no Channel input. Historical channel
+decisions below describe the retired architecture, not a current contract.
+
 `ModuleEffectivePolicyQuery` is the sole owner query for composing immutable
 Core definitions, distribution defaults, and persisted tenant overrides. It
 returns a typed, revisioned decision set with per-module facts and denial

@@ -262,6 +262,16 @@ async fn apply(
     } else {
         None
     };
+    // A later grant or generation trigger must not turn a missing or
+    // rewritten command receipt into successful replay authority.
+    let settled = read_receipt(tx, cmd)
+        .await?
+        .ok_or_else(|| storage_error("native grant receipt missing after effect"))?;
+    if settled.changed != changed || current_grant(tx, cmd).await? != cmd.granted {
+        return Err(storage_error(
+            "native grant settlement postcondition failed",
+        ));
+    }
     Ok((
         NativeRolePermissionPayload {
             changed,

@@ -22,6 +22,13 @@ pub fn PublishedLandingBody(
     #[prop(default = false)] forum_replies_enabled: bool,
     #[prop(default = false)] forum_outline_enabled: bool,
     #[prop(default = false)] forum_tags_enabled: bool,
+    #[prop(default = false)] forum_composer_enabled: bool,
+    #[prop(default = false)] forum_breadcrumbs_enabled: bool,
+    #[prop(default = false)] forum_actions_enabled: bool,
+    #[prop(default = false)] forum_new_topic_enabled: bool,
+    #[prop(default = false)] forum_listing_header_enabled: bool,
+    #[prop(default = false)] forum_feed_filters_enabled: bool,
+    #[prop(default = false)] forum_related_topics_enabled: bool,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| PUBLISHED_LANDING_CLASS.to_string());
     view! {
@@ -39,6 +46,13 @@ pub fn PublishedLandingBody(
             forum_replies_enabled
             forum_outline_enabled
             forum_tags_enabled
+            forum_composer_enabled
+            forum_breadcrumbs_enabled
+            forum_actions_enabled
+            forum_new_topic_enabled
+            forum_listing_header_enabled
+            forum_feed_filters_enabled
+            forum_related_topics_enabled
         />
     }
 }
@@ -130,11 +144,17 @@ pub fn PublishedStorefrontSectionHome(
                             if section == rustok_pages::StorefrontSection::ForumTopic {
                                 plan.categories = false;
                                 plan.topics = false;
+                                plan.new_topic = false;
+                                plan.listing_header = false;
+                                plan.feed_filters = false;
                             } else {
                                 plan.opening = false;
                                 plan.replies = false;
                                 plan.outline = false;
                                 plan.tags = false;
+                                plan.composer = false;
+                                plan.actions = false;
+                                plan.related_topics = false;
                             }
                             let forum_workspace = if is_forum && plan.any() {
                                 forum_slot.as_ref().map(|render| {
@@ -155,7 +175,10 @@ pub fn PublishedStorefrontSectionHome(
                                 <PublishedLandingBody landing shop_catalog blog_editorial forum_workspace
                                     forum_categories_enabled=plan.categories forum_topics_enabled=plan.topics
                                     forum_opening_enabled=plan.opening forum_replies_enabled=plan.replies forum_outline_enabled=plan.outline
-                                    forum_tags_enabled=plan.tags />
+                                    forum_tags_enabled=plan.tags forum_composer_enabled=plan.composer
+                                    forum_breadcrumbs_enabled=plan.breadcrumbs forum_actions_enabled=plan.actions
+                                    forum_new_topic_enabled=plan.new_topic forum_listing_header_enabled=plan.listing_header forum_feed_filters_enabled=plan.feed_filters
+                                    forum_related_topics_enabled=plan.related_topics />
                                 {archive}
                             }.into_any()
                         }

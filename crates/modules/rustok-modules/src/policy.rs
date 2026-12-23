@@ -40,27 +40,6 @@ pub struct ModuleEffectivePolicyCoRequisite {
     pub version_requirement: String,
 }
 
-/// Canonical channel state supplied by the channel owner at a policy boundary.
-/// The modules crate consumes this snapshot but does not resolve channels or
-/// query channel-owned tables itself.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModuleEffectivePolicyChannelInput {
-    pub tenant_id: uuid::Uuid,
-    pub channel_id: uuid::Uuid,
-    pub surface: String,
-    pub channel_revision: String,
-    pub active: bool,
-    pub bindings: Vec<ModuleEffectivePolicyChannelBinding>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModuleEffectivePolicyChannelBinding {
-    pub module_slug: String,
-    pub enabled: bool,
-}
-
 /// Canonical maintenance state supplied by the operational owner. `None` in
 /// `affected_modules` means that active maintenance applies to every selected
 /// module; an explicit list scopes the block to those module slugs.
@@ -123,6 +102,7 @@ pub enum ModuleEffectivePolicyFact {
         policy_revision: Option<String>,
         reason_code: Option<String>,
     },
+    /// Historical decision evidence only; new policies never emit this fact.
     ChannelBinding {
         channel_id: uuid::Uuid,
         surface: String,
@@ -155,6 +135,7 @@ pub enum ModuleEffectivePolicyDenialReason {
     SecurityStateUnavailable,
     Quarantined,
     Revoked,
+    // Historical wire reasons; new policies never emit these.
     ChannelInactive,
     ChannelBindingUnavailable,
     ChannelDisabled,
@@ -283,8 +264,6 @@ pub enum ModuleEffectivePolicyError {
     DuplicateRuntimeInput(String),
     #[error("effective module policy co-requisite input is invalid: {0}")]
     InvalidCoRequisiteInput(String),
-    #[error("effective module policy channel input is invalid: {0}")]
-    InvalidChannelInput(String),
     #[error("effective module policy maintenance input is invalid: {0}")]
     InvalidMaintenanceInput(String),
     #[error("effective module policy cache lock is poisoned")]
@@ -505,7 +484,7 @@ pub enum ModuleToggleValidationError {
 /// Layering contract: this validates *tenant intent admission* against the
 /// catalog topology. Co-requisites deliberately do not participate — they are
 /// availability constraints without ordering edges, evaluated by
-/// `ModuleEffectivePolicyQuery` — and neither do channel/maintenance state or
+/// `ModuleEffectivePolicyQuery` — and neither do maintenance state or
 /// runtime evidence (installation, executor, security), which are effective
 /// availability inputs. Recording intent for a temporarily unavailable module
 /// is therefore valid; the effective policy decides availability and explains
@@ -580,7 +559,6 @@ pub(crate) struct ModuleEffectivePolicyQuery<'a> {
     tenant_overrides: Vec<TenantModuleOverride>,
     runtime_inputs: Vec<ModuleEffectivePolicyRuntimeInput>,
     co_requisites: Vec<ModuleEffectivePolicyCoRequisite>,
-    channel: Option<ModuleEffectivePolicyChannelInput>,
     maintenance: Option<ModuleEffectivePolicyMaintenanceInput>,
 }
 
@@ -633,49 +611,12 @@ impl<'a> ModuleEffectivePolicyQuery<'a> {
         tenant_overrides: impl IntoIterator<Item = TenantModuleOverride>,
         runtime_inputs: impl IntoIterator<Item = ModuleEffectivePolicyRuntimeInput>,
     ) -> Self {
-        Self::new_with_channel(
-            catalog,
-            default_enabled,
-            tenant_overrides,
-            runtime_inputs,
-            None,
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_with_channel(
-        catalog: &'a ModuleDefinitionCatalog,
-        default_enabled: impl IntoIterator<Item = String>,
-        tenant_overrides: impl IntoIterator<Item = TenantModuleOverride>,
-        runtime_inputs: impl IntoIterator<Item = ModuleEffectivePolicyRuntimeInput>,
-        channel: Option<ModuleEffectivePolicyChannelInput>,
-    ) -> Self {
-        Self::new_with_inputs(
-            catalog,
-            default_enabled,
-            tenant_overrides,
-            runtime_inputs,
-            channel,
-            None,
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_with_inputs(
-        catalog: &'a ModuleDefinitionCatalog,
-        default_enabled: impl IntoIterator<Item = String>,
-        tenant_overrides: impl IntoIterator<Item = TenantModuleOverride>,
-        runtime_inputs: impl IntoIterator<Item = ModuleEffectivePolicyRuntimeInput>,
-        channel: Option<ModuleEffectivePolicyChannelInput>,
-        maintenance: Option<ModuleEffectivePolicyMaintenanceInput>,
-    ) -> Self {
         Self::new_with_context(
             catalog,
             default_enabled,
             tenant_overrides,
             runtime_inputs,
-            channel,
-            maintenance,
+            None,
         )
     }
 
@@ -684,7 +625,6 @@ impl<'a> ModuleEffectivePolicyQuery<'a> {
         default_enabled: impl IntoIterator<Item = String>,
         tenant_overrides: impl IntoIterator<Item = TenantModuleOverride>,
         runtime_inputs: impl IntoIterator<Item = ModuleEffectivePolicyRuntimeInput>,
-        channel: Option<ModuleEffectivePolicyChannelInput>,
         maintenance: Option<ModuleEffectivePolicyMaintenanceInput>,
     ) -> Self {
         Self {
@@ -693,7 +633,6 @@ impl<'a> ModuleEffectivePolicyQuery<'a> {
             tenant_overrides: tenant_overrides.into_iter().collect(),
             runtime_inputs: runtime_inputs.into_iter().collect(),
             co_requisites: Vec::new(),
-            channel,
             maintenance,
         }
     }
@@ -710,10 +649,8 @@ impl<'a> ModuleEffectivePolicyQuery<'a> {
     /// intent. Unknown and legacy overrides are ignored rather than becoming
     /// active definitions.
     pub fn execute(self) -> Result<ModuleEffectivePolicy, ModuleEffectivePolicyError> {
-        validate_channel_input(self.channel.as_ref())?;
         validate_maintenance_input(self.maintenance.as_ref())?;
         let co_requisites = normalize_corequisites(self.catalog, self.co_requisites)?;
-        let channel = self.channel;
         let mut maintenance = self.maintenance;
         if let Some(affected_modules) = maintenance
             .as_mut()
@@ -763,7 +700,8 @@ impl<'a> ModuleEffectivePolicyQuery<'a> {
             tenant_overrides: &tenant_overrides,
             runtime_inputs: &hashed_runtime_inputs,
             co_requisites: &co_requisites,
-            channel: channel.as_ref(),
+            // Preserve the canonical tenant-only v3 revision bytes (channel=null).
+            channel: None,
             maintenance: maintenance.as_ref(),
         })?;
         let tenant_override_by_slug = tenant_overrides
@@ -806,56 +744,6 @@ impl<'a> ModuleEffectivePolicyQuery<'a> {
         }
 
         let mut denial_reasons = BTreeMap::<String, Vec<ModuleEffectivePolicyDenialReason>>::new();
-        let channel_bindings = channel
-            .as_ref()
-            .map(|channel| {
-                channel
-                    .bindings
-                    .iter()
-                    .map(|binding| (binding.module_slug.as_str(), binding.enabled))
-                    .collect::<BTreeMap<_, _>>()
-            })
-            .unwrap_or_default();
-        if let Some(channel) = channel.as_ref() {
-            if !channel.active {
-                for definition in self.catalog.definitions() {
-                    if enabled.remove(&definition.slug) {
-                        denial_reasons
-                            .entry(definition.slug.clone())
-                            .or_default()
-                            .push(ModuleEffectivePolicyDenialReason::ChannelInactive);
-                    }
-                }
-            } else {
-                for definition in self.catalog.definitions() {
-                    if definition.kind == ModuleDefinitionKind::Core {
-                        continue;
-                    }
-                    match channel_bindings.get(definition.slug.as_str()) {
-                        None => {
-                            if enabled.remove(&definition.slug) {
-                                denial_reasons
-                                    .entry(definition.slug.clone())
-                                    .or_default()
-                                    .push(
-                                    ModuleEffectivePolicyDenialReason::ChannelBindingUnavailable,
-                                );
-                            }
-                        }
-                        Some(false) => {
-                            if enabled.remove(&definition.slug) {
-                                denial_reasons
-                                    .entry(definition.slug.clone())
-                                    .or_default()
-                                    .push(ModuleEffectivePolicyDenialReason::ChannelDisabled);
-                            }
-                        }
-                        Some(true) => {}
-                    }
-                }
-            }
-        }
-
         if let Some(maintenance) = maintenance.as_ref().filter(|input| input.active) {
             for definition in self.catalog.definitions() {
                 let affected = maintenance
@@ -1110,16 +998,6 @@ impl<'a> ModuleEffectivePolicyQuery<'a> {
                             reason_code: security.reason_code.clone(),
                         });
                     }
-                }
-                if let Some(channel) = channel.as_ref()
-                    && let Some(enabled) = channel_bindings.get(definition.slug.as_str())
-                {
-                    facts.push(ModuleEffectivePolicyFact::ChannelBinding {
-                        channel_id: channel.channel_id,
-                        surface: channel.surface.clone(),
-                        channel_revision: channel.channel_revision.clone(),
-                        enabled: *enabled,
-                    });
                 }
                 if let Some(maintenance) = maintenance.as_ref() {
                     facts.push(ModuleEffectivePolicyFact::Maintenance {
@@ -1438,7 +1316,8 @@ struct EffectivePolicyRevisionInput<'a> {
     tenant_overrides: &'a [TenantModuleOverride],
     runtime_inputs: &'a [ModuleEffectivePolicyRuntimeInput],
     co_requisites: &'a [ModuleEffectivePolicyCoRequisite],
-    channel: Option<&'a ModuleEffectivePolicyChannelInput>,
+    // Reserved historical digest slot; always null.
+    channel: Option<()>,
     maintenance: Option<&'a ModuleEffectivePolicyMaintenanceInput>,
 }
 
@@ -1613,43 +1492,6 @@ fn dependency_version_satisfied(
     requirement.matches(&version)
 }
 
-fn validate_channel_input(
-    channel: Option<&ModuleEffectivePolicyChannelInput>,
-) -> Result<(), ModuleEffectivePolicyError> {
-    let Some(channel) = channel else {
-        return Ok(());
-    };
-    if channel.tenant_id.is_nil() || channel.channel_id.is_nil() {
-        return Err(ModuleEffectivePolicyError::InvalidChannelInput(
-            "tenant_id and channel_id must be non-nil UUIDs".to_string(),
-        ));
-    }
-    if !valid_text(&channel.surface, 64) {
-        return Err(ModuleEffectivePolicyError::InvalidChannelInput(
-            "surface must be non-empty and at most 64 characters".to_string(),
-        ));
-    }
-    if !valid_digest(&channel.channel_revision) {
-        return Err(ModuleEffectivePolicyError::InvalidChannelInput(
-            "channel_revision must be a sha256 digest".to_string(),
-        ));
-    }
-    let mut seen = BTreeSet::new();
-    for binding in &channel.bindings {
-        if !is_valid_module_slug(&binding.module_slug) {
-            return Err(ModuleEffectivePolicyError::InvalidChannelInput(
-                "channel module slugs must use the canonical module slug grammar".to_string(),
-            ));
-        }
-        if !seen.insert(binding.module_slug.as_str()) {
-            return Err(ModuleEffectivePolicyError::InvalidChannelInput(
-                "channel module bindings must not contain duplicate module slugs".to_string(),
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn validate_maintenance_input(
     maintenance: Option<&ModuleEffectivePolicyMaintenanceInput>,
 ) -> Result<(), ModuleEffectivePolicyError> {
@@ -1691,7 +1533,6 @@ fn valid_text(value: &str, max_chars: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ModuleEffectivePolicyChannelBinding, ModuleEffectivePolicyChannelInput,
         ModuleEffectivePolicyCoRequisite, ModuleEffectivePolicyDecision,
         ModuleEffectivePolicyDenialReason, ModuleEffectivePolicyError, ModuleEffectivePolicyFact,
         ModuleEffectivePolicyInstallationFact, ModuleEffectivePolicyMaintenanceInput,
@@ -1713,92 +1554,24 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
-    fn channel_snapshot_is_part_of_revision_and_can_disable_the_projection() {
+    fn tenant_only_policy_never_emits_channel_binding_evidence() {
         let catalog = ModuleDefinitionCatalog::from_static_registry(
             &ModuleRegistry::new().register(ModulesModule),
         )
         .expect("catalog");
-        let channel = ModuleEffectivePolicyChannelInput {
-            tenant_id: Uuid::new_v4(),
-            channel_id: Uuid::new_v4(),
-            surface: "http".to_string(),
-            channel_revision: digest('c'),
-            active: false,
-            bindings: vec![ModuleEffectivePolicyChannelBinding {
-                module_slug: "modules".to_string(),
-                enabled: true,
-            }],
-        };
-        let policy = ModuleEffectivePolicyQuery::new_with_channel(
-            &catalog,
-            ["modules".to_string()],
-            [],
-            [],
-            Some(channel.clone()),
-        )
-        .execute()
-        .expect("policy");
-
-        assert!(!policy.contains("modules"));
-        assert_eq!(
-            policy.decision("modules").denial_reasons,
-            vec![ModuleEffectivePolicyDenialReason::ChannelInactive]
-        );
-
-        let without_channel =
-            ModuleEffectivePolicyQuery::new(&catalog, ["modules".to_string()], [], [])
-                .execute()
-                .expect("policy");
-        assert_ne!(policy.policy_revision(), without_channel.policy_revision());
-        assert!(policy.decision("modules").facts.iter().any(|fact| matches!(
-            fact,
-            ModuleEffectivePolicyFact::ChannelBinding { enabled: true, .. }
-        )));
-
-        let view: rustok_api::ModuleEffectivePolicyView = policy.into();
-        assert!(view.enabled_module_slugs().is_empty());
+        let policy = ModuleEffectivePolicyQuery::new(&catalog, ["modules".to_string()], [], [])
+            .execute()
+            .expect("policy");
+        assert!(policy.contains("modules"));
         assert!(
-            view.decisions
+            policy
+                .decision("modules")
+                .facts
                 .iter()
-                .any(|decision| decision.module_slug == "modules" && !decision.enabled)
+                .all(|fact| !matches!(fact, ModuleEffectivePolicyFact::ChannelBinding { .. }))
         );
-    }
-
-    #[test]
-    fn channel_snapshot_rejects_duplicate_bindings() {
-        let catalog = ModuleDefinitionCatalog::from_static_registry(
-            &ModuleRegistry::new().register(ModulesModule),
-        )
-        .expect("catalog");
-        let error = ModuleEffectivePolicyQuery::new_with_channel(
-            &catalog,
-            [],
-            [],
-            [],
-            Some(ModuleEffectivePolicyChannelInput {
-                tenant_id: Uuid::new_v4(),
-                channel_id: Uuid::new_v4(),
-                surface: "http".to_string(),
-                channel_revision: digest('c'),
-                active: true,
-                bindings: vec![
-                    ModuleEffectivePolicyChannelBinding {
-                        module_slug: "modules".to_string(),
-                        enabled: true,
-                    },
-                    ModuleEffectivePolicyChannelBinding {
-                        module_slug: "modules".to_string(),
-                        enabled: false,
-                    },
-                ],
-            }),
-        )
-        .execute()
-        .expect_err("duplicate channel bindings must be rejected");
-        assert!(matches!(
-            error,
-            super::ModuleEffectivePolicyError::InvalidChannelInput(_)
-        ));
+        let view: rustok_api::ModuleEffectivePolicyView = policy.into();
+        assert!(view.enabled_module_slugs().contains(&"modules".to_string()));
     }
 
     #[test]
@@ -1813,12 +1586,11 @@ mod tests {
             reason_code: "planned_upgrade".to_string(),
             affected_modules: Some(vec!["modules".to_string()]),
         };
-        let policy = ModuleEffectivePolicyQuery::new_with_inputs(
+        let policy = ModuleEffectivePolicyQuery::new_with_context(
             &catalog,
             ["modules".to_string()],
             [],
             [],
-            None,
             Some(maintenance),
         )
         .execute()
@@ -1845,12 +1617,11 @@ mod tests {
             &ModuleRegistry::new().register(ModulesModule),
         )
         .expect("catalog");
-        let left = ModuleEffectivePolicyQuery::new_with_inputs(
+        let left = ModuleEffectivePolicyQuery::new_with_context(
             &catalog,
             [],
             [],
             [],
-            None,
             Some(ModuleEffectivePolicyMaintenanceInput {
                 maintenance_revision: digest('a'),
                 active: false,
@@ -1860,12 +1631,11 @@ mod tests {
         )
         .execute()
         .expect("policy");
-        let right = ModuleEffectivePolicyQuery::new_with_inputs(
+        let right = ModuleEffectivePolicyQuery::new_with_context(
             &catalog,
             [],
             [],
             [],
-            None,
             Some(ModuleEffectivePolicyMaintenanceInput {
                 maintenance_revision: digest('a'),
                 active: false,
@@ -1877,12 +1647,11 @@ mod tests {
         .expect("policy");
         assert_eq!(left.policy_revision(), right.policy_revision());
 
-        let error = ModuleEffectivePolicyQuery::new_with_inputs(
+        let error = ModuleEffectivePolicyQuery::new_with_context(
             &catalog,
             [],
             [],
             [],
-            None,
             Some(ModuleEffectivePolicyMaintenanceInput {
                 maintenance_revision: "not-a-digest".to_string(),
                 active: true,

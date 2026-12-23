@@ -1,6 +1,15 @@
 //! Inert route-bound Forum slots. No Forum records or credentials.
 pub const FORUM_WORKSPACE_ATTRIBUTE: &str = "data-rustok-forum-workspace";
 
+/// The page family on which a Forum block may be placed. This is an authoring
+/// hint as well as the published-layout validation contract.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ForumSlotPlacement {
+    AnyForumPage,
+    Listing,
+    Topic,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ForumWorkspaceSlot {
     Workspace,
@@ -10,10 +19,17 @@ pub enum ForumWorkspaceSlot {
     Replies,
     Outline,
     Tags,
+    Composer,
+    Breadcrumbs,
+    Actions,
+    NewTopic,
+    ListingHeader,
+    FeedFilters,
+    RelatedTopics,
 }
 
 impl ForumWorkspaceSlot {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 14] = [
         Self::Workspace,
         Self::Categories,
         Self::Topics,
@@ -21,7 +37,32 @@ impl ForumWorkspaceSlot {
         Self::Replies,
         Self::Outline,
         Self::Tags,
+        Self::Composer,
+        Self::Breadcrumbs,
+        Self::Actions,
+        Self::NewTopic,
+        Self::ListingHeader,
+        Self::FeedFilters,
+        Self::RelatedTopics,
     ];
+
+    pub const fn placement(self) -> ForumSlotPlacement {
+        match self {
+            Self::Workspace | Self::Breadcrumbs => ForumSlotPlacement::AnyForumPage,
+            Self::Categories
+            | Self::Topics
+            | Self::NewTopic
+            | Self::ListingHeader
+            | Self::FeedFilters => ForumSlotPlacement::Listing,
+            Self::Opening
+            | Self::Replies
+            | Self::Outline
+            | Self::Tags
+            | Self::Composer
+            | Self::Actions
+            | Self::RelatedTopics => ForumSlotPlacement::Topic,
+        }
+    }
 
     pub const fn marker(self) -> &'static str {
         match self {
@@ -32,6 +73,13 @@ impl ForumWorkspaceSlot {
             Self::Replies => "replies-v1",
             Self::Outline => "outline-v1",
             Self::Tags => "tags-v1",
+            Self::Composer => "composer-v1",
+            Self::Breadcrumbs => "breadcrumbs-v1",
+            Self::Actions => "actions-v1",
+            Self::NewTopic => "new-topic-v1",
+            Self::ListingHeader => "listing-header-v1",
+            Self::FeedFilters => "feed-filters-v1",
+            Self::RelatedTopics => "related-topics-v1",
         }
     }
 
@@ -48,6 +96,13 @@ impl ForumWorkspaceSlot {
             Self::Replies => "Forum replies",
             Self::Outline => "Forum topic contents",
             Self::Tags => "Forum topic tags",
+            Self::Composer => "Forum reply composer",
+            Self::Breadcrumbs => "Forum breadcrumbs",
+            Self::Actions => "Forum topic actions",
+            Self::NewTopic => "Forum new topic composer",
+            Self::ListingHeader => "Forum listing header",
+            Self::FeedFilters => "Forum feed filters",
+            Self::RelatedTopics => "Other topics in this category",
         }
     }
 
@@ -91,6 +146,35 @@ impl ForumWorkspaceSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_placement_is_defined_for_every_forum_slot() {
+        use ForumSlotPlacement as Placement;
+        use ForumWorkspaceSlot as Slot;
+
+        assert_eq!(Slot::Workspace.placement(), Placement::AnyForumPage);
+        assert_eq!(Slot::Breadcrumbs.placement(), Placement::AnyForumPage);
+        for slot in [
+            Slot::Categories,
+            Slot::Topics,
+            Slot::NewTopic,
+            Slot::ListingHeader,
+            Slot::FeedFilters,
+        ] {
+            assert_eq!(slot.placement(), Placement::Listing);
+        }
+        for slot in [
+            Slot::Opening,
+            Slot::Replies,
+            Slot::Outline,
+            Slot::Tags,
+            Slot::Composer,
+            Slot::Actions,
+            Slot::RelatedTopics,
+        ] {
+            assert_eq!(slot.placement(), Placement::Topic);
+        }
+    }
 
     #[test]
     fn localized_and_legacy_slots_keep_their_exact_marker() {

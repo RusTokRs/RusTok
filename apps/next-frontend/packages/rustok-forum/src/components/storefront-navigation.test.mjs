@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { revealScrollportItem, tocScrollDelta } from '../../../../src/shared/ui/table-of-contents-scroll.ts';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
-import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
+import { forumBreadcrumbTrail, forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumNewTopicTarget, forumRelatedTopics, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadActiveAnchor, forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
 
@@ -27,6 +27,38 @@ test('category context uses only visible ancestors and direct children', () => {
   assert.deepEqual(forumCategoryContext(tree, 'leaf').ancestors, [root, branch]);
   assert.deepEqual(forumCategoryContext(tree, 'unlisted').children, []);
   assert.deepEqual(forumCategoryContext([{ id: 'self', parentId: 'self' }], 'self').children, []);
+});
+
+test('new-topic placement requires a visible category and never selects the first category', () => {
+  const first = '10101010-1010-1010-1010-101010101010';
+  const selected = 'abcdefab-abcd-abcd-abcd-abcdefabcdef';
+  const items = [{ id: first }, { id: selected }];
+  assert.equal(forumNewTopicTarget([], null), null);
+  assert.equal(forumNewTopicTarget([], selected), null);
+  assert.deepEqual(forumNewTopicTarget(items, null), { categoryId: null });
+  assert.deepEqual(forumNewTopicTarget(items, selected.toUpperCase()), { categoryId: selected });
+  assert.equal(forumNewTopicTarget(items, 'missing'), null);
+  assert.equal(forumNewTopicTarget([{ id: first }], selected), null);
+});
+
+test('other topics use the admitted category page, canonical routes and the original return context', () => {
+  const category = '550e8400-e29b-41d4-a716-446655440000';
+  const id = (n) => `550e8400-e29b-41d4-a716-${String(n).padStart(12, '0')}`;
+  const item = (n, categoryId = category) => ({
+    id: id(n), categoryId, effectiveLocale: 'ru', slug: `topic-${n}`, title: `Topic ${n}`,
+  });
+  const current = item(1);
+  const rows = forumRelatedTopics([
+    current, item(2, 'other'), { ...item(3), slug: '../wrong' }, item(4), item(4),
+    item(5), item(6), item(7), item(8), item(9),
+  ], current, { category, search: 'R&D', tab: 'solved' });
+  assert.deepEqual(rows.map(({ topic }) => topic.title), ['Topic 4', 'Topic 5', 'Topic 6', 'Topic 7', 'Topic 8']);
+  const url = new URL(rows[0].href, 'https://store.invalid');
+  assert.equal(url.pathname, '/ru/forum/t/550e8400e29b41d4/topic-4');
+  assert.equal(url.searchParams.get('feedCategory'), category);
+  assert.equal(url.searchParams.get('feedSearch'), 'R&D');
+  assert.equal(url.searchParams.get('feedTab'), 'solved');
+  assert.deepEqual(forumRelatedTopics([current, item(2, 'other')], current, {}), []);
 });
 
 test('active outline entries reveal themselves inside the list, never by scrolling the page', () => {
@@ -252,9 +284,35 @@ test('topic breadcrumbs switch categories without discarding the originating fil
   const host = readFileSync(new URL('../../../../src/app/[locale]/forum/t/[...slug]/page.tsx', import.meta.url), 'utf8');
   assert.match(host, /<TopicDetailView[\s\S]*?categoryFilters=\{categoryFilters\}/);
   const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
-  assert.match(detail, /forumCategoryLink\(\s*target, indexHref, categoryFilters\?\.tag, categoryFilters\?\.search, categoryFilters\?\.tab,/);
-  assert.match(detail, /href=\{categoryLink\(parent\)\}/);
-  assert.match(detail, /href=\{categoryLink\(category\)\}/);
+  const root = { id: 'root', effectiveLocale: 'ar', slug: 'community', name: 'مجتمع' };
+  const leaf = { ...category, name: 'Релизы', parentId: root.id };
+  const filters = { tag, search: 'release & notes', tab: 'solved' };
+  const topic = { id: 'topic', title: 'Discussion', effectiveLocale: 'en' };
+  const trail = forumBreadcrumbTrail(base, 'Forum', [leaf, root], leaf.id, filters, topic);
+  assert.deepEqual(trail.map(item => item.label), ['Forum', 'مجتمع', 'Релизы', 'Discussion']);
+  assert.equal(trail[1].lang, 'ar');
+  assert.equal(trail[1].href, '/ar/forum/c/community?tag=' + tag + '&search=release+%26+notes&tab=solved');
+  assert.equal(trail[2].href, path + '?tag=' + tag + '&search=release+%26+notes&tab=solved');
+  assert.equal(trail[3].current, true);
+  assert.equal(trail[3].href, undefined);
+  const listing = forumBreadcrumbTrail(base, 'Forum', [leaf, root], leaf.id, filters);
+  assert.equal(listing.at(-1).current, true);
+  assert.equal(listing.at(-1).href, undefined);
+  assert.deepEqual(forumBreadcrumbTrail(base, 'Forum', [leaf], leaf.id, filters, topic).map(item => item.label),
+    ['Forum', 'Релизы', 'Discussion']);
+  assert.match(detail, /forumBreadcrumbTrail\(indexHref,[\s\S]*?categoryFilters \?\? \{\}, topic\)/);
+  assert.match(detail, /back=\{\{ href: discussionHref/);
+  assert.match(detail, /slots\.breadcrumbs \? createPortal/);
+  const section = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
+  assert.match(section, /slots\.breadcrumbs \? createPortal/);
+  const breadcrumb = readFileSync(new URL('./forum-breadcrumbs.tsx', import.meta.url), 'utf8');
+  assert.match(breadcrumb, /aria-current=\{item\.current \? 'page' : undefined\}/);
+  assert.match(breadcrumb, /<bdi lang=\{item\.lang\} dir="auto"/);
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  assert.match(leptos, /back: discussion_href\.clone\(\)\.map/);
+  assert.match(leptos, /<\/Suspense>[\s\S]*?data-rustok-forum-part-source="breadcrumbs-v1"/);
+  assert.match(leptos, /\(!block_layout\.breadcrumbs\)\.then\(\|\| view! \{ <ForumBreadcrumbs trail/);
+  assert.match(leptos, /aria-current=item\.current\.then_some\("page"\)/);
 });
 
 test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {
@@ -513,9 +571,12 @@ test('published category and topic feed slots reuse the same route workspace', (
   assert.match(next, /useForumLayoutSlots\(\)/);
   assert.match(next, /createPortal\(<div lang=\{locale\}>\{categoryDirectory\}<\/div>, slots.categories\)/);
   assert.match(next, /createPortal\(<div lang=\{locale\}>\{topicFeed\}<\/div>, slots.topics\)/);
-  assert.match(portal, /<ForumLayoutSlots.Provider value=\{targets\}>/);
-  assert.match(portal, /allowParts && marker === "categories-v1"/);
-  assert.match(portal, /allowParts && marker === "topics-v1"/);
+  const targets = readFileSync(new URL('../../../rustok-pages/src/components/forum-workspace-targets.ts', import.meta.url), 'utf8');
+  assert.match(portal, /<ForumLayoutSlots.Provider value=\{placement\?\.targets \?\? \{\}\}>/);
+  assert.match(portal, /selectForumWorkspaceTargets\(body, admission.targets, allowParts, allowThreadParts\)/);
+  assert.match(targets, /"categories-v1": "categories"/);
+  assert.match(targets, /"topics-v1": "topics"/);
+  assert.match(targets, /allowParts && listing.has\(key\)/);
   assert.match(native, /block_layout.categories.then\(\|\| view!/);
   assert.match(native, /data-rustok-forum-part-source=block_layout.topics.then_some\("topics-v1"\)/);
   assert.match(native, /topics=topics_page/);
@@ -525,9 +586,12 @@ test('published topic parts stay in the current thread, even in separate layout 
   const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
   const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
   const portal = readFileSync(new URL('../../../rustok-pages/src/components/published-forum-workspace-portal.tsx', import.meta.url), 'utf8');
-  assert.match(portal, /allowThreadParts && marker === "opening-v1"/);
-  assert.match(portal, /allowThreadParts && marker === "replies-v1"/);
-  assert.match(portal, /allowThreadParts && marker === "outline-v1"/);
+  const targets = readFileSync(new URL('../../../rustok-pages/src/components/forum-workspace-targets.ts', import.meta.url), 'utf8');
+  assert.match(portal, /selectForumWorkspaceTargets\(body, admission.targets, allowParts, allowThreadParts\)/);
+  assert.match(targets, /"opening-v1": "opening"/);
+  assert.match(targets, /"replies-v1": "replies"/);
+  assert.match(targets, /"outline-v1": "outline"/);
+  assert.match(targets, /allowThreadParts && thread.has\(key\)/);
   assert.match(detail, /createPortal\(<div ref=\{navigation.openingRef\}/);
   assert.match(detail, /createPortal\(<div ref=\{navigation.repliesRef\}/);
   assert.match(detail, /focusForumReplyPost\(anchorId, navigation.repliesRef.current \?\? navigation.postsRef.current\)/);
@@ -547,12 +611,12 @@ test('topic tags can move separately without losing their route filter context',
   assert.match(tags, /forumTagHref\(feedHref, id\)/);
   assert.match(native, /data-rustok-forum-part-source=block_layout.tags.then_some\("tags-v1"\)/);
   assert.match(native, /forum_storefront_tag_href\(&tag_feed_href, Some\(tag.id\)\)/);
-  assert.ok(bridge.includes('["tags", "opening", "replies", "outline"]'));
+  assert.match(bridge, /\["tags",\s*"opening",\s*"replies",\s*"outline",/);
 });
 
 test('native placement extracts nested tag chips before moving the opening block', () => {
   const bridge = readFileSync(new URL('../../../../../../crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', import.meta.url), 'utf8');
-  const start = bridge.indexOf('  function placeForumWorkspace(script) {');
+  const start = bridge.indexOf('  function placeForumWorkspace(script, previous) {');
   const end = bridge.indexOf('  function cartAvailable', start);
   assert.ok(start >= 0 && end > start);
 

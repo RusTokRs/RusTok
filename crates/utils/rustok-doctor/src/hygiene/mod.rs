@@ -1,5 +1,19 @@
 use crate::catalog::{Rule, rule::*};
 
+// Compile each pattern once, then give each scanner thread its own search
+// cache. Regex::clone shares the compiled read-only automata. Rc handles
+// local references without cross-thread reference-count contention.
+macro_rules! re {
+    ($pattern:expr) => {{
+        static REGEX: std::sync::LazyLock<::regex::Regex> =
+            std::sync::LazyLock::new(|| ::regex::Regex::new($pattern).expect("valid hygiene rule"));
+        std::thread_local! {
+            static LOCAL: std::rc::Rc<::regex::Regex> = std::rc::Rc::new((*REGEX).clone());
+        }
+        LOCAL.with(std::rc::Rc::clone)
+    }};
+}
+
 mod ast;
 #[cfg(test)]
 mod cache_generation_preview;
@@ -22,14 +36,6 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::source;
-
-macro_rules! re {
-    ($pattern:expr) => {{
-        static REGEX: std::sync::LazyLock<Regex> =
-            std::sync::LazyLock::new(|| Regex::new($pattern).expect("valid hygiene rule"));
-        &*REGEX
-    }};
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Severity {
@@ -677,6 +683,9 @@ fn scan_crate_source_observed(
         Option<(std::ops::Range<usize>, std::ops::Range<usize>)>,
     ),
 ) -> (Vec<Finding>, Option<String>) {
+    if let Some(reason) = source::rust_input_limit(content) {
+        return (Vec::new(), Some(reason));
+    }
     let file = source::report_path(path);
     let name = path
         .file_name()
@@ -687,11 +696,9 @@ fn scan_crate_source_observed(
         .components()
         .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
         .collect();
-    let parsed = syn::parse_file(content);
-    let ast_error = parsed
-        .as_ref()
-        .err()
-        .map(|error| format!("line {}: {error}", error.span().start().line));
+    let views = source::lex(content);
+    let parsed = views.parse_rust();
+    let ast_error = parsed.as_ref().err().map(ToString::to_string);
     let parsed = parsed.ok();
     let file_test_attribute = parsed
         .as_ref()
@@ -727,7 +734,6 @@ fn scan_crate_source_observed(
         || parts
             .iter()
             .any(|part| matches!(part.as_str(), "cli" | "bin" | "xtask" | "rustok-doctor"));
-    let views = source::lex(content);
     let lines = views.lines();
     let mut scan = Scan {
         file,
@@ -1668,7 +1674,7 @@ fn check_rules(
         }
 
         if matched_with_literals(
-            re!(r#"\b(?:claim_lease|claim_execution|acquire_lease)\s*\([^;)]*format!\s*\(\s*"worker-[^"]*"\s*,[^;)]*\)"#),
+            &*re!(r#"\b(?:claim_lease|claim_execution|acquire_lease)\s*\([^;)]*format!\s*\(\s*"worker-[^"]*"\s*,[^;)]*\)"#),
             code,
             syntax,
         ).is_some() {
@@ -1830,8 +1836,8 @@ fn check_rules(
         let hint = re!(
             r#"(?i)(?:duplicate|unique|violates|constraint|foreign\s*key|not-null|23505|23503|23502|23514|42P01|P0001|deadlock|syntax\s*error|relation\s*"\w+"\s*does\s*not\s*exist)"#
         );
-        if matched_with_literals(direct, code, syntax).is_some()
-            || matched_with_literals(generic, code, syntax)
+        if matched_with_literals(&direct, code, syntax).is_some()
+            || matched_with_literals(&generic, code, syntax)
                 .is_some_and(|captures| hint.is_match(&captures[1]))
         {
             scan.add(number, SQLSTATE_DISCRIM, "SQLSTATE Error Mapping", Severity::High,
@@ -2143,4 +2149,27 @@ fn migrated_contracts_pin_public_ids_and_severity() {
         fix,
         "Use idiomatic pattern matching 'if let Some(val) = value' or 'if let Ok(val) = value'."
     );
+}
+
+#[cfg(test)]
+mod regex_cache_tests {
+    #[test]
+    fn regex_cache_reuses_local_handle_and_keeps_thread_search_state_separate() {
+        fn matcher() -> std::rc::Rc<::regex::Regex> {
+            re!(r"\bworker\d+\b")
+        }
+
+        let first = matcher();
+        assert!(std::rc::Rc::ptr_eq(&first, &matcher()));
+        assert!(first.is_match("worker42"));
+        let other = std::thread::spawn(|| {
+            let local = matcher();
+            assert!(std::rc::Rc::ptr_eq(&local, &matcher()));
+            assert!(local.is_match("worker42"));
+            std::rc::Rc::as_ptr(&local) as usize
+        })
+        .join()
+        .unwrap();
+        assert_ne!(std::rc::Rc::as_ptr(&first) as usize, other);
+    }
 }

@@ -725,6 +725,7 @@ Blog-editorial-noPinned = Aucun article épinglé pour le moment.
 
 Forum-tags = Étiquettes
 Forum-threadContents = Dans cette discussion
+Forum-relatedTopics = Autres sujets de cette catégorie
 Forum-inReplyToPost = En réponse au message nº{ $number }
 Forum-previewTopic = Aperçu du sujet
 

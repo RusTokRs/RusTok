@@ -59,6 +59,78 @@ fn detects_direct_json_decode_defaults_without_flagging_handled_errors() {
 }
 
 #[test]
+fn discarded_ok_statements_are_owned_by_compiler_diagnostics() {
+    let source = r#"
+fn run() {
+    doc.set_peer_id(peer).ok(); // report
+    (text.delete(0, len).ok()); // report
+    meta.delete(key)
+        .ok(); // report at operation
+    let option = operation().ok();
+    if operation().ok().is_some() {}
+    return operation().ok();
+}
+fn keep() -> Option<()> { operation().ok() }
+async fn other() {
+    encode(&mut buffer).ok(); // report
+    refresh().await.ok(); // report
+    let _ = operation().ok();
+    transaction.commit().await.ok();
+    outbox.publish(event).await.ok();
+    std::fs::read(path).ok();
+    let value = operation().ok().flatten();
+}
+#[cfg(test)]
+fn fixture() { operation().ok(); }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/operation.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.rule_name == "Call Error Converted to Option and Discarded")
+        .map(|finding| finding.line)
+        .collect();
+    assert!(actual.is_empty());
+    for (rule, line) in [
+        ("P-TXN-ROLLBACK-SWALLOW", 16),
+        ("P-SILENT-EVENT-DISCARD", 17),
+        ("P-RUST-IO-ERROR-DISCARDED", 18),
+    ] {
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.pattern_id == rule && finding.line == line)
+        );
+    }
+}
+
+#[test]
+fn directory_filter_map_ok_reviews_entry_errors_not_open_failures() {
+    let source = r#"
+fn inventory(path: &Path) -> Result<(), Error> {
+    let mut entries = std::fs::read_dir(path).map_err(convert)?
+        .filter_map(Result::ok)
+        .filter(|entry| admitted(entry));
+    let first = entries.next();
+    let direct = std::fs::read_dir(path)?.filter_map(std::result::Result::ok);
+    let checked = std::fs::read_dir(path)?.collect::<Result<Vec<_>, _>>()?;
+    let custom = custom::read_dir(path)?.filter_map(Result::ok);
+    let generic = values.into_iter().filter_map(Result::ok);
+    let closure = std::fs::read_dir(path)?.filter_map(|entry| entry.ok());
+    Ok(())
+}
+#[cfg(test)]
+fn fixture() { let entries = std::fs::read_dir(path)?.filter_map(Result::ok); }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/inventory.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.rule_name == "Directory Iteration Errors Filtered Out")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [3, 7]);
+}
+
+#[test]
 fn identifies_transaction_error_to_option_without_duplicate_let_findings() {
     let source = "async fn run() {\n transaction.rollback().await.ok();\n tx\n  .commit()\n  .await\n  .ok();\n let _ = txn.rollback().await.ok();\n let _ =\n  transaction.rollback().await.ok();\n transaction.rollback().await?;\n // transaction.rollback().await.ok();\n}\n";
     let findings = rustok_doctor::scan_source(Path::new("src/runtime.rs"), source);
@@ -2629,6 +2701,557 @@ mod tests {
             .iter()
             .any(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
     );
+}
+
+#[test]
+fn stateful_json_digest_requires_single_use_and_finalization() {
+    let source = r#"
+use sha2::{Digest, Sha256};
+const DOMAIN: &[u8] = b"domain";
+fn digest(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    let mut hasher = Sha256::new();
+    hasher.update(DOMAIN);
+    hasher.update(bytes);
+    Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
+}
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/stateful_digest.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [5]);
+    let no_prefix = source.replace("    hasher.update(DOMAIN);\n", "").replace(
+        "format!(\"sha256:{}\", hex::encode(hasher.finalize()))",
+        "hex::encode(hasher.finalize())",
+    );
+    assert_eq!(scan(&no_prefix), [5]);
+    for (before, after) in [
+        ("hasher.update(bytes);", "hasher.update(&bytes);"),
+        (
+            "hasher.update(bytes);",
+            "audit(&bytes); hasher.update(bytes);",
+        ),
+        (
+            "hasher.update(bytes);",
+            "hasher.update(bytes); observe!(bytes);",
+        ),
+        (
+            "hasher.update(bytes);",
+            "hasher.update(bytes); let deferred = || other();",
+        ),
+        ("hasher.update(DOMAIN);", "hasher.update(other());"),
+        ("hasher.update(DOMAIN);", "hasher.update(bytes.clone());"),
+        ("let bytes =", "let mut bytes ="),
+        ("let bytes =", "let DOMAIN = other(); let bytes ="),
+        ("value: &Value", "DOMAIN: &[u8], value: &Value"),
+        ("Sha256::new()", "custom::Sha256::new()"),
+        ("hasher.finalize()", "other.finalize()"),
+        ("sha256:{}", "sha256:{bytes:?}:{}"),
+        ("fn digest", "#[cfg(feature = \"extra\")] fn digest"),
+        ("let mut hasher", "use custom::Sha256; let mut hasher"),
+    ] {
+        assert!(
+            scan(&source.replace(before, after)).is_empty(),
+            "{before} -> {after}"
+        );
+    }
+}
+
+#[test]
+fn stateful_json_digest_reviews_inline_and_named_digest_result() {
+    let source = r#"
+use sha2::{Digest, Sha256};
+fn inline(value: &Value) -> Result<String, Error> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"schema:v1:");
+    hasher.update(serde_json::to_vec(value)?); // report
+    Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
+}
+fn named(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value).map_err(convert)?; // report
+    let digest = Sha256::digest(bytes);
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/digest_consumers.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [6, 10]);
+    let no_prefix = source.replace("    hasher.update(b\"schema:v1:\");\n", "");
+    assert_eq!(scan(&no_prefix), [5, 9]);
+    for (before, after) in [
+        ("hasher.update(b\"schema:v1:\");", "hasher.update(other());"),
+        (
+            "hasher.update(serde_json::to_vec(value)?);",
+            "hasher.update(&serde_json::to_vec(value)?);",
+        ),
+        (
+            "hasher.update(serde_json::to_vec(value)?);",
+            "hasher.update(serde_json::to_vec(value)?); inspect(&hasher);",
+        ),
+        (
+            "hex::encode(hasher.finalize())",
+            "hex::encode(other.finalize())",
+        ),
+        (
+            "let mut hasher = Sha256::new();",
+            "use other::Sha256; let mut hasher = Sha256::new();",
+        ),
+        ("fn inline", "#[cfg(feature = \"optional\")] fn inline"),
+        ("sha256:{}", "sha256:{name}:{}"),
+    ] {
+        assert_eq!(
+            scan(&source.replace(before, after)),
+            [10],
+            "{before} -> {after}"
+        );
+    }
+    for (before, after) in [
+        ("Sha256::digest(bytes)", "Sha256::digest(&bytes)"),
+        ("Sha256::digest(bytes)", "custom::Sha256::digest(bytes)"),
+        ("let digest =", "audit(&bytes); let digest ="),
+        ("let digest =", "let mut digest ="),
+        ("let digest =", "use other::Sha256; let digest ="),
+        ("Ok(digest.iter()", "Ok(other.iter()"),
+        ("Ok(digest.iter()", "inspect(&digest); Ok(digest.iter()"),
+        ("fn named", "#[cfg(feature = \"optional\")] fn named"),
+    ] {
+        assert_eq!(
+            scan(&source.replace(before, after)),
+            [6],
+            "{before} -> {after}"
+        );
+    }
+}
+
+#[test]
+fn json_digest_file_local_helper_requires_exact_body_and_unshadowed_call() {
+    let source = r#"
+use sha2::{Digest, Sha256};
+fn hash_it(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+fn caller(value: &Value) -> Result<String, Error> {
+    let data = serde_json::to_vec(value).map_err(convert)?;
+    Ok(hash_it(&data))
+}
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/local_digest.rs"), source)
+            .into_iter()
+            .filter(|finding| {
+                finding.rule_name == "JSON Buffer Materialized Only for a SHA-256 Digest"
+            })
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [7]);
+    assert_eq!(
+        scan(&source.replace(
+            r#"Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()"#,
+            "hex::encode(Sha256::digest(bytes))"
+        )),
+        [7]
+    );
+    for (before, after) in [
+        ("fn hash_it", "pub fn hash_it"),
+        ("fn hash_it", r#"#[cfg(feature = "other")] fn hash_it"#),
+        ("bytes: &[u8]", "bytes: &[u16]"),
+        ("Sha256::digest(bytes)", "custom::Sha256::digest(bytes)"),
+        ("{byte:02x}", "{byte:02x}{bytes:?}"),
+        (
+            "Sha256::digest(bytes)",
+            "inspect(bytes); Sha256::digest(bytes)",
+        ),
+        ("let data =", "let hash_it = other; let data ="),
+        (
+            "let data =",
+            r#"#[cfg(feature = "other")] let hash_it = other; let data ="#,
+        ),
+        ("let data =", "introduce_binding!(); let data ="),
+        ("value: &Value", "hash_it: FnPtr, value: &Value"),
+        ("Ok(hash_it(&data))", "Ok(other(&data))"),
+        ("Ok(hash_it(&data))", "Ok(hash_it(&mut data))"),
+        ("Ok(hash_it(&data))", "inspect(&data); Ok(hash_it(&data))"),
+        ("Ok(hash_it(&data))", "Ok(crate::hash_it(&data))"),
+    ] {
+        assert!(
+            scan(&source.replace(before, after)).is_empty(),
+            "{before} -> {after}"
+        );
+    }
+}
+
+#[test]
+fn json_fingerprint_reviews_defaulted_serialization_only_at_return() {
+    let source = r#"
+use crate::{ProjectHash, Other};
+impl Baseline {
+    fn computed_hash(&self) -> String {
+        let bytes = serde_json::to_vec(&self.snapshot).unwrap_or_default();
+        ProjectHash::from_bytes(&bytes).hex()
+    }
+}
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/runtime_scenario_release.rs"), source)
+            .into_iter()
+            .filter(|finding| {
+                finding.pattern_id == "P-ANTI-SWALLOW"
+                    && finding.rule_name == "Serialization Failure Replaced by Ordinary Fingerprint"
+            })
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [5]);
+    assert_eq!(scan(&source.replace("use crate::", "use fly::")), [5]);
+    for (before, after) in [
+        (".unwrap_or_default()", "?"),
+        (".unwrap_or_default()", ".ok()?"),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "store(&bytes); ProjectHash::from_bytes(&bytes).hex()",
+        ),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "ProjectHash::from_bytes(&mut bytes).hex()",
+        ),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "ProjectHash::from_bytes(&bytes).hex(); other()",
+        ),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "let alias = &bytes; ProjectHash::from_bytes(alias).hex()",
+        ),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "let hidden = || consume(&bytes); ProjectHash::from_bytes(&bytes).hex()",
+        ),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "observe!(bytes); ProjectHash::from_bytes(&bytes).hex()",
+        ),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "ProjectHash::from_bytes(&bytes).to_string()",
+        ),
+        (
+            "use crate::{ProjectHash, Other};",
+            "use other::{ProjectHash, Other};",
+        ),
+        ("let bytes =", "use other::ProjectHash; let bytes ="),
+        ("impl Baseline", "impl<ProjectHash> Baseline"),
+        (
+            "fn computed_hash",
+            "#[cfg(feature = \"optional\")] fn computed_hash",
+        ),
+    ] {
+        assert!(
+            scan(&source.replace(before, after)).is_empty(),
+            "{before} -> {after}"
+        );
+    }
+    let fail_closed = r#"
+use fly::ProjectHash;
+fn computed_hash(value: &Value) -> String {
+    match serde_json::to_vec(value).ok() {
+        Some(bytes) => ProjectHash::from_bytes(&bytes).hex(),
+        None => String::new(),
+    }
+}
+"#;
+    assert!(scan(fail_closed).is_empty());
+    let concrete_value = r#"
+use sha2::{Digest, Sha256};
+fn digest_value(value: &serde_json::Value) -> String {
+    let encoded = serde_json::to_vec(value).unwrap_or_default();
+    let digest = Sha256::digest(&encoded);
+    format!("sha256:{}", hex::encode(digest))
+}
+"#;
+    assert!(scan(concrete_value).is_empty());
+    let mixed = format!(
+        "{source}{}",
+        r#"
+use sha2::{Digest, Sha256};
+fn stateful(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    Ok(hex::encode(hasher.finalize()))
+}
+fn formatted(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    let digest = Sha256::digest(bytes);
+    Ok(hex::encode(digest))
+}
+fn helper(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+fn via_helper(value: &Value) -> Result<String, Error> {
+    let encoded = serde_json::to_vec(value)?;
+    Ok(helper(&encoded))
+}
+fn size(value: &Value) -> Result<u64, Error> {
+    let encoded = serde_json::to_vec(value)?;
+    u64::try_from(encoded.len()).map_err(storage_error)
+}
+fn guard(value: &Value, limit: &Limit) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() as u64 > limit.max_bytes { return Err(Error::TooLarge); }
+    Ok(())
+}
+"#
+    );
+    let findings = rustok_doctor::scan_source(Path::new("src/mixed_digest.rs"), &mixed);
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|f| f.rule_name == "Serialization Failure Replaced by Ordinary Fingerprint")
+            .count(),
+        1
+    );
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+            .count(),
+        5
+    );
+}
+
+#[test]
+fn checked_json_byte_count_requires_single_visible_use() {
+    let source = r#"
+fn size(value: &Value) -> Result<u64, Error> {
+    let encoded = serde_json::to_vec(value).map_err(storage_error)?;
+    u64::try_from(encoded.len()).map_err(|_| Error::Overflow)
+}
+fn copy(records: &[Record]) -> Result<(), Error> {
+    for record in records {
+        let encoded = serde_json::to_string(&record.value).map_err(storage_error)?;
+        let size = u64::try_from(encoded.len()).map_err(storage_error)?;
+        if let Some(existing) = find(record)? {
+            let stored: u64 = existing.read::<u64>()?;
+            if stored != size { return Err(Error::Conflict); }
+        } else {
+            write(vec![record.key.clone(), size.to_string()])?;
+        }
+    }
+    Ok(())
+}
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/counts.rs"), source)
+            .into_iter()
+            .filter(|finding| {
+                finding.rule_name == "JSON Buffer Retained Only for a Checked Byte Count"
+            })
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [3, 8]);
+    for (before, after) in [
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "write(vec![encoded, size.to_string()])?",
+        ),
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "write(vec![r#encoded, size.to_string()])?",
+        ),
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "write(vec![other!(), size.to_string()])?",
+        ),
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "opaque!(encoded)",
+        ),
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "write(r#encoded)?",
+        ),
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "write(encoded.len())?",
+        ),
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "let nested = async { consume(encoded); }",
+        ),
+        ("let size =", "audit(&encoded); let size ="),
+        ("let size =", "#[cfg(feature = \"optional\")] let size ="),
+    ] {
+        assert_eq!(
+            scan(&source.replace(before, after)),
+            [3],
+            "{before} -> {after}"
+        );
+    }
+    let reused = source.replace("Error::Overflow)", "Error::with_payload(encoded))");
+    assert_eq!(scan(&reused), [8]);
+}
+
+#[test]
+fn cast_json_size_guard_requires_single_visible_use() {
+    let source = r#"
+async fn dispatch(body: Value, http: &Limit) -> Result<Value, Error> {
+    let body_bytes = serde_json::to_vec(&body).map_err(convert)?;
+    if body_bytes.len() as u64 > http.max_body_bytes {
+        return Err(Error::TooLarge);
+    }
+    let output = executor.dispatch(serde_json::json!({"body": body})).await?;
+    let output_bytes = serde_json::to_vec(&output).map_err(convert)?;
+    if output_bytes.len() as u64 > http.max_output_bytes {
+        return Err(Error::TooLarge);
+    }
+    Ok(output)
+}
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/dispatch_guard.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.rule_name == "JSON Buffer Retained Only for a Size Guard")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [3, 8]);
+    assert_eq!(scan(&source.replace("as u64", "as\n        u64")), [3, 9]);
+    for (before, after) in [
+        (r#"{"body": body}"#, r#"{"body": body_bytes}"#),
+        (r#"{"body": body}"#, r#"{"body": r#body_bytes}"#),
+        (r#"{"body": body}"#, r#"{"body": other!()}"#),
+        ("let output =", "audit(&body_bytes); let output ="),
+        ("let output =", "opaque!(body_bytes); let output ="),
+        ("body_bytes.len() as u64", "body_bytes.len() as u32"),
+        ("http.max_body_bytes", "other_limit()"),
+    ] {
+        assert_eq!(
+            scan(&source.replace(before, after)),
+            [8],
+            "{before} -> {after}"
+        );
+    }
+    let retained = source.replace("Ok(output)", "Ok(output_bytes)");
+    assert_eq!(scan(&retained), [3]);
+    let conditional = source.replace(
+        "async fn dispatch",
+        "#[cfg(feature = \"optional\")]\nasync fn dispatch",
+    );
+    assert!(scan(&conditional).is_empty());
+}
+
+#[test]
+fn checked_json_byte_count_keeps_late_candidates_in_bounded_batch() {
+    let mut source = String::new();
+    for index in 0..48 {
+        use std::fmt::Write as _;
+        writeln!(
+            source,
+            "fn count_{index}(value: &Value) -> Result<u64, Error> {{"
+        )
+        .unwrap();
+        source.push_str(&"    1;\n".repeat(100));
+        source.push_str(
+            "    let bytes = serde_json::to_vec(value)?; // report\n    u64::try_from(bytes.len()).map_err(size_error)\n}\n",
+        );
+    }
+    let actual: Vec<_> = rustok_doctor::scan_source(Path::new("src/count_batch.rs"), &source)
+        .into_iter()
+        .filter(|finding| finding.rule_name == "JSON Buffer Retained Only for a Checked Byte Count")
+        .map(|finding| finding.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    assert_eq!(expected.len(), 48);
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn json_flow_candidate_limit_preserves_admitted_roots_and_direct_reviews() {
+    use std::fmt::Write as _;
+
+    let mut source = String::from("use sha2::Sha256;\n");
+    for index in 0..64 {
+        writeln!(
+            source,
+            "fn count_{index}(value: &Value) -> Result<u64, Error> {{\n    let bytes = serde_json::to_vec(value)?; // admitted\n    u64::try_from(bytes.len()).map_err(size_error)\n}}",
+        )
+        .unwrap();
+    }
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/large_json_batch.rs"), source)
+            .into_iter()
+            .filter(|finding| {
+                finding.rule_name == "JSON Buffer Retained Only for a Checked Byte Count"
+            })
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// admitted").then_some(index + 1))
+        .collect();
+    assert_eq!(scan(&source), expected);
+
+    // Crossing the file admission ceiling must not erase already
+    // supported roots, including when later roots use another family.
+    source.push_str(
+        "fn overflow(value: &Value) -> Result<u64, Error> {\n    let bytes = serde_json::to_vec(value)?;\n    u64::try_from(bytes.len()).map_err(size_error)\n}\n",
+    );
+    source.push_str(
+        "fn named(value: &Value) -> Result<String, Error> {\n    let bytes = serde_json::to_vec(value)?;\n    let digest = Sha256::digest(bytes);\n    Ok(hex::encode(digest))\n}\n",
+    );
+    source.push_str(
+        "fn direct(value: &Value) -> Result<String, Error> {\n    Ok(hex::encode(Sha256::digest(serde_json::to_vec(value)?))) // direct\n}\n",
+    );
+    assert_eq!(scan(&source), expected);
+    let direct: Vec<_> = rustok_doctor::scan_source(Path::new("src/large_json_batch.rs"), &source)
+        .into_iter()
+        .filter(|finding| finding.rule_name == "JSON Buffer Materialized Only for a SHA-256 Digest")
+        .map(|finding| finding.line)
+        .collect();
+    let direct_line = source
+        .lines()
+        .position(|line| line.contains("// direct"))
+        .unwrap()
+        + 1;
+    assert_eq!(direct, [direct_line]);
+}
+
+#[test]
+fn selected_json_flow_ignores_unrelated_nested_execution_roots() {
+    // The ordinary discovery traversal has a depth ceiling. An unrelated
+    // deeply nested expression preceding a selected file-root function
+    // should not prevent the independent single-use proof.
+    let mut source = String::from("fn unrelated() { let _ = ");
+    source.push_str(&"{ ".repeat(50));
+    source.push('0');
+    source.push_str(&" }".repeat(50));
+    source.push_str("; }\n");
+    source.push_str(
+        "fn count(value: &Value) -> Result<u64, Error> {\n    let bytes = serde_json::to_vec(value)?; // review\n    u64::try_from(bytes.len()).map_err(size_error)\n}\n",
+    );
+    let found: Vec<_> = rustok_doctor::scan_source(Path::new("src/unrelated_depth.rs"), &source)
+        .into_iter()
+        .filter(|finding| finding.rule_name == "JSON Buffer Retained Only for a Checked Byte Count")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(found, [3]);
 }
 
 #[test]
@@ -5535,6 +6158,85 @@ use std::{fs::{self as disk, File}, path::Path};"
     );
     assert!(scan(&format!("use custom as std;\n{source}")).is_empty());
     assert!(scan(&format!("use custom::*;\n{source}")).is_empty());
+}
+
+#[test]
+fn configured_http_client_fallback_requires_real_builder_and_options() {
+    let source = r#"
+use reqwest::{Client, Method};
+fn historical() {
+    let client = Client::builder().timeout(timeout).redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default(); // report
+}
+fn qualified() {
+    let client = reqwest::Client::builder().timeout(timeout).build().unwrap_or_default(); // report
+}
+#[cfg(feature = "http")]
+mod adapter {
+    impl Verifier {
+        fn new() -> Self {
+            Self { client: reqwest::Client::builder().timeout(timeout).build().unwrap_or_default() } // report
+        }
+    }
+}
+fn no_options() { let client = reqwest::Client::builder().build().unwrap_or_default(); }
+fn custom() { let client = custom::Client::builder().timeout(timeout).build().unwrap_or_default(); }
+fn unrelated() { let value = something.build().unwrap_or_default(); }
+fn propagated() { let client = Client::builder().timeout(timeout).build()?; }
+fn generic<Client>() { let client = Client::builder().timeout(timeout).build().unwrap_or_default(); }
+fn local() { use custom::Client; let client = Client::builder().timeout(timeout).build().unwrap_or_default(); }
+#[cfg(test)]
+mod tests { fn fixture() { let client = reqwest::Client::builder().timeout(timeout).build().unwrap_or_default(); } }
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/client.rs"), source)
+            .into_iter()
+            .filter(|finding| {
+                finding.rule_name == "Configured HTTP Client Build Error Replaced by Default"
+            })
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    assert_eq!(scan(source), expected);
+    assert!(scan("fn unimported() { let c = Client::builder().timeout(timeout).build().unwrap_or_default(); }").is_empty());
+    assert!(scan("use custom as reqwest; fn wrong() { let c = reqwest::Client::builder().timeout(timeout).build().unwrap_or_default(); }").is_empty());
+}
+
+#[test]
+fn build_file_read_to_write_keeps_one_finding_with_proven_consequence() {
+    let source = r#"use std::fs;
+fn main() -> Result<(), Error> {
+    let content = fs::read(src).unwrap_or_default();
+    fs::write(dest, content)?;
+    Ok(())
+}
+"#;
+    let scan = |source: &str, path: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|finding| finding.rule_name == "Filesystem Read Error Replaced by Empty Data")
+            .collect::<Vec<_>>()
+    };
+    let findings = scan(source, "build.rs");
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].message.contains("write at line 4"));
+    assert!(!scan(source, "src/lib.rs")[0].message.contains("reaches"));
+    for after in [
+        "audit(&content); fs::write(dest, content)?;",
+        "let content = other(); fs::write(dest, content)?;",
+    ] {
+        let findings = scan(
+            &source.replace("fs::write(dest, content)?;", after),
+            "build.rs",
+        );
+        assert_eq!(findings.len(), 1);
+        assert!(!findings[0].message.contains("reaches"));
+    }
+    assert!(scan(&source.replace(".unwrap_or_default()", "?"), "build.rs").is_empty());
 }
 
 #[test]

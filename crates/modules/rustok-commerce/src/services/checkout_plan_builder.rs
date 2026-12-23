@@ -51,7 +51,7 @@ const INVENTORY_AVAILABILITY_OPERATION: &str = "check_availability";
 
 pub struct CheckoutPlanBuilder {
     db: DatabaseConnection,
-    stored_channel_admission: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+    stored_channel_admission: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     inventory_availability_port: Arc<dyn InventoryReservationPort>,
     product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
     marketplace_snapshot_read_port: Arc<dyn MarketplaceCartSnapshotReadPort>,
@@ -83,7 +83,7 @@ impl CheckoutPlanBuilder {
         Self {
             db: db.clone(),
             stored_channel_admission: Some(
-                rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+                rustok_channel::ports::in_process_active_selection_port(db.clone()),
             ),
             inventory_availability_port,
             product_catalog_read_port,
@@ -100,7 +100,7 @@ impl CheckoutPlanBuilder {
 
     pub(crate) fn with_stored_channel_admission(
         mut self,
-        owner: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+        owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {
         self.stored_channel_admission = owner;
         self

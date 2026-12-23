@@ -1,0 +1,25 @@
+[package]
+name = "rustok-auth-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Auth owner reference and directory contracts for embedded RusTok consumers"
+
+[features]
+default = []
+embedded-reference = ["dep:sea-orm", "dep:rustok-api"]
+
+[dependencies]
+sea-orm = { workspace = true, optional = true }
+rustok-api = { workspace = true, optional = true }
+uuid.workspace = true
+
+[dev-dependencies]
+sea-orm = { workspace = true, features = ["sqlx-sqlite"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

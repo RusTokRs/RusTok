@@ -109,6 +109,53 @@ mod tests {
     }
 
     #[test]
+    fn grant_receipts_match_the_requested_canonical_set() {
+        use crate::model::{
+            RbacGrantReplacement, RbacRoleCreation, RbacRoleDescriptionPatch, RbacRoleTarget,
+            RbacRoleUpdate,
+        };
+        let role = RbacRoleInfo {
+            id: Some("11111111-1111-4111-8111-111111111111".into()),
+            grant_snapshot: "grants".into(),
+            metadata_snapshot: "metadata".into(),
+            slug: "editor".into(),
+            display_name: "Editor".into(),
+            description: None,
+            is_system: false,
+            permissions: vec!["users:manage".into(), "pages:read".into()],
+            inactive_permissions: vec![],
+        };
+        let creation = RbacRoleCreation {
+            name: "Editor".into(),
+            slug: "editor".into(),
+            description: None,
+            permissions: vec!["pages:read".into(), "users:*".into(), "users:manage".into()],
+        };
+        assert_eq!(creation.confirm_receipt(role.clone()), Ok(role.clone()));
+        let mut update = RbacRoleUpdate {
+            target: RbacRoleTarget {
+                role_id: role.id.clone().unwrap(),
+                slug: role.slug.clone(),
+            },
+            name: None,
+            description: RbacRoleDescriptionPatch::Keep,
+            expected_metadata_snapshot: None,
+            grants: Some(RbacGrantReplacement {
+                permissions: vec![],
+                expected_snapshot: "opened".into(),
+            }),
+        };
+        assert!(update.confirm_receipt(role.clone()).is_err());
+        update.grants = Some(RbacGrantReplacement {
+            permissions: creation.permissions,
+            expected_snapshot: "opened".into(),
+        });
+        assert_eq!(update.confirm_receipt(role.clone()), Ok(role.clone()));
+        update.grants = None;
+        assert_eq!(update.confirm_receipt(role.clone()), Ok(role));
+    }
+
+    #[test]
     fn test_crate_api_compliance() {
         let api = include_str!("../CRATE_API.md");
         for section in [

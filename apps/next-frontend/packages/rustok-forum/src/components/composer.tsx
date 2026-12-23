@@ -29,6 +29,9 @@ interface ComposerProps {
   locale: string;
   categories?: ForumCategoryListItem[];
   onSubmitted?: (targetTopicId: string) => void;
+  // undefined = existing floating drawer; null = placed slot with no writable topic.
+  inlineReplyTopic?: { id: string; title: string } | null;
+  inlineNewTopic?: { categoryId: string | null } | null;
 }
 
 export function Composer({
@@ -37,9 +40,13 @@ export function Composer({
   locale,
   categories = [],
   onSubmitted,
+  inlineReplyTopic,
+  inlineNewTopic,
 }: ComposerProps) {
   const {
     state,
+    openReply,
+    openNewTopic,
     close,
     minimize,
     expand,
@@ -58,6 +65,9 @@ export function Composer({
   const [activeTab, setActiveTab] = useState<'write' | 'preview'>('write');
   const [draftRestored, setDraftRestored] = useState(false);
   const submittingRef = useRef(false);
+  const inline = inlineReplyTopic !== undefined || inlineNewTopic !== undefined;
+  const embedded = state.mode === 'topic' ? inlineNewTopic !== undefined : inlineReplyTopic !== undefined;
+  const inlineEditor = useRef<HTMLDivElement>(null);
   // An unassigned draft must show an unassigned category until the user makes
   // a choice; never post it to the first category just because it arrived first.
   // A category missing from this viewer's current list must not be submitted.
@@ -68,6 +78,12 @@ export function Composer({
   const forum = useTranslations('Forum');
 
   useEffect(() => { setDraftRestored(false); }, [state.isOpen, state.mode]);
+  useEffect(() => {
+    if (embedded && state.isOpen && !state.isMinimized) {
+      inlineEditor.current?.scrollIntoView({ block: 'nearest' });
+      inlineEditor.current?.focus({ preventScroll: true });
+    }
+  }, [embedded, state.isOpen, state.isMinimized, state.editorSession]);
 
   const isEditingSession = captureEditorSession();
   function handleDocumentChange(document: RichTextDocument) {
@@ -107,21 +123,35 @@ export function Composer({
     [richText]
   );
 
-  if (!state.isOpen) return state.draftStorage === 'failed' || state.draftStorage === 'cleanup_failed' ? (
-    <p role="alert" className="fixed bottom-4 right-4 z-50 rounded-xl border border-destructive/30 bg-card px-4 py-3 text-sm text-destructive">
-      {state.draftStorage === 'cleanup_failed' ? forum('draftCleanupFailed') : forum('errorDraftStorage')}
-      {state.draftStorage === 'cleanup_failed' && (
-        <button type="button" onClick={reset} className="ml-3 font-medium underline">
-          {forum('retry')}
-        </button>
-      )}
-    </p>
-  ) : null;
+  if (!state.isOpen) return <>
+    {(state.draftStorage === 'failed' || state.draftStorage === 'cleanup_failed') && (
+      <p role="alert" className={inline ? "rounded-xl border border-destructive/30 bg-card px-4 py-3 text-sm text-destructive" : "fixed bottom-4 right-4 z-50 rounded-xl border border-destructive/30 bg-card px-4 py-3 text-sm text-destructive"}>
+        {state.draftStorage === 'cleanup_failed' ? forum('draftCleanupFailed') : forum('errorDraftStorage')}
+        {state.draftStorage === 'cleanup_failed' && (
+          <button type="button" onClick={reset} className="ml-3 font-medium underline">
+            {forum('retry')}
+          </button>
+        )}
+      </p>
+    )}
+    {inlineNewTopic && (
+      <button type="button" onClick={() => openNewTopic({ categoryId: inlineNewTopic.categoryId })}
+        className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+        <FileEdit className="h-4 w-4" /> {forum('newTopic')}
+      </button>
+    )}
+    {inlineReplyTopic && (
+      <button type="button" onClick={() => openReply({ topicId: inlineReplyTopic.id, topicTitle: inlineReplyTopic.title })}
+        className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+        <MessageSquare className="h-4 w-4" /> {forum('replyToTopic')}
+      </button>
+    )}
+  </>;
 
   // Minimized drawer (Floating pill)
   if (state.isMinimized) {
     return (
-      <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2.5 shadow-xl transition-all hover:bg-muted/80">
+      <div className={`${embedded ? "relative w-fit" : "fixed bottom-4 right-4 z-50"} flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2.5 shadow-xl transition-all hover:bg-muted/80`}>
         <MessageSquare className="h-4 w-4 text-primary" />
         <button
           type="button"
@@ -143,6 +173,7 @@ export function Composer({
         <button
           type="button"
           onClick={close}
+          disabled={state.isSubmitting}
           className="rounded-full p-1 text-muted-foreground hover:bg-background hover:text-foreground"
           title={forum('close')}
         >
@@ -247,8 +278,8 @@ export function Composer({
   }
 
   return (
-    <div className="fixed inset-x-0 bottom-0 z-50 flex justify-center p-2 sm:p-4 pointer-events-none">
-      <div className="pointer-events-auto flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-border bg-card shadow-2xl transition-all">
+    <div ref={inlineEditor} tabIndex={embedded ? -1 : undefined} className={embedded ? "min-w-0 scroll-mt-24" : "fixed inset-x-0 bottom-0 z-50 flex justify-center p-2 sm:p-4 pointer-events-none"}>
+      <div className={`pointer-events-auto flex w-full flex-col overflow-hidden border border-border bg-card transition-all ${embedded ? "rounded-2xl" : "max-h-[85vh] max-w-4xl rounded-t-2xl sm:rounded-2xl shadow-2xl"}`}>
         {/* Header bar */}
         <div className="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-3">
           <div className="flex items-center gap-2">
@@ -266,6 +297,7 @@ export function Composer({
             <button
               type="button"
               onClick={minimize}
+              disabled={state.isSubmitting}
               className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-background hover:text-foreground"
               title={forum('minimize')}
             >
@@ -274,6 +306,7 @@ export function Composer({
             <button
               type="button"
               onClick={close}
+              disabled={state.isSubmitting}
               className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-background hover:text-foreground"
               title={forum('close')}
             >

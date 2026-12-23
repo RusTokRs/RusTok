@@ -2,19 +2,25 @@ use std::error::Error;
 use std::sync::Arc;
 
 use chrono::{Duration as ChronoDuration, Utc};
+use rustok_api::{HostRuntimeContext, PortContext, PortError};
 use rustok_channel::ChannelModule;
+use rustok_channel_ports::{
+    ChannelHomepageAssignment, ChannelHomepageReadPort, ChannelHomepageSelection,
+    ChannelHomepageSlot,
+};
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
 use rustok_page_builder::PageBuilderReviewedPublishRuntime;
+use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot;
 use rustok_pages::PagesModule;
 use rustok_pages::dto::{
     CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput, PublishPageInput,
-    ReviewedPagePublishRuntimeInput,
+    ReviewedPagePublishRuntimeInput, SavePageDocumentInput,
 };
 use rustok_pages::entities::{
     page_body, page_published_landing_artifact, page_static_landing_artifact,
 };
-use rustok_pages::services::{PageBuilderArtifactService, PageService};
+use rustok_pages::services::{PageBuilderArtifactService, PageService, StorefrontSection};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
     DbBackend, EntityTrait, QueryFilter, Set, Statement,
@@ -125,6 +131,191 @@ async fn storefront_reads_selected_immutable_artifact_after_persisted_draft_muta
     );
     assert!(!exact_after.document_html.contains("Draft-only mutation"));
     assert!(!fallback_after.document_html.contains("Draft-only mutation"));
+
+    Ok(())
+}
+
+struct FixedForumAssignment {
+    tenant_id: Uuid,
+    page_id: Uuid,
+    channel_id: Uuid,
+}
+
+#[async_trait::async_trait]
+impl ChannelHomepageReadPort for FixedForumAssignment {
+    async fn read_homepage(
+        &self,
+        context: PortContext,
+        selected: Option<&ChannelHomepageSelection>,
+        slot: ChannelHomepageSlot,
+    ) -> Result<ChannelHomepageAssignment, PortError> {
+        assert_eq!(context.tenant_id, self.tenant_id.to_string());
+        assert_eq!(selected.map(|channel| channel.id), Some(self.channel_id));
+        assert!(matches!(
+            slot,
+            ChannelHomepageSlot::Forum
+                | ChannelHomepageSlot::ForumCategory
+                | ChannelHomepageSlot::ForumTopic
+                | ChannelHomepageSlot::Blog
+        ));
+        Ok(ChannelHomepageAssignment::Assigned {
+            page_id: self.page_id,
+            allow_locale_fallback: true,
+        })
+    }
+}
+
+#[tokio::test]
+async fn forum_assignment_revalidates_republished_artifact_without_changing_binding()
+-> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let fixture = create_reviewed_published_page(&db, event_bus.clone(), tenant_id).await?;
+    let selection = ChannelHomepageSelection {
+        id: Uuid::new_v4(),
+        slug: "web".into(),
+        web_domain: None,
+    };
+    let owner: Arc<dyn ChannelHomepageReadPort> = Arc::new(FixedForumAssignment {
+        tenant_id,
+        page_id: fixture.page_id,
+        channel_id: selection.id,
+    });
+    let host = HostRuntimeContext::new(db.clone()).with_shared_value(owner);
+    let service = PageService::new(db, event_bus).with_homepage_channel_host(Some(&host));
+
+    // Decoration-only layouts are valid on every Forum surface.
+    let original = service
+        .storefront_section_home(
+            tenant_id,
+            StorefrontSection::ForumCategory,
+            "en",
+            "en",
+            Some(&selection),
+        )
+        .await?
+        .expect("original category decoration");
+    assert_eq!(original.artifact_hash, fixture.artifact_hash);
+
+    for (slot, allowed, denied) in [
+        (
+            ForumWorkspaceSlot::Replies,
+            StorefrontSection::ForumTopic,
+            StorefrontSection::ForumCategory,
+        ),
+        (
+            ForumWorkspaceSlot::Topics,
+            StorefrontSection::ForumCategory,
+            StorefrontSection::ForumTopic,
+        ),
+    ] {
+        let system = SecurityContext::system();
+        let page = service
+            .get(tenant_id, system.clone(), fixture.page_id)
+            .await?;
+        let body = page.body.expect("current working body");
+        let mut project: serde_json::Value = serde_json::from_str(&body.content)?;
+        let mut node = json!(slot.component());
+        node["id"] = json!(format!("forum-{}", slot.marker()));
+        project["pages"][0]["component"]["components"] = json!([node]);
+        let saved = service
+            .save_document(
+                tenant_id,
+                system.clone(),
+                fixture.page_id,
+                SavePageDocumentInput {
+                    expected_revision: body.updated_at,
+                    body: PageBodyInput {
+                        locale: "en".into(),
+                        document: project,
+                    },
+                },
+            )
+            .await?;
+        // Saving the draft must not change the previous public layout.
+        if slot == ForumWorkspaceSlot::Replies {
+            assert_eq!(
+                service
+                    .storefront_section_home(tenant_id, denied, "en", "en", Some(&selection),)
+                    .await?
+                    .expect("draft is not public")
+                    .artifact_hash,
+                original.artifact_hash
+            );
+        }
+        let reviewed = PageBuilderReviewedPublishRuntime::new(
+            "selected-immutable-artifact",
+            json!({ "surface": "storefront", "channel": "web" }),
+        )?;
+        service
+            .publish_reviewed(
+                tenant_id,
+                system,
+                fixture.page_id,
+                PublishPageInput {
+                    expected_version: saved.version,
+                    expected_body_revisions: vec![PageBodyRevisionInput {
+                        locale: "en".into(),
+                        revision: saved.body.expect("saved working body").updated_at,
+                    }],
+                    idempotency_key: format!("forum-republish-{}", slot.marker()),
+                    runtime: ReviewedPagePublishRuntimeInput {
+                        format: reviewed.format,
+                        scenario_id: reviewed.scenario_id,
+                        context: reviewed.context,
+                        review_hash: reviewed.review_hash,
+                    },
+                },
+            )
+            .await?;
+
+        for locale in ["en", "fr"] {
+            let landing = service
+                .storefront_section_home(tenant_id, allowed, locale, "en", Some(&selection))
+                .await?
+                .expect("compatible released layout");
+            assert_eq!(landing.page_id, fixture.page_id);
+            assert_eq!(landing.locale, "en");
+            assert_ne!(landing.artifact_hash, original.artifact_hash);
+            assert!(landing.body_html.contains(slot.marker()));
+            assert!(
+                service
+                    .storefront_section_home(tenant_id, denied, locale, "en", Some(&selection))
+                    .await?
+                    .is_none()
+            );
+            let home = service
+                .storefront_section_home(
+                    tenant_id,
+                    StorefrontSection::Forum,
+                    locale,
+                    "en",
+                    Some(&selection),
+                )
+                .await?;
+            assert_eq!(
+                home.as_ref().map(|entry| entry.artifact_hash.as_str()),
+                (slot == ForumWorkspaceSlot::Topics).then_some(landing.artifact_hash.as_str()),
+            );
+            // The same public artifact and assignment remain available to
+            // non-Forum sections; no Channel or page lifecycle write occurred.
+            assert_eq!(
+                service
+                    .storefront_section_home(
+                        tenant_id,
+                        StorefrontSection::Blog,
+                        locale,
+                        "en",
+                        Some(&selection),
+                    )
+                    .await?
+                    .expect("blog decoration is unaffected")
+                    .artifact_hash,
+                landing.artifact_hash
+            );
+        }
+    }
 
     Ok(())
 }

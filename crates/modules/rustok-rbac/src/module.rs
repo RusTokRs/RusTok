@@ -46,6 +46,7 @@ impl MigrationSource for RbacModule {
             Box::new(crate::m20261212_000003_seed_digital_key_secret_grant::Migration),
             Box::new(crate::m20261214_900001_create_rbac_native_role_permissions::Migration),
             Box::new(crate::m20261214_900002_create_rbac_native_grant_operations::Migration),
+            Box::new(crate::m20261223_900001_preserve_native_grant_receipts::Migration),
         ]
     }
 
@@ -71,6 +72,10 @@ impl MigrationSource for RbacModule {
                 crate::m20261214_900002_create_rbac_native_grant_operations::NAME,
                 vec![crate::m20261214_900001_create_rbac_native_role_permissions::NAME],
             ),
+            MigrationDependencyDescriptor::new(
+                crate::m20261223_900001_preserve_native_grant_receipts::NAME,
+                vec![crate::m20261214_900002_create_rbac_native_grant_operations::NAME],
+            ),
         ]
     }
 
@@ -81,6 +86,7 @@ impl MigrationSource for RbacModule {
             crate::m20261212_000003_seed_digital_key_secret_grant::NAME,
             crate::m20261214_900001_create_rbac_native_role_permissions::NAME,
             crate::m20261214_900002_create_rbac_native_grant_operations::NAME,
+            crate::m20261223_900001_preserve_native_grant_receipts::NAME,
         ]
         .into_iter()
         .map(|name| {

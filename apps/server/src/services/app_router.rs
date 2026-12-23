@@ -637,9 +637,11 @@ async fn native_server_fn_authority(
     let (mut parts, body) = request.into_parts();
     match crate::extractors::auth::validate_native_http_admission(&mut parts, &runtime).await {
         Ok(true) => {
-            parts
-                .extensions
-                .insert(rustok_api::request::NativeReadAuthority::http());
+            parts.extensions.insert(
+                rustok_api::request::NativeReadAuthority::authenticated_http(Arc::new(
+                    crate::extractors::auth::NativeHttpReadAuthority(runtime),
+                )),
+            );
             next.run(axum::http::Request::from_parts(parts, body)).await
         }
         Ok(false) => {

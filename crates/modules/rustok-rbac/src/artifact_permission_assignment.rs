@@ -305,14 +305,14 @@ impl SeaOrmArtifactPermissionAuthorizer {
             // held user and role rows. RLS must not hide membership/authority
             // facts, and a role row lock cannot refresh an older MVCC snapshot.
             tx.execute_unprepared(
-                "LOCK TABLE users, user_roles, roles, rbac_artifact_role_permissions, rbac_artifact_permission_definitions IN ACCESS SHARE MODE NOWAIT",
+                "LOCK TABLE tenants, users, user_roles, roles, rbac_artifact_role_permissions, rbac_artifact_permission_definitions IN ACCESS SHARE MODE NOWAIT",
             )
             .await
             .map_err(database_error)?;
             let visibility = tx
                 .query_one_raw(Statement::from_string(
                     backend,
-                    "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('users'::regclass) AND NOT row_security_active('user_roles'::regclass) AND NOT row_security_active('roles'::regclass) AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AND NOT row_security_active('rbac_artifact_permission_definitions'::regclass) AS complete",
+                    "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('tenants'::regclass) AND NOT row_security_active('users'::regclass) AND NOT row_security_active('user_roles'::regclass) AND NOT row_security_active('roles'::regclass) AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AND NOT row_security_active('rbac_artifact_permission_definitions'::regclass) AS complete",
                 ))
                 .await
                 .map_err(database_error)?
@@ -328,7 +328,7 @@ impl SeaOrmArtifactPermissionAuthorizer {
         }
         let sql = placeholders(
             backend,
-            "SELECT DISTINCT apd.permission_key FROM users u INNER JOIN user_roles ur ON ur.user_id = u.id INNER JOIN roles r ON r.id = ur.role_id INNER JOIN rbac_artifact_role_permissions arp ON arp.role_id = r.id AND arp.tenant_id = r.tenant_id INNER JOIN rbac_artifact_permission_definitions apd ON apd.id = arp.artifact_permission_id AND apd.scope_key = arp.permission_scope_key WHERE u.id = {user_id} AND u.tenant_id = {tenant_id} AND r.tenant_id = {tenant_id} AND apd.installation_id = {installation_id} AND apd.scope_key = {scope_key} AND apd.module_slug = {module_slug} AND apd.release_digest = {release_digest} ORDER BY apd.permission_key",
+            "SELECT DISTINCT apd.permission_key FROM users u INNER JOIN tenants t ON t.id = u.tenant_id INNER JOIN user_roles ur ON ur.user_id = u.id INNER JOIN roles r ON r.id = ur.role_id INNER JOIN rbac_artifact_role_permissions arp ON arp.role_id = r.id AND arp.tenant_id = r.tenant_id INNER JOIN rbac_artifact_permission_definitions apd ON apd.id = arp.artifact_permission_id AND apd.scope_key = arp.permission_scope_key WHERE u.id = {user_id} AND u.tenant_id = {tenant_id} AND u.status = 'active' AND t.is_active = TRUE AND r.tenant_id = {tenant_id} AND apd.installation_id = {installation_id} AND apd.scope_key = {scope_key} AND apd.module_slug = {module_slug} AND apd.release_digest = {release_digest} ORDER BY apd.permission_key",
         );
         tx.query_all_raw(Statement::from_sql_and_values(
             backend,
@@ -404,6 +404,8 @@ impl SeaOrmArtifactPermissionAuthorizer {
         Ok((keys, generation))
     }
 
+    /// Point-in-time membership lookup only; callers requiring execution authority
+    /// must use the exact scope/release API under the host credential fences.
     pub async fn is_authorized(
         &self,
         tenant_id: Uuid,
@@ -422,7 +424,7 @@ impl SeaOrmArtifactPermissionAuthorizer {
         let tenant_scope = format!("tenant:{tenant_id}");
         let sql = placeholders(
             backend,
-            "SELECT 1 FROM users u INNER JOIN user_roles ur ON ur.user_id = u.id INNER JOIN roles r ON r.id = ur.role_id INNER JOIN rbac_artifact_role_permissions arp ON arp.role_id = r.id AND arp.tenant_id = r.tenant_id INNER JOIN rbac_artifact_permission_definitions apd ON apd.id = arp.artifact_permission_id AND apd.scope_key = arp.permission_scope_key WHERE u.id = {user_id} AND u.tenant_id = {tenant_id} AND r.tenant_id = {tenant_id} AND apd.installation_id = {installation_id} AND apd.permission_key = {permission_key} AND (apd.scope_key = 'platform' OR apd.scope_key = {tenant_scope}) LIMIT 1",
+            "SELECT 1 FROM users u INNER JOIN tenants t ON t.id = u.tenant_id INNER JOIN user_roles ur ON ur.user_id = u.id INNER JOIN roles r ON r.id = ur.role_id INNER JOIN rbac_artifact_role_permissions arp ON arp.role_id = r.id AND arp.tenant_id = r.tenant_id INNER JOIN rbac_artifact_permission_definitions apd ON apd.id = arp.artifact_permission_id AND apd.scope_key = arp.permission_scope_key WHERE u.id = {user_id} AND u.tenant_id = {tenant_id} AND u.status = 'active' AND t.is_active = TRUE AND r.tenant_id = {tenant_id} AND apd.installation_id = {installation_id} AND apd.permission_key = {permission_key} AND (apd.scope_key = 'platform' OR apd.scope_key = {tenant_scope}) LIMIT 1",
         );
         Ok(self
             .db
@@ -1165,12 +1167,14 @@ mod tests {
         let setup = db.begin().await.unwrap();
         setup.execute_unprepared(&format!(
             "SET LOCAL search_path TO {schema};
-             CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL);
+             CREATE TABLE tenants (id UUID PRIMARY KEY, is_active BOOLEAN NOT NULL);
+             CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, status TEXT NOT NULL);
              CREATE TABLE roles (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, slug TEXT NOT NULL, grant_revision BIGINT NOT NULL);
              CREATE TABLE user_roles (user_id UUID NOT NULL, role_id UUID NOT NULL);
              CREATE TABLE rbac_artifact_role_permissions (role_id UUID NOT NULL, tenant_id UUID NOT NULL, artifact_permission_id UUID NOT NULL, permission_scope_key TEXT NOT NULL);
              CREATE TABLE rbac_artifact_permission_definitions (id UUID PRIMARY KEY, scope_key TEXT NOT NULL, installation_id UUID NOT NULL, module_slug TEXT NOT NULL, release_digest TEXT NOT NULL, permission_key TEXT NOT NULL);
-             INSERT INTO users VALUES ('{actor}', '{tenant}');
+             INSERT INTO tenants VALUES ('{tenant}', TRUE);
+             INSERT INTO users VALUES ('{actor}', '{tenant}', 'active');
              INSERT INTO roles VALUES ('{role}', '{tenant}', 'custom', 0);
              INSERT INTO user_roles VALUES ('{actor}', '{role}');
              INSERT INTO rbac_artifact_permission_definitions VALUES ('{permission}', 'platform', '{installation}', 'sample', 'digest', 'sample.events.handle');

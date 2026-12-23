@@ -40,6 +40,26 @@ if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "cont
 for (const marker of ['trait ChannelReadPort', 'impl ChannelReadPort for crate::ChannelService', 'context.require_policy(PortCallPolicy::read())?', 'ChannelReadRequest', 'ChannelListRequest', 'ChannelReadProjection', 'channel.slug_empty', 'channel.host_target_empty', 'channel.tenant_id_invalid', 'ensure_tenant_scope', 'PortErrorKind::Validation', 'PortContext', 'PortError']) {
   if (!ports.includes(marker)) fail(`ports source missing ${marker}`);
 }
+for (const marker of [
+  'projection_deadline_budget(&context)?',
+  'for detail in &items {',
+  'ensure_tenant_scope(tenant_id, detail)?',
+  'target.channel_id != channel_id',
+  'binding.channel_id != channel_id',
+  'resource != &expected',
+]) {
+  if (!ports.includes(marker)) fail(`Channel projection scope/deadline guard missing ${marker}`);
+}
+const frontendIdentity = read('crates/modules/rustok-channel/ports/src/active_selection.rs');
+for (const marker of ['pub async fn admit_frontend_channel(', 'selected.id == id', 'selected.tenant_id == tenant_id', 'resolved.tenant_id != tenant_id', 'resolved.id != id', 'resolved.slug != slug']) {
+  if (!frontendIdentity.includes(marker)) fail(`frontend identity proof missing ${marker}`);
+}
+for (const file of ['apps/server/src/graphql/queries.rs', 'apps/storefront/src/shared/context/enabled_modules_native_server_adapter.rs']) {
+  const source = read(file);
+  if (source.includes('ChannelStorefrontModuleAdmissionPort') || source.includes('admit_storefront_modules(') || !source.includes('admit_frontend_channel(')) {
+    fail(`Module Manager/Tenant module list must not be filtered by Channel: ${file}`);
+  }
+}
 if (ports.includes('require_write_semantics()?')) fail('channel read port must not require write idempotency');
 if (!ports.includes('Serialize, Deserialize')) fail('channel FBA DTOs must be serializable');
 if (!plan.includes('- FBA status: `boundary_ready`') || !plan.includes(registryPath) || !plan.includes('ChannelReadPort') || !plan.includes('channel-contract-test-static-matrix.json') || !plan.includes('channel-runtime-fallback-smoke.json')) fail('local plan FBA evidence drift');

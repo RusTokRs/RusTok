@@ -37,7 +37,12 @@ pub(super) async fn availability_snapshot(
             .permission_availability(&tenant_id)
             .await
             .map(Some)
-            .map_err(|error| <FieldError as GraphQLError>::internal_error(&error.to_string())),
+            .map_err(|error| {
+                tracing::warn!(%error, "RBAC module availability failed");
+                <FieldError as GraphQLError>::internal_error(
+                    "RBAC module availability is temporarily unavailable",
+                )
+            }),
         None => Ok(None),
     }
 }
@@ -62,6 +67,11 @@ pub(super) fn require_direct_control_plane_user(
     principal_context: AuthPrincipalContext,
     tenant_id: Uuid,
 ) -> Result<()> {
+    // Keep the typed classification authoritative, and reject a partially
+    // populated context rather than admitting a phantom session or user.
+    if auth.user_id.is_nil() || auth.session_id.is_nil() {
+        return Err(<FieldError as GraphQLError>::unauthenticated());
+    }
     let principal = crate::RbacControlPlanePrincipal {
         tenant_id: auth.tenant_id,
         principal_kind: principal_context.kind,
@@ -114,6 +124,26 @@ mod tests {
                 require_direct_control_plane_user(
                     &auth,
                     AuthPrincipalContext::new(principal_kind),
+                    auth.tenant_id,
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn direct_principal_requires_non_nil_actor_and_session() {
+        for missing_actor in [true, false] {
+            let mut auth = auth_context(Uuid::new_v4());
+            if missing_actor {
+                auth.user_id = Uuid::nil();
+            } else {
+                auth.session_id = Uuid::nil();
+            }
+            assert!(
+                require_direct_control_plane_user(
+                    &auth,
+                    AuthPrincipalContext::new(AuthPrincipalKind::DirectUser),
                     auth.tenant_id,
                 )
                 .is_err()

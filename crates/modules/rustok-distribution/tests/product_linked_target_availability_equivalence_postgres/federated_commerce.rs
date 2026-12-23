@@ -74,6 +74,9 @@ async fn exercise(
     let manager = SchemaManager::new(owner);
     for step in rustok_channel::migrations::migrations()
         .into_iter()
+        .take_while(|migration| {
+            migration.name() != rustok_channel::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
+        })
         .chain(rustok_product::migrations::migrations())
         .chain(rustok_region::migrations::migrations())
         .chain(rustok_pricing::migrations::migrations())

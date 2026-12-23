@@ -88,7 +88,10 @@ jobs:
         run: node --test apps/next-admin/packages/forum/src/components/category-visual-editor.test.mjs
 
       - name: Test forum topic composer drafts and tags
-        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/context/draft-storage.test.mjs
+        run: |
+          node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/context/draft-storage.test.mjs
+          node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/components/composer-preview.test.mjs
+          node --experimental-strip-types --test apps/next-frontend/packages/rustok-pages/src/components/forum-workspace-targets.test.mjs
 
   posting-policy:
     name: Forum scoped Rust verification

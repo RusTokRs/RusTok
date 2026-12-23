@@ -35,7 +35,8 @@ rustok-api = { workspace = true, features = ["server"] }
 rustok-channel-ports = { workspace = true, features = ["embedded-read", "embedded-write", "postgres-projection"] }
 rustok-core = { workspace = true }
 rustok-events.workspace = true
-rustok-outbox-storage.workspace = true
+rustok-events-module = { workspace = true, features = ["owner-operation-receipts"] }
+rustok-auth-ports = { workspace = true, features = ["embedded-reference"] }
 rustok-translation-targets.workspace = true
 async-trait.workspace = true
 chrono.workspace = true

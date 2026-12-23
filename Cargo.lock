@@ -13088,6 +13088,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-auth-ports"
+version = "0.1.0"
+dependencies = [
+ "rustok-api",
+ "sea-orm",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "rustok-auth-ui"
 version = "0.1.0"
 dependencies = [
@@ -13790,10 +13800,11 @@ dependencies = [
  "async-trait",
  "chrono",
  "rustok-api",
+ "rustok-auth-ports",
  "rustok-channel-ports",
  "rustok-core",
  "rustok-events",
- "rustok-outbox-storage",
+ "rustok-events-module",
  "rustok-test-utils",
  "rustok-translation-targets",
  "sea-orm",
@@ -13818,6 +13829,7 @@ dependencies = [
  "leptos_router",
  "reqwest 0.13.5",
  "rustok-api",
+ "rustok-auth-ports",
  "rustok-auth-ui",
  "rustok-channel",
  "rustok-core",
@@ -14039,7 +14051,7 @@ dependencies = [
  "rustok-pricing",
  "rustok-pricing-ports",
  "rustok-product",
- "rustok-product-bundles",
+ "rustok-product-bundles-ports",
  "rustok-product-ports",
  "rustok-product-relations-ports",
  "rustok-region",
@@ -16371,6 +16383,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "fly",
+ "html5ever",
+ "markup5ever_rcdom",
  "rustok-api",
  "rustok-core",
  "rustok-telemetry",
@@ -16883,6 +16897,7 @@ dependencies = [
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-product",
+ "rustok-product-bundles-ports",
  "rustok-product-ports",
  "sea-orm",
  "sea-orm-migration",
@@ -16915,6 +16930,21 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-product-bundles-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "rust_decimal",
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
  "uuid",
 ]
 
@@ -17759,6 +17789,7 @@ dependencies = [
  "rustok-ai",
  "rustok-api",
  "rustok-auth",
+ "rustok-auth-ports",
  "rustok-auth-ui",
  "rustok-automation",
  "rustok-billing",
@@ -17835,6 +17866,7 @@ dependencies = [
  "rustok-pricing-ports",
  "rustok-product",
  "rustok-product-bundles",
+ "rustok-product-bundles-ports",
  "rustok-product-ports",
  "rustok-product-relations",
  "rustok-product-relations-ports",

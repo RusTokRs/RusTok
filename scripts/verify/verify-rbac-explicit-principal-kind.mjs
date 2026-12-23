@@ -47,10 +47,21 @@ for (const marker of [
   "Service",
   "pub fn from_authenticated_facts",
   '"direct" if client_id.is_none() && !session_id.is_nil()',
-  '"authorization_code" if client_id.is_some() && session_id.is_nil()',
-  '"client_credentials" if client_id.is_some() && session_id.is_nil()',
   "authenticated_facts_classify_fail_closed",
+  "Some(Self::DelegatedUser)",
+  "Some(Self::Service)",
 ]) requireText(sources.kind, marker, `${files.kind}: host-neutral kind`);
+
+for (const [grant, kind] of [
+  ["authorization_code", "DelegatedUser"],
+  ["client_credentials", "Service"],
+]) {
+  const pattern = new RegExp(
+    `"${grant}"\\s+if client_id\\.is_some_and\\(\\|id\\| !id\\.is_nil\\(\\)\\) && session_id\\.is_nil\\(\\)\\s*=>\\s*\\{\\s*Some\\(Self::${kind}\\)`
+  );
+  if (!pattern.test(sources.kind))
+    failures.push(`${files.kind}: ${grant} must require non-nil client and nil session`);
+}
 
 for (const marker of [
   "pub struct AuthPrincipalContext",
@@ -147,11 +158,16 @@ for (const [name, source] of [
   ["rest", sources.rest],
   ["native", sources.native],
 ]) {
+  // Native admin carries the admitted session ID in its mutation-scope
+  // receipt; exclude only that exact identity fence from the inference guard.
+  const checked = name === "native"
+    ? source.replace(/mutation_scope:\s*Some\(RbacMutationScope::Native\s*\{\s*tenant_id:\s*tenant\.id,\s*session_id:\s*auth\.session_id,\s*\}\)/, "")
+    : source;
   for (const forbidden of [
     "session_id: auth.session_id",
     "client_id: auth.client_id",
     "grant_type: &auth.grant_type",
-  ]) forbidText(source, forbidden, `${files[name]}: transport inference`);
+  ]) forbidText(checked, forbidden, `${files[name]}: transport inference`);
 }
 
 for (const marker of [

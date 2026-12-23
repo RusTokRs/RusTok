@@ -323,6 +323,9 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
   }, [mode, categoryId, isSubmitting, scope, isCurrentViewer, title, document, quotes, tagText, retryDraftCleanup, advanceEditorSession]);
 
   const close = useCallback(() => {
+    // A pending write still owns this exact draft. Keep the result or failure
+    // visible rather than closing the only editor while the receipt is unknown.
+    if (submissionPendingRef.current) return;
     // Closing cancels the debounced autosave. Persist the latest in-memory
     // snapshot first, including text typed less than 600 ms ago.
     if (isOpen && scope && !persistDraft()) return;
@@ -333,6 +336,7 @@ function ComposerSession({ children, scope, sessionToken, sessionTenant }: {
   }, [isOpen, scope, persistDraft, advanceEditorSession]);
 
   const minimize = useCallback(() => {
+    if (submissionPendingRef.current) return;
     setIsMinimized(true);
   }, []);
 

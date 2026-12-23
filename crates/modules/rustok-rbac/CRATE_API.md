@@ -13,8 +13,10 @@
   - `RbacPermissionDecisionProvider` wrapping authoritative `PermissionResolver`.
 - **Persisted user authority**: `DatabasePersistedUserAuthorityReader::shared`
   binds the owner reader for trusted background callers. It reads uncached
-  grants for one exact tenant and user; if role is requested, both facts
-  come from a single read snapshot. It is not a replacement for an
+  grants for one exact active tenant and active user; identity, grants,
+  and the optional role come from a single read snapshot. Inactive and
+  missing identities are denied. Administrative relation inspection is
+  unchanged. It is not a replacement for an
   authenticated principal or a transaction-bound write authorization.
 - **Permission Resolution & Evaluation**:
   - `PermissionResolver`, `RuntimePermissionResolver`, `RelationPermissionStore`
@@ -99,3 +101,14 @@
 
 ### Errors / Failure Codes
 - `RbacError`, `RbacRoleMutationPolicyError`, `RbacSystemRoleRepairError`, `RbacPresentationStoreError` represent typed failure contracts.
+
+### Static composed permission ownership
+The owner exposes `PermissionAvailability::compose_static_ownership` to
+validate the host's static declarations. Reserved resources retain their
+canonical domain owner even when a consumer also declares the key or the
+owner is disabled/absent. The established independent Pages/Docs/Page Builder
+group shares the legacy Pages vocabulary without alphabetic owner selection.
+Noncanonical or competing unreserved exact
+declarations fail closed. Native and artifact permission keys have separate
+contracts; neither may reassign the static vocabulary. The host supplies
+declarations and enabled module policy, not role ownership rules.

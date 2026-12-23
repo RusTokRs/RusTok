@@ -9,7 +9,6 @@ pub(super) fn ChannelCard(
     exact_name: Option<String>,
     name_revision: Option<String>,
     edit_locale: String,
-    available_modules: Vec<crate::model::AvailableModuleItem>,
     oauth_apps: Vec<crate::model::AvailableOauthAppItem>,
     token: Option<String>,
     tenant: Option<String>,
@@ -22,20 +21,15 @@ pub(super) fn ChannelCard(
     section: crate::core::ChannelAdminSection,
 ) -> impl IntoView {
     let shows_targets = section.shows_targets();
-    let shows_modules = section.shows_modules();
     let shows_oauth_apps = section.shows_oauth_apps();
-    // Three side-by-side panes on the landing workspace; a focused workspace
-    // (`/targets`, `/apps`) renders one pane, and a three-column grid would leave
-    // two empty columns beside it.
-    let card_sections_class = if shows_modules {
-        "mt-6 grid gap-6 xl:grid-cols-3"
+    let card_sections_class = if shows_targets && shows_oauth_apps {
+        "mt-6 grid gap-6 xl:grid-cols-2"
     } else {
         "mt-6 grid gap-6"
     };
     let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let selected_channel_query = use_route_query_value(AdminQueryKey::ChannelId.as_str());
     let selected_target_query = use_route_query_value(AdminQueryKey::TargetId.as_str());
-    let selected_module_query = use_route_query_value(AdminQueryKey::ModuleSlug.as_str());
     let selected_oauth_query = use_route_query_value(AdminQueryKey::OauthAppId.as_str());
     let query_writer = use_route_query_writer();
     let common_cancel_label = t(ui_locale.as_deref(), "common.cancel", "Cancel");
@@ -127,49 +121,6 @@ pub(super) fn ChannelCard(
         ),
     ]);
     let target_removed_locale = ui_locale.clone();
-    let modules_edit_title = t(
-        ui_locale.as_deref(),
-        "channel.modules.editTitle",
-        "Edit Module Binding",
-    );
-    let modules_title_label = t(
-        ui_locale.as_deref(),
-        "channel.modules.title",
-        "Module Bindings",
-    );
-    let modules_empty_title = t(
-        ui_locale.as_deref(),
-        "channel.modules.emptyTitle",
-        "No module bindings yet.",
-    );
-    let modules_empty_body = t(
-        ui_locale.as_deref(),
-        "channel.modules.emptyBody",
-        "Bindings are optional in v0. Add one when this channel should explicitly enable or disable a module surface.",
-    );
-    let modules_enabled_label = t(ui_locale.as_deref(), "channel.modules.enabled", "enabled");
-    let modules_disabled_label = t(ui_locale.as_deref(), "channel.modules.disabled", "disabled");
-    let modules_no_descriptors_label = t(
-        ui_locale.as_deref(),
-        "channel.modules.noDescriptors",
-        "No unbound modules are available. Edit an existing binding to change it.",
-    );
-    let modules_enabled_for_channel_label = t(
-        ui_locale.as_deref(),
-        "channel.modules.enabledForChannel",
-        "Enabled for this channel",
-    );
-    let modules_update_label = t(
-        ui_locale.as_deref(),
-        "channel.modules.update",
-        "Update Module Binding",
-    );
-    let modules_save_label = t(
-        ui_locale.as_deref(),
-        "channel.modules.save",
-        "Save Module Binding",
-    );
-    let module_removed_locale = ui_locale.clone();
     let oauth_edit_title = t(
         ui_locale.as_deref(),
         "channel.oauth.editTitle",
@@ -211,28 +162,18 @@ pub(super) fn ChannelCard(
     );
     let oauth_bind_label = t(ui_locale.as_deref(), "channel.oauth.bind", "Bind OAuth App");
     let oauth_revoked_locale = ui_locale.clone();
+    let legacy_module_binding_warning = (!channel.module_bindings.is_empty()).then(|| {
+        t(ui_locale.as_deref(), "channel.card.legacyModuleBindings",
+          "Legacy module bindings are read-only until migration. Manage modules through Module Manager or Tenant; Channel only connects frontend targets.")
+    });
     let is_default_channel = channel.channel.is_default;
     let editing_target_id = RwSignal::new(Option::<String>::None);
-    let editing_module_slug = RwSignal::new(Option::<String>::None);
     let editing_oauth_app_id = RwSignal::new(Option::<String>::None);
-    let bound_module_keys = RwSignal::new(
-        channel
-            .module_bindings
-            .iter()
-            .map(|binding| binding.module_slug.clone())
-            .collect::<Vec<_>>(),
-    );
     let bound_oauth_keys = RwSignal::new(
         channel
             .oauth_apps
             .iter()
             .map(|binding| binding.oauth_app_id.clone())
-            .collect::<Vec<_>>(),
-    );
-    let module_descriptors = StoredValue::new(
-        available_modules
-            .iter()
-            .map(|item| (item.slug.clone(), format!("{} ({})", item.name, item.kind)))
             .collect::<Vec<_>>(),
     );
     let oauth_descriptors = StoredValue::new(
@@ -247,17 +188,6 @@ pub(super) fn ChannelCard(
             })
             .collect::<Vec<_>>(),
     );
-    let initial_module_slug = Signal::derive(move || {
-        crate::core::binding_form_options(
-            &module_descriptors.get_value(),
-            &bound_module_keys.get(),
-            None,
-        )
-        .into_iter()
-        .next()
-        .map(|(key, _)| key)
-        .unwrap_or_default()
-    });
     let initial_oauth_app_id = Signal::derive(move || {
         crate::core::binding_form_options(
             &oauth_descriptors.get_value(),
@@ -268,13 +198,6 @@ pub(super) fn ChannelCard(
         .next()
         .map(|(key, _)| key)
         .unwrap_or_default()
-    });
-    let module_options = Signal::derive(move || {
-        crate::core::binding_form_options(
-            &module_descriptors.get_value(),
-            &bound_module_keys.get(),
-            editing_module_slug.get().as_deref(),
-        )
     });
     let oauth_app_options = Signal::derive(move || {
         crate::core::binding_form_options(
@@ -294,8 +217,6 @@ pub(super) fn ChannelCard(
             target_count.get_untracked(),
         ));
     };
-    let bind_module_slug = RwSignal::new(initial_module_slug.get_untracked());
-    let bind_module_enabled = RwSignal::new(true);
     let bind_oauth_app_id = RwSignal::new(initial_oauth_app_id.get_untracked());
     let bind_oauth_role = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
@@ -303,9 +224,7 @@ pub(super) fn ChannelCard(
     let channel_slug = channel.channel.slug.clone();
     let channel_targets = channel.targets.clone();
     let target_snapshot = StoredValue::new(channel_targets.clone());
-    let channel_module_bindings = channel.module_bindings.clone();
     let channel_oauth_bindings = channel.oauth_apps.clone();
-    let module_binding_snapshot = StoredValue::new(channel_module_bindings.clone());
     let oauth_binding_snapshot = StoredValue::new(channel_oauth_bindings.clone());
     let is_selected_channel = Signal::derive({
         let channel_id = channel_id.clone();
@@ -319,12 +238,9 @@ pub(super) fn ChannelCard(
     let cancel_query_writer = StoredValue::new(query_writer.clone());
     let select_channel_query_writer = query_writer.clone();
     let create_target_query_writer = query_writer.clone();
-    let bind_module_query_writer = query_writer.clone();
     let bind_oauth_query_writer = query_writer.clone();
     let target_edit_query_writer = query_writer.clone();
     let target_delete_query_writer = query_writer.clone();
-    let module_edit_query_writer = query_writer.clone();
-    let module_delete_query_writer = query_writer.clone();
     let oauth_edit_query_writer = query_writer.clone();
     let oauth_delete_query_writer = query_writer.clone();
     let token_for_target = token.clone();
@@ -338,14 +254,6 @@ pub(super) fn ChannelCard(
     let tenant_for_target_delete = tenant.clone();
     let channel_id_for_target_delete = channel_id.clone();
     let channel_slug_for_target_delete = channel_slug.clone();
-    let token_for_module = token.clone();
-    let tenant_for_module = tenant.clone();
-    let channel_id_for_module = channel_id.clone();
-    let channel_slug_for_module = channel_slug.clone();
-    let token_for_module_delete = token.clone();
-    let tenant_for_module_delete = tenant.clone();
-    let channel_id_for_module_delete = channel_id.clone();
-    let channel_slug_for_module_delete = channel_slug.clone();
     let token_for_app = token.clone();
     let tenant_for_app = tenant.clone();
     let channel_id_for_app = channel_id.clone();
@@ -358,19 +266,15 @@ pub(super) fn ChannelCard(
     let select_channel_button_id = channel_id_for_default.clone();
     let select_button_locale = ui_locale.clone();
     let target_edit_channel_id = channel_id_for_target.clone();
-    let module_edit_channel_id = channel_id_for_module.clone();
     let oauth_edit_channel_id = channel_id_for_app.clone();
     let selection_query_writer = query_writer.clone();
     Effect::new(move |_| {
         if !is_selected_channel.get() {
             editing_target_id.set(None);
-            editing_module_slug.set(None);
             editing_oauth_app_id.set(None);
             target_type.set("web_domain".to_string());
             target_value.set(String::new());
             reset_target_primary();
-            bind_module_slug.set(initial_module_slug.get_untracked());
-            bind_module_enabled.set(true);
             bind_oauth_app_id.set(initial_oauth_app_id.get_untracked());
             bind_oauth_role.set(String::new());
             return;
@@ -400,33 +304,6 @@ pub(super) fn ChannelCard(
                 target_type.set("web_domain".to_string());
                 target_value.set(String::new());
                 reset_target_primary();
-            }
-        }
-
-        match selected_module_query
-            .get()
-            .as_deref()
-            .filter(|value| !value.trim().is_empty())
-        {
-            Some(module_slug) => {
-                if let Some(binding) = channel_module_bindings
-                    .iter()
-                    .find(|binding| binding.module_slug == module_slug)
-                {
-                    editing_module_slug.set(Some(binding.module_slug.clone()));
-                    bind_module_slug.set(binding.module_slug.clone());
-                    bind_module_enabled.set(binding.is_enabled);
-                } else {
-                    editing_module_slug.set(None);
-                    bind_module_slug.set(initial_module_slug.get_untracked());
-                    bind_module_enabled.set(true);
-                    selection_query_writer.clear_key(AdminQueryKey::ModuleSlug.as_str());
-                }
-            }
-            None => {
-                editing_module_slug.set(None);
-                bind_module_slug.set(initial_module_slug.get_untracked());
-                bind_module_enabled.set(true);
             }
         }
 
@@ -780,92 +657,6 @@ pub(super) fn ChannelCard(
         });
     };
 
-    let bind_module_locale = ui_locale.clone();
-    let bind_module_submit = move |ev: SubmitEvent| {
-        ev.prevent_default();
-        if busy.get_untracked() {
-            return;
-        }
-        let editing = editing_module_slug.get_untracked();
-        let Some(binding_key) = crate::core::binding_form_key(
-            &module_options.get_untracked(),
-            editing.as_deref(),
-            &bind_module_slug.get_untracked(),
-        ) else {
-            return;
-        };
-        let Some(expected) = crate::core::module_binding_expectation(
-            editing.as_deref(),
-            &module_binding_snapshot.get_value(),
-        ) else {
-            return;
-        };
-        let Some(mutation) = mutation_gate.begin(busy) else {
-            return;
-        };
-        set_feedback.set(None);
-        set_error.set(None);
-        let bind_module_query_writer = bind_module_query_writer.clone();
-        spawn_local({
-            let token = token_for_module.clone();
-            let tenant = tenant_for_module.clone();
-            let channel_id = channel_id_for_module.clone();
-            let channel_slug = channel_slug_for_module.clone();
-            let ui_locale = bind_module_locale.clone();
-            let payload = BindChannelModulePayload {
-                module_slug: binding_key.clone(),
-                is_enabled: bind_module_enabled.get_untracked(),
-                settings: None,
-                expected: Some(expected),
-            };
-            async move {
-                if !mutation.can_publish() {
-                    return;
-                }
-                let result = transport::bind_module(token, tenant, &channel_id, &payload).await;
-                if !mutation.can_publish() {
-                    return;
-                }
-                match result {
-                    Ok(_) => {
-                        if editing.is_none() {
-                            bound_module_keys.update(|keys| keys.push(binding_key.clone()));
-                        }
-                        let message = if editing.is_some() {
-                            t(
-                                ui_locale.as_deref(),
-                                "channel.feedback.moduleUpdated",
-                                "Module binding updated for channel `{channel}`.",
-                            )
-                        } else {
-                            t(
-                                ui_locale.as_deref(),
-                                "channel.feedback.moduleSaved",
-                                "Module binding saved for channel `{channel}`.",
-                            )
-                        };
-                        set_feedback.set(Some(message.replace("{channel}", channel_slug.as_str())));
-                        bind_module_query_writer.update(
-                            vec![
-                                (
-                                    AdminQueryKey::ChannelId.as_str().to_string(),
-                                    Some(channel_id.clone()),
-                                ),
-                                (
-                                    AdminQueryKey::ModuleSlug.as_str().to_string(),
-                                    Some(binding_key),
-                                ),
-                            ],
-                            true,
-                        );
-                        editing_module_slug.set(None);
-                    }
-                    Err(err) => set_error.set(Some(err.to_string())),
-                }
-            }
-        });
-    };
-
     let bind_oauth_locale = ui_locale.clone();
     let bind_oauth_submit = move |ev: SubmitEvent| {
         ev.prevent_default();
@@ -1019,8 +810,8 @@ pub(super) fn ChannelCard(
                         {crate::i18n::format(
                             ui_locale.as_deref(),
                             "channel.card.summary",
-                            Some(&rustok_ui_i18n::fluent_args!("targets" => channel.targets.len(), "modules" => channel.module_bindings.len(), "apps" => channel.oauth_apps.len())),
-                            "{targets} target(s), {modules} module binding(s), {apps} app binding(s)",
+                            Some(&rustok_ui_i18n::fluent_args!("targets" => channel.targets.len(), "apps" => channel.oauth_apps.len())),
+                            "{targets} target(s), {apps} app binding(s)",
                         )}
                     </p>
                 </div>
@@ -1150,6 +941,9 @@ pub(super) fn ChannelCard(
                 </div>
             </div>
 
+            {legacy_module_binding_warning.map(|warning| view! {
+                <p class="mt-3 text-sm text-muted-foreground">{warning}</p>
+            })}
             <div class=card_sections_class>
                 {if shows_targets {
                     view! {
@@ -1368,216 +1162,6 @@ pub(super) fn ChannelCard(
                                         targets_save_label.clone()
                                     } else {
                                         targets_add_label.clone()
-                                    }}
-                                </Button>
-                            </form>
-                        </section>
-                    }.into_any()
-                } else {
-                    ().into_any()
-                }}
-
-                {if shows_modules {
-                    view! {
-                        <section class="space-y-4 rounded-xl border border-border bg-background p-4">
-                            <div class="flex items-center justify-between gap-3">
-                                <h3 class="text-base font-semibold text-card-foreground">
-                                    {move || if editing_module_slug.get().is_some() {
-                                        modules_edit_title.clone()
-                                    } else {
-                                        modules_title_label.clone()
-                                    }}
-                                </h3>
-                                <Show when=move || editing_module_slug.get().is_some()>
-                                    <Button
-                                        variant=ButtonVariant::Outline
-                                        size=Size::Xs
-                                        on_click=Box::new({
-                                            let query_writer = cancel_query_writer.get_value();
-                                            move || {
-                                                query_writer.clear_key(AdminQueryKey::ModuleSlug.as_str());
-                                                editing_module_slug.set(None);
-                                                bind_module_slug.set(initial_module_slug.get_untracked());
-                                                bind_module_enabled.set(true);
-                                            }
-                                        })
-                                    >
-                                        {cancel_label.get_value()}
-                                    </Button>
-                                </Show>
-                            </div>
-                            {if channel.module_bindings.is_empty() {
-                                view! {
-                                    <EmptyState
-                                        title=modules_empty_title.clone()
-                                        body=modules_empty_body.clone()
-                                    />
-                                }.into_any()
-                            } else {
-                                view! {
-                                    <div class="space-y-2">
-                                        {channel.module_bindings.iter().map(|binding| view! {
-                                            <div class="rounded-lg border border-border px-3 py-2 text-sm">
-                                                <div class="flex items-start justify-between gap-3">
-                                                    <div>
-                                                        <div class="font-medium text-card-foreground">{binding.module_slug.clone()}</div>
-                                                        <div class="mt-1 text-xs text-muted-foreground">
-                                                            {if binding.is_enabled {
-                                                                modules_enabled_label.clone()
-                                                            } else {
-                                                                modules_disabled_label.clone()
-                                                            }}
-                                                        </div>
-                                                    </div>
-                                                    <Button
-                                                        variant=ButtonVariant::Outline
-                                                        size=Size::Xs
-                                                        disabled=move || mutation_gate.blocked()
-                                                        on_click=Box::new({
-                                                            let binding = binding.clone();
-                                                            let channel_id = module_edit_channel_id.clone();
-                                                            let query_writer = module_edit_query_writer.clone();
-                                                            move || {
-                                                                query_writer.update(
-                                                                    vec![
-                                                                        (
-                                                                            AdminQueryKey::ChannelId.as_str().to_string(),
-                                                                            Some(channel_id.clone()),
-                                                                        ),
-                                                                        (
-                                                                            AdminQueryKey::ModuleSlug.as_str().to_string(),
-                                                                            Some(binding.module_slug.clone()),
-                                                                        ),
-                                                                    ],
-                                                                    false,
-                                                                );
-                                                            }
-                                                        })
-                                                    >
-                                                        {common_edit_label.get_value()}
-                                                    </Button>
-                                                    <Button
-                                                        variant=ButtonVariant::Outline
-                                                        size=Size::Xs
-                                                        class="text-destructive"
-                                                        disabled=move || mutation_gate.blocked()
-                                                        on_click=Box::new({
-                                                            let binding = binding.clone();
-                                                            let token = token_for_module_delete.clone();
-                                                            let tenant = tenant_for_module_delete.clone();
-                                                            let channel_id = channel_id_for_module_delete.clone();
-                                                            let channel_slug = channel_slug_for_module_delete.clone();
-                                                            let module_removed_locale = module_removed_locale.clone();
-                                                            let query_writer = module_delete_query_writer.clone();
-                                                            move || {
-                                                                let module_removed_locale = module_removed_locale.clone();
-                                                                let query_writer = query_writer.clone();
-                                                                if busy.get_untracked() {
-                                                                    return;
-                                                                }
-                                                                let Some(expected) = crate::core::module_binding_edit_state(&binding) else {
-                                                                    return;
-                                                                };
-                                                                let Some(mutation) = mutation_gate.begin(busy) else {
-                                                                    return;
-                                                                };
-                                                                set_feedback.set(None);
-                                                                set_error.set(None);
-                                                                spawn_local({
-                                                                    let binding = binding.clone();
-                                                                    let token = token.clone();
-                                                                    let tenant = tenant.clone();
-                                                                    let channel_id = channel_id.clone();
-                                                                    let channel_slug = channel_slug.clone();
-                                                                    let module_removed_locale = module_removed_locale.clone();
-                                                                    async move {
-                                                                        if !mutation.can_publish() {
-                                                                            return;
-                                                                        }
-                                                                        let result = transport::delete_module_binding(
-                                                                            token,
-                                                                            tenant,
-                                                                            &channel_id,
-                                                                            &binding.id,
-                                                                            &expected,
-                                                                        )
-                                                                        .await;
-                                                                        if !mutation.can_publish() {
-                                                                            return;
-                                                                        }
-                                                                        match result {
-                                                                            Ok(deleted) => {
-                                                                                bound_module_keys.update(|keys| keys.retain(|key| key != &deleted.module_slug));
-                                                                                if editing_module_slug
-                                                                                    .get_untracked()
-                                                                                    .as_deref()
-                                                                                    == Some(binding.module_slug.as_str())
-                                                                                {
-                                                                                    query_writer.clear_key(AdminQueryKey::ModuleSlug.as_str());
-                                                                                    editing_module_slug.set(None);
-                                                                                    bind_module_slug.set(initial_module_slug.get_untracked());
-                                                                                    bind_module_enabled.set(true);
-                                                                                }
-                                                                                set_feedback.set(Some(
-                                                                                    crate::i18n::format(
-                                                                                        module_removed_locale.as_deref(),
-                                                                                        "channel.feedback.moduleRemoved",
-                                                                                        Some(&rustok_ui_i18n::fluent_args!("module" => deleted.module_slug.to_string(), "channel" => channel_slug.to_string())),
-                                                                                        "Module binding `{module}` removed from channel `{channel}`.",
-                                                                                    ),
-                                                                                ));
-                                                                            }
-                                                                            Err(err) => set_error.set(Some(err.to_string())),
-                                                                        }
-                                                                    }
-                                                                });
-                                                            }
-                                                        })
-                                                    >
-                                                        {common_delete_label.get_value()}
-                                                    </Button>
-                                                </div>
-                                            </div>
-                                        }).collect_view()}
-                                    </div>
-                                }.into_any()
-                            }}
-                            <form class="space-y-3" on:submit=bind_module_submit>
-                                <Show when=move || !module_options.get().is_empty()>
-                                    <Select
-                                        value=bind_module_slug.read_only()
-                                        set_value=bind_module_slug.write_only()
-                                        disabled=Signal::derive(move || mutation_gate.blocked() || editing_module_slug.get().is_some())
-                                        options=Signal::derive(move || {
-                                            module_options.get().into_iter()
-                                                .map(|(key, label)| SelectOption::new(key, label))
-                                                .collect()
-                                        })
-                                    />
-                                </Show>
-                                <Show when=move || module_options.get().is_empty()>
-                                    <div class="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
-                                        {modules_no_descriptors_label.clone()}
-                                    </div>
-                                </Show>
-                                <label class="flex items-center gap-2 text-sm text-muted-foreground">
-                                    <Checkbox
-                                        checked=bind_module_enabled.read_only()
-                                        set_checked=bind_module_enabled.write_only()
-                                    />
-                                    {modules_enabled_for_channel_label.clone()}
-                                </label>
-                                <Button
-                                    r#type="submit"
-                                    class="w-full"
-                                    disabled=move || mutation_gate.blocked() || crate::core::binding_form_key(
-                                        &module_options.get(), editing_module_slug.get().as_deref(), &bind_module_slug.get(),
-                                    ).is_none()
-                                >
-                                    {move || if editing_module_slug.get().is_some() {
-                                        modules_update_label.clone()
-                                    } else {
-                                        modules_save_label.clone()
                                     }}
                                 </Button>
                             </form>

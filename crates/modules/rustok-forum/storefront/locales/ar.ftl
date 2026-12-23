@@ -172,6 +172,7 @@ forum-categories-overviewEmptyHint = جرّب عبارة أخرى أو امسح 
 forum-categories-overviewBrowse = تصفح
 forum-categories-overviewTotalsHint = قد تشمل إجماليات التصنيفات مواضيع وردودًا غير مرئية لك.
 forum-thread-contents = في هذه المناقشة
+forum-thread-relatedTopics = مواضيع أخرى في هذه الفئة
 forum-thread-inReplyToPost = ردًا على المشاركة رقم { $number }
 forum-thread-jumpIncomplete = هناك ردود أخرى. استخدم «انتقل إلى النهاية» مرة أخرى للمتابعة.
 forum-thread-linkedReplyUnavailable = الرد المشار إليه غير متاح.

@@ -13,6 +13,7 @@ import { fetchEnabledModules } from "@/shared/api/modules";
 import { getRequestCspNonce } from "@/shared/security/nonce";
 import { fetchPublishedSectionHome, type StorefrontSection } from "../api/pages";
 import { PageBuilderContent } from "./page-builder-content";
+import { PublishedForumWorkspacePortal } from "./published-forum-workspace-portal";
 import { readForumWorkspacePlan } from "./forum-workspace-marker";
 import { readBlogEditorialPlan } from "./blog-editorial-marker-plan";
 import type { BlogEditorialRenderer } from "./blog-editorial-slots";
@@ -61,32 +62,35 @@ export async function PublishedSectionHome({
 }) {
   const forum = section === "FORUM" || section === "FORUM_CATEGORY" || section === "FORUM_TOPIC";
   const workspace = forum ? forumWorkspace : null;
-  if (!tenantSlug) return workspace ?? unavailable;
+  const allowForumParts = section === "FORUM" || section === "FORUM_CATEGORY";
+  const allowForumThreadParts = section === "FORUM_TOPIC";
+  const renderForum = (landing: ReactNode = null, artifactKey: string | null = null, allowPlacement = false) => (
+    <PublishedForumWorkspacePortal landing={landing} artifactKey={artifactKey} allowPlacement={allowPlacement}
+      allowParts={allowForumParts} allowThreadParts={allowForumThreadParts}>
+      <div lang={locale}>{workspace}</div>
+    </PublishedForumWorkspacePortal>
+  );
+  if (!tenantSlug) return workspace ? renderForum() : unavailable;
   try {
     const enabled = await fetchEnabledModules(tenantSlug);
     if (!sectionModules[section].every((slug) => enabled.includes(slug))) return null;
-    if (!enabled.includes("pages")) return workspace ?? fallback;
+    if (!enabled.includes("pages")) return workspace ? renderForum() : fallback;
     const landing = await fetchPublishedSectionHome(section, locale, tenantSlug);
-    if (!landing?.html.trim()) return workspace ?? fallback;
+    if (!landing?.html.trim()) return workspace ? renderForum() : fallback;
     const nonce = await getRequestCspNonce();
     const blogPlan = section === "BLOG" && blogEditorial ? readBlogEditorialPlan(landing.html) : null;
     const editorial = blogPlan?.slots.length ? blogEditorial?.(blogPlan) ?? null : null;
     const plan = workspace ? readForumWorkspacePlan(landing.html) : null;
-    const allowForumParts = section === "FORUM" || section === "FORUM_CATEGORY";
-    const allowForumThreadParts = section === "FORUM_TOPIC";
-    const placedForum = plan && (plan.workspace || (allowForumParts && (plan.categories || plan.topics)) ||
-      (allowForumThreadParts && (plan.opening || plan.replies || plan.outline || plan.tags))) ? workspace : null;
+    const placedForum = Boolean(plan && (plan.workspace || ((allowForumParts || allowForumThreadParts) && plan.breadcrumbs) || (allowForumParts && (plan.categories || plan.topics || plan.newTopic || plan.listingHeader || plan.feedFilters)) ||
+      (allowForumThreadParts && (plan.opening || plan.replies || plan.outline || plan.tags || plan.composer || plan.actions || plan.relatedTopics))));
     const content = (
       <PageBuilderContent
-        key={section === "SHOP" || editorial || placedForum ? landing.artifactHash : undefined}
+        key={section === "SHOP" || editorial ? landing.artifactHash : undefined}
         html={landing.html}
         css={landing.css}
         contentLocale={landing.locale}
         nonce={nonce}
         blogEditorial={editorial}
-        forumWorkspace={placedForum ? <div lang={locale}>{placedForum}</div> : null}
-        allowForumParts={allowForumParts}
-        allowForumThreadParts={allowForumThreadParts}
         className={editorial ? "mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8" : undefined}
         shopCatalog={section === "SHOP" && shopCatalog
           ? catalogSlots(landing.html, locale, shopCatalog)
@@ -94,9 +98,9 @@ export async function PublishedSectionHome({
       />
     );
     if (editorial) return <main>{content}</main>;
-    if (workspace) return <>{content}{placedForum ? null : workspace}</>;
+    if (workspace) return renderForum(content, landing.artifactHash, placedForum);
     return blogEditorial ? <>{content}{fallback}</> : content;
   } catch {
-    return workspace ?? unavailable;
+    return workspace ? renderForum() : unavailable;
   }
 }

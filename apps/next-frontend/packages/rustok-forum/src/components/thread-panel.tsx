@@ -20,6 +20,7 @@ import { AcceptedAnswerBadge } from './accepted-answer-badge';
 import { useTranslations } from '@rustok/next-fluent';
 import { threadPostTotal, type ThreadJump, type ThreadPostTarget } from './thread-navigation';
 import { useThreadNavigation } from './use-thread-navigation';
+import { useForumLayoutRevision } from '@/shared/ui/forum-layout-slots';
 import { SavedForumQuotes } from './saved-forum-quotes';
 
 interface ThreadPanelProps {
@@ -68,8 +69,9 @@ export function ThreadPanel({
   const forum = useTranslations('Forum');
   const { openReply } = useComposer();
   const memberCards = useContext(MemberCardContext);
+  const layoutKey = useForumLayoutRevision() ?? undefined;
   const navigation = useThreadNavigation({
-    scopeKey: topic?.id ?? '', replies,
+    scopeKey: topic?.id ?? '', replies, layoutKey,
     hasMore: hasMoreReplies, loadReplies: onNavigateReplies,
   });
 

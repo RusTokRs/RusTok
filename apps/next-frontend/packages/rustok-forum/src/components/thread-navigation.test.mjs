@@ -302,7 +302,7 @@ test('the reading rail tracks actual visible post roots and separates loaded cou
   assert.match(leptos, /window_event_listener\(ev::scroll/);
   assert.match(leptos, /scroll.remove\(\);\s+resize.remove\(\);/);
   assert.ok(leptos.includes(':scope > [data-forum-thread-replies] > [data-forum-reply-list] > article'));
-  assert.match(host, /let current_post = thread_reading_position\(posts_root, replies\)/);
+  assert.match(host, /let current_post =\s*thread_reading_position\(\s*posts_root,\s*opening_root,\s*replies_root,\s*replies,?\s*\)/);
   assert.match(host, /node_ref=thread_start data-thread-post-number="1"/);
   assert.match(host, /node_ref=node data-thread-post-number=post_number.to_string\(\)/);
 });

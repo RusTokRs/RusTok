@@ -173,9 +173,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test -p rustok-page-builder-admin --lib
 
+      - name: Check Forum layout slot contract
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-page-builder --features forum-layout-analysis --lib forum_workspace
+
       - name: Run Pages domain unit tests
         if: ${{ !cancelled() }}
         run: cargo test -p rustok-pages --lib
+
+      - name: Verify assigned Forum layouts after republish
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-pages --test selected_immutable_published_artifact_sqlite forum_assignment_revalidates_republished_artifact_without_changing_binding -- --exact
 
       - name: Run Pages integration unit tests
         if: ${{ !cancelled() }}

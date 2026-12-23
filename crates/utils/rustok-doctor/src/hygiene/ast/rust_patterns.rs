@@ -1,6 +1,7 @@
 use super::{AstFinding, Severity, is_test_item};
 
 mod blocking_helpers;
+mod client_builds;
 mod json_digest;
 mod json_size;
 mod linear_lookup;
@@ -36,6 +37,23 @@ use syn::{
 pub(in crate::hygiene) type EvidenceSpans =
     (proc_macro2::Span, proc_macro2::Span, proc_macro2::Span);
 
+fn root_import(tree: &syn::UseTree, module: &str, symbol: &str) -> bool {
+    let syn::UseTree::Path(path) = tree else {
+        return false;
+    };
+    if path.ident != module {
+        return false;
+    }
+    match &*path.tree {
+        syn::UseTree::Name(name) => name.ident == symbol,
+        syn::UseTree::Group(group) => group
+            .items
+            .iter()
+            .any(|item| matches!(item, syn::UseTree::Name(name) if name.ident == symbol)),
+        _ => false,
+    }
+}
+
 pub(super) fn scan_observed(
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
@@ -60,7 +78,17 @@ pub(super) fn scan_observed(
             "Review the executing thread and operation size; use tokio::fs or an appropriate blocking executor when needed. Preserve error, cleanup and cancellation semantics.",
         );
     }
-    report_defaulted_file_reads(&mut visitor, file, lines);
+    for line in client_builds::scan(file, lines) {
+        visitor.add(
+            line,
+            ANTI_SWALLOW,
+            "Configured HTTP Client Build Error Replaced by Default",
+            Severity::Medium,
+            "An explicitly configured reqwest client builder uses build().unwrap_or_default(). If construction fails and a default client is created instead, the requested timeout or redirect controls are lost without reporting the error.",
+            "Review the construction error and propagate it rather than silently replacing the configured client. Preserve timeout, redirect and initialization behavior; do not infer that construction has failed in production.",
+        );
+    }
+    report_defaulted_file_reads(&mut visitor, file, lines, false);
     for observation in blocking_helpers::scan(file, lines) {
         let (rule, name) = match observation.context {
             blocking_helpers::Context::Async => {
@@ -76,7 +104,8 @@ pub(super) fn scan_observed(
             "Move blocking work to an appropriate blocking executor or an explicit asynchronous cleanup path; review caller and cancellation semantics before changing behavior.",
         );
     }
-    for line in json_digest::scan(file, lines) {
+    let json = json_digest::scan(file, lines);
+    for line in json.direct_digests {
         visitor.add(
             line,
             RUST_INTERMEDIATE_COLLECT,
@@ -84,6 +113,82 @@ pub(super) fn scan_observed(
             Severity::Medium,
             "A qualified serde_json::to_vec result is immediately consumed by a SHA-256 digest at the visible return boundary. The encoded bytes are materialized even though only the digest is retained.",
             "Consider serializing the same value and JSON representation into a writer that updates SHA-256 incrementally, then finalize only after successful serialization. Verify byte-identical digests, error behavior and any canonical serialization/ordering contract. Keep a buffer if its bytes are independently required.",
+        );
+    }
+    for line in json.inline_stateful {
+        visitor.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "JSON Buffer Materialized Only for a SHA-256 Digest",
+            Severity::Medium,
+            "A qualified serde_json::to_vec result is passed directly to a fresh SHA-256 hasher's update, followed by finalization at the return boundary. The encoded bytes are materialized even though only the digest is retained.",
+            "Consider streaming the same serialization into the fresh hasher, preserving any domain prefix and finalizing only after successful serialization. Verify exact bytes, error behavior and the canonical digest contract.",
+        );
+    }
+    for line in json.named_digests {
+        visitor.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "JSON Buffer Materialized Only for a SHA-256 Digest",
+            Severity::Medium,
+            "A qualified serde_json::to_vec result has one modeled local use in a SHA-256 digest whose output is bound and formatted at the adjacent return boundary. The encoded bytes are materialized even though only the digest is retained.",
+            "Consider serializing the same value and JSON representation into a writer that updates SHA-256 incrementally, then finalize only after successful serialization. Verify byte-identical digests, error behavior and any canonical serialization/ordering contract.",
+        );
+    }
+    for line in json.local_digests {
+        visitor.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "JSON Buffer Materialized Only for a SHA-256 Digest",
+            Severity::Medium,
+            "A qualified serde_json::to_vec result has one modeled shared-borrow use in a private file-local helper whose body hashes and hex-encodes the bytes. The encoded bytes are materialized even though only the digest is retained.",
+            "Consider streaming the same serialization into the hasher rather than allocating the intermediate JSON bytes. Preserve exact digest formatting, serialized bytes, serialization error behavior and all other helper callers.",
+        );
+    }
+    for line in json.stateful {
+        visitor.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "JSON Buffer Materialized Only for a SHA-256 Digest",
+            Severity::Medium,
+            "A qualified serde_json::to_vec result has one modeled local use in a stateful SHA-256 update followed by digest finalization. The encoded bytes are materialized even though only the digest is retained.",
+            "Consider streaming the same serialization into the fresh hasher, preserving any domain prefix and finalizing only after successful serialization. Verify exact bytes, error behavior and the canonical digest contract.",
+        );
+    }
+    for line in json.fingerprints {
+        visitor.add(
+            line,
+            ANTI_SWALLOW,
+            "Serialization Failure Replaced by Ordinary Fingerprint",
+            Severity::Medium,
+            "A qualified serde_json::to_vec error is replaced with empty bytes, then the only modeled use borrows those bytes into an imported ProjectHash fingerprint returned as hex. If encoding fails, unrelated failed inputs receive the same ordinary fingerprint.",
+            "Review whether the concrete serialization can fail. Preserve the error or return an explicitly rejected fingerprint state; verify callers do not accept failed encodings as valid identities.",
+        );
+    }
+    for (line, encoding) in json.counts {
+        visitor.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "JSON Buffer Retained Only for a Checked Byte Count",
+            Severity::Medium,
+            match encoding {
+                json_size::Encoding::Vec => "A named serde_json::to_vec result is only read by len() before a checked u64 conversion. The buffer itself is not consumed.",
+                json_size::Encoding::String => "A named serde_json::to_string result is only read by len() before a checked u64 conversion. The encoded text itself is not consumed.",
+            },
+            "Review counting serialization through a writer. Preserve exact byte count, serialization failures and checked integer conversion errors.",
+        );
+    }
+    for (line, encoding) in json.cast_guards {
+        visitor.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "JSON Buffer Retained Only for a Size Guard",
+            Severity::Medium,
+            match encoding {
+                json_size::Encoding::Vec => "A named serde_json::to_vec buffer has one modeled len() use, cast to u64 for an adjacent returning field-limit guard. The encoded bytes are not otherwise consumed in the bounded visible scope.",
+                json_size::Encoding::String => "A named serde_json::to_string buffer has one modeled len() use, cast to u64 for an adjacent returning field-limit guard. The encoded text is not otherwise consumed in the bounded visible scope.",
+            },
+            "Review counting or limit-aware serialization through a writer instead of materializing the full document. Preserve serialization errors, integer conversion behavior, the exact byte rule and other validation behavior.",
         );
     }
     for line in stream_limits::imported_file_preflights(file, lines) {
@@ -116,7 +221,7 @@ pub(super) fn scan_build_io(
         source_lines: lines,
         ..RustPatternVisitor::default()
     };
-    report_defaulted_file_reads(&mut visitor, file, lines);
+    report_defaulted_file_reads(&mut visitor, file, lines, true);
     (visitor.findings, visitor.observations)
 }
 
@@ -124,14 +229,27 @@ fn report_defaulted_file_reads(
     visitor: &mut RustPatternVisitor<'_>,
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
+    trace_writes: bool,
 ) {
-    for line in blocking_helpers::defaulted_file_reads(file, lines) {
+    let observations = blocking_helpers::defaulted_file_reads(file, lines);
+    let writes = if trace_writes && lines.iter().any(|line| line.syntax.contains("write")) {
+        blocking_helpers::defaulted_write_origins(file, &observations).0
+    } else {
+        Vec::new()
+    };
+    for line in observations {
+        let mut message = "A standard filesystem read or read_to_string immediately uses unwrap_or_default(). Missing or unreadable input (and invalid UTF-8 in read_to_string) is indistinguishable from an empty file.".to_owned();
+        if let Some((_, sink)) = writes.iter().find(|(origin, _)| *origin == line) {
+            message = format!(
+                "{message} The same defaulted buffer reaches a standard filesystem write at line {sink}."
+            );
+        }
         visitor.add(
             line,
             RUST_IO_ERROR_DISCARDED,
             "Filesystem Read Error Replaced by Empty Data",
             Severity::Medium,
-            "A standard filesystem read or read_to_string immediately uses unwrap_or_default(). Missing or unreadable input (and invalid UTF-8 in read_to_string) is indistinguishable from an empty file.",
+            message,
             "Review whether absence alone permits empty content. Propagate other I/O errors or explicitly handle the expected error kind; do not publish an empty derived artifact on a failed required read.",
         );
     }
@@ -1707,6 +1825,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         {
             self.report_blocking_task_cancellation(item.span().start().line);
         }
+        if let Some(line) = discarded_directory_entries(item) {
+            self.add(
+                line,
+                RUST_IO_ERROR_DISCARDED,
+                "Directory Iteration Errors Filtered Out",
+                Severity::Medium,
+                "A qualified std::fs::read_dir iterator passes entries through filter_map(Result::ok). A successful directory open does not guarantee every entry can be read; per-entry errors are silently removed from the resulting inventory.",
+                "Review whether the caller requires a complete inventory. Propagate per-entry errors or explicitly record expected best-effort skips; preserve ordering and downstream selection semantics.",
+            );
+        }
         if method == "ok"
             && item.args.is_empty()
             && item.turbofish.is_none()
@@ -3141,6 +3269,59 @@ fn blocking_filesystem_path(path: &Path) -> bool {
             "std::fs::canonicalize",
         ],
     )
+}
+
+// Historical runtime layout inventory: even after read_dir itself
+// succeeds, each iterator item is Result<DirEntry>. Only an explicit
+// standard constructor with immediate propagation and Result::ok is
+// attributed; generic iterator adapters and aliases are not inferred.
+fn discarded_directory_entries(call: &ExprMethodCall) -> Option<usize> {
+    if call.method != "filter_map"
+        || !call.attrs.is_empty()
+        || call.turbofish.is_some()
+        || call.args.len() != 1
+    {
+        return None;
+    }
+    let Expr::Path(mapper) = strip_parens(call.args.first()?) else {
+        return None;
+    };
+    if !mapper.attrs.is_empty()
+        || mapper.qself.is_some()
+        || !path_matches(
+            &mapper.path,
+            &[
+                "Result::ok",
+                "std::result::Result::ok",
+                "core::result::Result::ok",
+            ],
+        )
+        || !mapper
+            .path
+            .segments
+            .iter()
+            .all(|segment| segment.arguments.is_empty())
+    {
+        return None;
+    }
+    let Expr::Try(open) = strip_parens(&call.receiver) else {
+        return None;
+    };
+    if !open.attrs.is_empty() {
+        return None;
+    }
+    let read = match strip_parens(&open.expr) {
+        Expr::MethodCall(mapped)
+            if mapped.method == "map_err"
+                && mapped.attrs.is_empty()
+                && mapped.turbofish.is_none()
+                && mapped.args.len() == 1 =>
+        {
+            strip_parens(&mapped.receiver)
+        }
+        expression => expression,
+    };
+    single_argument_call(read, &["std::fs::read_dir"]).then(|| read.span().start().line)
 }
 
 fn qualified_fallible_io(expression: &Expr) -> bool {

@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useForumLayoutSlots } from '@/shared/ui/forum-layout-slots';
+import { ForumBreadcrumbs } from './forum-breadcrumbs';
+import { useForumLayoutRevision, useForumLayoutSlots } from '@/shared/ui/forum-layout-slots';
 import Link from '@/shared/locale/shopper-navigation';
 import { useStorefrontAuth } from '@/shared/lib/auth-session';
 import { TopicTags } from './topic-tags';
@@ -12,7 +13,7 @@ import { TopicSolutionLink } from './topic-solution-link';
 import { ThreadParentLink } from './thread-parent-link';
 import { AcceptedAnswerBadge } from './accepted-answer-badge';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
-import { forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumReplyHref, forumTopicShareHref } from './category-route';
+import { forumBreadcrumbTrail, forumDiscussionReturnHref, forumRelatedTopics, forumReplyHref, forumTopicShareHref } from './category-route';
 import type { TopicFilterTab } from './topic-feed-selection';
 import { forumThreadActiveAnchor, forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
 import {
@@ -31,6 +32,7 @@ import type {
   ForumMemberCard,
   ForumReplyDetail,
   ForumTopicDetail,
+  ForumTopicListItem,
 } from '../api/forum';
 import {
   changeForumTopicSolution,
@@ -38,6 +40,7 @@ import {
   fetchAllStorefrontCategories,
   fetchStorefrontReplies,
   fetchStorefrontTopic,
+  fetchStorefrontTopics,
   markForumTopicRead,
 } from '../api/forum';
 import { AuthorBadge, MemberCardProvider } from './member-card';
@@ -91,7 +94,8 @@ function TopicDetailContent({
 }: TopicDetailViewProps) {
   const forum = useTranslations('Forum');
   const slots = useForumLayoutSlots();
-  const layoutKey = JSON.stringify([Boolean(slots.opening), Boolean(slots.replies), Boolean(slots.outline)]);
+  const layoutRevision = useForumLayoutRevision();
+  const layoutKey = JSON.stringify([layoutRevision, Boolean(slots.opening), Boolean(slots.replies), Boolean(slots.outline)]);
   const { openReply } = useComposer();
   const auth = useForumAuth(tenantSlug);
   const hostAuth = useStorefrontAuth();
@@ -150,6 +154,28 @@ function TopicDetailContent({
   }, []);
   const contentKeyRef = useRef(contentKey);
   contentKeyRef.current = contentKey;
+
+  // Optional suggestions are scoped to the actual admitted topic and viewer.
+  // Loading or a failed category feed must not hide the otherwise readable thread.
+  const confirmedTopic = content?.key === contentKey ? content.topic : null;
+  const relatedKey = auth && confirmedTopic ? JSON.stringify([contentKey, confirmedTopic.categoryId]) : null;
+  const relatedKeyRef = useRef(relatedKey);
+  relatedKeyRef.current = relatedKey;
+  const [relatedPage, setRelatedPage] = useState<{ key: string; items: ForumTopicListItem[] } | null>(null);
+  useEffect(() => {
+    if (!relatedKey || !confirmedTopic) return;
+    let cancelled = false;
+    setRelatedPage(null);
+    void fetchStorefrontTopics({
+      tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+      token: token || undefined, locale, categoryId: confirmedTopic.categoryId,
+    }).then(({ items }) => {
+      if (!cancelled && relatedKeyRef.current === relatedKey) setRelatedPage({ key: relatedKey, items });
+    }).catch(() => {
+      // This optional read must never turn into a thread error or expose an old page.
+    });
+    return () => { cancelled = true; };
+  }, [confirmedTopic, relatedKey, tenantId, tenantSlug, token, locale]);
 
   async function changeSolution(replyId: string, clear: boolean) {
     if (!token || !topic?.canManageSolution || !hostAuth.isCurrent() ||
@@ -414,10 +440,6 @@ function TopicDetailContent({
   const discussionHref = forumDiscussionReturnHref(
     indexHref, categories, { ...categoryFilters, category: feedCategory }, returnHref,
   );
-  const { current: category, ancestors } = forumCategoryContext(categories, topic?.categoryId ?? null);
-  const categoryLink = (target: ForumCategoryListItem) => forumCategoryLink(
-    target, indexHref, categoryFilters?.tag, categoryFilters?.search, categoryFilters?.tab,
-  );
 
   if (!topic && (auth === null || loading)) {
     return (
@@ -461,7 +483,22 @@ function TopicDetailContent({
     );
   }
 
+  const breadcrumbTrail = (
+    <ForumBreadcrumbs label={forum('categories')}
+      back={{ href: discussionHref, label: forum('backToDiscussions') }}
+      items={forumBreadcrumbTrail(indexHref, forum('forumIndex'), categories, topic.categoryId, categoryFilters ?? {}, topic)} />
+  );
   const canReply = canReplyToTopic(topic);
+  const replyComposer = (
+    <Composer
+      tenantId={tenantId ?? undefined}
+      tenantSlug={tenantSlug ?? undefined}
+      locale={locale}
+      categories={categories}
+      onSubmitted={loadData}
+      inlineReplyTopic={slots.composer ? (canReply && token ? { id: topic.id, title: topic.title } : null) : undefined}
+    />
+  );
   const canManageSolution = Boolean(token && topic.canManageSolution);
   const solutionOverride = currentSolutionChange?.solutionId;
   const solutionReplyId = solutionOverride === undefined ? topic.solutionReplyId : solutionOverride;
@@ -473,6 +510,49 @@ function TopicDetailContent({
   );
   const showTimeline = replies.length > 0 || Boolean(repliesCursor) ||
     navigation.pendingPost !== undefined || navigation.postUnavailable;
+
+  const topicActions = (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        onClick={handleShare}
+        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1 text-xs font-medium text-muted-foreground shadow-xs transition hover:bg-muted hover:text-foreground"
+      >
+        <Share2 className="h-3.5 w-3.5" />
+        <span aria-live="polite">{copiedLink ? forum('copiedLink') : forum('share')}</span>
+      </button>
+      {canReply && (
+        <button
+          type="button"
+          onClick={() => openReply({ topicId: topic.id, topicTitle: topic.title })}
+          className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
+        >
+          <MessageSquare className="h-3.5 w-3.5" />
+          {forum('reply')}
+        </button>
+      )}
+    </div>
+  );
+
+  const related = forumRelatedTopics(
+    relatedPage?.key === relatedKey ? relatedPage.items : [],
+    topic, { ...categoryFilters, category: feedCategory },
+  );
+  const relatedBlock = related.length > 0 ? (
+    <section aria-label={forum('relatedTopics')} className="min-w-0 space-y-3 rounded-[1.75rem] border border-border bg-card p-4 sm:p-6">
+      <h2 className="text-lg font-semibold text-card-foreground">{forum('relatedTopics')}</h2>
+      <ul className="divide-y divide-border">
+        {related.map(({ topic: other, href }) => (
+          <li key={other.id}>
+            <Link href={href} prefetch={false} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-3 text-sm hover:text-primary">
+              <bdi lang={other.effectiveLocale} dir="auto" className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{other.title}</bdi>
+              <span className="shrink-0 text-xs text-muted-foreground">{other.replyCount} {forum('replies')}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ) : null;
 
   const hasInlinePosts = !slots.opening || !slots.replies;
   const outlineBlock = (
@@ -756,57 +836,9 @@ function TopicDetailContent({
         )}
         {/* Discourse/NodeBB Breadcrumbs & Header Navigation */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/60 pb-4">
-          <nav aria-label={forum('categories')} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <Link
-              href={discussionHref}
-              className="inline-flex items-center gap-1.5 font-medium transition hover:text-foreground"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              {forum('backToDiscussions')}
-            </Link>
-            <span>/</span>
-            {ancestors.map(parent => (
-              <React.Fragment key={parent.id}>
-                <Link href={categoryLink(parent)} className="hover:underline">{parent.name}</Link>
-                <span aria-hidden="true">/</span>
-              </React.Fragment>
-            ))}
-            {category ? (
-              <Link
-                href={categoryLink(category)}
-                className="font-medium text-foreground transition hover:underline"
-              >
-                {category.name}
-              </Link>
-            ) : (
-              <span>{forum('discussions')}</span>
-            )}
-            <span>/</span>
-            <span className="max-w-xs truncate font-semibold text-foreground sm:max-w-md">
-              {topic.title}
-            </span>
-          </nav>
+          {slots.breadcrumbs ? createPortal(<div lang={locale}>{breadcrumbTrail}</div>, slots.breadcrumbs) : breadcrumbTrail}
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleShare}
-              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1 text-xs font-medium text-muted-foreground shadow-xs transition hover:bg-muted hover:text-foreground"
-            >
-              <Share2 className="h-3.5 w-3.5" />
-              {copiedLink ? forum('copiedLink') : forum('share')}
-            </button>
-            {canReply && (
-              <button
-                type="button"
-                onClick={() => openReply({ topicId: topic.id, topicTitle: topic.title })}
-                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
-              >
-                <MessageSquare className="h-3.5 w-3.5" />
-                {forum('reply')}
-              </button>
-            )}
-          </div>
+          {slots.actions ? createPortal(<div lang={locale}>{topicActions}</div>, slots.actions) : topicActions}
         </div>
 
         {/* Main Thread Content & Timeline Scroller */}
@@ -820,14 +852,9 @@ function TopicDetailContent({
           </div>
         </div>
 
-        {/* Global Floating Composer Drawer and Tooltip */}
-        <Composer
-          tenantId={tenantId ?? undefined}
-          tenantSlug={tenantSlug ?? undefined}
-          locale={locale}
-          categories={categories}
-          onSubmitted={loadData}
-        />
+        {/* Move the one route-owned composer, not its state or submission path. */}
+        {slots.composer ? createPortal(<div lang={locale}>{replyComposer}</div>, slots.composer) : replyComposer}
+        {relatedBlock && (slots.relatedTopics ? createPortal(<div lang={locale}>{relatedBlock}</div>, slots.relatedTopics) : relatedBlock)}
         <QuoteTooltip key={JSON.stringify([topic.id, locale])} tenantId={tenantId ?? undefined} tenantSlug={tenantSlug ?? undefined}
           replyTopic={canReply ? { id: topic.id, title: topic.title } : null} />
       </div>

@@ -107,7 +107,7 @@ pub(super) async fn buyer_scope(operation: &'static str) -> Result<BuyerScope, S
     {
         return Err(ServerFnError::new("Cart request context is unavailable"));
     }
-    rustok_commerce::admit_storefront_cart_request(host.db(), Some(&host), tenant.id, &request)
+    rustok_commerce::admit_storefront_cart_request(Some(&host), tenant.id, &request)
         .await
         .map_err(port_error)?;
     let customer_id =

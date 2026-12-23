@@ -733,6 +733,7 @@ struct Spec<'ast> {
 
 struct Discovery<'ast> {
     roots: Vec<Spec<'ast>>,
+    selected_top_level: Option<BTreeSet<*const Block>>,
     #[cfg(test)]
     parent: Option<usize>,
     remaining: usize,
@@ -773,6 +774,12 @@ impl<'ast> Discovery<'ast> {
 
     fn root(&mut self, kind: RootKind, _origin: Span, body: Body<'ast>) {
         self.nested(|this| {
+            if let Some(selected) = &this.selected_top_level
+                && !matches!(body, Body::Function(_, block)
+                    if selected.contains(&std::ptr::from_ref(block)))
+            {
+                return;
+            }
             #[cfg(test)]
             let previous = this.parent;
             #[cfg(test)]
@@ -786,6 +793,12 @@ impl<'ast> Discovery<'ast> {
                 optional: this.optional,
                 body,
             });
+            // The selected query only admits file-level function/method
+            // identities. Binding analysis of each selected root still
+            // visits its body with ordinary local limits and opaque effects.
+            if this.selected_top_level.is_some() {
+                return;
+            }
             #[cfg(test)]
             {
                 this.parent = Some(index);
@@ -821,7 +834,9 @@ impl<'ast> Visit<'ast> for Discovery<'ast> {
                     Body::Expression(&value.expr),
                 ),
                 syn::Item::Mod(value) => {
-                    if matches!(value.ident.to_string().as_str(), "test" | "tests") {
+                    if this.selected_top_level.is_some()
+                        || matches!(value.ident.to_string().as_str(), "test" | "tests")
+                    {
                         return;
                     }
                     if let Some((_, items)) = &value.content {
@@ -965,8 +980,34 @@ impl<'ast> FileAnalysis<'ast> {
     }
 
     fn bounded(file: &'ast syn::File, limits: Limits, work: usize) -> Self {
+        Self::bounded_selected(file, limits, work, None)
+    }
+
+    // Selected consumers admit exact file-level functions or methods of
+    // file-level impl/trait items. Skip unrelated bodies and inline modules,
+    // but preserve their enclosing cfg/test context for the selected roots.
+    pub(super) fn selected_top_level_functions(
+        file: &'ast syn::File,
+        limits: Limits,
+        blocks: &[&syn::Block],
+    ) -> Self {
+        Self::bounded_selected(file, limits, MAX_FILE_WORK, Some(blocks))
+    }
+
+    fn bounded_selected(
+        file: &'ast syn::File,
+        limits: Limits,
+        work: usize,
+        selected_top_level: Option<&[&syn::Block]>,
+    ) -> Self {
         let mut discovery = Discovery {
             roots: Vec::new(),
+            selected_top_level: selected_top_level.map(|blocks| {
+                blocks
+                    .iter()
+                    .map(|block| std::ptr::from_ref(*block))
+                    .collect()
+            }),
             #[cfg(test)]
             parent: None,
             remaining: work,
@@ -1387,11 +1428,84 @@ trait Contract {
     }
 
     #[test]
+    fn selected_function_analysis_preserves_cfg_context_and_identity() {
+        let file = syn::parse_file(
+            r#"fn ignored() { let x = a(); let deferred = || x; }
+#[cfg(feature = "extra")]
+impl Owner { fn selected(&self) { let bytes = a(); sink(bytes); } }
+#[cfg(test)]
+fn excluded() {}"#,
+        )
+        .unwrap();
+        let syn::Item::Impl(owner) = &file.items[1] else {
+            panic!("impl");
+        };
+        let syn::ImplItem::Fn(method) = &owner.items[0] else {
+            panic!("method");
+        };
+        let syn::Item::Fn(test) = &file.items[2] else {
+            panic!("test");
+        };
+        let clone = method.block.clone();
+        let analysis = FileAnalysis::selected_top_level_functions(
+            &file,
+            Limits::default(),
+            &[&method.block, &test.block, &clone],
+        );
+        assert_eq!(analysis.incomplete, None);
+        assert_eq!(analysis.roots.len(), 1);
+        let selected = &analysis.roots[0];
+        assert!(selected.optional);
+        assert!(
+            matches!(selected.body, Body::Function(_, body) if std::ptr::eq(body, &method.block))
+        );
+        assert!(selected.result.is_ok());
+    }
+
+    #[test]
+    fn selected_top_level_analysis_does_not_spend_depth_on_unrelated_roots() {
+        let file = syn::parse_file(
+            "fn ignored() { let nested = { { { { { { { { 0 } } } } } } } }; } fn selected() {}",
+        )
+        .unwrap();
+        let mut limits = Limits::default();
+        limits.nesting = 8;
+        assert_eq!(
+            FileAnalysis::analyze(&file, limits).incomplete,
+            Some(Limit::Nesting)
+        );
+        let syn::Item::Fn(selected) = &file.items[1] else {
+            panic!("selected function");
+        };
+        let analysis =
+            FileAnalysis::selected_top_level_functions(&file, limits, &[&selected.block]);
+        assert_eq!(analysis.incomplete, None);
+        assert_eq!(analysis.roots.len(), 1);
+        assert!(analysis.roots[0].result.is_ok());
+        assert!(matches!(analysis.roots[0].body, Body::Function(_, block)
+            if std::ptr::eq(block, selected.block.as_ref())));
+        let syn::Item::Fn(deep) = &file.items[0] else {
+            panic!("deep function");
+        };
+        // If the deep root itself is selected, its ordinary local limit
+        // still applies and does not poison independent later roots.
+        let both = FileAnalysis::selected_top_level_functions(
+            &file,
+            limits,
+            &[&deep.block, &selected.block],
+        );
+        assert_eq!(both.roots.len(), 2);
+        assert!(matches!(&both.roots[0].result, Err(Limit::Nesting)));
+        assert!(both.roots[1].result.is_ok());
+    }
+
+    #[test]
     fn aggregate_budget_preserves_completed_roots_and_marks_incomplete_work() {
         let file =
             syn::parse_file("fn first() {} fn second() { let (a, b, c) = (1, 2, 3); }").unwrap();
         let mut discovery = Discovery {
             roots: Vec::new(),
+            selected_top_level: None,
             parent: None,
             remaining: 1000,
             depth: 0,

@@ -37,6 +37,13 @@ admission or Auth context from a different tenant before deriving OAuth routing
 facts. Channel does not resolve credentials, issue tokens, manage tenant
 membership, or own the tenant lifecycle. Multiple sales/delivery channels can
 coexist in a single-tenant installation without any additional tenant setup.
+The existing tenant UUID is a platform storage namespace, not a Channel
+domain dependency or a requirement to configure multi-user mode. Channel's
+target, module-binding, OAuth-binding and rule mutations receive the namespace
+already admitted by their caller. The owner locks that exact parent in the
+write transaction and never re-discovers its namespace from a mutable ID.
+Legacy unscoped methods are for trusted internal compatibility only. Missing
+and foreign rule action IDs are indistinguishable.
 
 ## Responsibilities
 
@@ -59,7 +66,7 @@ coexist in a single-tenant installation without any additional tenant setup.
   same query inside its shared transaction.
 - The selected `rustok-distribution` bridge publishes the non-localized `rustok-channel::sales_channel@1` schema and one bounded source. Replay enumeration uses stable `channel_id` ordering and returns live upserts or retained hard-delete mutations from the same source identity; `index_revision` is used only as generic mutation `source_version`. The canonical Product graph separately consumes the tenant identity generation as a freshness watermark for Product-to-SalesChannel resolution.
 - Ship the module-owned Leptos admin UI package for channel management.
-- Expose `ChannelReadPort` / `channel.read_projection` as the FBA provider boundary for channel/default/host-target read projections, with deadline-aware read semantics and no-compile executable fallback smoke evidence until executable runtime smoke is available.
+- Expose `ChannelReadPort` / `channel.read_projection` as the FBA provider boundary for channel/default/host-target read projections, with nonzero read deadlines capped at 30 seconds and validation of channel, child, and optional translation identities. Full-detail reads are internal host-admitted projections, not public directories. No-compile executable fallback smoke evidence remains until executable runtime smoke is available.
 
 ## Scope
 
@@ -422,11 +429,56 @@ the Channel runtime. The PostgreSQL fixture requires a disposable
 `ChannelHomepageReadPort` in `rustok-channel-ports` returns the page ID and
 whether publication may fall back to the tenant language. The owner resolves the
 exact active tenant/channel ID and slug, locale, slot and optional Web override.
+A supplied Web domain must still be attached; an unknown or removed target
+does not inherit shared or legacy homepage settings. All Web routing reads
+reject stale or incomplete target identities, while channel-only reads and
+currently attached non-Web targets inherit the Channel's routing.
+Removing a target or changing its target kind retires its per-target homepage
+and routing overrides within the same Channel transaction, bumps the profile
+revision and publishes the resulting index revision when configured. Renaming
+a domain while keeping the same Web target preserves its overrides for the
+new domain, not the old one. Profile edits remove previously orphaned entries
+before applying bounds. Shared/legacy assignments and unrelated settings
+are preserved; the exact persisted settings are verified before publishing.
 A tenant with inactive Channel records still has channels and does not qualify
 for pre-channel settings. Pages owns publication and visibility checks.
 
-`StoredChannelAdmissionPort` reads an explicit persisted selector and a bounded
-set of requested module bindings in one owner query. Its response contains only
-the canonical slug and the admission result, not settings, targets or OAuth
-bindings. It never reselects a missing or retired channel and does not replace
-tenant module policy or hold a lock across later checkout operations.
+Saved checkout uses the same `ActiveChannelSelectionPort` as other exact
+identity reads. An explicitly persisted selector is never replaced with the
+page or default Channel. The result binds tenant, UUID and canonical slug;
+Commerce validates all three and separately consumes the effective module
+policy, without holding a lock across checkout owner transactions.
+
+### Retiring Channel module availability
+
+Module Manager controls platform installation/activation. Tenant controls
+tenant-local module availability. Channel identifies a delivery surface and
+its frontend connections; it is not a second module control plane.
+
+Apply `m20261224_000024_retire_channel_module_bindings` before starting the
+new runtime. This migration takes the old binding-table write lock, refuses
+to proceed if any row explicitly disables a module or contains nonempty or
+invalid settings, and then prevents new INSERT/UPDATE operations. It never
+auto-enables a disabled surface, changes tenant module intent, or discards
+historical records. Existing neutral rows and ordinary Channel cascade deletes
+remain valid until the consumer/schema cleanup. An older API cannot reintroduce
+a denial during a rolling update.
+
+For an existing database review affected rows first (PostgreSQL):
+
+```sql
+SELECT c.tenant_id, c.id AS channel_id, c.slug, b.module_slug, b.is_enabled
+FROM channel_module_bindings b JOIN channels c ON c.id = b.channel_id
+WHERE b.is_enabled IS NOT TRUE OR b.settings IS DISTINCT FROM '{}'::jsonb;
+```
+
+Migrate intended restrictions to tenant module policy or the content/product
+owner's channel distribution policy before explicitly resolving these records.
+The migration intentionally fails closed until that review is done. No module
+must be granted or disabled tenant-wide automatically by this migration.
+
+Artifact serving no longer requires explicit positive Channel module bindings:
+its effective module policy resolves from Module Manager, tenant intent, and
+operational maintenance. Request Channel identity and generation remain fenced
+for artifact execution; unresolved legacy state blocks the transition rather
+than silently exposing content.

@@ -138,7 +138,7 @@ impl CheckoutOrderStageExecutor {
 
     pub(crate) fn with_stored_channel_admission(
         mut self,
-        owner: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+        owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {
         self.inventory_executor = self
             .inventory_executor

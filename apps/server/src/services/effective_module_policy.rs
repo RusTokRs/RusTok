@@ -6,8 +6,7 @@ use rustok_api::module_policy::ModuleDocumentPolicyProjection;
 use rustok_core::ModuleRegistry;
 use rustok_modules::{
     EffectivePolicyCacheIdentity, ModuleControlPlane, ModuleEffectivePolicy,
-    ModuleEffectivePolicyCache, ModuleEffectivePolicyChannelInput,
-    ModuleEffectivePolicyMaintenanceInput, ModuleEffectivePolicyReader,
+    ModuleEffectivePolicyCache, ModuleEffectivePolicyMaintenanceInput, ModuleEffectivePolicyReader,
     ModuleEffectivePolicyReaderError, ModuleLifecycleDbWriterError,
     ModulePolicyRevisionCursorState, SharedModuleEffectivePolicyReader,
     SharedStaticModuleLifecycleReader, StaticModuleLifecycleReader,
@@ -693,7 +692,6 @@ impl EffectiveModulePolicyService {
         registry: &ModuleRegistry,
         tenant_id: uuid::Uuid,
         supported_payload_kinds: &[rustok_modules::ArtifactPayloadKind],
-        channel: Option<ModuleEffectivePolicyChannelInput>,
         maintenance: ModuleEffectivePolicyMaintenanceInput,
     ) -> Result<
         (
@@ -712,7 +710,6 @@ impl EffectiveModulePolicyService {
             .artifact_serving_policy_for_context(
                 tenant_id,
                 supported_payload_kinds,
-                channel,
                 Some(maintenance),
             )
             .await
@@ -756,44 +753,6 @@ impl EffectiveModulePolicyService {
     /// Explicitly invalidates the cached policy for a tenant.
     pub fn invalidate_tenant(cache: &ModuleEffectivePolicyCache, tenant_id: uuid::Uuid) -> bool {
         cache.invalidate_tenant(tenant_id)
-    }
-
-    /// Resolves module availability from a channel-owner snapshot. Channel
-    /// resolution remains in `rustok-channel`; the active package co-requisite
-    /// contract is supplied to the canonical modules-owner decision.
-    pub async fn resolve_for_channel(
-        db: &DatabaseConnection,
-        registry: &ModuleRegistry,
-        tenant_id: uuid::Uuid,
-        channel: ModuleEffectivePolicyChannelInput,
-    ) -> Result<ModuleEffectivePolicy, PlatformCompositionError> {
-        let manifest = PlatformCompositionService::active_manifest(db).await?;
-        let co_requisites = ManifestManager::module_policy_corequisites(&manifest)?;
-        ModuleControlPlane::new(db.clone())
-            .lifecycle(registry, manifest.settings.default_enabled)
-            .with_corequisites(co_requisites)
-            .effective_policy_for_channel(tenant_id, channel)
-            .await
-            .map_err(map_effective_policy_error)
-    }
-
-    /// Forwards channel and maintenance owner inputs plus the active package
-    /// co-requisite contract into one canonical modules-owner decision.
-    pub async fn resolve_for_context(
-        db: &DatabaseConnection,
-        registry: &ModuleRegistry,
-        tenant_id: uuid::Uuid,
-        channel: Option<ModuleEffectivePolicyChannelInput>,
-        maintenance: Option<ModuleEffectivePolicyMaintenanceInput>,
-    ) -> Result<ModuleEffectivePolicy, PlatformCompositionError> {
-        let manifest = PlatformCompositionService::active_manifest(db).await?;
-        let co_requisites = ManifestManager::module_policy_corequisites(&manifest)?;
-        ModuleControlPlane::new(db.clone())
-            .lifecycle(registry, manifest.settings.default_enabled)
-            .with_corequisites(co_requisites)
-            .effective_policy_for_context(tenant_id, channel, maintenance)
-            .await
-            .map_err(map_effective_policy_error)
     }
 
     pub async fn list_enabled(

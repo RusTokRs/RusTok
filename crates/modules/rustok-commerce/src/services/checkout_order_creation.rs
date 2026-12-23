@@ -88,7 +88,7 @@ impl CheckoutOrderCreationError {
 }
 
 pub struct CheckoutOrderCreationExecutor {
-    stored_channel_admission: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+    stored_channel_admission: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     order_service: OrderService,
     order_identity_port: Arc<dyn CheckoutOrderIdentityPort>,
     operation_journal: CheckoutOperationJournal,
@@ -104,7 +104,7 @@ impl CheckoutOrderCreationExecutor {
     ) -> Self {
         Self {
             stored_channel_admission: Some(
-                rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+                rustok_channel::ports::in_process_active_selection_port(db.clone()),
             ),
             order_service: OrderService::new(db.clone(), event_bus.clone()),
             order_identity_port: in_process_checkout_order_identity_port(db.clone()),
@@ -120,7 +120,7 @@ impl CheckoutOrderCreationExecutor {
 
     pub(crate) fn with_stored_channel_admission(
         mut self,
-        owner: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+        owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {
         self.stored_channel_admission = owner;
         self

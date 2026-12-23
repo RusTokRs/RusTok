@@ -709,7 +709,7 @@ test("category and topic markers are independent of the workspace marker", () =>
   assert.deepEqual(readForumWorkspacePlan(
     '<div data-rustok-forum-workspace="categories-v1"></div>' +
     '<div data-rustok-forum-workspace="topics-v1"></div>'
-  ), { workspace: false, categories: true, topics: true, opening: false, replies: false, outline: false, tags: false });
+  ), { workspace: false, categories: true, topics: true, opening: false, replies: false, outline: false, tags: false, composer: false, breadcrumbs: false, actions: false, newTopic: false, listingHeader: false, feedFilters: false, relatedTopics: false });
 });
 
 test("topic opening, replies and outline markers work without a workspace marker", () => {
@@ -718,11 +718,47 @@ test("topic opening, replies and outline markers work without a workspace marker
     '<div data-rustok-forum-workspace="replies-v1"></div>' +
     '<div data-rustok-forum-workspace="outline-v1"></div>' +
     '<div data-rustok-forum-workspace="tags-v1"></div>'
-  ), { workspace: false, categories: false, topics: false, opening: true, replies: true, outline: true, tags: true });
+  ), { workspace: false, categories: false, topics: false, opening: true, replies: true, outline: true, tags: true, composer: false, breadcrumbs: false, actions: false, newTopic: false, listingHeader: false, feedFilters: false, relatedTopics: false });
 });
 
 test("a tag-only assignment retains the route-owned workspace", () => {
   const plan = readForumWorkspacePlan('<div data-rustok-forum-workspace="tags-v1"></div>');
   assert.equal(plan.tags, true);
   assert.equal(plan.workspace, false);
+});
+
+test("composer-only assignment admits just the route-owned reply form", () => {
+  const plan = readForumWorkspacePlan('<div data-rustok-forum-workspace="composer-v1"></div>');
+  assert.equal(plan.composer, true);
+  assert.equal(plan.workspace, false);
+  assert.equal(readForumWorkspacePlan('<div data-rustok-forum-workspace="composer-v1">occupied</div>').composer, false);
+});
+
+test("breadcrumbs-only layout is admitted without a workspace marker", () => {
+  const plan = readForumWorkspacePlan('<div data-rustok-forum-workspace="breadcrumbs-v1"></div>');
+  assert.equal(plan.breadcrumbs, true);
+  assert.equal(plan.workspace, false);
+  assert.equal(readForumWorkspacePlan('<div data-rustok-forum-workspace="breadcrumbs-v1">occupied</div>').breadcrumbs, false);
+});
+
+test("a topic actions-only layout can mount the existing owner workspace", () => {
+  const plan = readForumWorkspacePlan('<div data-rustok-forum-workspace="actions-v1"></div>');
+  assert.equal(plan.actions, true);
+  assert.equal(plan.workspace, false);
+  assert.equal(readForumWorkspacePlan('<div data-rustok-forum-workspace="actions-v1">occupied</div>').actions, false);
+});
+
+test("all eleven independently placed Forum markers survive the public HTML parser", () => {
+  const markers = {
+    workspace: "v1", categories: "categories-v1", topics: "topics-v1",
+    opening: "opening-v1", replies: "replies-v1", outline: "outline-v1",
+    tags: "tags-v1", composer: "composer-v1", breadcrumbs: "breadcrumbs-v1", actions: "actions-v1", newTopic: "new-topic-v1", listingHeader: "listing-header-v1", feedFilters: "feed-filters-v1", relatedTopics: "related-topics-v1",
+  };
+  for (const [key, marker] of Object.entries(markers)) {
+    const markup = `<div data-rustok-forum-workspace="${marker}"> <!-- empty --> </div>`;
+    const plan = readForumWorkspacePlan(markup);
+    assert.deepEqual(Object.keys(plan).filter(k => plan[k]), [key]);
+    assert.equal(readForumWorkspacePlan(`<template>${markup}</template>`)[key], false);
+    assert.equal(readForumWorkspacePlan(`<div data-rustok-forum-workspace="${marker}">occupied</div>`)[key], false);
+  }
 });

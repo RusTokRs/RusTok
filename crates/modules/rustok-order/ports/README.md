@@ -25,4 +25,9 @@ For AI enrichment, `TenantOrderStatusReadPort` exposes only the read-only status
 projection. The owner requires a current tenant-wide Order read grant and an
 authenticated user. Own-row grants never admit this port. The caller's
 authenticated permission snapshot narrows, but never replaces, persisted
-RBAC authority. This is not the checkout execution contract.
+RBAC authority. Because this port does not transport authenticated original
+role scope, the admitted permission ceiling must include an explicit Order
+staff capability (such as `orders:manage`); a plain `orders:read` grant
+cannot be widened by a subsequent promotion or by an AI agent role label.
+The live RBAC scope is checked before and after the projection. This is
+not a commit-time mutation fence or the checkout execution contract.

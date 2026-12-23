@@ -825,7 +825,7 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
             rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
         );
     let host = rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(
-        rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+        rustok_channel::ports::in_process_active_selection_port(db.clone()),
     );
     let native_failing_host = host
         .clone()

@@ -27,9 +27,18 @@ Both transports resolve permission ownership and the routed tenant's module
 policy through the same uncached host adapter. A policy lookup failure is a read error,
 not evidence that any module is enabled or disabled. A standalone GraphQL host
 without module composition can still omit that adapter. Composed ownership
-includes the legacy typed resource reservations for absent built-in modules.
-This is a read-only compatibility projection, never an inferred grant,
-and preserves the persisted vocabulary. Content's orchestration references
+includes reserved typed resource ownership for built-in modules, even if
+another module consumes and declares the same permission. Brand, Pricing,
+Bundles and Relations cannot become the owner of Product grants; marketplace
+consumers cannot become the owner of Order grants. This holds when the
+true owner is absent or disabled as well as when it is present. The existing
+independent Pages, Docs and Page Builder hosts intentionally share the
+legacy Pages vocabulary; only these known peers can activate it, and module
+route admission remains separate. Unreserved
+generic declarations have one exact-key owner; conflicting claims fail
+closed, not by iteration order. Native third-party permissions remain in
+their separate declared namespace. This is a read-only projection, never
+an inferred grant, and preserves the persisted vocabulary. Content's orchestration references
 cannot substitute for Blog or Forum domain availability.
 Listing does not seed or repair authority. Bootstrap and explicit operator
 repair retain their separate write boundaries. Both transports use system-first,
@@ -469,7 +478,13 @@ even when a declaration is dormant. Its tenant-scoped request UUID may be
 replayed only against the exact original actor, role, key, and action. The
 stored operation and its one durable generation advance are committed in
 the same transaction as the change; no-op operations keep a receipt but do
-not advance the generation. V1 does not consume these native keys. The composed
+not advance the generation. The maintenance migration
+`m20261223_900001_preserve_native_grant_receipts` prevents receipt updates,
+replacement and deletion while the tenant exists, including SQLite REPLACE.
+Tenant retirement retains its existing cascade policy. Native commands
+recheck their receipt after the grant and generation effects. Native/artifact
+storage decisions also require an active tenant and active user. V1 does not
+consume these native keys. The composed
 host exposes `NativePermissionDecisionHandle` for native callers. It takes the
 user and tenant from the live direct request, checks registered module ownership
 and current tenant enablement, then resolves the exact persisted role grant under
@@ -1172,3 +1187,9 @@ for static relation teardown and active artifact-grant rejection. Source
 regressions cover PostgreSQL busy rows/table modes, unrelated-tenant
 isolation, grant rejection, receipt retention, static permission-generation
 advancement and SQLite teardown; execution and scoped compilation remain pending.
+
+Both RBAC admin hosts verify the owner's complete canonical grant set in a
+creation or grant-replacement receipt. A receipt for the correct role with
+missing or extra grants is unconfirmed, and the editor must not replay it.
+Catalog recovery suspends assignment-history visibility until the original
+scope has a fresh owner read confirming that capability.

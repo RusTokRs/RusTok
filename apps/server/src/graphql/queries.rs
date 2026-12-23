@@ -501,8 +501,8 @@ impl RootQuery {
         Ok(modules)
     }
 
-    /// Effective public storefront modules for the server-resolved channel.
-    /// Unlike enabledModules, this includes the Channel owner's binding policy.
+    /// Effective public storefront modules for the admitted tenant.
+    /// Channel validates the frontend connection, never the module set.
     async fn storefront_enabled_modules(
         &self,
         ctx: &Context<'_>,
@@ -528,43 +528,39 @@ impl RootQuery {
         let limit = clamp_collection_limit(limit);
         use rustok_api::{PortActor, PortContext};
         use rustok_channel_ports::{
-            CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelStorefrontModuleAdmissionPort,
-            StorefrontModuleRequestChannel,
+            ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, admit_frontend_channel,
         };
 
         let host = crate::services::host_runtime::host_runtime_context_from_context(
             ctx.data::<ServerRuntimeContext>()?,
         )
         .map_err(|err| graphql_internal_error("Storefront module admission is unavailable", err))?;
-        let port = host
-            .shared_get::<std::sync::Arc<dyn ChannelStorefrontModuleAdmissionPort>>()
-            .ok_or_else(|| {
-                <FieldError as GraphQLError>::internal_error(
-                    "Storefront module admission is unavailable",
-                )
-            })?;
+        let port = host.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>();
         let context = PortContext::new(
             tenant.id.to_string(),
             PortActor::service("rustok-server.storefront-enabled-modules"),
             request.locale.clone(),
             request.correlation_id.clone(),
         )
-        .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+        .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
         .with_deadline(std::time::Duration::from_secs(2));
-        let admitted = port
-            .admit_storefront_modules(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            admit_frontend_channel(
+                port.as_deref(),
                 context,
-                StorefrontModuleRequestChannel {
-                    tenant_id: request.tenant_id,
-                    id: request.channel_id,
-                    slug: request.channel_slug.as_deref(),
-                },
+                request,
                 ctx.data_opt::<rustok_api::ChannelContext>(),
-                enabled,
+            ),
+        )
+        .await
+        .map_err(|_| {
+            <FieldError as GraphQLError>::internal_error(
+                "Storefront connection verification timed out",
             )
-            .await
-            .map_err(|err| graphql_internal_error("Storefront module admission failed", err))?;
-        let modules: Vec<_> = admitted.into_iter().take(limit).collect();
+        })?
+        .map_err(|err| graphql_internal_error("Storefront connection verification failed", err))?;
+        let modules: Vec<_> = enabled.into_iter().take(limit).collect();
         metrics::record_read_path_budget(
             "graphql",
             "root.storefront_enabled_modules",

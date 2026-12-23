@@ -52,10 +52,9 @@
   - `ChannelPublicModuleTransactionReadPort` checks active state and the current
     public binding with the same policy as the single read, in a caller-owned
     PostgreSQL snapshot. It does not replace tenant or Product admission.
-  - `ChannelStorefrontModuleAdmissionPort` intersects an effective tenant module
-    list with live Channel bindings in one snapshot. Both storefront transports
-    consume the provider selected by the host; no provider falls back to an
-    implicit database service.
+  - `admit_frontend_channel` validates the exact active host-request Channel
+    against `ActiveChannelSelectionPort`; module availability stays with the
+    platform/tenant policy owner.
   - `ChannelLocalePrefixReadPort` supplies the effective Web override to both
     storefront consumers without exposing routing settings through the port.
 - **Cache Invalidation & Generation**:

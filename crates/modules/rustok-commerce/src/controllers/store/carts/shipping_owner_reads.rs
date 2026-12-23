@@ -1,6 +1,6 @@
 use rustok_api::{AuthContext, PortContext, PortError, PortErrorKind, RequestContext};
 use rustok_cart::CartStorefrontPort;
-use rustok_channel_ports::StoredChannelAdmissionPort;
+use rustok_channel_ports::ActiveChannelSelectionPort;
 use rustok_fulfillment_ports::{
     ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
     ShippingOptionReadPort, ShippingOptionResponse,
@@ -111,7 +111,7 @@ fn map_shipping_port_error(
 
 pub(super) async fn enrich_storefront_cart_for_read(
     shipping_option_read_port: &dyn ShippingOptionReadPort,
-    stored_channel_admission: Option<&dyn StoredChannelAdmissionPort>,
+    stored_channel_admission: Option<&dyn ActiveChannelSelectionPort>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     auth: Option<&AuthContext>,
@@ -170,7 +170,7 @@ pub(super) async fn prepare_line_mutation_shipping_response(
 #[allow(clippy::too_many_arguments)]
 async fn prepare_cart_shipping_response(
     shipping_option_read_port: &dyn ShippingOptionReadPort,
-    stored_channel_admission: Option<&dyn StoredChannelAdmissionPort>,
+    stored_channel_admission: Option<&dyn ActiveChannelSelectionPort>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     auth: Option<&AuthContext>,
@@ -378,7 +378,7 @@ pub(super) async fn apply_cart_context_patch(
     pricing: Option<&dyn rustok_pricing_ports::PricingReadPort>,
     storefront_port: &dyn CartStorefrontPort,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
-    stored_channel_admission: Option<&dyn StoredChannelAdmissionPort>,
+    stored_channel_admission: Option<&dyn ActiveChannelSelectionPort>,
     region: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,

@@ -926,6 +926,8 @@ for (const [method, end, args] of [
   ],
   ['openNewTopic', '\n\n  const selectCategory', [{ categoryId: 'next' }]],
   ['selectCategory', '\n\n  const close', ['next']],
+  ['close', '\n\n  const minimize', []],
+  ['minimize', '\n\n  const expand', []],
   ['appendQuote', '\n\n  const removeQuote', [null, 'late quote']],
   ['removeQuote', '\n\n  const state', [0]],
 ]) {

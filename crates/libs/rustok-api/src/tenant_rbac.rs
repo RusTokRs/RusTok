@@ -83,7 +83,7 @@ impl std::fmt::Debug for SharedTenantRbacCatalog {
     }
 }
 
-/// Uncached authorization snapshot for a user in one exact tenant.
+/// Uncached authorization snapshot for an active user in one active tenant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersistedUserAuthority {
     pub permissions: Vec<crate::Permission>,
@@ -91,7 +91,8 @@ pub struct PersistedUserAuthority {
 }
 
 /// RBAC owner read for trusted host consumers such as background AI work.
-/// When requested, role and grants describe the same database snapshot. It
+/// Inactive or missing tenant/user identities are denied, not returned as grants.
+/// Active identity, role and grants describe the same database snapshot. It
 /// does not authenticate a principal or fence a later command.
 #[async_trait::async_trait]
 pub trait PersistedUserAuthorityReader: Send + Sync {

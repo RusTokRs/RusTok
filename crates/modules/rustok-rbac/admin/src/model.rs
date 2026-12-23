@@ -296,6 +296,37 @@ impl RbacRoleInfo {
     }
 }
 
+/// Compare the owner-canonical permissions rather than transport order or
+/// textual aliases. A syntactically valid role may still be a stale receipt.
+fn confirm_requested_grants(role: &RbacRoleInfo, requested: &[String]) -> Result<(), String> {
+    let expected = requested
+        .iter()
+        .map(|value| {
+            value
+                .parse::<rustok_api::Permission>()
+                .map(|permission| permission.to_string())
+        })
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .map_err(|_| "Role grant replacement was not confirmed".to_string())?;
+    let observed = role
+        .permissions
+        .iter()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
+    if observed != expected {
+        return Err("Role grant replacement was not confirmed".to_string());
+    }
+    Ok(())
+}
+
+impl RbacRoleCreation {
+    pub(crate) fn confirm_receipt(&self, role: RbacRoleInfo) -> Result<RbacRoleInfo, String> {
+        let role = role.confirm_creation(&self.slug)?;
+        confirm_requested_grants(&role, &self.permissions)?;
+        Ok(role)
+    }
+}
+
 /// A complete grant replacement from the role version opened by the operator.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RbacGrantReplacement {
@@ -373,6 +404,14 @@ pub struct RbacRoleUpdate {
 }
 
 impl RbacRoleUpdate {
+    pub(crate) fn confirm_receipt(&self, role: RbacRoleInfo) -> Result<RbacRoleInfo, String> {
+        let role = self.target.confirm_update(role)?;
+        if let Some(grants) = &self.grants {
+            confirm_requested_grants(&role, &grants.permissions)?;
+        }
+        Ok(role)
+    }
+
     pub fn has_changes(&self) -> bool {
         self.name.is_some()
             || !matches!(self.description, RbacRoleDescriptionPatch::Keep)

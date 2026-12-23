@@ -1,6 +1,7 @@
 //! Pages operator projection for the Channel-owned homepage assignments.
 use async_graphql::{
-    Context, FieldError, InputObject, MaybeUndefined, Object, Result, SimpleObject, Value,
+    Context, ErrorExtensions, FieldError, InputObject, MaybeUndefined, Object, Result,
+    SimpleObject, Value,
 };
 use rustok_api::{
     AuthContext, ChannelContext, Permission, PortActor, PortContext, RequestContext,
@@ -439,11 +440,12 @@ impl HomepageAssignmentsMutation {
                 )
                 .await
                 .map_err(super::map_pages_error)?;
-            if !landing.is_some_and(|landing| landing.locale == locale) {
+            let Some(landing) = landing.filter(|landing| landing.locale == locale) else {
                 return Err(<FieldError as GraphQLError>::bad_user_input(
                     "Select a page published in this language and visible in this channel",
                 ));
-            }
+            };
+            validate_forum_assignment(&input.section, &landing.body_html)?;
         }
         let profile = service
             .set_homepage_assignment(
@@ -817,6 +819,26 @@ fn workspace(
     }
 }
 
+fn validate_forum_assignment(section: &str, body_html: &str) -> Result<()> {
+    use crate::services::StorefrontSection;
+
+    let section = match section {
+        "forum" => StorefrontSection::Forum,
+        "forum_category" => StorefrontSection::ForumCategory,
+        "forum_topic" => StorefrontSection::ForumTopic,
+        _ => return Ok(()),
+    };
+    section.validate_layout(body_html).map_err(|issue| {
+        async_graphql::Error::new(format!("Forum layout is invalid: {issue}")).extend_with(
+            |_, extensions| {
+                extensions.set("code", "PAGES_FORUM_LAYOUT_INVALID");
+                extensions.set("outcome", "rejected");
+                extensions.set("retryable", false);
+            },
+        )
+    })
+}
+
 fn channel_error(error: ChannelError) -> async_graphql::Error {
     match error {
         ChannelError::NotFound(_) | ChannelError::InactiveChannel(_) => {
@@ -831,6 +853,30 @@ fn channel_error(error: ChannelError) -> async_graphql::Error {
         _ => <FieldError as GraphQLError>::internal_error(
             "Channel homepage assignments are unavailable",
         ),
+    }
+}
+
+#[cfg(test)]
+mod forum_assignment_tests {
+    use super::*;
+
+    #[test]
+    fn only_forum_assignments_validate_route_specific_published_markers() {
+        let replies = r#"<div data-rustok-forum-workspace="replies-v1"></div>"#;
+        assert!(validate_forum_assignment("forum_topic", replies).is_ok());
+        assert!(validate_forum_assignment("forum", replies).is_err());
+        assert!(validate_forum_assignment("forum_category", replies).is_err());
+        assert!(validate_forum_assignment("blog", replies).is_ok());
+        let duplicate = format!("{replies}{replies}");
+        assert!(validate_forum_assignment("forum_topic", &duplicate).is_err());
+        assert!(
+            validate_forum_assignment(
+                "forum_topic",
+                r#"<div data-rustok-forum-workspace="tags-v1">occupied</div>"#,
+            )
+            .is_err()
+        );
+        assert!(validate_forum_assignment("forum", "<h1>Decoration</h1>").is_ok());
     }
 }
 

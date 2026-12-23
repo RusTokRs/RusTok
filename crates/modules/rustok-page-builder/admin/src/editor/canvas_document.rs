@@ -4,7 +4,9 @@ use fly::{
     PageSelection, ProjectDocument, RenderPolicy, RenderedPage, render_page_with_runtime_context,
 };
 use fly_leptos::FLY_IFRAME_PROTOCOL;
-use rustok_page_builder::forum_workspace_slot::{FORUM_WORKSPACE_ATTRIBUTE, ForumWorkspaceSlot};
+use rustok_page_builder::forum_workspace_slot::{
+    FORUM_WORKSPACE_ATTRIBUTE, ForumSlotPlacement, ForumWorkspaceSlot,
+};
 use serde_json::Value;
 
 const CANVAS_SCRIPT: &str = include_str!("canvas_runtime.js");
@@ -128,10 +130,30 @@ fn forum_canvas_styles(canvas: &str, locale: Option<&str>) -> String {
             ForumWorkspaceSlot::Replies => "page_builder.forumPreview.replies",
             ForumWorkspaceSlot::Outline => "page_builder.forumPreview.outline",
             ForumWorkspaceSlot::Tags => "page_builder.forumPreview.tags",
+            ForumWorkspaceSlot::Composer => "page_builder.forumPreview.composer",
+            ForumWorkspaceSlot::Breadcrumbs => "page_builder.forumPreview.breadcrumbs",
+            ForumWorkspaceSlot::Actions => "page_builder.forumPreview.actions",
+            ForumWorkspaceSlot::NewTopic => "page_builder.forumPreview.newTopic",
+            ForumWorkspaceSlot::ListingHeader => "page_builder.forumPreview.listingHeader",
+            ForumWorkspaceSlot::FeedFilters => "page_builder.forumPreview.feedFilters",
+            ForumWorkspaceSlot::RelatedTopics => "page_builder.forumPreview.relatedTopics",
         };
         let title = crate::i18n::t(locale, message, slot.default_title());
+        let (placement_message, fallback) = match slot.placement() {
+            ForumSlotPlacement::AnyForumPage => {
+                ("page_builder.forumPreview.anyForumPage", "Any Forum page")
+            }
+            ForumSlotPlacement::Listing => {
+                ("page_builder.forumPreview.listing", "Forum home / category")
+            }
+            ForumSlotPlacement::Topic => ("page_builder.forumPreview.topic", "Topic page"),
+        };
+        let placement = crate::i18n::t(locale, placement_message, fallback);
+        let hint = format!("{placement} · {hint}");
         let height = match slot {
-            ForumWorkspaceSlot::Tags => "64px",
+            ForumWorkspaceSlot::Tags
+            | ForumWorkspaceSlot::Breadcrumbs
+            | ForumWorkspaceSlot::Actions => "64px",
             ForumWorkspaceSlot::Outline => "88px",
             _ => "112px",
         };
@@ -255,6 +277,8 @@ mod tests {
             Some("ru"),
         );
         assert!(canvas.contains(&fly::escape_css_attribute("Теги темы форума")));
+        assert!(canvas.contains(&fly::escape_css_attribute("Страница темы")));
+        assert!(!canvas.contains(&fly::escape_css_attribute("Главная / категория форума")));
         assert!(canvas.contains(
             r#"[data-rustok-forum-workspace="tags-v1"]:not([data-fly-locked="true"]):empty::before"#
         ));
@@ -262,10 +286,26 @@ mod tests {
 
         let published =
             render_page(&document, &PageSelection::First, &RenderPolicy::default()).unwrap();
-        assert!(published.html.contains("data-rustok-forum-workspace=\"tags-v1\"></div>"));
+        assert!(
+            published
+                .html
+                .contains("data-rustok-forum-workspace=\"tags-v1\"></div>")
+        );
         assert!(!published.html.contains("Теги темы форума"));
+        assert!(!published.html.contains("Страница темы"));
         assert!(!published.css.contains("data-rustok-forum-workspace"));
         assert!(forum_canvas_styles("<div></div>", Some("ru")).is_empty());
+        let all_surfaces = forum_canvas_styles(
+            concat!(
+                r#"<div data-rustok-forum-workspace="v1"></div>"#,
+                r#"<div data-rustok-forum-workspace="topics-v1"></div>"#,
+                r#"<div data-rustok-forum-workspace="replies-v1"></div>"#,
+            ),
+            Some("en"),
+        );
+        for placement in ["Any Forum page", "Forum home / category", "Topic page"] {
+            assert!(all_surfaces.contains(&fly::escape_css_attribute(placement)));
+        }
     }
 
     #[test]

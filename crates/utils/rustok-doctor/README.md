@@ -60,11 +60,44 @@ for the rules in the [hygiene catalog](../../../docs/standards/logic-hygiene-pat
 AST findings are heuristic: the scanner does not resolve Rust types, expand
 macros, or follow interprocedural data flow. The CLI reports incomplete AST
 coverage when parsing fails; strict and threshold gates fail closed in that
-case, while lexical findings remain available. Findings include both potential
+case, while lexical findings remain available. Before recursive Rust parsing,
+the syntax view (with literals and comments masked) bounds physical delimiter
+nesting and active recursive punctuation to 128 each, including long
+operator/method chains and nested angle-bracket candidates. The punctuation
+budget resets at independent statement/operand boundaries; unmatched angle
+candidates are retained across commas because generic arguments may nest.
+Attached macro token-tree contents retain the physical-group limit without
+counting their flat punctuation as Rust expression chains.
+Over-limit inputs report incomplete AST coverage instead of running the
+recursive parser. These are conservative lexical limits, not a general
+recursion, type-resolution or Rust-validity guarantee. Full-source hygiene
+admits at most 2 MiB and 65,536 lexical line views per Rust file version.
+Oversized inputs are not partially scanned: their incomplete coverage entry
+has `lexical_skipped: true` (including compiler-source verification), while
+other files retain normal findings and strict gates return exit 2. A
+supplied Cargo capture also returns exit 2 if current source admission
+prevents span verification, even without a gate. Relevant
+Cargo manifests are limited to 1 MiB; an oversized required current or
+baseline manifest is an operational error rather than a guessed context.
+Hotspots retains its independent streaming reader. Findings include both potential
 impact and confidence, along with their evidence source. Only high-confidence
 findings meet a failure threshold.
-The scanner selects full files in Git modes and reads staged content from Git
-index blobs. All hygiene Git selectors include otherwise unchanged Rust sources
+The worker pool claims the next selected file when idle instead of assigning
+fixed contiguous path groups. Each worker retains its own lazy Git reader
+and thread-local cloned regular-expression search caches, sharing compiled
+read-only patterns. Results and source failures are reconciled in original
+target order. Scans
+of up to 20 files remain serial, and `--threads` requests at most 32
+concurrent hygiene workers. Admitted source versions reserve a byte-weighted
+512 KiB shared active-scan budget (16 KiB minimum weight; a larger source
+reserves the whole budget). At parallel worker counts, source versions at
+least 256 KiB use one persistent heavy AST lane; the requesting worker waits,
+so it does not add another simultaneous scan. This reduces repeated large
+thread-local allocations without changing source admission, rule output or
+report ordering. The budget is not an RSS cap: waiting bounded source buffers,
+regex caches, retained findings and optional patches have separate costs.
+The scanner selects full files in Git modes and
+reads staged content from Git index blobs. All hygiene Git selectors include otherwise unchanged Rust sources
 when their manifest's development-only dependency context changes; hotspots
 still selects changed Rust files only. Ordinary working-tree reports review
 current findings without requiring old Rust bodies to parse.
@@ -79,6 +112,43 @@ redundant collection boxing, LinkedList use, packed struct/union layout
 risks, and unsafe memory/pinning operations. These are heuristic candidates, not type-resolved proofs. The
 native checks do not invoke Clippy. The existing explicit Cargo-diagnostics
 input remains a separate optional adapter.
+
+Six narrow JSON reviews (named stateful SHA-256 update, a named digest
+result formatted at return, a direct file-local digest helper, defaulted
+serialization used as an ordinary fingerprint, checked byte count,
+and casted byte count compared with a field limit)
+share selected-function binding, CFG and fixpoint analysis. Selection
+matches exact file-level function and method bodies without descending
+into unrelated bodies or inline modules. The selected root retains its
+ordinary local limits, lexical and enclosing cfg/test context. This
+prevents unrelated discovery depth from hiding independent findings.
+The query indexes local occurrences once per root and charges bounded source/operand
+walks only for selected sinks. This remains a bounded single-use check:
+unknown effects, conditional or unsupported shapes and exhausted work
+can withhold the corresponding advisory. The six families admit at most
+64 candidates per file in deterministic traversal order; further candidates
+are not assessed by this query, but do not erase findings for the admitted
+prefix. Direct non-flow reviews remain independent of this admission limit.
+It does not establish general type, alias or interprocedural semantics, and the wider D03 migration
+is not complete. A file-local helper call must additionally have
+an unbound callee in the root's lexical binding analysis, while the
+rule independently verifies its private root definition and exact digest
+body. This is not general call-graph or imported-item resolution.
+Direct inline JSON update into a freshly constructed
+SHA-256 hasher is reviewed by the same suffix recognizer without a local
+flow pass, because there is no buffer binding to resolve.
+Actual build scripts also use the common selected-root query to annotate
+a defaulted standard file read when the same named buffer is passed to a
+standard filesystem write. This strengthens the existing I/O observation
+without activating unrelated production rules or adding a duplicate.
+The ordinary error review identifies a configured reqwest builder's
+immediate build().unwrap_or_default() fallback when timeout or redirect
+controls may be discarded; it does not infer a production failure.
+Direct qualified directory enumeration followed by `filter_map(Result::ok)`
+is reviewed for silently discarded per-entry errors. Discarded call.ok()
+statements are instead imported from opt-in rustc `unused_results` when
+a supplied Cargo diagnostic confirms an unused Option at the exact
+highlighted statement; the ordinary scanner does not duplicate this lint.
 
 Native source review also covers locally read-only Rc/Arc ownership, nested owning pointers, explicit alignment of at least 64 bytes, local fixed-width primitive arrays of at least 64 KiB, Mutex-wrapped atomic-capable scalars, and narrow read-only owned String/Vec arguments in private synchronous functions. These are advisory candidates, not layout, stack placement, atomic ordering, or ownership proofs. False sharing and actual type layout require target-specific evidence.
 
@@ -152,6 +222,14 @@ ordinary diff report available for reviewing existing findings.
 
 [Coverage](docs/README.md#checking-catalog-coverage) lists every pattern in the
 catalog with its source, compiler, or owner review status.
+
+Cargo capture admission bounds individual JSON records (4 MiB), retained
+unique source-verification observations (100,000 and a 32 MiB evidence
+budget), and cached alias paths. Exact duplicate witnesses are coalesced
+before retention; conflicting source spans still fail verification.
+Selected highlighted Rust fragments use the same bounded syntax admission
+before parsing. Over-limit or malformed capture input returns exit 2,
+without writing a partial report.
 
 Pass `--cargo-diagnostics FILE` to include selected rustc and Clippy findings
 from a Cargo JSON capture of the working tree. Selecting any compiler rule

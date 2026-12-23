@@ -891,6 +891,81 @@ fn cargo_diagnostics_join_selected_sources_and_existing_reports() {
 }
 
 #[test]
+fn cargo_diagnostics_reject_oversized_records_before_writing_reports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("selected.rs"), "fn check() {}").unwrap();
+    let capture = root.join("cargo.jsonl");
+    let record = json!({"reason":"compiler-artifact","padding":"x".repeat(4 * 1024 * 1024)});
+    write_cargo_capture(&capture, &[record], Some(true));
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            "selected.rs",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--json",
+            "--markdown-report",
+            "report.md",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("cargo.jsonl:1: Cargo record exceeds 4194304 byte limit")
+    );
+    assert!(!root.join("report.md").exists());
+}
+
+#[test]
+fn cargo_diagnostics_bound_highlight_parser_and_skip_unselected_fragments() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let line = "fn check() {}";
+    fs::write(root.join("selected.rs"), line).unwrap();
+    let deep = format!("{}read().ok(){};", "{".repeat(3500), "}".repeat(3500));
+    let mut message = compiler_message("unused_results", Path::new("selected.rs"), 1, 1, &deep);
+    message["message"]["message"] = json!("unused result of type `Option<u8>`");
+    message["message"]["spans"][0]["text"][0]["highlight_start"] = json!(1);
+    message["message"]["spans"][0]["text"][0]["highlight_end"] = json!(deep.len() + 1);
+    let capture = root.join("cargo.jsonl");
+    write_cargo_capture(&capture, &[message.clone()], Some(true));
+    let args = [
+        "--path",
+        "selected.rs",
+        "--cargo-diagnostics",
+        "cargo.jsonl",
+        "--json",
+    ];
+    let output = doctor(root, &args);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("AST delimiter nesting exceeds safety limit")
+    );
+    message["message"]["spans"][0]["file_name"] = json!("unselected.rs");
+    write_cargo_capture(
+        &capture,
+        &[
+            message,
+            compiler_message("let_underscore_lock", Path::new("selected.rs"), 1, 1, line),
+        ],
+        Some(true),
+    );
+    let output = doctor(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["evidence"]["code"],
+        "let_underscore_lock"
+    );
+}
+
+#[test]
 fn cargo_diagnostics_fail_closed_and_keep_findings_from_failed_builds() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -3028,6 +3103,160 @@ fn only_new_requires_a_git_base_and_rejects_unpaired_compiler_diagnostics() {
 }
 
 #[test]
+fn parallel_claims_keep_original_order_even_with_a_higher_index_error() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    // The first selected target must be scanned before the stale span
+    // fails; the later invalid UTF-8 target can fail immediately.
+    let mut first = (0..4096)
+        .map(|index| format!("fn f{index}() {{}}\n"))
+        .collect::<String>();
+    // Also exercise the heavy AST lane's result/error handoff.
+    first.push_str("//");
+    first.push_str(&"x".repeat(300_000));
+    fs::write(root.join("a-first.rs"), &first).unwrap();
+    fs::write(root.join("b-second.rs"), [0xff, 0xfe]).unwrap();
+    for i in 0..24 {
+        fs::write(root.join(format!("z-clean-{i}.rs")), "fn clean() {}").unwrap();
+    }
+    let capture = root.join("cargo.jsonl");
+    write_cargo_capture(
+        &capture,
+        &[compiler_message(
+            "let_underscore_lock",
+            Path::new("a-first.rs"),
+            1,
+            1,
+            "fn stale() {}",
+        )],
+        Some(true),
+    );
+    let mut expected = None;
+    for threads in ["1", "4", "5000"] {
+        let output = doctor(
+            root,
+            &[
+                "--path",
+                ".",
+                "--cargo-diagnostics",
+                "cargo.jsonl",
+                "--threads",
+                threads,
+                "--json",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            error.contains("a-first.rs:1: let_underscore_lock diagnostic span does not match"),
+            "{error}"
+        );
+        if let Some(expected) = &expected {
+            assert_eq!(&error, expected);
+        } else {
+            expected = Some(error);
+        }
+    }
+}
+
+#[test]
+fn parallel_dynamic_claims_preserve_reports_for_skewed_work_and_worker_cap() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    // Heavy files deliberately cluster at the beginning of path order;
+    // the exact finding/report order may not depend on worker completion.
+    for index in 0..8 {
+        let heavy = format!(
+            "include!(\"local.rs\");\n{}",
+            (0..256)
+                .map(|i| format!("fn check_{i}() {{}}\n"))
+                .collect::<String>()
+        );
+        fs::write(root.join(format!("a-heavy-{index}.rs")), heavy).unwrap();
+    }
+    for index in 0..40 {
+        fs::write(
+            root.join(format!("z-small-{index}.rs")),
+            "include!(\"small.rs\");",
+        )
+        .unwrap();
+    }
+    let serial = doctor(root, &["--path", ".", "--threads", "1", "--json"]);
+    assert!(serial.status.success(), "{serial:?}");
+    for threads in ["4", "5000"] {
+        let output = doctor(root, &["--path", ".", "--threads", threads, "--json"]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(serial.stdout, output.stdout);
+    }
+    let report: Value = serde_json::from_slice(&serial.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 48);
+    assert_eq!(report["total_findings"], 48);
+}
+
+#[test]
+fn weighted_admission_preserves_heavy_index_and_baseline_reports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let large = format!("//{}\ninclude!(\"legacy.rs\");\n", "x".repeat(430_918));
+    let exclusive = format!("//{}\ninclude!(\"legacy.rs\");\n", "x".repeat(600_000));
+    for index in 0..4 {
+        fs::write(
+            root.join(format!("a-heavy-{index}.rs")),
+            if index == 0 { &exclusive } else { &large },
+        )
+        .unwrap();
+    }
+    for index in 0..24 {
+        fs::write(root.join(format!("z-small-{index}.rs")), "fn clean() {}\n").unwrap();
+    }
+    git(root, &["add", "."]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for index in 0..4 {
+        let path = root.join(format!("a-heavy-{index}.rs"));
+        let previous = fs::read_to_string(&path).unwrap();
+        fs::write(&path, format!("{previous}include!(\"new.rs\");\n")).unwrap();
+    }
+    for index in 0..24 {
+        fs::write(
+            root.join(format!("z-small-{index}.rs")),
+            "include!(\"new.rs\");\n",
+        )
+        .unwrap();
+    }
+    git(root, &["add", "."]);
+    for selector in [&["--staged"][..], &["--diff", "HEAD", "--only-new"][..]] {
+        let run = |threads| {
+            let args = [selector, &["--strict", "--threads", threads, "--json"]].concat();
+            let output = doctor(root, &args);
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            output.stdout
+        };
+        let serial = run("1");
+        assert_eq!(serial, run("4"));
+        let report: Value = serde_json::from_slice(&serial).unwrap();
+        assert_eq!(report["scanned_files"], 28);
+        assert_eq!(report["ast_parse_failures"], serde_json::json!([]));
+        assert_eq!(
+            report["total_findings"],
+            if selector[0] == "--staged" { 32 } else { 28 }
+        );
+    }
+}
+
+#[test]
 fn parallel_scan_keeps_findings_in_file_order() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -4028,6 +4257,445 @@ fn incomplete_ast_scan_reports_lexical_findings_and_fails_gates() {
     let text = doctor(root, &["--path", "broken.rs", "--fail-on", "P0"]);
     assert_eq!(text.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&text.stdout).contains("AST coverage incomplete"));
+}
+
+#[test]
+fn delimiter_depth_failure_retains_lexical_report_and_other_files() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = format!(
+        "include!(\"local.rs\");\nfn nested() {{ let _ = {}0{}; }}\n",
+        "{ ".repeat(1024),
+        " }".repeat(1024),
+    );
+    fs::write(root.join("deep.rs"), &source).unwrap();
+    let safe = format!(
+        "fn literal() {{ let _ = r#\"{}\"#; /* {} */ }}",
+        "{".repeat(1024),
+        "[".repeat(1024),
+    );
+    fs::write(root.join("literal.rs"), safe).unwrap();
+    for index in 0..20 {
+        fs::write(root.join(format!("clean_{index}.rs")), "fn clean() {}").unwrap();
+    }
+    let serial = doctor(root, &["--path", ".", "--json", "--threads", "1"]);
+    assert!(serial.status.success(), "{serial:?}");
+    let parallel = doctor(
+        root,
+        &["--path", ".", "--json", "--threads", "4", "--strict"],
+    );
+    assert_eq!(parallel.status.code(), Some(2), "{parallel:?}");
+    assert_eq!(serial.stdout, parallel.stdout);
+    let report: Value = serde_json::from_slice(&serial.stdout).unwrap();
+    let failures = report["ast_parse_failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0]["file"], "deep.rs");
+    assert_eq!(failures[0]["baseline"], false);
+    assert!(
+        failures[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("line 2: AST delimiter nesting")
+    );
+    assert_eq!(report["scanned_files"], 22);
+    assert!(
+        report["findings"].as_array().unwrap().iter().any(
+            |finding| finding["file"] == "deep.rs" && finding["pattern_id"] == "P-ZERO-INCLUDE"
+        )
+    );
+    assert_eq!(fs::read_to_string(root.join("deep.rs")).unwrap(), source);
+}
+
+#[test]
+fn delimiter_depth_failure_distinguishes_git_baseline_and_staged_source() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let deep = format!(
+        "fn nested() {{ let _ = {}0{}; }}",
+        "(".repeat(1024),
+        ")".repeat(1024)
+    );
+    fs::write(root.join("source.rs"), &deep).unwrap();
+    git(root, &["add", "source.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "deep",
+        ],
+    );
+    fs::write(root.join("source.rs"), "fn clean() {}").unwrap();
+    let output = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["ast_parse_failures"][0]["baseline"], true);
+    assert_eq!(report["total_findings"], 0);
+    git(root, &["add", "source.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "clean",
+        ],
+    );
+    fs::write(root.join("source.rs"), &deep).unwrap();
+    git(root, &["add", "source.rs"]);
+    fs::write(root.join("source.rs"), "fn clean() {}").unwrap();
+    let output = doctor(root, &["--staged", "--strict", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["ast_parse_failures"][0]["baseline"], false);
+    assert_eq!(report["ast_parse_failures"][0]["file"], "source.rs");
+}
+
+#[test]
+fn pagination_review_rejects_deep_source_and_dto_without_aborting() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let deep = format!(
+        "fn nested() {{ let _ = {}0{}; }}",
+        "{ ".repeat(1024),
+        " }".repeat(1024)
+    );
+    fs::write(root.join("deep.rs"), deep).unwrap();
+    fs::write(
+        root.join("owner.rs"),
+        "struct Owner; impl Owner { fn page(&self) {} }",
+    )
+    .unwrap();
+    for (source, dto, expected) in [
+        (
+            "deep.rs",
+            "owner.rs",
+            "source AST delimiter nesting exceeds safety limit",
+        ),
+        (
+            "owner.rs",
+            "deep.rs",
+            "DTO AST delimiter nesting exceeds safety limit",
+        ),
+    ] {
+        let output = doctor(
+            root,
+            &[
+                "pagination-review",
+                "--path",
+                source,
+                "--owner",
+                "Owner::page",
+                "--input",
+                "input:Owner",
+                "--dto",
+                dto,
+                "--json",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn recursive_punctuation_failure_preserves_lexical_findings_and_parallel_report() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let sources = [
+        (
+            "angle.rs",
+            format!(
+                "type Deep = {}u8{};",
+                "Option<".repeat(256),
+                ">".repeat(256)
+            ),
+        ),
+        (
+            "angle_comma.rs",
+            format!(
+                "type Deep = {}u8{};",
+                "Result<u8, ".repeat(512),
+                ">".repeat(512)
+            ),
+        ),
+        (
+            "postfix.rs",
+            format!(
+                "fn f() {{ let _ = 0_u64{}; }}",
+                ".wrapping_add(1)".repeat(512)
+            ),
+        ),
+        (
+            "unary.rs",
+            format!("fn f() {{ let _ = {}true; }}", "!".repeat(2048)),
+        ),
+        (
+            "binary.rs",
+            format!("fn f() {{ let _ = {}true; }}", "true && ".repeat(8192)),
+        ),
+    ];
+    for (name, source) in sources {
+        fs::write(
+            root.join(name),
+            format!("include!(\"local.rs\");\n{source}"),
+        )
+        .unwrap();
+    }
+    for index in 0..20 {
+        fs::write(root.join(format!("clean_{index}.rs")), "fn clean() {}").unwrap();
+    }
+    let serial = doctor(root, &["--path", ".", "--json", "--threads", "1"]);
+    assert!(serial.status.success(), "{serial:?}");
+    let parallel = doctor(
+        root,
+        &["--path", ".", "--json", "--threads", "4", "--strict"],
+    );
+    assert_eq!(parallel.status.code(), Some(2), "{parallel:?}");
+    assert_eq!(serial.stdout, parallel.stdout);
+    let report: Value = serde_json::from_slice(&serial.stdout).unwrap();
+    let failures = report["ast_parse_failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 5);
+    assert!(failures.iter().all(|failure| {
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains("line 2: AST recursive punctuation")
+    }));
+    assert_eq!(report["scanned_files"], 25);
+    assert_eq!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["pattern_id"] == "P-ZERO-INCLUDE")
+            .count(),
+        5
+    );
+}
+
+#[test]
+fn pagination_review_rejects_flat_recursive_source_and_dto() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("deep.rs"),
+        format!(
+            "type Deep = {}u8{};",
+            "Option<".repeat(256),
+            ">".repeat(256)
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("owner.rs"),
+        "struct Owner; impl Owner { fn page(&self) {} }",
+    )
+    .unwrap();
+    for (source, dto, expected) in [
+        (
+            "deep.rs",
+            "owner.rs",
+            "source AST recursive punctuation exceeds safety limit",
+        ),
+        (
+            "owner.rs",
+            "deep.rs",
+            "DTO AST recursive punctuation exceeds safety limit",
+        ),
+    ] {
+        let output = doctor(
+            root,
+            &[
+                "pagination-review",
+                "--path",
+                source,
+                "--owner",
+                "Owner::page",
+                "--input",
+                "input:Owner",
+                "--dto",
+                dto,
+                "--json",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn oversized_inputs_preserve_other_findings_and_mark_lexical_skip() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let huge = format!(
+        "include!(\"not-scanned.rs\");\n//{}",
+        "x".repeat(2 * 1024 * 1024)
+    );
+    fs::write(root.join("a-large.rs"), &huge).unwrap();
+    fs::write(root.join("b-lines.rs"), "\n".repeat(65_536)).unwrap();
+    fs::write(root.join("c-small.rs"), "include!(\"local.rs\");").unwrap();
+    for index in 0..20 {
+        fs::write(root.join(format!("clean_{index}.rs")), "fn clean() {}").unwrap();
+    }
+    let normal = doctor(root, &["--path", ".", "--json", "--threads", "1"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let strict = doctor(
+        root,
+        &["--path", ".", "--json", "--threads", "4", "--strict"],
+    );
+    assert_eq!(strict.status.code(), Some(2), "{strict:?}");
+    assert_eq!(normal.stdout, strict.stdout);
+    let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 23);
+    let errors = report["ast_parse_failures"].as_array().unwrap();
+    assert_eq!(errors.len(), 2);
+    assert!(
+        errors
+            .iter()
+            .all(|error| error["lexical_skipped"] == true && error["baseline"] == false)
+    );
+    assert!(
+        errors[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("2097152 byte limit")
+    );
+    assert!(
+        errors[1]["message"]
+            .as_str()
+            .unwrap()
+            .contains("65536 line limit")
+    );
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["file"], "c-small.rs");
+    assert_eq!(fs::read_to_string(root.join("a-large.rs")).unwrap(), huge);
+}
+
+#[test]
+fn oversized_git_blob_does_not_poison_following_index_or_baseline_reads() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let huge = format!("//{}", "x".repeat(2 * 1024 * 1024));
+    fs::write(root.join("a-large.rs"), &huge).unwrap();
+    fs::write(root.join("b-small.rs"), "include!(\"local.rs\");").unwrap();
+    git(root, &["add", "a-large.rs", "b-small.rs"]);
+    fs::write(root.join("a-large.rs"), "fn clean() {}").unwrap();
+    let staged = doctor(root, &["--staged", "--strict", "--json"]);
+    assert_eq!(staged.status.code(), Some(2), "{staged:?}");
+    let report: Value = serde_json::from_slice(&staged.stdout).unwrap();
+    assert_eq!(report["ast_parse_failures"][0]["file"], "a-large.rs");
+    assert_eq!(report["ast_parse_failures"][0]["baseline"], false);
+    assert_eq!(report["ast_parse_failures"][0]["lexical_skipped"], true);
+    assert_eq!(report["findings"][0]["file"], "b-small.rs");
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "snapshot",
+        ],
+    );
+    fs::write(
+        root.join("b-small.rs"),
+        "include!(\"local.rs\");\ninclude!(\"new.rs\");",
+    )
+    .unwrap();
+    let delta = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(delta.status.code(), Some(2), "{delta:?}");
+    let report: Value = serde_json::from_slice(&delta.stdout).unwrap();
+    assert_eq!(report["ast_parse_failures"][0]["file"], "a-large.rs");
+    assert_eq!(report["ast_parse_failures"][0]["baseline"], true);
+    assert_eq!(report["ast_parse_failures"][0]["lexical_skipped"], true);
+    assert_eq!(report["baseline"]["existing_findings"], 1);
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["file"], "b-small.rs");
+}
+
+#[test]
+fn cargo_diagnostics_fail_closed_for_unadmitted_source() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let line = "pub fn check() {}";
+    fs::write(
+        root.join("large.rs"),
+        format!("{line}\n//{}", "x".repeat(2 * 1024 * 1024)),
+    )
+    .unwrap();
+    fs::write(root.join("small.rs"), line).unwrap();
+    let messages = [
+        compiler_message("let_underscore_lock", Path::new("large.rs"), 1, 1, line),
+        compiler_message("let_underscore_lock", Path::new("small.rs"), 1, 1, line),
+    ];
+    write_cargo_capture(&root.join("cargo.jsonl"), &messages, Some(true));
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            ".",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["ast_parse_failures"][0]["file"], "large.rs");
+    assert_eq!(report["ast_parse_failures"][0]["lexical_skipped"], true);
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["file"], "small.rs");
+    assert_eq!(report["findings"][0]["evidence"]["kind"], "rustc");
+}
+
+#[test]
+fn oversized_manifest_cannot_establish_dependency_context() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "fn clean() {}").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        format!("#{}", "x".repeat(1024 * 1024)),
+    )
+    .unwrap();
+    let working = doctor(root, &["--path", "src/lib.rs", "--json", "--strict"]);
+    assert_eq!(working.status.code(), Some(2), "{working:?}");
+    assert!(String::from_utf8_lossy(&working.stderr).contains("1048576 byte limit"));
+    git(root, &["add", "Cargo.toml", "src/lib.rs"]);
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"small\"\nversion = \"0.1.0\"",
+    )
+    .unwrap();
+    let staged = doctor(root, &["--staged", "--json", "--strict"]);
+    assert_eq!(staged.status.code(), Some(2), "{staged:?}");
+    assert!(String::from_utf8_lossy(&staged.stderr).contains("1048576 byte limit"));
 }
 
 #[test]

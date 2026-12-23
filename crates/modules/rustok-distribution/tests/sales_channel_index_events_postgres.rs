@@ -40,6 +40,9 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
     for migration in ChannelModule
         .migrations()
         .into_iter()
+        .take_while(|migration| {
+            migration.name() != rustok_channel::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
+        })
         .chain(IndexModule.migrations())
         .chain(OutboxModule.migrations())
     {

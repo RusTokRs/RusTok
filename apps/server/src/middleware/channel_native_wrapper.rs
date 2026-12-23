@@ -29,8 +29,6 @@ const NATIVE_CHANNEL_MUTATION_PATHS: &[&str] = &[
     "/api/fn/channel/create-target",
     "/api/fn/channel/update-target",
     "/api/fn/channel/delete-target",
-    "/api/fn/channel/bind-module",
-    "/api/fn/channel/delete-module-binding",
     "/api/fn/channel/bind-oauth-app",
     "/api/fn/channel/delete-oauth-app-binding",
     "/api/fn/channel/create-resolution-policy-set",

@@ -204,6 +204,7 @@ rustok-api = { workspace = true, features = ["server"] }
 rustok-build.workspace = true
 rustok-manifest = { workspace = true, default-features = false }
 rustok-auth = { workspace = true, features = ["graphql"] }
+rustok-auth-ports = { workspace = true, features = ["embedded-reference"] }
 rustok-cache = { workspace = true, features = ["redis-cache"] }
 rustok-cache-ports.workspace = true
 rustok-channel.workspace = true

@@ -2215,6 +2215,124 @@ async fn rest_current_user_retains_original_admission_and_rejects_revocation() {
 
 #[tokio::test]
 #[serial_test::serial]
+async fn protected_native_http_read_discards_data_when_original_session_is_revoked() {
+    use super::{HttpUserAdmission, NativeHttpReadAuthority};
+    use crate::middleware::auth_context::AdmittedHttpRbacScope;
+    use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
+    use axum::{
+        extract::FromRequestParts,
+        http::{Request, header::AUTHORIZATION},
+    };
+    use rustok_api::context::{
+        AuthContext, AuthContextExtension, AuthPrincipalContext, AuthPrincipalContextExtension,
+    };
+    use rustok_api::request::{NativeReadAuthority, NativeReadError, NativeReadScope};
+
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let runtime = test_auth_runtime(db.clone());
+    let tenant = tenants::ActiveModel::new("Native read", &format!("tenant-{}", Uuid::new_v4()))
+        .insert(&db)
+        .await
+        .unwrap();
+    let (user, session_id) = insert_user_with_session(&db, tenant.id, UserStatus::Active).await;
+    rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(
+        &db,
+        tenant.id,
+        user.id,
+        UserRole::Manager,
+    )
+    .await
+    .unwrap();
+    let token = encode_access_token(
+        runtime.require_auth_config().unwrap(),
+        user.id,
+        tenant.id,
+        UserRole::Manager,
+        session_id,
+    )
+    .unwrap();
+    let admitted = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
+        .await
+        .unwrap();
+    let scope = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
+    let (mut parts, _) = Request::builder()
+        .method("POST")
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .body(())
+        .unwrap()
+        .into_parts();
+    parts
+        .extensions
+        .insert(HttpUserAdmission::authenticated(&parts, admitted.clone()).unwrap());
+    parts
+        .extensions
+        .insert(AdmittedHttpRbacScope(scope.clone()));
+    parts.extensions.insert(AuthContextExtension(AuthContext {
+        user_id: user.id,
+        session_id,
+        tenant_id: tenant.id,
+        permissions: admitted.permissions.clone(),
+        client_id: admitted.client_id,
+        scopes: admitted.scopes.clone(),
+        grant_type: admitted.grant_type.clone(),
+    }));
+    parts
+        .extensions
+        .insert(AuthPrincipalContextExtension(AuthPrincipalContext::new(
+            admitted.principal_kind,
+        )));
+    parts
+        .extensions
+        .insert(NativeReadAuthority::authenticated_http(
+            std::sync::Arc::new(NativeHttpReadAuthority(runtime.clone())),
+        ));
+
+    let detached = NativeReadScope::from_request_parts(&mut parts, &())
+        .await
+        .unwrap();
+    assert_eq!(
+        detached
+            .read_authenticated(async { panic!("no task-local admission") })
+            .await,
+        Err::<(), _>(NativeReadError)
+    );
+
+    with_rbac_request_scope(Some(scope), async {
+        let read = NativeReadScope::from_request_parts(&mut parts, &())
+            .await
+            .unwrap();
+        assert_eq!(read.read_authenticated(async { 7_u64 }).await, Ok(7));
+        let read = NativeReadScope::from_request_parts(&mut parts, &())
+            .await
+            .unwrap();
+        let result = read
+            .read_authenticated(async {
+                sessions::ActiveModel {
+                    id: Set(session_id),
+                    revoked_at: Set(Some(Utc::now().into())),
+                    ..Default::default()
+                }
+                .update(&db)
+                .await
+                .unwrap();
+                42_u64
+            })
+            .await;
+        assert_eq!(result, Err(NativeReadError));
+        let read = NativeReadScope::from_request_parts(&mut parts, &())
+            .await
+            .unwrap();
+        assert_eq!(
+            read.read_authenticated(async { panic!("revoked read must not execute") })
+                .await,
+            Err::<(), _>(NativeReadError)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial_test::serial]
 async fn inactive_tenant_invalidates_an_admitted_direct_request() {
     use crate::services::rbac_request_scope::{
         RbacRequestScope, ensure_scope_authority, with_rbac_request_scope,

@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use syn::spanned::Spanned;
 
 use super::{
-    Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget,
+    Analysis, DefinitionId, Error, FileFlow, NodeId, NodeKind, QueryBudget,
     transfer::{Mutation, Transfers, rhs},
 };
 #[cfg(test)]
 use super::{
-    NodeKind, UseLink,
+    UseLink,
     evidence::{Evidence, EvidenceError},
 };
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
@@ -2763,6 +2763,233 @@ pub(crate) fn visit_named_call_origins<P: Copy>(
     incomplete
 }
 
+/// A narrow single-use provenance query. Consumers select the sink, the
+/// initializer and exact intervening call identities whose effects are
+/// independently accounted for. The ordinary reaching links are unchanged.
+/// An allowed call is not a general effect summary or a type/purity proof.
+/// Do not allow a call that can hide or alias the selected local's value.
+/// The selected operand may be a direct value or an explicit shared reference;
+/// the corresponding access must match. Mutable/indirect places are excluded.
+/// The query verifies one modeled root occurrence and checks hidden effects
+/// on the route to the selected sink; it is not global liveness or a proof
+/// about opaque effects after the sink or other execution roots. When
+/// selected, roots must be exact file-level function or method bodies.
+pub(crate) fn visit_single_use_call_origins<'ast>(
+    file: &'ast syn::File,
+    selected_roots: Option<&[&syn::Block]>,
+    select: impl for<'a> FnMut(&'a syn::Expr) -> Option<crate::dataflow::SingleUseOperand<'a>>,
+    classify: impl FnMut(&syn::Expr) -> bool,
+    accounted_calls: &[&'ast syn::Expr],
+    visit: impl FnMut(&syn::Expr, &syn::Expr),
+) -> bool {
+    if accounted_calls.len() > 128 || selected_roots.is_some_and(|roots| roots.len() > 64) {
+        return true;
+    }
+    let flow = match selected_roots {
+        Some([]) => return false,
+        Some(roots) => FileFlow::selected_top_level_functions(file, roots),
+        None => FileFlow::analyze(file),
+    };
+    let solved = FileSolutions::<()>::solve(&flow);
+    let allowed: BTreeSet<_> = accounted_calls
+        .iter()
+        .map(|call| std::ptr::from_ref(*call))
+        .collect();
+    project_single_use_origins(
+        &solved,
+        &allowed,
+        &mut QueryBudget::default(),
+        select,
+        classify,
+        visit,
+    )
+}
+
+fn project_single_use_origins(
+    solved: &FileSolutions<'_, '_, ()>,
+    allowed: &BTreeSet<*const syn::Expr>,
+    work: &mut QueryBudget,
+    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<crate::dataflow::SingleUseOperand<'a>>,
+    mut classify: impl FnMut(&syn::Expr) -> bool,
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr),
+) -> bool {
+    let mut incomplete = solved.incomplete;
+    for (root, solution) in solved.flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else {
+            continue;
+        };
+        let report = (|| -> Result<bool, Error> {
+            // Dense binding identities are root-local. Build the occurrence
+            // index once, saturating at two: a read, write or detached use
+            // all disqualify a binding with another occurrence.
+            work.charge(
+                analysis.root.uses.len()
+                    + analysis.root.bindings.len()
+                    + analysis.graph.nodes.len(),
+            )?;
+            let mut occurrences = vec![0_u8; analysis.root.bindings.len()];
+            let mut paths = BTreeMap::new();
+            for (index, occurrence) in analysis.root.uses.iter().enumerate() {
+                paths.insert(occurrence.path, index);
+                if let Resolution::Local(binding) = occurrence.resolution {
+                    let count = occurrences
+                        .get_mut(binding.0)
+                        .ok_or(super::GraphError::InvalidNode)?;
+                    *count = (*count + 1).min(2);
+                }
+            }
+            // Only explicitly supplied, exact Call-node identities change
+            // this query's local barrier vector, never the shared state.
+            let mut barriers = analysis.barriers.clone();
+            for (index, node) in analysis.graph.nodes.iter().enumerate() {
+                work.charge(1)?;
+                if let NodeKind::Call(expr) = &node.kind
+                    && allowed.contains(&std::ptr::from_ref(*expr))
+                {
+                    barriers[index] = false;
+                }
+            }
+            let mut partial = false;
+            for (index, node) in analysis.graph.nodes.iter().enumerate() {
+                work.charge(1)?;
+                let NodeKind::Call(call) = &node.kind else {
+                    continue;
+                };
+                let sink = NodeId(index);
+                if !solution.at(sink).is_some_and(State::is_reachable) {
+                    continue;
+                }
+                let Some(selected) = select(call) else {
+                    continue;
+                };
+                if selected.require_unbound_callee {
+                    work.charge(128)?;
+                    let syn::Expr::Call(invocation) = call else {
+                        continue;
+                    };
+                    let Some(syn::Expr::Path(path)) = transparent(&invocation.func, 128) else {
+                        continue;
+                    };
+                    if path.qself.is_some()
+                        || path.path.leading_colon.is_some()
+                        || path.path.get_ident().is_none()
+                    {
+                        continue;
+                    }
+                    let Some(&callee) = paths.get(&std::ptr::from_ref(path)) else {
+                        partial = true;
+                        continue;
+                    };
+                    let occurrence = &analysis.root.uses[callee];
+                    // Unbound only excludes local/unknown callable bindings.
+                    // The caller's rule owns root item and import admission.
+                    if occurrence.resolution != Resolution::Unbound
+                        || occurrence.optional
+                        || occurrence.access != Access::Value
+                    {
+                        continue;
+                    }
+                }
+                let expr = selected.expr;
+                // Charge the bounded operand walk only for an admitted
+                // call, not every unrelated CFG node.
+                work.charge(128)?;
+                let (path, expected_access) = match transparent(expr, 128) {
+                    Some(syn::Expr::Path(path)) => (path, Access::Value),
+                    Some(syn::Expr::Reference(reference))
+                        if reference.attrs.is_empty() && reference.mutability.is_none() =>
+                    {
+                        work.charge(128)?;
+                        let Some(syn::Expr::Path(path)) = transparent(&reference.expr, 128) else {
+                            continue;
+                        };
+                        (path, Access::SharedBorrow)
+                    }
+                    _ => continue,
+                };
+                let Some(&usage) = paths.get(&std::ptr::from_ref(path)) else {
+                    partial = true;
+                    continue;
+                };
+                let occurrence = &analysis.root.uses[usage];
+                let Resolution::Local(binding) = occurrence.resolution else {
+                    partial = true;
+                    continue;
+                };
+                if occurrence.access != expected_access || root.optional || occurrence.optional {
+                    continue;
+                }
+                let Some(use_node) = analysis.use_nodes[usage] else {
+                    partial = true;
+                    continue;
+                };
+                // Count all modeled occurrences, including detached reads
+                // and writes, rather than guessing the input's ownership.
+                work.charge(1)?;
+                if occurrences.get(binding.0) != Some(&1) {
+                    continue;
+                }
+                let (definitions, unknown) = analysis.reaching(
+                    use_node,
+                    binding,
+                    &analysis.at,
+                    &barriers,
+                    &analysis.reachable,
+                    work,
+                )?;
+                let [definition] = definitions.as_slice() else {
+                    partial = true;
+                    continue;
+                };
+                let definition = &analysis.definitions[definition.0];
+                if definition.kind != super::DefinitionKind::Declaration {
+                    continue;
+                }
+                let Some(defined) = analysis.graph.node(definition.node) else {
+                    return Err(super::GraphError::InvalidNode.into());
+                };
+                work.charge(128)?;
+                let Some(origin) =
+                    rhs(&defined.kind, definition.kind).and_then(|expr| transparent(expr, 128))
+                else {
+                    continue;
+                };
+                if !classify(origin) {
+                    continue;
+                }
+                if unknown
+                    || analysis
+                        .root
+                        .optional_expressions
+                        .contains(&std::ptr::from_ref(origin))
+                    || analysis
+                        .root
+                        .optional_expressions
+                        .contains(&std::ptr::from_ref(*call))
+                    || !analysis.graph.dominates(definition.node, use_node, work)?
+                    || !analysis.graph.dominates(use_node, sink, work)?
+                    || analysis.graph.hidden_consumer_on_route(
+                        definition.node,
+                        sink,
+                        &analysis.reachable,
+                        work,
+                    )?
+                {
+                    partial = true;
+                    continue;
+                }
+                visit(call, origin);
+            }
+            Ok(partial)
+        })();
+        match report {
+            Ok(partial) => incomplete |= partial,
+            Err(_) => return true,
+        }
+    }
+    incomplete
+}
+
 // D05.1: resolve selected operand identities back to a single field-read
 // expression. Do not equate two separately evaluated projections, even
 // when their names are identical. Only linked local reads participate.
@@ -4471,6 +4698,135 @@ mod tests {
             })
             .unwrap();
         (NodeId(index), binding)
+    }
+
+    fn select_single_use_sink(expr: &syn::Expr) -> Option<crate::dataflow::SingleUseOperand<'_>> {
+        let syn::Expr::Call(call) = expr else {
+            return None;
+        };
+        matches!(&*call.func, syn::Expr::Path(path) if path.path.is_ident("sink"))
+            .then(|| call.args.first())
+            .flatten()
+            .map(crate::dataflow::SingleUseOperand::direct)
+    }
+
+    fn is_single_use_source(expr: &syn::Expr) -> bool {
+        matches!(expr, syn::Expr::Call(call)
+            if matches!(&*call.func, syn::Expr::Path(path) if path.path.is_ident("source")))
+    }
+
+    #[test]
+    fn single_use_projection_budgets_selected_calls_not_unrelated_nodes() {
+        // A batch where every root has one candidate but most CFG nodes
+        // do not participate. The old 129-unit per-node charge would
+        // exhaust the common query budget before reviewing every root.
+        let mut source = String::new();
+        for index in 0..48 {
+            source.push_str(&format!("fn root_{index}() {{"));
+            source.push_str(&"1;".repeat(100));
+            source.push_str("let value = source(); sink(value); }");
+        }
+        let file = syn::parse_file(&source).unwrap();
+        let blocks: Vec<_> = file
+            .items
+            .iter()
+            .filter_map(|item| {
+                let syn::Item::Fn(function) = item else {
+                    return None;
+                };
+                Some(function.block.as_ref())
+            })
+            .collect();
+        let flow = FileFlow::selected_top_level_functions(&file, &blocks);
+        let solved = FileSolutions::<()>::solve(&flow);
+        assert!(!solved.incomplete);
+        let graph_nodes: usize = flow
+            .roots
+            .iter()
+            .map(|root| root.result.as_ref().unwrap().graph.nodes.len())
+            .sum();
+        assert!(129 * graph_nodes > QueryBudget::default().remaining);
+        let mut work = QueryBudget::default();
+        let mut observed = 0;
+        assert!(!project_single_use_origins(
+            &solved,
+            &BTreeSet::new(),
+            &mut work,
+            select_single_use_sink,
+            is_single_use_source,
+            |_, _| observed += 1,
+        ));
+        assert_eq!(observed, 48);
+        assert!(work.remaining > 0);
+        let used = QueryBudget::default().remaining - work.remaining;
+        assert!(used < 150_000, "nodes={graph_nodes}, query work={used}");
+        let mut seen = 0;
+        assert!(project_single_use_origins(
+            &solved,
+            &BTreeSet::new(),
+            &mut QueryBudget { remaining: 1 },
+            select_single_use_sink,
+            is_single_use_source,
+            |_, _| seen += 1,
+        ));
+        assert_eq!(seen, 0);
+    }
+
+    #[test]
+    fn single_use_projection_requires_unbound_callee_when_requested() {
+        let file = syn::parse_file(
+            r#"
+fn unbound() { let v = source(); sink(&v); }
+fn local() { let sink = other; let v = source(); sink(&v); }
+fn parameter(sink: FnPtr) { let v = source(); sink(&v); }
+fn conditional() { #[cfg(feature = "other")] let sink = other; let v = source(); sink(&v); }
+fn opaque() { declare!(); let v = source(); sink(&v); }
+"#,
+        )
+        .unwrap();
+        let flow = FileFlow::analyze(&file);
+        let solved = FileSolutions::<()>::solve(&flow);
+        let mut origins = Vec::new();
+        project_single_use_origins(
+            &solved,
+            &BTreeSet::new(),
+            &mut QueryBudget::default(),
+            |expr| {
+                select_single_use_sink(expr)
+                    .map(|selected| crate::dataflow::SingleUseOperand::unbound_call(selected.expr))
+            },
+            is_single_use_source,
+            |_, origin| origins.push(origin.span().start().line),
+        );
+        assert_eq!(origins, [2]);
+    }
+
+    #[test]
+    fn single_use_projection_counts_writes_detached_reads_and_shadowed_bindings() {
+        let file = syn::parse_file(
+            r#"
+fn plain() { let v = source(); sink(v); }
+fn borrowed() { let v = source(); sink(&v); }
+fn shadowed() { let v = source(); sink(v); let v = other(); use_it(v); }
+fn reused() { let v = source(); sink(&v); use_it(v); }
+fn rewritten() { let mut v = source(); v = other(); sink(v); }
+fn detached() { let v = source(); sink(&v); return; use_it(v); }
+fn mutable() { let mut v = source(); sink(&mut v); }
+"#,
+        )
+        .unwrap();
+        let flow = FileFlow::analyze(&file);
+        let solved = FileSolutions::<()>::solve(&flow);
+        let mut origins = Vec::new();
+        assert!(!project_single_use_origins(
+            &solved,
+            &BTreeSet::new(),
+            &mut QueryBudget::default(),
+            select_single_use_sink,
+            is_single_use_source,
+            |_, origin| origins.push(origin.span().start().line),
+        ));
+        assert_eq!(origins, [2, 3, 4]);
     }
 
     #[test]

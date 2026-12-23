@@ -7,6 +7,11 @@
 
 mod artifact_permission_assignment;
 mod artifact_permission_catalog;
+/// Static permission wire names are bounded before parsing or logging.
+pub const MAX_STATIC_PERMISSION_NAME_BYTES: usize = 128;
+/// Role patches may contain the complete platform vocabulary plus aliases.
+pub const MAX_ROLE_PERMISSION_INPUTS: usize = 2048;
+
 pub mod bootstrap;
 pub mod catalog;
 pub mod consistency;
@@ -45,6 +50,7 @@ mod m20261211_000001_create_role_assignment_history;
 mod m20261212_000003_seed_digital_key_secret_grant;
 mod m20261214_900001_create_rbac_native_role_permissions;
 mod m20261214_900002_create_rbac_native_grant_operations;
+mod m20261223_900001_preserve_native_grant_receipts;
 mod membership_revision;
 mod native_permission_read;
 pub use native_permission_read::native_role_permission_granted_on;
@@ -124,7 +130,9 @@ pub use role_mutation::{
     validate_custom_role_grant_on, validate_persisted_role_grant_on,
 };
 pub use services::authz_mode::AuthzEngine;
-pub use services::module_availability::{ModulePermissionStatus, PermissionAvailability};
+pub use services::module_availability::{
+    ModulePermissionStatus, PermissionAvailability, PermissionOwnershipError,
+};
 pub use services::permission_authorizer::{
     AuthorizationDecision, authorize_all_permissions, authorize_any_permission,
     authorize_permission,

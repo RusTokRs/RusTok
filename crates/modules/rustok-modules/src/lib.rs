@@ -667,8 +667,7 @@ pub use operational_maintenance::{
     ReplaceOperationalMaintenanceCommand,
 };
 pub use policy::{
-    EffectivePolicyCacheIdentity, ModuleEffectivePolicy, ModuleEffectivePolicyChannelBinding,
-    ModuleEffectivePolicyChannelInput, ModuleEffectivePolicyCoRequisite,
+    EffectivePolicyCacheIdentity, ModuleEffectivePolicy, ModuleEffectivePolicyCoRequisite,
     ModuleEffectivePolicyDecision, ModuleEffectivePolicyDenialReason, ModuleEffectivePolicyError,
     ModuleEffectivePolicyFact, ModuleEffectivePolicyMaintenanceInput, ModuleEffectivePolicyReader,
     ModuleEffectivePolicyReaderError, ModulePolicyRevisionApplyOutcome, ModulePolicyRevisionGate,

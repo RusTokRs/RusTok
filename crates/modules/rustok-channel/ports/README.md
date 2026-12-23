@@ -58,21 +58,25 @@ authorized administrators can configure a Channel before public enablement.
 The embedded provider is available in the shared host runtime; no remote
 transport is advertised for this port.
 
-`ChannelStorefrontModuleAdmissionPort` filters the effective tenant module
-list in one Channel snapshot. Bindings can only remove candidates, never add
-them. An unscoped request keeps the existing tenant-wide policy. The batch
-port uses the same service claim and bounded deadline as the single read.
+The shared `admit_frontend_channel` helper checks the trusted request and
+host-selected frontend identity via `ActiveChannelSelectionPort`, never a
+module list. The unscoped request requires no Channel provider. GraphQL and
+native storefront enabled-module lists return only Module Manager/Tenant
+policy; no Channel allow/deny can change that list.
 
 ## Storefront language URLs
 
 `ChannelLocalePrefixReadPort` returns only the selected Channel or verified Web
 target's locale-prefix override. No override means the consumer may inherit the
 tenant default; a missing provider or failed read keeps the language prefix.
-The port requires the dedicated service claim and a bounded deadline.
+The port requires the dedicated service claim and a bounded deadline. An
+explicit target must still be attached to the selected Channel; a stale or
+partial selection is rejected rather than inheriting channel settings.
 
 `ChannelSectionRoutesReadPort` returns only custom Blog and Forum route
 segments for the admitted locales, in request order. It verifies the live
-Channel and Web target and excludes default, reserved, and locale segments.
+Channel and explicit target (including attached non-Web targets) and excludes
+default, reserved, and locale segments. A stale explicit target is rejected.
 It does not grant module access or expose homepage assignments.
 
 `ChannelShopRoutesReadPort` returns effective Shop routes for the selected
