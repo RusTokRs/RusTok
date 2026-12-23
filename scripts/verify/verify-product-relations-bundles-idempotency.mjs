@@ -44,9 +44,10 @@ const relationsReceiptsPath =
   "crates/modules/rustok-product-relations/src/services/receipts.rs";
 const relationsServicePath =
   "crates/modules/rustok-product-relations/src/services/relation_service.rs";
-const relationsDtoPath = fs.existsSync(path.join(root, "crates/modules/rustok-product-relations/src/dto.rs"))
-  ? "crates/modules/rustok-product-relations/src/dto.rs"
-  : "crates/modules/rustok-product-relations/src/dto/mod.rs";
+const relationsDtoPath = "crates/modules/rustok-product-relations/ports/src/dto.rs";
+const relationsKeyPath = "crates/modules/rustok-product-relations/ports/src/key.rs";
+const relationsPublicPortPath = "crates/modules/rustok-product-relations/src/services/public_ports.rs";
+const relationsGraphqlRuntimePath = "crates/modules/rustok-commerce/src/graphql_runtime.rs";
 const relationsServicesModPath = "crates/modules/rustok-product-relations/src/services/mod.rs";
 const relationsLibPath = "crates/modules/rustok-product-relations/src/lib.rs";
 const relationsManifestPath = "crates/modules/rustok-product-relations/Cargo.toml";
@@ -102,6 +103,9 @@ for (const relative of [
   relationsReceiptsPath,
   relationsServicePath,
   relationsDtoPath,
+  relationsKeyPath,
+  relationsPublicPortPath,
+  relationsGraphqlRuntimePath,
   relationsServicesModPath,
   relationsLibPath,
   relationsManifestPath,
@@ -151,6 +155,9 @@ if (failures.length > 0) {
 const relationsReceipts = read(relationsReceiptsPath);
 const relationsService = read(relationsServicePath);
 const relationsDto = read(relationsDtoPath);
+const relationsKey = read(relationsKeyPath);
+const relationsPublicPort = read(relationsPublicPortPath);
+const relationsRuntime = read(relationsGraphqlRuntimePath);
 const relationsServicesMod = read(relationsServicesModPath);
 const relationsLib = read(relationsLibPath);
 const relationsManifest = read(relationsManifestPath);
@@ -334,7 +341,7 @@ forbid(
 );
 for (const [source, namespace, compatibilityMarker, label] of [
   [
-    relationsReceipts,
+    relationsKey,
     'RELATION_CALLER_IDEMPOTENCY_NAMESPACE: &str = "commerce-graphql-relation"',
     "This deployed Product Relation namespace deliberately retains its original digest framing",
     "relations deployed receipt key compatibility",
@@ -555,7 +562,7 @@ need(
 need(relationsService, "pub(crate) fn database(&self) -> &DatabaseConnection", "relations service");
 for (const marker of [
   "pub const MAX_RELATION_TYPE_LEN: usize = 32;",
-  "pub fn storage_key(&self) -> Result<String, ProductRelationError>",
+  "pub fn storage_key(&self) -> Result<String, InvalidRelationType>",
   "normalized.chars().count() > MAX_RELATION_TYPE_LEN",
   "normalized.contains('\\0')",
 ]) {
@@ -931,9 +938,9 @@ for (const marker of ["BundleCommandContext", "BundleCommandError", "bundle_comm
 // Keep the GraphQL slices explicit: adding a write without a required caller key or changing an
 // existing write back to a plain service call must fail this repository guard.
 const relationGraphqlWrites = [
-  ["add_product_relation", "async fn add_product_relation(", "async fn remove_product_relation(", ".create_relation_idempotent(", "None,"],
-  ["remove_product_relation", "async fn remove_product_relation(", "async fn reorder_product_relations(", ".delete_relation_idempotent(", "Some(id),"],
-  ["reorder_product_relations", "async fn reorder_product_relations(", "async fn create_brand(", ".reorder_relations_idempotent(", "Some(product_id),"],
+  ["add_product_relation", "async fn add_product_relation(", "async fn remove_product_relation(", ".create_relation(", "None,"],
+  ["remove_product_relation", "async fn remove_product_relation(", "async fn reorder_product_relations(", ".delete_relation(", "Some(id),"],
+  ["reorder_product_relations", "async fn reorder_product_relations(", "async fn create_brand(", ".reorder_relations(", "Some(product_id),"],
 ];
 for (const [operation, start, end, receiptCall, subject] of relationGraphqlWrites) {
   const mutation = slice(graphql, start, end);
@@ -943,15 +950,30 @@ for (const [operation, start, end, receiptCall, subject] of relationGraphqlWrite
     `let operation = "${operation}";`,
     "scoped_relation_caller_key(",
     subject,
-    "ProductRelationCommandContext::new(",
+    "relation_write_context(ctx, tenant_id, user_id, scoped_key)",
+    "selected_relations_write_port(ctx)",
     receiptCall,
-    "relation_command_graphql_error(operation, error)",
+    "selected_relation_write(",
   ]) {
     need(mutation, marker, `${operation} GraphQL mutation`);
   }
   forbid(mutation, "idempotency_key: Option<String>", `${operation} GraphQL mutation`);
 }
 
+for (const marker of [
+  "self.create_relation_idempotent(",
+  "self.update_relation_idempotent(",
+  "self.delete_relation_idempotent(",
+  "self.reorder_relations_idempotent(",
+  "context.require_policy(policy)?;",
+  "ProductRelationCommandContext::new(tenant_id, actor_id, key)",
+]) need(relationsPublicPort, marker, "public Relations receipt-bound owner implementation");
+for (const marker of ["fn selected_relations_write_port(", "data.relations_write_port.clone()", "selected_relations_write_from_host(inputs.host())"]) {
+  need(relationsRuntime, marker, "mounted Relations selected writer");
+}
+forbid(graphql, "ProductRelationService::new(", "catalog write ingress");
+forbid(relationsRuntime, "rustok_product_relations::", "Commerce Relations runtime import");
+need(graphql, "tokio::time::timeout(Duration::from_secs(5), future)", "selected Relations bounded write wait");
 const bundleGraphqlWrites = [
   ["create_bundle", "async fn create_bundle(", "async fn update_bundle(", ".create_bundle_idempotent(", "None,"],
   ["update_bundle", "async fn update_bundle(", "async fn delete_bundle(", ".update_bundle_idempotent(", "Some(id),"],
@@ -1062,9 +1084,9 @@ for (const marker of [
 }
 
 for (const marker of [
-  "impl TryFrom<rustok_product_relations::dto::RelationType> for GqlRelationType",
+  "impl TryFrom<rustok_product_relations_ports::dto::RelationType> for GqlRelationType",
   "custom relation types are unavailable through the GraphQL enum contract",
-  "impl TryFrom<rustok_product_relations::dto::ProductRelationDto> for GqlProductRelation",
+  "impl TryFrom<rustok_product_relations_ports::dto::ProductRelationDto> for GqlProductRelation",
 ]) {
   need(graphqlTypes, marker, "GraphQL relation type projection");
 }
@@ -1119,9 +1141,6 @@ for (const marker of [
 }
 forbid(graphql, "fn scoped_catalog_operation_key(", "catalog write ingress");
 for (const plainCall of [
-  ".create_relation(",
-  ".delete_relation(",
-  ".reorder_relations(",
   ".create_bundle(",
   ".update_bundle(",
   ".delete_bundle(",

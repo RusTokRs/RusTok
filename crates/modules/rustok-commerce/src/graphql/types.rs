@@ -3469,44 +3469,52 @@ pub enum GqlRelationType {
     Alternative,
 }
 
-impl From<GqlRelationType> for rustok_product_relations::dto::RelationType {
+impl From<GqlRelationType> for rustok_product_relations_ports::dto::RelationType {
     fn from(t: GqlRelationType) -> Self {
         match t {
-            GqlRelationType::CrossSell => rustok_product_relations::dto::RelationType::CrossSell,
-            GqlRelationType::UpSell => rustok_product_relations::dto::RelationType::UpSell,
-            GqlRelationType::Related => rustok_product_relations::dto::RelationType::Related,
-            GqlRelationType::Accessory => rustok_product_relations::dto::RelationType::Accessory,
+            GqlRelationType::CrossSell => {
+                rustok_product_relations_ports::dto::RelationType::CrossSell
+            }
+            GqlRelationType::UpSell => rustok_product_relations_ports::dto::RelationType::UpSell,
+            GqlRelationType::Related => rustok_product_relations_ports::dto::RelationType::Related,
+            GqlRelationType::Accessory => {
+                rustok_product_relations_ports::dto::RelationType::Accessory
+            }
             GqlRelationType::Alternative => {
-                rustok_product_relations::dto::RelationType::Alternative
+                rustok_product_relations_ports::dto::RelationType::Alternative
             }
         }
     }
 }
 
-impl TryFrom<rustok_product_relations::dto::RelationType> for GqlRelationType {
-    type Error = rustok_product_relations::ProductRelationError;
+impl TryFrom<rustok_product_relations_ports::dto::RelationType> for GqlRelationType {
+    type Error = rustok_api::PortError;
 
     fn try_from(
-        relation_type: rustok_product_relations::dto::RelationType,
+        relation_type: rustok_product_relations_ports::dto::RelationType,
     ) -> Result<Self, Self::Error> {
         match relation_type {
-            rustok_product_relations::dto::RelationType::CrossSell => {
+            rustok_product_relations_ports::dto::RelationType::CrossSell => {
                 Ok(GqlRelationType::CrossSell)
             }
-            rustok_product_relations::dto::RelationType::UpSell => Ok(GqlRelationType::UpSell),
-            rustok_product_relations::dto::RelationType::Related => Ok(GqlRelationType::Related),
-            rustok_product_relations::dto::RelationType::Accessory => {
+            rustok_product_relations_ports::dto::RelationType::UpSell => {
+                Ok(GqlRelationType::UpSell)
+            }
+            rustok_product_relations_ports::dto::RelationType::Related => {
+                Ok(GqlRelationType::Related)
+            }
+            rustok_product_relations_ports::dto::RelationType::Accessory => {
                 Ok(GqlRelationType::Accessory)
             }
-            rustok_product_relations::dto::RelationType::Alternative => {
+            rustok_product_relations_ports::dto::RelationType::Alternative => {
                 Ok(GqlRelationType::Alternative)
             }
-            rustok_product_relations::dto::RelationType::Custom(_) => Err(
-                rustok_product_relations::ProductRelationError::InvalidInput(
-                    "custom relation types are unavailable through the GraphQL enum contract"
-                        .to_owned(),
-                ),
-            ),
+            rustok_product_relations_ports::dto::RelationType::Custom(_) => {
+                Err(rustok_api::PortError::validation(
+                    "product_relation.invalid_input",
+                    "custom relation types are unavailable through the GraphQL enum contract",
+                ))
+            }
         }
     }
 }
@@ -3523,10 +3531,12 @@ pub struct GqlProductRelation {
     pub updated_at: String,
 }
 
-impl TryFrom<rustok_product_relations::dto::ProductRelationDto> for GqlProductRelation {
-    type Error = rustok_product_relations::ProductRelationError;
+impl TryFrom<rustok_product_relations_ports::dto::ProductRelationDto> for GqlProductRelation {
+    type Error = rustok_api::PortError;
 
-    fn try_from(r: rustok_product_relations::dto::ProductRelationDto) -> Result<Self, Self::Error> {
+    fn try_from(
+        r: rustok_product_relations_ports::dto::ProductRelationDto,
+    ) -> Result<Self, Self::Error> {
         Ok(Self {
             id: r.id,
             product_id: r.product_id,
@@ -3793,7 +3803,7 @@ mod revision_tests {
     use super::{GqlRelationType, UpdateProductInput, graphql_patch};
     use async_graphql::MaybeUndefined;
     use rustok_api::Patch;
-    use rustok_product_relations::dto::RelationType;
+    use rustok_product_relations_ports::dto::RelationType;
     use uuid::Uuid;
 
     #[test]

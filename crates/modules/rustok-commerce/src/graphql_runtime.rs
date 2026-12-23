@@ -431,6 +431,44 @@ pub(crate) fn selected_product_structural_reference_port(
     Some(rustok_product::in_process_product_structural_reference_port())
 }
 
+type RelationsRead = Arc<dyn rustok_product_relations_ports::ProductRelationsReadPort>;
+type RelationsWrite = Arc<dyn rustok_product_relations_ports::ProductRelationsWritePort>;
+
+fn selected_relations_read_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<RelationsRead> {
+    host.shared_get::<Option<RelationsRead>>()
+        .unwrap_or_else(|| host.shared_get::<RelationsRead>())
+}
+fn selected_relations_write_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<RelationsWrite> {
+    host.shared_get::<Option<RelationsWrite>>()
+        .unwrap_or_else(|| host.shared_get::<RelationsWrite>())
+}
+
+pub(crate) fn selected_relations_read_port(ctx: &Context<'_>) -> Option<RelationsRead> {
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.relations_read_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_relations_read_from_host(inputs.host());
+    }
+    // Explicitly detached schemas can supply a public capability, not an
+    // implicit owner runtime. A missing provider is authoritative here too.
+    ctx.data_opt::<RelationsRead>().cloned()
+}
+
+pub(crate) fn selected_relations_write_port(ctx: &Context<'_>) -> Option<RelationsWrite> {
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.relations_write_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_relations_write_from_host(inputs.host());
+    }
+    ctx.data_opt::<RelationsWrite>().cloned()
+}
+
 fn detached_product_command_runtime(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
@@ -701,6 +739,8 @@ pub struct CommerceGraphqlRuntimeData {
     order_post_order_command_runtime: OrderPostOrderCommandRuntime,
     product_structural_reference_port:
         Option<Arc<rustok_product::NativeProductStructuralReferencePort>>,
+    relations_read_port: Option<RelationsRead>,
+    relations_write_port: Option<RelationsWrite>,
     pricing_write_port: Option<Arc<dyn rustok_pricing_ports::PricingWritePort>>,
     product_storefront_catalog_list_runtime:
         Option<rustok_product_ports::ProductStorefrontCatalogListRuntime>,
@@ -863,6 +903,8 @@ pub fn attach_schema_data(
             .ok_or(CommerceGraphqlRuntimeError::MissingHostDependency(
                 "OrderPostOrderCommandRuntime",
             ))?,
+        relations_read_port: selected_relations_read_from_host(inputs.host()),
+        relations_write_port: selected_relations_write_from_host(inputs.host()),
         product_structural_reference_port: selected_product_structural_reference_from_host(
             inputs.host(),
         ),

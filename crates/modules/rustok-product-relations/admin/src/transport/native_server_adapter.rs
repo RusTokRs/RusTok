@@ -73,7 +73,7 @@ async fn product_relations_list_native(
             .as_deref()
             .map(RelationType::from_str)
             .transpose()
-            .map_err(|error| ServerFnError::new(relation_error_copy(&error)))?;
+            .map_err(|error| ServerFnError::new(relation_error_copy(&error.into())))?;
 
         let service = ProductRelationService::new(runtime.db_clone());
         let list = service
@@ -142,7 +142,7 @@ async fn product_relations_command_native(
                 let p_id = parse_uuid(&draft.product_id, "product_id")?;
                 let rel_p_id = parse_uuid(&draft.related_product_id, "related_product_id")?;
                 let rtype = RelationType::from_str(&draft.relation_type)
-                    .map_err(|error| ServerFnError::new(relation_error_copy(&error)))?;
+                    .map_err(|error| ServerFnError::new(relation_error_copy(&error.into())))?;
                 let receipt_key = scoped_relation_command_key(
                     tenant.id,
                     auth.user_id,
@@ -218,7 +218,7 @@ async fn product_relations_command_native(
             } => {
                 let p_id = parse_uuid(&product_id, "product_id")?;
                 let rtype = RelationType::from_str(&relation_type)
-                    .map_err(|error| ServerFnError::new(relation_error_copy(&error)))?;
+                    .map_err(|error| ServerFnError::new(relation_error_copy(&error.into())))?;
                 let o_ids = ordered_ids
                     .into_iter()
                     .map(|id| parse_uuid(&id, "ordered_id"))

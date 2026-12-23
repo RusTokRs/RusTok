@@ -5,7 +5,6 @@ use rustok_api::{
     Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext, TenantContext,
     graphql::require_module_enabled,
 };
-use rustok_core::events::TransactionalEventBus;
 use rustok_product::{
     AdminProductListQuery, AdminProductListQueryExt, StorefrontCatalogFacet,
     StorefrontCatalogFacetValue, StorefrontCatalogFacetsRequest, StorefrontPriceFilter,
@@ -13,8 +12,6 @@ use rustok_product::{
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
-
-use rustok_product_relations::ports::ProductRelationsPort;
 
 use super::{
     GqlProduct, GqlProductList, GqlProductListItem, GqlProductRelation, GqlProductStatus,
@@ -567,8 +564,8 @@ struct GqlStorefrontProductRecommendations {
     accessories: Vec<GqlStorefrontRelatedProduct>,
 }
 
-impl From<rustok_product_relations::storefront::RelatedProduct> for GqlStorefrontRelatedProduct {
-    fn from(product: rustok_product_relations::storefront::RelatedProduct) -> Self {
+impl From<rustok_product_relations_ports::RelatedProductCard> for GqlStorefrontRelatedProduct {
+    fn from(product: rustok_product_relations_ports::RelatedProductCard) -> Self {
         Self {
             id: product.id,
             title: product.title,
@@ -590,7 +587,6 @@ async fn load_storefront_recommendations(
 
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
     let tenant = ctx.data::<TenantContext>()?;
-    let db = ctx.data::<DatabaseConnection>()?;
     let request = ctx.data_opt::<RequestContext>();
     let locale = storefront_catalog_locale(ctx, locale.as_deref(), tenant);
 
@@ -601,79 +597,122 @@ async fn load_storefront_recommendations(
             if request.tenant_id != tenant.id {
                 return Err(async_graphql::Error::new("Invalid storefront scope"));
             }
-            if !catalog_channel_modules_available(ctx, request, &[PRODUCT_MODULE_SLUG, "product_relations"])
-                .await
-                .map_err(|_| async_graphql::Error::new("Related products are temporarily unavailable"))?
-            {
+            if !catalog_channel_modules_available(
+                ctx,
+                request,
+                &[PRODUCT_MODULE_SLUG, "product_relations"],
+            )
+            .await
+            .map_err(|_| {
+                async_graphql::Error::new("Related products are temporarily unavailable")
+            })? {
                 return Ok(GqlStorefrontProductRecommendations::default());
             }
         }
-        let events = ctx.data::<TransactionalEventBus>()?;
         let mut context = PortContext::new(
             tenant.id.to_string(),
             PortActor::service("commerce-storefront-product-relations"),
             locale,
             product_catalog_correlation_id(request),
-        ).with_deadline(deadline.saturating_duration_since(tokio::time::Instant::now()));
-        context.channel = request.and_then(crate::storefront_channel::public_channel_slug_from_request);
-        use rustok_product_relations::storefront::{
-            attach_effective_recommendation_prices, read_product_recommendations, read_related_products,
+        )
+        .with_deadline(deadline.saturating_duration_since(tokio::time::Instant::now()));
+        context.channel =
+            request.and_then(crate::storefront_channel::public_channel_slug_from_request);
+        let err = |error| {
+            product_catalog_port_error(&context, error, "storefront_product_recommendations")
         };
-        let err = |error| product_catalog_port_error(&context, error, "storefront_product_recommendations");
-        let catalog = crate::graphql_runtime::selected_product_catalog_read_port(ctx)
-            .ok_or_else(|| err(PortError::unavailable("product.catalog_read_unavailable", "Product read provider is unavailable")))?;
-
-        if include_accessories {
-            let mut results = read_product_recommendations(
-                db.clone(), catalog.clone(), context.clone(), product_id, tenant.default_locale.clone(),
-            ).await.map_err(err)?;
-            if let (Some(currency), Some(request)) = (currency_code, request)
-                && let Some(channel_id) = request.channel_id.filter(|id| !id.is_nil())
-                && context.channel.is_some()
-                && (!results.related.is_empty() || !results.accessories.is_empty())
-            {
-                let price_deadline = deadline
-                    .checked_sub(std::time::Duration::from_millis(30))
-                    .unwrap_or_else(tokio::time::Instant::now)
-                    .min(tokio::time::Instant::now() + std::time::Duration::from_millis(550));
-                if price_deadline > tokio::time::Instant::now() {
-                    let pricing_result = tokio::time::timeout_at(price_deadline, async {
-                        if require_module_enabled(ctx, "pricing").await.is_err()
-                            || !catalog_channel_modules_available(ctx, request, &["pricing"]).await.unwrap_or(false)
-                        {
-                            return;
-                        }
-                        let Some(pricing) = crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), events.clone()) else {
-                            return;
-                        };
-                        let price_context = context.clone().with_deadline(
-                            price_deadline.saturating_duration_since(tokio::time::Instant::now()),
+        let owner = crate::graphql_runtime::selected_relations_read_port(ctx).ok_or_else(|| {
+            err(PortError::unavailable(
+                "product_relation.read_provider_missing",
+                "Product Relations read provider is unavailable",
+            ))
+        })?;
+        let pricing = if include_accessories {
+            match (currency_code, request) {
+                (Some(currency), Some(request)) if context.channel.is_some() => {
+                    if let Some(channel_id) = request.channel_id.filter(|id| !id.is_nil()) {
+                        let price_deadline = deadline.min(
+                            tokio::time::Instant::now() + std::time::Duration::from_millis(550),
                         );
-                        if let Err(error) = attach_effective_recommendation_prices(
-                            &mut results, pricing.as_ref(), price_context, currency, channel_id,
-                        ).await {
-                            tracing::debug!(kind = ?error.kind, "Optional recommendation prices unavailable");
-                        }
-                    }).await;
-                    if pricing_result.is_err() {
-                        tracing::debug!("Optional recommendation price read exceeded its budget");
+                        let admitted = tokio::time::timeout_at(price_deadline, async {
+                            require_module_enabled(ctx, "pricing").await.is_ok()
+                                && catalog_channel_modules_available(ctx, request, &["pricing"])
+                                    .await
+                                    .unwrap_or(false)
+                        })
+                        .await
+                        .unwrap_or(false);
+                        admitted.then_some(
+                            rustok_product_relations_ports::RecommendationPriceScope {
+                                currency_code: currency,
+                                channel_id,
+                            },
+                        )
+                    } else {
+                        None
                     }
                 }
+                _ => None,
             }
-            Ok(GqlStorefrontProductRecommendations {
-                related: results.related.into_iter().map(Into::into).collect(),
-                accessories: results.accessories.into_iter().map(Into::into).collect(),
-            })
         } else {
-            let related = read_related_products(
-                db.clone(), catalog.clone(), context.clone(), product_id, tenant.default_locale.clone(),
-            ).await.map_err(err)?;
-            Ok(GqlStorefrontProductRecommendations {
-                related: related.into_iter().map(Into::into).collect(),
-                accessories: Vec::new(),
-            })
+            None
+        };
+        let expected_currency = pricing
+            .as_ref()
+            .map(|scope| scope.currency_code.trim().to_ascii_uppercase());
+        let context =
+            context.with_deadline(deadline.saturating_duration_since(tokio::time::Instant::now()));
+        let result = owner
+            .read_recommendations(
+                context.clone(),
+                rustok_product_relations_ports::ProductRecommendationsRequest {
+                    product_id,
+                    fallback_locale: tenant.default_locale.clone(),
+                    include_accessories,
+                    pricing,
+                },
+            )
+            .await
+            .map_err(|error| {
+                product_catalog_port_error(&context, error, "storefront_product_recommendations")
+            })?;
+        let valid = |cards: &[rustok_product_relations_ports::RelatedProductCard]| {
+            let ids = cards
+                .iter()
+                .map(|card| card.id)
+                .collect::<std::collections::BTreeSet<_>>();
+            cards.len() <= 8
+                && ids.len() == cards.len()
+                && ids.iter().all(|id| !id.is_nil() && *id != product_id)
+                && cards.iter().all(|card| {
+                    card.price_from.as_ref().is_none_or(|price| {
+                        expected_currency.as_deref() == Some(price.currency_code.as_str())
+                            && price.amount >= rust_decimal::Decimal::ZERO
+                    })
+                })
+        };
+        if result.tenant_id != tenant.id
+            || result.product_id != product_id
+            || (!include_accessories && !result.accessories.is_empty())
+            || !valid(&result.related)
+            || !valid(&result.accessories)
+        {
+            return Err(product_catalog_port_error(
+                &context,
+                PortError::invariant_violation(
+                    "product_relation.recommendation_scope_invalid",
+                    "Product recommendation scope is inconsistent",
+                ),
+                "storefront_product_recommendations",
+            ));
         }
-    }).await.map_err(|_| async_graphql::Error::new("Related products are temporarily unavailable"))?
+        Ok(GqlStorefrontProductRecommendations {
+            related: result.related.into_iter().map(Into::into).collect(),
+            accessories: result.accessories.into_iter().map(Into::into).collect(),
+        })
+    })
+    .await
+    .map_err(|_| async_graphql::Error::new("Related products are temporarily unavailable"))?
 }
 
 #[derive(SimpleObject)]
@@ -1352,16 +1391,75 @@ impl ProductCatalogQuery {
             "Permission denied: products:read required",
         )?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let service = rustok_product_relations::services::ProductRelationService::new(db.clone());
-        let domain_type = relation_type.map(Into::into);
-        let relations = service
-            .list_relations(tenant.id, product_id, domain_type)
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "Product relation GraphQL query failed");
-                async_graphql::Error::new("Product relations are temporarily unavailable")
-            })?;
+        let owner = crate::graphql_runtime::selected_relations_read_port(ctx).ok_or_else(|| {
+            async_graphql::Error::new("Product relations are temporarily unavailable")
+        })?;
+        let auth = ctx.data::<rustok_api::AuthContext>()?;
+        let request = ctx.data_opt::<rustok_api::RequestContext>();
+        let port_context = PortContext::new(
+            tenant.id.to_string(),
+            PortActor::user(auth.user_id.to_string()),
+            request
+                .map(|r| r.locale.as_str())
+                .unwrap_or(tenant.default_locale.as_str()),
+            product_catalog_correlation_id(request),
+        )
+        .with_deadline(std::time::Duration::from_secs(2));
+        let expected_type: Option<rustok_product_relations_ports::RelationType> =
+            relation_type.map(Into::into);
+        let relations = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            owner.list_relations(
+                port_context,
+                rustok_product_relations_ports::ListProductRelationsRequest {
+                    product_id,
+                    relation_type: expected_type.clone(),
+                },
+            ),
+        )
+        .await
+        .map_err(|_| async_graphql::Error::new("Product relations are temporarily unavailable"))?
+        .map_err(|error| {
+            tracing::warn!(kind=?error.kind, "Product relation GraphQL query failed");
+            async_graphql::Error::new("Product relations are temporarily unavailable")
+        })?;
+        if relations.iter().any(|item| {
+            item.tenant_id != tenant.id
+                || item.product_id != product_id
+                || item.related_product_id.is_nil()
+                || item.related_product_id == product_id
+                || expected_type
+                    .as_ref()
+                    .is_some_and(|expected| item.relation_type != *expected)
+        }) {
+            return Err(async_graphql::Error::new(
+                "Product relations are temporarily unavailable",
+            ));
+        }
+        let mut groups = std::collections::BTreeMap::<String, Vec<i32>>::new();
+        let mut ids = std::collections::BTreeSet::new();
+        for item in &relations {
+            if item.id.is_nil() || !ids.insert(item.id) {
+                return Err(async_graphql::Error::new(
+                    "Product relations are temporarily unavailable",
+                ));
+            }
+            groups
+                .entry(item.relation_type.as_str().to_owned())
+                .or_default()
+                .push(item.position);
+        }
+        if groups.values_mut().any(|positions| {
+            positions.sort_unstable();
+            positions
+                .iter()
+                .enumerate()
+                .any(|(index, position)| i32::try_from(index).ok() != Some(*position))
+        }) {
+            return Err(async_graphql::Error::new(
+                "Product relation order is inconsistent",
+            ));
+        }
         relations
             .into_iter()
             .map(TryInto::try_into)

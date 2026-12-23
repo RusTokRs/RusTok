@@ -20,7 +20,8 @@ Product Relation mutations currently complete in the owner transaction with a du
 
 ## Entry points
 
-- [`ProductRelationsPort`](src/ports/mod.rs): Service and application port for relationship management.
+- [`rustok-product-relations-ports`](ports/README.md): canonical portable selected-owner read/recommendation and receipt-bound write contracts for backend consumers.
+- [`ProductRelationsPort`](src/ports/mod.rs): native owner SDK compatibility; not the mounted Commerce owner selection.
 - [`ProductRelationService`](src/services/relation_service.rs): Domain service orchestrating validation, persistence, and ordering normalization.
 - [`ProductRelationsModule`](src/module.rs): Platform module registration and migration provider.
 

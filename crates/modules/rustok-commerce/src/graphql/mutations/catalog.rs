@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use rustok_product_bundles::scoped_caller_idempotency_key as scoped_bundle_caller_key;
 use rustok_product_ports::{ProductCatalogSchemaWritePort, scoped_caller_idempotency_key};
-use rustok_product_relations::scoped_caller_idempotency_key as scoped_relation_caller_key;
+use rustok_product_relations_ports::scoped_caller_idempotency_key as scoped_relation_caller_key;
 
 use super::super::{
     PRODUCT_MODULE_SLUG as MODULE_SLUG, product_mutation_actor, require_commerce_permission,
@@ -391,32 +391,51 @@ fn catalog_write_command_error(
     })
 }
 
-fn relation_domain_graphql_error(
-    operation: &'static str,
-    error: rustok_product_relations::ProductRelationError,
-) -> async_graphql::Error {
-    catalog_write_command_error(
-        CatalogWriteDomain::Relation,
-        operation,
-        rustok_product_relations::relation_command_error(&error),
-    )
-}
-
 fn relation_command_graphql_error(
     operation: &'static str,
-    error: rustok_product_relations::ProductRelationCommandError,
+    error: PortError,
 ) -> async_graphql::Error {
-    use rustok_product_relations::ProductRelationCommandError;
-    match error {
-        ProductRelationCommandError::Domain(error) => catalog_write_command_error(
-            CatalogWriteDomain::Relation,
-            operation,
-            rustok_product_relations::relation_command_error(&error),
-        ),
-        ProductRelationCommandError::Receipt(error) => {
-            catalog_write_command_error(CatalogWriteDomain::Relation, operation, error)
-        }
-    }
+    catalog_write_command_error(CatalogWriteDomain::Relation, operation, error)
+}
+
+async fn selected_relation_write<T>(
+    operation: &'static str,
+    future: impl std::future::Future<Output = std::result::Result<T, PortError>>,
+) -> Result<T> {
+    tokio::time::timeout(Duration::from_secs(5), future)
+        .await
+        .map_err(|_| {
+            relation_command_graphql_error(
+                operation,
+                PortError::timeout(
+                    "product_relation.command_timeout",
+                    "Product relation command outcome is unknown; retry with the same identity",
+                ),
+            )
+        })?
+        .map_err(|error| relation_command_graphql_error(operation, error))
+}
+
+fn relation_write_context(
+    ctx: &Context<'_>,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    key: String,
+) -> PortContext {
+    let request = ctx.data_opt::<rustok_api::RequestContext>();
+    let mut context = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::user(user_id.to_string()),
+        request.map(|r| r.locale.as_str()).unwrap_or("en"),
+        request
+            .map(|r| r.correlation_id.clone())
+            .unwrap_or_else(|| key.clone()),
+    )
+    .with_idempotency_key(key)
+    .with_deadline(std::time::Duration::from_secs(5));
+    context.channel = request.and_then(|r| r.channel_slug.clone());
+    context.claims.push(Permission::PRODUCTS_UPDATE.to_string());
+    context
 }
 
 fn bundle_command_graphql_error(
@@ -952,12 +971,17 @@ impl CommerceCatalogMutation {
         let operation = "add_product_relation";
         let scoped_key =
             scoped_relation_caller_key(tenant_id, user_id, operation, None, caller_key);
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_relations::services::ProductRelationService::new(db.clone())
-            .with_product_reference_port(
-                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
-            );
-        let domain_input = rustok_product_relations::dto::CreateProductRelationInput {
+        let service =
+            crate::graphql_runtime::selected_relations_write_port(ctx).ok_or_else(|| {
+                relation_command_graphql_error(
+                    operation,
+                    PortError::unavailable(
+                        "product_relation.write_provider_missing",
+                        "Product Relations write provider is unavailable",
+                    ),
+                )
+            })?;
+        let domain_input = rustok_product_relations_ports::dto::CreateProductRelationInput {
             product_id: input.product_id,
             related_product_id: input.related_product_id,
             // Every GraphQL enum variant has one canonical domain counterpart. The fallible
@@ -967,19 +991,32 @@ impl CommerceCatalogMutation {
             position: input.position,
             metadata: input.metadata.map(|m| m.0),
         };
-        let rel = service
-            .create_relation_idempotent(
-                rustok_product_relations::ProductRelationCommandContext::new(
-                    tenant_id,
-                    Some(user_id),
-                    &scoped_key,
-                ),
+        let rel = selected_relation_write(
+            operation,
+            service.create_relation(
+                relation_write_context(ctx, tenant_id, user_id, scoped_key),
                 domain_input,
-            )
-            .await
-            .map_err(|error| relation_command_graphql_error(operation, error))?;
+            ),
+        )
+        .await?;
+        if rel.tenant_id != tenant_id
+            || rel.product_id != input.product_id
+            || rel.related_product_id != input.related_product_id
+            || rel.id.is_nil()
+            || rel.position < 0
+            || rel.relation_type
+                != rustok_product_relations_ports::RelationType::from(input.relation_type)
+        {
+            return Err(relation_command_graphql_error(
+                operation,
+                PortError::invariant_violation(
+                    "product_relation.response_mismatch",
+                    "Product relation write result is inconsistent",
+                ),
+            ));
+        }
         rel.try_into()
-            .map_err(|error| relation_domain_graphql_error(operation, error))
+            .map_err(|error| relation_command_graphql_error(operation, error))
     }
 
     async fn remove_product_relation(
@@ -999,22 +1036,24 @@ impl CommerceCatalogMutation {
         let operation = "remove_product_relation";
         let scoped_key =
             scoped_relation_caller_key(tenant_id, user_id, operation, Some(id), caller_key);
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_relations::services::ProductRelationService::new(db.clone())
-            .with_product_reference_port(
-                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
-            );
-        service
-            .delete_relation_idempotent(
-                rustok_product_relations::ProductRelationCommandContext::new(
-                    tenant_id,
-                    Some(user_id),
-                    &scoped_key,
-                ),
+        let service =
+            crate::graphql_runtime::selected_relations_write_port(ctx).ok_or_else(|| {
+                relation_command_graphql_error(
+                    operation,
+                    PortError::unavailable(
+                        "product_relation.write_provider_missing",
+                        "Product Relations write provider is unavailable",
+                    ),
+                )
+            })?;
+        selected_relation_write(
+            operation,
+            service.delete_relation(
+                relation_write_context(ctx, tenant_id, user_id, scoped_key),
                 id,
-            )
-            .await
-            .map_err(|error| relation_command_graphql_error(operation, error))?;
+            ),
+        )
+        .await?;
         Ok(true)
     }
 
@@ -1037,34 +1076,59 @@ impl CommerceCatalogMutation {
         let operation = "reorder_product_relations";
         let scoped_key =
             scoped_relation_caller_key(tenant_id, user_id, operation, Some(product_id), caller_key);
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_relations::services::ProductRelationService::new(db.clone())
-            .with_product_reference_port(
-                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
-            );
-        let domain_input = rustok_product_relations::dto::ReorderProductRelationsInput {
+        let service =
+            crate::graphql_runtime::selected_relations_write_port(ctx).ok_or_else(|| {
+                relation_command_graphql_error(
+                    operation,
+                    PortError::unavailable(
+                        "product_relation.write_provider_missing",
+                        "Product Relations write provider is unavailable",
+                    ),
+                )
+            })?;
+        let expected_order = ordered_relation_ids.clone();
+        let domain_input = rustok_product_relations_ports::dto::ReorderProductRelationsInput {
             product_id,
             // GraphQL accepts only the canonical enum variants, so this ingress conversion is
             // total. Domain-to-GraphQL projection remains fallible for custom relation types.
             relation_type: relation_type.into(),
             ordered_relation_ids,
         };
-        let reordered = service
-            .reorder_relations_idempotent(
-                rustok_product_relations::ProductRelationCommandContext::new(
-                    tenant_id,
-                    Some(user_id),
-                    &scoped_key,
-                ),
+        let reordered = selected_relation_write(
+            operation,
+            service.reorder_relations(
+                relation_write_context(ctx, tenant_id, user_id, scoped_key),
                 domain_input,
-            )
-            .await
-            .map_err(|error| relation_command_graphql_error(operation, error))?;
+            ),
+        )
+        .await?;
+        if reordered.len() != expected_order.len()
+            || reordered
+                .iter()
+                .zip(&expected_order)
+                .enumerate()
+                .any(|(index, (item, expected))| {
+                    item.tenant_id != tenant_id
+                        || item.product_id != product_id
+                        || item.relation_type
+                            != rustok_product_relations_ports::RelationType::from(relation_type)
+                        || item.id != *expected
+                        || i32::try_from(index).ok() != Some(item.position)
+                })
+        {
+            return Err(relation_command_graphql_error(
+                operation,
+                PortError::invariant_violation(
+                    "product_relation.response_mismatch",
+                    "Product relation reorder result is inconsistent",
+                ),
+            ));
+        }
         reordered
             .into_iter()
             .map(TryInto::try_into)
             .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|error| relation_domain_graphql_error(operation, error))
+            .map_err(|error| relation_command_graphql_error(operation, error))
     }
 
     async fn create_brand(

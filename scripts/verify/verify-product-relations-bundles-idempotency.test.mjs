@@ -16,7 +16,10 @@ const verifier = path.join(here, "verify-product-relations-bundles-idempotency.m
 const verifierInputs = [
   "crates/modules/rustok-product-relations/src/services/receipts.rs",
   "crates/modules/rustok-product-relations/src/services/relation_service.rs",
-  "crates/modules/rustok-product-relations/src/dto.rs",
+  "crates/modules/rustok-product-relations/ports/src/dto.rs",
+  "crates/modules/rustok-product-relations/ports/src/key.rs",
+  "crates/modules/rustok-product-relations/src/services/public_ports.rs",
+  "crates/modules/rustok-commerce/src/graphql_runtime.rs",
   "crates/modules/rustok-product-relations/src/services/mod.rs",
   "crates/modules/rustok-product-relations/src/lib.rs",
   "crates/modules/rustok-product-relations/Cargo.toml",
@@ -152,11 +155,11 @@ test("a receipt that is never completed fails the contract", () => {
 test("a Commerce mutation cannot return to a plain relation service call", () => {
   const relative = "crates/modules/rustok-commerce/src/graphql/mutations/catalog.rs";
   const fixtureRoot = writeFixture({
-    [relative]: replaceRequired(relative, ".create_relation_idempotent(", ".create_relation("),
+    [relative]: replaceRequired(relative, "crate::graphql_runtime::selected_relations_write_port(ctx)", "rustok_product_relations::services::ProductRelationService::new(db.clone())"),
   });
   const result = runVerifier(fixtureRoot);
   assert.notEqual(result.status, 0);
-  assert.match(result.output, /catalog write ingress: forbidden \.create_relation\(/);
+  assert.match(result.output, /catalog write ingress: forbidden ProductRelationService::new/);
 });
 
 test("an admin adapter that discards the caller key fails the contract", () => {
@@ -524,7 +527,7 @@ test("deployed Product receipt keys cannot silently switch to the framed key for
 });
 
 test("deployed Relation receipt keys cannot silently switch to the framed key formula", () => {
-  const relative = "crates/modules/rustok-product-relations/src/services/receipts.rs";
+  const relative = "crates/modules/rustok-product-relations/ports/src/key.rs";
   const fixtureRoot = writeFixture({
     [relative]: replaceRequired(
       relative,
@@ -889,4 +892,14 @@ test("a Product schema write cannot return an undurable terminal failure", () =>
     result.output,
     /Product schema receipt finalizer propagation: missing return Err\(schema_receipt_error\(context, operation, receipt_error\)\);/,
   );
+});
+
+test("a selected Relations command must delegate to durable receipt admission", () => {
+  const relative = "crates/modules/rustok-product-relations/src/services/public_ports.rs";
+  const fixtureRoot = writeFixture({
+    [relative]: replaceRequired(relative, "self.create_relation_idempotent(", "self.create_relation("),
+  });
+  const result = runVerifier(fixtureRoot);
+  assert.notEqual(result.status, 0);
+  assert.match(result.output, /public Relations receipt-bound owner implementation: missing/);
 });

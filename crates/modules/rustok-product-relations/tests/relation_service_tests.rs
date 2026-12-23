@@ -624,3 +624,222 @@ async fn selected_source_lock_is_required_and_malformed_proof_is_refused() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn target_product_fk_cascade_preserves_dense_public_order_and_receipt_replay() {
+    let db = setup_test_db().await;
+    let service = ProductRelationService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
+    let tenant = Uuid::new_v4();
+    let source = Uuid::new_v4();
+    let first = Uuid::new_v4();
+    let deleted = Uuid::new_v4();
+    let last = Uuid::new_v4();
+    for product in [source, first, deleted, last] {
+        insert_test_product(&db, tenant, product).await;
+    }
+    let mut edges = Vec::new();
+    for target in [first, deleted, last] {
+        let input = CreateProductRelationInput {
+            product_id: source,
+            related_product_id: target,
+            relation_type: RelationType::Related,
+            position: None,
+            metadata: None,
+        };
+        let key = format!("cascade-{target}");
+        let context = ProductRelationCommandContext::new(tenant, None, &key);
+        edges.push(
+            service
+                .create_relation_idempotent(context, input)
+                .await
+                .unwrap(),
+        );
+    }
+    // Product owner deletion uses the native FK. No relation service is
+    // called by this statement; Relations still owns its public ordering.
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "DELETE FROM products WHERE tenant_id = ?1 AND id = ?2",
+        [tenant.into(), deleted.into()],
+    ))
+    .await
+    .unwrap();
+    let list = service
+        .list_relations(tenant, source, Some(RelationType::Related))
+        .await
+        .unwrap();
+    assert_eq!(
+        list.iter()
+            .map(|edge| (edge.related_product_id, edge.position))
+            .collect::<Vec<_>>(),
+        vec![(first, 0), (last, 1)]
+    );
+    assert_eq!(
+        service
+            .get_relation(tenant, edges[2].id)
+            .await
+            .unwrap()
+            .position,
+        1
+    );
+    assert_eq!(
+        service
+            .list_reverse_relations(tenant, last, Some(RelationType::Related))
+            .await
+            .unwrap()[0]
+            .position,
+        1
+    );
+    assert!(
+        service
+            .list_reverse_relations(tenant, deleted, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // The original receipt remains an observation of the committed command;
+    // retrying it does not recreate an edge whose target has been deleted.
+    let key = format!("cascade-{deleted}");
+    let replay = service
+        .create_relation_idempotent(
+            ProductRelationCommandContext::new(tenant, None, &key),
+            CreateProductRelationInput {
+                product_id: source,
+                related_product_id: deleted,
+                relation_type: RelationType::Related,
+                position: None,
+                metadata: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay.id, edges[1].id);
+    assert_eq!(
+        service
+            .list_relations(tenant, source, None)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    let updated = service
+        .update_relation(
+            tenant,
+            None,
+            edges[2].id,
+            UpdateProductRelationInput {
+                position: None,
+                metadata: Some(serde_json::json!({"changed":true})),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.position, 1);
+    let reordered = service
+        .reorder_relations(
+            tenant,
+            None,
+            ReorderProductRelationsInput {
+                product_id: source,
+                relation_type: RelationType::Related,
+                ordered_relation_ids: vec![edges[2].id, edges[0].id],
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        reordered
+            .iter()
+            .map(|edge| (edge.related_product_id, edge.position))
+            .collect::<Vec<_>>(),
+        vec![(last, 0), (first, 1)]
+    );
+}
+
+#[tokio::test]
+async fn selected_port_requires_write_identity_and_keeps_original_receipt_after_fk_delete() {
+    use rustok_api::{PortActor, PortContext, PortErrorKind};
+    use rustok_product_relations::ProductRelationsReadRuntime;
+    use rustok_product_relations_ports::{
+        ListProductRelationsRequest, ProductRelationsReadPort, ProductRelationsWritePort,
+    };
+
+    let db = setup_test_db().await;
+    let tenant = Uuid::new_v4();
+    let source = Uuid::new_v4();
+    let target = Uuid::new_v4();
+    for product in [source, target] {
+        insert_test_product(&db, tenant, product).await;
+    }
+    let writer = ProductRelationService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
+    let input = CreateProductRelationInput {
+        product_id: source,
+        related_product_id: target,
+        relation_type: RelationType::Related,
+        position: None,
+        metadata: None,
+    };
+    let context = PortContext::new(
+        tenant.to_string(),
+        PortActor::user(Uuid::new_v4().to_string()),
+        "en",
+        "relations-public-test",
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
+    assert_eq!(
+        ProductRelationsWritePort::create_relation(&writer, context.clone(), input.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
+    let admitted = context
+        .clone()
+        .with_idempotency_key("public-relation-create");
+    let created =
+        ProductRelationsWritePort::create_relation(&writer, admitted.clone(), input.clone())
+            .await
+            .unwrap();
+    let reader = ProductRelationsReadRuntime::new(db.clone(), None, None);
+    let req = ListProductRelationsRequest {
+        product_id: source,
+        relation_type: None,
+    };
+    assert_eq!(
+        ProductRelationsReadPort::list_relations(&reader, context.clone(), req.clone())
+            .await
+            .unwrap(),
+        vec![created.clone()]
+    );
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "DELETE FROM products WHERE tenant_id = ?1 AND id = ?2",
+        [tenant.into(), target.into()],
+    ))
+    .await
+    .unwrap();
+    let replay =
+        ProductRelationsWritePort::create_relation(&writer, admitted.clone(), input.clone())
+            .await
+            .unwrap();
+    assert_eq!(replay, created);
+    assert!(
+        ProductRelationsReadPort::list_relations(&reader, context, req)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let mut changed = input;
+    changed.metadata = Some(serde_json::json!({"changed": true}));
+    assert_eq!(
+        ProductRelationsWritePort::create_relation(&writer, admitted, changed)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+}

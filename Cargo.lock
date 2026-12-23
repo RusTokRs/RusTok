@@ -14041,7 +14041,7 @@ dependencies = [
  "rustok-product",
  "rustok-product-bundles",
  "rustok-product-ports",
- "rustok-product-relations",
+ "rustok-product-relations-ports",
  "rustok-region",
  "rustok-tax",
  "rustok-tax-ports",
@@ -16962,6 +16962,7 @@ dependencies = [
  "rustok-pricing-ports",
  "rustok-product",
  "rustok-product-ports",
+ "rustok-product-relations-ports",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -16992,6 +16993,22 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-product-relations-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "rustok-api",
+ "rustok-product-ports",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
  "uuid",
 ]
 
@@ -17820,6 +17837,7 @@ dependencies = [
  "rustok-product-bundles",
  "rustok-product-ports",
  "rustok-product-relations",
+ "rustok-product-relations-ports",
  "rustok-profiles",
  "rustok-rbac",
  "rustok-rbac-ports",

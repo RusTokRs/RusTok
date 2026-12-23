@@ -6,7 +6,7 @@ use chrono::Utc;
 use sea_orm::DbErr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, Order,
-    QueryFilter, QueryOrder, Set, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, Select, Set, TransactionTrait,
 };
 use std::sync::Arc;
 use tracing::instrument;
@@ -43,6 +43,33 @@ async fn relation_group_in_tx(
         .order_by(Column::Id, Order::Asc)
         .all(txn)
         .await?)
+}
+
+/// The native FK can delete a target edge without calling Relations. Storage
+/// positions remain unique sort keys; every live public read projects the
+/// dense ordinal in its own source/type group, even for reverse or exact reads.
+fn relation_projection() -> Select<ProductRelation> {
+    use sea_orm::sea_query::Expr;
+    ProductRelation::find()
+        .select_only()
+        .column(Column::Id)
+        .column(Column::TenantId)
+        .column(Column::ProductId)
+        .column(Column::RelatedProductId)
+        .column(Column::RelationType)
+        .column_as(
+            Expr::cust(
+                "CAST((SELECT COUNT(*) FROM product_relations AS preceding
+                WHERE preceding.tenant_id = product_relations.tenant_id
+                  AND preceding.product_id = product_relations.product_id
+                  AND preceding.relation_type = product_relations.relation_type
+                  AND preceding.position < product_relations.position) AS INTEGER)",
+            ),
+            "position",
+        )
+        .column(Column::Metadata)
+        .column(Column::CreatedAt)
+        .column(Column::UpdatedAt)
 }
 
 /// Takes the catalog owner's source-Product lock before reading or changing its relation group.
@@ -392,14 +419,22 @@ pub(crate) async fn update_relation_in_tx(
         let mut active: ActiveModel = updated.into();
         active.metadata = Set(metadata);
         active.updated_at = Set(Utc::now().into());
-        updated = active.update(txn).await?;
+        active.update(txn).await?;
     } else if requested_position.is_none() {
         let mut active: ActiveModel = updated.into();
         active.updated_at = Set(Utc::now().into());
-        updated = active.update(txn).await?;
+        active.update(txn).await?;
     }
 
-    Ok(updated.into())
+    // A foreign target cascade can leave sparse storage positions. Return the
+    // current dense ordinal, not the raw sort key, even on metadata-only writes.
+    let projected = relation_projection()
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::Id.eq(relation_id))
+        .one(txn)
+        .await?
+        .ok_or(ProductRelationError::RelationNotFound(relation_id))?;
+    Ok(projected.into())
 }
 
 /// Deletes one relation and closes its ordered group inside the caller transaction.
@@ -523,7 +558,7 @@ impl ProductRelationsPort for ProductRelationService {
         product_id: Uuid,
         relation_type: Option<RelationType>,
     ) -> ProductRelationResult<Vec<ProductRelationDto>> {
-        let mut query = ProductRelation::find()
+        let mut query = relation_projection()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::ProductId.eq(product_id));
 
@@ -546,7 +581,7 @@ impl ProductRelationsPort for ProductRelationService {
         related_product_id: Uuid,
         relation_type: Option<RelationType>,
     ) -> ProductRelationResult<Vec<ProductRelationDto>> {
-        let mut query = ProductRelation::find()
+        let mut query = relation_projection()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::RelatedProductId.eq(related_product_id));
 
@@ -568,7 +603,8 @@ impl ProductRelationsPort for ProductRelationService {
         tenant_id: Uuid,
         relation_id: Uuid,
     ) -> ProductRelationResult<ProductRelationDto> {
-        let model = ProductRelation::find_by_id(relation_id)
+        let model = relation_projection()
+            .filter(Column::Id.eq(relation_id))
             .filter(Column::TenantId.eq(tenant_id))
             .one(&self.db)
             .await?

@@ -125,7 +125,7 @@ mod-tax       = ["dep:rustok-tax", "dep:rustok-tax-ports", "rustok-distribution/
 mod-cart      = ["dep:rustok-cart", "dep:rustok-fulfillment-ports", "mod-tax", "mod-region", "mod-fulfillment", "rustok-distribution/mod-cart"]
 mod-customer  = ["dep:rustok-customer", "rustok-distribution/mod-customer", "rustok-migrations/customer-schema"]
 mod-product   = ["dep:rustok-product", "dep:rustok-product-ports", "mod-taxonomy", "rustok-distribution/mod-product", "checkout-schema"]
-mod-product_relations = ["dep:rustok-product-relations", "mod-product", "rustok-distribution/mod-product_relations", "product-relations-schema"]
+mod-product_relations = ["dep:rustok-product-relations", "dep:rustok-product-relations-ports", "dep:rustok-pricing-ports", "mod-product", "rustok-distribution/mod-product_relations", "product-relations-schema"]
 mod-brand = ["dep:rustok-brand", "mod-product", "rustok-distribution/mod-brand"]
 mod-product_bundles = ["dep:rustok-product-bundles", "mod-product", "rustok-distribution/mod-product_bundles"]
 mod-profiles  = ["dep:rustok-profiles", "dep:rustok-media-ports", "mod-media", "mod-social_graph", "mod-taxonomy", "rustok-distribution/mod-profiles", "rustok-storefront?/ui-profiles", "rustok-migrations/profiles-schema"]
@@ -224,6 +224,7 @@ rustok-customer  = { workspace = true, optional = true }
 rustok-product   = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true, features = ["grpc-client", "grpc-server"] }
 rustok-product-relations = { workspace = true, optional = true }
+rustok-product-relations-ports = { workspace = true, optional = true }
 rustok-brand = { workspace = true, optional = true }
 rustok-product-bundles = { workspace = true, optional = true }
 rustok-profiles  = { workspace = true, optional = true, features = ["server"] }

@@ -85,3 +85,9 @@ pub enum ProductRelationError {
 
 /// Convenience result alias for Product Relation operations.
 pub type ProductRelationResult<T> = Result<T, ProductRelationError>;
+
+impl From<rustok_product_relations_ports::InvalidRelationType> for ProductRelationError {
+    fn from(error: rustok_product_relations_ports::InvalidRelationType) -> Self {
+        Self::InvalidRelationType(error.0)
+    }
+}

@@ -1,5 +1,15 @@
 # rustok-product-relations / CRATE_API
 
+## Portable owner boundary
+
+`rustok-product-relations-ports` publishes `ProductRelationsReadPort` for the
+list and recommendation projection, and `ProductRelationsWritePort` for
+receipt-bound create/update/delete/reorder. Native `ProductRelationsPort`
+remains an owner SDK compatibility surface; Commerce selects the public
+owner through host composition. Request context, typed errors and original
+receipt results are preserved. Recommendation target Product and optional
+Pricing evidence come from selected providers, not private foreign SQL.
+
 ## Role
 
 `rustok-product-relations` owns directed merchandising associations between catalog products:
@@ -96,7 +106,7 @@ Deliberate public modules and exports:
 
 ### Domain Invariants
 - Self-relations (`product_id == related_product_id`) are rejected.
-- Relation positions within a `(tenant_id, product_id, relation_type)` group remain zero-based contiguous integers (`0..N`).
+- Live public relation positions within a `(tenant_id, product_id, relation_type)` group remain zero-based contiguous integers (`0..N`). Native target FK deletion may leave sparse storage sort keys; reads derive the logical ordinal and ordered writes compact the group.
 - Relation mutations serialize on the source Product before changing its ordered group; target Product existence is checked in-transaction and tenant-coupled foreign keys enforce target integrity without a second target-row lock.
 - Target products must exist within the caller tenant scope; cross-tenant references are strictly forbidden.
 
