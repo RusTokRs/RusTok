@@ -37,6 +37,13 @@ admission or Auth context from a different tenant before deriving OAuth routing
 facts. Channel does not resolve credentials, issue tokens, manage tenant
 membership, or own the tenant lifecycle. Multiple sales/delivery channels can
 coexist in a single-tenant installation without any additional tenant setup.
+The existing tenant UUID is a platform storage namespace, not a Channel
+domain dependency or a requirement to configure multi-user mode. Channel's
+target, module-binding, OAuth-binding and rule mutations receive the namespace
+already admitted by their caller. The owner locks that exact parent in the
+write transaction and never re-discovers its namespace from a mutable ID.
+Legacy unscoped methods are for trusted internal compatibility only. Missing
+and foreign rule action IDs are indistinguishable.
 
 ## Responsibilities
 

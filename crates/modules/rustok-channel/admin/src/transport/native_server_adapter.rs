@@ -1055,7 +1055,8 @@ pub(super) async fn channel_create_target_native(
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let target = service
-            .add_target_checked(
+            .add_target_for_tenant_checked(
+                tenant.id,
                 channel_uuid,
                 CreateChannelTargetInput {
                     target_type: payload.target_type,
@@ -1108,7 +1109,8 @@ pub(super) async fn channel_update_target_native(
         let target_uuid = parse_uuid(&target_id, "target_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let target = service
-            .update_target_checked(
+            .update_target_for_tenant_checked(
+                tenant.id,
                 channel_uuid,
                 target_uuid,
                 UpdateChannelTargetInput {
@@ -1160,7 +1162,8 @@ pub(super) async fn channel_bind_module_native(
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let binding = service
-            .bind_module_checked(
+            .bind_module_for_tenant_checked(
+                tenant.id,
                 channel_uuid,
                 BindChannelModuleInput {
                     module_slug: payload.module_slug,
@@ -1212,7 +1215,8 @@ pub(super) async fn channel_bind_oauth_app_native(
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
 
         let binding = service
-            .bind_oauth_app_checked(
+            .bind_oauth_app_for_tenant_checked(
+                tenant.id,
                 channel_uuid,
                 BindChannelOauthAppInput {
                     oauth_app_id: oauth_app_uuid,
@@ -1263,7 +1267,8 @@ pub(super) async fn channel_delete_target_native(
         let target_uuid = parse_uuid(&target_id, "target_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let target = service
-            .delete_target_checked(
+            .delete_target_for_tenant_checked(
+                tenant.id,
                 channel_uuid,
                 target_uuid,
                 Some(map_target_edit_state(expected)),
@@ -1311,7 +1316,8 @@ pub(super) async fn channel_delete_module_binding_native(
         let binding_uuid = parse_uuid(&binding_id, "binding_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let binding = service
-            .remove_module_binding_checked(
+            .remove_module_binding_for_tenant_checked(
+                tenant.id,
                 channel_uuid,
                 binding_uuid,
                 Some(map_module_binding_expectation(expected)),
@@ -1359,7 +1365,8 @@ pub(super) async fn channel_delete_oauth_app_binding_native(
         let binding_uuid = parse_uuid(&binding_id, "binding_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let binding = service
-            .revoke_oauth_app_binding_checked(
+            .revoke_oauth_app_binding_for_tenant_checked(
+                tenant.id,
                 channel_uuid,
                 binding_uuid,
                 Some(map_oauth_binding_expectation(expected)),
@@ -1583,7 +1590,8 @@ pub(super) async fn channel_create_resolution_rule_native(
         }
 
         let rule = service
-            .create_resolution_rule(
+            .create_resolution_rule_for_tenant(
+                tenant.id,
                 policy_set_uuid,
                 CreateChannelResolutionRuleInput {
                     priority,
@@ -1664,7 +1672,8 @@ pub(super) async fn channel_update_resolution_rule_native(
         }
 
         let rule = service
-            .update_resolution_rule(
+            .update_resolution_rule_for_tenant(
+                tenant.id,
                 policy_set_uuid,
                 rule_uuid,
                 update_resolution_rule_input(UpdateResolutionRuleRequest {
@@ -1730,7 +1739,8 @@ pub(super) async fn channel_reorder_resolution_rules_native(
             .collect::<Result<Vec<_>, _>>()?;
 
         let rules = service
-            .reorder_resolution_rules(
+            .reorder_resolution_rules_for_tenant(
+                tenant.id,
                 policy_set_uuid,
                 ReorderChannelResolutionRulesInput {
                     expected_rule_ids,
@@ -1779,7 +1789,7 @@ pub(super) async fn channel_delete_resolution_rule_native(
         let rule_uuid = parse_uuid(&rule_id, "rule_id")?;
         ensure_policy_set_belongs_to_tenant(&service, tenant.id, policy_set_uuid).await?;
         let rule = service
-            .remove_resolution_rule(policy_set_uuid, rule_uuid)
+            .remove_resolution_rule_for_tenant(tenant.id, policy_set_uuid, rule_uuid)
             .await
             .map_err(map_owner_error)?;
 

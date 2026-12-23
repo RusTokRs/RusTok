@@ -683,9 +683,8 @@ impl ChannelService {
 
     /// Proves that a channel belongs to the caller's tenant and returns its model.
     ///
-    /// Owner mutators are addressed by globally unique channel ids; every transport
-    /// boundary must call this (or the equivalent read) before mutating so a
-    /// leaked identifier cannot cross the tenant boundary.
+    /// Read-only identity observation, not write admission. Tenant-facing
+    /// mutations must pass the authenticated tenant to the scoped writer.
     pub async fn ensure_channel_for_tenant(
         &self,
         tenant_id: Uuid,
@@ -1353,8 +1352,23 @@ impl ChannelService {
     }
 
     #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, target_type = %input.target_type))]
+    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
     pub async fn add_target_checked(
         &self,
+        channel_id: Uuid,
+        input: CreateChannelTargetInput,
+        expected: Option<TargetWriteExpectation>,
+    ) -> ChannelResult<ChannelTargetResponse> {
+        let tenant_id = self.ensure_channel_exists(channel_id).await?.tenant_id;
+        self.add_target_for_tenant_checked(tenant_id, channel_id, input, expected)
+            .await
+    }
+
+    /// Tenant-scoped write entry point for an admitted transport or module.
+    /// The tenant identity is retained inside the owner transaction.
+    pub async fn add_target_for_tenant_checked(
+        &self,
+        tenant_id: Uuid,
         channel_id: Uuid,
         input: CreateChannelTargetInput,
         expected: Option<TargetWriteExpectation>,
@@ -1369,7 +1383,9 @@ impl ChannelService {
             .ok_or_else(|| ChannelError::InvalidTargetValue(input.value.clone()))?;
         let settings =
             normalize_channel_settings(input.settings.unwrap_or_else(|| serde_json::json!({})))?;
-        let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
+        let txn = self
+            .begin_channel_child_write(tenant_id, channel_id)
+            .await?;
         if let Some(expected) = expected {
             if expected.target.is_some() {
                 return Err(ChannelError::stale_target_edit());
@@ -1433,8 +1449,24 @@ impl ChannelService {
     }
 
     #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, target_id = %target_id))]
+    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
     pub async fn update_target_checked(
         &self,
+        channel_id: Uuid,
+        target_id: Uuid,
+        input: UpdateChannelTargetInput,
+        expected: Option<TargetWriteExpectation>,
+    ) -> ChannelResult<ChannelTargetResponse> {
+        let tenant_id = self.ensure_channel_exists(channel_id).await?.tenant_id;
+        self.update_target_for_tenant_checked(tenant_id, channel_id, target_id, input, expected)
+            .await
+    }
+
+    /// Tenant-scoped write entry point for an admitted transport or module.
+    /// The tenant identity is retained inside the owner transaction.
+    pub async fn update_target_for_tenant_checked(
+        &self,
+        tenant_id: Uuid,
         channel_id: Uuid,
         target_id: Uuid,
         input: UpdateChannelTargetInput,
@@ -1453,7 +1485,9 @@ impl ChannelService {
             .ok_or_else(|| ChannelError::InvalidTargetValue(input.value.clone()))?;
 
         let settings = input.settings.map(normalize_channel_settings).transpose()?;
-        let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
+        let txn = self
+            .begin_channel_child_write(tenant_id, channel_id)
+            .await?;
         let existing_target = Self::load_target_for_write(&txn, channel_id, target_id).await?;
         if let Some(expected) = expected {
             let current = target_edit_state(&existing_target);
@@ -1523,8 +1557,23 @@ impl ChannelService {
     }
 
     #[instrument(skip(self, expected), fields(channel_id = %channel_id, target_id = %target_id))]
+    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
     pub async fn delete_target_checked(
         &self,
+        channel_id: Uuid,
+        target_id: Uuid,
+        expected: Option<TargetEditState>,
+    ) -> ChannelResult<ChannelTargetResponse> {
+        let tenant_id = self.ensure_channel_exists(channel_id).await?.tenant_id;
+        self.delete_target_for_tenant_checked(tenant_id, channel_id, target_id, expected)
+            .await
+    }
+
+    /// Tenant-scoped write entry point for an admitted transport or module.
+    /// The tenant identity is retained inside the owner transaction.
+    pub async fn delete_target_for_tenant_checked(
+        &self,
+        tenant_id: Uuid,
         channel_id: Uuid,
         target_id: Uuid,
         expected: Option<TargetEditState>,
@@ -1535,7 +1584,9 @@ impl ChannelService {
         if target_id.is_nil() {
             return Err(ChannelError::NotFound(target_id));
         }
-        let (txn, _) = self.begin_channel_child_write(channel_id).await?;
+        let txn = self
+            .begin_channel_child_write(tenant_id, channel_id)
+            .await?;
         let target = Self::load_target_for_write(&txn, channel_id, target_id).await?;
 
         if let Some(expected) = expected
@@ -1558,16 +1609,18 @@ impl ChannelService {
 
     async fn begin_channel_child_write(
         &self,
+        tenant_id: Uuid,
         channel_id: Uuid,
-    ) -> ChannelResult<(DatabaseTransaction, Uuid)> {
-        // The preflight lookup supplies only the lock key. Re-admit the parent
-        // inside the transaction so a completed cascade returns NotFound,
-        // not an FK error. Lock the channel before the target or binding write
-        // can acquire the resolution-generation row or an implicit FK lock.
-        let tenant_id = self.ensure_channel_exists(channel_id).await?.tenant_id;
+    ) -> ChannelResult<DatabaseTransaction> {
+        if tenant_id.is_nil() || channel_id.is_nil() {
+            return Err(ChannelError::NotFound(channel_id));
+        }
+        // Never discover or change the admitted tenant here. A parent moved
+        // or replaced after an external lookup is indistinguishable from a
+        // missing parent. Lock it before child or generation writes.
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
         Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
-        Ok((txn, tenant_id))
+        Ok(txn)
     }
 
     async fn require_primary_target(
@@ -1657,8 +1710,23 @@ impl ChannelService {
     }
 
     #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, module_slug = %input.module_slug))]
+    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
     pub async fn bind_module_checked(
         &self,
+        channel_id: Uuid,
+        input: BindChannelModuleInput,
+        expected: Option<BindingExpectation<ModuleBindingState>>,
+    ) -> ChannelResult<ChannelModuleBindingResponse> {
+        let tenant_id = self.ensure_channel_exists(channel_id).await?.tenant_id;
+        self.bind_module_for_tenant_checked(tenant_id, channel_id, input, expected)
+            .await
+    }
+
+    /// Tenant-scoped write entry point for an admitted transport or module.
+    /// The tenant identity is retained inside the owner transaction.
+    pub async fn bind_module_for_tenant_checked(
+        &self,
+        tenant_id: Uuid,
         channel_id: Uuid,
         input: BindChannelModuleInput,
         expected: Option<BindingExpectation<ModuleBindingState>>,
@@ -1676,7 +1744,9 @@ impl ChannelService {
         // read-back runs in the same transaction, so a concurrent unbind cannot
         // delete the row between the upsert and the read and turn a successful
         // bind into a spurious storage error.
-        let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
+        let txn = self
+            .begin_channel_child_write(tenant_id, channel_id)
+            .await?;
         // Decide replay under the same parent fence as every binding mutation.
         // Even a redundant UPSERT fires the durable invalidation triggers.
         let selection = channel_module_binding::Entity::find()
@@ -1766,8 +1836,23 @@ impl ChannelService {
     }
 
     #[instrument(skip(self, expected), fields(channel_id = %channel_id, binding_id = %binding_id))]
+    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
     pub async fn remove_module_binding_checked(
         &self,
+        channel_id: Uuid,
+        binding_id: Uuid,
+        expected: Option<BindingExpectation<ModuleBindingState>>,
+    ) -> ChannelResult<ChannelModuleBindingResponse> {
+        let tenant_id = self.ensure_channel_exists(channel_id).await?.tenant_id;
+        self.remove_module_binding_for_tenant_checked(tenant_id, channel_id, binding_id, expected)
+            .await
+    }
+
+    /// Tenant-scoped write entry point for an admitted transport or module.
+    /// The tenant identity is retained inside the owner transaction.
+    pub async fn remove_module_binding_for_tenant_checked(
+        &self,
+        tenant_id: Uuid,
         channel_id: Uuid,
         binding_id: Uuid,
         expected: Option<BindingExpectation<ModuleBindingState>>,
@@ -1778,7 +1863,9 @@ impl ChannelService {
         if binding_id.is_nil() {
             return Err(ChannelError::NotFound(binding_id));
         }
-        let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
+        let txn = self
+            .begin_channel_child_write(tenant_id, channel_id)
+            .await?;
         let query = channel_module_binding::Entity::find_by_id(binding_id)
             .filter(channel_module_binding::Column::ChannelId.eq(channel_id));
         let binding = Self::lock_channel_child_selection(&txn, query)
@@ -1824,8 +1911,23 @@ impl ChannelService {
     }
 
     #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, oauth_app_id = %input.oauth_app_id))]
+    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
     pub async fn bind_oauth_app_checked(
         &self,
+        channel_id: Uuid,
+        input: BindChannelOauthAppInput,
+        expected: Option<BindingExpectation<Option<String>>>,
+    ) -> ChannelResult<ChannelOauthAppResponse> {
+        let tenant_id = self.ensure_channel_exists(channel_id).await?.tenant_id;
+        self.bind_oauth_app_for_tenant_checked(tenant_id, channel_id, input, expected)
+            .await
+    }
+
+    /// Tenant-scoped write entry point for an admitted transport or module.
+    /// The tenant identity is retained inside the owner transaction.
+    pub async fn bind_oauth_app_for_tenant_checked(
+        &self,
+        tenant_id: Uuid,
         channel_id: Uuid,
         input: BindChannelOauthAppInput,
         expected: Option<BindingExpectation<Option<String>>>,
@@ -1854,7 +1956,9 @@ impl ChannelService {
                 "role must not exceed {CHANNEL_OAUTH_ROLE_MAX_CHARS} characters"
             )));
         }
-        let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
+        let txn = self
+            .begin_channel_child_write(tenant_id, channel_id)
+            .await?;
         Self::lock_active_oauth_app(&txn, tenant_id, input.oauth_app_id).await?;
 
         // Recheck Auth admission even on an exact replay, then compare the
@@ -1997,8 +2101,25 @@ impl ChannelService {
     }
 
     #[instrument(skip(self, expected), fields(channel_id = %channel_id, binding_id = %binding_id))]
+    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
     pub async fn revoke_oauth_app_binding_checked(
         &self,
+        channel_id: Uuid,
+        binding_id: Uuid,
+        expected: Option<BindingExpectation<Option<String>>>,
+    ) -> ChannelResult<ChannelOauthAppResponse> {
+        let tenant_id = self.ensure_channel_exists(channel_id).await?.tenant_id;
+        self.revoke_oauth_app_binding_for_tenant_checked(
+            tenant_id, channel_id, binding_id, expected,
+        )
+        .await
+    }
+
+    /// Tenant-scoped write entry point for an admitted transport or module.
+    /// The tenant identity is retained inside the owner transaction.
+    pub async fn revoke_oauth_app_binding_for_tenant_checked(
+        &self,
+        tenant_id: Uuid,
         channel_id: Uuid,
         binding_id: Uuid,
         expected: Option<BindingExpectation<Option<String>>>,
@@ -2009,7 +2130,9 @@ impl ChannelService {
         if binding_id.is_nil() {
             return Err(ChannelError::NotFound(binding_id));
         }
-        let (txn, _) = self.begin_channel_child_write(channel_id).await?;
+        let txn = self
+            .begin_channel_child_write(tenant_id, channel_id)
+            .await?;
         // Unlike a new binding, removal is valid for inactive/revoked apps.
         // Pin only the selected parent, before the cascaded child row.
         Self::pin_oauth_cascade_parents(&txn, channel_id, Some(binding_id)).await?;
@@ -2160,29 +2283,36 @@ impl ChannelService {
         ))
     }
 
-    async fn begin_policy_rule_write(
+    async fn policy_set_tenant_for_trusted_caller(
         &self,
         policy_set_id: Uuid,
-    ) -> ChannelResult<(DatabaseTransaction, Uuid)> {
-        let find_set = || channel_resolution_policy_set::Entity::find_by_id(policy_set_id);
-        let tenant_id = find_set()
+    ) -> ChannelResult<Uuid> {
+        if policy_set_id.is_nil() {
+            return Err(ChannelError::NotFound(policy_set_id));
+        }
+        channel_resolution_policy_set::Entity::find_by_id(policy_set_id)
             .select_only()
             .column(channel_resolution_policy_set::Column::TenantId)
             .into_tuple::<Uuid>()
             .one(&self.db)
             .await?
-            .ok_or(ChannelError::NotFound(policy_set_id))?;
-        // Use the same admission as channel deletion, which cascades to its
-        // rules. Neither a patch nor a reorder can race against that cascade
-        // or another owner command between its reads and writes.
+            .ok_or(ChannelError::NotFound(policy_set_id))
+    }
+
+    async fn begin_policy_rule_write(
+        &self,
+        tenant_id: Uuid,
+        policy_set_id: Uuid,
+    ) -> ChannelResult<DatabaseTransaction> {
+        if tenant_id.is_nil() || policy_set_id.is_nil() {
+            return Err(ChannelError::NotFound(policy_set_id));
+        }
+        // The explicit admitted tenant cannot change between preflight and
+        // the write. Pin the policy set itself even against non-owner SQL.
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
-        let policy_set = find_set()
-            .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
-            .one(&txn)
-            .await?
-            .ok_or(ChannelError::NotFound(policy_set_id))?;
+        let policy_set = Self::load_policy_for_write(&txn, tenant_id, policy_set_id).await?;
         require_supported_policy_schema(&policy_set)?;
-        Ok((txn, tenant_id))
+        Ok(txn)
     }
 
     fn lock_rule_selection(
@@ -2211,15 +2341,32 @@ impl ChannelService {
     }
 
     #[instrument(skip(self, input), fields(policy_set_id = %policy_set_id, priority = input.priority))]
+    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
     pub async fn create_resolution_rule(
         &self,
+        policy_set_id: Uuid,
+        input: CreateChannelResolutionRuleInput,
+    ) -> ChannelResult<ChannelResolutionRuleResponse> {
+        let tenant_id = self
+            .policy_set_tenant_for_trusted_caller(policy_set_id)
+            .await?;
+        self.create_resolution_rule_for_tenant(tenant_id, policy_set_id, input)
+            .await
+    }
+
+    /// Tenant-scoped policy-rule write; use for every authenticated caller.
+    pub async fn create_resolution_rule_for_tenant(
+        &self,
+        tenant_id: Uuid,
         policy_set_id: Uuid,
         input: CreateChannelResolutionRuleInput,
     ) -> ChannelResult<ChannelResolutionRuleResponse> {
         if policy_set_id.is_nil() {
             return Err(ChannelError::NotFound(policy_set_id));
         }
-        let (txn, tenant_id) = self.begin_policy_rule_write(policy_set_id).await?;
+        let txn = self
+            .begin_policy_rule_write(tenant_id, policy_set_id)
+            .await?;
         let definition = input.definition.validated()?;
         for predicate in &definition.predicates {
             if let ResolutionPredicate::OAuthAppEquals(app_id) = predicate {
@@ -2227,17 +2374,7 @@ impl ChannelService {
             }
         }
         let action_channel_id = definition.action_channel_id();
-        let action_channel = channel::Entity::find_by_id(action_channel_id)
-            .one(&txn)
-            .await?
-            .ok_or(ChannelError::NotFound(action_channel_id))?;
-
-        if action_channel.tenant_id != tenant_id {
-            return Err(ChannelError::InvalidPolicyDefinition(format!(
-                "policy action channel '{action_channel_id}' does not belong to tenant '{}'",
-                tenant_id
-            )));
-        }
+        Self::ensure_channel_for_tenant_on(&txn, tenant_id, action_channel_id).await?;
 
         let now = chrono::Utc::now().into();
         let model = ChannelResolutionPolicyRuleActiveModel {
@@ -2260,8 +2397,24 @@ impl ChannelService {
     }
 
     #[instrument(skip(self, input), fields(policy_set_id = %policy_set_id, rule_id = %rule_id))]
+    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
     pub async fn update_resolution_rule(
         &self,
+        policy_set_id: Uuid,
+        rule_id: Uuid,
+        input: UpdateChannelResolutionRuleInput,
+    ) -> ChannelResult<ChannelResolutionRuleResponse> {
+        let tenant_id = self
+            .policy_set_tenant_for_trusted_caller(policy_set_id)
+            .await?;
+        self.update_resolution_rule_for_tenant(tenant_id, policy_set_id, rule_id, input)
+            .await
+    }
+
+    /// Tenant-scoped policy-rule write; use for every authenticated caller.
+    pub async fn update_resolution_rule_for_tenant(
+        &self,
+        tenant_id: Uuid,
         policy_set_id: Uuid,
         rule_id: Uuid,
         input: UpdateChannelResolutionRuleInput,
@@ -2286,7 +2439,9 @@ impl ChannelService {
             ));
         }
 
-        let (txn, tenant_id) = self.begin_policy_rule_write(policy_set_id).await?;
+        let txn = self
+            .begin_policy_rule_write(tenant_id, policy_set_id)
+            .await?;
         let rule = Self::load_rule_for_write(&txn, policy_set_id, rule_id).await?;
         // Compare only the fields in this edit against the locked row. A
         // change to an unrelated field does not invalidate this command.
@@ -2368,16 +2523,7 @@ impl ChannelService {
                         "action_channel_id must not be nil".to_string(),
                     ));
                 }
-                let action_channel = channel::Entity::find_by_id(channel_id)
-                    .one(&txn)
-                    .await?
-                    .ok_or(ChannelError::NotFound(channel_id))?;
-                if action_channel.tenant_id != tenant_id {
-                    return Err(ChannelError::InvalidPolicyDefinition(format!(
-                        "policy action channel '{channel_id}' does not belong to tenant '{}'",
-                        tenant_id
-                    )));
-                }
+                Self::ensure_channel_for_tenant_on(&txn, tenant_id, channel_id).await?;
                 next_definition.action = ResolutionAction::ResolveToChannel { channel_id };
             }
 
@@ -2507,8 +2653,23 @@ impl ChannelService {
     }
 
     #[instrument(skip(self, input), fields(policy_set_id = %policy_set_id))]
+    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
     pub async fn reorder_resolution_rules(
         &self,
+        policy_set_id: Uuid,
+        input: ReorderChannelResolutionRulesInput,
+    ) -> ChannelResult<Vec<ChannelResolutionRuleResponse>> {
+        let tenant_id = self
+            .policy_set_tenant_for_trusted_caller(policy_set_id)
+            .await?;
+        self.reorder_resolution_rules_for_tenant(tenant_id, policy_set_id, input)
+            .await
+    }
+
+    /// Tenant-scoped policy-rule write; use for every authenticated caller.
+    pub async fn reorder_resolution_rules_for_tenant(
+        &self,
+        tenant_id: Uuid,
         policy_set_id: Uuid,
         input: ReorderChannelResolutionRulesInput,
     ) -> ChannelResult<Vec<ChannelResolutionRuleResponse>> {
@@ -2517,7 +2678,9 @@ impl ChannelService {
         }
         validate_rule_permutation(&input.expected_rule_ids, &input.rule_ids)?;
 
-        let (txn, _) = self.begin_policy_rule_write(policy_set_id).await?;
+        let txn = self
+            .begin_policy_rule_write(tenant_id, policy_set_id)
+            .await?;
         let query = channel_resolution_policy_rule::Entity::find()
             .filter(channel_resolution_policy_rule::Column::PolicySetId.eq(policy_set_id))
             .order_by_asc(channel_resolution_policy_rule::Column::Id);
@@ -2736,8 +2899,23 @@ impl ChannelService {
     }
 
     #[instrument(skip(self), fields(policy_set_id = %policy_set_id, rule_id = %rule_id))]
+    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
     pub async fn remove_resolution_rule(
         &self,
+        policy_set_id: Uuid,
+        rule_id: Uuid,
+    ) -> ChannelResult<ChannelResolutionRuleResponse> {
+        let tenant_id = self
+            .policy_set_tenant_for_trusted_caller(policy_set_id)
+            .await?;
+        self.remove_resolution_rule_for_tenant(tenant_id, policy_set_id, rule_id)
+            .await
+    }
+
+    /// Tenant-scoped policy-rule write; use for every authenticated caller.
+    pub async fn remove_resolution_rule_for_tenant(
+        &self,
+        tenant_id: Uuid,
         policy_set_id: Uuid,
         rule_id: Uuid,
     ) -> ChannelResult<ChannelResolutionRuleResponse> {
@@ -2747,7 +2925,9 @@ impl ChannelService {
         if rule_id.is_nil() {
             return Err(ChannelError::NotFound(rule_id));
         }
-        let (txn, _) = self.begin_policy_rule_write(policy_set_id).await?;
+        let txn = self
+            .begin_policy_rule_write(tenant_id, policy_set_id)
+            .await?;
         let rule = Self::load_rule_for_write(&txn, policy_set_id, rule_id).await?;
 
         let response = to_channel_resolution_rule_response(rule)?;
@@ -5493,6 +5673,196 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn scoped_child_and_rule_writes_never_adopt_resource_owner_namespace() {
+        let db = setup_channel_db().await;
+        let admitted = Uuid::new_v4();
+        let foreign = Uuid::new_v4();
+        seed_tenant(&db, admitted, "admitted").await;
+        seed_tenant(&db, foreign, "foreign").await;
+        let service = ChannelService::new(db.clone());
+        let channel_id = create_channel(&service, foreign, "channel").await;
+        let set = service
+            .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+                tenant_id: foreign,
+                slug: "policy".into(),
+                name: "Policy".into(),
+                is_active: true,
+            })
+            .await
+            .unwrap();
+        let rule_input = || CreateChannelResolutionRuleInput {
+            priority: 10,
+            is_active: true,
+            definition: ChannelResolutionRuleDefinition {
+                predicates: vec![ResolutionPredicate::SurfaceIs(crate::TargetSurface::Http)],
+                action: ResolutionAction::ResolveToChannel { channel_id },
+            },
+        };
+        let rule = service
+            .create_resolution_rule_for_tenant(foreign, set.id, rule_input())
+            .await
+            .unwrap();
+        let target = service
+            .add_target_for_tenant_checked(
+                foreign,
+                channel_id,
+                CreateChannelTargetInput {
+                    target_type: "web_domain".into(),
+                    value: "scope.example.test".into(),
+                    is_primary: true,
+                    settings: None,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        let module = service
+            .bind_module_for_tenant_checked(
+                foreign,
+                channel_id,
+                BindChannelModuleInput {
+                    module_slug: "pages".into(),
+                    is_enabled: true,
+                    settings: None,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        let before = crate::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap();
+        let random_id = Uuid::new_v4();
+        macro_rules! denied {
+            ($call:expr, $id:expr) => {
+                assert!(matches!($call.await, Err(ChannelError::NotFound(id)) if id == $id));
+            };
+        }
+        denied!(
+            service.add_target_for_tenant_checked(
+                admitted,
+                channel_id,
+                CreateChannelTargetInput {
+                    target_type: "web_domain".into(),
+                    value: "other.example.test".into(),
+                    is_primary: true,
+                    settings: None,
+                },
+                None
+            ),
+            channel_id
+        );
+        denied!(
+            service.update_target_for_tenant_checked(
+                admitted,
+                channel_id,
+                target.id,
+                UpdateChannelTargetInput {
+                    target_type: "web_domain".into(),
+                    value: "other.example.test".into(),
+                    is_primary: true,
+                    settings: None,
+                },
+                None
+            ),
+            channel_id
+        );
+        denied!(
+            service.delete_target_for_tenant_checked(admitted, channel_id, target.id, None),
+            channel_id
+        );
+        denied!(
+            service.bind_module_for_tenant_checked(
+                admitted,
+                channel_id,
+                BindChannelModuleInput {
+                    module_slug: "pages".into(),
+                    is_enabled: false,
+                    settings: None,
+                },
+                None
+            ),
+            channel_id
+        );
+        denied!(
+            service.remove_module_binding_for_tenant_checked(admitted, channel_id, module.id, None),
+            channel_id
+        );
+        denied!(
+            service.bind_oauth_app_for_tenant_checked(
+                admitted,
+                channel_id,
+                BindChannelOauthAppInput {
+                    oauth_app_id: random_id,
+                    role: None,
+                },
+                None
+            ),
+            channel_id
+        );
+        denied!(
+            service
+                .revoke_oauth_app_binding_for_tenant_checked(admitted, channel_id, random_id, None),
+            channel_id
+        );
+        denied!(
+            service.create_resolution_rule_for_tenant(admitted, set.id, rule_input()),
+            set.id
+        );
+        denied!(
+            service.update_resolution_rule_for_tenant(
+                admitted,
+                set.id,
+                rule.id,
+                UpdateChannelResolutionRuleInput {
+                    priority: Some(ChannelRuleFieldEdit::new(10, 20)),
+                    is_active: None,
+                    action_channel_id: None,
+                    host_equals: None,
+                    host_suffix: None,
+                    oauth_app_id: None,
+                    surface: None,
+                    locale: None,
+                }
+            ),
+            set.id
+        );
+        denied!(
+            service.reorder_resolution_rules_for_tenant(
+                admitted,
+                set.id,
+                ReorderChannelResolutionRulesInput {
+                    expected_rule_ids: vec![rule.id],
+                    rule_ids: vec![rule.id],
+                }
+            ),
+            set.id
+        );
+        denied!(
+            service.remove_resolution_rule_for_tenant(admitted, set.id, rule.id),
+            set.id
+        );
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            before
+        );
+        let detail = service
+            .lookup_channel_detail(foreign, ChannelLookupSelector::Id(channel_id), false)
+            .await
+            .unwrap()
+            .into_detail()
+            .unwrap();
+        assert_eq!(detail.targets, vec![target]);
+        assert_eq!(detail.module_bindings, vec![module]);
+        let current = service.list_active_resolution_rules(foreign).await.unwrap();
+        assert_eq!(current.len(), 1);
+        assert_eq!(current[0].id, rule.id);
+        assert_eq!(current[0].priority, 10);
+    }
+
+    #[tokio::test]
     async fn rejects_policy_rule_that_targets_channel_from_another_tenant() {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
@@ -5530,7 +5900,7 @@ mod tests {
             .await
             .expect_err("cross-tenant channel should be rejected");
 
-        assert!(matches!(error, ChannelError::InvalidPolicyDefinition(_)));
+        assert!(matches!(error, ChannelError::NotFound(id) if id == foreign_channel_id));
     }
 
     #[tokio::test]
@@ -5809,7 +6179,7 @@ mod tests {
             .await
             .expect_err("cross-tenant action channel update should be rejected");
 
-        assert!(matches!(error, ChannelError::InvalidPolicyDefinition(_)));
+        assert!(matches!(error, ChannelError::NotFound(id) if id == foreign_channel_id));
     }
 
     #[tokio::test]
