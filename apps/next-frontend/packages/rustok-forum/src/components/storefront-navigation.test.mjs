@@ -450,3 +450,26 @@ test('feed controls wrap by available column width and expose the active filter'
   assert.match(controls, /w-full min-w-0 flex-1 rounded-xl/);
   assert.match(controls, /<ForumFilterReset/);
 });
+
+test('feed topic cards use compact author identity and keep reply links outside the title column', () => {
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  const badge = readFileSync(new URL('./member-card.tsx', import.meta.url), 'utf8');
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/topic_feed.rs', import.meta.url), 'utf8');
+  const nativeBadge = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/member_card.rs', import.meta.url), 'utf8');
+  assert.match(feed, /<AuthorBadge authorId=\{topic.authorId\} compact \/>/);
+  assert.match(badge, /compact = false/);
+  assert.match(badge, /if \(compact\) \{/);
+  assert.match(badge, /initials=\{initials\} decorative/);
+  assert.match(feed, /<bdi lang=\{topic.effectiveLocale\} dir="auto">\{topic.title\}/);
+  assert.doesNotMatch(detail, /<AuthorBadge[^>]+compact/);
+  assert.match(native, /<ForumAuthorBadge author_id compact=true/);
+  assert.match(nativeBadge, /#\[prop\(default = false\)\] compact: bool/);
+  assert.match(nativeBadge, /if compact \{/);
+  for (const source of [feed, native]) {
+    assert.match(source, /mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2 border-t/);
+    assert.match(source, /h-14 w-20 shrink-0 rounded-lg object-cover/);
+    assert.match(source, /inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border/);
+    assert.doesNotMatch(source, /mt-1 block text-2xl font-semibold text-foreground/);
+  }
+});

@@ -214,7 +214,7 @@ pub fn ForumTopicFeed(
                                 };
                                 view! {
                                     <article class=format!(
-                                        "relative isolate rounded-[1.5rem] border p-5 transition {}",
+                                        "relative isolate min-w-0 rounded-[1.5rem] border p-4 transition {}",
                                         card.container_class
                                     )>
                                         <div class="flex flex-wrap items-start justify-between gap-4">
@@ -317,30 +317,32 @@ pub fn ForumTopicFeed(
                                                         }).collect_view()}
                                                     </ul>
                                                 })}
-                                                <ForumAuthorBadge author_id />
                                             </div>
-                                            <div class="ms-auto flex max-w-full shrink-0 flex-wrap items-start justify-end gap-3">
-                                                {move || cover_url.clone().filter(|_| !cover_failed.get()).map(|url| view! {
+                                            {move || cover_url.clone().filter(|_| !cover_failed.get()).map(|url| view! {
+                                                <div class="ms-auto flex max-w-full shrink-0 flex-wrap items-start justify-end">
                                                     <img src=url alt="" loading="lazy" decoding="async"
-                                                        class="h-16 w-24 shrink-0 rounded-lg object-cover sm:h-20 sm:w-28"
+                                                        class="h-14 w-20 shrink-0 rounded-lg object-cover 2xl:h-16 2xl:w-24"
                                                         on:error=move |_| cover_failed.set(true) />
-                                                })}
-                                                <div class="min-w-0 text-end">
-                                                {let count = view! {
-                                                    <span class="block text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
-                                                        {replies_label.clone()}
-                                                    </span>
-                                                    <span class="mt-1 block text-2xl font-semibold text-foreground">{card.reply_count}</span>
-                                                };
-                                                match replies_href {
-                                                    Some(href) => view! {
-                                                        <a href=href class="relative z-10 block rounded hover:underline focus-visible:outline-2 focus-visible:outline-primary">
-                                                            {count}
-                                                        </a>
-                                                    }.into_any(),
-                                                    None => count.into_any(),
-                                                }}
                                                 </div>
+                                            })}
+                                        </div>
+                                        <div class="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-3">
+                                            <ForumAuthorBadge author_id compact=true />
+                                            <div class="ms-auto min-w-0">
+                                            {let count = view! {
+                                                <span class="font-semibold text-foreground">{card.reply_count}</span>
+                                                <span class="text-muted-foreground">{replies_label.clone()}</span>
+                                            };
+                                            match replies_href {
+                                                Some(href) => view! {
+                                                    <a href=href class="relative z-10 inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs hover:underline focus-visible:outline-2 focus-visible:outline-primary">
+                                                        {count}
+                                                    </a>
+                                                }.into_any(),
+                                                None => view! {
+                                                    <span class="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs">{count}</span>
+                                                }.into_any(),
+                                            }}
                                             </div>
                                         </div>
                                     </article>

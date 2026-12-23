@@ -310,19 +310,15 @@ export function TopicFeed({
             const solvedBadge = <><CheckCircle2 className="h-3 w-3" aria-hidden="true" /> {forum('solved')}</>;
             const replyCount = (
               <>
-                <span className="block text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
-                  {forum('replies')}
-                </span>
-                <span className="mt-1 block text-2xl font-semibold text-foreground">
-                  {topic.replyCount}
-                </span>
+                <span className="font-semibold text-foreground">{topic.replyCount}</span>
+                <span className="text-muted-foreground">{forum('replies')}</span>
               </>
             );
             return (
               <div
                 key={topic.id}
                 onClick={() => onSelectTopic?.(topic.id)}
-                className={`block cursor-pointer rounded-[1.5rem] border p-5 transition ${
+                className={`block min-w-0 cursor-pointer rounded-[1.5rem] border p-4 transition ${
                   isSelected
                     ? 'border-primary/50 bg-primary/5 shadow-xs'
                     : 'border-border bg-background/60 hover:border-border/80 hover:bg-muted/30'
@@ -387,8 +383,8 @@ export function TopicFeed({
                             href={topicHref}
                             onClick={event => event.stopPropagation()}
                             className="hover:underline"
-                          >{topic.title}</Link>
-                        ) : topic.title}
+                          ><bdi lang={topic.effectiveLocale} dir="auto">{topic.title}</bdi></Link>
+                        ) : <bdi lang={topic.effectiveLocale} dir="auto">{topic.title}</bdi>}
                       </h4>
                       {onSelectTopic && (
                         <button
@@ -419,20 +415,19 @@ export function TopicFeed({
                         ))}
                       </ul>
                     )}
-                    <AuthorBadge authorId={topic.authorId} />
                   </div>
-
-                  <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-start justify-end gap-3">
-                    {topic.coverUrl && <TopicCoverThumbnail key={topic.coverUrl} url={topic.coverUrl} />}
-                    <div className="min-w-0 text-end">
+                  {topic.coverUrl && <TopicCoverThumbnail key={topic.coverUrl} url={topic.coverUrl} />}
+                </div>
+                <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-3">
+                  <AuthorBadge authorId={topic.authorId} compact />
+                  <div className="ms-auto min-w-0">
                     {topicHref && topic.replyCount > 0 ? (
                       <a
                         href={`${topicHref}#${THREAD_REPLIES}`}
                         onClick={event => event.stopPropagation()}
-                        className="block rounded hover:underline focus-visible:outline-2 focus-visible:outline-primary"
+                        className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs hover:underline focus-visible:outline-2 focus-visible:outline-primary"
                       >{replyCount}</a>
-                    ) : replyCount}
-                    </div>
+                    ) : <span className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs">{replyCount}</span>}
                   </div>
                 </div>
               </div>
@@ -456,6 +451,10 @@ export function TopicFeed({
 
 function TopicCoverThumbnail({ url }: { url: string }) {
   const [failed, setFailed] = React.useState(false);
-  return failed ? null : <img src={url} alt="" loading="lazy" decoding="async"
-    className="h-16 w-24 shrink-0 rounded-lg object-cover sm:h-20 sm:w-28" onError={() => setFailed(true)} />;
+  return failed ? null : (
+    <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-start justify-end">
+      <img src={url} alt="" loading="lazy" decoding="async"
+        className="h-14 w-20 shrink-0 rounded-lg object-cover 2xl:h-16 2xl:w-24" onError={() => setFailed(true)} />
+    </div>
+  );
 }
