@@ -105,7 +105,13 @@ Workflow exposes its operator journal at `/modules/workflow?workflow_id=<uuid>`.
 The `ui-automation` feature contributes `/modules/automation`, the scenario editor
 and its `templates` child page. Both modules must be enabled for authoring.
 Each owner package provides the screen and transport. Mutations need a
-hydrated or CSR client.
+hydrated or CSR client. These paths are logical. In a rendered link,
+`leptos_ui_routing::mounted_href` adds the host mount, e.g.
+`/admin/modules/workflow?workflow_id=<uuid>` in the embedded host.
+
+The CSR document uses the shared 32×32 RusToK logo as its browser icon.
+Trunk resolves the icon against the public URL. The embedded scaffold fixture
+stages the same file below `/admin/`.
 
 The host-owned `/modules` control plane also receives only a narrow database snapshot from
 `HostRuntimeContext`; `apps/admin` has no host-framework dependency.

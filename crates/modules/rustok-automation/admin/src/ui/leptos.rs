@@ -2,7 +2,7 @@ use crate::model::{Request, Scenario, Screen, Version};
 use crate::{core, i18n::t, transport};
 use leptos::prelude::*;
 use leptos_router::components::A;
-use leptos_ui_routing::use_route_query_value;
+use leptos_ui_routing::{mounted_href, use_route_query_value};
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Button, Input, Select, SelectOption, Textarea};
@@ -70,9 +70,9 @@ pub fn AutomationAdmin() -> impl IntoView {
     <section class="space-y-6">
      <h1 class="text-2xl font-semibold">{label("automation.title","Automation")}</h1>
      <nav class="flex gap-4 text-primary">
-       <A href=nav.module_href.clone()>{label("automation.list","Scenarios")}</A>
-       <A href=format!("{}?mode=new",nav.module_href)>{label("automation.new","New scenario")}</A>
-       <A href=nav.template_href>{label("automation.templates","Templates")}</A>
+       <A href=mounted_href(&nav.module_href)>{label("automation.list","Scenarios")}</A>
+       <A href=mounted_href(&format!("{}?mode=new",nav.module_href))>{label("automation.new","New scenario")}</A>
+       <A href=mounted_href(&nav.template_href)>{label("automation.templates","Templates")}</A>
      </nav>
      <p role="alert" class="text-destructive">{move||error.get()}</p>
      <Suspense fallback=||view!{<p>"…"</p>}>
@@ -80,7 +80,7 @@ pub fn AutomationAdmin() -> impl IntoView {
        Err(message)=>view!{<p role="alert">{message}</p>}.into_any(),
        Ok(Screen::List(rows))=>view!{
          <ul class="divide-y">{rows.into_iter().map(|row|view!{
-          <li class="flex justify-between py-3"><A href=core::edit_href(&row.id)>{row.name}</A>{row.status}</li>
+          <li class="flex justify-between py-3"><A href=mounted_href(&core::edit_href(&row.id))>{row.name}</A>{row.status}</li>
          }).collect_view()}</ul>
        }.into_any(),
        Ok(Screen::Templates(rows))=>view!{
