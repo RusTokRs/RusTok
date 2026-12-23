@@ -799,6 +799,7 @@ fn map_topic_list_item(
 ) -> GqlForumTopicListItem {
     GqlForumTopicListItem {
         id: topic.id,
+        cover_url: None,
         requested_locale: topic.requested_locale,
         locale: topic.locale,
         effective_locale: topic.effective_locale,

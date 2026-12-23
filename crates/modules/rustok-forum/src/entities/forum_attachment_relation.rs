@@ -14,6 +14,7 @@ pub struct Model {
     pub position: i32,
     pub media_id: Uuid,
     pub usage: String,
+    pub is_topic_cover: bool,
     pub caption: Option<String>,
     pub created_at: DateTimeWithTimeZone,
 }

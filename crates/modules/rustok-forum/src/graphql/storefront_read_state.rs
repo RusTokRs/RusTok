@@ -21,6 +21,7 @@ const MAX_STOREFRONT_UNREAD_LIMIT: u64 = 100;
 #[derive(Clone, Debug, SimpleObject)]
 pub struct GqlForumStorefrontUnreadTopic {
     pub id: Uuid,
+    pub cover_url: Option<String>,
     pub effective_locale: String,
     pub category_id: Uuid,
     pub author_id: Option<Uuid>,
@@ -125,7 +126,7 @@ impl ForumStorefrontReadStateQuery {
                     tag_id,
                     category_id,
                     status: None,
-                    locale: Some(locale),
+                    locale: Some(locale.clone()),
                     after,
                     per_page: limit,
                 },
@@ -134,8 +135,29 @@ impl ForumStorefrontReadStateQuery {
             )
             .await?;
 
+        let mut covers = crate::topic_covers::resolve_topic_covers(
+            db,
+            runtime.public_image_provider(),
+            tenant_id,
+            &locale,
+            request.channel_slug.as_deref(),
+            page.items
+                .iter()
+                .map(|item| (item.topic.id, item.topic.effective_locale.clone()))
+                .collect(),
+        )
+        .await;
         Ok(GqlForumStorefrontUnreadTopicPage {
-            items: page.items.into_iter().map(map_topic).collect(),
+            items: page
+                .items
+                .into_iter()
+                .map(|item| {
+                    let cover = covers.remove(&item.topic.id);
+                    let mut topic = map_topic(item);
+                    topic.cover_url = cover;
+                    topic
+                })
+                .collect(),
             next_cursor: page.next_cursor,
         })
     }
@@ -340,6 +362,7 @@ fn storefront_batch_input(
 fn map_topic(item: ForumStorefrontUnreadTopic) -> GqlForumStorefrontUnreadTopic {
     GqlForumStorefrontUnreadTopic {
         id: item.topic.id,
+        cover_url: None,
         effective_locale: item.topic.effective_locale,
         category_id: item.topic.category_id,
         author_id: item.topic.author_id,

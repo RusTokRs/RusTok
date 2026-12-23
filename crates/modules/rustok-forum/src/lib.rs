@@ -88,6 +88,8 @@ pub mod state_machine;
 #[cfg(feature = "server")]
 pub mod subscription;
 #[cfg(feature = "server")]
+pub mod topic_covers;
+#[cfg(feature = "server")]
 pub mod topic_create_transport;
 #[cfg(feature = "server")]
 pub mod topic_read_transport;

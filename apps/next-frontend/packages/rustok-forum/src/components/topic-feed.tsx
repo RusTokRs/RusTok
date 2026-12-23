@@ -402,7 +402,9 @@ export function TopicFeed({
                     <AuthorBadge authorId={topic.authorId} />
                   </div>
 
-                  <div className="text-right">
+                  <div className="flex shrink-0 items-start gap-3">
+                    {topic.coverUrl && <TopicCoverThumbnail key={topic.coverUrl} url={topic.coverUrl} />}
+                    <div className="text-right">
                     {topicHref && topic.replyCount > 0 ? (
                       <a
                         href={`${topicHref}#${THREAD_REPLIES}`}
@@ -410,6 +412,7 @@ export function TopicFeed({
                         className="block rounded hover:underline focus-visible:outline-2 focus-visible:outline-primary"
                       >{replyCount}</a>
                     ) : replyCount}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -429,4 +432,10 @@ export function TopicFeed({
       )}
     </section>
   );
+}
+
+function TopicCoverThumbnail({ url }: { url: string }) {
+  const [failed, setFailed] = React.useState(false);
+  return failed ? null : <img src={url} alt="" loading="lazy" decoding="async"
+    className="h-16 w-24 rounded-lg object-cover sm:h-20 sm:w-28" onError={() => setFailed(true)} />;
 }

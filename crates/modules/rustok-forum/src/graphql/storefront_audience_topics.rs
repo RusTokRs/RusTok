@@ -139,10 +139,27 @@ impl ForumStorefrontAudienceTopicsQuery {
         );
         observe_storefront_topic_list_locale_resolution(&page.items);
 
+        let mut covers = crate::topic_covers::resolve_topic_covers(
+            db,
+            super::forum_graphql_runtime(ctx).public_image_provider(),
+            tenant_id,
+            &locale,
+            request.and_then(|request| request.channel_slug.as_deref()),
+            page.items
+                .iter()
+                .map(|topic| (topic.id, topic.effective_locale.clone()))
+                .collect(),
+        )
+        .await;
         let items = page
             .items
             .into_iter()
-            .map(map_topic_list_item)
+            .map(|topic| {
+                let cover = covers.remove(&topic.id);
+                let mut item = map_topic_list_item(topic);
+                item.cover_url = cover;
+                item
+            })
             .collect::<Vec<_>>();
         metrics::record_read_path_budget(
             "graphql",
@@ -218,6 +235,7 @@ fn observe_storefront_topic_list_locale_resolution(items: &[TopicListItem]) {
 fn map_topic_list_item(topic: TopicListItem) -> GqlForumTopicListItem {
     GqlForumTopicListItem {
         id: topic.id,
+        cover_url: None,
         requested_locale: topic.requested_locale,
         locale: topic.locale,
         effective_locale: topic.effective_locale,

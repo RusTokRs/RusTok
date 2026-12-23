@@ -224,6 +224,8 @@ pub struct ForumCategoryListItem {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ForumTopicListItem {
     pub id: String,
+    #[serde(default, rename = "coverUrl")]
+    pub cover_url: Option<String>,
     #[serde(rename = "effectiveLocale")]
     pub effective_locale: String,
     #[serde(rename = "categoryId")]

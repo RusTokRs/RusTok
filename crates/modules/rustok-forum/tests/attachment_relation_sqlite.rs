@@ -31,6 +31,7 @@ async fn sqlite_attachment_relation_migration_enforces_owner_invariants() -> Tes
     let migration = attachment_migration()?;
     let manager = SchemaManager::new(&db);
     migration.up(&manager).await?;
+    topic_cover_migration()?.up(&manager).await?;
 
     let tenant_a = Uuid::new_v4();
     let tenant_b = Uuid::new_v4();
@@ -219,6 +220,25 @@ async fn sqlite_attachment_relation_migration_enforces_owner_invariants() -> Tes
     ))
     .await?;
 
+    let cover_ref = Uuid::new_v4();
+    let duplicate_cover_ref = Uuid::new_v4();
+    db.execute_unprepared(&format!(
+        "INSERT INTO forum_attachment_relations (reference_id, tenant_id, target_kind, target_id, locale, position, media_id, usage, is_topic_cover) VALUES ('{cover_ref}', '{tenant_a}', 'topic', '{topic_a}', 'en', 2, '{media_a}', 'attachment', TRUE)"
+    ))
+    .await?;
+    assert!(
+        db.execute_unprepared(&format!(
+            "INSERT INTO forum_attachment_relations (reference_id, tenant_id, target_kind, target_id, locale, position, media_id, usage, is_topic_cover) VALUES ('{duplicate_cover_ref}', '{tenant_a}', 'topic', '{topic_a}', 'en', 3, '{media_b}', 'attachment', TRUE)"
+        ))
+        .await
+        .is_err(),
+        "a topic locale may not have two covers"
+    );
+    assert!(
+        topic_cover_migration()?.down(&manager).await.is_err(),
+        "rollback must not silently erase cover roles"
+    );
+
     db.execute_unprepared(&format!("DELETE FROM tenants WHERE id = '{tenant_a}'"))
         .await?;
 
@@ -238,6 +258,7 @@ async fn sqlite_attachment_relation_migration_enforces_owner_invariants() -> Tes
         "tenant deletion must cascade attachment relations"
     );
 
+    topic_cover_migration()?.down(&manager).await?;
     migration.down(&manager).await?;
     Ok(())
 }
@@ -255,6 +276,7 @@ async fn sqlite_attachment_relation_service_coordinates_media_retention_and_cas(
 
     let attachment_migration = attachment_migration()?;
     attachment_migration.up(&outbox_manager).await?;
+    topic_cover_migration()?.up(&outbox_manager).await?;
 
     let tenant_id = Uuid::new_v4();
     let topic_id = Uuid::new_v4();
@@ -277,7 +299,8 @@ async fn sqlite_attachment_relation_service_coordinates_media_retention_and_cas(
     let storage = StorageRuntime::in_memory();
     let media = Arc::new(MediaService::new(db.clone(), storage));
 
-    let forum = ForumAttachmentRelationService::new(db.clone(), media.clone());
+    let forum = ForumAttachmentRelationService::new(db.clone(), media.clone())
+        .with_cover_images(media.clone());
 
     let missing_target_result = forum
         .replace_attachment_relations(
@@ -338,7 +361,7 @@ async fn sqlite_attachment_relation_service_coordinates_media_retention_and_cas(
                 expected_relation_revision: ForumAttachmentRelationRevision::EMPTY,
                 attachments: vec![ForumAttachmentRelationInput {
                     media_id,
-                    usage: ForumAttachmentUsage::Inline,
+                    usage: ForumAttachmentUsage::TopicCover,
                     position: 0,
                     caption: Some("  first caption  ".to_string()),
                 }],
@@ -353,6 +376,7 @@ async fn sqlite_attachment_relation_service_coordinates_media_retention_and_cas(
     assert_eq!(first.locale, "en-US");
     assert_eq!(first.attachments.len(), 1);
     assert_eq!(first.attachments[0].media_id, media_id);
+    assert_eq!(first.attachments[0].usage, ForumAttachmentUsage::TopicCover);
     assert_eq!(
         first.attachments[0].caption.as_deref(),
         Some("first caption")
@@ -549,6 +573,14 @@ fn attachment_migration() -> TestResult<Box<dyn MigrationTrait>> {
         .into_iter()
         .find(|migration| migration.name() == "m20260924_000036_add_forum_attachment_relations")
         .ok_or_else(|| "Forum must expose the attachment relation migration".into())
+}
+
+fn topic_cover_migration() -> TestResult<Box<dyn MigrationTrait>> {
+    ForumModule
+        .migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261223_000051_add_forum_topic_cover_role")
+        .ok_or_else(|| "Forum must expose the topic cover migration".into())
 }
 
 async fn seed_ready_media(

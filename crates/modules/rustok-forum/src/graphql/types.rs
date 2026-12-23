@@ -100,6 +100,7 @@ pub struct GqlForumTopic {
 #[derive(Clone, Debug, SimpleObject)]
 pub struct GqlForumTopicListItem {
     pub id: Uuid,
+    pub cover_url: Option<String>,
     pub requested_locale: String,
     pub locale: String,
     pub effective_locale: String,

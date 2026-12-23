@@ -1912,6 +1912,7 @@ Category ownership moved to Taxonomy.
 #### Delivered in `FORUM-14B`
 
 - Forum persists a tenant/target/locale attachment relation head separately from Forum content revisions.
+- Optional topic thumbnails use an explicit topic-only cover role of the retained attachment set, at most one per effective locale; the storefront resolves it only for audience-admitted topic rows through the selected public Media provider. Topic cover selection commands and author UI are a separate follow-up.
 - The head advances with exact compare-and-swap semantics; an initial write creates revision 1 and a clear-all mutation still commits a new revision.
 - Relation rows are Forum-owned and store only relation identity, Media identity, usage, order and caption.
 - The requested content provenance is validated before Media retention and revalidated after the Forum target row is locked inside the relation transaction.

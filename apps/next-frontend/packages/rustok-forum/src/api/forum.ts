@@ -19,6 +19,7 @@ export interface ForumCategoryListItem {
 
 export interface ForumTopicListItem {
   id: string;
+  coverUrl?: string | null;
   effectiveLocale: string;
   categoryId: string;
   authorId: string | null;
@@ -167,7 +168,7 @@ const STOREFRONT_TOPICS_QUERY = `
     forumStorefrontAudienceTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) {
       nextCursor
       items {
-        id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore tagTerms { id name }
+        id coverUrl effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore tagTerms { id name }
       }
     }
   }
@@ -178,7 +179,7 @@ const STOREFRONT_UNREAD_TOPICS_QUERY = `
     forumStorefrontUnreadTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, limit: $limit, unreadOnly: true, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) {
       nextCursor
       items {
-        id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt
+        id coverUrl effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt
         readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread solutionReplyId tagTerms { id name }
       }
     }

@@ -357,7 +357,7 @@ async fn storefront_forum_native(
         };
         let topic_filter = selected_topic_filter(topic_filter, selection.clone());
 
-        let (topic_items, topics_next_cursor, first_topic_id, read_state_available) =
+        let (mut topic_items, topics_next_cursor, first_topic_id, read_state_available) =
             if let Some(auth) = auth.as_ref() {
                 let security = SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -420,6 +420,14 @@ async fn storefront_forum_native(
                 )
             };
 
+        populate_topic_covers(
+            &runtime_ctx,
+            tenant.id,
+            &effective_locale,
+            channel_slug,
+            &mut topic_items,
+        )
+        .await;
         let resolved_topic_id = requested_topic_id.or_else(|| {
             if selection.has_explicit_filter() {
                 None
@@ -927,9 +935,40 @@ fn map_member_card(value: rustok_forum::services::user_stats::ForumMemberCard) -
 }
 
 #[cfg(feature = "ssr")]
+pub(super) async fn populate_topic_covers(
+    host: &rustok_api::HostRuntimeContext,
+    tenant_id: uuid::Uuid,
+    locale: &str,
+    channel: Option<&str>,
+    topics: &mut [ForumTopicListItem],
+) {
+    let mut covers = rustok_forum::topic_covers::resolve_topic_covers_from_host(
+        host,
+        tenant_id,
+        locale,
+        channel,
+        topics
+            .iter()
+            .filter_map(|topic| {
+                uuid::Uuid::parse_str(&topic.id)
+                    .ok()
+                    .map(|id| (id, topic.effective_locale.clone()))
+            })
+            .collect(),
+    )
+    .await;
+    for topic in topics {
+        topic.cover_url = uuid::Uuid::parse_str(&topic.id)
+            .ok()
+            .and_then(|id| covers.remove(&id));
+    }
+}
+
+#[cfg(feature = "ssr")]
 pub(super) fn map_topic_list_item(value: rustok_forum::TopicListItem) -> ForumTopicListItem {
     ForumTopicListItem {
         id: value.id.to_string(),
+        cover_url: None,
         effective_locale: value.effective_locale,
         category_id: value.category_id.to_string(),
         author_id: value.author_id.map(|id| id.to_string()),
@@ -965,6 +1004,7 @@ pub(super) fn map_unread_topic(
 ) -> ForumTopicListItem {
     ForumTopicListItem {
         id: value.topic.id.to_string(),
+        cover_url: None,
         effective_locale: value.topic.effective_locale,
         category_id: value.topic.category_id.to_string(),
         author_id: value.topic.author_id.map(|id| id.to_string()),

@@ -195,6 +195,8 @@ pub fn ForumTopicFeed(
                                 let replies_href = (card.reply_count > 0)
                                     .then(|| format!("{href}#{FORUM_THREAD_REPLIES_ANCHOR}"));
                                 let content_lang = forum_storefront_content_lang(card.effective_locale.as_str());
+                                let cover_url = item.cover_url.clone();
+                                let cover_failed = RwSignal::new(false);
                                 let unread_label = if card.unread_count > 0 {
                                     count_message(
                                         feed_locale.as_deref(),
@@ -307,7 +309,13 @@ pub fn ForumTopicFeed(
                                                 })}
                                                 <ForumAuthorBadge author_id />
                                             </div>
-                                            <div class="text-right">
+                                            <div class="flex shrink-0 items-start gap-3">
+                                                {move || cover_url.clone().filter(|_| !cover_failed.get()).map(|url| view! {
+                                                    <img src=url alt="" loading="lazy" decoding="async"
+                                                        class="h-16 w-24 rounded-lg object-cover sm:h-20 sm:w-28"
+                                                        on:error=move |_| cover_failed.set(true) />
+                                                })}
+                                                <div class="text-right">
                                                 {let count = view! {
                                                     <span class="block text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
                                                         {replies_label.clone()}
@@ -322,6 +330,7 @@ pub fn ForumTopicFeed(
                                                     }.into_any(),
                                                     None => count.into_any(),
                                                 }}
+                                                </div>
                                             </div>
                                         </div>
                                     </article>

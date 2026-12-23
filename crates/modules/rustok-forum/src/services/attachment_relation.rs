@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use rustok_api::{PortContext, PortError};
-use rustok_media_ports::{MediaAssetReferenceInput, MediaAssetWritePort};
+use rustok_media_ports::{MediaAssetReadPort, MediaAssetReferenceInput, MediaAssetWritePort};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
@@ -29,6 +29,7 @@ const FORUM_ATTACHMENT_REFERENCE_PREFIX: &str = "rustok:forum:attachment-referen
 pub struct ForumAttachmentRelationService {
     db: DatabaseConnection,
     media: Arc<dyn MediaAssetWritePort>,
+    cover_images: Option<Arc<dyn MediaAssetReadPort>>,
     preparer: ForumAttachmentRelationPreparer,
 }
 
@@ -37,8 +38,16 @@ impl ForumAttachmentRelationService {
         Self {
             db,
             media,
+            cover_images: None,
             preparer: ForumAttachmentRelationPreparer,
         }
+    }
+
+    /// Cover writes require the selected Media read owner in addition to its
+    /// retention port. Generic attachment callers need not configure it.
+    pub fn with_cover_images(mut self, media: Arc<dyn MediaAssetReadPort>) -> Self {
+        self.cover_images = Some(media);
+        self
     }
 
     #[instrument(skip(self))]
@@ -111,6 +120,27 @@ impl ForumAttachmentRelationService {
                 .expected_relation_revision()
                 .check_expected(None)
                 .map_err(map_relation_revision_error)?;
+        }
+
+        if let Some(cover) = desired
+            .iter()
+            .find(|relation| relation.usage == ForumAttachmentUsage::TopicCover)
+        {
+            let media = self.cover_images.as_ref().ok_or_else(|| {
+                ForumError::Validation("Forum topic cover image owner is unavailable".to_string())
+            })?;
+            let asset = media
+                .get_asset(context.clone(), cover.media_id)
+                .await
+                .map_err(media_port_error)?;
+            if asset.id != cover.media_id
+                || asset.tenant_id != tenant_id
+                || !asset.mime_type.starts_with("image/")
+            {
+                return Err(ForumError::Validation(
+                    "Forum topic cover requires a tenant-owned image".to_string(),
+                ));
+            }
         }
 
         let new_references = desired
@@ -431,6 +461,7 @@ impl ForumAttachmentRelationService {
         }
 
         let mut attachments = Vec::with_capacity(rows.len());
+        let mut has_cover = false;
         for row in rows {
             let position = u16::try_from(row.position)
                 .ok()
@@ -451,9 +482,15 @@ impl ForumAttachmentRelationService {
             if row.reference_id != expected_reference_id {
                 return Err(ForumError::AttachmentRelationInvariant);
             }
-            let usage = match row.usage.as_str() {
-                "inline" => ForumAttachmentUsage::Inline,
-                "attachment" => ForumAttachmentUsage::Attachment,
+            let usage = match (row.usage.as_str(), row.is_topic_cover) {
+                ("inline", false) => ForumAttachmentUsage::Inline,
+                ("attachment", false) => ForumAttachmentUsage::Attachment,
+                ("attachment", true)
+                    if target.kind() == ForumContentTargetKind::Topic && !has_cover =>
+                {
+                    has_cover = true;
+                    ForumAttachmentUsage::TopicCover
+                }
                 _ => return Err(ForumError::AttachmentRelationInvariant),
             };
             if row.caption.as_deref().is_some_and(|caption| {
@@ -645,6 +682,7 @@ async fn insert_relations_for_head<C: ConnectionTrait>(
             position: Set(i32::from(relation.position)),
             media_id: Set(relation.media_id),
             usage: Set(usage_value(relation.usage).to_string()),
+            is_topic_cover: Set(relation.usage == ForumAttachmentUsage::TopicCover),
             caption: Set(relation.caption.clone()),
             created_at: sea_orm::ActiveValue::NotSet,
         })
@@ -733,7 +771,7 @@ fn parse_target_kind(value: &str) -> ForumResult<ForumContentTargetKind> {
 fn usage_value(usage: ForumAttachmentUsage) -> &'static str {
     match usage {
         ForumAttachmentUsage::Inline => "inline",
-        ForumAttachmentUsage::Attachment => "attachment",
+        ForumAttachmentUsage::Attachment | ForumAttachmentUsage::TopicCover => "attachment",
     }
 }
 

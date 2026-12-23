@@ -149,8 +149,21 @@ async fn storefront_forum_topic_page_native(
                 )
                 .await
                 .map_err(server_error)?;
+            let mut items = page
+                .items
+                .into_iter()
+                .map(map_unread_topic)
+                .collect::<Vec<_>>();
+            super::native_server_adapter::populate_topic_covers(
+                &runtime_ctx,
+                tenant.id,
+                &effective_locale,
+                request.channel_slug.as_deref(),
+                &mut items,
+            )
+            .await;
             return Ok(ForumTopicPage {
-                items: page.items.into_iter().map(map_unread_topic).collect(),
+                items,
                 next_cursor: page.next_cursor,
             });
         }
@@ -180,8 +193,21 @@ async fn storefront_forum_topic_page_native(
             )
             .await
             .map_err(server_error)?;
+        let mut items = page
+            .items
+            .into_iter()
+            .map(map_topic_list_item)
+            .collect::<Vec<_>>();
+        super::native_server_adapter::populate_topic_covers(
+            &runtime_ctx,
+            tenant.id,
+            &effective_locale,
+            request.channel_slug.as_deref(),
+            &mut items,
+        )
+        .await;
         Ok(ForumTopicPage {
-            items: page.items.into_iter().map(map_topic_list_item).collect(),
+            items,
             next_cursor: page.next_cursor,
         })
     }
