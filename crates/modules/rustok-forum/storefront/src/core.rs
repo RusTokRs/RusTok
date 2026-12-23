@@ -132,7 +132,9 @@ pub fn forum_storefront_category_card_view_model(
         topic_count: item.topic_count,
         description: item
             .description
-            .clone()
+            .as_ref()
+            .filter(|description| !description.trim().is_empty())
+            .cloned()
             .unwrap_or_else(|| labels.no_description.clone()),
     }
 }
@@ -1031,6 +1033,42 @@ mod tests {
         assert!(jump.request("b"));
         assert!(!jump.accepts_next(Some("a")));
         assert!(!jump.request("a"));
+    }
+
+    #[test]
+    fn category_card_uses_the_localized_placeholder_only_for_blank_descriptions() {
+        let mut item = crate::model::ForumCategoryListItem {
+            id: "550e8400-e29b-41d4-a716-446655440000".into(),
+            effective_locale: "ar".into(),
+            name: "أدلة".into(),
+            slug: "guides".into(),
+            description: Some("  \n ".into()),
+            icon: None,
+            color: None,
+            image_url: None,
+            cover_url: None,
+            parent_id: None,
+            topic_count: 12,
+            reply_count: 0,
+        };
+        let labels = ForumStorefrontCategoryRailLabels {
+            no_description: "Описание отсутствует".into(),
+        };
+        let card = |item: &crate::model::ForumCategoryListItem| {
+            forum_storefront_category_card_view_model(
+                "/ru/forum",
+                item,
+                None,
+                None,
+                None,
+                None,
+                &labels,
+            )
+        };
+        assert_eq!(card(&item).description, labels.no_description);
+        item.description = Some("  وصف  ".into());
+        assert_eq!(card(&item).description, "  وصف  ");
+        assert_eq!(card(&item).topic_count, 12);
     }
 
     #[test]

@@ -405,3 +405,24 @@ test('shared scrollport reveal brings the selected category into view without pa
   assert.ok(rail.includes(':scope > a[aria-current="page"]'));
   assert.doesNotMatch(rail, /scroll_into_view\(/);
 });
+
+test('category rail isolates authored language and uses the overview count and fallback labels', () => {
+  const next = readFileSync(new URL('./category-rail.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const rail = native.slice(native.indexOf('fn ForumCategoryRail('), native.indexOf('fn ForumThreadPanel('));
+  assert.match(next, /<bdi lang=\{category.effectiveLocale\} dir="auto"/);
+  assert.match(next, /lang=\{description \? category.effectiveLocale : undefined\}/);
+  assert.match(next, /description \?\? forum\('noSectionDescription'\)/);
+  assert.match(next, /forum\('categoryTopicCount', \{ count: category.topicCount \}\)/);
+  assert.match(next, /forum\('categoryTotalCount', \{ count: total \}\)/);
+  assert.match(rail, /"forum.categories.overviewTopicCount"/);
+  assert.match(rail, /i64::from\(card.topic_count\)/);
+  assert.match(rail, /"forum.categories.overviewTotalsHint"/);
+  assert.match(rail, /"forum.categories.grid"/);
+  assert.match(rail, /"forum.categories.openMatrix"/);
+  for (const language of ['en', 'ru', 'ar']) {
+    const catalog = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/locales/' + language + '.ftl', import.meta.url), 'utf8');
+    assert.match(catalog, /^forum-categories-grid = .+$/m);
+    assert.match(catalog, /^forum-categories-openMatrix = .+$/m);
+  }
+});

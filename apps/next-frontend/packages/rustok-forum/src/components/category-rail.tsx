@@ -85,7 +85,7 @@ export function CategoryRail({
             {forum('communityMap')}
           </h3>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            {total} {forum('sectionsPublished')}
+            {forum('categoryTotalCount', { count: total })}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">{forum('categoryTotalsHint')}</p>
         </div>
@@ -127,6 +127,8 @@ export function CategoryRail({
         {categories.map((category) => {
           const isSelected = selectedCategoryId === category.id;
           const isSubcategory = Boolean(category.parentId);
+          const description = category.description?.trim() ? category.description : undefined;
+          const topicCountLabel = forum('categoryTopicCount', { count: category.topicCount });
 
           return (
             <Link
@@ -146,26 +148,25 @@ export function CategoryRail({
                 className={`absolute inset-y-0 start-0 w-1.5 ${colorToBgClass(category.color)}`}
               />
               <div className="ps-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 basis-24">
                     <h4 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
-                      {isSubcategory && <span className="text-xs text-muted-foreground">↳</span>}
-                      <ForumCategoryImage url={category.imageUrl} fallback={category.icon || category.name.slice(0, 1).toUpperCase()} className="h-6 w-6 rounded-md bg-primary/10 text-xs text-primary" />
-                      <span className="min-w-0 [overflow-wrap:anywhere]">{category.name}</span>
+                      {isSubcategory && <span aria-hidden="true" className="text-xs text-muted-foreground">↳</span>}
+                      <ForumCategoryImage url={category.imageUrl} fallback={category.icon || (Array.from(category.name)[0] ?? "?").toUpperCase()} className="h-6 w-6 rounded-md bg-primary/10 text-xs text-primary" />
+                      <bdi lang={category.effectiveLocale} dir="auto" className="min-w-0 [overflow-wrap:anywhere]">{category.name}</bdi>
                     </h4>
                     <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" dir="ltr">
                       c/{category.slug}
                     </p>
                   </div>
-                  <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground" title={forum('categoryTopicsTotal')} aria-label={`${category.topicCount} ${forum('categoryTopicsTotal')}`}>
-                    {category.topicCount}
+                  <span className="max-w-full rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground [overflow-wrap:anywhere]" title={forum('categoryTopicsTotal')}>
+                    {topicCountLabel}
                   </span>
                 </div>
-                {category.description && (
-                  <p className="mt-2 line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                    {category.description}
-                  </p>
-                )}
+                <p lang={description ? category.effectiveLocale : undefined} dir={description ? "auto" : undefined}
+                  className="mt-2 line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                  {description ?? forum('noSectionDescription')}
+                </p>
               </div>
             </Link>
           );

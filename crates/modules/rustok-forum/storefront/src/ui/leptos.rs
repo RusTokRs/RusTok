@@ -1047,10 +1047,21 @@ fn ForumCategoryRail(
     let module_route_base = route_context.module_route_base(route_segment.as_str());
     let categories_label = t(locale.as_deref(), "forum.categories.label", "Categories");
     let categories_title = t(locale.as_deref(), "forum.categories.title", "Community map");
+    let grid_label = t(locale.as_deref(), "forum.categories.grid", "Grid");
+    let grid_title = t(
+        locale.as_deref(),
+        "forum.categories.openMatrix",
+        "Open category matrix with subcategories",
+    );
+    let category_totals_hint = t(
+        locale.as_deref(),
+        "forum.categories.overviewTotalsHint",
+        "Category totals may include discussions unavailable to you.",
+    );
     let categories_total_label = count_message(
         locale.as_deref(),
-        "forum.categories.total",
-        "{count} sections published from the forum module.",
+        "forum.categories.overviewTotalCount",
+        "All categories: {count}",
         total,
     );
     let no_description_label = t(
@@ -1142,14 +1153,15 @@ fn ForumCategoryRail(
                     <p class="mt-2 text-sm leading-6 text-muted-foreground">
                         {categories_total_label}
                     </p>
+                    <p class="mt-1 text-xs text-muted-foreground">{category_totals_hint.clone()}</p>
                 </div>
                 <button
                     type="button"
-                    title="Open category matrix with subcategories"
+                    title=grid_title
                     class="shrink-0 rounded-full border border-border bg-background p-2 text-xs font-medium text-muted-foreground transition hover:border-primary hover:text-foreground"
                     on:click=move |_| on_switch_to_overview.run(())
                 >
-                    "Grid ⊞"
+                    {grid_label} " " <span aria-hidden="true">"⊞"</span>
                 </button>
             </div>
 
@@ -1196,6 +1208,13 @@ fn ForumCategoryRail(
                         feed_tab,
                         &labels,
                     ));
+                    let topic_count_label = count_message(
+                        locale.as_deref(),
+                        "forum.categories.overviewTopicCount",
+                        "Topics: {count}",
+                        i64::from(card.topic_count),
+                    );
+                    let topic_count_hint = category_totals_hint.clone();
                     view! {
                         <a
                             class=format!(
@@ -1209,15 +1228,15 @@ fn ForumCategoryRail(
                         >
                             <span class=format!("absolute inset-y-0 start-0 w-1.5 {}", card.accent_class)></span>
                             <div class="ps-3">
-                                <div class="flex items-start justify-between gap-3">
-                                    <div class="min-w-0 flex-1">
+                                <div class="flex flex-wrap items-start justify-between gap-2">
+                                    <div class="min-w-0 flex-1 basis-24">
                                         <h4
                                             data-forum-target-localized=""
                                             lang=content_lang
                                             dir="auto"
                                             class="flex items-center gap-1.5 text-sm font-semibold text-foreground"
                                         >
-                                            {is_subcategory.then(|| view! { <span class="text-xs text-muted-foreground">"↳"</span> })}
+                                            {is_subcategory.then(|| view! { <span aria-hidden="true" class="text-xs text-muted-foreground">"↳"</span> })}
                                             <ForumCategoryImage url=item.image_url.clone()
                                                 fallback=item.icon.clone().unwrap_or_else(|| item.name.chars().take(1).collect::<String>().to_uppercase())
                                                 class="h-6 w-6 rounded-md bg-primary/10 text-xs text-primary".to_string() />
@@ -1229,8 +1248,8 @@ fn ForumCategoryRail(
                                             class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
                                         >{card.slug_badge}</p>
                                     </div>
-                                    <span class="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                                        {card.topic_count}
+                                    <span title=topic_count_hint class="max-w-full rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground [overflow-wrap:anywhere]">
+                                        {topic_count_label}
                                     </span>
                                 </div>
                                 <p
