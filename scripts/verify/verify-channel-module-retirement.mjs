@@ -61,6 +61,19 @@ requireText(stored, "identity.tenant_id != tenant");
 if (buyer.includes("is_tenant_module_enabled(") || buyer.includes("is_public_module_available(") || stored.includes("permits_modules")) {
   errors.push("Buyer or saved checkout still delegates module authority to Channel or raw override rows");
 }
+const searchPublication = read("crates/modules/rustok-search/src/publication_audience.rs");
+const localizedPublic = read("crates/modules/rustok-distribution/src/localized_record_index/public_reader.rs");
+for (const source of [searchPublication, localizedPublic]) {
+  requireText(source, "SharedModuleEffectivePolicyReader");
+  requireText(source, "resolve_verified_active_selection(");
+  requireText(source, "ChannelSelection::IdAndSlug");
+  if (source.includes("ChannelPublicModuleReadPort")) errors.push("Search public audience still relies on Channel module policy");
+}
+const activeTransaction = read("crates/modules/rustok-channel/src/services/channel_service/active_identity_transaction.rs");
+for (const marker of ["ChannelActiveIdentityTransactionReadPort", "Column::IsActive.eq(true)", "channel_index_tombstones", "if revision < minimum", "if !active", "CHANNEL_ACTIVE_SELECTION_CLAIM"]) requireText(activeTransaction, marker);
+if (activeTransaction.includes("module_slug") || activeTransaction.includes("channel_module_bindings")) errors.push("Transaction identity must not query module policy");
+requireText(read("crates/modules/rustok-product/src/search_projection.rs"), ".is_active_identity_in(");
+requireText(read("crates/modules/rustok-distribution/src/product_search.rs"), ".current_active_channel_slug_in(");
 if (errors.length) {
   console.error("Channel retirement verification failed:", errors.join("\n"));
   process.exit(1);

@@ -36,34 +36,3 @@ pub trait ChannelPublicModuleReadPort: Send + Sync {
         request: ReadChannelPublicModule,
     ) -> Result<bool, PortError>;
 }
-
-/// Embedded equivalent of the public module read in the caller's PostgreSQL
-/// transaction. The caller must choose repeatable read when correlating this
-/// decision with other owner facts. The provider never finishes the transaction.
-#[cfg(feature = "embedded-read")]
-#[async_trait]
-pub trait ChannelPublicModuleTransactionReadPort: Send + Sync {
-    async fn is_public_module_available_in(
-        &self,
-        transaction: &sea_orm::DatabaseTransaction,
-        context: PortContext,
-        request: ReadChannelPublicModule,
-    ) -> Result<bool, PortError>;
-
-    /// Resolve the current public slug by stable ID at or above a committed
-    /// Channel revision. Only a proven disablement or retained deletion returns
-    /// None; an absent or behind owner snapshot must be retried.
-    async fn current_public_module_slug_in(
-        &self,
-        _transaction: &sea_orm::DatabaseTransaction,
-        _context: PortContext,
-        _channel_id: Uuid,
-        _module_slug: &str,
-        _minimum_revision: u64,
-    ) -> Result<Option<String>, PortError> {
-        Err(PortError::unavailable(
-            "channel.public_module_revision_unavailable",
-            "Revision-aware Channel admission is not configured",
-        ))
-    }
-}

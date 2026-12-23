@@ -7,7 +7,7 @@ use rustok_search::{
 };
 
 use super::{
-    CHANNEL_PUBLIC_MODULE_READ_CLAIM, CatalogService, ChannelPort, Duration, Error,
+    CHANNEL_ACTIVE_SELECTION_CLAIM, CatalogService, ChannelPort, Duration, Error,
     NamedProductCommerceFilter, NamedProductPriceBounds, NamedProductPriceFilter,
     NamedProductSearchError, NamedProductSearchInput, PgSearchEngine, PortActor, PortContext,
     ProductChannelProjectionScope, Uuid, search_named_product_catalog,
@@ -67,7 +67,7 @@ pub async fn search_pilot_product_catalog(
         request.correlation_id.clone(),
     )
     .with_channel(scope.channel_slug.clone())
-    .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+    .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
     .with_deadline(Duration::from_secs(5));
 
     let query = SearchQuery {

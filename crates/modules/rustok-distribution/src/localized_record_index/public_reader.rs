@@ -10,10 +10,11 @@ use rustok_api::{
         LocalizedIndexRow, LocalizedPublicSearch, LocalizedSearchTransport,
         MAX_LOCALIZED_INDEX_LOAD,
     },
+    module_policy::SharedModuleEffectivePolicyReader,
 };
 use rustok_channel_ports::{
-    CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ReadChannelPublicModule,
+    ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection,
+    resolve_verified_active_selection,
 };
 use rustok_index::{
     IndexQueryExecutionError, IndexSourceContinuationScope, LocaleKey,
@@ -380,6 +381,23 @@ impl PublicReader {
         host: &HostRuntimeContext,
         scope: &LocalizedIndexPublicScope,
     ) -> Result<bool, PortError> {
+        let Some(slug) = scope.channel_slug.as_deref() else {
+            return Ok(false);
+        };
+        let policy = host
+            .shared_get::<SharedModuleEffectivePolicyReader>()
+            .ok_or_else(unavailable)?;
+        let view = tokio::time::timeout(Duration::from_secs(2), policy.0.resolve(scope.tenant_id))
+            .await
+            .map_err(|_| timed_out())?
+            .map_err(internal)?;
+        if !view
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == self.module && decision.enabled)
+        {
+            return Ok(false);
+        }
         let settings = host
             .shared_get::<SharedStaticModuleSettingsReader>()
             .ok_or_else(unavailable)?;
@@ -389,7 +407,7 @@ impl PublicReader {
             return Ok(false);
         }
         let channel = host
-            .shared_get::<Arc<dyn ChannelPublicModuleReadPort>>()
+            .shared_get::<Arc<dyn ActiveChannelSelectionPort>>()
             .ok_or_else(unavailable)?;
         let context = PortContext::new(
             scope.tenant_id.to_string(),
@@ -397,20 +415,33 @@ impl PublicReader {
             scope.locale.clone(),
             scope.correlation_id.clone(),
         )
-        .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+        .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
         .with_deadline(Duration::from_secs(2));
-        match channel
-            .is_public_module_available(
+        match tokio::time::timeout(
+            Duration::from_secs(2),
+            resolve_verified_active_selection(
+                channel.as_ref(),
                 context,
-                ReadChannelPublicModule {
-                    channel: ChannelPublicModuleSelector::Id(scope.channel_id),
-                    module_slug: self.module.to_owned(),
+                scope.tenant_id,
+                ChannelSelection::IdAndSlug {
+                    id: scope.channel_id,
+                    slug: slug.into(),
                 },
-            )
-            .await
+            ),
+        )
+        .await
+        .map_err(|_| timed_out())?
         {
-            Err(error) if error.kind == PortErrorKind::NotFound => Ok(false),
-            result => result,
+            Ok(_) => Ok(true),
+            Err(error)
+                if matches!(
+                    error.kind,
+                    PortErrorKind::NotFound | PortErrorKind::Validation
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
         }
     }
 }

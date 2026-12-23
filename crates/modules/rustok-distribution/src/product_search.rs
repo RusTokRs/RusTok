@@ -10,8 +10,7 @@ use std::{
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext};
 use rustok_channel_ports::{
-    CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector,
-    ChannelPublicModuleTransactionReadPort, ReadChannelPublicModule,
+    CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelActiveIdentityTransactionReadPort, ChannelSelection,
 };
 use rustok_core::events::{
     ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope, EventHandler,
@@ -48,7 +47,7 @@ pub use storefront::{
     search_storefront_product_pilot, storefront_product_catalog_provider,
 };
 
-type ChannelPort = Arc<dyn ChannelPublicModuleTransactionReadPort>;
+type ChannelPort = Arc<dyn ChannelActiveIdentityTransactionReadPort>;
 
 fn scope_from(context: &PortContext, channel_id: Uuid) -> Result<ProductChannelProjectionScope> {
     let invalid_scope = || Error::Validation("Invalid named Product Search scope".into());
@@ -412,15 +411,12 @@ fn candidate_pages(
         Box::pin(async move {
             if after.is_none()
                 && !channel
-                    .is_public_module_available_in(
+                    .is_active_identity_in(
                         tx,
                         context,
-                        ReadChannelPublicModule {
-                            channel: ChannelPublicModuleSelector::IdAndSlug {
-                                id: scope.channel_id,
-                                slug: scope.channel_slug.clone(),
-                            },
-                            module_slug: "commerce".into(),
+                        ChannelSelection::IdAndSlug {
+                            id: scope.channel_id,
+                            slug: scope.channel_slug.clone(),
                         },
                     )
                     .await
@@ -606,9 +602,7 @@ impl EventHandler for NamedProductSearchListener {
                     |tx| {
                         Box::pin(async move {
                             channel
-                                .current_public_module_slug_in(
-                                    tx, context, channel_id, "commerce", minimum,
-                                )
+                                .current_active_channel_slug_in(tx, context, channel_id, minimum)
                                 .await
                                 .map_err(|error| {
                                     Error::External(format!(
@@ -648,7 +642,7 @@ fn owner_context(scope: &ProductChannelProjectionScope, event_id: Uuid) -> PortC
         scope.locale.clone(),
         event_id.to_string(),
     )
-    .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+    .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
     .with_channel(scope.channel_slug.clone())
     .with_deadline(Duration::from_secs(5))
 }

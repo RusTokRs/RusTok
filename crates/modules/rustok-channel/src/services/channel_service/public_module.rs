@@ -4,11 +4,10 @@ use async_trait::async_trait;
 use rustok_api::{PortActorKind, PortContext, PortError};
 use rustok_channel_ports::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ChannelPublicModuleTransactionReadPort, ReadChannelPublicModule,
+    ReadChannelPublicModule,
 };
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
-    EntityTrait, QueryFilter, Statement,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
 };
 
 use super::{ChannelService, normalize_channel_slug, normalize_module_slug};
@@ -56,93 +55,6 @@ impl ChannelPublicModuleReadPort for ChannelService {
         request: ReadChannelPublicModule,
     ) -> Result<bool, PortError> {
         read_public_module(&self.db, context, request).await
-    }
-}
-
-pub fn in_process_public_module_transaction_read_port()
--> Arc<dyn ChannelPublicModuleTransactionReadPort> {
-    Arc::new(PostgresPublicModuleTransaction)
-}
-
-struct PostgresPublicModuleTransaction;
-
-#[async_trait]
-impl ChannelPublicModuleTransactionReadPort for PostgresPublicModuleTransaction {
-    async fn is_public_module_available_in(
-        &self,
-        transaction: &DatabaseTransaction,
-        context: PortContext,
-        request: ReadChannelPublicModule,
-    ) -> Result<bool, PortError> {
-        if transaction.get_database_backend() != DbBackend::Postgres {
-            return Err(PortError::invariant_violation(
-                "channel.public_module_transaction_backend_unsupported",
-                "Channel public module snapshots require PostgreSQL",
-            ));
-        }
-        read_public_module(transaction, context, request).await
-    }
-
-    async fn current_public_module_slug_in(
-        &self,
-        transaction: &DatabaseTransaction,
-        context: PortContext,
-        channel_id: uuid::Uuid,
-        module_slug: &str,
-        minimum_revision: u64,
-    ) -> Result<Option<String>, PortError> {
-        let (tenant_id, deadline) = public_module_read_scope(&context)?;
-        let invalid = || {
-            PortError::validation(
-                "channel.public_module_request_invalid",
-                "Invalid revision-aware Channel request",
-            )
-        };
-        let minimum = i64::try_from(minimum_revision).map_err(|_| invalid())?;
-        let module_slug = normalize_module_slug(module_slug).map_err(|_| invalid())?;
-        if transaction.get_database_backend() != DbBackend::Postgres
-            || channel_id.is_nil()
-            || minimum <= 0
-        {
-            return Err(invalid());
-        }
-        let behind = || {
-            PortError::unavailable(
-                "channel.public_module_revision_unavailable",
-                "Committed Channel revision is not visible",
-            )
-        };
-        tokio::time::timeout(deadline, async {
-            let owner = transaction.query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT slug, index_revision AS revision FROM channels WHERE tenant_id = $1 AND id = $2
-                 UNION ALL
-                 SELECT NULL::text, source_version FROM channel_index_tombstones
-                 WHERE tenant_id = $1 AND channel_id = $2
-                   AND NOT EXISTS (SELECT 1 FROM channels WHERE tenant_id = $1 AND id = $2)",
-                [tenant_id.into(), channel_id.into()],
-            )).await.map_err(|err| map_channel_error(err.into()))?.ok_or_else(behind)?;
-            let revision: i64 = owner.try_get("", "revision")
-                .map_err(|err| map_channel_error(err.into()))?;
-            if revision < minimum {
-                return Err(behind());
-            }
-            let Some(slug) = owner.try_get::<Option<String>>("", "slug")
-                .map_err(|err| map_channel_error(err.into()))? else {
-                return Ok(None);
-            };
-            let query = channel::Entity::find_by_id(channel_id)
-                .filter(channel::Column::TenantId.eq(tenant_id))
-                .filter(channel::Column::Slug.eq(&slug));
-            match ChannelService::read_module_availability(transaction, query, &module_slug)
-                .await.map_err(map_channel_error)? {
-                Some(true) => Ok(Some(slug)),
-                Some(false) => Ok(None),
-                None => Err(behind()),
-            }
-        }).await.map_err(|_| PortError::timeout(
-            "channel.public_module_timeout", "Channel availability read timed out",
-        ))?
     }
 }
 

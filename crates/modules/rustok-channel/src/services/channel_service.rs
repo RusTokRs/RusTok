@@ -54,9 +54,9 @@ use crate::target_type::ChannelTargetType;
 use crate::translation_journal::{self, NameKind};
 
 mod public_module;
-pub use public_module::{
-    in_process_public_module_read_port, in_process_public_module_transaction_read_port,
-};
+pub use public_module::in_process_public_module_read_port;
+mod active_identity_transaction;
+pub use active_identity_transaction::in_process_active_identity_transaction_read_port;
 
 /// Column widths the channel schema enforces.
 ///

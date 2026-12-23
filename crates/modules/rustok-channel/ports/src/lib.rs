@@ -43,7 +43,7 @@ pub use admin_options::{
 pub use locale_prefix::{CHANNEL_LOCALE_PREFIX_READ_CLAIM, ChannelLocalePrefixReadPort};
 
 #[cfg(feature = "embedded-read")]
-pub use public_module::ChannelPublicModuleTransactionReadPort;
+pub use active_selection::ChannelActiveIdentityTransactionReadPort;
 pub use public_module::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
     ReadChannelPublicModule,

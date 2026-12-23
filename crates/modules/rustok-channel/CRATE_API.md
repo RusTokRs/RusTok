@@ -49,9 +49,9 @@
     [ports](ports/README.md).
   - `ChannelIndexIdentityTransactionReadPort` uses the same query with the
     embedded resolver's existing PostgreSQL transaction.
-  - `ChannelPublicModuleTransactionReadPort` checks active state and the current
-    public binding with the same policy as the single read, in a caller-owned
-    PostgreSQL snapshot. It does not replace tenant or Product admission.
+  - `ChannelActiveIdentityTransactionReadPort` checks the exact active Channel
+    in a caller-owned PostgreSQL snapshot and resolves revision-aware identities
+    or retained tombstones. It does not replace tenant or Product admission.
   - `admit_frontend_channel` validates the exact active host-request Channel
     against `ActiveChannelSelectionPort`; module availability stays with the
     platform/tenant policy owner.
