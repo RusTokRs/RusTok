@@ -667,6 +667,52 @@ fn install_category_media_retention_binding(
         .map_err(|error| Error::Message(error.to_string()))
 }
 
+/// The Forum adapters depend on public owner ports but must not be
+/// published for an optional module that is merely compiled into the binary.
+#[cfg(feature = "mod-forum")]
+fn install_selected_forum_facts(
+    runtime_ctx: &ServerRuntimeContext,
+    registry: &ModuleRegistry,
+    extensions: &mut ModuleRuntimeExtensions,
+) -> Result<()> {
+    if registry.contains("forum") {
+        let db = runtime_ctx.db_clone();
+        #[cfg(feature = "mod-groups")]
+        let groups =
+            crate::services::forum_audience_group_facts::ServerForumAudienceGroupFactsPort::shared(
+                db.clone(),
+                registry,
+            );
+        #[cfg(not(feature = "mod-groups"))]
+        let groups = None;
+
+        let audience_facts =
+            crate::services::forum_audience_facts::ServerForumAudienceFactsPort::shared(
+                db.clone(),
+                groups,
+            );
+        let posting_policy_facts = crate::services::forum_posting_policy_facts::ServerForumPostingPolicyFactsComposer::shared(
+            db,
+            audience_facts.clone(),
+        )
+        .map_err(|error| {
+            Error::Message(format!(
+                "Forum posting policy fact composition failed: {}",
+                error.code
+            ))
+        })?;
+        let recipient_context = crate::services::forum_notification_recipient_context::ServerForumNotificationRecipientContextPort::shared(
+            runtime_ctx,
+            registry,
+        )?;
+        // Publish the three related adapters only after construction succeeds.
+        extensions.insert(audience_facts);
+        extensions.insert(posting_policy_facts);
+        extensions.insert(recipient_context);
+    }
+    Ok(())
+}
+
 pub fn build_shared_runtime_extensions_with_host_providers(
     registry: &ModuleRegistry,
     settings: &RustokSettings,
@@ -1386,43 +1432,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(feature = "mod-forum")]
-    {
-        #[cfg(feature = "mod-groups")]
-        let groups = Some(
-            crate::services::forum_audience_group_facts::ServerForumAudienceGroupFactsPort::shared(
-                db.clone(),
-            ),
-        );
-        #[cfg(not(feature = "mod-groups"))]
-        let groups = None;
-
-        let audience_facts =
-            crate::services::forum_audience_facts::ServerForumAudienceFactsPort::shared(
-                db.clone(),
-                groups,
-            );
-        let posting_policy_facts = crate::services::forum_posting_policy_facts::ServerForumPostingPolicyFactsComposer::shared(
-            db.clone(),
-            audience_facts.clone(),
-        )
-        .map_err(|error| {
-            Error::Message(format!(
-                "Forum posting policy fact composition failed: {}",
-                error.code
-            ))
-        })?;
-        extensions.insert(audience_facts);
-        extensions.insert(posting_policy_facts);
-    }
-
-    #[cfg(feature = "mod-forum")]
-    {
-        let recipient_context = crate::services::forum_notification_recipient_context::ServerForumNotificationRecipientContextPort::shared(
-            &runtime_ctx,
-            registry,
-        )?;
-        extensions.insert(recipient_context);
-    }
+    install_selected_forum_facts(&runtime_ctx, registry, &mut extensions)?;
 
     #[cfg(feature = "mod-reactions")]
     {
@@ -2221,6 +2231,76 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "mod-forum")]
+    #[tokio::test]
+    async fn forum_fact_adapters_are_published_only_for_selected_forum() {
+        use crate::services::forum_posting_policy_facts::SharedForumPostingPolicyFactsComposer;
+        use rustok_forum::{
+            ForumModule, SharedForumAudienceFactsPort, SharedForumNotificationRecipientContextPort,
+        };
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        for selected in [false, true] {
+            let mut registry = ModuleRegistry::new();
+            if selected {
+                registry = registry.register(ForumModule);
+            }
+            let runtime = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+            let mut extensions = ModuleRuntimeExtensions::default();
+            install_selected_forum_facts(&runtime, &registry, &mut extensions).unwrap();
+            assert_eq!(
+                extensions.contains::<SharedForumAudienceFactsPort>(),
+                selected
+            );
+            assert_eq!(
+                extensions.contains::<SharedForumPostingPolicyFactsComposer>(),
+                selected
+            );
+            assert_eq!(
+                extensions.contains::<SharedForumNotificationRecipientContextPort>(),
+                selected
+            );
+            let host =
+                extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+            assert_eq!(
+                host.shared_get::<SharedForumAudienceFactsPort>().is_some(),
+                selected
+            );
+
+            if let Some(facts) = host.shared_get::<SharedForumAudienceFactsPort>() {
+                // No Groups owner is selected and no Groups tables exist.
+                // An exact group selector must report capability unavailable,
+                // not query a compiled-but-unselected owner's storage.
+                let tenant_id = uuid::Uuid::new_v4();
+                let user_id = uuid::Uuid::new_v4();
+                let context = rustok_api::PortContext::new(
+                    tenant_id.to_string(),
+                    rustok_api::PortActor::user(user_id.to_string()),
+                    "en",
+                    "selected-forum-facts",
+                )
+                .with_deadline(std::time::Duration::from_secs(2));
+                let error = facts
+                    .resolve_forum_audience_facts(
+                        context,
+                        rustok_forum::ForumAudienceFactsRequest {
+                            tenant_id,
+                            user_id,
+                            include_trust_level: false,
+                            channel_slugs: Vec::new(),
+                            group_ids: vec![uuid::Uuid::new_v4()],
+                        },
+                    )
+                    .await
+                    .expect_err("unselected Groups cannot grant membership");
+                assert_eq!(
+                    error.code,
+                    "forum.audience_facts.partial_provider_unavailable"
+                );
+                assert!(error.retryable);
+            }
+        }
+    }
+
     #[tokio::test]
     async fn host_runtime_extensions_register_admin_mutation_providers() {
         let registry = ModuleRegistry::new();
@@ -2440,11 +2520,13 @@ mod tests {
                 }))
         );
         #[cfg(feature = "mod-forum")]
-        assert!(extensions.contains::<rustok_forum::SharedForumNotificationRecipientContextPort>());
+        assert!(
+            !extensions.contains::<rustok_forum::SharedForumNotificationRecipientContextPort>()
+        );
         #[cfg(feature = "mod-forum")]
-        assert!(extensions.contains::<rustok_forum::SharedForumAudienceFactsPort>());
+        assert!(!extensions.contains::<rustok_forum::SharedForumAudienceFactsPort>());
         #[cfg(feature = "mod-forum")]
-        assert!(extensions.contains::<
+        assert!(!extensions.contains::<
             crate::services::forum_posting_policy_facts::SharedForumPostingPolicyFactsComposer,
         >());
         #[cfg(feature = "mod-reactions")]

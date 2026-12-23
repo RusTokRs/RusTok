@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
+use rustok_core::ModuleRegistry;
 use rustok_forum::{
     ForumAudienceFacts, ForumAudienceFactsPort, ForumAudienceFactsRequest,
     MAX_FORUM_AUDIENCE_GROUPS, SharedForumAudienceFactsPort,
@@ -40,8 +41,15 @@ impl ServerForumAudienceGroupFactsPort {
         Self::new(Arc::new(GroupMembershipEnforcementService::new(db)))
     }
 
-    pub(crate) fn shared(db: DatabaseConnection) -> SharedForumAudienceFactsPort {
-        Arc::new(Self::from_db(db))
+    /// A compiled crate is not a selected storage owner. Preserve the outer
+    /// audience composer's unavailable-capability path when Groups is absent.
+    pub(crate) fn shared(
+        db: DatabaseConnection,
+        registry: &ModuleRegistry,
+    ) -> Option<SharedForumAudienceFactsPort> {
+        registry
+            .contains("groups")
+            .then(|| Arc::new(Self::from_db(db)) as SharedForumAudienceFactsPort)
     }
 }
 
@@ -223,6 +231,15 @@ mod tests {
                 calls: calls.clone(),
             });
         (ServerForumAudienceGroupFactsPort::new(groups), calls)
+    }
+
+    #[test]
+    fn group_facts_are_bound_only_to_the_selected_owner() {
+        let db = DatabaseConnection::default();
+        let registry = ModuleRegistry::new().register(rustok_forum::ForumModule);
+        assert!(ServerForumAudienceGroupFactsPort::shared(db.clone(), &registry).is_none());
+        let registry = registry.register(rustok_groups::GroupsModule);
+        assert!(ServerForumAudienceGroupFactsPort::shared(db, &registry).is_some());
     }
 
     #[tokio::test]

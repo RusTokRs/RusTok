@@ -58,6 +58,8 @@ if (contract.verification?.execution_status !== "not_run_by_implementation_agent
 
 for (const delivered of [
   "feature_guarded_server_adapter",
+  "forum_adapter_publication_requires_selected_forum",
+  "group_bridge_requires_selected_groups",
   "groups_owner_port_reuse",
   "bounded_requested_group_calls",
   "exact_user_actor_validation",
@@ -167,6 +169,8 @@ for (const marker of [
   requireText(services, marker, `server services surface is missing ${marker}`);
 }
 for (const marker of [
+  "install_selected_forum_facts(&runtime_ctx, registry, &mut extensions)?",
+  'if registry.contains("forum")',
   "ServerForumAudienceGroupFactsPort::shared(",
   "ServerForumAudienceFactsPort::shared(",
   "extensions.insert(audience_facts)",
@@ -174,6 +178,7 @@ for (const marker of [
 ]) {
   requireText(runtime, marker, `server runtime group facts composition is missing ${marker}`);
 }
+requireText(adapter.replace(/\s+/g, ""), 'registry.contains("groups").then(', "Group facts adapter must require the selected Groups owner");
 const publicationIndex = runtime.indexOf("extensions.insert(audience_facts)");
 const materializationIndex = runtime.indexOf(
   "materialize_notification_source_registry(&mut extensions, &host)",

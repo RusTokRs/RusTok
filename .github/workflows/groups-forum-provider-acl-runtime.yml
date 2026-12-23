@@ -100,3 +100,27 @@ jobs:
         run: cargo test --locked -p rustok-server --features mod-forum,mod-groups forum_group_facts_follow_groups_owner_clock_sqlite -- --nocapture
       - name: Execute PostgreSQL owner-clock provider ACL evidence
         run: cargo test --locked -p rustok-server --features mod-forum,mod-groups forum_group_facts_follow_groups_owner_clock_postgres -- --ignored --nocapture
+
+  selected-owner-composition:
+    name: Forum optional owner composition
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Test selected Forum capabilities and optional Groups bridge
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-forum,mod-groups --lib services::module_event_dispatcher::tests::forum_fact_adapters_are_published_only_for_selected_forum -- --exact | tee "$RUNNER_TEMP/forum-owner.log"
+          grep -F 'test services::module_event_dispatcher::tests::forum_fact_adapters_are_published_only_for_selected_forum ... ok' "$RUNNER_TEMP/forum-owner.log"
+          cargo test --locked -p rustok-server --no-default-features --features mod-forum,mod-groups --lib services::forum_audience_group_facts::tests::group_facts_are_bound_only_to_the_selected_owner -- --exact | tee "$RUNNER_TEMP/groups-owner.log"
+          grep -F 'test services::forum_audience_group_facts::tests::group_facts_are_bound_only_to_the_selected_owner ... ok' "$RUNNER_TEMP/groups-owner.log"
