@@ -102,3 +102,22 @@ for (const name of [
 assert(read(root + "/graphql/system.rs").includes("report.backend_name()"));
 assert(read(root + "/controllers/metrics.rs").includes("format_unavailable_cache_service_prometheus_metrics()"));
 console.log("Cache owns authority reads, subscription planning and backend diagnostics");
+
+const seoRoot = "crates/modules/rustok-seo";
+const seoManifest = read(seoRoot + "/Cargo.toml");
+assert(!/^moka\s*=/m.test(seoManifest), "SEO must not depend directly on the cache SDK");
+assert(seoManifest.includes('"dep:rustok-cache"'), "SEO server must use the Cache owner");
+for (const file of files(seoRoot + "/src")) {
+  assert(!/\b(redis|moka)\s*::/.test(read(file)), file + ": raw cache SDK");
+}
+const seoRedirects = read(seoRoot + "/src/services/redirects.rs");
+assert(seoRedirects.includes("versions: TenantCacheVersions"));
+assert(seoRedirects.includes("models: LocalCache<RedirectCacheKey"));
+assert(seoRedirects.includes("lookups: LocalCache<RedirectCacheKey"));
+assert(seoRedirects.includes("self.versions.invalidate(tenant_id)"));
+assert(seoRedirects.includes("self.versions.token(key.0) == Some(key.1)"));
+assert(seoRedirects.includes("entry.loaded_at.elapsed() < ttl"));
+assert(seoRedirects.includes("self.is_current(key, &entry, ttl)"));
+assert(seoRedirects.includes("redirect_cache_stale_coalesced_fill_cannot_survive_invalidation"));
+assert(seoRedirects.includes("redirect_cache_continuous_invalidation_falls_back_to_fresh_uncached_read"));
+console.log("SEO uses Cache storage and bounded version admission instead of direct Moka");

@@ -24,7 +24,7 @@ server = [
   "dep:async-trait",
   "dep:axum",
   "dep:csv",
-  "dep:moka",
+  "dep:rustok-cache",
   "dep:rustok-api",
   "dep:rustok-content",
   "dep:rustok-media-ports",
@@ -46,7 +46,6 @@ async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 chrono.workspace = true
 csv = { workspace = true, optional = true }
-moka = { workspace = true, optional = true }
 once_cell.workspace = true
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
@@ -59,6 +58,7 @@ url = { workspace = true, optional = true }
 uuid.workspace = true
 
 rustok-api = { workspace = true, optional = true }
+rustok-cache = { path = "../rustok-cache", default-features = false, optional = true }
 rustok-content = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-media-ports = { workspace = true, optional = true }

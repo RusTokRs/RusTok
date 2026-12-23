@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, FixedOffset, Utc};
-use moka::future::Cache;
 use once_cell::sync::Lazy;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{
@@ -13,6 +14,7 @@ use url::Url;
 use uuid::Uuid;
 
 use rustok_api::TenantContext;
+use rustok_cache::{LocalCache, TenantCacheVersions};
 use rustok_core::{DomainEvent, simple_hash};
 
 use crate::dto::{SeoRedirectInput, SeoRedirectMatchType, SeoRedirectRecord};
@@ -20,8 +22,8 @@ use crate::entities::{seo_event_delivery, seo_index_cursor, seo_index_delivery, 
 use crate::{SeoError, SeoResult};
 
 use super::{
-    REDIRECT_CACHE, REDIRECT_CACHE_MAX_WEIGHT_BYTES, RedirectCacheEntry, SeoService,
-    normalize_route,
+    REDIRECT_CACHE_MAX_WEIGHT_BYTES, REDIRECT_CACHE_TTL_MAX_SECONDS, RedirectCacheEntry,
+    SeoService, normalize_route, redirect_cache_entry_weight,
 };
 
 const DELIVERY_STATUS_SENT: &str = "sent";
@@ -30,42 +32,146 @@ const INDEX_TARGET_SCOPE_KIND: &str = "kind";
 const INDEX_SCOPE_KEY_ALL: &str = "*";
 const INDEX_CURSOR_REPLAY_MODE_NOT_STARTED: &str = "not_started";
 
-static REDIRECT_CACHE_GLOBAL_GENERATION: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
-static REDIRECT_CACHE_GENERATIONS: Lazy<std::sync::RwLock<HashMap<Uuid, u64>>> =
-    Lazy::new(|| std::sync::RwLock::new(HashMap::new()));
+const MAX_REDIRECT_CACHE_TENANT_VERSIONS: usize = 16 * 1024;
+const MAX_REDIRECT_CACHE_READ_ATTEMPTS: usize = 3;
+type RedirectCacheKey = (Uuid, u64);
 
-pub(crate) fn current_redirect_cache_generation(tenant_id: Uuid) -> u64 {
-    let global = REDIRECT_CACHE_GLOBAL_GENERATION.load(std::sync::atomic::Ordering::Acquire);
-    let gens = REDIRECT_CACHE_GENERATIONS
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let tenant_gen = gens.get(&tenant_id).copied().unwrap_or(0);
-    global.wrapping_add(tenant_gen)
+pub(super) static REDIRECT_CACHES: Lazy<RedirectCaches> =
+    Lazy::new(|| RedirectCaches::new(MAX_REDIRECT_CACHE_TENANT_VERSIONS));
+
+/// The SEO owner defines its own policy and SQL loaders. Cache owns both
+/// memory bounds and non-reusable admission tokens. Versioned keys prevent a
+/// stale coalesced loader from populating a newer generation after invalidation.
+pub(super) struct RedirectCaches {
+    versions: TenantCacheVersions,
+    models: LocalCache<RedirectCacheKey, Arc<RedirectCacheEntry>>,
+    lookups: LocalCache<RedirectCacheKey, Arc<RedirectLookup>>,
 }
 
-pub(crate) fn bump_redirect_cache_generation(tenant_id: Uuid) -> u64 {
-    let global = REDIRECT_CACHE_GLOBAL_GENERATION.load(std::sync::atomic::Ordering::Acquire);
-    let mut gens = REDIRECT_CACHE_GENERATIONS
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let generation = gens.entry(tenant_id).or_insert(0);
-    *generation = generation.wrapping_add(1);
-    global.wrapping_add(*generation)
+impl RedirectCaches {
+    fn new(max_tenants: usize) -> Self {
+        // This physical TTL is an upper bound on every persisted tenant TTL.
+        // The shorter policy remains enforced at every read. The lookup also
+        // requires the same fresh source Arc as the model cache.
+        let max_ttl = Duration::from_secs(REDIRECT_CACHE_TTL_MAX_SECONDS as u64);
+        Self {
+            versions: TenantCacheVersions::new(max_tenants),
+            models: LocalCache::weighted(
+                max_ttl,
+                REDIRECT_CACHE_MAX_WEIGHT_BYTES,
+                |key: &RedirectCacheKey, entry| redirect_cache_entry_weight(&key.0, entry),
+            ),
+            lookups: LocalCache::weighted(
+                max_ttl,
+                REDIRECT_CACHE_MAX_WEIGHT_BYTES,
+                |key: &RedirectCacheKey, lookup| redirect_lookup_cache_entry_weight(&key.0, lookup),
+            ),
+        }
+    }
+
+    pub(super) async fn invalidate(&self, tenant_id: Uuid) {
+        // Publish the fence before awaiting physical eviction.
+        let receipt = self.versions.invalidate(tenant_id);
+        if receipt.clear_all {
+            self.models.invalidate_all().await;
+            self.lookups.invalidate_all().await;
+        } else if let Some(old_version) = receipt.old_version {
+            let key = (tenant_id, old_version);
+            self.models.invalidate(&key).await;
+            self.lookups.invalidate(&key).await;
+        }
+    }
+
+    pub(super) async fn invalidate_all(&self) {
+        self.versions.invalidate_all();
+        self.models.invalidate_all().await;
+        self.lookups.invalidate_all().await;
+    }
+
+    fn is_current(&self, key: RedirectCacheKey, entry: &RedirectCacheEntry, ttl: Duration) -> bool {
+        self.versions.token(key.0) == Some(key.1) && entry.loaded_at.elapsed() < ttl
+    }
+
+    async fn load_lookup<F, Fut>(
+        &self,
+        tenant_id: Uuid,
+        ttl: Duration,
+        mut load: F,
+    ) -> SeoResult<Arc<RedirectLookup>>
+    where
+        F: FnMut() -> Fut + Send,
+        Fut: Future<Output = Result<Arc<Vec<seo_redirect::Model>>, sea_orm::DbErr>> + Send,
+    {
+        if !ttl.is_zero() {
+            for _ in 0..MAX_REDIRECT_CACHE_READ_ATTEMPTS {
+                let Some(version) = self.versions.token(tenant_id) else {
+                    // Exhaustion permanently disables caching; never reuse a token.
+                    break;
+                };
+                let key = (tenant_id, version);
+                let mut entry = self.models.get(&key).await;
+                if entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.loaded_at.elapsed() >= ttl)
+                {
+                    self.models.invalidate(&key).await;
+                    entry = None;
+                }
+                let entry = match entry {
+                    Some(entry) => entry,
+                    None => match self
+                        .models
+                        .try_get_with(key, async {
+                            Ok::<_, sea_orm::DbErr>(Arc::new(RedirectCacheEntry {
+                                redirects: load().await?,
+                                loaded_at: Instant::now(),
+                            }))
+                        })
+                        .await
+                    {
+                        Ok(entry) => entry,
+                        // A retired load cannot determine the new generation's outcome.
+                        Err(_) if self.versions.token(tenant_id) != Some(version) => continue,
+                        Err(error) => return Err(redirect_cache_load_error(error)),
+                    },
+                };
+
+                // A hit or a coalesced fill may have crossed a commit/clear.
+                if !self.is_current(key, &entry, ttl) {
+                    continue;
+                }
+
+                if let Some(lookup) = self.lookups.get(&key).await
+                    && Arc::ptr_eq(&lookup.source, &entry.redirects)
+                    && self.is_current(key, &entry, ttl)
+                {
+                    return Ok(lookup);
+                }
+
+                let lookup = Arc::new(RedirectLookup::from_source(Arc::clone(&entry.redirects)));
+                if !self.is_current(key, &entry, ttl) {
+                    continue;
+                }
+                self.lookups.insert(key, Arc::clone(&lookup)).await;
+                // Invalidation can also race the asynchronous lookup insertion.
+                if self.is_current(key, &entry, ttl) {
+                    return Ok(lookup);
+                }
+            }
+        }
+
+        // Disabled caching, version exhaustion or sustained churn: load the
+        // authoritative SQL snapshot directly and leave both caches untouched.
+        let source = load().await.map_err(redirect_cache_load_error)?;
+        Ok(Arc::new(RedirectLookup::from_source(source)))
+    }
 }
 
-pub(crate) fn bump_all_redirect_cache_generations() {
-    REDIRECT_CACHE_GLOBAL_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+fn redirect_cache_load_error(error: impl std::fmt::Display) -> SeoError {
+    SeoError::Database(sea_orm::DbErr::Custom(format!(
+        "SEO redirect cache load failed: {error}"
+    )))
 }
-
-static REDIRECT_LOOKUP_CACHE: Lazy<Cache<Uuid, Arc<RedirectLookup>>> = Lazy::new(|| {
-    Cache::builder()
-        // The underlying redirect-model cache owns tenant-specific expiry. The lookup cache is
-        // invalidated by source Arc replacement, so it must not impose a shorter fixed TTL.
-        .weigher(redirect_lookup_cache_entry_weight)
-        .max_capacity(REDIRECT_CACHE_MAX_WEIGHT_BYTES)
-        .build()
-});
 
 #[derive(Debug)]
 struct RedirectLookup {
@@ -74,7 +180,6 @@ struct RedirectLookup {
     wildcard_literals: HashMap<String, usize>,
     wildcard_prefix_lengths: Vec<usize>,
     wildcards: HashMap<String, RedirectWildcardBucket>,
-    generation: u64,
 }
 
 #[derive(Debug, Default)]
@@ -84,12 +189,7 @@ struct RedirectWildcardBucket {
 }
 
 impl RedirectLookup {
-    #[cfg(test)]
     fn from_source(source: Arc<Vec<seo_redirect::Model>>) -> Self {
-        Self::from_source_with_generation(source, 0)
-    }
-
-    fn from_source_with_generation(source: Arc<Vec<seo_redirect::Model>>, generation: u64) -> Self {
         let mut exact = HashMap::new();
         let mut wildcard_literals = HashMap::new();
         let mut wildcard_prefix_lengths = Vec::new();
@@ -139,7 +239,6 @@ impl RedirectLookup {
             wildcard_literals,
             wildcard_prefix_lengths,
             wildcards,
-            generation,
         }
     }
 
@@ -223,7 +322,7 @@ fn redirect_pattern_captures(match_type: &str, source_pattern: &str, route: &str
 }
 
 fn redirect_lookup_cache_entry_weight(_tenant_id: &Uuid, lookup: &Arc<RedirectLookup>) -> u32 {
-    let mut weight = std::mem::size_of::<Uuid>()
+    let mut weight = std::mem::size_of::<RedirectCacheKey>()
         .saturating_add(std::mem::size_of::<Arc<RedirectLookup>>())
         .saturating_add(std::mem::size_of::<RedirectLookup>())
         .saturating_add(std::mem::size_of::<Arc<Vec<seo_redirect::Model>>>())
@@ -275,15 +374,6 @@ fn redirect_lookup_cache_entry_weight(_tenant_id: &Uuid, lookup: &Arc<RedirectLo
     }
 
     weight.clamp(1, u32::MAX as usize) as u32
-}
-
-pub(super) async fn invalidate_redirect_lookup_cache(tenant_id: Uuid) {
-    REDIRECT_LOOKUP_CACHE.invalidate(&tenant_id).await;
-}
-
-pub(super) async fn invalidate_all_redirect_lookup_cache() {
-    REDIRECT_LOOKUP_CACHE.invalidate_all();
-    REDIRECT_LOOKUP_CACHE.run_pending_tasks().await;
 }
 
 impl SeoService {
@@ -750,87 +840,6 @@ impl SeoService {
         upsert_index_cursor_in_tx(txn, tenant_id, target_type, observed_at).await
     }
 
-    pub(super) async fn load_redirect_models(
-        &self,
-        tenant_id: Uuid,
-    ) -> SeoResult<Arc<Vec<seo_redirect::Model>>> {
-        let settings = self.load_settings(tenant_id).await?;
-        let ttl_seconds = settings.redirect_cache_ttl_seconds.max(0) as u64;
-        let expected_generation = current_redirect_cache_generation(tenant_id);
-
-        if ttl_seconds == 0 {
-            let items = seo_redirect::Entity::find()
-                .filter(seo_redirect::Column::TenantId.eq(tenant_id))
-                .order_by_asc(seo_redirect::Column::MatchType)
-                .order_by_asc(seo_redirect::Column::SourcePattern)
-                .order_by_asc(seo_redirect::Column::Id)
-                .all(&self.db)
-                .await
-                .map_err(|error| {
-                    SeoError::Database(sea_orm::DbErr::Custom(format!(
-                        "SEO redirect cache load failed: {error}"
-                    )))
-                })?;
-            return Ok(Arc::new(items));
-        }
-
-        if let Some(entry) = REDIRECT_CACHE.get(&tenant_id).await {
-            if entry.loaded_at.elapsed().as_secs() < ttl_seconds
-                && entry.generation == expected_generation
-            {
-                return Ok(Arc::clone(&entry.redirects));
-            }
-            REDIRECT_CACHE.invalidate(&tenant_id).await;
-        }
-
-        let db = self.db.clone();
-        let entry = REDIRECT_CACHE
-            .try_get_with(tenant_id, async move {
-                let items = seo_redirect::Entity::find()
-                    .filter(seo_redirect::Column::TenantId.eq(tenant_id))
-                    .order_by_asc(seo_redirect::Column::MatchType)
-                    .order_by_asc(seo_redirect::Column::SourcePattern)
-                    .order_by_asc(seo_redirect::Column::Id)
-                    .all(&db)
-                    .await?;
-                Ok::<_, sea_orm::DbErr>(Arc::new(RedirectCacheEntry {
-                    redirects: Arc::new(items),
-                    loaded_at: std::time::Instant::now(),
-                    generation: expected_generation,
-                }))
-            })
-            .await
-            .map_err(|error| {
-                SeoError::Database(sea_orm::DbErr::Custom(format!(
-                    "SEO redirect cache load failed: {error}"
-                )))
-            })?;
-
-        Ok(Arc::clone(&entry.redirects))
-    }
-
-    async fn load_redirect_lookup(&self, tenant_id: Uuid) -> SeoResult<Arc<RedirectLookup>> {
-        let expected_generation = current_redirect_cache_generation(tenant_id);
-        let source = self.load_redirect_models(tenant_id).await?;
-        if let Some(lookup) = REDIRECT_LOOKUP_CACHE.get(&tenant_id).await
-            && Arc::ptr_eq(&lookup.source, &source)
-            && lookup.generation == expected_generation
-        {
-            return Ok(lookup);
-        }
-
-        let lookup = Arc::new(RedirectLookup::from_source_with_generation(
-            source,
-            expected_generation,
-        ));
-        if current_redirect_cache_generation(tenant_id) == expected_generation {
-            REDIRECT_LOOKUP_CACHE
-                .insert(tenant_id, Arc::clone(&lookup))
-                .await;
-        }
-        Ok(lookup)
-    }
-
     pub(super) async fn match_redirect(
         &self,
         tenant_id: Uuid,
@@ -840,7 +849,27 @@ impl SeoService {
         if !settings.submodule_redirects_enabled {
             return Ok(None);
         }
-        let lookup = self.load_redirect_lookup(tenant_id).await?;
+        let ttl = Duration::from_secs(
+            settings
+                .redirect_cache_ttl_seconds
+                .clamp(0, REDIRECT_CACHE_TTL_MAX_SECONDS) as u64,
+        );
+        let db = self.db.clone();
+        let lookup = REDIRECT_CACHES
+            .load_lookup(tenant_id, ttl, move || {
+                let db = db.clone();
+                async move {
+                    let items = seo_redirect::Entity::find()
+                        .filter(seo_redirect::Column::TenantId.eq(tenant_id))
+                        .order_by_asc(seo_redirect::Column::MatchType)
+                        .order_by_asc(seo_redirect::Column::SourcePattern)
+                        .order_by_asc(seo_redirect::Column::Id)
+                        .all(&db)
+                        .await?;
+                    Ok(Arc::new(items))
+                }
+            })
+            .await?;
         Ok(lookup.matches(route, Utc::now().fixed_offset()))
     }
 }
@@ -1098,8 +1127,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        RedirectLookup, build_seo_event_key, bump_all_redirect_cache_generations,
-        bump_redirect_cache_generation, current_redirect_cache_generation, normalize_hosts,
+        RedirectCaches, RedirectLookup, build_seo_event_key, normalize_hosts,
         normalize_source_pattern, normalize_target_url, redirect_lookup_cache_entry_weight,
     };
     use crate::dto::SeoRedirectMatchType;
@@ -1444,7 +1472,7 @@ mod tests {
     }
 
     #[test]
-    fn redirect_lookup_cache_entry_weight_accounts_for_underlying_models() {
+    fn redirect_cache_lookup_weight_accounts_for_underlying_models() {
         let tenant_id = Uuid::new_v4();
         let short_lookup = Arc::new(RedirectLookup::from_source(Arc::new(vec![redirect(
             "exact", "/short", "/t", true, None,
@@ -1462,30 +1490,227 @@ mod tests {
         assert!(long_weight > short_weight);
     }
 
-    #[test]
-    fn redirect_generation_bump_increments_and_isolates_tenants() {
+    #[tokio::test]
+    async fn redirect_cache_generation_bump_isolates_tenants_and_clears_at_capacity() {
+        let caches = RedirectCaches::new(1);
         let tenant_a = Uuid::new_v4();
         let tenant_b = Uuid::new_v4();
+        let initial_a = caches.versions.token(tenant_a);
+        let initial_b = caches.versions.token(tenant_b);
+        caches.invalidate(tenant_a).await;
+        let bumped_a = caches.versions.token(tenant_a);
+        assert_ne!(bumped_a, initial_a);
+        assert_eq!(caches.versions.token(tenant_b), initial_b);
+        // The bounded token registry rotates its default before forgetting A.
+        caches.invalidate(tenant_b).await;
+        assert_ne!(caches.versions.token(tenant_a), bumped_a);
+        assert_ne!(caches.versions.token(tenant_b), initial_b);
+        let before = caches.versions.token(tenant_b);
+        caches.invalidate_all().await;
+        assert_ne!(caches.versions.token(tenant_b), before);
+    }
 
-        let initial_a = current_redirect_cache_generation(tenant_a);
-        let initial_b = current_redirect_cache_generation(tenant_b);
+    #[tokio::test]
+    async fn redirect_cache_stale_coalesced_fill_cannot_survive_invalidation() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
 
-        let bumped_a = bump_redirect_cache_generation(tenant_a);
-        assert_eq!(bumped_a, initial_a.wrapping_add(1));
-        assert_eq!(
-            current_redirect_cache_generation(tenant_a),
-            initial_a.wrapping_add(1)
-        );
-        assert_eq!(current_redirect_cache_generation(tenant_b), initial_b);
+        let caches = Arc::new(RedirectCaches::new(8));
+        let tenant = Uuid::new_v4();
+        let ttl = Duration::from_secs(60);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let old_read = {
+            let caches = Arc::clone(&caches);
+            let attempts = Arc::clone(&attempts);
+            let started = Arc::clone(&started);
+            let release = Arc::clone(&release);
+            tokio::spawn(async move {
+                caches
+                    .load_lookup(tenant, ttl, move || {
+                        let attempts = Arc::clone(&attempts);
+                        let started = Arc::clone(&started);
+                        let release = Arc::clone(&release);
+                        async move {
+                            let target = if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                                started.notify_one();
+                                release.notified().await;
+                                "/old"
+                            } else {
+                                "/new"
+                            };
+                            Ok(Arc::new(vec![redirect(
+                                "exact", "/route", target, true, None,
+                            )]))
+                        }
+                    })
+                    .await
+                    .unwrap()
+            })
+        };
 
-        bump_all_redirect_cache_generations();
+        tokio::time::timeout(Duration::from_secs(1), started.notified())
+            .await
+            .unwrap();
+        let old_version = caches.versions.token(tenant);
+        let invalidation = {
+            let caches = Arc::clone(&caches);
+            tokio::spawn(async move { caches.invalidate(tenant).await })
+        };
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while caches.versions.token(tenant) == old_version {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        // A caller after the fence must not join the paused old-generation load,
+        // even if physical eviction is still waiting for the previous key.
+        let fresh = tokio::time::timeout(
+            Duration::from_secs(1),
+            caches.load_lookup(tenant, ttl, || async {
+                Ok(Arc::new(vec![redirect(
+                    "exact", "/route", "/new", true, None,
+                )]))
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(
-            current_redirect_cache_generation(tenant_a),
-            initial_a.wrapping_add(2)
+            fresh
+                .matches("/route", Utc::now().fixed_offset())
+                .unwrap()
+                .target_url,
+            "/new"
+        );
+        release.notify_one();
+        tokio::time::timeout(Duration::from_secs(1), invalidation)
+            .await
+            .unwrap()
+            .unwrap();
+        let recovered = tokio::time::timeout(Duration::from_secs(1), old_read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            recovered
+                .matches("/route", Utc::now().fixed_offset())
+                .unwrap()
+                .target_url,
+            "/new"
         );
         assert_eq!(
-            current_redirect_cache_generation(tenant_b),
-            initial_b.wrapping_add(1)
+            attempts.load(Ordering::SeqCst),
+            1,
+            "old caller must reuse the fresh generation"
         );
+    }
+
+    #[tokio::test]
+    async fn redirect_cache_disabled_and_tenant_ttl_override_physical_capacity_ttl() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+        let caches = RedirectCaches::new(8);
+        let tenant = Uuid::new_v4();
+        let calls = AtomicUsize::new(0);
+        let load = || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::new(vec![redirect(
+                "exact", "/route", "/target", true, None,
+            )]))
+        };
+        caches
+            .load_lookup(tenant, Duration::ZERO, load)
+            .await
+            .unwrap();
+        caches
+            .load_lookup(tenant, Duration::ZERO, load)
+            .await
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        let key = (tenant, caches.versions.token(tenant).unwrap());
+        assert!(caches.models.get(&key).await.is_none());
+        assert!(caches.lookups.get(&key).await.is_none());
+
+        caches
+            .load_lookup(tenant, Duration::from_secs(60), load)
+            .await
+            .unwrap();
+        caches
+            .load_lookup(tenant, Duration::from_secs(60), load)
+            .await
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        // Set an already-expired owner timestamp rather than relying on a real sleep.
+        caches
+            .models
+            .insert(
+                key,
+                Arc::new(super::RedirectCacheEntry {
+                    redirects: Arc::new(vec![redirect("exact", "/route", "/stale", true, None)]),
+                    loaded_at: std::time::Instant::now() - Duration::from_secs(2),
+                }),
+            )
+            .await;
+        let fresh = caches
+            .load_lookup(tenant, Duration::from_secs(1), load)
+            .await
+            .unwrap();
+        assert_eq!(
+            fresh
+                .matches("/route", Utc::now().fixed_offset())
+                .unwrap()
+                .target_url,
+            "/target"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn redirect_cache_continuous_invalidation_falls_back_to_fresh_uncached_read() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        let caches = RedirectCaches::new(2);
+        let tenant = Uuid::new_v4();
+        let calls = AtomicUsize::new(0);
+        let lookup = caches
+            .load_lookup(tenant, Duration::from_secs(60), || async {
+                let attempt = calls.fetch_add(1, Ordering::SeqCst);
+                if attempt < super::MAX_REDIRECT_CACHE_READ_ATTEMPTS {
+                    // Rotate the admission fence while each SQL result is in flight.
+                    // Physical eviction is intentionally not needed to prove safety.
+                    assert!(caches.versions.invalidate(tenant).old_version.is_some());
+                    Ok(Arc::new(vec![redirect(
+                        "exact", "/route", "/retired", true, None,
+                    )]))
+                } else {
+                    Ok(Arc::new(vec![redirect(
+                        "exact",
+                        "/route",
+                        "/authoritative",
+                        true,
+                        None,
+                    )]))
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            lookup
+                .matches("/route", Utc::now().fixed_offset())
+                .unwrap()
+                .target_url,
+            "/authoritative"
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            super::MAX_REDIRECT_CACHE_READ_ATTEMPTS + 1
+        );
+        let current = (tenant, caches.versions.token(tenant).unwrap());
+        assert!(caches.models.get(&current).await.is_none());
+        assert!(caches.lookups.get(&current).await.is_none());
     }
 }
