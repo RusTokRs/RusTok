@@ -78,6 +78,8 @@ if (contract.runtime?.default_enabled !== false) {
 }
 for (const [field, expected] of [
   ["registers_before_retention_worker", true],
+  ["complete_decoder_claim_set_required", true],
+  ["missing_registered_claim_rejects_before_new_registration", true],
   ["terminal_receipt_and_outbox_ack_same_transaction", true],
   ["startup_backfills_existing_terminal_receipts", true],
   ["retryable_failure_acknowledged", false],
@@ -173,6 +175,7 @@ for (const marker of [
   "order_by_asc(Column::Id)",
   "LockType::Update, LockBehavior::Nowait",
   "OutboxConsumer::acknowledge_in_transaction",
+  ".register_complete_required_event_types(consumer_key, event_types)",
 ]) {
   requireText(eventsSource, marker, `Events intake adapter is missing ${marker}`);
 }
@@ -191,7 +194,7 @@ for (const marker of [
   "RUSTOK_NOTIFICATIONS_OUTBOX_INTAKE_ENABLED",
   "runs_background_workers()",
   "StopHandle",
-  ".register_required_event_types(",
+  ".register_complete_required_event_types(",
   "with_notification_event_intake",
   ".process_source_event(",
   "messenger_message_source_id",

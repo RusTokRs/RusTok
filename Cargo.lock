@@ -14902,6 +14902,7 @@ name = "rustok-forum-storefront"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "js-sys",
  "leptos",
  "leptos-ui-routing",
  "leptos_axum",
@@ -14922,6 +14923,8 @@ dependencies = [
  "tokio",
  "tower",
  "uuid",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

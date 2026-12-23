@@ -594,6 +594,11 @@ pub mod module_event_dispatcher {
         if crate::services::notification_recipient_policy::social_graph_index_privacy_shadow_enabled()
             .map_err(Error::Message)?
         {
+            if !registry.contains("notifications") || !registry.contains("profiles") {
+                return Err(Error::Message(
+                    "Notification privacy shadow requires selected Notifications and Profiles owners".into(),
+                ));
+            }
             rustok_telemetry::social_graph_index_privacy_shadow_metrics::ensure_registered()
                 .map_err(|error| {
                     Error::Message(format!(
@@ -734,11 +739,16 @@ pub mod module_event_dispatcher {
         use rustok_search::SearchAudienceRegistry;
 
         async fn compose(registry: &ModuleRegistry) -> Arc<ModuleRuntimeExtensions> {
+            let registry = registry.clone();
+            #[cfg(feature = "mod-reactions")]
+            let registry = registry.register(rustok_reactions::ReactionsModule);
+            #[cfg(feature = "mod-moderation")]
+            let registry = registry.register(rustok_moderation::ModerationModule);
             let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
             let settings = RustokSettings::default();
             let runtime = ServerRuntimeContext::new(db, settings.clone());
             build_shared_runtime_extensions_with_host_providers(
-                registry,
+                &registry,
                 &settings,
                 runtime,
                 crate::auth::test_auth_config(
@@ -852,7 +862,7 @@ pub mod module_event_dispatcher {
             }
             #[cfg(all(feature = "mod-notifications", feature = "mod-profiles"))]
             assert!(
-                extensions.contains::<rustok_notifications::NotificationRecipientPolicyRuntime>()
+                !extensions.contains::<rustok_notifications::NotificationRecipientPolicyRuntime>()
             );
             let host = extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db));
             assert!(host.shared_get::<SharedIndexQueryRuntime>().is_some());

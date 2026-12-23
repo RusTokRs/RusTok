@@ -268,6 +268,12 @@ mod tests {
         let setup = postgres_transaction(&db, &schema).await;
         setup.execute_unprepared(SCHEMA).await.unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
+        // The current blocking owner path uses the advisory slug gate.
+        // Migration 000098 also makes late raw DML nonwaiting.
+        super::super::m20261127_000098_registry_platform_lock_order::Migration
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
         setup.execute_unprepared(&insert_release()).await.unwrap();
         let proof = ArtifactRegistryExecutionAuthority::load_on(&setup, &release())
             .await
@@ -275,6 +281,13 @@ mod tests {
         setup.commit().await.unwrap();
 
         let writer = postgres_transaction(&db, &schema).await;
+        crate::installation::acquire_artifact_activation_lock(
+            &writer,
+            &crate::ModuleInstallationScope::Platform,
+            &release().slug,
+        )
+        .await
+        .unwrap();
         writer
             .execute_unprepared("UPDATE registry_module_releases SET status = 'yanked'")
             .await
@@ -309,6 +322,13 @@ mod tests {
         let mut writer = tokio::spawn(async move {
             let tx = postgres_transaction(&worker_db, &worker_schema).await;
             ready_tx.send(()).unwrap();
+            crate::installation::acquire_artifact_activation_lock(
+                &tx,
+                &crate::ModuleInstallationScope::Platform,
+                &release().slug,
+            )
+            .await
+            .unwrap();
             tx.execute_unprepared("UPDATE registry_module_releases SET status = 'active'")
                 .await
                 .unwrap();

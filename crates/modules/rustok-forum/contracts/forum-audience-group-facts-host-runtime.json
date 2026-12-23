@@ -37,7 +37,8 @@
   "policy": {
     "request": "exact tenant and user plus at most 32 requested group IDs",
     "caller": "tenant-matching exact user PortContext with read deadline semantics",
-    "owner": "Groups-owned effective membership enforcement read port",
+    "owner": "Groups-owned effective membership enforcement read port, bound only when Groups belongs to the selected native ModuleRegistry",
+    "absent_owner": "Group selectors without the selected Groups owner return retryable capability unavailable; retained storage is not queried",
     "membership_truth": "active_member from the Groups owner-clock effective state",
     "positive_union": "an active requested group may decide the positive-selector union even when trust or channel selectors are also requested",
     "partial_provider": "when requested groups do not decide and another membership dimension is unavailable, return typed retryable unavailable instead of a false deny",
@@ -47,6 +48,8 @@
   },
   "composition": {
     "feature_guarded_server_adapter": true,
+    "forum_adapter_publication_requires_selected_forum": true,
+    "group_bridge_requires_selected_groups": true,
     "groups_owner_port_reuse": true,
     "bounded_requested_group_calls": true,
     "exact_user_actor_validation": true,

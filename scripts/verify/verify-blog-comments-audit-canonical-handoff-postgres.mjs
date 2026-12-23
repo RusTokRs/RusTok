@@ -79,18 +79,25 @@ requireAll("handoff owner", service, [
   "pub async fn claim_next",
   "pub async fn publish_claimed",
   "pub async fn publish_next",
-  "FOR UPDATE SKIP LOCKED",
-  "handoff_claim_expires_at <= NOW()",
-  "handoff_attempt_count = handoff_attempt_count + 1",
+  "WITH locked AS MATERIALIZED",
+  "handoff_claim_expires_at > clock_timestamp()",
   "WHERE request_id = $1",
   ".write_once_in_transaction(&transaction, &publication)",
   "canonical_envelope_id = request_id",
   "handoff_claim_token = NULL",
   "handoff_attempt_count = $3",
-  "handoff_claim_expires_at > NOW()",
-  "self.reconcile_claim(claim_token).await",
+  "handoff_claim_expires_at > observed.checked_at",
   "self.reconcile_publication(claim.request_id).await",
   "canonical_envelope_id == Some(request_id)",
+]);
+
+const retryClaim = read("apps/server/src/services/comments_provider_runtime_keyring_schedule_audit_handoff_retry_ready.rs");
+requireAll("retry claim owner", retryClaim, [
+  "FOR UPDATE SKIP LOCKED",
+  "handoff_claim_expires_at <= clock_timestamp()",
+  "handoff_attempt_count = handoff_attempt_count + 1",
+  "handoff_claim_expires_at = clock_timestamp()",
+  "self.reconcile_claim(claim_token).await",
 ]);
 
 const writerCall = service.indexOf(

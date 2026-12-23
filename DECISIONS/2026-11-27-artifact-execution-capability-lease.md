@@ -409,6 +409,28 @@ ordinary epoch row serialization is intentionally blocking. No migration or
 new counter. PostgreSQL isolation/RLS and SQLite corrupt-storage regression
 sources are unrun; the RLS test requires role creation privileges.
 
+## Release security witness integrity (2026-12-23)
+
+Global release security and public registry status are observed together.
+Absence is an authority fact only when neither global relation has active
+PostgreSQL RLS; the joined registry continuity witness has the same complete
+visibility requirement. A commit check also requires READ COMMITTED after
+the slug fence. A separately composed current-grant resolver rejects blocked
+release security even without a host lease; it does not prove lease continuity
+or revoke an already admitted external effect.
+
+Migration 000339 protects the permanent release security row against reset,
+removal, identity replacement, skipped revisions and reversal of terminal
+revocation. New rows begin at revision one with quarantine/revoke, and
+updates change status by the exact next revision. PostgreSQL DML uses the
+existing nonwaiting slug gate; SQLite detects implicit replacement including
+rowid conflicts. The migration validates surviving state rather than inventing
+history; coordinate old writers and deploy the migration before relying on
+the stronger witness. Ordinary SQL guards do not authorize raw commands:
+epoch, receipt, authorization and Outbox remain the owner service's atomic
+contract. Privileged DDL, restored databases and external-effect fencing are
+not covered.
+
 ## Consequences
 
 Every owner call receives fresh authority checks. When the decision is uncertain after launch,

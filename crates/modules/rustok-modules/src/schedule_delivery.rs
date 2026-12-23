@@ -973,7 +973,8 @@ async fn load_admitted_descriptor<C: ConnectionTrait>(
     )
     .await
     .map_err(|error| match error {
-        crate::delivery_descriptor::LoadAdmittedDescriptorError::Unavailable => {
+        crate::delivery_descriptor::LoadAdmittedDescriptorError::Unavailable
+        | crate::delivery_descriptor::LoadAdmittedDescriptorError::SecurityBlocked => {
             ArtifactScheduleDeliveryError::InstallationUnavailable
         }
         crate::delivery_descriptor::LoadAdmittedDescriptorError::InvalidIdentity => {

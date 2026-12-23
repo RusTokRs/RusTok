@@ -667,6 +667,73 @@ fn install_category_media_retention_binding(
         .map_err(|error| Error::Message(error.to_string()))
 }
 
+/// The Forum adapters depend on public owner ports but must not be
+/// published for an optional module that is merely compiled into the binary.
+#[cfg(feature = "mod-forum")]
+fn install_selected_forum_facts(
+    runtime_ctx: &ServerRuntimeContext,
+    registry: &ModuleRegistry,
+    extensions: &mut ModuleRuntimeExtensions,
+) -> Result<()> {
+    if registry.contains("forum") {
+        let db = runtime_ctx.db_clone();
+        #[cfg(feature = "mod-groups")]
+        let groups =
+            crate::services::forum_audience_group_facts::ServerForumAudienceGroupFactsPort::shared(
+                db.clone(),
+                registry,
+            );
+        #[cfg(not(feature = "mod-groups"))]
+        let groups = None;
+
+        let audience_facts =
+            crate::services::forum_audience_facts::ServerForumAudienceFactsPort::shared(
+                db.clone(),
+                groups,
+            );
+        let posting_policy_facts = crate::services::forum_posting_policy_facts::ServerForumPostingPolicyFactsComposer::shared(
+            db,
+            audience_facts.clone(),
+        )
+        .map_err(|error| {
+            Error::Message(format!(
+                "Forum posting policy fact composition failed: {}",
+                error.code
+            ))
+        })?;
+        let recipient_context = crate::services::forum_notification_recipient_context::ServerForumNotificationRecipientContextPort::shared(
+            runtime_ctx,
+            registry,
+        )?;
+        // Publish the three related adapters only after construction succeeds.
+        extensions.insert(audience_facts);
+        extensions.insert(posting_policy_facts);
+        extensions.insert(recipient_context);
+    }
+    Ok(())
+}
+
+/// Source factories are declarations from other owners. They should be
+/// materialized only when this deployment actually owns Notifications.
+#[cfg(feature = "mod-notifications")]
+fn install_selected_notification_sources(
+    db: &DatabaseConnection,
+    registry: &ModuleRegistry,
+    extensions: &mut ModuleRuntimeExtensions,
+) -> Result<()> {
+    if registry.contains("notifications") {
+        let host =
+            extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+        rustok_notifications::api::materialize_notification_source_registry(extensions, &host)
+            .map_err(|error| {
+                Error::Message(format!(
+                    "notification source provider materialization failed: {error}"
+                ))
+            })?;
+    }
+    Ok(())
+}
+
 pub fn build_shared_runtime_extensions_with_host_providers(
     registry: &ModuleRegistry,
     settings: &RustokSettings,
@@ -775,9 +842,11 @@ pub fn build_shared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "mod-product")]
     if !settings.runtime.is_registry_only() && registry.contains("product") {
-        let product_catalog_read_runtime = runtime_ctx
-            .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-            .unwrap_or_else(|| {
+        let product_catalog_read_runtime = match runtime_ctx
+            .shared_get::<rustok_product::ProductCatalogReadRuntime>(
+        ) {
+            Some(runtime) => runtime,
+            None => {
                 let event_bus =
                     crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
                 #[cfg(feature = "mod-pricing")]
@@ -803,9 +872,10 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                     db.clone(),
                 ));
                 let field_definitions =
-                    crate::services::field_definition_registry_bootstrap::build_field_def_registry(
+                    crate::services::field_definition_registry_bootstrap::build_selected_field_def_registry(
                         &event_bus,
-                    );
+                        registry,
+                    )?;
                 let flex_schema: Option<Arc<dyn flex::FlexAttachedSchemaReadPort>> =
                     Some(Arc::new(flex::FlexAttachedFieldReadService::new(
                         db.clone(),
@@ -820,7 +890,8 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                     product_taxonomy,
                     flex_schema,
                 )
-            });
+            }
+        };
         runtime_ctx.shared_insert(product_catalog_read_runtime.clone());
         extensions.insert(product_catalog_read_runtime);
     }
@@ -1373,52 +1444,16 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(all(feature = "mod-notifications", feature = "mod-profiles"))]
-    {
-        let policy = crate::services::notification_recipient_policy::ServerNotificationRecipientPolicy::compose(
-            db.clone(),
-            &extensions,
-        );
+    if let Some(policy) = crate::services::notification_recipient_policy::ServerNotificationRecipientPolicy::compose_for_selected_owners(
+        db.clone(),
+        registry,
+        &extensions,
+    ) {
         extensions.insert(policy);
     }
 
     #[cfg(feature = "mod-forum")]
-    {
-        #[cfg(feature = "mod-groups")]
-        let groups = Some(
-            crate::services::forum_audience_group_facts::ServerForumAudienceGroupFactsPort::shared(
-                db.clone(),
-            ),
-        );
-        #[cfg(not(feature = "mod-groups"))]
-        let groups = None;
-
-        let audience_facts =
-            crate::services::forum_audience_facts::ServerForumAudienceFactsPort::shared(
-                db.clone(),
-                groups,
-            );
-        let posting_policy_facts = crate::services::forum_posting_policy_facts::ServerForumPostingPolicyFactsComposer::shared(
-            db.clone(),
-            audience_facts.clone(),
-        )
-        .map_err(|error| {
-            Error::Message(format!(
-                "Forum posting policy fact composition failed: {}",
-                error.code
-            ))
-        })?;
-        extensions.insert(audience_facts);
-        extensions.insert(posting_policy_facts);
-    }
-
-    #[cfg(feature = "mod-forum")]
-    {
-        let recipient_context = crate::services::forum_notification_recipient_context::ServerForumNotificationRecipientContextPort::shared(
-            &runtime_ctx,
-            registry,
-        )?;
-        extensions.insert(recipient_context);
-    }
+    install_selected_forum_facts(&runtime_ctx, registry, &mut extensions)?;
 
     #[cfg(feature = "mod-reactions")]
     {
@@ -1462,16 +1497,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(feature = "mod-notifications")]
-    {
-        let host =
-            extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
-        rustok_notifications::api::materialize_notification_source_registry(&mut extensions, &host)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "notification source provider materialization failed: {error}"
-                ))
-            })?;
-    }
+    install_selected_notification_sources(&db, registry, &mut extensions)?;
 
     Ok(Arc::new(extensions))
 }
@@ -2217,6 +2243,133 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "mod-notifications")]
+    #[test]
+    fn unselected_notifications_does_not_materialize_source_factories() {
+        use super::install_selected_notification_sources;
+        use rustok_core::ModuleRuntimeExtensions;
+        use rustok_notifications::api::{
+            NotificationProviderError, NotificationProviderResult, NotificationSourceProvider,
+            NotificationSourceProviderFactory, NotificationSourceSlug,
+            notification_source_registry_from_extensions,
+            register_notification_source_provider_factory,
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct UnavailableFactory(Arc<AtomicUsize>);
+        impl NotificationSourceProviderFactory for UnavailableFactory {
+            fn slug(&self) -> NotificationSourceSlug {
+                NotificationSourceSlug::new("external-source").unwrap()
+            }
+            fn build(
+                &self,
+                _: &rustok_api::HostRuntimeContext,
+            ) -> NotificationProviderResult<Arc<dyn NotificationSourceProvider>> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Err(NotificationProviderError::CapabilityUnavailable { retryable: true })
+            }
+        }
+
+        let db = sea_orm::DatabaseConnection::default();
+        let bare = ModuleRegistry::new();
+        let selected = bare
+            .clone()
+            .register(rustok_notifications::NotificationsModule);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut extensions = ModuleRuntimeExtensions::default();
+        register_notification_source_provider_factory(
+            &mut extensions,
+            UnavailableFactory(calls.clone()),
+        )
+        .unwrap();
+        install_selected_notification_sources(&db, &bare, &mut extensions).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(notification_source_registry_from_extensions(&extensions).is_none());
+        assert!(install_selected_notification_sources(&db, &selected, &mut extensions).is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(notification_source_registry_from_extensions(&extensions).is_none());
+
+        let mut extensions = ModuleRuntimeExtensions::default();
+        install_selected_notification_sources(&db, &selected, &mut extensions).unwrap();
+        assert!(notification_source_registry_from_extensions(&extensions).is_some());
+    }
+
+    #[cfg(feature = "mod-forum")]
+    #[tokio::test]
+    async fn forum_fact_adapters_are_published_only_for_selected_forum() {
+        use super::install_selected_forum_facts;
+        use crate::services::forum_posting_policy_facts::SharedForumPostingPolicyFactsComposer;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_core::ModuleRuntimeExtensions;
+        use rustok_forum::{
+            ForumModule, SharedForumAudienceFactsPort, SharedForumNotificationRecipientContextPort,
+        };
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        for selected in [false, true] {
+            let mut registry = ModuleRegistry::new();
+            if selected {
+                registry = registry.register(ForumModule);
+            }
+            let runtime = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+            let mut extensions = ModuleRuntimeExtensions::default();
+            install_selected_forum_facts(&runtime, &registry, &mut extensions).unwrap();
+            assert_eq!(
+                extensions.contains::<SharedForumAudienceFactsPort>(),
+                selected
+            );
+            assert_eq!(
+                extensions.contains::<SharedForumPostingPolicyFactsComposer>(),
+                selected
+            );
+            assert_eq!(
+                extensions.contains::<SharedForumNotificationRecipientContextPort>(),
+                selected
+            );
+            let host =
+                extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+            assert_eq!(
+                host.shared_get::<SharedForumAudienceFactsPort>().is_some(),
+                selected
+            );
+
+            if let Some(facts) = host.shared_get::<SharedForumAudienceFactsPort>() {
+                // No Groups owner is selected and no Groups tables exist.
+                // An exact group selector must report capability unavailable,
+                // not query a compiled-but-unselected owner's storage.
+                let tenant_id = uuid::Uuid::new_v4();
+                let user_id = uuid::Uuid::new_v4();
+                let context = rustok_api::PortContext::new(
+                    tenant_id.to_string(),
+                    rustok_api::PortActor::user(user_id.to_string()),
+                    "en",
+                    "selected-forum-facts",
+                )
+                .with_deadline(std::time::Duration::from_secs(2));
+                let error = facts
+                    .resolve_forum_audience_facts(
+                        context,
+                        rustok_forum::ForumAudienceFactsRequest {
+                            tenant_id,
+                            user_id,
+                            include_trust_level: false,
+                            channel_slugs: Vec::new(),
+                            group_ids: vec![uuid::Uuid::new_v4()],
+                        },
+                    )
+                    .await
+                    .expect_err("unselected Groups cannot grant membership");
+                assert_eq!(
+                    error.code,
+                    "forum.audience_facts.partial_provider_unavailable"
+                );
+                assert!(error.retryable);
+            }
+        }
+    }
+
     #[tokio::test]
     async fn host_runtime_extensions_register_admin_mutation_providers() {
         let registry = ModuleRegistry::new();
@@ -2436,11 +2589,13 @@ mod tests {
                 }))
         );
         #[cfg(feature = "mod-forum")]
-        assert!(extensions.contains::<rustok_forum::SharedForumNotificationRecipientContextPort>());
+        assert!(
+            !extensions.contains::<rustok_forum::SharedForumNotificationRecipientContextPort>()
+        );
         #[cfg(feature = "mod-forum")]
-        assert!(extensions.contains::<rustok_forum::SharedForumAudienceFactsPort>());
+        assert!(!extensions.contains::<rustok_forum::SharedForumAudienceFactsPort>());
         #[cfg(feature = "mod-forum")]
-        assert!(extensions.contains::<
+        assert!(!extensions.contains::<
             crate::services::forum_posting_policy_facts::SharedForumPostingPolicyFactsComposer,
         >());
         #[cfg(feature = "mod-reactions")]
@@ -2460,14 +2615,10 @@ mod tests {
             rustok_notifications::api::notification_source_registry_from_extensions(
                 extensions.as_ref()
             )
-            .is_some()
+            .is_none()
         );
         #[cfg(all(feature = "mod-notifications", feature = "mod-profiles"))]
-        assert!(
-            extensions
-                .get::<rustok_notifications::NotificationRecipientPolicyRuntime>()
-                .is_some_and(|runtime| !runtime.candidate_worker_ready())
-        );
+        assert!(!extensions.contains::<rustok_notifications::NotificationRecipientPolicyRuntime>());
         #[cfg(feature = "mod-fulfillment")]
         {
             assert!(

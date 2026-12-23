@@ -143,6 +143,12 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
         .await
         .expect("events query");
     assert_eq!(events.len(), 2);
+    database.execute_unprepared("INSERT INTO registry_validation_stages (id,request_id,slug,version,stage_key,status,triggered_by,queue_reason,attempt_number,detail,runner_kind,created_at,updated_at) VALUES ('exhausted','request-1','sample-module','1.0.0','security_policy_review','failed','validator','retry',2147483647,'failed','owner_evidence',datetime('now'),datetime('now'))").await.unwrap();
+    let tx = database.begin().await.unwrap();
+    assert!(
+        matches!(reconcile_external_prebuilt_security_stage(&infrastructure, &tx, SupportedBackend::Sqlite, "request-1", &actor).await, Err(ModuleGovernanceError::Store(message)) if message.contains("attempt number"))
+    );
+    tx.rollback().await.unwrap();
 }
 
 #[tokio::test]

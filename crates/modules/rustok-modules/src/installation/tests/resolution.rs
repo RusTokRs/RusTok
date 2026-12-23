@@ -536,6 +536,87 @@ async fn active_resolution_selects_scope_before_release_and_rejects_ambiguity() 
     );
     tx.rollback().await.unwrap();
 
+    // The standalone dynamic owner gate must also deny quarantine, not
+    // just the host-composed execution lease. A clearance permits fresh
+    // eligibility, while the host's captured revision remains independent.
+    let execution = crate::ArtifactCapabilityExecution {
+        installation_id: selected.installation_id,
+        tenant_id,
+        slug: selected.release.slug.clone(),
+        version: selected.release.version.clone(),
+        digest: selected.release.digest.clone(),
+    };
+    assert!(
+        crate::resolve_granted_artifact_capability(&database, &execution, &capability)
+            .await
+            .is_ok()
+    );
+    database.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO module_artifact_security_states (module_slug,module_version,payload_digest,revision,status,policy_revision,reason_code,reason_detail,changed_by) VALUES (?1,?2,?3,1,'quarantined','test','test','test',?4)",
+        vec![execution.slug.clone().into(),execution.version.clone().into(),execution.digest.clone().into(),Uuid::new_v4().to_string().into()],
+    )).await.unwrap();
+    assert!(
+        crate::resolve_granted_artifact_capability(&database, &execution, &capability)
+            .await
+            .is_err()
+    );
+    let tx = crate::backend::begin_fenced_transaction(&database)
+        .await
+        .unwrap();
+    assert!(
+        crate::lock_granted_artifact_capability_on(&tx, &selected, tenant_id, &capability)
+            .await
+            .is_err()
+    );
+    tx.rollback().await.unwrap();
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "UPDATE module_artifact_security_states SET revision=2,status='clear' WHERE module_slug=?1 AND module_version=?2 AND payload_digest=?3",
+        vec![execution.slug.clone().into(),execution.version.clone().into(),execution.digest.clone().into()],
+    )).await.unwrap();
+    assert!(
+        crate::resolve_granted_artifact_capability(&database, &execution, &capability)
+            .await
+            .is_ok()
+    );
+
+    // An admitted but not necessarily active installation is consumed by
+    // transition staging. Its admission payload must agree as well.
+    assert!(
+        store
+            .load_admitted_installation_exact(selected.installation_id, &selected.scope)
+            .await
+            .is_ok()
+    );
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_admissions SET payload_digest=?1 WHERE installation_id=?2",
+            vec![
+                format!("sha256:{}", "f".repeat(64)).into(),
+                selected.installation_id.to_string().into(),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .load_admitted_installation_exact(selected.installation_id, &selected.scope)
+            .await,
+        Err(ArtifactInstallationResolveError::Invariant(_))
+    ));
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_admissions SET payload_digest=?1 WHERE installation_id=?2",
+            vec![
+                selected.release.digest.clone().into(),
+                selected.installation_id.to_string().into(),
+            ],
+        ))
+        .await
+        .unwrap();
+
     let mut stale_grant = selected.clone();
     stale_grant.capability_grant_revision += 1;
     let tx = crate::backend::begin_fenced_transaction(&database)

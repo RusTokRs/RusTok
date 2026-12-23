@@ -63,7 +63,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
                 artifact JSON NOT NULL, descriptor JSON NOT NULL, lineage JSON NOT NULL, created_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publication_operations (\
-                operation_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,\
+                operation_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, expected_revision INTEGER NULL,\
                 actor_id TEXT NOT NULL, trace_id TEXT NOT NULL, correlation_id TEXT NOT NULL,\
                 actor_principal TEXT NOT NULL, publisher_principal TEXT NOT NULL, allow_owner_rebind INTEGER NOT NULL,\
                 approval_override TEXT NULL, release_id TEXT NOT NULL, committed_at TEXT NOT NULL,\
@@ -485,7 +485,13 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         .publish_request(command.clone())
         .await
         .expect("published request replay");
-    let mut changed_observability_replay = command;
+    let mut changed_revision_replay = command.clone();
+    changed_revision_replay.expected_revision += 1;
+    assert_eq!(
+        service.publish_request(changed_revision_replay).await,
+        Err(ModuleGovernanceError::PublicationIdempotencyConflict)
+    );
+    let mut changed_observability_replay = command.clone();
     changed_observability_replay.context.trace_id = "test:publication:changed-trace".to_string();
     changed_observability_replay.context.correlation_id = Uuid::new_v4();
     service
@@ -493,6 +499,16 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         .await
         .expect("changed observability context replays publication");
     assert!(published.is_current(&database).await.unwrap());
+    // Historical receipts lack a trustworthy revision. Do not guess from the
+    // request's mutable current revision or treat the old key as fresh.
+    database
+        .execute_unprepared("UPDATE registry_publication_operations SET expected_revision = NULL")
+        .await
+        .unwrap();
+    assert_eq!(
+        service.publish_request(command).await,
+        Err(ModuleGovernanceError::PublicationIdempotencyConflict)
+    );
 
     let release_count = database
         .query_one_raw(Statement::from_string(

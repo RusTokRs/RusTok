@@ -44,3 +44,39 @@ jobs:
         run: |
           cargo test --locked -p rustok-server --no-default-features --features mod-comments --lib 'services::comments_provider_runtime::keyring::tests::keyring_reader_rejects_fifo_without_waiting_for_a_writer' -- --exact | tee "$RUNNER_TEMP/comments-keyring-test.log"
           grep -F 'test services::comments_provider_runtime::keyring::tests::keyring_reader_rejects_fifo_without_waiting_for_a_writer ... ok' "$RUNNER_TEMP/comments-keyring-test.log"
+
+  claim-expiry:
+    name: Comments audit PostgreSQL lease fencing
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      RUSTOK_BLOG_COMMENTS_AUDIT_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Test expired claims under real PostgreSQL row contention
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-comments,mod-blog --lib 'services::comments_provider_runtime::keyring_schedule_audit_operator::restart_ambiguity_postgres_evidence::expired_locked_claim_cannot_publish_or_settle_after_wait' -- --ignored --exact | tee "$RUNNER_TEMP/comments-claim-expiry.log"
+          grep -F 'test services::comments_provider_runtime::keyring_schedule_audit_operator::restart_ambiguity_postgres_evidence::expired_locked_claim_cannot_publish_or_settle_after_wait ... ok' "$RUNNER_TEMP/comments-claim-expiry.log"

@@ -287,6 +287,7 @@ pub async fn start_notification_outbox_intake_if_enabled(ctx: &ServerRuntimeCont
         return Ok(());
     }
 
+    ctx.require_worker_owner("notifications", "Notification outbox intake worker")?;
     ctx.require_runtime_worker::<NotificationOutboxIntakeWorkerHandle>();
     let stop = StopHandle::ensure(ctx);
     ensure_intake_bootstrap_not_stopping(&stop)?;
@@ -318,7 +319,10 @@ pub async fn start_notification_outbox_intake_if_enabled(ctx: &ServerRuntimeCont
     let accepted_event_types = decoder.accepted_event_types();
     let source = Arc::new(OutboxIntakeSource::new(ctx.db_clone()));
     source
-        .register_required_event_types(NOTIFICATION_OUTBOX_CONSUMER_KEY, &accepted_event_types)
+        .register_complete_required_event_types(
+            NOTIFICATION_OUTBOX_CONSUMER_KEY,
+            &accepted_event_types,
+        )
         .await
         .map_err(|error| {
             Error::Message(format!(

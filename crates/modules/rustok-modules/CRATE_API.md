@@ -78,6 +78,12 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `OciArtifactReference` carry immutable artifact identity and release lineage.
 - `ModuleInstaller`, `ArtifactRuntime`, `ArtifactCommandBindingRequest`, and
   `ArtifactHttpBindingRequest` admit and dispatch exact installed artifacts.
+- `SeaOrmArtifactSettingsRecoveryService::collect` returns a bounded
+  `ArtifactSettingsRecoveryCollectionResult` with an optional `next` scan
+  cursor. Supply it as the next request's `after` for the same tenant and
+  policy snapshot, or start a new round with None after reaching the end.
+  A cursor grants no authority; the owner checks collection policy and locked
+  retention state for each candidate.
 - `ModuleEffectivePolicy` and `SharedModuleEffectivePolicyReader` provide the
   owner-issued, redacted availability decision.
 - `ModuleControlPlane::artifact_data_purge` requires an

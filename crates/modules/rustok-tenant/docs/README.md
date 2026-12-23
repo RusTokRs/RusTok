@@ -45,6 +45,11 @@ each serving or background owner must enforce that scope independently.
   `m20261103_000003_tenant_identity_index` installs this index.
 
 - `apps/server` owns only the middleware resolution entry point, cache infrastructure and runtime bootstrap around the tenant resolver path;
+- Host payment-provider recovery enumerates all tenants through
+  `TenantService::list_tenant_statuses_after`. Only the UUID and observed
+  active state cross the owner boundary. Disabled tenants remain eligible for
+  settlement of durable effects admitted before deactivation; this projection
+  never authorizes traffic or new payments.
 - Host artifact delivery enumeration uses `TenantService::list_active_tenant_ids_after`:
   the owner filters active tenants in the database, selects only IDs, and returns
   at most 100 strictly ascending UUIDs after an exclusive cursor. SQLite's

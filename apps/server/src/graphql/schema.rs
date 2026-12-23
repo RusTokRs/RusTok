@@ -181,7 +181,7 @@ pub struct GraphqlSchemaDependencies {
     pub storage: Option<StorageRuntime>,
 }
 
-pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
+pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Result<AppSchema> {
     let GraphqlSchemaDependencies {
         db,
         event_bus,
@@ -270,7 +270,7 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
             build_governed_field_def_registry(
                 &transactional_event_bus,
                 graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
-            ),
+            )?,
             Arc::new(field_definition_cache),
             Arc::new(attached_values),
         )
@@ -439,5 +439,5 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
         builder
     };
 
-    builder.finish()
+    Ok(builder.finish())
 }

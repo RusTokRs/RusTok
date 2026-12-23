@@ -86,12 +86,19 @@ impl ArtifactRegistryExecutionAuthority {
     ) -> Result<Self, ModuleArtifactSecurityError> {
         validate_release(release)?;
         let backend = SupportedBackend::new(db.get_database_backend()).map_err(store_error)?;
+        let visibility = match backend {
+            SupportedBackend::Postgres => {
+                "NOT row_security_active('registry_release_authority_revisions'::regclass) AND NOT row_security_active('registry_module_releases'::regclass)"
+            }
+            SupportedBackend::Sqlite => "1",
+        };
         // A single statement observes the witness and exact registry status
         // together, including when no matching release has ever been listed.
         let row = db.query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT authority.revision, listed.status, listed.slug AS listed_slug, listed.checksum_sha256
+                "SELECT authority.revision, listed.status, listed.slug AS listed_slug, listed.checksum_sha256,
+                        ({visibility}) AS complete_visibility
                  FROM (SELECT CAST({} AS TEXT) AS slug, CAST({} AS TEXT) AS version) AS target
                  LEFT JOIN registry_release_authority_revisions AS authority
                    ON authority.slug = target.slug AND authority.version = target.version
@@ -102,6 +109,14 @@ impl ArtifactRegistryExecutionAuthority {
             vec![release.slug.clone().into(), release.version.clone().into()],
         )).await.map_err(store_error)?
             .ok_or_else(|| ModuleArtifactSecurityError::Store("registry authority query returned no row".into()))?;
+        if !backend
+            .bool_from_row(&row, "complete_visibility")
+            .map_err(store_error)?
+        {
+            return Err(store_error(
+                "registry execution authority visibility is incomplete",
+            ));
+        }
         let listed: Option<String> = row.try_get("", "listed_slug").map_err(store_error)?;
         let revision: Option<i64> = row.try_get("", "revision").map_err(store_error)?;
         let revision = match revision {
@@ -163,6 +178,7 @@ impl ArtifactRegistryExecutionAuthority {
         )
         .await
         .map_err(store_error)?;
+        require_current_security_transaction(tx).await?;
         if Self::load_on(tx, &self.release).await? != *self {
             return Err(ModuleArtifactSecurityError::AuthorizationDenied(
                 "registry release authority has changed".into(),
@@ -302,6 +318,24 @@ impl SeaOrmModuleArtifactSecurityResolver {
     ) -> Result<ModuleArtifactSecuritySnapshot, ModuleArtifactSecurityError> {
         validate_release(release)?;
         load_snapshot(&self.db, release, false).await
+    }
+
+    /// Validate the current release on an existing effect transaction. This
+    /// is an eligibility check, not a substitute for lease continuity evidence.
+    pub(crate) async fn require_clear_on(
+        tx: &DatabaseTransaction,
+        release: &ArtifactReleaseRef,
+    ) -> Result<(), ModuleArtifactSecurityError> {
+        if lock_security_snapshot_on(tx, release)
+            .await?
+            .execution_revision()
+            .is_none()
+        {
+            return Err(ModuleArtifactSecurityError::AuthorizationDenied(
+                "artifact release is not currently eligible for execution".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Verify the original release security revision on the effect
@@ -702,6 +736,26 @@ async fn lock_security_snapshot_on(
     load_snapshot(tx, release, true).await
 }
 
+/// A slug lock is not sufficient on an older PostgreSQL transaction snapshot.
+async fn require_current_security_transaction(
+    tx: &DatabaseTransaction,
+) -> Result<(), ModuleArtifactSecurityError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    if backend == SupportedBackend::Postgres {
+        let row = tx.query_one_raw(Statement::from_string(
+            backend.db_backend(),
+            "SELECT current_setting('transaction_isolation') = 'read committed' AS current_snapshot",
+        )).await.map_err(store_error)?.ok_or_else(|| store_error("security transaction isolation unavailable"))?;
+        if !backend
+            .bool_from_row(&row, "current_snapshot")
+            .map_err(store_error)?
+        {
+            return Err(store_error("security effect fence requires read committed"));
+        }
+    }
+    Ok(())
+}
+
 async fn load_snapshot<C: ConnectionTrait>(
     connection: &C,
     release: &ArtifactReleaseRef,
@@ -713,28 +767,65 @@ async fn load_snapshot<C: ConnectionTrait>(
     } else {
         ""
     };
+    // Both facts must be observed in a single statement; implicit clear
+    // and unlisted are valid only with complete visibility of global tables.
+    let visibility = match (backend, lock_row) {
+        (SupportedBackend::Postgres, true) => {
+            "NOT row_security_active('module_artifact_security_states'::regclass) AND NOT row_security_active('registry_module_releases'::regclass) AND current_setting('transaction_isolation') = 'read committed'"
+        }
+        (SupportedBackend::Postgres, false) => {
+            "NOT row_security_active('module_artifact_security_states'::regclass) AND NOT row_security_active('registry_module_releases'::regclass)"
+        }
+        (SupportedBackend::Sqlite, _) => "1",
+    };
+    let p = |index| backend.placeholder(index);
     let row = connection
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT revision, status, policy_revision, reason_code, reason_detail
-                 FROM module_artifact_security_states
-                 WHERE module_slug = {} AND module_version = {} AND payload_digest = {}{lock}",
-                backend.placeholder(1),
-                backend.placeholder(2),
-                backend.placeholder(3),
+                "SELECT security.revision, security.status, security.policy_revision,
+                        security.reason_code, security.reason_detail,
+                        listed.status AS registry_status, ({visibility}) AS complete_visibility
+                 FROM (SELECT 1 AS singleton) AS target
+                 LEFT JOIN (
+                     SELECT revision, status, policy_revision, reason_code, reason_detail
+                     FROM module_artifact_security_states
+                     WHERE module_slug = {slug} AND module_version = {version} AND payload_digest = {digest}{lock}
+                 ) AS security ON TRUE
+                 LEFT JOIN registry_module_releases AS listed
+                   ON listed.slug = {slug} AND listed.version = {version}
+                  AND listed.checksum_sha256 = {checksum}",
+                slug=p(1), version=p(2), digest=p(3), checksum=p(4),
             ),
             vec![
                 release.slug.clone().into(),
                 release.version.clone().into(),
                 release.digest.clone().into(),
+                release.digest.trim_start_matches("sha256:").to_owned().into(),
             ],
         ))
         .await
-        .map_err(store_error)?;
-    let registry_status = load_registry_status(connection, release).await?;
-    match row {
-        Some(row) => snapshot_from_row(release, registry_status, &row),
+        .map_err(store_error)?
+        .ok_or_else(|| store_error("artifact security snapshot unavailable"))?;
+    if !backend
+        .bool_from_row(&row, "complete_visibility")
+        .map_err(store_error)?
+    {
+        return Err(store_error(
+            "artifact security snapshot requires complete visibility and current commit fences",
+        ));
+    }
+    let registry_status = row
+        .try_get::<Option<String>>("", "registry_status")
+        .map_err(store_error)?
+        .as_deref()
+        .map(registry_release_status)
+        .unwrap_or(ModuleArtifactRegistryReleaseStatus::Unlisted);
+    match row
+        .try_get::<Option<i64>>("", "revision")
+        .map_err(store_error)?
+    {
+        Some(_) => snapshot_from_row(release, registry_status, &row),
         None => Ok(ModuleArtifactSecuritySnapshot {
             release: release.clone(),
             revision: 0,
@@ -745,41 +836,6 @@ async fn load_snapshot<C: ConnectionTrait>(
             reason_detail: None,
         }),
     }
-}
-
-async fn load_registry_status<C: ConnectionTrait>(
-    connection: &C,
-    release: &ArtifactReleaseRef,
-) -> Result<ModuleArtifactRegistryReleaseStatus, ModuleArtifactSecurityError> {
-    let backend = SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
-    let row = connection
-        .query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT status FROM registry_module_releases
-                 WHERE slug = {} AND version = {} AND checksum_sha256 = {} LIMIT 1",
-                backend.placeholder(1),
-                backend.placeholder(2),
-                backend.placeholder(3),
-            ),
-            vec![
-                release.slug.clone().into(),
-                release.version.clone().into(),
-                release
-                    .digest
-                    .trim_start_matches("sha256:")
-                    .to_owned()
-                    .into(),
-            ],
-        ))
-        .await
-        .map_err(store_error)?;
-    let Some(row) = row else {
-        return Ok(ModuleArtifactRegistryReleaseStatus::Unlisted);
-    };
-    Ok(registry_release_status(
-        &row.try_get::<String>("", "status").map_err(store_error)?,
-    ))
 }
 
 fn registry_release_status(value: &str) -> ModuleArtifactRegistryReleaseStatus {
@@ -1015,11 +1071,12 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
+        ArtifactRegistryExecutionAuthority, ModuleArtifactRegistryReleaseStatus,
         ModuleArtifactSecurityAuthorizer, ModuleArtifactSecurityCommand,
         ModuleArtifactSecurityError, ModuleArtifactSecurityStatus,
         SeaOrmModuleArtifactSecurityResolver, SeaOrmModuleArtifactSecurityService, SecurityAction,
-        lock_security_snapshot_on, persist_state, store_error, validate_command,
-        validate_transition,
+        load_snapshot, lock_security_snapshot_on, persist_state,
+        require_current_security_transaction, store_error, validate_command, validate_transition,
     };
     use crate::{
         ArtifactReleaseRef, ControlPlaneInfrastructure, ModuleCommandContext, ModulesModule,
@@ -1602,6 +1659,90 @@ mod tests {
             "denied replay must not duplicate receipts"
         );
         assert_eq!(event_count, 1, "denied replay must not duplicate events");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL role and schema creation privileges"]
+    async fn postgres_security_reads_reject_rls_hidden_or_permissive_global_evidence() {
+        let database =
+            Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+                .await
+                .unwrap();
+        let tx = crate::backend::begin_fenced_transaction(&database)
+            .await
+            .unwrap();
+        let suffix = Uuid::new_v4().simple();
+        let schema = format!("artifact_security_rls_{suffix}");
+        let role = format!("security_reader_{suffix}");
+        let release = command().release;
+        tx.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema};
+             CREATE TABLE module_artifact_security_states (module_slug TEXT, module_version TEXT, payload_digest TEXT, revision BIGINT, status TEXT, policy_revision TEXT, reason_code TEXT, reason_detail TEXT);
+             CREATE TABLE registry_module_releases (slug TEXT, version TEXT, checksum_sha256 TEXT, status TEXT);
+             CREATE TABLE registry_release_authority_revisions (slug TEXT, version TEXT, revision BIGINT);
+             CREATE ROLE {role} NOLOGIN; GRANT {role} TO CURRENT_USER; GRANT USAGE ON SCHEMA {schema} TO {role};
+             GRANT SELECT, UPDATE ON ALL TABLES IN SCHEMA {schema} TO {role};"
+        )).await.unwrap();
+        tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO module_artifact_security_states VALUES ($1,$2,$3,1,'quarantined','test','test','test')",
+            vec![release.slug.clone().into(), release.version.clone().into(), release.digest.clone().into()],
+        )).await.unwrap();
+        assert_eq!(
+            load_snapshot(&tx, &release, false).await.unwrap().status,
+            ModuleArtifactSecurityStatus::Quarantined
+        );
+        assert_eq!(
+            ArtifactRegistryExecutionAuthority::load_on(&tx, &release)
+                .await
+                .unwrap()
+                .status(),
+            ModuleArtifactRegistryReleaseStatus::Unlisted
+        );
+        for (table, predicate) in [
+            ("module_artifact_security_states", "false"),
+            ("module_artifact_security_states", "true"),
+            ("registry_module_releases", "false"),
+            ("registry_release_authority_revisions", "false"),
+        ] {
+            tx.execute_unprepared(&format!(
+                "ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;
+                 CREATE POLICY visible ON {table} FOR ALL TO {role} USING ({predicate});
+                 SET LOCAL ROLE {role}"
+            ))
+            .await
+            .unwrap();
+            if table != "registry_release_authority_revisions" {
+                assert!(
+                    load_snapshot(&tx, &release, false).await.is_err(),
+                    "{table}/{predicate}"
+                );
+                assert!(
+                    load_snapshot(&tx, &release, true).await.is_err(),
+                    "{table}/{predicate}"
+                );
+            }
+            if table != "module_artifact_security_states" {
+                assert!(
+                    ArtifactRegistryExecutionAuthority::load_on(&tx, &release)
+                        .await
+                        .is_err(),
+                    "{table}/{predicate}"
+                );
+            }
+            tx.execute_unprepared(&format!("RESET ROLE; DROP POLICY visible ON {table}; ALTER TABLE {table} DISABLE ROW LEVEL SECURITY")).await.unwrap();
+        }
+        tx.rollback().await.unwrap();
+
+        let snapshot = database
+            .begin_with_config(Some(sea_orm::IsolationLevel::RepeatableRead), None)
+            .await
+            .unwrap();
+        assert!(
+            require_current_security_transaction(&snapshot)
+                .await
+                .is_err()
+        );
+        snapshot.rollback().await.unwrap();
     }
 
     #[tokio::test]

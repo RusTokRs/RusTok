@@ -25,7 +25,7 @@ pub use ports::{
     TenantLocalePolicyPort, TenantLocalePolicyProjection, TenantReadPort, TenantReadProjection,
     TenantReadRequest, TenantReadSelector, in_process_tenant_storefront_ports,
 };
-pub use services::TenantService;
+pub use services::{TenantService, TenantStatusProjection};
 
 #[cfg(test)]
 mod contract_tests;

@@ -33,6 +33,8 @@ pub(crate) enum LoadAdmittedDescriptorError {
     /// (cancel/dead-letter the queued item, reject the enqueue).
     #[error("installation is not admissible for delivery")]
     Unavailable,
+    #[error("artifact release is quarantined or revoked")]
+    SecurityBlocked,
     #[error("artifact descriptor or immutable release identity is inconsistent")]
     InvalidIdentity,
     #[error("admitted descriptor storage failed: {0}")]
@@ -57,13 +59,19 @@ pub(crate) async fn load_admitted_descriptor<C: ConnectionTrait>(
         SupportedBackend::Postgres => "TRUE",
         SupportedBackend::Sqlite => "1",
     };
+    let security_visibility = match backend {
+        SupportedBackend::Postgres => {
+            "NOT row_security_active('module_artifact_security_states'::regclass)"
+        }
+        SupportedBackend::Sqlite => "1",
+    };
     let row = connection.query_one_raw(Statement::from_sql_and_values(backend.db_backend(), format!(
         "SELECT installation.slug, installation.version, installation.payload_digest, \
                 admission.payload_digest AS admission_payload_digest, admission.status AS admission_status, \
                 CAST(installation.descriptor AS TEXT) AS descriptor, {enabled} AS tenant_enabled, \
                 EXISTS (SELECT 1 FROM module_artifact_uninstall_operations uninstall WHERE uninstall.installation_id = installation.installation_id) AS uninstalled, \
                 EXISTS (SELECT 1 FROM module_artifact_work_generations wg WHERE wg.installation_id = installation.installation_id AND wg.retired = {true_val}) AS retired, \
-                EXISTS (SELECT 1 FROM module_artifact_security_states sec WHERE sec.module_slug = installation.slug AND sec.module_version = installation.version AND sec.payload_digest = installation.payload_digest AND sec.status IN ('quarantined', 'revoked')) AS blocked \
+                EXISTS (SELECT 1 FROM module_artifact_security_states sec WHERE sec.module_slug = installation.slug AND sec.module_version = installation.version AND sec.payload_digest = installation.payload_digest AND sec.status IN ('quarantined', 'revoked')) AS blocked, ({security_visibility}) AS security_visible \
          FROM module_artifact_installations installation \
          LEFT JOIN module_artifact_admissions admission ON admission.installation_id = installation.installation_id \
          LEFT JOIN module_artifact_tenant_lifecycle lifecycle ON lifecycle.installation_id = installation.installation_id AND lifecycle.tenant_id = {} \
@@ -73,6 +81,14 @@ pub(crate) async fn load_admitted_descriptor<C: ConnectionTrait>(
         backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
         vec![backend.uuid_value(tenant_id), backend.uuid_value(installation_id), backend.uuid_value(tenant_id)])).await.map_err(storage_error)?
         .ok_or(LoadAdmittedDescriptorError::InvalidIdentity)?;
+    if !backend
+        .bool_from_row(&row, "security_visible")
+        .map_err(storage_error)?
+    {
+        return Err(storage_error(
+            "global artifact security visibility is incomplete",
+        ));
+    }
     // A missing admission or its identity is corruption, not a normal
     // inactive status, and must not become a terminal queue decision.
     let status: Option<String> = row.try_get("", "admission_status").map_err(storage_error)?;
@@ -93,7 +109,10 @@ pub(crate) async fn load_admitted_descriptor<C: ConnectionTrait>(
     let uninstalled: bool = row.try_get("", "uninstalled").map_err(storage_error)?;
     let retired: bool = row.try_get("", "retired").map_err(storage_error)?;
     let blocked: bool = row.try_get("", "blocked").map_err(storage_error)?;
-    if status != "active" || !enabled || uninstalled || retired || blocked {
+    if blocked {
+        return Err(LoadAdmittedDescriptorError::SecurityBlocked);
+    }
+    if status != "active" || !enabled || uninstalled || retired {
         return Err(LoadAdmittedDescriptorError::Unavailable);
     }
     Ok(descriptor)

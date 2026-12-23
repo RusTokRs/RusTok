@@ -220,18 +220,21 @@ for (const marker of [
 }
 for (const marker of [
   "RUSTOK_NOTIFICATIONS_CANDIDATE_WORKER_ENABLED",
-  "with_candidate_worker_enabled(candidate_worker_enabled_from_environment())",
   "Invalid notification candidate worker enable flag; keeping worker disabled",
+  "configured_without_runtime()",
+  "Notification candidate worker requires a selected recipient policy runtime",
+  "Notification candidate worker requires ready recipient relation ports",
 ]) {
-  requireText(composition, marker, `candidate worker enable composition is missing ${marker}`);
+  requireText(server, marker, `candidate worker enable admission is missing ${marker}`);
 }
+requireText(composition, "with_candidate_worker_enabled(candidate_worker_enabled_from_environment())", "published policy must capture the shared candidate enable flag");
 
 for (const marker of [
   "runs_background_workers()",
   "candidate_worker_enabled()",
   "relation_ports_ready()",
   "candidate_worker_ready()",
-  "shared_get::<ModuleRegistry>()",
+  'ctx.require_worker_owner("notifications", "Notification candidate worker")?',
   "EffectiveModulePolicyService::resolve_snapshot",
   "snapshot.policy.policy_revision().to_string()",
   "snapshot.default_enabled_modules",
@@ -255,9 +258,10 @@ requireOrder(
   server,
   [
     "candidate_worker_enabled()",
+    'ctx.require_worker_owner("notifications", "Notification candidate worker")?',
     "relation_ports_ready()",
     "candidate_worker_ready()",
-    "shared_get::<ModuleRegistry>()",
+    "select_candidate_policy(ctx, &extensions, candidate_worker_enabled_from_environment)",
     "NotificationCandidateWorker::new_with_commit_guard",
     "tokio::spawn",
   ],

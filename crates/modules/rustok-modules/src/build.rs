@@ -1615,7 +1615,7 @@ fn classify_build_obligation(
 }
 
 /// Verify immutable request identity against the independently stored owner row.
-fn read_build_request(
+pub(crate) fn read_build_request(
     row: &sea_orm::QueryResult,
     tenant_id: Uuid,
     request_id: Uuid,
@@ -1642,7 +1642,7 @@ fn read_build_request(
     Ok(request)
 }
 
-fn read_build_result(
+pub(crate) fn read_build_result(
     row: &sea_orm::QueryResult,
     request: &ModuleBuildRequest,
 ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {

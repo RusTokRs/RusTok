@@ -104,7 +104,7 @@ async fn prepare_outbox_return(
     let runtime = ctx.shared_get::<Arc<EventRuntime>>().ok_or_else(|| {
         crate::error::Error::BadRequest("Run the reverse cutover on an active Iggy host".into())
     })?;
-    let groups = required_iggy_consumer_groups(settings)?;
+    let groups = required_iggy_consumer_groups(settings, None)?;
     Ok(runtime
         .prepare_iggy_retirement(ctx.db(), settings, groups)
         .await?)
@@ -112,14 +112,21 @@ async fn prepare_outbox_return(
 
 /// Use one host group inventory for initial admission and retirement. External
 /// workers (including independent Module Build) are declared in settings.
+/// During route admission, require owners for explicitly enabled local workers.
+/// Retirement must still account for historical obligations after removal.
 pub(crate) fn required_iggy_consumer_groups(
     settings: &rustok_events_module::IggyJournalSettings,
+    #[allow(unused_variables, reason = "Local consumers are feature-gated")]
+    owner_admission: Option<&ServerRuntimeContext>,
 ) -> crate::error::Result<std::collections::BTreeMap<String, Vec<String>>> {
     let mut groups = settings.required_consumer_groups.clone();
     #[cfg(feature = "mod-product")]
     {
         use crate::services::product_index_refresh_worker as product;
         if product::product_index_refresh_consumer_enabled()? {
+            if let Some(ctx) = owner_admission {
+                ctx.require_worker_owner("product", "Product Index refresh consumer")?;
+            }
             groups
                 .entry(product::PRODUCT_INDEX_REFRESH_TOPIC.into())
                 .or_default()
@@ -128,6 +135,9 @@ pub(crate) fn required_iggy_consumer_groups(
     }
     #[cfg(feature = "mod-forum")]
     if crate::services::forum_search_inbox_worker::forum_search_contract_consumer_enabled()? {
+        if let Some(ctx) = owner_admission {
+            ctx.require_worker_owner("forum", "Forum Search contract consumer")?;
+        }
         groups
             .entry(rustok_search::FORUM_SEARCH_CONTRACT_TOPIC.into())
             .or_default()
@@ -135,6 +145,9 @@ pub(crate) fn required_iggy_consumer_groups(
     }
     #[cfg(feature = "mod-social_graph")]
     if crate::services::social_graph_index_worker::social_graph_index_consumer_enabled()? {
+        if let Some(ctx) = owner_admission {
+            ctx.require_worker_owner("social_graph", "Social Graph Index consumer")?;
+        }
         use rustok_social_graph::index_consumer::{
             SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC,
         };

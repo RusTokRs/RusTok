@@ -550,17 +550,19 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(feature = "mod-product")]
     let host = {
-        let runtime = host
+        let existing = host
             .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-            .or_else(|| server.shared_get::<rustok_product::ProductCatalogReadRuntime>())
-            .or_else(|| {
-                server
-                    .shared_get::<rustok_core::events::TransactionalEventBus>()
-                    .map(|event_bus| {
-                        let field_definitions =
-                            super::field_definition_registry_bootstrap::build_field_def_registry(
-                                &event_bus,
-                            );
+            .or_else(|| server.shared_get::<rustok_product::ProductCatalogReadRuntime>());
+        let runtime = match existing {
+            Some(runtime) => Some(runtime),
+            None => match server.shared_get::<rustok_core::events::TransactionalEventBus>() {
+                None => None,
+                Some(event_bus) => {
+                    let field_definitions = match server.shared_get::<rustok_core::ModuleRegistry>() {
+                            Some(registry) => super::field_definition_registry_bootstrap::build_selected_field_def_registry(&event_bus, &registry)?,
+                            None => super::field_definition_registry_bootstrap::build_field_def_registry(&event_bus)?,
+                        };
+                    Some(
                         rustok_product::ProductCatalogReadRuntime::in_process_with_flex_schema(
                             server.db_clone(),
                             event_bus,
@@ -571,9 +573,11 @@ pub fn attach_commerce_provider_registries(
                                 server.db_clone(),
                                 field_definitions,
                             ))),
-                        )
-                    })
-            });
+                        ),
+                    )
+                }
+            },
+        };
         match runtime {
             Some(runtime) => {
                 server.shared_insert(runtime.clone());

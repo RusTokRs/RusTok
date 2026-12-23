@@ -601,6 +601,25 @@ async fn queue_old_gc_fixture(
         )
         .await
         .unwrap();
+    // Simulate the allocation evidence backfilled for historical candidates.
+    reserve_private_object_key_on(
+        database,
+        scope.tenant_id,
+        scope.data_owner_id,
+        scope.namespace_instance_id,
+        storage_key,
+    )
+    .await
+    .unwrap();
+    publish_private_object_key_idempotent(
+        database,
+        scope.tenant_id,
+        scope.data_owner_id,
+        scope.namespace_instance_id,
+        storage_key,
+    )
+    .await
+    .unwrap();
     let now = chrono::Utc::now();
     queue_artifact_data_object_gc_candidate(
         database,
@@ -615,6 +634,71 @@ async fn queue_old_gc_fixture(
     .unwrap();
     // Exactly equal SQLite timestamps, including the zero fraction emitted by now_sql.
     set_candidate_queued_at(database, storage_key, "2024-01-01T00:00:00.000+00:00").await;
+}
+
+#[tokio::test]
+async fn object_gc_never_deletes_a_legacy_named_key_without_exact_publication_evidence() {
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    for migration in ModulesModule.migrations() {
+        migration
+            .up(&sea_orm_migration::SchemaManager::new(&db))
+            .await
+            .unwrap();
+    }
+    let tenant_id = Uuid::new_v4();
+    let scope = test_scope(tenant_id, "candidate_owner");
+    let other = test_scope(tenant_id, "different_owner");
+    for item in [&scope, &other] {
+        setup_test_serving_namespace(&db, item).await;
+    }
+    let storage = StorageRuntime::in_memory();
+    for (key, foreign) in [
+        ("fixtures/unallocated", false),
+        ("fixtures/foreign-owned", true),
+    ] {
+        storage
+            .objects
+            .put(&Path::from(key), Bytes::from_static(b"protected").into())
+            .await
+            .unwrap();
+        if foreign {
+            reserve_private_object_key_on(
+                &db,
+                other.tenant_id,
+                other.data_owner_id,
+                other.namespace_instance_id,
+                key,
+            )
+            .await
+            .unwrap();
+            publish_private_object_key_idempotent(
+                &db,
+                other.tenant_id,
+                other.data_owner_id,
+                other.namespace_instance_id,
+                key,
+            )
+            .await
+            .unwrap();
+        }
+        queue_artifact_data_object_gc_candidate(
+            &db,
+            &ControlPlaneInfrastructure::default(),
+            &scope,
+            key,
+        )
+        .await
+        .unwrap();
+        set_candidate_queued_at(&db, key, "2024-01-01T00:00:00.000+00:00").await;
+    }
+    let gc = SeaOrmArtifactDataObjectGcService::new(db, storage.clone());
+    let mut cursor = ArtifactDataObjectGcCursor::default();
+    let result = gc.sweep_tenant(tenant_id, 10, &mut cursor).await.unwrap();
+    assert_eq!(result.deleted, 0);
+    assert_eq!(result.retained, 2);
+    for key in ["fixtures/unallocated", "fixtures/foreign-owned"] {
+        assert!(storage.objects.head(&Path::from(key)).await.is_ok());
+    }
 }
 
 #[tokio::test]
@@ -1134,7 +1218,6 @@ async fn object_capability_prepares_and_uses_the_effect_authority() {
         input: json!({
             "name": "uploads/fenced.bin",
             "content_type": "application/octet-stream",
-            "expected_revision": null,
             "idempotency_key": Uuid::new_v4().to_string(),
         }),
     };
@@ -1145,6 +1228,10 @@ async fn object_capability_prepares_and_uses_the_effect_authority() {
             "operations": ["begin_upload"],
         }),
     };
+    assert!(matches!(
+        decode_object_data_capability_call(&call),
+        Ok(ObjectDataCapabilityCall::BeginUpload { .. })
+    ));
     assert!(
         broker.invoke(&call, &grant).await.is_err(),
         "the owner effect fence must deny the upload-session commit"
