@@ -543,7 +543,10 @@ mod flow_preview {
                 {
                     return None;
                 }
-                call.args.iter().nth(1)
+                call.args
+                    .iter()
+                    .nth(1)
+                    .map(dataflow::SingleUseOperand::direct)
             },
             |expr| matches!(expr, Expr::MethodCall(call) if defaulted_file_read(call, &aliases)),
             &[],

@@ -27,10 +27,26 @@ impl WorkflowStep for BoundStep {
         self.step.step_type()
     }
 
+    fn validate_config(&self, config: &Value) -> WorkflowResult<()> {
+        self.step.validate_config(config)
+    }
+
+    async fn validate_admission(&self, config: &Value, tenant: Uuid) -> WorkflowResult<()> {
+        self.require_enabled(tenant).await?;
+        self.step.validate_admission(config, tenant).await
+    }
+
     async fn execute(&self, config: &Value, context: StepContext) -> WorkflowResult<StepOutput> {
         let tenant = context.tenant_id.ok_or_else(|| {
             WorkflowError::InvalidTriggerConfig("Missing execution tenant".into())
         })?;
+        self.require_enabled(tenant).await?;
+        self.step.execute(config, context).await
+    }
+}
+
+impl BoundStep {
+    async fn require_enabled(&self, tenant: Uuid) -> WorkflowResult<()> {
         if !crate::services::engine::modules_enabled(
             &self.db,
             self.policy.as_ref(),
@@ -41,7 +57,7 @@ impl WorkflowStep for BoundStep {
         {
             return Err(WorkflowError::UnknownStepType(self.step_type().into()));
         }
-        self.step.execute(config, context).await
+        Ok(())
     }
 }
 
@@ -92,6 +108,7 @@ impl ScenarioPort for Admission {
         }
         let id = Uuid::new_v4();
         let mut steps = Vec::with_capacity(draft.steps.len());
+        let engine = self.service.engine();
         for (position, step) in draft.steps.into_iter().enumerate() {
             let step_type: StepType = serde_json::from_value(Value::String(step.kind.into()))
                 .map_err(|_| WorkflowError::UnknownStepType(step.kind.into()))?;
@@ -108,6 +125,8 @@ impl ScenarioPort for Admission {
                 timeout_ms: None,
             };
             validate_scenario_step(&draft.trigger, &row)?;
+            engine.validate_scenario_provider(&row)?;
+            engine.validate_provider_admission(&row, tenant).await?;
             steps.push(workflow_step::ActiveModel::from(row));
         }
         let now = Utc::now().fixed_offset();

@@ -80,16 +80,21 @@ risks, and unsafe memory/pinning operations. These are heuristic candidates, not
 native checks do not invoke Clippy. The existing explicit Cargo-diagnostics
 input remains a separate optional adapter.
 
-Five narrow JSON reviews (named stateful SHA-256 update, a named digest
-result formatted at return, defaulted serialization used as an ordinary
-fingerprint, checked byte count, and casted byte count compared with a field limit)
+Six narrow JSON reviews (named stateful SHA-256 update, a named digest
+result formatted at return, a direct file-local digest helper, defaulted
+serialization used as an ordinary fingerprint, checked byte count,
+and casted byte count compared with a field limit)
 share selected-function binding, CFG and fixpoint analysis. The query
 indexes local occurrences once per root and charges bounded source/operand
 walks only for selected sinks. This remains a bounded single-use check:
 unknown effects, conditional or unsupported shapes and exhausted work
 can withhold the corresponding advisory. It does not establish general
 type, alias or interprocedural semantics, and the wider D03 migration
-is not complete. Direct inline JSON update into a freshly constructed
+is not complete. A file-local helper call must additionally have
+an unbound callee in the root's lexical binding analysis, while the
+rule independently verifies its private root definition and exact digest
+body. This is not general call-graph or imported-item resolution.
+Direct inline JSON update into a freshly constructed
 SHA-256 hasher is reviewed by the same suffix recognizer without a local
 flow pass, because there is no buffer binding to resolve.
 

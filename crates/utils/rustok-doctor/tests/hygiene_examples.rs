@@ -2761,6 +2761,64 @@ fn named(value: &Value) -> Result<String, Error> {
 }
 
 #[test]
+fn json_digest_file_local_helper_requires_exact_body_and_unshadowed_call() {
+    let source = r#"
+use sha2::{Digest, Sha256};
+fn hash_it(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+fn caller(value: &Value) -> Result<String, Error> {
+    let data = serde_json::to_vec(value).map_err(convert)?;
+    Ok(hash_it(&data))
+}
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/local_digest.rs"), source)
+            .into_iter()
+            .filter(|finding| {
+                finding.rule_name == "JSON Buffer Materialized Only for a SHA-256 Digest"
+            })
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [7]);
+    assert_eq!(
+        scan(&source.replace(
+            r#"Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()"#,
+            "hex::encode(Sha256::digest(bytes))"
+        )),
+        [7]
+    );
+    for (before, after) in [
+        ("fn hash_it", "pub fn hash_it"),
+        ("fn hash_it", r#"#[cfg(feature = "other")] fn hash_it"#),
+        ("bytes: &[u8]", "bytes: &[u16]"),
+        ("Sha256::digest(bytes)", "custom::Sha256::digest(bytes)"),
+        ("{byte:02x}", "{byte:02x}{bytes:?}"),
+        (
+            "Sha256::digest(bytes)",
+            "inspect(bytes); Sha256::digest(bytes)",
+        ),
+        ("let data =", "let hash_it = other; let data ="),
+        (
+            "let data =",
+            r#"#[cfg(feature = "other")] let hash_it = other; let data ="#,
+        ),
+        ("let data =", "introduce_binding!(); let data ="),
+        ("value: &Value", "hash_it: FnPtr, value: &Value"),
+        ("Ok(hash_it(&data))", "Ok(other(&data))"),
+        ("Ok(hash_it(&data))", "Ok(hash_it(&mut data))"),
+        ("Ok(hash_it(&data))", "inspect(&data); Ok(hash_it(&data))"),
+        ("Ok(hash_it(&data))", "Ok(crate::hash_it(&data))"),
+    ] {
+        assert!(
+            scan(&source.replace(before, after)).is_empty(),
+            "{before} -> {after}"
+        );
+    }
+}
+
+#[test]
 fn json_fingerprint_reviews_defaulted_serialization_only_at_return() {
     let source = r#"
 use crate::{ProjectHash, Other};
@@ -2864,6 +2922,13 @@ fn formatted(value: &Value) -> Result<String, Error> {
     let digest = Sha256::digest(bytes);
     Ok(hex::encode(digest))
 }
+fn helper(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+fn via_helper(value: &Value) -> Result<String, Error> {
+    let encoded = serde_json::to_vec(value)?;
+    Ok(helper(&encoded))
+}
 fn size(value: &Value) -> Result<u64, Error> {
     let encoded = serde_json::to_vec(value)?;
     u64::try_from(encoded.len()).map_err(storage_error)
@@ -2888,7 +2953,7 @@ fn guard(value: &Value, limit: &Limit) -> Result<(), Error> {
             .iter()
             .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
             .count(),
-        4
+        5
     );
 }
 

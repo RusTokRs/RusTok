@@ -97,7 +97,8 @@ impl WorkflowMutation {
             "Permission denied: workflows:update required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
+        let service = WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?);
         service
             .update(
                 tenant.id,
@@ -145,7 +146,8 @@ impl WorkflowMutation {
             "Permission denied: workflows:update required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
+        let service = WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?);
         service
             .update(
                 tenant.id,
@@ -171,7 +173,8 @@ impl WorkflowMutation {
             "Permission denied: workflows:update required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
+        let service = WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?);
         service
             .update(
                 tenant.id,
@@ -234,7 +237,8 @@ impl WorkflowMutation {
             "Permission denied: workflows:update required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
+        let service = WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?);
         service
             .add_step(
                 tenant.id,
@@ -266,7 +270,8 @@ impl WorkflowMutation {
             "Permission denied: workflows:update required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
+        let service = WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?);
         service
             .update_step(
                 tenant.id,
@@ -323,7 +328,8 @@ impl WorkflowMutation {
             "Permission denied: workflows:update required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
+        let service = WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?);
         service
             .restore_version(tenant.id, workflow_id, version, auth.human_user_id())
             .await

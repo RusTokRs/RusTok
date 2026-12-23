@@ -211,6 +211,7 @@ enum JsonUse<'a> {
         prefix: Option<&'a Expr>,
     },
     NamedDigest,
+    LocalDigestHelper,
     DefaultedFingerprint,
     CheckedCount,
     CastGuard,
@@ -511,6 +512,150 @@ fn named_digest_candidate(block: &Block, imported: bool) -> Option<JsonCandidate
     })
 }
 
+// Match only a private, unconditional file-root helper with the exact
+// borrowed byte-slice -> digest -> lowercase hexadecimal body. No name
+// heuristic, arbitrary closure, extra statement or transitive call.
+fn digest_helper(item: &syn::ItemFn, imported: bool) -> Option<String> {
+    let sig = &item.sig;
+    if !item.attrs.is_empty()
+        || !matches!(item.vis, syn::Visibility::Inherited)
+        || sig.asyncness.is_some()
+        || !matches!(sig.safety, syn::Safety::Default)
+        || sig.abi.is_some()
+        || sig.variadic.is_some()
+        || sig.constness.is_some()
+        || !sig.generics.params.is_empty()
+        || sig.generics.where_clause.is_some()
+        || sig.inputs.len() != 1
+        || !matches!(&sig.output, syn::ReturnType::Type(_, ty)
+            if matches!(&**ty, syn::Type::Path(path) if path.qself.is_none() && path.path.is_ident("String")))
+    {
+        return None;
+    }
+    let syn::FnArg::Typed(arg) = sig.inputs.first()? else {
+        return None;
+    };
+    let parameter = plain_binding(&arg.pat)?;
+    if !arg.attrs.is_empty()
+        || !matches!(&*arg.ty, syn::Type::Reference(reference)
+            if reference.mutability.is_none()
+                && matches!(&*reference.elem, syn::Type::Slice(slice)
+                    if matches!(&*slice.elem, syn::Type::Path(path)
+                        if path.qself.is_none() && path.path.is_ident("u8"))))
+    {
+        return None;
+    }
+    let [Stmt::Expr(tail, None)] = item.block.stmts.as_slice() else {
+        return None;
+    };
+    let digest = if let Some(digest) = call_argument(tail, &["hex::encode"]) {
+        digest
+    } else {
+        let Expr::MethodCall(collect) = strip_parens(tail) else {
+            return None;
+        };
+        let Expr::MethodCall(map) = strip_parens(&collect.receiver) else {
+            return None;
+        };
+        let Expr::MethodCall(iter) = strip_parens(&map.receiver) else {
+            return None;
+        };
+        if collect.method != "collect"
+            || !collect.args.is_empty()
+            || collect.turbofish.is_some()
+            || !collect.attrs.is_empty()
+            || map.method != "map"
+            || map.args.len() != 1
+            || map.turbofish.is_some()
+            || !map.attrs.is_empty()
+            || iter.method != "iter"
+            || !iter.args.is_empty()
+            || iter.turbofish.is_some()
+            || !iter.attrs.is_empty()
+        {
+            return None;
+        }
+        let Expr::Closure(closure) = strip_parens(map.args.first()?) else {
+            return None;
+        };
+        if !closure.attrs.is_empty() || closure.asyncness.is_some() || closure.inputs.len() != 1 {
+            return None;
+        }
+        let byte = plain_binding(closure.inputs.first()?)?;
+        let Expr::Macro(format) = strip_parens(&closure.body) else {
+            return None;
+        };
+        if !format.attrs.is_empty()
+            || !path_matches(
+                &format.mac.path,
+                &["format", "std::format", "alloc::format"],
+            )
+            || !bounded_tokens(format.mac.tokens.clone(), &mut 8)
+        {
+            return None;
+        }
+        let literal = syn::parse2::<syn::LitStr>(format.mac.tokens.clone()).ok()?;
+        if literal.value() != format!("{{{byte}:02x}}") {
+            return None;
+        }
+        &iter.receiver
+    };
+    let argument = call_argument(digest, &["sha2::Sha256::digest"]).or_else(|| {
+        imported
+            .then(|| call_argument(digest, &["Sha256::digest"]))
+            .flatten()
+    })?;
+    (local_path_name(argument) == Some(parameter)).then(|| sig.ident.to_string())
+}
+
+fn local_digest_candidate<'a>(
+    block: &'a Block,
+    sig: &syn::Signature,
+    outer: Option<&Generics>,
+    helpers: &std::collections::BTreeSet<String>,
+) -> Option<JsonCandidate<'a>> {
+    let [.., Stmt::Local(buffer), Stmt::Expr(tail, None)] = block.stmts.as_slice() else {
+        return None;
+    };
+    if !buffer.attrs.is_empty()
+        || conditional_expression(tail)
+        || block.stmts.iter().any(|stmt| matches!(stmt, Stmt::Item(_)))
+    {
+        return None;
+    }
+    let bytes = plain_binding(&buffer.pat)?;
+    let origin = buffer.init.as_ref()?;
+    if origin.diverge.is_some() || propagated_serializer(&origin.expr).is_none() {
+        return None;
+    }
+    let sink = strip_parens(call_argument(tail, &["Ok", "Result::Ok"])?);
+    let Expr::Call(call) = sink else { return None };
+    let name = local_path_name(&call.func)?.to_string();
+    if !helpers.contains(&name)
+        || generic_shadow(&sig.generics, &[&name])
+        || outer.is_some_and(|generics| generic_shadow(generics, &[&name]))
+        || !call.attrs.is_empty()
+        || call.args.len() != 1
+    {
+        return None;
+    }
+    let Expr::Reference(reference) = strip_parens(call.args.first()?) else {
+        return None;
+    };
+    if !reference.attrs.is_empty()
+        || reference.mutability.is_some()
+        || local_path_name(&reference.expr) != Some(bytes)
+    {
+        return None;
+    }
+    Some(JsonCandidate {
+        root: block,
+        sink,
+        origin: strip_parens(&origin.expr),
+        kind: JsonUse::LocalDigestHelper,
+    })
+}
+
 // Historical Fly baseline/snapshot code replaced serialization failure with
 // empty bytes and returned an ordinary fingerprint. Unlike a best-effort
 // Option conversion, the failure has become indistinguishable from success.
@@ -579,6 +724,7 @@ pub(super) struct JsonFindings {
     pub(super) direct_digests: Vec<usize>,
     pub(super) inline_stateful: Vec<usize>,
     pub(super) named_digests: Vec<usize>,
+    pub(super) local_digests: Vec<usize>,
     pub(super) stateful: Vec<usize>,
     pub(super) fingerprints: Vec<usize>,
     pub(super) counts: Vec<(usize, Encoding)>,
@@ -612,6 +758,7 @@ fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> JsonFind
                 prefix,
             } => [Some(constructor), prefix],
             JsonUse::NamedDigest
+            | JsonUse::LocalDigestHelper
             | JsonUse::DefaultedFingerprint
             | JsonUse::CheckedCount
             | JsonUse::CastGuard => [None, None],
@@ -624,7 +771,7 @@ fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> JsonFind
         Some(&roots),
         |expr| {
             let candidate = by_sink.get(&std::ptr::from_ref(expr))?;
-            match candidate.kind {
+            let operand = match candidate.kind {
                 JsonUse::Stateful { .. } => {
                     let Expr::MethodCall(call) = expr else {
                         return None;
@@ -634,14 +781,23 @@ fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> JsonFind
                 JsonUse::NamedDigest => {
                     call_argument(expr, &["Sha256::digest", "sha2::Sha256::digest"])
                 }
+                JsonUse::LocalDigestHelper => {
+                    let Expr::Call(call) = expr else { return None };
+                    call.args.first()
+                }
                 JsonUse::DefaultedFingerprint => call_argument(expr, &["ProjectHash::from_bytes"]),
                 JsonUse::CheckedCount | JsonUse::CastGuard => {
                     let Expr::MethodCall(call) = expr else {
                         return None;
                     };
-                    Some(&call.receiver)
+                    Some(&*call.receiver)
                 }
-            }
+            }?;
+            Some(if matches!(candidate.kind, JsonUse::LocalDigestHelper) {
+                crate::dataflow::SingleUseOperand::unbound_call(operand)
+            } else {
+                crate::dataflow::SingleUseOperand::direct(operand)
+            })
         },
         |expr| {
             json_size::propagated_encoding(expr).is_some() || defaulted_json_bytes(expr).is_some()
@@ -660,9 +816,14 @@ fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> JsonFind
                         findings.stateful.push(serializer.span().start().line);
                     }
                 }
-                JsonUse::NamedDigest => {
+                JsonUse::NamedDigest | JsonUse::LocalDigestHelper => {
                     if let Some(serializer) = propagated_serializer(origin) {
-                        findings.named_digests.push(serializer.span().start().line);
+                        let target = if matches!(candidate.kind, JsonUse::NamedDigest) {
+                            &mut findings.named_digests
+                        } else {
+                            &mut findings.local_digests
+                        };
+                        target.push(serializer.span().start().line);
                     }
                 }
                 JsonUse::DefaultedFingerprint => {
@@ -778,6 +939,18 @@ pub(super) fn scan<'ast>(
         return JsonFindings::default();
     }
     let imported = file.items.iter().any(|item| matches!(item, Item::Use(item) if item.attrs.is_empty() && sha256_import(&item.tree)));
+    let helpers = if sha_enabled {
+        file.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Fn(function) => digest_helper(function, imported),
+                _ => None,
+            })
+            .take(65)
+            .collect::<std::collections::BTreeSet<_>>()
+    } else {
+        std::collections::BTreeSet::new()
+    };
     let mut direct_digests = Vec::new();
     let mut inline_stateful = Vec::new();
     let mut candidates = Vec::new();
@@ -795,6 +968,12 @@ pub(super) fn scan<'ast>(
                 }
             }
             if let Some(candidate) = named_digest_candidate(block, imported) {
+                candidates.push(candidate);
+            }
+            if !helpers.is_empty()
+                && helpers.len() <= 64
+                && let Some(candidate) = local_digest_candidate(block, sig, outer, &helpers)
+            {
                 candidates.push(candidate);
             }
         }
@@ -941,7 +1120,7 @@ mod flow_preview {
                 let Expr::MethodCall(call) = expr else {
                     return None;
                 };
-                call.args.first()
+                call.args.first().map(dataflow::SingleUseOperand::direct)
             },
             |expr| propagated_serializer(expr).is_some(),
             &accounted,

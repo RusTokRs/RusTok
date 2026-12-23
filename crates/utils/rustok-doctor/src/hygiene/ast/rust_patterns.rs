@@ -107,6 +107,16 @@ pub(super) fn scan_observed(
             "Consider serializing the same value and JSON representation into a writer that updates SHA-256 incrementally, then finalize only after successful serialization. Verify byte-identical digests, error behavior and any canonical serialization/ordering contract.",
         );
     }
+    for line in json.local_digests {
+        visitor.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "JSON Buffer Materialized Only for a SHA-256 Digest",
+            Severity::Medium,
+            "A qualified serde_json::to_vec result has one modeled shared-borrow use in a private file-local helper whose body hashes and hex-encodes the bytes. The encoded bytes are materialized even though only the digest is retained.",
+            "Consider streaming the same serialization into the hasher rather than allocating the intermediate JSON bytes. Preserve exact digest formatting, serialized bytes, serialization error behavior and all other helper callers.",
+        );
+    }
     for line in json.stateful {
         visitor.add(
             line,

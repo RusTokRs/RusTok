@@ -2776,7 +2776,7 @@ pub(crate) fn visit_named_call_origins<P: Copy>(
 pub(crate) fn visit_single_use_call_origins<'ast>(
     file: &'ast syn::File,
     selected_roots: Option<&[&syn::Block]>,
-    select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    select: impl for<'a> FnMut(&'a syn::Expr) -> Option<crate::dataflow::SingleUseOperand<'a>>,
     classify: impl FnMut(&syn::Expr) -> bool,
     accounted_calls: &[&'ast syn::Expr],
     visit: impl FnMut(&syn::Expr, &syn::Expr),
@@ -2808,7 +2808,7 @@ fn project_single_use_origins(
     solved: &FileSolutions<'_, '_, ()>,
     allowed: &BTreeSet<*const syn::Expr>,
     work: &mut QueryBudget,
-    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<crate::dataflow::SingleUseOperand<'a>>,
     mut classify: impl FnMut(&syn::Expr) -> bool,
     mut visit: impl FnMut(&syn::Expr, &syn::Expr),
 ) -> bool {
@@ -2858,9 +2858,38 @@ fn project_single_use_origins(
                 if !solution.at(sink).is_some_and(State::is_reachable) {
                     continue;
                 }
-                let Some(expr) = select(call) else {
+                let Some(selected) = select(call) else {
                     continue;
                 };
+                if selected.require_unbound_callee {
+                    work.charge(128)?;
+                    let syn::Expr::Call(invocation) = call else {
+                        continue;
+                    };
+                    let Some(syn::Expr::Path(path)) = transparent(&invocation.func, 128) else {
+                        continue;
+                    };
+                    if path.qself.is_some()
+                        || path.path.leading_colon.is_some()
+                        || path.path.get_ident().is_none()
+                    {
+                        continue;
+                    }
+                    let Some(&callee) = paths.get(&std::ptr::from_ref(path)) else {
+                        partial = true;
+                        continue;
+                    };
+                    let occurrence = &analysis.root.uses[callee];
+                    // Unbound only excludes local/unknown callable bindings.
+                    // The caller's rule owns root item and import admission.
+                    if occurrence.resolution != Resolution::Unbound
+                        || occurrence.optional
+                        || occurrence.access != Access::Value
+                    {
+                        continue;
+                    }
+                }
+                let expr = selected.expr;
                 // Charge the bounded operand walk only for an admitted
                 // call, not every unrelated CFG node.
                 work.charge(128)?;
@@ -4670,13 +4699,14 @@ mod tests {
         (NodeId(index), binding)
     }
 
-    fn select_single_use_sink(expr: &syn::Expr) -> Option<&syn::Expr> {
+    fn select_single_use_sink(expr: &syn::Expr) -> Option<crate::dataflow::SingleUseOperand<'_>> {
         let syn::Expr::Call(call) = expr else {
             return None;
         };
         matches!(&*call.func, syn::Expr::Path(path) if path.path.is_ident("sink"))
             .then(|| call.args.first())
             .flatten()
+            .map(crate::dataflow::SingleUseOperand::direct)
     }
 
     fn is_single_use_source(expr: &syn::Expr) -> bool {
@@ -4739,6 +4769,35 @@ mod tests {
             |_, _| seen += 1,
         ));
         assert_eq!(seen, 0);
+    }
+
+    #[test]
+    fn single_use_projection_requires_unbound_callee_when_requested() {
+        let file = syn::parse_file(
+            r#"
+fn unbound() { let v = source(); sink(&v); }
+fn local() { let sink = other; let v = source(); sink(&v); }
+fn parameter(sink: FnPtr) { let v = source(); sink(&v); }
+fn conditional() { #[cfg(feature = "other")] let sink = other; let v = source(); sink(&v); }
+fn opaque() { declare!(); let v = source(); sink(&v); }
+"#,
+        )
+        .unwrap();
+        let flow = FileFlow::analyze(&file);
+        let solved = FileSolutions::<()>::solve(&flow);
+        let mut origins = Vec::new();
+        project_single_use_origins(
+            &solved,
+            &BTreeSet::new(),
+            &mut QueryBudget::default(),
+            |expr| {
+                select_single_use_sink(expr)
+                    .map(|selected| crate::dataflow::SingleUseOperand::unbound_call(selected.expr))
+            },
+            is_single_use_source,
+            |_, origin| origins.push(origin.span().start().line),
+        );
+        assert_eq!(origins, [2]);
     }
 
     #[test]

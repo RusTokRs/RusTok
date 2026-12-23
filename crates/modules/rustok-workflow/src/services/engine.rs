@@ -206,6 +206,42 @@ impl WorkflowEngine {
         self.steps.insert(step.step_type().into(), Arc::new(step));
     }
 
+    /// Validate static scenario configuration at authoring time. Detached
+    /// legacy callers without a registered author can still inspect or repair
+    /// old data; actual execution always requires a bound provider.
+    pub(crate) fn validate_scenario_provider(
+        &self,
+        step: &crate::entities::WorkflowStep,
+    ) -> WorkflowResult<()> {
+        if matches!(step.step_type, StepType::Delay | StepType::WaitForSignal) {
+            return Ok(());
+        }
+        match self.steps.get(&step.step_type.to_string()) {
+            Some(executor) => executor.validate_config(&step.config),
+            None if self.author.is_none() => Ok(()),
+            None => Err(WorkflowError::UnknownStepType(step.step_type.to_string())),
+        }
+    }
+
+    pub(crate) async fn validate_provider_admission(
+        &self,
+        step: &crate::entities::WorkflowStep,
+        tenant: Uuid,
+    ) -> WorkflowResult<()> {
+        if matches!(
+            step.step_type,
+            StepType::Activity | StepType::WaitForSignal | StepType::Delay
+        ) {
+            return Ok(());
+        }
+        let executor = self
+            .steps
+            .get(&step.step_type.to_string())
+            .ok_or_else(|| WorkflowError::UnknownStepType(step.step_type.to_string()))?;
+        executor.validate_config(&step.config)?;
+        executor.validate_admission(&step.config, tenant).await
+    }
+
     /// Execute a workflow given its steps and an initial context derived from the trigger event.
     #[instrument(skip(self, steps, initial_context), fields(workflow_id = %workflow_id))]
     pub async fn execute(
@@ -297,11 +333,23 @@ impl WorkflowEngine {
         // A cron lease cannot be handed off to a non-cron continuation.
         // Refuse the entire plan before any side effects.
         let cron_trigger = serde_json::json!({"type": "cron"});
-        if steps.iter().any(|step| {
-            super::workflow_service::validate_scenario_step(&cron_trigger, step).is_err()
+        let mut admission_failed = false;
+        let mut positions = std::collections::HashSet::new();
+        for step in &steps {
+            if !positions.insert(step.position)
+                || super::workflow_service::validate_scenario_step(&cron_trigger, step).is_err()
                 || validate_step_timeout_ms(step.timeout_ms).is_err()
                 || !self.steps.contains_key(&step.step_type.to_string())
-        }) {
+                || self
+                    .validate_provider_admission(step, tenant_id)
+                    .await
+                    .is_err()
+            {
+                admission_failed = true;
+                break;
+            }
+        }
+        if admission_failed {
             if let Some((firing_id, token)) = cron_fence {
                 self.finish_claimed_cron_execution(
                     execution_id,
@@ -309,7 +357,7 @@ impl WorkflowEngine {
                     token,
                     ExecutionStatus::Failed,
                     context.data,
-                    Some("Cron requires bound inline steps".into()),
+                    Some("Cron plan has invalid, unavailable or non-inline steps".into()),
                 )
                 .await?;
             }
@@ -329,6 +377,7 @@ impl WorkflowEngine {
                     .await?;
             }
             context.tenant_id = Some(tenant_id);
+            context.actor_id = origin.actor_id;
             context.effect_key = Some(super::continuation::effect_key(
                 tenant_id,
                 execution_id,
@@ -1151,6 +1200,98 @@ mod durable_external_step_tests {
         handler.handle_contract(&envelopes[1]).await.unwrap();
         assert_eq!(recorded_signals(&db).await.len(), 2);
         assert_eq!(transport.attempts.load(Ordering::SeqCst), 3);
+    }
+
+    struct ConfigCheckedAction(Arc<AtomicUsize>);
+
+    #[async_trait::async_trait]
+    impl WorkflowStep for ConfigCheckedAction {
+        fn step_type(&self) -> &'static str {
+            "action"
+        }
+        fn validate_config(&self, config: &Value) -> WorkflowResult<()> {
+            if config["valid"] == true {
+                Ok(())
+            } else {
+                Err(WorkflowError::InvalidStepConfig("invalid action".into()))
+            }
+        }
+        async fn execute(
+            &self,
+            _config: &Value,
+            context: StepContext,
+        ) -> WorkflowResult<StepOutput> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(StepOutput::continue_with(context, Value::Null))
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_later_provider_prevents_first_effect_and_journal_admission() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        for migration in crate::migrations::migrations() {
+            migration.up(&SchemaManager::new(&db)).await.unwrap();
+        }
+        let tenant_id = Uuid::new_v4();
+        let workflow_id = Uuid::new_v4();
+        let now = Utc::now().fixed_offset();
+        workflow::ActiveModel {
+            id: Set(workflow_id),
+            tenant_id: Set(tenant_id),
+            name: Set("Before dispatch".into()),
+            description: Set(None),
+            status: Set(WorkflowStatus::Active),
+            trigger_config: Set(serde_json::json!({"type":"manual"})),
+            created_by: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+            failure_count: Set(0),
+            auto_disabled_at: Set(None),
+            webhook_slug: Set(None),
+            webhook_secret: Set(None),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let step = |position, valid| workflow_step::Model {
+            id: Uuid::new_v4(),
+            workflow_id,
+            position,
+            step_type: StepType::Action,
+            config: serde_json::json!({"valid":valid}),
+            on_error: OnError::Skip,
+            timeout_ms: None,
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut engine = WorkflowEngine::new(db.clone());
+        engine.register_step(ConfigCheckedAction(calls.clone()));
+        assert!(matches!(
+            engine
+                .execute(
+                    workflow_id,
+                    tenant_id,
+                    None,
+                    vec![step(1, true), step(2, false)],
+                    serde_json::json!({})
+                )
+                .await,
+            Err(WorkflowError::InvalidStepConfig(_))
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(
+            workflow_execution::Entity::find()
+                .all(&db)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            crate::entities::workflow_step_execution::Entity::find()
+                .all(&db)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     struct AmbiguousHttp {

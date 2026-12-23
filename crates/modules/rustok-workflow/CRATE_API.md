@@ -167,3 +167,13 @@ secret remain paired, and any credential change requires explicit update.
 The cron down migration refuses pending, running or reconciliation-required
 firings and immutable review evidence. Stop writers and drain the queue
 before considering a rollback; retain the owner tables if reviews exist.
+
+### Scenario step provider admission
+
+The public `rustok-workflow-ports::WorkflowStep` interface separates pure
+`validate_config` from the async `validate_admission` authorization check
+and `execute`. Registered providers own their configuration parser, and
+Workflow checks all bound providers before issuing any effect, including
+preclaimed cron runs. Runtime dispatch rechecks owner authority. Scope
+metadata (tenant, origin actor, effect key) is supplied by Workflow, not by
+scenario payload. No Automation implementation is imported by Workflow.

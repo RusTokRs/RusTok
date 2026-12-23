@@ -23,6 +23,30 @@ pub(crate) use cfg::reaching::{
 };
 pub(crate) use positions::SourceMap;
 
+/// Rule-selected operand and, for a file-local helper, required absence
+/// of a lexical callee binding. Unbound is not global item resolution:
+/// the rule must independently establish the exact root helper contract.
+pub(crate) struct SingleUseOperand<'a> {
+    pub(crate) expr: &'a syn::Expr,
+    pub(crate) require_unbound_callee: bool,
+}
+
+impl<'a> SingleUseOperand<'a> {
+    pub(crate) fn direct(expr: &'a syn::Expr) -> Self {
+        Self {
+            expr,
+            require_unbound_callee: false,
+        }
+    }
+
+    pub(crate) fn unbound_call(expr: &'a syn::Expr) -> Self {
+        Self {
+            expr,
+            require_unbound_callee: true,
+        }
+    }
+}
+
 /// Rule-owned syntax contract for a possible append or a direct reset.
 /// A reset is only admitted for a local declaration matching the explicit
 /// pattern contract. Neither this interface nor the engine resolves types.

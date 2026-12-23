@@ -140,7 +140,7 @@ pub async fn add_step(
     ensure_workflow_permission(&auth)?;
 
     runtime.require_author(tenant.id).await?;
-    let service = WorkflowService::new(runtime.db_clone());
+    let service = runtime.execution_service();
     let step_id = service
         .add_step(tenant.id, id, input)
         .await
@@ -159,7 +159,7 @@ pub async fn update_step(
     ensure_workflow_permission(&auth)?;
 
     runtime.require_author(tenant.id).await?;
-    let service = WorkflowService::new(runtime.db_clone());
+    let service = runtime.execution_service();
     service
         .update_step(tenant.id, id, step_id, input)
         .await

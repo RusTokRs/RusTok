@@ -502,6 +502,62 @@ delta one baseline match, zero new findings/AST failures, exit 0,
 1/4-worker report parity including both real owner files.
 No Product scan or manually dispatched full CI.
 
+### D03: exact file-local digest helper and callee binding — 2026-12-23
+
+The sixth selected-root consumer extends existing
+P-RUST-INTERMEDIATE-COLLECT across one proven private file-root call,
+not a guessed function name. Three current Page Builder helpers
+serialize a value into an otherwise unused Vec, then immediately
+return the digest via a direct local helper taking `&[u8]`:
+`static_publish_policy.rs:1546`,
+`static_landing_materialization.rs:263` and
+`domain/landing_contract.rs:741`. Their callers hash policy,
+runtime snapshots and document/registry/pages representations;
+these are real source-review locations, not measured production
+latency or contract failures.
+
+The exact helper owner must be private, unconditional, synchronous,
+non-generic, one byte-slice parameter and String result, and one
+direct SHA-256/hex expression (qualified hex encode or exact
+lowercase byte iterator formatting). No arbitrary callbacks,
+other statements, qualified/cross-file calls, recursion or
+transitive inference. The existing shared single-use query now
+accepts a selected operand with an optional requirement that the
+bare callee is lexically unbound. The rule independently admits the
+root helper; the query rejects resolved local callables, parameters,
+conditional or unknown bindings and checks the original single shared
+borrow, exact declaration, dominance and pre-sink barriers. Unbound
+is not global name resolution. All six consumers still use one
+selected-root pass with unchanged candidate/call/solver ceilings.
+
+Exact 7b8f705 versus candidate: Page Builder src 49 files,
+11→14 (only the three named locations), Modules src 402 files
+81→81, Groups src 63 files 21→21. All prior finding objects
+preserved, no AST failures. Separate real controls: Worker
+native_admin imported helper, Groups qualified helper, Modules
+authoring concat and Page Builder non-tail section snapshot
+(`:286`) remain unassessed by this narrow shape. The concat
+exploration found a two-slice concat on authoring request identity
+metadata (not scenario/archive content) and Groups' bounded
+16+160-byte key; no demonstrated high-scale case for a new concat
+detector. Do not repeat or broaden that search without material
+new evidence.
+
+Pinned typed one-level helper replay on the previous 15,000,019
+JSON bytes preserves exact digest and serialization error behavior;
+Clippy all/pedantic/nursery gives only two format_collect warnings
+for the fixed-size digest, not the encoded JSON allocation.
+Reuse the previous plain hash isolated peak RSS evidence
+(33,824→20,760 KiB); no new memory benchmark and no production
+performance claim. 17 focused tests (7 shared-flow/root, 10 hygiene)
+passed, all six shared consumers in one file, including caller
+parameter/local/conditional/macro shadows and helper body negative
+controls. Strict Doctor Clippy, fmt, architecture/remediation passed;
+strict six-Rust-file delta one baseline match, no new finding or
+AST failure, exit 0, 1/4 JSON parity; Page Builder corpus also
+identical across worker counts. No new IDs, Product scans, owner-code
+edits or manually dispatched full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

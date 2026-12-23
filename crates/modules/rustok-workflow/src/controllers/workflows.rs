@@ -218,7 +218,7 @@ pub async fn update(
     )?;
 
     runtime.require_author(tenant.id).await?;
-    let service = WorkflowService::new(runtime.db_clone());
+    let service = runtime.execution_service();
     service
         .update(tenant.id, id, auth.human_user_id(), input)
         .await
@@ -262,7 +262,7 @@ pub async fn activate(
     )?;
 
     runtime.require_author(tenant.id).await?;
-    let service = WorkflowService::new(runtime.db_clone());
+    let service = runtime.execution_service();
     service
         .update(
             tenant.id,
@@ -292,7 +292,7 @@ pub async fn pause(
     )?;
 
     runtime.require_author(tenant.id).await?;
-    let service = WorkflowService::new(runtime.db_clone());
+    let service = runtime.execution_service();
     service
         .update(
             tenant.id,

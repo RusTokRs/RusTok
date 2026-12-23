@@ -26,48 +26,12 @@ impl WorkflowStep for ConditionStep {
         "condition"
     }
 
+    fn validate_config(&self, config: &Value) -> WorkflowResult<()> {
+        parse_config(config).map(|_| ())
+    }
+
     async fn execute(&self, config: &Value, context: StepContext) -> WorkflowResult<StepOutput> {
-        let field = config
-            .get("field")
-            .and_then(Value::as_str)
-            .filter(|field| !field.trim().is_empty() && field.len() <= 512)
-            .ok_or_else(|| {
-                WorkflowError::InvalidStepConfig("condition requires a bounded field path".into())
-            })?;
-
-        let operator = match config.get("operator") {
-            None => "eq",
-            Some(value) => value.as_str().ok_or_else(|| {
-                WorkflowError::InvalidStepConfig("condition: operator must be a string".into())
-            })?,
-        };
-        let explicit = config
-            .get("stop_on_false")
-            .map(|value| {
-                value.as_bool().ok_or_else(|| {
-                    WorkflowError::InvalidStepConfig(
-                        "condition: stop_on_false must be boolean".into(),
-                    )
-                })
-            })
-            .transpose()?;
-        let legacy = config
-            .get("on_false")
-            .map(|value| match value.as_str() {
-                Some(value) if value.eq_ignore_ascii_case("stop") => Ok(true),
-                Some(value) if value.eq_ignore_ascii_case("continue") => Ok(false),
-                _ => Err(WorkflowError::InvalidStepConfig(
-                    "condition: on_false must be stop or continue".into(),
-                )),
-            })
-            .transpose()?;
-        if matches!((explicit, legacy), (Some(a), Some(b)) if a != b) {
-            return Err(WorkflowError::InvalidStepConfig(
-                "condition: conflicting false policies".into(),
-            ));
-        }
-        let stop_on_false = explicit.or(legacy).unwrap_or(true);
-
+        let (field, operator, stop_on_false) = parse_config(config)?;
         let actual = resolve_field(field, &context.data);
 
         let result = match operator {
@@ -85,10 +49,10 @@ impl WorkflowStep for ConditionStep {
             }
             "exists" => actual.is_some(),
             "not_exists" => actual.is_none(),
-            op => {
-                return Err(WorkflowError::InvalidStepConfig(format!(
-                    "condition: unknown operator '{op}'"
-                )));
+            _ => {
+                return Err(WorkflowError::InvalidStepConfig(
+                    "condition: unknown operator".into(),
+                ));
             }
         };
 
@@ -107,6 +71,66 @@ impl WorkflowStep for ConditionStep {
             Ok(StepOutput::stop_with(context, output))
         }
     }
+}
+
+fn parse_config(config: &Value) -> WorkflowResult<(&str, &str, bool)> {
+    let field = config
+        .get("field")
+        .and_then(Value::as_str)
+        .filter(|field| !field.trim().is_empty() && field.len() <= 512)
+        .ok_or_else(|| {
+            WorkflowError::InvalidStepConfig("condition requires a bounded field path".into())
+        })?;
+
+    let operator = match config.get("operator") {
+        None => "eq",
+        Some(value) => value.as_str().ok_or_else(|| {
+            WorkflowError::InvalidStepConfig("condition: operator must be a string".into())
+        })?,
+    };
+    let explicit = config
+        .get("stop_on_false")
+        .map(|value| {
+            value.as_bool().ok_or_else(|| {
+                WorkflowError::InvalidStepConfig("condition: stop_on_false must be boolean".into())
+            })
+        })
+        .transpose()?;
+    let legacy = config
+        .get("on_false")
+        .map(|value| match value.as_str() {
+            Some(value) if value.eq_ignore_ascii_case("stop") => Ok(true),
+            Some(value) if value.eq_ignore_ascii_case("continue") => Ok(false),
+            _ => Err(WorkflowError::InvalidStepConfig(
+                "condition: on_false must be stop or continue".into(),
+            )),
+        })
+        .transpose()?;
+    if matches!((explicit, legacy), (Some(a), Some(b)) if a != b) {
+        return Err(WorkflowError::InvalidStepConfig(
+            "condition: conflicting false policies".into(),
+        ));
+    }
+    let stop_on_false = explicit.or(legacy).unwrap_or(true);
+    match operator {
+        "eq" | "equals" | "==" if config.get("value").is_none() => {
+            return Err(WorkflowError::InvalidStepConfig(
+                "condition: equality requires value".into(),
+            ));
+        }
+        "ne" | "not_equals" | "!=" if config.get("value").is_none() => {
+            return Err(WorkflowError::InvalidStepConfig(
+                "condition: inequality requires value".into(),
+            ));
+        }
+        "eq" | "equals" | "==" | "ne" | "not_equals" | "!=" | "exists" | "not_exists" => (),
+        _ => {
+            return Err(WorkflowError::InvalidStepConfig(
+                "condition: unknown operator".into(),
+            ));
+        }
+    }
+    Ok((field, operator, stop_on_false))
 }
 
 /// Resolves a dot-notation path like "event.status" against a JSON value.
