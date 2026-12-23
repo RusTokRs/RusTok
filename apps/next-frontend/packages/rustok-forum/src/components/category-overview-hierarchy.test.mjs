@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { buildCategoryOverviewHierarchy, filterCategoryOverviewHierarchy } from './category-overview-hierarchy.ts';
 
 const category = (id, name, parentId, topicCount = 1, replyCount = 2) => ({
-  id, name, slug: id, parentId, topicCount, replyCount,
+  id, name, slug: id, parentId, topicCount, replyCount, effectiveLocale: 'en',
 });
 
 test('overview includes grandchildren and deeper visible sections and their totals', () => {
@@ -24,6 +24,22 @@ test('overview includes grandchildren and deeper visible sections and their tota
   assert.equal(overview[0].totalTopicCount, 10);
   assert.equal(overview[0].totalReplyCount, 14);
   assert.equal(overview[1].totalTopicCount, 5);
+});
+
+test('mixed-language breadcrumbs preserve each segment language after filtering', () => {
+  const hierarchy = buildCategoryOverviewHierarchy([
+    { ...category('root', 'Сообщество', null), effectiveLocale: 'ru' },
+    { ...category('child', 'أدلة', 'root'), effectiveLocale: 'ar' },
+    category('leaf', 'Setup', 'child'),
+  ]);
+  const matching = filterCategoryOverviewHierarchy(hierarchy, 'أدلة / setup');
+  const leaf = matching[0].subcategories[0];
+  assert.equal(leaf.displayName, 'Сообщество / أدلة / Setup');
+  assert.deepEqual(leaf.displayPath, [
+    { name: 'Сообщество', effectiveLocale: 'ru' },
+    { name: 'أدلة', effectiveLocale: 'ar' },
+    { name: 'Setup', effectiveLocale: 'en' },
+  ]);
 });
 
 test('a missing parent and a malformed cycle cannot silently discard visible categories', () => {
@@ -58,5 +74,5 @@ test('a category no longer visible to the current viewer stops filtering the fee
   const section = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
   assert.match(section, /if \(!selectedCategoryId \|\| categoryPage\?\.key !== viewerKey\) return;/);
   assert.match(section, /categoryPage\.items\.some\(\(category\) => category\.id === selectedCategoryId\)/);
-  assert.match(section, /router\.replace\(indexHref\)/);
+  assert.match(section, /router\.replace\(searchIndexHref\)/);
 });

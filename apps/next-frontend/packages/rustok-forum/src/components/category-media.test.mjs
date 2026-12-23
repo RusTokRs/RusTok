@@ -117,6 +117,24 @@ test('category cards keep their image, long labels and counters within narrow la
   assert.match(rustSection, /min-w-0 \[overflow-wrap:anywhere\][^>]*>\{category.name\}/);
 });
 
+test('overview text isolates authored languages without assigning fallback text the content locale', () => {
+  const next = readFileSync(new URL('./category-overview.tsx', import.meta.url), 'utf8');
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/category_overview.rs', import.meta.url), 'utf8');
+  assert.match(next, /<bdi lang=\{category.effectiveLocale\} dir="auto">\{category.name\}/);
+  assert.match(next, /lang=\{description \? category.effectiveLocale : undefined\} dir=\{description \? "auto" : undefined\}/);
+  assert.match(next, /description \?\? forum\('noSectionDescription'\)/);
+  assert.match(next, /<bdi lang=\{segment.effectiveLocale\} dir="auto">\{segment.name\}/);
+  assert.match(leptos, /<bdi lang=title_lang dir="auto">\{category.name.clone\(\)\}/);
+  assert.match(leptos, /description.as_ref\(\).map\(\|_\| content_lang.clone\(\)\)/);
+  assert.match(leptos, /<p lang=description_lang dir=description_dir/);
+  assert.match(leptos, /<bdi lang=segment.effective_locale dir="auto">\{segment.name\}/);
+  for (const source of [next, leptos]) {
+    assert.match(source, /<bdi dir="ltr" class(?:Name)?="font-mono/);
+    assert.match(source, /inset-y-0 start-0/);
+    assert.match(source, /rtl:rotate-180/);
+  }
+});
+
 test('category overview counts use the interface locale in both storefronts', () => {
   const next = readFileSync(new URL('./category-overview.tsx', import.meta.url), 'utf8');
   const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/category_overview.rs', import.meta.url), 'utf8');

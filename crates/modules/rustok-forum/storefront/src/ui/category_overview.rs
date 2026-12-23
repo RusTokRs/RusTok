@@ -14,9 +14,25 @@ fn forum_storefront_content_lang(locale: &str) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CategoryPathSegment {
+    pub name: String,
+    pub effective_locale: String,
+}
+
+impl From<&ForumCategoryListItem> for CategoryPathSegment {
+    fn from(category: &ForumCategoryListItem) -> Self {
+        Self {
+            name: category.name.clone(),
+            effective_locale: forum_storefront_content_lang(&category.effective_locale),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CategoryHierarchyChild {
     pub category: ForumCategoryListItem,
     pub display_name: String,
+    pub display_path: Vec<CategoryPathSegment>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,7 +103,7 @@ fn build_category_group(
     let mut total_reply_count = i64::from(root.reply_count);
     collect_category_descendants(
         &root.id,
-        root.name.as_str(),
+        &[CategoryPathSegment::from(&root)],
         children_by_parent,
         visited,
         &mut subcategories,
@@ -104,7 +120,7 @@ fn build_category_group(
 
 fn collect_category_descendants(
     parent_id: &str,
-    parent_path: &str,
+    parent_path: &[CategoryPathSegment],
     children_by_parent: &HashMap<String, Vec<ForumCategoryListItem>>,
     visited: &mut HashSet<String>,
     output: &mut Vec<CategoryHierarchyChild>,
@@ -115,16 +131,23 @@ fn collect_category_descendants(
         if !visited.insert(child.id.clone()) {
             continue;
         }
-        let display_name = format!("{parent_path} / {}", child.name);
+        let mut display_path = parent_path.to_vec();
+        display_path.push(CategoryPathSegment::from(child));
+        let display_name = display_path
+            .iter()
+            .map(|segment| segment.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ");
         *total_topic_count = (*total_topic_count).saturating_add(i64::from(child.topic_count));
         *total_reply_count = (*total_reply_count).saturating_add(i64::from(child.reply_count));
         output.push(CategoryHierarchyChild {
             category: child.clone(),
-            display_name: display_name.clone(),
+            display_name,
+            display_path: display_path.clone(),
         });
         collect_category_descendants(
             child.id.as_str(),
-            display_name.as_str(),
+            &display_path,
             children_by_parent,
             visited,
             output,
@@ -311,12 +334,17 @@ pub fn CategoryOverview(
                                     category.name.chars().take(2).collect::<String>().to_uppercase()
                                 });
                                 let content_lang = forum_storefront_content_lang(category.effective_locale.as_str());
+                                let title_lang = content_lang.clone();
+                                let description = category.description.clone().filter(|value| !value.trim().is_empty());
+                                let description_lang = description.as_ref().map(|_| content_lang.clone());
+                                let description_dir = description.as_ref().map(|_| "auto");
+                                let description_text = description.unwrap_or_else(|| overview_locale.with_value(|locale| t(locale.as_deref(), "forum.categories.noDescription", "No description yet.")));
 
                                 view! {
                                     <div class="group relative flex min-w-0 flex-col justify-between overflow-hidden rounded-[1.75rem] border border-border bg-card p-4 shadow-sm transition hover:border-primary/40 hover:shadow-md sm:p-6">
-                                        <span class=format!("absolute inset-y-0 left-0 w-1.5 transition-all group-hover:w-2 {accent_class}")></span>
+                                        <span class=format!("absolute inset-y-0 start-0 w-1.5 transition-all group-hover:w-2 {accent_class}")></span>
 
-                                        <div class="pl-3">
+                                        <div class="ps-3">
                                             <ForumCategoryCover url=category.cover_url.clone() />
                                             <div class="flex flex-wrap items-start justify-between gap-3">
                                                 <div class="flex min-w-0 grow basis-40 items-start gap-3">
@@ -329,12 +357,12 @@ pub fn CategoryOverview(
                                                             on_select=on_select_category
                                                             class="text-start text-lg font-semibold text-card-foreground transition hover:text-primary [overflow-wrap:anywhere]"
                                                         >
-                                                            {category.name.clone()}
+                                                            <bdi lang=title_lang dir="auto">{category.name.clone()}</bdi>
                                                         </CategoryOverviewLink>
                                                         <div class="mt-0.5 flex items-center gap-2">
-                                                            <span class="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                                                            <bdi dir="ltr" class="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
                                                                 {format!("/{}", category.slug)}
-                                                            </span>
+                                                            </bdi>
                                                         </div>
                                                     </div>
                                                 </div>
@@ -345,12 +373,12 @@ pub fn CategoryOverview(
                                                     on_select=on_select_category
                                                     class="ms-auto max-w-full rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-muted [overflow-wrap:anywhere]"
                                                 >
-                                                    {overview_locale.with_value(|locale| t(locale.as_deref(), "forum.categories.overviewBrowse", "Browse"))} " →"
+                                                    {overview_locale.with_value(|locale| t(locale.as_deref(), "forum.categories.overviewBrowse", "Browse"))} " " <span aria-hidden="true" class="inline-block rtl:rotate-180">"→"</span>
                                                 </CategoryOverviewLink>
                                             </div>
 
-                                            <p class="mt-3 text-sm leading-6 text-muted-foreground line-clamp-2 [overflow-wrap:anywhere]">
-                                                {category.description.clone().unwrap_or_else(|| overview_locale.with_value(|locale| t(locale.as_deref(), "forum.categories.noDescription", "No description yet.")))}
+                                            <p lang=description_lang dir=description_dir class="mt-3 text-sm leading-6 text-muted-foreground line-clamp-2 [overflow-wrap:anywhere]">
+                                                {description_text}
                                             </p>
 
                                             {if !subcategories.is_empty() {
@@ -362,7 +390,7 @@ pub fn CategoryOverview(
                                                         <div class="flex flex-wrap gap-2">
                                                             {subcategories.into_iter().map(|sub| {
                                                                 let category = sub.category;
-                                                                let display_name = sub.display_name;
+                                                                let display_path = sub.display_path;
                                                                 let sub_id = category.id.clone();
                                                                 let sub_accent = css_hex_accent_class(category.color.as_deref());
                                                                 let href = category_href(&category.effective_locale, &category.slug)
@@ -378,7 +406,12 @@ pub fn CategoryOverview(
                                                                         <ForumCategoryImage url=category.image_url.clone()
                                                                             fallback=category.icon.clone().unwrap_or_else(|| category.name.chars().take(1).collect::<String>().to_uppercase())
                                                                             class=format!("h-5 w-5 rounded-full text-[10px] text-primary-foreground {sub_accent}") />
-                                                                        <span class="min-w-0 [overflow-wrap:anywhere]">{display_name}</span>
+                                                                        <span class="min-w-0 [overflow-wrap:anywhere]">
+                                                                            {display_path.into_iter().enumerate().map(|(index, segment)| view! {
+                                                                                {(index > 0).then_some(" / ")}
+                                                                                <bdi lang=segment.effective_locale dir="auto">{segment.name}</bdi>
+                                                                            }).collect_view()}
+                                                                        </span>
                                                                         <span class="shrink-0 text-[10px] text-muted-foreground">
                                                                             {category.topic_count}
                                                                         </span>
@@ -393,7 +426,7 @@ pub fn CategoryOverview(
                                             }}
                                         </div>
 
-                                        <div class="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pl-3 pt-4 text-xs font-medium text-muted-foreground">
+                                        <div class="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 ps-3 pt-4 text-xs font-medium text-muted-foreground">
                                             <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
                                                 <span class="flex items-center gap-1">
                                                     <span class="font-semibold text-foreground">{overview_locale.with_value(|locale| count_message(locale.as_deref(), "forum.categories.overviewTopicCount", "Topics: {count}", total_topics))}</span>
@@ -477,6 +510,26 @@ mod tests {
         assert_eq!(hierarchy[0].total_topic_count, 10);
         assert_eq!(hierarchy[0].total_reply_count, 14);
         assert_eq!(hierarchy[1].total_topic_count, 5);
+    }
+
+    #[test]
+    fn mixed_language_breadcrumbs_keep_each_segments_content_locale() {
+        let mut root = category("root", "Сообщество", None, 1, 2);
+        root.effective_locale = "ru".into();
+        let mut child = category("child", "أدلة", Some("root"), 2, 3);
+        child.effective_locale = "ar".into();
+        let leaf = category("leaf", "Setup", Some("child"), 3, 4);
+        let hierarchy = build_category_hierarchy(&[root, child, leaf]);
+        let matched = filter_category_hierarchy(&hierarchy, "أدلة / setup");
+        let path = &matched[0].subcategories[0];
+        assert_eq!(path.display_name, "Сообщество / أدلة / Setup");
+        assert_eq!(
+            path.display_path
+                .iter()
+                .map(|segment| (segment.name.as_str(), segment.effective_locale.as_str()))
+                .collect::<Vec<_>>(),
+            [("Сообщество", "ru"), ("أدلة", "ar"), ("Setup", "en")]
+        );
     }
 
     #[test]
