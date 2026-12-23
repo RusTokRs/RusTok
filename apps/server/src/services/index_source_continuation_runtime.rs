@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
     fmt,
     path::PathBuf,
     sync::Arc,
@@ -11,7 +12,10 @@ use rustok_secrets::{
     EnvResolver, ExposeSecret, MountedFileResolver, SecretAccessPolicy, SecretRef,
     SecretResolverRegistry,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize, Deserializer,
+    de::{MapAccess, Visitor},
+};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -31,11 +35,75 @@ const DEFAULT_LIFETIME_SECONDS: u64 = 5 * 60;
 const DEPLOYMENT_SECRET_SCOPE: Uuid = Uuid::from_u128(0);
 
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct IndexSourceContinuationKeyringConfig {
     active_key_id: String,
     #[serde(default = "default_lifetime_seconds")]
     lifetime_seconds: u64,
+    #[serde(deserialize_with = "deserialize_unique_key_references")]
     keys: BTreeMap<String, SecretRef>,
+}
+
+/// Do not allow JSON map deserialization to silently replace a duplicate key
+/// identifier. Rotation must have exactly one reference for each identifier.
+fn deserialize_unique_key_references<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, SecretRef>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Reference {
+        resolver: String,
+        key: String,
+    }
+
+    struct UniqueKeyReferences;
+    impl<'de> Visitor<'de> for UniqueKeyReferences {
+        type Value = BTreeMap<String, SecretRef>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a bounded map of unique continuation key references")
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: MapAccess<'de>,
+        {
+            let mut keys = BTreeMap::new();
+            while let Some((key_id, reference)) = map.next_entry::<String, Reference>()? {
+                if keys.len() >= MAX_KEYS || keys.contains_key(&key_id) {
+                    return Err(serde::de::Error::custom(
+                        "duplicate or excessive continuation keys",
+                    ));
+                }
+                keys.insert(
+                    key_id,
+                    SecretRef {
+                        resolver: reference.resolver,
+                        key: reference.key,
+                    },
+                );
+            }
+            Ok(keys)
+        }
+    }
+
+    deserializer.deserialize_map(UniqueKeyReferences)
+}
+
+fn parse_keyring_config(
+    raw: OsString,
+) -> Result<IndexSourceContinuationKeyringConfig, IndexSourceContinuationKeyringError> {
+    let raw = raw
+        .into_string()
+        .map_err(|_| IndexSourceContinuationKeyringError::InvalidConfiguration)?;
+    if raw.len() > MAX_CONFIG_BYTES {
+        return Err(IndexSourceContinuationKeyringError::InvalidConfiguration);
+    }
+    serde_json::from_str(&raw)
+        .map_err(|_| IndexSourceContinuationKeyringError::InvalidConfiguration)
 }
 
 fn default_lifetime_seconds() -> u64 {
@@ -72,12 +140,7 @@ impl IndexSourceContinuationKeyringRuntime {
         let Some(raw) = std::env::var_os(KEYRING_ENV) else {
             return Ok(None);
         };
-        let raw = raw.to_string_lossy();
-        if raw.len() > MAX_CONFIG_BYTES {
-            return Err(IndexSourceContinuationKeyringError::InvalidConfiguration);
-        }
-        let config = serde_json::from_str::<IndexSourceContinuationKeyringConfig>(raw.as_ref())
-            .map_err(|_| IndexSourceContinuationKeyringError::InvalidConfiguration)?;
+        let config = parse_keyring_config(raw)?;
         let secrets = local_secret_registry(&config)?;
         Self::from_config(config, secrets).map(Some)
     }
@@ -124,6 +187,11 @@ impl IndexSourceContinuationKeyringRuntime {
                 .map_err(|_| IndexSourceContinuationKeyringError::InvalidKeyMaterial)?;
             let key = <[u8; KEY_BYTES]>::try_from(decoded.as_slice())
                 .map_err(|_| IndexSourceContinuationKeyringError::InvalidKeyMaterial)?;
+            // Distinct secret references can still resolve to the same bytes.
+            // Reusing a retired key under a new ID defeats real key rotation.
+            if material.values().any(|previous| previous == &key) {
+                return Err(IndexSourceContinuationKeyringError::InvalidKeyMaterial);
+            }
             material.insert(key_id.clone(), key);
         }
         rustok_index::IndexSourceContinuationCodec::new(self.active_key_id.clone(), material)
@@ -342,6 +410,47 @@ mod tests {
         )
         .unwrap();
 
+        assert!(matches!(
+            runtime.resolve_codec().await,
+            Err(IndexSourceContinuationKeyringError::InvalidKeyMaterial)
+        ));
+    }
+
+    #[test]
+    fn keyring_config_rejects_duplicate_json_ids_and_unknown_fields() {
+        let valid = r#"{"active_key_id":"current","keys":{"current":{"resolver":"env","key":"CURRENT"},"old":{"resolver":"env","key":"OLD"}}}"#;
+        let config = parse_keyring_config(valid.into()).unwrap();
+        assert_eq!(config.keys.len(), 2);
+        for document in [
+            r#"{"active_key_id":"current","keys":{"current":{"resolver":"env","key":"CURRENT"},"current":{"resolver":"env","key":"OTHER"}}}"#,
+            r#"{"active_key_id":"current","keys":{"current":{"resolver":"env","key":"CURRENT","typo":"ignored"}}}"#,
+            r#"{"active_key_id":"current","keys":{"current":{"resolver":"env","key":"CURRENT"}},"lifetime_second":1}"#,
+        ] {
+            assert!(matches!(
+                parse_keyring_config(document.into()),
+                Err(IndexSourceContinuationKeyringError::InvalidConfiguration)
+            ));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keyring_config_rejects_non_utf8_bytes() {
+        use std::os::unix::ffi::OsStringExt;
+        let raw = OsString::from_vec(vec![0xff]);
+        assert!(matches!(
+            parse_keyring_config(raw),
+            Err(IndexSourceContinuationKeyringError::InvalidConfiguration)
+        ));
+    }
+
+    #[tokio::test]
+    async fn different_key_references_must_not_resolve_to_the_same_material() {
+        let runtime = IndexSourceContinuationKeyringRuntime::from_config(
+            config("current", &[("current", "current-key"), ("old", "old-key")]),
+            registry(&[("current-key", [7; KEY_BYTES]), ("old-key", [7; KEY_BYTES])]),
+        )
+        .unwrap();
         assert!(matches!(
             runtime.resolve_codec().await,
             Err(IndexSourceContinuationKeyringError::InvalidKeyMaterial)

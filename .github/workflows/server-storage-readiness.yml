@@ -13,6 +13,7 @@ on:
       - "apps/server/src/services/marketplace_catalog_cache_base.rs"
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/services/index_source_continuation_runtime.rs"
       - "apps/server/src/services/product_catalog_deployment.rs"
       - "apps/server/src/services/profile_media_public_image_deployment.rs"
       - "apps/server/src/services/effective_module_policy.rs"
@@ -39,6 +40,7 @@ on:
       - "apps/server/src/services/marketplace_catalog_cache_base.rs"
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/services/index_source_continuation_runtime.rs"
       - "apps/server/src/services/product_catalog_deployment.rs"
       - "apps/server/src/services/profile_media_public_image_deployment.rs"
       - "apps/server/src/services/effective_module_policy.rs"
@@ -115,3 +117,9 @@ jobs:
         run: |
           cargo test --locked -p rustok-server --no-default-features --lib 'services::product_catalog_deployment::tests'
           cargo test --locked -p rustok-server --no-default-features --lib 'services::profile_media_public_image_deployment::tests'
+      - name: Test Index continuation key rotation admission
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::index_replay_runtime_composition::source_continuation_runtime::tests' | tee "$RUNNER_TEMP/index-continuation-test.log"
+          grep -F 'test services::index_replay_runtime_composition::source_continuation_runtime::tests::keyring_config_rejects_duplicate_json_ids_and_unknown_fields ... ok' "$RUNNER_TEMP/index-continuation-test.log"
+          grep -F 'test services::index_replay_runtime_composition::source_continuation_runtime::tests::different_key_references_must_not_resolve_to_the_same_material ... ok' "$RUNNER_TEMP/index-continuation-test.log"
