@@ -19,6 +19,7 @@ export type AuthSession = {
   token: string;
   tenant: string;
   expiresAt?: number;
+  invalid?: boolean;
 };
 
 const REFRESH_SAFETY_WINDOW_SECS = 60;
@@ -47,29 +48,63 @@ export function mapAuthError(status: number, isLogin: boolean): AuthError {
   return { type: "http", status };
 }
 
-export function getCookieValue(name: string, cookieSource?: string) {
-  const source = cookieSource ?? document.cookie;
-  const prefix = `${name}=`;
-  const pair = source
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(prefix));
+// The Auth owner caps complete access JWTs at 16 KiB. Browser cookies are
+// normally smaller; bound legacy observations before forwarding or decoding.
+export const MAX_AUTH_JWT_BYTES = 16 * 1024;
 
-  if (!pair) {
-    return undefined;
+function readCookie(name: string, source: string): { value: string; invalid: boolean } {
+  const values: string[] = [];
+  for (const pair of source.split(";")) {
+    const separator = pair.indexOf("=");
+    const key = (separator < 0 ? pair : pair.slice(0, separator)).trim();
+    if (key !== name) continue;
+    if (separator < 0) return { value: "", invalid: true };
+    values.push(pair.slice(separator + 1).trim());
+    if (values.length > 1) return { value: "", invalid: true };
   }
-
-  const encodedValue = pair.slice(prefix.length);
+  if (!values.length) return { value: "", invalid: false };
   try {
-    return decodeURIComponent(encodedValue);
+    return { value: decodeURIComponent(values[0]), invalid: false };
   } catch {
-    return undefined;
+    return { value: "", invalid: true };
   }
 }
 
+export function getCookieValue(name: string, cookieSource?: string) {
+  const cookie = readCookie(name, cookieSource ?? document.cookie);
+  return cookie.invalid || !cookie.value ? undefined : cookie.value;
+}
+
+function validTenant(value: string): boolean {
+  return value.length > 0 && value.length <= 253 && /^[A-Za-z0-9_-]+$/.test(value);
+}
+
 export function getClientAuth(cookieSource?: string): AuthSession {
-  return {
-    token: getCookieValue(ADMIN_TOKEN_KEY, cookieSource) ?? "",
-    tenant: getCookieValue(ADMIN_TENANT_KEY, cookieSource) ?? "",
-  };
+  // Read one immutable cookie snapshot, never select a duplicate by order.
+  const source = cookieSource ?? document.cookie;
+  const token = readCookie(ADMIN_TOKEN_KEY, source);
+  const tenant = readCookie(ADMIN_TENANT_KEY, source);
+  if (
+    token.invalid || tenant.invalid ||
+    token.value.length > MAX_AUTH_JWT_BYTES ||
+    /[^\x21-\x7e]|,/.test(token.value) ||
+    (tenant.value !== "" && !validTenant(tenant.value)) ||
+    (token.value !== "" && tenant.value === "")
+  ) {
+    return { token: "", tenant: "", invalid: true };
+  }
+  return { token: token.value, tenant: tenant.value };
+}
+
+/** The browser cookie is only a projection; the host supplies the tenant. */
+export function admitStorefrontSession(session: AuthSession | null, tenantSlug: string | null): boolean {
+  if (!session || session.invalid || !tenantSlug || !validTenant(tenantSlug)) return false;
+  return (!session.tenant || session.tenant === tenantSlug) &&
+    (!session.token || session.tenant === tenantSlug);
+}
+
+/** Guest and refused observations both carry no bearer to the backend. */
+export function storefrontAccessToken(cookieSource: string, tenantSlug: string | null): string | undefined {
+  const session = getClientAuth(cookieSource);
+  return admitStorefrontSession(session, tenantSlug) ? session.token || undefined : undefined;
 }

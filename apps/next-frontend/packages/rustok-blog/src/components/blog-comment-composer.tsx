@@ -4,9 +4,7 @@ import { Button } from '@/shared/ui/base/button';
 import { CommentComposer } from '@rustok/comments-frontend';
 import type { RichTextDocument } from '@rustok/richtext';
 import { useTranslations } from '@rustok/next-fluent';
-import { useEffect, useState } from 'react';
-
-import { getClientAuth, type AuthSession } from '@/shared/lib/auth';
+import { useStorefrontAuth } from '@/shared/lib/auth-session';
 import { storefrontGraphql } from '@/shared/lib/graphql';
 import { createBlogComment } from '../api/posts';
 
@@ -30,23 +28,24 @@ export function BlogCommentComposer({
   onCommentSubmitted?: () => void;
 }) {
   const t = useTranslations('Comments.composer');
-  const [auth, setAuth] = useState<AuthSession | null>(null);
-  useEffect(() => setAuth(getClientAuth()), []);
+  const auth = useStorefrontAuth();
+  const scopedToken = auth.ready && tenantSlug === auth.tenantSlug ? auth.token : null;
+  const submissionScope = `${tenantId}:${tenantSlug}:${postId}:${contentLocale}:${parentCommentId ?? 'root'}`;
 
   async function submit(content: RichTextDocument, commandId: string) {
-    if (!auth?.token) throw new Error(t('signInRequired'));
+    if (!scopedToken || !auth.isCurrent()) throw new Error(t('signInRequired'));
     await createBlogComment(
       storefrontGraphql,
       tenantId,
       tenantSlug,
-      auth.token,
+      scopedToken,
       postId,
       contentLocale,
       content,
       commandId,
       parentCommentId
     );
-    if (onCommentSubmitted) {
+    if (auth.isCurrent() && onCommentSubmitted) {
       onCommentSubmitted();
     }
   }
@@ -68,9 +67,10 @@ export function BlogCommentComposer({
         </div>
       )}
       <CommentComposer
+        key={JSON.stringify([submissionScope, scopedToken])}
         contentLocale={contentLocale}
-        canSubmit={Boolean(auth?.token)}
-        submissionScope={`${tenantId}:${tenantSlug}:${postId}:${contentLocale}:${parentCommentId ?? 'root'}`}
+        canSubmit={Boolean(scopedToken)}
+        submissionScope={submissionScope}
         onSubmit={submit}
       />
     </div>

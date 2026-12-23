@@ -1,9 +1,8 @@
-import { cookies } from 'next/headers';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { forumCategoryHref, forumFeedTabHref, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId, resolveStorefrontCategoryRoute } from '@rustok/forum-frontend';
 import { renderForumIndex } from '@/features/section-home/forum-index';
 import { getStorefrontTenantId, getStorefrontTenantSlug } from '@/shared/api/modules';
-import { ADMIN_TENANT_KEY, ADMIN_TOKEN_KEY } from '@/shared/lib/auth';
+import { readStorefrontAccessToken } from '@/shared/lib/auth.server';
 import { storefrontGraphql } from '@/shared/lib/graphql.server';
 import { cleanStorefrontHref } from '@/shared/locale/public-path';
 import { readStorefrontLocaleMode } from '@/shared/locale/read-storefront-mode';
@@ -19,10 +18,7 @@ export default async function ForumCategoryPage({ params, searchParams }: {
   const query = normalizeForumSearch(typeof search === 'string' ? search : undefined);
   const activeTab = normalizeForumFeedTab(typeof tab === 'string' ? tab : undefined);
   const tenantSlug = getStorefrontTenantSlug();
-  const jar = await cookies();
-  const token = !tenantSlug || (jar.get(ADMIN_TENANT_KEY)?.value ?? 'demo') === tenantSlug
-    ? jar.get(ADMIN_TOKEN_KEY)?.value
-    : undefined;
+  const token = await readStorefrontAccessToken(tenantSlug);
   const decision = await resolveStorefrontCategoryRoute({
     tenantId: getStorefrontTenantId() ?? undefined,
     tenantSlug: tenantSlug ?? undefined,

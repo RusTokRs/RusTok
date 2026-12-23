@@ -27,6 +27,7 @@ import {
   PROFILE_AVATAR_MUTATION,
   PROFILE_AVATAR_CHOICES_QUERY,
   acceptsProfileAvatarFile,
+  uploadProfileAvatarImage,
 } from "./api.ts";
 
 test("getProfileInitials handles various displayName and handle formats", () => {
@@ -220,4 +221,29 @@ test("avatar upload accepts only small supported image files", () => {
   assert.equal(acceptsProfileAvatarFile(file(0, "image/png")), false);
   assert.equal(acceptsProfileAvatarFile(file(512 * 1024 + 1, "image/webp")), false);
   assert.equal(acceptsProfileAvatarFile(file(10, "image/svg+xml")), false);
+});
+
+
+test("avatar upload preserves the admitted Web host without overriding bearer or tenant", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url.href, "https://api.example.test/api/media/profile-images");
+      assert.equal(options.headers.get("authorization"), "Bearer intended-token");
+      assert.equal(options.headers.get("x-tenant-slug"), "shop");
+      assert.equal(options.headers.get("x-rustok-required-web-host"), "shop.example.test");
+      assert.equal(options.redirect, "error");
+      return new Response(JSON.stringify({
+        id: "11111111-1111-4111-8111-111111111111", original_name: "avatar.png"
+      }), { status: 201 });
+    };
+    const file = new File(["image"], "avatar.png", { type: "image/png" });
+    const uploaded = await uploadProfileAvatarImage("https://api.example.test", "intended-token", "shop", file, {
+      "authorization": "wrong", "x-tenant-slug": "other",
+      "x-rustok-required-web-host": "shop.example.test"
+    });
+    assert.equal(uploaded.id, "11111111-1111-4111-8111-111111111111");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

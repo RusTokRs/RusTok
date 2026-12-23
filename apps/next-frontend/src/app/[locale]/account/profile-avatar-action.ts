@@ -10,7 +10,6 @@
 
 'use server';
 
-import { cookies } from 'next/headers';
 import {
   acceptsProfileAvatarFile,
   fetchProfileAvatarSettings,
@@ -22,9 +21,11 @@ import {
   type ProfileAvatarSettings
 } from '@rustok/profiles-frontend';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
-import { ADMIN_TOKEN_KEY } from '@/shared/lib/auth';
+import { readStorefrontAccessToken } from '@/shared/lib/auth.server';
 import { defaultGraphqlBaseUrl } from '@/shared/lib/graphql';
 import { storefrontGraphql } from '@/shared/lib/graphql.server';
+import { readStorefrontWebBinding } from '@/shared/storefront/web-binding.server';
+import { storefrontWebHeaders } from '@/shared/storefront/web-binding';
 
 export async function saveAccountProfileAvatar(
   expected: Pick<ProfileAvatarSettings, 'userId' | 'tenantId'>,
@@ -37,8 +38,8 @@ export async function saveAccountProfileAvatar(
     return { kind: 'invalid' };
   }
 
-  const token = (await cookies()).get(ADMIN_TOKEN_KEY)?.value;
   const tenant = getStorefrontTenantSlug();
+  const token = await readStorefrontAccessToken(tenant);
   if (!token || !tenant) return { kind: 'failed' };
 
   try {
@@ -60,8 +61,8 @@ export async function uploadAccountProfileAvatar(
     return { kind: 'invalid' };
   }
 
-  const token = (await cookies()).get(ADMIN_TOKEN_KEY)?.value;
   const tenant = getStorefrontTenantSlug();
+  const token = await readStorefrontAccessToken(tenant);
   if (!token || !tenant) return { kind: 'failed' };
 
   try {
@@ -69,7 +70,13 @@ export async function uploadAccountProfileAvatar(
     if (!current || current.userId !== expected.userId || current.tenantId !== expected.tenantId) {
       return { kind: 'failed' };
     }
-    const item = await uploadProfileAvatarImage(defaultGraphqlBaseUrl(), token, tenant, file);
+    const binding = await readStorefrontWebBinding();
+    if (binding && binding.tenant !== tenant) return { kind: 'failed' };
+    const item = await uploadProfileAvatarImage(
+      binding?.apiOrigin ?? defaultGraphqlBaseUrl(),
+      token, tenant, file,
+      binding ? storefrontWebHeaders(binding) : {}
+    );
     return { kind: 'uploaded', item };
   } catch {
     return { kind: 'failed' };

@@ -4,8 +4,7 @@ import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { getSectionIndexHref } from "@/features/section-home/routes";
 import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
-import { cookies } from 'next/headers';
-import { ADMIN_TENANT_KEY, ADMIN_TOKEN_KEY } from '@/shared/lib/auth';
+import { readStorefrontAccessToken } from '@/shared/lib/auth.server';
 
 import {
   TopicDetailView,
@@ -132,11 +131,7 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
   };
   const tenantSlug = getStorefrontTenantSlug();
   const tenantId = getStorefrontTenantId();
-  const cookieStore = await cookies();
-  const cookieTenant = cookieStore.get(ADMIN_TENANT_KEY)?.value ?? 'demo';
-  const token = !tenantSlug || cookieTenant === tenantSlug
-    ? cookieStore.get(ADMIN_TOKEN_KEY)?.value
-    : undefined;
+  const token = await readStorefrontAccessToken(tenantSlug);
 
   const { topicId, shouldRedirectTo } = await resolveTopicId(
     locale,

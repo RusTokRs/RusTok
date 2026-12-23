@@ -15,7 +15,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { getClientAuth, type AuthSession } from "@rustok/ui-auth/browser";
+import { admitStorefrontSession, getClientAuth, type AuthSession } from "@rustok/ui-auth/browser";
 
 const PENDING = "pending";
 const UNAVAILABLE = "unavailable";
@@ -48,16 +48,6 @@ function subscribe(onChange: () => void) {
     document.removeEventListener("visibilitychange", onChange);
     window.clearInterval(timer);
   };
-}
-
-// Admission is host-bound. An orphaned bearer is not an anonymous session,
-// and no browser value may supply a missing request tenant.
-function admitStorefrontSession(session: AuthSession | null, tenantSlug: string | null): boolean {
-  if (!session || !tenantSlug || tenantSlug.trim() !== tenantSlug || !tenantSlug.trim()) {
-    return false;
-  }
-  return (!session.tenant || session.tenant === tenantSlug) &&
-    (!session.token || session.tenant === tenantSlug);
 }
 
 type StorefrontAuth = {
