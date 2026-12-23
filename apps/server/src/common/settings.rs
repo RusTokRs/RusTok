@@ -554,6 +554,7 @@ pub enum TenantSettingsError {
     },
     InvalidHeaderName(String),
     ChannelSelectorHeaderReserved(String),
+    InvalidDefaultTenantId,
     MissingSubdomainBaseDomain,
     FallbackRequiresDevelopmentProfile,
     FallbackRequiresHeaderMode,
@@ -573,6 +574,9 @@ impl std::fmt::Display for TenantSettingsError {
             Self::ChannelSelectorHeaderReserved(value) => write!(
                 formatter,
                 "rustok.tenant.header_name `{value}` is reserved for Channel selection, not Tenant routing"
+            ),
+            Self::InvalidDefaultTenantId => formatter.write_str(
+                "rustok.tenant.default_id must not be nil when used for tenant resolution",
             ),
             Self::MissingSubdomainBaseDomain => formatter.write_str(
                 "rustok.tenant.base_domains must contain at least one domain when resolution=subdomain",
@@ -607,6 +611,13 @@ impl TenantSettings {
             && self.profile != TenantRuntimeProfile::Development
         {
             return Err(TenantSettingsError::FallbackRequiresDevelopmentProfile);
+        }
+
+        if (self.profile == TenantRuntimeProfile::SingleTenant
+            || self.fallback_mode == TenantFallbackMode::DefaultTenant)
+            && self.default_id.is_nil()
+        {
+            return Err(TenantSettingsError::InvalidDefaultTenantId);
         }
 
         if self.profile == TenantRuntimeProfile::SingleTenant {
@@ -3152,6 +3163,25 @@ mod tests {
                 "profile": "single_tenant", "enabled": null
             }))
             .is_err()
+        );
+    }
+
+    #[test]
+    fn tenant_policy_rejects_nil_default_when_it_is_routing_authority() {
+        let mut settings = TenantSettings::default();
+        settings.default_id = Uuid::nil();
+        // Strict request-derived routing never selects this unused value.
+        assert!(settings.validate().is_ok());
+        settings.profile = TenantRuntimeProfile::SingleTenant;
+        assert_eq!(
+            settings.validate(),
+            Err(TenantSettingsError::InvalidDefaultTenantId)
+        );
+        settings.profile = TenantRuntimeProfile::Development;
+        settings.fallback_mode = TenantFallbackMode::DefaultTenant;
+        assert_eq!(
+            settings.validate(),
+            Err(TenantSettingsError::InvalidDefaultTenantId)
         );
     }
 
