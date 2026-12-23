@@ -1,6 +1,6 @@
-//! Narrow manual buffering evidence: a metadata preflight is not a limit on
-//! bytes accumulated later. Deliberately leave other reader/loop shapes open.
-use super::{conditional_statement, path_matches, strip_parens};
+//! Narrow manual buffering evidence: a metadata or HTTP length preflight is
+//! not a limit on bytes accumulated later. Other reader/loop shapes stay open.
+use super::{conditional_statement, path_matches, plain_binding, strip_parens};
 use syn::spanned::Spanned;
 use syn::{BinOp, Block, Expr, ExprCall, ExprMethodCall, Ident, Pat, RangeLimits, Stmt, UnOp};
 
@@ -66,6 +66,98 @@ fn expr(statement: &Stmt) -> Option<&Expr> {
         return None;
     };
     Some(strip_parens(expression))
+}
+
+// A Content-Length hint does not enforce the budget for chunked or otherwise
+// unknown-length response bodies. Require the preflight and full-body read at
+// the beginning of one root, on the same explicitly typed response parameter.
+// This excludes intervening changes of identity and independent execution roots.
+pub(super) fn http_length_preflight(signature: &syn::Signature, block: &Block) -> Option<usize> {
+    signature.asyncness?;
+    let [guard, read, ..] = block.stmts.as_slice() else {
+        return None;
+    };
+    if [guard, read].into_iter().any(conditional_statement) {
+        return None;
+    }
+    let Some(Expr::If(guard)) = expr(guard) else {
+        return None;
+    };
+    if guard.else_branch.is_some()
+        || !matches!(
+            guard.then_branch.stmts.as_slice(),
+            [Stmt::Expr(Expr::Return(_), _)]
+        )
+    {
+        return None;
+    }
+    let response = http_length_predicate(&guard.cond)?;
+    if !signature.inputs.iter().any(|argument| {
+        matches!(argument, syn::FnArg::Typed(argument)
+            if plain_binding(&argument.pat) == Some(response)
+                && matches!(&*argument.ty, syn::Type::Path(path)
+                    if path.qself.is_none() && path_matches(&path.path, &["reqwest::Response"])))
+    }) {
+        return None;
+    }
+    let (_, value) = local(read)?;
+    let call = awaited_method(value)?;
+    ((call.method == "bytes" || call.method == "text" || call.method == "json")
+        && (call.method == "json" || call.turbofish.is_none())
+        && call.args.is_empty()
+        && ident(&call.receiver) == Some(response))
+    .then_some(call.method.span().start().line)
+}
+
+fn http_length_predicate(expression: &Expr) -> Option<&Ident> {
+    let predicate = method(expression)?;
+    if predicate.method != "is_some_and"
+        || predicate.args.len() != 1
+        || predicate.turbofish.is_some()
+    {
+        return None;
+    }
+    let length_call = method(&predicate.receiver)?;
+    if length_call.method != "content_length"
+        || !length_call.args.is_empty()
+        || length_call.turbofish.is_some()
+    {
+        return None;
+    }
+    let Expr::Closure(closure) = strip_parens(predicate.args.first()?) else {
+        return None;
+    };
+    if closure.inputs.len() != 1 {
+        return None;
+    }
+    let length = plain_binding(closure.inputs.first()?)?;
+    let Expr::Binary(comparison) = strip_parens(&closure.body) else {
+        return None;
+    };
+    if !matches!(comparison.op, BinOp::Gt(_))
+        || ident(&comparison.left) != Some(length)
+        || !plain_length_limit(length, &comparison.right)
+    {
+        return None;
+    }
+    ident(&length_call.receiver)
+}
+
+fn plain_length_limit(length: &Ident, limit: &Expr) -> bool {
+    let limit = match strip_parens(limit) {
+        Expr::Cast(cast)
+            if matches!(&*cast.ty, syn::Type::Path(path)
+            if path.qself.is_none() && path.path.is_ident("u64")) =>
+        {
+            strip_parens(&cast.expr)
+        }
+        value => value,
+    };
+    match limit {
+        Expr::Lit(value) => matches!(&value.lit, syn::Lit::Int(_)),
+        Expr::Path(path) => path.qself.is_none() && path.path.get_ident() != Some(length),
+        _ => false,
+    }
 }
 
 fn chunk_slice(expression: &Expr, buffer: &Ident, count: &Ident) -> bool {

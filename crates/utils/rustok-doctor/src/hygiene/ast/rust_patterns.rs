@@ -298,6 +298,19 @@ impl RustPatternVisitor<'_> {
         );
     }
 
+    fn check_http_length_preflight(&mut self, signature: &syn::Signature, block: &syn::Block) {
+        if let Some(line) = stream_limits::http_length_preflight(signature, block) {
+            self.add(
+                line,
+                RUST_HTTP_FULL_BODY_BUFFER,
+                "HTTP Content-Length Preflight Before Whole-Body Read",
+                Severity::Medium,
+                "A Content-Length size check precedes a whole-body read of the same explicitly typed reqwest response. An unknown body length passes the preflight; bytes, text or json may accumulate the entire body before a later check.",
+                "Enforce the byte budget while streaming chunks, or establish an independent enforceable response size limit. Preserve status, decoding and error semantics.",
+            );
+        }
+    }
+
     fn report_full_stream_buffer(&mut self, line: usize) {
         self.add(
             line,
@@ -616,6 +629,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.loop_depth = 0;
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
+        self.check_http_length_preflight(&item.sig, &item.block);
         if item.attrs.is_empty() {
             self.check_logic_forwarding(&item.sig, &item.block);
         }
@@ -704,6 +718,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.loop_depth = 0;
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
+        self.check_http_length_preflight(&item.sig, &item.block);
         if item.attrs.is_empty() {
             self.check_logic_forwarding(&item.sig, &item.block);
         }
@@ -1193,6 +1208,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.async_context = item.sig.asyncness.is_some();
         if let Some(block) = &item.default {
             self.check_async_mutex(&item.sig, block);
+            self.check_http_length_preflight(&item.sig, block);
         }
         let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
             active: true,

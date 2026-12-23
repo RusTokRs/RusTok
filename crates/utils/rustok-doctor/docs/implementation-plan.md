@@ -186,6 +186,47 @@ relocated from discovery plus one on the new index record reader. The CLI
 boundary still returns contextual string errors; no error is suppressed.
 Actual package acceptance remains separate; no manual full CI was dispatched.
 
+### HTTP response length is not a read budget — 2026-12-23
+
+Continued maintenance on PR #4925 head `f4d6b5fe371701e28a087631ff5b46ddf3868f40`
+from main `846a2a192094dbe668d5dedd2ed64cdb24a85230`. A real missed source
+review candidate is `crates/utils/rustok-secrets/src/remote.rs:417`:
+`read_bounded_json` checks a 1 MiB limit using `content_length().is_some_and`
+and then fully materializes `response.bytes().await`; its post-read length
+guard cannot limit materialization when the header length is unknown.
+Old Doctor produced zero selected-rule findings; the existing advisory
+`P-RUST-HTTP-FULL-BODY-BUFFER` now produces one, at the body read.
+
+Typed reduced replay with pinned Rust/Clippy 1.100.1, reqwest 0.13.5 and
+Tokio 1.54.1, local loopback HTTP/1.1 chunked body (256 × 16 KiB chunks,
+no Content-Length): reqwest reported `None`; the preflight allowed all
+4,194,304 bytes to be materialized. A chunked reader checking accumulated
+bytes before append retained 1,048,576 bytes and rejected the next 16,384
+byte chunk. These are observed body/accumulator lengths, not RSS, network
+throughput or production exploit/latency claims. Clippy all/pedantic/nursery
+on the typed reduced probe emitted no warnings. The original owner code was
+not changed. Review independently established response limits at the owner.
+
+The other four actual Content-Length preflight examples found in scoped
+non-Product Rust search (Automation HTTP, Stripe provider, module capability
+HTTP, server marketplace registry cache) stream with running byte checks;
+all four stay at zero selected-rule findings and zero parse failures. The
+new shape requires an explicitly spelled reqwest Response parameter in
+an async root, initial returning `is_some_and` upper-bound guard, adjacent
+awaited whole-body read into a local (with optional map_err before `?`).
+No broad stored-response or alias inference, no new ID. The regression
+fixture formerly found zero of three free/method/default-trait positives;
+now finds all three, with streaming, different receiver, custom type,
+intervening shadow and test-context controls clean. This disproves the
+miss on the actual source but does not establish a general absence of
+response resource bounds. Do not repeat the same five-site search absent
+new source evidence. Two targeted hygiene tests, strict Doctor Clippy, fmt
+and staged remediation/dependency checks passed. Strict comparison against
+`f4d6b5fe` scanned three Rust files, omitted one baseline finding, found
+zero new findings and zero AST failures, returned exit 0 with identical
+JSON at worker settings 1/4. No Product edits, manual full CI or dependency
+changes.
+
 ### Plan status and release boundary
 
 | Phase | Current status |

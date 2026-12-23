@@ -3937,6 +3937,85 @@ async fn fixture() -> u32 { 42 }
 }
 
 #[test]
+fn http_response_length_preflight_is_not_a_streaming_budget() {
+    let source = r#"
+const LIMIT: usize = 1024 * 1024;
+async fn read(response: reqwest::Response) -> Result<Bytes, Error> {
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) {
+        return Err(Error::TooLarge);
+    }
+    let full_bytes = response.bytes().await.map_err(convert)?;
+    if full_bytes.len() > LIMIT { return Err(Error::TooLarge); }
+    Ok(full_bytes)
+}
+struct Owner;
+impl Owner {
+    async fn read(&self, reply: ::reqwest::Response, max: u64) -> Result<String, Error> {
+        if reply.content_length().is_some_and(|length| length > max) { return Err(Error::TooLarge); }
+        let full_text = reply.text().await?;
+        Ok(full_text)
+    }
+}
+trait OwnerContract {
+    async fn read(reply: reqwest::Response) -> Result<Payload, Error> {
+        if reply.content_length().is_some_and(|length| length > 1024) { return Err(Error::TooLarge); }
+        let full_json = reply.json::<Payload>().await?;
+        Ok(full_json)
+    }
+}
+async fn buffered(mut response: reqwest::Response) -> Result<Vec<u8>, Error> {
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) { return Err(Error::TooLarge); }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if bytes.len().saturating_add(chunk.len()) > LIMIT { return Err(Error::TooLarge); }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+async fn other_type(response: custom::Response) -> Result<Bytes, Error> {
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) { return Err(Error::TooLarge); }
+    let custom = response.bytes().await?;
+    Ok(custom)
+}
+async fn different_response(first: reqwest::Response, second: reqwest::Response) -> Result<Bytes, Error> {
+    if first.content_length().is_some_and(|length| length > LIMIT as u64) { return Err(Error::TooLarge); }
+    let unrelated = second.bytes().await?;
+    Ok(unrelated)
+}
+async fn shadowed(response: reqwest::Response) -> Result<Bytes, Error> {
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) { return Err(Error::TooLarge); }
+    let response = bounded(response);
+    let custom = response.bytes().await?;
+    Ok(custom)
+}
+async fn ignored_length(response: reqwest::Response) -> Result<Bytes, Error> {
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) { log(); }
+    let custom = response.bytes().await?;
+    Ok(custom)
+}
+#[cfg(test)]
+async fn fixture(response: reqwest::Response) -> Result<Bytes, Error> {
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) { return Err(Error::TooLarge); }
+    let custom = response.bytes().await?;
+    Ok(custom)
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/http_limits.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-HTTP-FULL-BODY-BUFFER")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.trim_start().starts_with("let full_"))
+        .map(|(line, _)| line + 1)
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn ast_rust_engineering_reviews_stream_limits_and_repeated_io() {
     let source = r#"
 async fn fetch() {

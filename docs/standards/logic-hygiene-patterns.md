@@ -5026,6 +5026,7 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
 
 - **Category:** Resource bounds. **Failure:** fully consuming an untrusted response with bytes, text or json can accumulate excessive memory.
 - **Canonical review:** enforce a response-byte budget while streaming unless an independent enforceable bound exists. Retain bounded full-body reads when appropriate.
+- **Header preflight evidence:** in an async function or method, an initial returning `response.content_length().is_some_and(|length| length > limit)` guard on an explicitly typed `reqwest::Response` parameter does not bound the immediately following awaited `bytes`, `text` or `json` whole-body read. An absent length bypasses the guard; an after-read length check cannot prevent materialization. This narrow syntactic review does not resolve aliases, intervening operations or external size limits. Bounded chunk/stream accumulation is not a match.
 
 ### P-RUST-IO-ERROR-DISCARDED — Preserve filesystem error classification
 
@@ -6009,7 +6010,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-FLUSH-IN-LOOP: detects qualified std::io::Write::flush and Tokio AsyncWriteExt::flush in repeated loop regions. Receiver types, batching and protocol contracts remain unresolved.
 - P-RUST-UNBUFFERED-FILE-BYTES: detects std::io::Read::bytes(std::fs::File::open(...)?) and the corresponding immediate method call. Buffered and stored readers are excluded.
 - P-RUST-INTERVAL-RECREATED-IN-LOOP: detects qualified Tokio interval and interval_at constructors in repeated loop regions, not existing timer ticks.
-- P-RUST-HTTP-FULL-BODY-BUFFER: detects immediate bytes/text/json calls on direct reqwest::get(...).await? responses. No claim is made about actual body size or external limits; stored responses and streaming are excluded.
+- P-RUST-HTTP-FULL-BODY-BUFFER: detects immediate bytes/text/json calls on direct reqwest::get(...).await? responses and the typed initial Content-Length preflight / adjacent awaited whole-body read described above. General stored responses, unresolved aliases, other predicates and streaming are excluded; no actual body size or independent external limit is inferred.
 - P-CLIENT-PER-REQUEST additionally recognizes qualified reqwest async/blocking Client::builder() and convenience get calls inside repeated loop regions as advisory AST findings, without proving a builder produces a client or a request executes.
 
 - P-RUST-CONSTANT-ASYNC-FUNCTION: detects attribute-free private free async functions with no arguments or generic parameters and a literal/unit-only tail. Public, attributed, opaque-return and trait contracts are excluded.
