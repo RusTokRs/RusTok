@@ -41,6 +41,15 @@ async function submitHarness(mode, transport) {
   const { compileFunction } = await import('node:vm');
   const start = composer.indexOf('  async function handleSubmit(');
   const end = composer.indexOf('\n\n  return (', start);
+  // The submit handler now uses the production tag parser. Load that exact
+  // function rather than stubbing it or importing Next-only package aliases.
+  const draftStorage = readFileSync(new URL('../context/draft-storage.ts', import.meta.url), 'utf8');
+  const parserStart = draftStorage.indexOf('export function parseComposerTags(');
+  const parserEnd = draftStorage.indexOf('\n}', parserStart);
+  assert.ok(parserStart >= 0 && parserEnd > parserStart);
+  const parseComposerTags = compileFunction(
+    `${stripTypeScriptTypes(draftStorage.slice(parserStart, parserEnd + 2).replace(/^export /, ''))}\nreturn parseComposerTags;`,
+  )();
   const posts = [],
     resets = [],
     errors = [];
@@ -51,6 +60,7 @@ async function submitHarness(mode, transport) {
       mode,
       isSubmitting: false,
       title: 'Title',
+      tagText: mode === 'topic' ? 'Rust, release notes، مراجعة , ' : '',
       document: { type: 'doc', content: [] },
       topicId: 'topic',
       parentReplyId: null,
@@ -58,6 +68,7 @@ async function submitHarness(mode, transport) {
     },
     submittingRef: { current: false },
     richTextDocumentHasText: () => true,
+    parseComposerTags,
     isCurrentViewer: () => true,
     getClientAuth: () => ({ token: 'signed', tenant: 'shop' }),
     tenantId: 'tenant',
@@ -107,6 +118,14 @@ for (const mode of ['reply', 'topic']) {
     await Promise.all([first, second]);
     assert.equal(h.posts.length, 1);
     assert.equal(h.resets.length, 1);
+    assert.deepEqual(h.errors, [null]);
+    if (mode === 'topic') {
+      assert.deepEqual(h.posts[0].input.tags, ['Rust', 'release notes', 'مراجعة']);
+      assert.equal(h.posts[0].input.categoryId, 'category');
+    } else {
+      assert.equal(h.posts[0].topicId, 'topic');
+      assert.equal(Object.hasOwn(h.posts[0].input, 'tags'), false);
+    }
     assert.equal(h.bindings.submittingRef.current, false);
   });
 }
@@ -124,6 +143,35 @@ test('a failed write releases the synchronous lock and retains the editor for re
   await h.submit();
   assert.equal(h.posts.length, 2);
   assert.equal(h.resets.length, 1);
+});
+
+test('a failed topic write retains the exact title, document and normalized tag payload for retry', async () => {
+  let attempts = 0;
+  const h = await submitHarness('topic', async () => {
+    if (++attempts === 1) throw new Error('offline');
+    return { id: 'created' };
+  });
+  await h.submit();
+  assert.equal(h.resets.length, 0);
+  assert.equal(h.errors.at(-1), 'offline');
+  assert.equal(h.bindings.sessionCurrent, true);
+  assert.equal(h.bindings.submittingRef.current, false);
+  await h.submit();
+  assert.equal(h.resets.length, 1);
+  assert.equal(h.posts.length, 2);
+  assert.deepEqual(h.posts[0].input, h.posts[1].input);
+  assert.deepEqual(h.posts[1].input.tags, ['Rust', 'release notes', 'مراجعة']);
+  assert.equal(h.bindings.sessionCurrent, false);
+});
+
+test('the composer cannot be closed or minimized while a post receipt is pending', () => {
+  const closeControls = composer.match(/<button[^>]*onClick=\{close\}[^>]*>/gs) ?? [];
+  assert.ok(closeControls.length >= 3);
+  for (const control of closeControls) assert.match(control, /disabled=\{state\.isSubmitting\}/);
+  assert.match(composer, /onClick=\{minimize\}\s+disabled=\{state\.isSubmitting\}/);
+  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/composer.rs', 'utf8');
+  assert.match(native, /disabled=move \|\| composer.get\(\).is_submitting\s+title=minimize_label/);
+  assert.match(native, /disabled=move \|\| composer.get\(\).is_submitting\s+title=close_label/);
 });
 
 test('pending writes freeze title and quote changes, not only the richtext frame/category', () => {

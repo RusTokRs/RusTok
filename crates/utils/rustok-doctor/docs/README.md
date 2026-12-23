@@ -30,6 +30,12 @@ Select a single Rust file or directory with `--path`, one
 or more comma-separated crate names with `--crate`, all modules with
 `--all-modules`, or `crates/`, `apps/`, `ops/`, and `xtask/` with `--all`.
 Unknown and ambiguous crate names return exit code 2.
+Hygiene workers dynamically claim the next file when idle, using a lazy Git
+batch reader per worker and thread-local cloned regex handles that share
+compiled read-only patterns but avoid contended search state. Reports preserve the selected target order, and
+a target-specific failure is chosen by that order rather than completion
+timing. Up to 20 files are scanned serially; larger selections use at most
+the requested `--threads N` and a 32-worker ceiling.
 Target options are mutually exclusive: combining selectors returns exit code 2
 instead of silently choosing one. `--strict` and `--fail-on` are also exclusive.
 

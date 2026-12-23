@@ -203,6 +203,7 @@ pub fn ForumComposer(
                         <button
                             type="button"
                             class="rounded-full p-1 text-muted-foreground hover:bg-background hover:text-foreground"
+                            disabled=move || composer.get().is_submitting
                             title=close_label.clone()
                             on:click=move |_| composer.update(|c| c.close())
                         >
@@ -241,6 +242,7 @@ pub fn ForumComposer(
                                 <button
                                     type="button"
                                     class="rounded-lg p-1.5 text-xs text-muted-foreground transition hover:bg-background hover:text-foreground"
+                                    disabled=move || composer.get().is_submitting
                                     title=minimize_label.clone()
                                     on:click=move |_| composer.update(|c| c.minimize())
                                 >
@@ -249,6 +251,7 @@ pub fn ForumComposer(
                                 <button
                                     type="button"
                                     class="rounded-lg p-1.5 text-xs text-muted-foreground transition hover:bg-background hover:text-foreground"
+                                    disabled=move || composer.get().is_submitting
                                     title=close_label.clone()
                                     on:click=move |_| composer.update(|c| c.close())
                                 >
@@ -437,6 +440,7 @@ pub fn ForumComposer(
                                     <button
                                         type="button"
                                         class="rounded-xl px-4 py-2 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                                        disabled=move || composer.get().is_submitting
                                         on:click=move |_| composer.update(|c| c.close())
                                     >
                                         {cancel_label.clone()}

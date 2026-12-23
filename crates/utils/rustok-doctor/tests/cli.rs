@@ -3103,6 +3103,95 @@ fn only_new_requires_a_git_base_and_rejects_unpaired_compiler_diagnostics() {
 }
 
 #[test]
+fn parallel_claims_keep_original_order_even_with_a_higher_index_error() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    // The first selected target must be scanned before the stale span
+    // fails; the later invalid UTF-8 target can fail immediately.
+    let first = (0..4096)
+        .map(|index| format!("fn f{index}() {{}}\n"))
+        .collect::<String>();
+    fs::write(root.join("a-first.rs"), &first).unwrap();
+    fs::write(root.join("b-second.rs"), [0xff, 0xfe]).unwrap();
+    for i in 0..24 {
+        fs::write(root.join(format!("z-clean-{i}.rs")), "fn clean() {}").unwrap();
+    }
+    let capture = root.join("cargo.jsonl");
+    write_cargo_capture(
+        &capture,
+        &[compiler_message(
+            "let_underscore_lock",
+            Path::new("a-first.rs"),
+            1,
+            1,
+            "fn stale() {}",
+        )],
+        Some(true),
+    );
+    let mut expected = None;
+    for threads in ["1", "4", "5000"] {
+        let output = doctor(
+            root,
+            &[
+                "--path",
+                ".",
+                "--cargo-diagnostics",
+                "cargo.jsonl",
+                "--threads",
+                threads,
+                "--json",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            error.contains("a-first.rs:1: let_underscore_lock diagnostic span does not match"),
+            "{error}"
+        );
+        if let Some(expected) = &expected {
+            assert_eq!(&error, expected);
+        } else {
+            expected = Some(error);
+        }
+    }
+}
+
+#[test]
+fn parallel_dynamic_claims_preserve_reports_for_skewed_work_and_worker_cap() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    // Heavy files deliberately cluster at the beginning of path order;
+    // the exact finding/report order may not depend on worker completion.
+    for index in 0..8 {
+        let heavy = format!(
+            "include!(\"local.rs\");\n{}",
+            (0..256)
+                .map(|i| format!("fn check_{i}() {{}}\n"))
+                .collect::<String>()
+        );
+        fs::write(root.join(format!("a-heavy-{index}.rs")), heavy).unwrap();
+    }
+    for index in 0..40 {
+        fs::write(
+            root.join(format!("z-small-{index}.rs")),
+            "include!(\"small.rs\");",
+        )
+        .unwrap();
+    }
+    let serial = doctor(root, &["--path", ".", "--threads", "1", "--json"]);
+    assert!(serial.status.success(), "{serial:?}");
+    for threads in ["4", "5000"] {
+        let output = doctor(root, &["--path", ".", "--threads", threads, "--json"]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(serial.stdout, output.stdout);
+    }
+    let report: Value = serde_json::from_slice(&serial.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 48);
+    assert_eq!(report["total_findings"], 48);
+}
+
+#[test]
 fn parallel_scan_keeps_findings_in_file_order() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

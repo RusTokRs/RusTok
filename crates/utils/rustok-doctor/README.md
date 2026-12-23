@@ -82,8 +82,14 @@ baseline manifest is an operational error rather than a guessed context.
 Hotspots retains its independent streaming reader. Findings include both potential
 impact and confidence, along with their evidence source. Only high-confidence
 findings meet a failure threshold.
-The scanner selects full files in Git modes and reads staged content from Git
-index blobs. All hygiene Git selectors include otherwise unchanged Rust sources
+The worker pool claims the next selected file when idle instead of assigning
+fixed contiguous path groups. Each worker retains its own lazy Git reader
+and thread-local cloned regular-expression search caches, sharing compiled
+read-only patterns. Results and source failures are reconciled in original
+target order. Scans
+of up to 20 files remain serial, and `--threads` requests at most 32
+concurrent hygiene workers. The scanner selects full files in Git modes and
+reads staged content from Git index blobs. All hygiene Git selectors include otherwise unchanged Rust sources
 when their manifest's development-only dependency context changes; hotspots
 still selects changed Rust files only. Ordinary working-tree reports review
 current findings without requiring old Rust bodies to parse.

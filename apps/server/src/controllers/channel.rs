@@ -306,7 +306,7 @@ async fn create_target(
 
     let service = ChannelService::new(ctx.db_clone());
     let target: ChannelTargetResponse = service
-        .add_target_checked(channel_id, input, request.expected)
+        .add_target_for_tenant_checked(tenant.id, channel_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -371,9 +371,9 @@ async fn update_target(
         ));
     }
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let target: ChannelTargetResponse = service
-        .update_target_checked(channel_id, target_id, input, request.expected)
+        .update_target_for_tenant_checked(tenant.id, channel_id, target_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -418,9 +418,9 @@ async fn delete_target_with_expectation(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let target: ChannelTargetResponse = service
-        .delete_target_checked(channel_id, target_id, expected)
+        .delete_target_for_tenant_checked(tenant.id, channel_id, target_id, expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -456,7 +456,7 @@ async fn bind_module(
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let binding = service
-        .bind_module_checked(channel_id, input, request.expected)
+        .bind_module_for_tenant_checked(tenant.id, channel_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -485,7 +485,7 @@ async fn bind_oauth_app(
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service
-        .bind_oauth_app_checked(channel_id, input, request.expected)
+        .bind_oauth_app_for_tenant_checked(tenant.id, channel_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -532,7 +532,7 @@ async fn delete_module_binding_with_expectation(
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let binding = service
-        .remove_module_binding_checked(channel_id, binding_id, expected)
+        .remove_module_binding_for_tenant_checked(tenant.id, channel_id, binding_id, expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -579,7 +579,7 @@ async fn delete_oauth_app_binding_with_expectation(
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service
-        .revoke_oauth_app_binding_checked(channel_id, binding_id, expected)
+        .revoke_oauth_app_binding_for_tenant_checked(tenant.id, channel_id, binding_id, expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -678,7 +678,8 @@ async fn create_resolution_rule(
 
     let service = ChannelService::new(ctx.db_clone());
     let rule = service
-        .create_resolution_rule(
+        .create_resolution_rule_for_tenant(
+            tenant.id,
             policy_set_id,
             create_resolution_rule_input(input).map_err(map_channel_error)?,
         )
@@ -722,7 +723,12 @@ async fn update_resolution_rule(
 
     let service = ChannelService::new(ctx.db_clone());
     let rule = service
-        .update_resolution_rule(policy_set_id, rule_id, update_resolution_rule_input(input))
+        .update_resolution_rule_for_tenant(
+            tenant.id,
+            policy_set_id,
+            rule_id,
+            update_resolution_rule_input(input),
+        )
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -750,7 +756,8 @@ async fn reorder_resolution_rules(
 
     let service = ChannelService::new(ctx.db_clone());
     let rules = service
-        .reorder_resolution_rules(
+        .reorder_resolution_rules_for_tenant(
+            tenant.id,
             policy_set_id,
             ReorderChannelResolutionRulesInput {
                 expected_rule_ids: input.expected_rule_ids,
@@ -833,7 +840,7 @@ async fn delete_resolution_rule(
 
     let service = ChannelService::new(ctx.db_clone());
     let rule = service
-        .remove_resolution_rule(policy_set_id, rule_id)
+        .remove_resolution_rule_for_tenant(tenant.id, policy_set_id, rule_id)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;

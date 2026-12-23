@@ -3,6 +3,7 @@ use std::env;
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::{
     Confidence, Finding, Severity, compiler::CargoDiagnostics, discovery,
@@ -512,6 +513,27 @@ struct JsonReport<'a> {
     scope: &'static str,
 }
 
+// A requested thread count is an upper bound, not a mandate to create
+// one OS thread/Git reader per selected file. Per-source input admission
+// bounds each worker; this ceiling also limits concurrent full-source work.
+const MAX_HYGIENE_WORKERS: usize = 32;
+
+fn scan_worker_count(targets: usize, requested: usize) -> usize {
+    if targets == 0 {
+        0
+    } else if targets <= 20 {
+        1
+    } else {
+        requested.clamp(1, MAX_HYGIENE_WORKERS).min(targets)
+    }
+}
+
+struct WorkerScan {
+    items: Vec<(usize, ScannedFile)>,
+    target_failure: Option<(usize, String)>,
+    reader_failure: Option<String>,
+}
+
 fn scan(
     root: &Path,
     targets: &[discovery::Target],
@@ -529,24 +551,31 @@ fn scan(
         BTreeMap::new()
     };
     let empty_crates = BTreeSet::new();
-    let workers = if targets.len() > 20 {
-        threads.min(targets.len()).max(1)
-    } else {
-        1
-    };
-    let chunk_size = targets.len().div_ceil(workers).max(1);
+    let workers = scan_worker_count(targets.len(), threads);
+    let next = AtomicUsize::new(0);
+    let cutoff = AtomicUsize::new(targets.len());
     std::thread::scope(|scope| {
         let manifests_ref = &manifests;
         let baseline_manifests_ref = &baseline_manifests;
         let empty_ref = &empty_crates;
+        let next_ref = &next;
+        let cutoff_ref = &cutoff;
         let mut handles = Vec::new();
-        let mut failure = None;
-        for chunk in targets.chunks(chunk_size) {
+        let mut infrastructure_failure = None;
+        for _ in 0..workers {
             let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
                 let mut reader = discovery::SourceReader::new(root);
-                let items = chunk
-                    .iter()
-                    .map(|target| {
+                let mut items = Vec::new();
+                let mut target_failure = None;
+                loop {
+                    // Each worker retains its own lazy Git batch, but requests
+                    // the next unclaimed source only when it becomes idle.
+                    let index = next_ref.fetch_add(1, Ordering::Relaxed);
+                    if index >= cutoff_ref.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let target = &targets[index];
+                    let result = (|| -> Result<ScannedFile, String> {
                         let (previous, baseline_error) = if let Some(previous) =
                             baseline.and_then(|base| base.previous.get(&target.path))
                         {
@@ -596,35 +625,93 @@ fn scan(
                             baseline_error,
                             existing_findings,
                         })
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
-                reader.finish()?;
-                Ok(items)
+                    })();
+                    match result {
+                        Ok(item) => items.push((index, item)),
+                        Err(error) => {
+                            // All lower indices were already claimed. Let those
+                            // workers finish so the first target error is
+                            // selected by original order, not timing.
+                            cutoff_ref.fetch_min(index, Ordering::Relaxed);
+                            target_failure = Some((index, error));
+                            break;
+                        }
+                    }
+                }
+                let mut reader_failure = reader.finish().err();
+                if let Some((_, primary)) = &mut target_failure
+                    && let Some(cleanup) = reader_failure.take()
+                {
+                    primary.push_str(&format!("; scanner reader cleanup also failed: {cleanup}"));
+                }
+                WorkerScan {
+                    items,
+                    target_failure,
+                    reader_failure,
+                }
             });
             match worker {
                 Ok(handle) => handles.push(handle),
                 Err(error) => {
-                    failure = Some(format!("cannot start scanner worker: {error}"));
+                    cutoff.store(0, Ordering::Relaxed);
+                    infrastructure_failure = Some(format!("cannot start scanner worker: {error}"));
                     break;
                 }
             }
         }
         let mut output = Vec::new();
-        // Join every started worker even after an earlier failure. Leaving a
-        // panicking worker to scope's implicit join would panic the CLI.
+        let mut first_target_failure: Option<(usize, String)> = None;
+        let mut first_reader_failure = None;
+        // Join every worker even after failure. A scope's implicit join
+        // would otherwise propagate a worker panic rather than report it.
         for handle in handles {
             match handle.join() {
-                Ok(Ok(items)) if failure.is_none() => output.extend(items),
-                Ok(Ok(_)) => {}
-                Ok(Err(error)) => {
-                    failure.get_or_insert(error);
+                Ok(WorkerScan {
+                    items,
+                    target_failure,
+                    reader_failure,
+                }) => {
+                    if let Some((index, error)) = target_failure
+                        && first_target_failure
+                            .as_ref()
+                            .is_none_or(|(first, _)| index < *first)
+                    {
+                        first_target_failure = Some((index, error));
+                    }
+                    if let Some(error) = reader_failure {
+                        first_reader_failure.get_or_insert(error);
+                    }
+                    output.extend(items);
                 }
                 Err(_) => {
-                    failure.get_or_insert_with(|| "scanner worker failed".to_owned());
+                    infrastructure_failure
+                        .get_or_insert_with(|| "scanner worker failed".to_owned());
                 }
             }
         }
-        failure.map_or(Ok(output), Err)
+        if let Some(error) = infrastructure_failure {
+            return Err(error);
+        }
+        if let Some((_, mut error)) = first_target_failure {
+            if let Some(cleanup) = first_reader_failure {
+                error.push_str(&format!("; scanner reader cleanup also failed: {cleanup}"));
+            }
+            return Err(error);
+        }
+        if let Some(error) = first_reader_failure {
+            return Err(error);
+        }
+        // Completion order is deliberately independent of report order.
+        output.sort_unstable_by_key(|(index, _)| *index);
+        if output.len() != targets.len()
+            || output
+                .iter()
+                .enumerate()
+                .any(|(expected, (actual, _))| expected != *actual)
+        {
+            return Err("scanner did not complete every selected file".to_owned());
+        }
+        Ok(output.into_iter().map(|(_, item)| item).collect())
     })
 }
 
@@ -1113,5 +1200,20 @@ pub fn run(args: &[String]) -> i32 {
             );
             2
         }
+    }
+}
+
+#[cfg(test)]
+mod scan_worker_tests {
+    use super::{MAX_HYGIENE_WORKERS, scan_worker_count};
+
+    #[test]
+    fn worker_count_keeps_small_scans_serial_and_bounds_large_requests() {
+        assert_eq!(scan_worker_count(0, usize::MAX), 0);
+        assert_eq!(scan_worker_count(20, 32), 1);
+        assert_eq!(scan_worker_count(21, 4), 4);
+        assert_eq!(scan_worker_count(21, usize::MAX), 21);
+        assert_eq!(scan_worker_count(2000, usize::MAX), MAX_HYGIENE_WORKERS);
+        assert_eq!(scan_worker_count(2000, 0), 1);
     }
 }

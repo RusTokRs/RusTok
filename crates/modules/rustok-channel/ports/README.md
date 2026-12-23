@@ -68,11 +68,14 @@ port uses the same service claim and bounded deadline as the single read.
 `ChannelLocalePrefixReadPort` returns only the selected Channel or verified Web
 target's locale-prefix override. No override means the consumer may inherit the
 tenant default; a missing provider or failed read keeps the language prefix.
-The port requires the dedicated service claim and a bounded deadline.
+The port requires the dedicated service claim and a bounded deadline. An
+explicit target must still be attached to the selected Channel; a stale or
+partial selection is rejected rather than inheriting channel settings.
 
 `ChannelSectionRoutesReadPort` returns only custom Blog and Forum route
 segments for the admitted locales, in request order. It verifies the live
-Channel and Web target and excludes default, reserved, and locale segments.
+Channel and explicit target (including attached non-Web targets) and excludes
+default, reserved, and locale segments. A stale explicit target is rejected.
 It does not grant module access or expose homepage assignments.
 
 `ChannelShopRoutesReadPort` returns effective Shop routes for the selected

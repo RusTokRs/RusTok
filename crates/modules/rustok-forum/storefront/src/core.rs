@@ -1440,12 +1440,18 @@ impl ComposerState {
     }
 
     pub fn close(&mut self) {
+        if self.is_submitting {
+            return;
+        }
         self.invalidate_quote_lookups();
         self.is_open = false;
         self.is_minimized = false;
     }
 
     pub fn minimize(&mut self) {
+        if self.is_submitting {
+            return;
+        }
         self.is_minimized = true;
     }
 
@@ -1771,6 +1777,9 @@ mod composer_tests {
         assert_eq!(request.quotes[0].revision_id, 7);
         assert!(state.begin_submission("en".into()).is_none());
         state.close();
+        state.minimize();
+        assert!(state.is_open);
+        assert!(!state.is_minimized);
         state.open_reply("b".into(), "B".into(), None);
         state.open_topic(Some("other".into()));
         state.select_category(Some("other".into()));
@@ -1779,9 +1788,11 @@ mod composer_tests {
         assert_eq!(state.topic_id.as_deref(), Some("a"));
         assert_eq!(state.content, "pending reply");
         assert_eq!(state.quotes, vec![quote()]);
-        assert!(!state.is_open);
+        assert!(state.is_open);
         state.fail_submission("temporary failure".into());
         assert!(!state.is_submitting);
+        assert!(state.is_open);
+        assert!(!state.is_minimized);
         assert_eq!(state.content, "pending reply");
         state.open_reply("a".into(), "A".into(), Some("parent".into()));
         assert_eq!(state.content, "pending reply");

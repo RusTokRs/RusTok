@@ -163,6 +163,7 @@ export function Composer({
         <button
           type="button"
           onClick={close}
+          disabled={state.isSubmitting}
           className="rounded-full p-1 text-muted-foreground hover:bg-background hover:text-foreground"
           title={forum('close')}
         >
@@ -286,6 +287,7 @@ export function Composer({
             <button
               type="button"
               onClick={minimize}
+              disabled={state.isSubmitting}
               className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-background hover:text-foreground"
               title={forum('minimize')}
             >
@@ -294,6 +296,7 @@ export function Composer({
             <button
               type="button"
               onClick={close}
+              disabled={state.isSubmitting}
               className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-background hover:text-foreground"
               title={forum('close')}
             >

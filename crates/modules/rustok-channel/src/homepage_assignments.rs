@@ -1,5 +1,5 @@
 //! Channel-owned channel/target landing assignments. Pages owns the linked publication.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use rustok_api::{PortActorKind, PortContext, PortError, TenantLocale};
@@ -8,7 +8,8 @@ use rustok_channel_ports::{
     ChannelHomepageSelection, ChannelHomepageSlot,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,7 +22,13 @@ use crate::{ChannelError, ChannelResult, ChannelService, ChannelTargetType};
 pub const HOMEPAGE_ASSIGNMENTS_KEY: &str = "pages_homepage_assignments";
 
 pub const SECTIONS: [&str; 7] = [
-    "site", "shop", "blog", "forum", "category", "forum_category", "forum_topic",
+    "site",
+    "shop",
+    "blog",
+    "forum",
+    "category",
+    "forum_category",
+    "forum_topic",
 ];
 const MAX_ASSIGNMENTS: usize = 2_048;
 
@@ -72,6 +79,21 @@ impl ChannelHomepages {
                 .and_then(|row| row.get(section).copied())
                 .unwrap_or_else(|| self.legacy.get(section).copied())
         })
+    }
+
+    /// Remove data belonging to a target that was deleted or changed type.
+    pub(crate) fn remove_web_target(&mut self, target: Uuid) -> bool {
+        let removed_assignments = self.targets.remove(&target).is_some();
+        let removed_routing = self.web_targets.remove(&target).is_some();
+        removed_assignments || removed_routing
+    }
+
+    /// Old releases could leave unattached target records inside the profile.
+    /// Sweep them before enforcing limits on new, valid profile edits.
+    pub(crate) fn retain_attached_web_targets(&mut self, attached: &BTreeSet<Uuid>) {
+        self.targets.retain(|id, _| attached.contains(id));
+        self.web_targets
+            .retain(|id, routing| attached.contains(id) && !routing.is_empty());
     }
 
     pub fn into_settings(self, mut settings: Value) -> ChannelResult<Value> {
@@ -128,10 +150,12 @@ impl ChannelHomepageReadPort for ChannelService {
             || selected.is_some_and(|value| {
                 value.id.is_nil()
                     || !normalize_channel_slug(&value.slug).is_ok_and(|slug| slug == value.slug)
-                    || value
-                        .web_domain
-                        .as_ref()
-                        .is_some_and(|domain| domain.len() > 253)
+                    || value.web_domain.as_ref().is_some_and(|domain| {
+                        domain.len() > 253
+                            || ChannelTargetType::WebDomain
+                                .normalize_value(domain)
+                                .is_none()
+                    })
             })
         {
             return Err(invalid());
@@ -197,21 +221,24 @@ impl ChannelService {
             return Ok(Unassigned);
         };
         let profile = ChannelHomepages::from_channel_settings(&row.settings)?;
-        let target = if let Some(domain) = selected
-            .web_domain
-            .as_deref()
-            .and_then(|value| ChannelTargetType::WebDomain.normalize_value(value))
-        {
-            channel_target::Entity::find()
+        let target = if let Some(value) = selected.web_domain.as_deref() {
+            let domain = ChannelTargetType::WebDomain
+                .normalize_value(value)
+                .ok_or_else(|| ChannelError::Validation("invalid homepage Web target".into()))?;
+            let target = channel_target::Entity::find()
                 .filter(channel_target::Column::TenantId.eq(tenant_id))
                 .filter(channel_target::Column::ChannelId.eq(row.id))
                 .filter(channel_target::Column::TargetType.eq("web_domain"))
                 .filter(channel_target::Column::Value.eq(domain))
-                .order_by_asc(channel_target::Column::CreatedAt)
-                .order_by_asc(channel_target::Column::Id)
                 .one(&txn)
-                .await?
-                .map(|row| row.id)
+                .await?;
+            let Some(target) = target else {
+                // A formerly admitted host is no longer attached to this
+                // channel. Never reinterpret it as a channel-only selection.
+                txn.commit().await?;
+                return Ok(Unassigned);
+            };
+            Some(target.id)
         } else {
             None
         };
@@ -242,6 +269,82 @@ pub struct HomepageEdit {
 }
 
 impl ChannelService {
+    /// Read only attached Web IDs under the already-held channel parent fence.
+    pub(crate) async fn attached_homepage_web_targets(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        channel_id: Uuid,
+    ) -> ChannelResult<BTreeSet<Uuid>> {
+        Ok(channel_target::Entity::find()
+            .filter(channel_target::Column::TenantId.eq(tenant_id))
+            .filter(channel_target::Column::ChannelId.eq(channel_id))
+            .filter(channel_target::Column::TargetType.eq("web_domain"))
+            .select_only()
+            .column(channel_target::Column::Id)
+            .into_tuple::<Uuid>()
+            .all(txn)
+            .await?
+            .into_iter()
+            .collect())
+    }
+
+    /// Called after target DML in the same owner transaction; the channel row
+    /// and namespace were locked before the child row or generation write.
+    /// No new parent lock order is introduced, and any failure rolls back
+    /// the target change too.
+    pub(crate) async fn remove_target_homepage_profile_on(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        channel_id: Uuid,
+        target_id: Uuid,
+    ) -> ChannelResult<()> {
+        let row = Self::load_channel_for_write(txn, tenant_id, channel_id).await?;
+        if row.settings.get(HOMEPAGE_ASSIGNMENTS_KEY).is_none() {
+            return Ok(());
+        }
+        let mut profile = ChannelHomepages::from_channel_settings(&row.settings)?;
+        if !profile.remove_web_target(target_id) {
+            return Ok(());
+        }
+        self.persist_homepage_profile_on(txn, row, &mut profile)
+            .await
+    }
+
+    /// Store a profile change in the transaction that admitted the Channel.
+    /// The revision is an owner compare-and-swap witness; verify the exact
+    /// settings before emitting the resulting index revision.
+    pub(crate) async fn persist_homepage_profile_on(
+        &self,
+        txn: &DatabaseTransaction,
+        row: channel::Model,
+        profile: &mut ChannelHomepages,
+    ) -> ChannelResult<()> {
+        if profile.revision < 0 {
+            return Err(ChannelError::Conflict("invalid homepage revision".into()));
+        }
+        profile.revision = profile
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| ChannelError::Conflict("homepage revision limit reached".into()))?;
+        let settings = profile.clone().into_settings(row.settings.clone())?;
+        let tenant_id = row.tenant_id;
+        let channel_id = row.id;
+        let mut active: channel::ActiveModel = row.into();
+        active.settings = Set(settings.clone());
+        active.updated_at = Set(chrono::Utc::now().into());
+        active.update(txn).await?;
+        let persisted = Self::load_channel_for_write(txn, tenant_id, channel_id).await?;
+        if persisted.settings != settings {
+            return Err(ChannelError::Database(sea_orm::DbErr::Custom(
+                "Channel homepage profile write did not persist exact settings".into(),
+            )));
+        }
+        self.publish_index_refresh(txn, tenant_id, channel_id, false)
+            .await?;
+        Ok(())
+    }
+
     pub async fn homepage_targets(
         &self,
         tenant_id: Uuid,
@@ -303,6 +406,9 @@ impl ChannelService {
             ));
         }
         let previous = profile.clone();
+        profile.retain_attached_web_targets(
+            &Self::attached_homepage_web_targets(&txn, tenant_id, channel_id).await?,
+        );
         if let Some(target_id) = edit.target_id {
             if let Some(page_id) = edit.page_id {
                 profile
@@ -341,16 +447,7 @@ impl ChannelService {
                     "too many homepage assignments".into(),
                 ));
             }
-            profile.revision = profile
-                .revision
-                .checked_add(1)
-                .ok_or_else(|| ChannelError::Conflict("homepage revision limit reached".into()))?;
-            let settings = profile.clone().into_settings(row.settings.clone())?;
-            let mut active: crate::entities::channel::ActiveModel = row.into();
-            active.settings = Set(settings);
-            active.updated_at = Set(chrono::Utc::now().into());
-            active.update(&txn).await?;
-            self.publish_index_refresh(&txn, tenant_id, channel_id, false)
+            self.persist_homepage_profile_on(&txn, row, &mut profile)
                 .await?;
         }
         txn.commit().await?;
@@ -390,7 +487,10 @@ mod tests {
             Some(topic)
         );
         assert_eq!(channel.effective(None, "ru", "forum_topic"), None);
-        assert_eq!(channel.effective(Some(target), "en", "forum_category"), None);
+        assert_eq!(
+            channel.effective(Some(target), "en", "forum_category"),
+            None
+        );
     }
 
     #[test]

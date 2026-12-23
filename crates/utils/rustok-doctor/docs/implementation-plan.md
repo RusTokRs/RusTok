@@ -1022,6 +1022,71 @@ full CI. Main refreshed to `ebc04fa6`; no relevant owner, Doctor
 dependency, toolchain or workflow source changed from the previous
 captured base.
 
+### D09: distribute heterogeneous files without losing report order — 2026-12-24
+
+On `f2c05d3`, source workers were assigned contiguous equal-count
+chunks of sorted paths. A 48-file local replay containing twelve
+copies of real Modules `distribution_rollout.rs` (430,918 bytes each)
+followed by 36 small valid sources gave the first of four workers the
+entire heavy workload and the other three only tiny files. The
+baseline Debug scanner completed in 10.64/11.08 seconds at one worker
+group's effective workload (four requested workers). This is a
+controlled analyzer workload, not a new Modules defect.
+
+Workers now claim an atomic target index when idle and retain the
+same per-worker lazy Git reader and shared immutable manifest/diagnostic
+inputs. Output carries target indices and is reconciled in original
+selection order; the count and index sequence must be complete before
+reporting. For source errors, a shared cutoff prevents claiming
+higher-index work unnecessarily while letting earlier claimed files
+finish. The earliest target error by selection order is returned
+rather than whichever worker happened to finish first, with cleanup
+context retained. Worker infrastructure errors and reader cleanup
+remain explicit, without partial successful reports. Small scans
+(up to twenty files) stay serial. Larger scans use the requested
+worker upper bound with a ceiling of 32 concurrent hygiene workers;
+the same source/manifest/AST/report ownership and limits are unchanged.
+No new rule, owner or Product change.
+
+Dynamic claiming alone was not a performance improvement in the
+controlled replay (old 13.445/11.971 s versus dynamic
+13.339/11.730 s, same four workers). A separate paired replay observed
+12.63 s CPU / 12.31 s elapsed in the old scanner versus 53.24 s CPU /
+14.19 s elapsed with dynamic claims. The pinned regex library documents
+contention on shared search caches for many short haystacks; its
+read-only compiled automata remain shared when a Regex is cloned.
+The common hygiene/SQL pattern macro now compiles each existing
+pattern once and lazily clones its search state once per scanner thread.
+Local Rc handles reuse the thread-local clone, not a global mutable
+search cache. Pattern text, captures and output rules are unchanged.
+
+The same four-worker replay after both changes completes in
+8.313/7.683 s (30.41/28.98 CPU seconds), approximately 1.5–1.7 times
+faster than the prior paired four-worker baseline. All report bytes
+match including the original capture. Single-worker controls:
+8.743 s before versus 8.816 s afterward, comparable at this sample
+size. This is local Debug timing, not a general throughput claim;
+the dynamic-only CPU amplification is observed, and the regex-cache
+change reduces it but does not prove it was the sole cause. Parallel
+heavy work also raises measured peak RSS from roughly 46 MiB to
+99–102 MiB on this skewed case; the worker/source caps bound admission,
+and serial execution retains its previous memory profile. This is
+the explicit memory/concurrency tradeoff.
+
+Final real-source regression against `f2c05d3` (owner Rust inputs
+unchanged from the preceding capture): 1,172 files and 274 findings,
+seven byte-identical reports, zero AST failures. Strict delta on four
+Rust files, three baseline matches omitted, zero new findings and
+parse failures, exit 0 at workers 1 and 4 with identical JSON.
+Remediation/architecture passed. Eight focused CLI regressions, four
+hygiene/SQL fixtures and two worker/cache unit tests passed (14 total),
+including a 48-file uneven workload,
+the worker-request ceiling, staged/baseline/patch parity and a
+deliberately later fast input error that must not supersede an earlier
+stale diagnostic. Main `d4eb30fc` refreshed with no relevant Doctor,
+owner Rust, dependency, toolchain or workflow changes from the
+previous base. No Product or owner code edits, no manual full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

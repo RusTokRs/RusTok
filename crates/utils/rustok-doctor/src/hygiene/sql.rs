@@ -33,14 +33,6 @@ impl FormatOrigin {
     }
 }
 
-macro_rules! re {
-    ($pattern:expr) => {{
-        static REGEX: std::sync::LazyLock<::regex::Regex> =
-            std::sync::LazyLock::new(|| ::regex::Regex::new($pattern).expect("valid SQL rule"));
-        &*REGEX
-    }};
-}
-
 fn close(open: u8) -> Option<u8> {
     match open {
         b'(' => Some(b')'),
