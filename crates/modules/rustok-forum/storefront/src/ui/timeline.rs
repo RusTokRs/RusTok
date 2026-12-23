@@ -100,6 +100,7 @@ pub fn TimelineScroller(
     on_jump_to_end: Callback<()>,
     on_jump_to_post: Callback<NonZeroUsize>,
     numbered_jump: RwSignal<Option<(NonZeroUsize, bool)>>,
+    #[prop(default = false)] compact: bool,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let to_top_label = t(
@@ -149,7 +150,12 @@ pub fn TimelineScroller(
 
     view! {
         <aside class:hidden=move || total_posts <= 1 && numbered_jump.get().is_none()
-            class="sticky top-20 flex flex-col items-center gap-2 rounded-2xl border border-border bg-card/80 p-2 shadow-sm backdrop-blur"
+            class=if compact {
+                "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card/80 p-2 shadow-sm backdrop-blur"
+            } else {
+                "sticky top-20 flex min-w-0 flex-col items-center gap-2 rounded-2xl border border-border bg-card/80 p-2 shadow-sm backdrop-blur"
+            }
+            aria-busy=move || paging_busy.get().to_string()
             title=progress_hint.clone()
         >
             <a
@@ -161,10 +167,10 @@ pub fn TimelineScroller(
                 "\u{2191}"
             </a>
 
-            <div class="flex flex-col items-center py-1">
+            <div class=if compact { "flex shrink-0 items-center gap-2 py-1" } else { "flex shrink-0 flex-col items-center py-1" }>
                 <span class="text-xs font-bold text-foreground">{position}</span>
                 <div
-                    class="my-1.5 h-16 w-1 overflow-hidden rounded-full bg-muted"
+                    class=if compact { "sr-only" } else { "my-1.5 h-16 w-1 overflow-hidden rounded-full bg-muted" }
                     role="progressbar"
                     aria-valuenow=move || position().to_string()
                     aria-valuemin="1"
@@ -186,6 +192,7 @@ pub fn TimelineScroller(
                         />
                     </svg>
                 </div>
+                {compact.then(|| view! { <span aria-hidden="true" class="text-xs text-muted-foreground">"/"</span> })}
                 <span class="text-[10px] text-muted-foreground">{total_posts}</span>
             </div>
 
@@ -206,7 +213,11 @@ pub fn TimelineScroller(
                     </a>
                 }.into_any()
             }}
-            <form class="flex w-full max-w-36 flex-col gap-1"
+            <form class=if compact {
+                "grid w-full min-w-0 basis-full grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-1"
+            } else {
+                "flex w-full min-w-0 max-w-36 flex-col gap-1"
+            }
                 on:submit=move |ev| {
                     ev.prevent_default();
                     if !paging_busy.get_untracked()
@@ -222,7 +233,7 @@ pub fn TimelineScroller(
                     disabled=move || paging_busy.get()
                     class="w-full min-w-0 rounded-lg border border-border bg-background px-2 py-1 text-xs disabled:opacity-60" />
                 <button type="submit" disabled=move || paging_busy.get() || target.get().is_none()
-                    class="rounded-lg border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-60">
+                    class="min-w-0 rounded-lg border border-border px-2 py-1 text-xs [overflow-wrap:anywhere] hover:bg-muted disabled:opacity-60">
                     {go_label}
                 </button>
             </form>
@@ -231,10 +242,10 @@ pub fn TimelineScroller(
                     view! {
                         <button type="button" disabled=move || paging_busy.get()
                             on:click=move |_| on_jump_to_post.run(post)
-                            class="rounded-lg px-2 text-xs text-primary hover:underline disabled:opacity-60">{resume_label.clone()}</button>
+                            class="w-full min-w-0 basis-full rounded-lg px-2 text-xs text-primary [overflow-wrap:anywhere] hover:underline disabled:opacity-60">{resume_label.clone()}</button>
                     }.into_any()
                 } else {
-                    view! { <p role="status" class="text-center text-xs text-muted-foreground">{absent_label.clone()}</p> }.into_any()
+                    view! { <p role="status" class="w-full min-w-0 basis-full text-center text-xs text-muted-foreground [overflow-wrap:anywhere]">{absent_label.clone()}</p> }.into_any()
                 }
             })}
         </aside>

@@ -303,3 +303,17 @@ test('the reading rail tracks actual visible post roots and separates loaded cou
   assert.match(host, /node_ref=thread_start data-thread-post-number="1"/);
   assert.match(host, /node_ref=node data-thread-post-number=post_number.to_string\(\)/);
 });
+
+test('compact full-topic timelines keep navigation controls and number input in separate rows', () => {
+  const next = readFileSync(new URL('./timeline-scroller.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/timeline.rs', import.meta.url), 'utf8');
+  const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  for (const source of [next, native]) {
+    assert.match(source, /flex-wrap/);
+    assert.match(source, /grid w-full min-w-0 basis-full grid-cols-\[minmax\(0,1fr\)_minmax\(0,1fr\)\]/);
+    assert.match(source, /\[overflow-wrap:anywhere\]/);
+    assert.match(source, /sr-only/);
+  }
+  assert.match(host, /<TimelineScroller current_post[^>]*compact=full_topic/);
+  assert.match(native, /aria-busy=move \|\| paging_busy.get\(\).to_string\(\)/);
+});
