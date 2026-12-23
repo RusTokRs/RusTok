@@ -18,6 +18,9 @@ pub struct ForumWorkspacePlan {
     pub breadcrumbs: bool,
     pub actions: bool,
     pub new_topic: bool,
+    pub listing_header: bool,
+    pub feed_filters: bool,
+    pub related_topics: bool,
 }
 
 impl ForumWorkspacePlan {
@@ -33,6 +36,9 @@ impl ForumWorkspacePlan {
             || self.breadcrumbs
             || self.actions
             || self.new_topic
+            || self.listing_header
+            || self.feed_filters
+            || self.related_topics
     }
 }
 
@@ -50,6 +56,9 @@ impl ForumWorkspacePlan {
             ForumWorkspaceSlot::Breadcrumbs => self.breadcrumbs,
             ForumWorkspaceSlot::Actions => self.actions,
             ForumWorkspaceSlot::NewTopic => self.new_topic,
+            ForumWorkspaceSlot::ListingHeader => self.listing_header,
+            ForumWorkspaceSlot::FeedFilters => self.feed_filters,
+            ForumWorkspaceSlot::RelatedTopics => self.related_topics,
         }
     }
 
@@ -66,6 +75,9 @@ impl ForumWorkspacePlan {
             ForumWorkspaceSlot::Breadcrumbs => self.breadcrumbs = true,
             ForumWorkspaceSlot::Actions => self.actions = true,
             ForumWorkspaceSlot::NewTopic => self.new_topic = true,
+            ForumWorkspaceSlot::ListingHeader => self.listing_header = true,
+            ForumWorkspaceSlot::FeedFilters => self.feed_filters = true,
+            ForumWorkspaceSlot::RelatedTopics => self.related_topics = true,
         }
     }
 }
@@ -212,6 +224,9 @@ mod tests {
             (Slot::Breadcrumbs, true, true),
             (Slot::Actions, false, true),
             (Slot::NewTopic, true, false),
+            (Slot::ListingHeader, true, false),
+            (Slot::FeedFilters, true, false),
+            (Slot::RelatedTopics, false, true),
         ];
         // Explicit matrix, not derived from placement(), so a changed rule
         // must be deliberately reflected in the independent contract.
@@ -236,6 +251,9 @@ mod tests {
                 plan.breadcrumbs,
                 plan.actions,
                 plan.new_topic,
+                plan.listing_header,
+                plan.feed_filters,
+                plan.related_topics,
             ];
             assert_eq!(bits.iter().filter(|&&set| set).count(), 1, "{name}");
             assert!(bits[index], "{name}");

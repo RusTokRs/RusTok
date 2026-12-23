@@ -4,7 +4,7 @@ export const FORUM_WORKSPACE_ATTRIBUTE = "data-rustok-forum-workspace";
 export const FORUM_WORKSPACE_MARKER = "v1";
 export type ForumWorkspacePlan = {
   workspace: boolean; categories: boolean; topics: boolean;
-  opening: boolean; replies: boolean; outline: boolean; tags: boolean; composer: boolean; breadcrumbs: boolean; actions: boolean; newTopic: boolean;
+  opening: boolean; replies: boolean; outline: boolean; tags: boolean; composer: boolean; breadcrumbs: boolean; actions: boolean; newTopic: boolean; listingHeader: boolean; feedFilters: boolean; relatedTopics: boolean;
 };
 
 export function hasForumWorkspaceSlot(markup: string): boolean {
@@ -12,7 +12,7 @@ export function hasForumWorkspaceSlot(markup: string): boolean {
 }
 
 export function readForumWorkspacePlan(markup: string): ForumWorkspacePlan {
-  const plan = { workspace: false, categories: false, topics: false, opening: false, replies: false, outline: false, tags: false, composer: false, breadcrumbs: false, actions: false, newTopic: false };
+  const plan = { workspace: false, categories: false, topics: false, opening: false, replies: false, outline: false, tags: false, composer: false, breadcrumbs: false, actions: false, newTopic: false, listingHeader: false, feedFilters: false, relatedTopics: false };
   if (!markup.toLowerCase().includes(FORUM_WORKSPACE_ATTRIBUTE)) return plan;
   const context = defaultTreeAdapter.createElement("div", html.NS.HTML, []);
   const fragment = parseFragment(context, markup, { scriptingEnabled: true });
@@ -38,6 +38,9 @@ export function readForumWorkspacePlan(markup: string): ForumWorkspacePlan {
       if (marker === "breadcrumbs-v1") plan.breadcrumbs = true;
       if (marker === "actions-v1") plan.actions = true;
       if (marker === "new-topic-v1") plan.newTopic = true;
+      if (marker === "listing-header-v1") plan.listingHeader = true;
+      if (marker === "feed-filters-v1") plan.feedFilters = true;
+      if (marker === "related-topics-v1") plan.relatedTopics = true;
     }
     pending.push(...[...node.childNodes].reverse());
   }

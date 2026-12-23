@@ -33,7 +33,7 @@ mod write_reference;
 pub use active_identity::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
 pub use active_selection::{
     ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
-    ChannelSelection, normalize_channel_selection_slug,
+    ChannelSelection, admit_frontend_channel, normalize_channel_selection_slug,
 };
 
 pub use admin_options::{
@@ -46,7 +46,7 @@ pub use locale_prefix::{CHANNEL_LOCALE_PREFIX_READ_CLAIM, ChannelLocalePrefixRea
 pub use public_module::ChannelPublicModuleTransactionReadPort;
 pub use public_module::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ChannelStorefrontModuleAdmissionPort, ReadChannelPublicModule, StorefrontModuleRequestChannel,
+    ReadChannelPublicModule,
 };
 
 pub use public_options::{

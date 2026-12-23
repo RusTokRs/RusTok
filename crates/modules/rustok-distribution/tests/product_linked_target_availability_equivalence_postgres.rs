@@ -85,7 +85,13 @@ impl TestDatabase {
         create_migration_prerequisites(&migration).await?;
         let manager = SchemaManager::new(&migration);
         if include_product {
-            for step in rustok_channel::migrations::migrations() {
+            for step in rustok_channel::migrations::migrations()
+                .into_iter()
+                .take_while(|migration| {
+                    migration.name()
+                        != rustok_channel::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
+                })
+            {
                 step.up(&manager).await?;
             }
             for step in rustok_product::migrations::migrations() {

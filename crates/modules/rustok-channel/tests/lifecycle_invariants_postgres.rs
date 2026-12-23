@@ -157,7 +157,12 @@ async fn install_owner_schema_through(
     .await?;
 
     let manager = SchemaManager::new(db);
-    for migration in rustok_channel::migrations::migrations() {
+    for migration in rustok_channel::migrations::migrations()
+        .into_iter()
+        .take_while(|migration| {
+            migration.name() != rustok_channel::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
+        })
+    {
         migration.up(&manager).await?;
         if last_migration == Some(migration.name()) {
             return Ok(());

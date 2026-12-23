@@ -57,7 +57,6 @@ mod public_module;
 pub(crate) mod stored_admission;
 pub use public_module::{
     in_process_public_module_read_port, in_process_public_module_transaction_read_port,
-    in_process_storefront_module_admission_port,
 };
 
 /// Column widths the channel schema enforces.
@@ -4148,7 +4147,12 @@ mod tests {
         .await
         .expect("oauth_apps table should exist for channel foreign keys");
         let manager = SchemaManager::new(&db);
-        for migration in migrations::migrations() {
+        for migration in migrations::migrations()
+            .into_iter()
+            .take_while(|migration| {
+                migration.name() != crate::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
+            })
+        {
             migration
                 .up(&manager)
                 .await

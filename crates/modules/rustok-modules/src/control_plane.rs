@@ -26,8 +26,7 @@ use crate::{
     ExecutorReadinessProbe, ExecutorReadinessService, ExternalPrebuiltIngressService,
     ModuleArtifactNodeReconciliationAuthorizer, ModuleArtifactNodeTopologyResolver,
     ModuleArtifactSecurityAuthorizer, ModuleDefinitionCatalog, ModuleDefinitionError,
-    ModuleEffectivePolicy, ModuleEffectivePolicyChannelInput,
-    ModuleEffectivePolicyMaintenanceInput, ModuleLifecycleDbWriter,
+    ModuleEffectivePolicy, ModuleEffectivePolicyMaintenanceInput, ModuleLifecycleDbWriter,
     ModuleStaticDistributionAuthorizer, ModuleStaticDistributionReleaseAuthorizer,
     ModuleStaticDistributionReleaseVerifier, ModuleStaticDistributionRolloutAuthorizer,
     ModuleStaticDistributionWorkerAuthorizer, ModuleStaticPromotionAuthorizer,
@@ -80,31 +79,6 @@ impl<'a> EffectivePolicyService<'a> {
         tenant_id: uuid::Uuid,
     ) -> Result<ModuleEffectivePolicy, crate::ModuleLifecycleDbWriterError> {
         self.lifecycle.effective_policy(tenant_id).await
-    }
-
-    /// Resolves policy from a tenant-safe channel snapshot produced by the
-    /// channel owner or host transport adapter.
-    pub async fn resolve_for_channel(
-        &self,
-        tenant_id: uuid::Uuid,
-        channel: ModuleEffectivePolicyChannelInput,
-    ) -> Result<ModuleEffectivePolicy, crate::ModuleLifecycleDbWriterError> {
-        self.lifecycle
-            .effective_policy_for_channel(tenant_id, channel)
-            .await
-    }
-
-    /// Resolves policy from channel and operational maintenance inputs supplied
-    /// by their owning host services.
-    pub async fn resolve_for_context(
-        &self,
-        tenant_id: uuid::Uuid,
-        channel: Option<ModuleEffectivePolicyChannelInput>,
-        maintenance: Option<ModuleEffectivePolicyMaintenanceInput>,
-    ) -> Result<ModuleEffectivePolicy, crate::ModuleLifecycleDbWriterError> {
-        self.lifecycle
-            .effective_policy_for_context(tenant_id, channel, maintenance)
-            .await
     }
 
     pub async fn resolve_for_maintenance(

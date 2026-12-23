@@ -734,6 +734,7 @@ Blog-editorial-unavailable = Статьи блога временно недос
 
 Forum-tags = Теги
 Forum-threadContents = В этом обсуждении
+Forum-relatedTopics = Другие темы категории
 Forum-inReplyToPost = Ответ на сообщение №{ $number }
 Forum-previewTopic = Предпросмотр темы
 

@@ -539,6 +539,50 @@ fn normalize_route_slug(value: &str) -> Option<String> {
     (!normalized.is_empty() && normalized.len() <= MAX_FORUM_ROUTE_SLUG_LEN).then_some(normalized)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ForumRelatedTopicRow {
+    pub href: String,
+    pub title: String,
+    pub locale: String,
+    pub reply_count: i32,
+}
+
+/// Limit suggestions to the already audience-admitted page of the topic's
+/// actual category. Never replace an unavailable category with the all-topic feed.
+pub(crate) fn forum_related_topic_rows(
+    items: &[crate::model::ForumTopicListItem],
+    topic_id: &str,
+    category_id: &str,
+) -> Vec<ForumRelatedTopicRow> {
+    let Some(current_id) = forum_query_uuid(topic_id) else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::from([current_id]);
+    items
+        .iter()
+        .filter_map(|item| {
+            if item.category_id != category_id {
+                return None;
+            }
+            let id = forum_query_uuid(&item.id)?;
+            if seen.contains(&id)
+                || normalize_route_slug(&item.slug).as_deref() != Some(item.slug.as_str())
+            {
+                return None;
+            }
+            let href = topic_href(&item.id, &item.effective_locale, &item.slug)?;
+            seen.insert(id);
+            Some(ForumRelatedTopicRow {
+                href,
+                title: item.title.clone(),
+                locale: item.effective_locale.clone(),
+                reply_count: item.reply_count,
+            })
+        })
+        .take(5)
+        .collect()
+}
+
 pub fn topic_status_class(status: &str) -> &'static str {
     match status.to_ascii_lowercase().as_str() {
         "published" | "active" | "open" | "approved" => "success",
@@ -692,6 +736,37 @@ pub fn forum_storefront_topic_accepts_reply(status: &str, is_locked: bool) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forum_topic_feed_return_related_topics_are_bounded_and_category_scoped() {
+        let category = "550e8400-e29b-41d4-a716-446655440000";
+        let current = "550e8400-e29b-41d4-a716-446655440001";
+        let make = |n, category: &str| -> crate::model::ForumTopicListItem {
+            serde_json::from_value(serde_json::json!({
+                "id": format!("550e8400-e29b-41d4-a716-{n:012}"),
+                "effectiveLocale": "ru", "categoryId": category, "title": format!("Topic {n}"),
+                "slug": format!("topic-{n}"), "status": "published",
+                "isPinned": false, "isLocked": false, "replyCount": n, "createdAt": ""
+            }))
+            .unwrap()
+        };
+        let mut current_topic = make(1, category);
+        current_topic.id = current.to_owned();
+        let mut items = vec![
+            current_topic,
+            make(2, "other"),
+            make(3, category),
+            make(3, category),
+        ];
+        items.extend((4..10).map(|n| make(n, category)));
+        let rows = forum_related_topic_rows(&items, current, category);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0].title, "Topic 3");
+        assert_eq!(rows[4].title, "Topic 7");
+        assert_eq!(rows[0].href, "/ru/forum/t/550e8400e29b41d4/topic-3");
+        assert_eq!(rows[0].reply_count, 3);
+        assert!(forum_related_topic_rows(&items, current, "not-visible").is_empty());
+    }
 
     #[test]
     fn forum_topic_feed_return_is_independent_of_the_reply_anchor() {

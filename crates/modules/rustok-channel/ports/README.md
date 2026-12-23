@@ -58,10 +58,11 @@ authorized administrators can configure a Channel before public enablement.
 The embedded provider is available in the shared host runtime; no remote
 transport is advertised for this port.
 
-`ChannelStorefrontModuleAdmissionPort` filters the effective tenant module
-list in one Channel snapshot. Bindings can only remove candidates, never add
-them. An unscoped request keeps the existing tenant-wide policy. The batch
-port uses the same service claim and bounded deadline as the single read.
+The shared `admit_frontend_channel` helper checks the trusted request and
+host-selected frontend identity via `ActiveChannelSelectionPort`, never a
+module list. The unscoped request requires no Channel provider. GraphQL and
+native storefront enabled-module lists return only Module Manager/Tenant
+policy; no Channel allow/deny can change that list.
 
 ## Storefront language URLs
 

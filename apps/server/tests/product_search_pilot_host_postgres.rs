@@ -111,6 +111,17 @@ async fn with_disposable_database(
 async fn run_contract(url: &str) -> TestResult<()> {
     let db = connect_postgres(url).await?;
     Migrator::up(&db, None).await?;
+    // This disposable contract still exercises legacy Channel module denies.
+    // Roll back only their retirement until its assertions migrate to identity
+    // and tenant-module policy; never do this in production.
+    rustok_channel::migrations::migrations()
+        .into_iter()
+        .find(|migration| {
+            migration.name() == rustok_channel::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
+        })
+        .expect("legacy module binding retirement migration")
+        .down(&sea_orm_migration::SchemaManager::new(&db))
+        .await?;
 
     let registry = build_registry();
     let mut manifest = ManifestManager::load()?;

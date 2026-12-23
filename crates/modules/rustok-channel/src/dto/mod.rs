@@ -809,3 +809,20 @@ mod tests {
         assert!(input.settings.is_none());
     }
 }
+
+impl ChannelDetailResponse {
+    /// During retirement, fail closed if code is started against unresolved
+    /// historical module policy. This is an upgrade guard, not a module gate.
+    pub fn require_retired_module_policy(&self) -> crate::ChannelResult<()> {
+        if self
+            .module_bindings
+            .iter()
+            .any(|binding| !binding.is_enabled || binding.settings != serde_json::json!({}))
+        {
+            return Err(crate::ChannelError::Conflict(
+                "Legacy Channel module policy requires operator review before retirement".into(),
+            ));
+        }
+        Ok(())
+    }
+}

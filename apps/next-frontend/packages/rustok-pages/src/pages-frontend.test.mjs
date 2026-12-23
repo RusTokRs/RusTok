@@ -709,7 +709,7 @@ test("category and topic markers are independent of the workspace marker", () =>
   assert.deepEqual(readForumWorkspacePlan(
     '<div data-rustok-forum-workspace="categories-v1"></div>' +
     '<div data-rustok-forum-workspace="topics-v1"></div>'
-  ), { workspace: false, categories: true, topics: true, opening: false, replies: false, outline: false, tags: false, composer: false, breadcrumbs: false, actions: false, newTopic: false });
+  ), { workspace: false, categories: true, topics: true, opening: false, replies: false, outline: false, tags: false, composer: false, breadcrumbs: false, actions: false, newTopic: false, listingHeader: false, feedFilters: false, relatedTopics: false });
 });
 
 test("topic opening, replies and outline markers work without a workspace marker", () => {
@@ -718,7 +718,7 @@ test("topic opening, replies and outline markers work without a workspace marker
     '<div data-rustok-forum-workspace="replies-v1"></div>' +
     '<div data-rustok-forum-workspace="outline-v1"></div>' +
     '<div data-rustok-forum-workspace="tags-v1"></div>'
-  ), { workspace: false, categories: false, topics: false, opening: true, replies: true, outline: true, tags: true, composer: false, breadcrumbs: false, actions: false, newTopic: false });
+  ), { workspace: false, categories: false, topics: false, opening: true, replies: true, outline: true, tags: true, composer: false, breadcrumbs: false, actions: false, newTopic: false, listingHeader: false, feedFilters: false, relatedTopics: false });
 });
 
 test("a tag-only assignment retains the route-owned workspace", () => {
@@ -752,7 +752,7 @@ test("all eleven independently placed Forum markers survive the public HTML pars
   const markers = {
     workspace: "v1", categories: "categories-v1", topics: "topics-v1",
     opening: "opening-v1", replies: "replies-v1", outline: "outline-v1",
-    tags: "tags-v1", composer: "composer-v1", breadcrumbs: "breadcrumbs-v1", actions: "actions-v1", newTopic: "new-topic-v1",
+    tags: "tags-v1", composer: "composer-v1", breadcrumbs: "breadcrumbs-v1", actions: "actions-v1", newTopic: "new-topic-v1", listingHeader: "listing-header-v1", feedFilters: "feed-filters-v1", relatedTopics: "related-topics-v1",
   };
   for (const [key, marker] of Object.entries(markers)) {
     const markup = `<div data-rustok-forum-workspace="${marker}"> <!-- empty --> </div>`;

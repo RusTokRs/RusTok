@@ -1156,6 +1156,90 @@ resource-weighted scheduling measurements, agreed resource budget,
 and exact-head automatic package acceptance. The scope is frozen
 for maintainer integration rather than adding speculative rules.
 
+### D09: bound concurrent heavy AST allocation — 2026-12-24
+
+The pinned release acceptance above showed that four workers on a
+skewed 48-file workload increased peak RSS from 42,632 to 97,776 KiB
+and CPU from 3.654 to 13.328 s without improving elapsed time.
+Keep dynamic claims and ordered reports, but admit lexical/AST work
+against the actual successfully read source length (no extra Git size
+query or filesystem metadata guess). A shared 512 KiB active-work
+weight budget uses a 16 KiB floor and clamps a larger admitted source
+to the full budget so it can always run exclusively. The permit is
+released after each source version, including baseline, successful
+analysis, propagated import error and unwinding; baseline/current
+versions never hold two permits. Input admission and Git cleanup are
+unchanged. This is a weight heuristic, not a process RSS cap.
+
+The first Debug experiment with weight admission alone lowered CPU
+on the skewed workload (44.566/32.810 to 16.011/12.835 s), but peak
+RSS barely changed (99,388/99,628 to 94,484/99,032 KiB). Serializing
+large trees alone cannot avoid per-thread allocator/search-cache
+retention when different threads take successive large sources.
+Therefore versions at least 256 KiB use one persistent heavy AST
+lane in parallel mode. The requesting worker waits for its owned
+result, keeping its own Git reader and permit; the extra helper
+does not increase the number of simultaneous source scans. Waiting
+bounded source buffers and retained findings/patch data are outside
+the active-weight budget. The lane is joined explicitly after all
+worker senders have closed. Transport/worker failures remain
+operational; errors with a target retain its original selection
+index. No new source rejection or rule, and no automatic repair.
+
+In a paired Debug experiment, the combined design on the same
+four-worker skewed fixture reduced peak RSS from 101,712/99,320
+to 45,844/45,236 KiB and CPU from 45.110/41.286 to 16.365/15.984 s,
+with higher elapsed time (12.419/10.674 to 15.979/15.682 s).
+This is a deliberate resource-vs-wall-time tradeoff, not a speed
+claim for Debug.
+
+Pinned Rust 1.100.1 locked release comparison, previous `1612d75`
+source vs the new candidate; identical owner checkout used in the
+preceding acceptance. Two paired repetitions, alternating execution
+order, no other local compiler/scanner workload; wall/CPU medians,
+peak RSS is maximum individual process RSS. The ordinary four-worker
+case has a third paired repetition to check timing variability.
+
+| Requested workers | Old wall s | New wall s | Old CPU s | New CPU s | Old peak KiB | New peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary 1 | 21.826 | 21.404 | 21.047 | 21.230 | 41,952 | 42,020 |
+| Ordinary 2 | 17.294 | 15.422 | 32.642 | 28.806 | 59,188 | 71,560 |
+| Ordinary 4 (3 pairs) | 13.208 | 13.603 | 45.725 | 46.807 | 83,872 | 90,488 |
+| Skew 1 | 4.271 | 3.684 | 4.233 | 3.631 | 40,420 | 40,524 |
+| Skew 2 | 3.435 | 3.625 | 6.518 | 3.625 | 61,352 | 40,604 |
+| Skew 4 | 2.992 | 3.208 | 10.128 | 3.185 | 98,124 | 41,940 |
+
+On skewed four-worker release input, peak RSS fell about 57% and
+CPU time about 69% at approximately 7% longer elapsed time. Ordinary
+four-worker elapsed samples were 13.247/13.204/13.208 versus
+13.603/16.365/11.609 s; median about 3% slower, peak RSS about 8%
+higher, so no universal speed or memory improvement is claimed.
+Ordinary two-worker peak RSS rose; one-worker memory is comparable.
+The dedicated lane confines heavy allocations and provides a concrete
+resource guardrail, with an explicit ordinary-workload tradeoff.
+Further admission tuning needs evidence rather than more arbitrary
+limits. All 1,172 real files, 274 findings, and 48 skewed files,
+12 findings, have byte-identical JSON across variants/1/2/4 workers
+and all repetitions, with no AST failures.
+
+Focused verification: three scanner unit tests and eight CLI tests
+passed, including large current/index/baseline versions, exclusive
+oversize-weight admission, waiting/RAII cleanup, earliest target
+stale-span error via the heavy lane despite later fast invalid UTF-8,
+Git batch recovery, and report/patch order. Strict Clippy and fmt
+passed. Strict delta of two Rust files at 1/4 workers and Release
+matches Debug: exit 0, no blocking findings/parse failures, three
+baseline matches and one visible heuristic advisory
+P-RUST-LOCK-FOR-ATOMIC. The scalar mutex is intentional here because
+the condition-variable wait/recheck and weight reservation must
+share the same lock; replacing it with a standalone atomic would
+not implement that coordination. The advisory is not hidden or
+suppressed. Coverage output remains 832 catalog entries. Main
+refreshed to `11898715`: no Doctor/dependency/xtask/toolchain/workflow
+changes; 19 newly changed owner Rust files yielded four byte-identical
+findings without AST failures. Product and owner code untouched;
+full CI not manually dispatched. Broader D09 acceptance remains open.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

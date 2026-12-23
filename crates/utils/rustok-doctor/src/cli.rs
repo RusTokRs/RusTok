@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, mpsc};
 
 use crate::{
     Confidence, Finding, Severity, compiler::CargoDiagnostics, discovery,
@@ -436,36 +437,92 @@ struct ScannedSource {
     failure: Option<report::AstParseFailure>,
 }
 
-fn scan_source_version(
-    reader: &mut discovery::SourceReader<'_>,
+struct HeavyScanRequest<'a> {
+    source: String,
+    target: &'a discovery::Target,
+    dev_only: &'a BTreeSet<String>,
+    baseline: bool,
+    cargo_diagnostics: Option<&'a CargoDiagnostics>,
+    response: mpsc::Sender<Result<ScannedSource, String>>,
+}
+
+fn source_failure(
+    target: &discovery::Target,
+    baseline: bool,
+    message: String,
+    lexical_skipped: bool,
+) -> report::AstParseFailure {
+    report::AstParseFailure {
+        file: crate::source::report_path(&target.path),
+        baseline,
+        lexical_skipped,
+        message,
+    }
+}
+
+fn scan_admitted_source(
+    source: String,
     target: &discovery::Target,
     dev_only: &BTreeSet<String>,
     baseline: bool,
     cargo_diagnostics: Option<&CargoDiagnostics>,
 ) -> Result<ScannedSource, String> {
-    let failure = |message, lexical_skipped| report::AstParseFailure {
-        file: crate::source::report_path(&target.path),
-        baseline,
-        lexical_skipped,
-        message,
-    };
+    let (mut findings, error) = scan_crate_source_with_status(&target.path, &source, dev_only);
+    if let Some(diagnostics) = cargo_diagnostics {
+        findings.extend(diagnostics.findings(&target.path, &source)?);
+    }
+    Ok(ScannedSource {
+        findings,
+        source: Some(source),
+        failure: error.map(|message| source_failure(target, baseline, message, false)),
+    })
+}
+
+// Allocating large syntax trees on different OS threads can leave large
+// allocator/regex caches on every worker even when those trees never overlap.
+// Route the heavy AST work through one persistent lane; its requesting
+// worker waits and retains its own Git batch and admission permit.
+const HEAVY_SOURCE_BYTES: usize = 256 * 1024;
+
+fn scan_source_version<'a>(
+    reader: &mut discovery::SourceReader<'_>,
+    target: &'a discovery::Target,
+    dev_only: &'a BTreeSet<String>,
+    baseline: bool,
+    cargo_diagnostics: Option<&'a CargoDiagnostics>,
+    admission: &ScanAdmission,
+    heavy: Option<&mpsc::Sender<HeavyScanRequest<'a>>>,
+) -> Result<ScannedSource, String> {
     match reader.read_rust(target)? {
         discovery::Admission::Skipped(reason) => Ok(ScannedSource {
             findings: Vec::new(),
             source: None,
-            failure: Some(failure(reason, true)),
+            failure: Some(source_failure(target, baseline, reason, true)),
         }),
         discovery::Admission::Admitted(source) => {
-            let (mut findings, error) =
-                scan_crate_source_with_status(&target.path, &source, dev_only);
-            if let Some(diagnostics) = cargo_diagnostics {
-                findings.extend(diagnostics.findings(&target.path, &source)?);
+            // Reserve against the actual admitted bytes, not a stale file
+            // size or a second Git query. Release before the other version.
+            let _permit = admission.acquire(source.len())?;
+            if source.len() >= HEAVY_SOURCE_BYTES
+                && let Some(heavy) = heavy
+            {
+                let (response, result) = mpsc::channel();
+                heavy
+                    .send(HeavyScanRequest {
+                        source,
+                        target,
+                        dev_only,
+                        baseline,
+                        cargo_diagnostics,
+                        response,
+                    })
+                    .map_err(|_| "scanner heavy source lane closed".to_owned())?;
+                result
+                    .recv()
+                    .map_err(|_| "scanner heavy source result unavailable".to_owned())?
+            } else {
+                scan_admitted_source(source, target, dev_only, baseline, cargo_diagnostics)
             }
-            Ok(ScannedSource {
-                findings,
-                source: Some(source),
-                failure: error.map(|message| failure(message, false)),
-            })
         }
     }
 }
@@ -528,6 +585,56 @@ fn scan_worker_count(targets: usize, requested: usize) -> usize {
     }
 }
 
+// A byte-weighted admission budget for concurrent lexical/AST work, not
+// an RSS limit. Input buffers waiting for admission still have the existing
+// 2 MiB per-worker bound. Patch output may retain scanned source separately.
+const ACTIVE_SOURCE_BUDGET: usize = 512 * 1024;
+const MIN_SOURCE_WEIGHT: usize = 16 * 1024;
+
+#[derive(Default)]
+struct ScanAdmission {
+    used: Mutex<usize>,
+    available: Condvar,
+}
+
+impl ScanAdmission {
+    fn weight(bytes: usize) -> usize {
+        bytes.clamp(MIN_SOURCE_WEIGHT, ACTIVE_SOURCE_BUDGET)
+    }
+
+    fn acquire(&self, bytes: usize) -> Result<ScanPermit<'_>, String> {
+        let weight = Self::weight(bytes);
+        let poisoned = |_| "scanner source admission lock poisoned".to_owned();
+        let used = self.used.lock().map_err(poisoned)?;
+        let mut used = self
+            .available
+            .wait_while(used, |used| *used > ACTIVE_SOURCE_BUDGET - weight)
+            .map_err(poisoned)?;
+        *used += weight;
+        Ok(ScanPermit {
+            admission: self,
+            weight,
+        })
+    }
+}
+
+struct ScanPermit<'a> {
+    admission: &'a ScanAdmission,
+    weight: usize,
+}
+
+impl Drop for ScanPermit<'_> {
+    fn drop(&mut self) {
+        // Normal release also runs on early errors or worker unwinding.
+        // On poison, all waiters must wake and return an operational error
+        // rather than continue with potentially inconsistent accounting.
+        if let Ok(mut used) = self.admission.used.lock() {
+            *used -= self.weight;
+        }
+        self.admission.available.notify_all();
+    }
+}
+
 struct WorkerScan {
     items: Vec<(usize, ScannedFile)>,
     target_failure: Option<(usize, String)>,
@@ -554,15 +661,42 @@ fn scan(
     let workers = scan_worker_count(targets.len(), threads);
     let next = AtomicUsize::new(0);
     let cutoff = AtomicUsize::new(targets.len());
+    let admission = ScanAdmission::default();
     std::thread::scope(|scope| {
         let manifests_ref = &manifests;
         let baseline_manifests_ref = &baseline_manifests;
         let empty_ref = &empty_crates;
         let next_ref = &next;
         let cutoff_ref = &cutoff;
+        let admission_ref = &admission;
+        let (heavy_sender, heavy_handle) = if workers > 1 {
+            let (sender, receiver) = mpsc::channel::<HeavyScanRequest<'_>>();
+            let handle = std::thread::Builder::new()
+                .spawn_scoped(scope, move || -> Result<(), String> {
+                    for request in receiver {
+                        let result = scan_admitted_source(
+                            request.source,
+                            request.target,
+                            request.dev_only,
+                            request.baseline,
+                            request.cargo_diagnostics,
+                        );
+                        request
+                            .response
+                            .send(result)
+                            .map_err(|_| "scanner heavy source receiver closed".to_owned())?;
+                    }
+                    Ok(())
+                })
+                .map_err(|error| format!("cannot start scanner heavy source lane: {error}"))?;
+            (Some(sender), Some(handle))
+        } else {
+            (None, None)
+        };
         let mut handles = Vec::new();
         let mut infrastructure_failure = None;
         for _ in 0..workers {
+            let heavy = heavy_sender.clone();
             let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
                 let mut reader = discovery::SourceReader::new(root);
                 let mut items = Vec::new();
@@ -586,7 +720,15 @@ fn scan(
                                 mut findings,
                                 failure,
                                 ..
-                            } = scan_source_version(&mut reader, previous, dev_only, true, None)?;
+                            } = scan_source_version(
+                                &mut reader,
+                                previous,
+                                dev_only,
+                                true,
+                                None,
+                                admission_ref,
+                                heavy.as_ref(),
+                            )?;
                             findings.retain(|finding| in_report_scope(options, finding));
                             (findings, failure)
                         } else {
@@ -604,6 +746,8 @@ fn scan(
                             dev_only,
                             false,
                             cargo_diagnostics,
+                            admission_ref,
+                            heavy.as_ref(),
                         )?;
                         // Compare like scopes before counting or canceling baseline matches.
                         findings.retain(|finding| in_report_scope(options, finding));
@@ -686,6 +830,21 @@ fn scan(
                 Err(_) => {
                     infrastructure_failure
                         .get_or_insert_with(|| "scanner worker failed".to_owned());
+                }
+            }
+        }
+        // All requesting workers have now dropped their sender clones.
+        // Close and join the lane before interpreting any final outcome.
+        drop(heavy_sender);
+        if let Some(handle) = heavy_handle {
+            match handle.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    infrastructure_failure.get_or_insert(error);
+                }
+                Err(_) => {
+                    infrastructure_failure
+                        .get_or_insert_with(|| "scanner heavy source lane failed".to_owned());
                 }
             }
         }
@@ -1205,7 +1364,58 @@ pub fn run(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod scan_worker_tests {
-    use super::{MAX_HYGIENE_WORKERS, scan_worker_count};
+    use super::{
+        ACTIVE_SOURCE_BUDGET, MAX_HYGIENE_WORKERS, MIN_SOURCE_WEIGHT, ScanAdmission,
+        scan_worker_count,
+    };
+
+    #[test]
+    fn source_weights_allow_small_work_and_admit_large_source_exclusively() {
+        assert_eq!(ScanAdmission::weight(0), MIN_SOURCE_WEIGHT);
+        assert_eq!(ScanAdmission::weight(430_918), 430_918);
+        assert_eq!(ScanAdmission::weight(usize::MAX), ACTIVE_SOURCE_BUDGET);
+        let admission = ScanAdmission::default();
+        let heavy = admission.acquire(430_918).unwrap();
+        let small = admission.acquire(20_000).unwrap();
+        assert_eq!(*admission.used.lock().unwrap(), 450_918);
+        drop(small);
+        drop(heavy);
+        let exclusive = admission.acquire(usize::MAX).unwrap();
+        assert_eq!(*admission.used.lock().unwrap(), ACTIVE_SOURCE_BUDGET);
+        drop(exclusive);
+        assert_eq!(*admission.used.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn source_admission_waits_and_releases_after_unwind() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let admission = ScanAdmission::default();
+        let heavy = admission.acquire(430_918).unwrap();
+        std::thread::scope(|scope| {
+            let (started_tx, started_rx) = mpsc::channel();
+            let (admitted_tx, admitted_rx) = mpsc::channel();
+            let admission = &admission;
+            let worker = scope.spawn(move || {
+                started_tx.send(()).unwrap();
+                let result = std::panic::catch_unwind(|| {
+                    let _permit = admission.acquire(430_918).unwrap();
+                    admitted_tx.send(()).unwrap();
+                    panic!("exercise permit cleanup");
+                });
+                assert!(result.is_err());
+            });
+            started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(
+                admitted_rx.recv_timeout(Duration::from_millis(50)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            );
+            drop(heavy);
+            admitted_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            worker.join().unwrap();
+        });
+        assert_eq!(*admission.used.lock().unwrap(), 0);
+    }
 
     #[test]
     fn worker_count_keeps_small_scans_serial_and_bounds_large_requests() {

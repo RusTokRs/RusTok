@@ -14,10 +14,13 @@ const markers = {
   "breadcrumbs-v1": "breadcrumbs",
   "actions-v1": "actions",
   "new-topic-v1": "newTopic",
+  "listing-header-v1": "listingHeader",
+  "feed-filters-v1": "feedFilters",
+  "related-topics-v1": "relatedTopics",
 } as const satisfies Record<string, keyof ForumWorkspaceTargets>;
 
-const listing = new Set<keyof ForumWorkspaceTargets>(["categories", "topics", "breadcrumbs", "newTopic"]);
-const thread = new Set<keyof ForumWorkspaceTargets>(["opening", "replies", "outline", "tags", "composer", "actions", "breadcrumbs"]);
+const listing = new Set<keyof ForumWorkspaceTargets>(["categories", "topics", "breadcrumbs", "newTopic", "listingHeader", "feedFilters"]);
+const thread = new Set<keyof ForumWorkspaceTargets>(["opening", "replies", "outline", "tags", "composer", "actions", "breadcrumbs", "relatedTopics"]);
 
 function ownedByBody(body: HTMLDivElement, slot: HTMLDivElement): boolean {
   const nested = slot.closest("[data-rustok-page-builder-storefront]");

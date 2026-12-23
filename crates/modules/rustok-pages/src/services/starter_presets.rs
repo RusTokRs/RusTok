@@ -386,7 +386,9 @@ fn build_forum_home_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
         title,
         vec![
             forum_slot_node(Slot::Breadcrumbs),
+            forum_slot_node(Slot::ListingHeader),
             forum_slot_node(Slot::NewTopic),
+            forum_slot_node(Slot::FeedFilters),
             forum_slot_node(Slot::Categories),
             json!({
                 "id": "forum-discussions", "type": "container",
@@ -411,13 +413,15 @@ fn build_forum_home_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
 fn build_forum_category_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
     use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot as Slot;
 
-    // The current category's header, direct children and preview remain in
-    // the workspace, while its cursor-backed feed can be moved independently.
+    // The current category's header, direct children and cursor-backed feed
+    // can be placed independently of the preview workspace.
     wrap_page_document(
         title,
         vec![
             forum_slot_node(Slot::Breadcrumbs),
+            forum_slot_node(Slot::ListingHeader),
             forum_slot_node(Slot::NewTopic),
+            forum_slot_node(Slot::FeedFilters),
             forum_slot_node(Slot::Workspace),
             forum_slot_node(Slot::Topics),
         ],
@@ -449,7 +453,8 @@ fn build_forum_topic_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
                             forum_slot_node(Slot::Opening),
                             forum_slot_node(Slot::Tags),
                             forum_slot_node(Slot::Replies),
-                            forum_slot_node(Slot::Composer)
+                            forum_slot_node(Slot::Composer),
+                            forum_slot_node(Slot::RelatedTopics)
                         ]
                     }
                 ]
@@ -930,7 +935,9 @@ mod tests {
                 "forum_home",
                 &[
                     Slot::Breadcrumbs,
+                    Slot::ListingHeader,
                     Slot::NewTopic,
+                    Slot::FeedFilters,
                     Slot::Categories,
                     Slot::Topics,
                     Slot::Workspace,
@@ -940,7 +947,9 @@ mod tests {
                 "forum_category",
                 &[
                     Slot::Breadcrumbs,
+                    Slot::ListingHeader,
                     Slot::NewTopic,
+                    Slot::FeedFilters,
                     Slot::Workspace,
                     Slot::Topics,
                 ][..],
@@ -956,6 +965,7 @@ mod tests {
                     Slot::Tags,
                     Slot::Replies,
                     Slot::Composer,
+                    Slot::RelatedTopics,
                 ][..],
             ),
         ] {

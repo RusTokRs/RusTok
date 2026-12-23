@@ -23,10 +23,13 @@ pub enum ForumWorkspaceSlot {
     Breadcrumbs,
     Actions,
     NewTopic,
+    ListingHeader,
+    FeedFilters,
+    RelatedTopics,
 }
 
 impl ForumWorkspaceSlot {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::Workspace,
         Self::Categories,
         Self::Topics,
@@ -38,20 +41,26 @@ impl ForumWorkspaceSlot {
         Self::Breadcrumbs,
         Self::Actions,
         Self::NewTopic,
+        Self::ListingHeader,
+        Self::FeedFilters,
+        Self::RelatedTopics,
     ];
 
     pub const fn placement(self) -> ForumSlotPlacement {
         match self {
             Self::Workspace | Self::Breadcrumbs => ForumSlotPlacement::AnyForumPage,
-            Self::Categories | Self::Topics | Self::NewTopic => ForumSlotPlacement::Listing,
+            Self::Categories
+            | Self::Topics
+            | Self::NewTopic
+            | Self::ListingHeader
+            | Self::FeedFilters => ForumSlotPlacement::Listing,
             Self::Opening
             | Self::Replies
             | Self::Outline
             | Self::Tags
             | Self::Composer
-            | Self::Actions => {
-                ForumSlotPlacement::Topic
-            }
+            | Self::Actions
+            | Self::RelatedTopics => ForumSlotPlacement::Topic,
         }
     }
 
@@ -68,6 +77,9 @@ impl ForumWorkspaceSlot {
             Self::Breadcrumbs => "breadcrumbs-v1",
             Self::Actions => "actions-v1",
             Self::NewTopic => "new-topic-v1",
+            Self::ListingHeader => "listing-header-v1",
+            Self::FeedFilters => "feed-filters-v1",
+            Self::RelatedTopics => "related-topics-v1",
         }
     }
 
@@ -88,6 +100,9 @@ impl ForumWorkspaceSlot {
             Self::Breadcrumbs => "Forum breadcrumbs",
             Self::Actions => "Forum topic actions",
             Self::NewTopic => "Forum new topic composer",
+            Self::ListingHeader => "Forum listing header",
+            Self::FeedFilters => "Forum feed filters",
+            Self::RelatedTopics => "Other topics in this category",
         }
     }
 
@@ -139,7 +154,13 @@ mod tests {
 
         assert_eq!(Slot::Workspace.placement(), Placement::AnyForumPage);
         assert_eq!(Slot::Breadcrumbs.placement(), Placement::AnyForumPage);
-        for slot in [Slot::Categories, Slot::Topics, Slot::NewTopic] {
+        for slot in [
+            Slot::Categories,
+            Slot::Topics,
+            Slot::NewTopic,
+            Slot::ListingHeader,
+            Slot::FeedFilters,
+        ] {
             assert_eq!(slot.placement(), Placement::Listing);
         }
         for slot in [
@@ -149,6 +170,7 @@ mod tests {
             Slot::Tags,
             Slot::Composer,
             Slot::Actions,
+            Slot::RelatedTopics,
         ] {
             assert_eq!(slot.placement(), Placement::Topic);
         }

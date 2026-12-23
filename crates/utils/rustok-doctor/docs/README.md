@@ -35,7 +35,15 @@ batch reader per worker and thread-local cloned regex handles that share
 compiled read-only patterns but avoid contended search state. Reports preserve the selected target order, and
 a target-specific failure is chosen by that order rather than completion
 timing. Up to 20 files are scanned serially; larger selections use at most
-the requested `--threads N` and a 32-worker ceiling.
+the requested `--threads N` and a 32-worker ceiling. Actual admitted byte
+length chooses the active source weight (minimum 16 KiB, total budget
+512 KiB; larger sources occupy it exclusively). Versions at least 256 KiB
+use a single persistent heavy AST lane in parallel mode; the requesting
+worker remains blocked on that result. This limits simultaneous lexical/AST
+work and confines heavy thread-local allocations without extra Git size
+queries. It is not a hard process-memory ceiling: bounded waiting source
+buffers, cached regex state, retained findings and patch data remain separate.
+Serial mode does not create a heavy lane.
 Target options are mutually exclusive: combining selectors returns exit code 2
 instead of silently choosing one. `--strict` and `--fail-on` are also exclusive.
 

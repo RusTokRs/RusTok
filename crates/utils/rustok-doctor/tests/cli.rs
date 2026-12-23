@@ -3108,9 +3108,12 @@ fn parallel_claims_keep_original_order_even_with_a_higher_index_error() {
     let root = dir.path();
     // The first selected target must be scanned before the stale span
     // fails; the later invalid UTF-8 target can fail immediately.
-    let first = (0..4096)
+    let mut first = (0..4096)
         .map(|index| format!("fn f{index}() {{}}\n"))
         .collect::<String>();
+    // Also exercise the heavy AST lane's result/error handoff.
+    first.push_str("//");
+    first.push_str(&"x".repeat(300_000));
     fs::write(root.join("a-first.rs"), &first).unwrap();
     fs::write(root.join("b-second.rs"), [0xff, 0xfe]).unwrap();
     for i in 0..24 {
@@ -3189,6 +3192,68 @@ fn parallel_dynamic_claims_preserve_reports_for_skewed_work_and_worker_cap() {
     let report: Value = serde_json::from_slice(&serial.stdout).unwrap();
     assert_eq!(report["scanned_files"], 48);
     assert_eq!(report["total_findings"], 48);
+}
+
+#[test]
+fn weighted_admission_preserves_heavy_index_and_baseline_reports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let large = format!("//{}\ninclude!(\"legacy.rs\");\n", "x".repeat(430_918));
+    let exclusive = format!("//{}\ninclude!(\"legacy.rs\");\n", "x".repeat(600_000));
+    for index in 0..4 {
+        fs::write(
+            root.join(format!("a-heavy-{index}.rs")),
+            if index == 0 { &exclusive } else { &large },
+        )
+        .unwrap();
+    }
+    for index in 0..24 {
+        fs::write(root.join(format!("z-small-{index}.rs")), "fn clean() {}\n").unwrap();
+    }
+    git(root, &["add", "."]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for index in 0..4 {
+        let path = root.join(format!("a-heavy-{index}.rs"));
+        let previous = fs::read_to_string(&path).unwrap();
+        fs::write(&path, format!("{previous}include!(\"new.rs\");\n")).unwrap();
+    }
+    for index in 0..24 {
+        fs::write(
+            root.join(format!("z-small-{index}.rs")),
+            "include!(\"new.rs\");\n",
+        )
+        .unwrap();
+    }
+    git(root, &["add", "."]);
+    for selector in [&["--staged"][..], &["--diff", "HEAD", "--only-new"][..]] {
+        let run = |threads| {
+            let args = [selector, &["--strict", "--threads", threads, "--json"]].concat();
+            let output = doctor(root, &args);
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            output.stdout
+        };
+        let serial = run("1");
+        assert_eq!(serial, run("4"));
+        let report: Value = serde_json::from_slice(&serial).unwrap();
+        assert_eq!(report["scanned_files"], 28);
+        assert_eq!(report["ast_parse_failures"], serde_json::json!([]));
+        assert_eq!(
+            report["total_findings"],
+            if selector[0] == "--staged" { 32 } else { 28 }
+        );
+    }
 }
 
 #[test]

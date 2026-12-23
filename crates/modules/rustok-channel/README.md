@@ -448,3 +448,37 @@ set of requested module bindings in one owner query. Its response contains only
 the canonical slug and the admission result, not settings, targets or OAuth
 bindings. It never reselects a missing or retired channel and does not replace
 tenant module policy or hold a lock across later checkout operations.
+
+### Retiring Channel module availability
+
+Module Manager controls platform installation/activation. Tenant controls
+tenant-local module availability. Channel identifies a delivery surface and
+its frontend connections; it is not a second module control plane.
+
+Apply `m20261224_000024_retire_channel_module_bindings` before starting the
+new runtime. This migration takes the old binding-table write lock, refuses
+to proceed if any row explicitly disables a module or contains nonempty or
+invalid settings, and then prevents new INSERT/UPDATE operations. It never
+auto-enables a disabled surface, changes tenant module intent, or discards
+historical records. Existing neutral rows and ordinary Channel cascade deletes
+remain valid until the consumer/schema cleanup. An older API cannot reintroduce
+a denial during a rolling update.
+
+For an existing database review affected rows first (PostgreSQL):
+
+```sql
+SELECT c.tenant_id, c.id AS channel_id, c.slug, b.module_slug, b.is_enabled
+FROM channel_module_bindings b JOIN channels c ON c.id = b.channel_id
+WHERE b.is_enabled IS NOT TRUE OR b.settings IS DISTINCT FROM '{}'::jsonb;
+```
+
+Migrate intended restrictions to tenant module policy or the content/product
+owner's channel distribution policy before explicitly resolving these records.
+The migration intentionally fails closed until that review is done. No module
+must be granted or disabled tenant-wide automatically by this migration.
+
+Artifact serving no longer requires explicit positive Channel module bindings:
+its effective module policy resolves from Module Manager, tenant intent, and
+operational maintenance. Request Channel identity and generation remain fenced
+for artifact execution; unresolved legacy state blocks the transition rather
+than silently exposing content.

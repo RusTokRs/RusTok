@@ -163,7 +163,7 @@
       // Capture only empty authored targets before moving the owner workspace.
       // A live Forum post cannot introduce new targets on a later refresh.
       ["v1", "categories-v1", "topics-v1", "tags-v1", "opening-v1", "replies-v1",
-        "outline-v1", "composer-v1", "breadcrumbs-v1", "actions-v1", "new-topic-v1"].forEach(function (kind) {
+        "outline-v1", "composer-v1", "breadcrumbs-v1", "actions-v1", "new-topic-v1", "listing-header-v1", "feed-filters-v1", "related-topics-v1"].forEach(function (kind) {
         for (var slot of body.querySelectorAll("div[data-rustok-forum-workspace='" + kind + "']")) {
           if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host ||
               slot.namespaceURI !== "http://www.w3.org/1999/xhtml" || source.contains?.(slot) ||
@@ -251,17 +251,19 @@
       return entry.node.getAttribute?.("data-rustok-forum-feed-controls-source") === "true";
     });
     var control = controls.length === 1 ? controls[0] : controls.length === 0 ? retainedControls?.node : null;
-    if (source.getAttribute("data-rustok-forum-topics-enabled") === "true" && topicParts.length === 1 && control) {
+    var separateFilters = source.getAttribute("data-rustok-forum-feed-filters-enabled") === "true";
+    if (source.getAttribute("data-rustok-forum-topics-enabled") === "true" && topicParts.length === 1 && (separateFilters || control)) {
       var grid = topicParts[0].parentElement;
+      var feedNodes = separateFilters ? [topicParts[0]] : [control, topicParts[0]];
       if (grid?.matches("[data-rustok-forum-feed-grid='true']") &&
-          transfer("topics-v1", [control, topicParts[0]])) {
+          transfer("topics-v1", feedNodes)) {
         grid.classList.remove("xl:grid-cols-[16rem_minmax(0,1fr)_24rem]", "xl:grid-cols-[minmax(0,1fr)_24rem]");
         if (grid.getAttribute("data-rustok-forum-has-rail") === "true") grid.classList.add("xl:grid-cols-[16rem_minmax(0,1fr)]");
       }
     }
 
     // Extract nested tags before relocating their containing opening block.
-    ["tags", "opening", "replies", "outline", "composer", "breadcrumbs", "actions", "new-topic"].forEach(function (kind) {
+    ["tags", "opening", "replies", "outline", "composer", "breadcrumbs", "actions", "new-topic", "listing-header", "feed-filters", "related-topics"].forEach(function (kind) {
       if (source.getAttribute("data-rustok-forum-" + kind + "-enabled") !== "true") return;
       var parts = source.querySelectorAll("div[data-rustok-forum-part-source='" + kind + "-v1']");
       if (parts.length !== 1) return;

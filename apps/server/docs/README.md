@@ -1388,6 +1388,10 @@ contract. New owner settings must not extend this bag. Follow the accepted
 for the owner cutover, secret handles, activation state, and transactional event
 requirements.
 
+**Superseded:** Channel now proves frontend identity only. Module availability is
+platform/Tenant/maintenance policy, with no Channel input. Historical channel
+decisions below describe the retired architecture, not a current contract.
+
 Effective module policy remains owner-resolved in `rustok-modules`. When a
 request has a channel resolution, the server/channel adapter forwards a
 validated `ModuleEffectivePolicyChannelInput` to
