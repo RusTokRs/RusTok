@@ -18,6 +18,7 @@ use crate::category_media_assignments::{
 };
 use crate::dto::{
     SetTaxonomyCategoryPresentationInput, SetTaxonomyModuleCategoryImageInput,
+    SetTaxonomyModuleCategoryVisualsInput,
     TaxonomyCategoryMediaId, TaxonomyCategoryPresentation, TaxonomyModuleCategoryImageTarget,
     TaxonomyScopeType, TaxonomyTermKind,
 };
@@ -454,6 +455,82 @@ impl TaxonomyService {
             .unwrap_or_else(|| empty_presentation(target.term_id));
         txn.commit().await?;
         Ok(presentation)
+    }
+
+    /// Two-slot CAS for an exact module-owned category. Validate only changes,
+    /// preserve the canonical icon and color, and never use an unscoped term
+    /// update. Retained mode uses the selected durable Events/Media pair.
+    pub async fn set_module_category_visuals(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        target: TaxonomyModuleCategoryImageTarget<'_>,
+        input: SetTaxonomyModuleCategoryVisualsInput,
+        media_validator: Option<&dyn TaxonomyCategoryMediaReferenceValidator>,
+        retained: Option<(PortContext, &dyn TaxonomyCategoryMediaRetentionPort, &TransactionalEventBus)>,
+    ) -> TaxonomyResult<TaxonomyCategoryPresentation> {
+        enforce_module_category_presentation_scope(security, Action::Update)?;
+        if let Some((context, _, events)) = retained.as_ref() {
+            require_retention_context(tenant_id, context)?;
+            require_durable_category_media_events(events)?;
+        }
+        let owner = load_module_category_for_image(self.database(), tenant_id, target, None).await?;
+        let row = category_presentation_row(self.database(), tenant_id, target.term_id).await?;
+        require_preparation_revision(row.as_ref(), input.expected_revision)?;
+        validate_changed_media_references(
+            media_validator,
+            tenant_id,
+            row.as_ref(),
+            input.image_media_id,
+            input.cover_media_id,
+        )
+        .await?;
+
+        let composed = SetTaxonomyCategoryPresentationInput {
+            icon_key: row.as_ref().and_then(|row| row.icon_key.clone()),
+            color: row.as_ref().and_then(|row| row.color.clone()),
+            image_media_id: input.image_media_id,
+            cover_media_id: input.cover_media_id,
+            expected_revision: Some(input.expected_revision),
+        };
+        if let Some((context, retention, events)) = retained {
+            let prepared = PreparedCategoryMediaAssignments::prepare_durable(
+                self.database(),
+                &owner,
+                row.as_ref(),
+                composed,
+                context,
+                retention,
+            )
+            .await?;
+            let txn = self.database().begin().await?;
+            load_module_category_for_image(&txn, tenant_id, target, Some(LockType::Update)).await?;
+            let saved = apply_prepared_category_media_assignments_in_tx(
+                &txn, tenant_id, target.term_id, prepared, events,
+            )
+            .await?;
+            txn.commit().await?;
+            return Ok(saved);
+        }
+
+        let txn = self.database().begin().await?;
+        let locked = load_module_category_for_image(&txn, tenant_id, target, Some(LockType::Update)).await?;
+        if locked.created_at != owner.created_at {
+            return Err(TaxonomyError::conflict("Category identity changed"));
+        }
+        let existing = category_presentation_row(&txn, tenant_id, target.term_id).await?;
+        require_preparation_revision(existing.as_ref(), input.expected_revision)?;
+        let saved = persist_category_presentation(
+            &txn,
+            tenant_id,
+            target.term_id,
+            existing,
+            composed,
+            None,
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(saved)
     }
 
     /// Image-only CAS for a verified module-owned category. This must not

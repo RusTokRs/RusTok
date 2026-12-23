@@ -119,6 +119,24 @@ pub struct ForumTaxonomyRouteMatch {
 /// Transactional and projection port for Forum taxonomy operations.
 #[async_trait]
 pub trait ForumTaxonomyPort: Send + Sync {
+    async fn read_category_visuals(
+        &self,
+        _tenant_id: Uuid,
+        _category_id: Uuid,
+        _security: rustok_core::SecurityContext,
+    ) -> Result<crate::category_images::ForumCategoryVisualSnapshot, ForumError> {
+        Err(ForumError::capability_unavailable("taxonomy", "FORUM_CATEGORY_VISUALS_UNAVAILABLE"))
+    }
+
+    async fn write_category_visuals(
+        &self,
+        _scope: crate::category_images::ForumCategoryVisualScope,
+        _category_id: Uuid,
+        _input: crate::category_images::ForumCategoryVisualWrite,
+    ) -> Result<crate::category_images::ForumCategoryVisualSnapshot, ForumError> {
+        Err(ForumError::capability_unavailable("taxonomy", "FORUM_CATEGORY_VISUALS_UNAVAILABLE"))
+    }
+
     // --- Hierarchy & Lock methods ---
 
     /// Locks category hierarchy writer within the transaction to serialize structural modifications.

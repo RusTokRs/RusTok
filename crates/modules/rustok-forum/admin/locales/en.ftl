@@ -243,3 +243,14 @@ forum-quotes-openHistory = Open historical quote
 forum-quotes-closeHistory = Close historical quote
 forum-quotes-loadingHistory = Loading historical quote…
 forum-quotes-unavailableHistory = Historical quote unavailable.
+
+forum-visuals-title = Category images
+forum-visuals-image = Icon image
+forum-visuals-cover = Category cover
+forum-visuals-clear = Remove
+forum-visuals-save = Save images
+forum-visuals-reload = Reload
+forum-visuals-loading = Loading images…
+forum-visuals-saved = Images saved.
+forum-visuals-failed = Could not confirm images. Reload before trying again.
+forum-visuals-none = No image

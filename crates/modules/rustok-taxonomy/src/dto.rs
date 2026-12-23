@@ -161,6 +161,15 @@ pub struct SetTaxonomyModuleCategoryImageInput {
     pub expected_revision: i64,
 }
 
+/// Replace both image slots of an admitted module category, preserving icon
+/// and color. Explicit absence clears a slot; revision is mandatory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetTaxonomyModuleCategoryVisualsInput {
+    pub image_media_id: Option<TaxonomyCategoryMediaId>,
+    pub cover_media_id: Option<TaxonomyCategoryMediaId>,
+    pub expected_revision: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaxonomyCategoryPresentation {
     pub term_id: Uuid,

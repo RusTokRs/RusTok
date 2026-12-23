@@ -9,9 +9,10 @@ import {
   moveAdminCategory,
   archiveAdminCategorySubtree
 } from '../api/forum';
+import type { ForumVisualPickerProps } from './category-visual-editor';
 import { CategoryEditorDialog } from './category-editor-dialog';
 
-interface CategoryTreeAdminProps {
+interface CategoryTreeAdminProps extends ForumVisualPickerProps {
   initialCategories: AdminCategoryTreeNode[];
   gqlOpts: GqlOpts;
   currentLocale?: string;
@@ -20,7 +21,9 @@ interface CategoryTreeAdminProps {
 export function CategoryTreeAdmin({
   initialCategories,
   gqlOpts,
-  currentLocale = 'en'
+  currentLocale = 'en',
+  renderImagePicker,
+  renderImagePreview
 }: CategoryTreeAdminProps) {
   const [categories, setCategories] =
     useState<AdminCategoryTreeNode[]>(initialCategories);
@@ -482,6 +485,8 @@ export function CategoryTreeAdmin({
         availableParents={availableParents}
         currentLocale={currentLocale}
         gqlOpts={gqlOpts}
+        renderImagePicker={renderImagePicker}
+        renderImagePreview={renderImagePreview}
       />
     </div>
   );

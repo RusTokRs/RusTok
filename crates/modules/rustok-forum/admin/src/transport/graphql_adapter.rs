@@ -1010,3 +1010,51 @@ mod tests {
         assert_eq!(input.position, Some(7));
     }
 }
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryVisuals {
+    pub tenant_id: String,
+    pub category_id: String,
+    pub image_media_id: Option<String>,
+    pub cover_media_id: Option<String>,
+    pub revision: String,
+    pub can_edit: bool,
+    pub can_choose: bool,
+    pub can_preview: bool,
+}
+
+pub async fn category_visuals(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    category_id: String,
+    write: Option<(String, Option<String>, Option<String>)>,
+) -> Result<CategoryVisuals, ApiError> {
+    #[derive(Deserialize)]
+    struct Response {
+        #[serde(alias = "forumCategoryVisuals", alias = "setForumCategoryVisuals")]
+        value: CategoryVisuals,
+    }
+    let (query, variables) = match &write {
+        Some((revision, image, cover)) => (
+            "mutation SetForumCategoryVisuals($categoryId: UUID!, $input: SetForumCategoryVisualsInput!) { setForumCategoryVisuals(categoryId: $categoryId, input: $input) { tenantId categoryId imageMediaId coverMediaId revision canEdit canChoose canPreview } }",
+            serde_json::json!({"categoryId": category_id, "input": {"expectedRevision": revision, "imageMediaId": image, "coverMediaId": cover}}),
+        ),
+        None => (
+            "query ForumCategoryVisuals($categoryId: UUID!) { forumCategoryVisuals(categoryId: $categoryId) { tenantId categoryId imageMediaId coverMediaId revision canEdit canChoose canPreview } }",
+            serde_json::json!({ "categoryId": category_id }),
+        ),
+    };
+    let response: Response = request(query, variables, token, tenant_slug).await?;
+    if response.value.category_id != category_id
+        || response.value.revision.parse::<i64>().ok().is_none_or(|r| r < 0)
+    {
+        return Err("Invalid category presentation receipt".into());
+    }
+    if let Some((_, image, cover)) = write
+        && (response.value.image_media_id != image || response.value.cover_media_id != cover)
+    {
+        return Err("Category presentation saved state could not be confirmed".into());
+    }
+    Ok(response.value)
+}

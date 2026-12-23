@@ -91,6 +91,7 @@ pub use dto::{
     ApplyExactTaxonomyTranslationInput, CreateTaxonomyTermInput, ListTaxonomyTermsFilter,
     ResolveTaxonomyTermInput, SetTaxonomyCategoryPlacementInput,
     SetTaxonomyCategoryPresentationInput, SetTaxonomyModuleCategoryImageInput,
+    SetTaxonomyModuleCategoryVisualsInput,
     TaxonomyCategoryMediaId, TaxonomyCategoryPlacement, TaxonomyCategoryPresentation,
     TaxonomyModuleCategoryImageTarget, TaxonomyScopeType, TaxonomyTermKind, TaxonomyTermListItem,
     TaxonomyTermResponse, TaxonomyTranslationApplyResult, UpdateTaxonomyTermInput,

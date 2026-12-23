@@ -10,7 +10,7 @@ use rustok_events::{
 use rustok_outbox_storage::{OutboxTransport, SysEvents, SysEventsMigration};
 use rustok_taxonomy::{
     CreateTaxonomyTermInput, SetTaxonomyCategoryPresentationInput,
-    SetTaxonomyModuleCategoryImageInput, SyncModuleCategoryInput, TaxonomyCategoryMediaId,
+    SetTaxonomyModuleCategoryImageInput, SetTaxonomyModuleCategoryVisualsInput, SyncModuleCategoryInput, TaxonomyCategoryMediaId,
     TaxonomyCategoryMediaReferenceValidator, TaxonomyError, TaxonomyModule,
     TaxonomyModuleCategoryImageTarget, TaxonomyResult, TaxonomyScopeType, TaxonomyService,
     TaxonomyTermKind, entities::taxonomy_category_presentation, sync_module_category_copy_in_tx,
@@ -596,6 +596,66 @@ async fn module_category_image_cas_keeps_the_unavailable_cover_and_other_present
     assert_eq!(cleared.cover_media_id, initial.cover_media_id);
     assert_eq!(cleared.icon_key, initial.icon_key);
     assert_eq!(cleared.color, initial.color);
+
+    let replace = SetTaxonomyModuleCategoryVisualsInput {
+        expected_revision: cleared.revision,
+        image_media_id: Some(image_id.into()),
+        cover_media_id: Some(image_id.into()),
+    };
+    let both = service
+        .set_module_category_visuals(
+            tenant_id,
+            &auth,
+            target,
+            replace,
+            Some(&thumbnail_validator),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(both.revision, cleared.revision + 1);
+    assert_eq!(both.image_media_id, Some(image_id.into()));
+    assert_eq!(both.cover_media_id, Some(image_id.into()));
+    assert_eq!(both.icon_key, initial.icon_key);
+    assert_eq!(both.color, initial.color);
+    let stale = service
+        .set_module_category_visuals(tenant_id, &auth, target, replace, None, None)
+        .await;
+    assert!(matches!(stale, Err(TaxonomyError::Conflict(_))));
+    let wrong = service
+        .set_module_category_visuals(
+            tenant_id,
+            &auth,
+            TaxonomyModuleCategoryImageTarget { module_slug: "forum", ..target },
+            SetTaxonomyModuleCategoryVisualsInput {
+                expected_revision: both.revision,
+                image_media_id: None,
+                cover_media_id: None,
+            },
+            None,
+            None,
+        )
+        .await;
+    assert!(matches!(wrong, Err(TaxonomyError::TermNotFound(_))));
+    let removed = service
+        .set_module_category_visuals(
+            tenant_id,
+            &auth,
+            target,
+            SetTaxonomyModuleCategoryVisualsInput {
+                expected_revision: both.revision,
+                image_media_id: None,
+                cover_media_id: None,
+            },
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(removed.image_media_id, None);
+    assert_eq!(removed.cover_media_id, None);
+    assert_eq!(removed.icon_key, initial.icon_key);
+    assert_eq!(removed.color, initial.color);
 }
 
 #[tokio::test]

@@ -14869,6 +14869,7 @@ dependencies = [
  "rustok-core",
  "rustok-forum",
  "rustok-graphql",
+ "rustok-media-admin",
  "rustok-seo-panel",
  "rustok-seo-targets",
  "rustok-ui-core",

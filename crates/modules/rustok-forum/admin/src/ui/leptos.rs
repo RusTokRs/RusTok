@@ -1,3 +1,4 @@
+use super::category_visuals::CategoryVisualEditor;
 use super::root::ForumAdminScope;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
@@ -2226,6 +2227,9 @@ fn CategoriesPage(
                     </fieldset>
                 </form>
 
+                {move || editing_id.get().map(|id| view! {
+                    <CategoryVisualEditor category_id=id category_busy=busy_key />
+                })}
                 <div class="mt-6">
                     <SeoEntityPanel
                         // INVARIANT: builtin SEO target slug constant.

@@ -239,3 +239,14 @@ forum-quotes-openHistory = Открыть историческую цитату
 forum-quotes-closeHistory = Закрыть историческую цитату
 forum-quotes-loadingHistory = Загрузка исторической цитаты…
 forum-quotes-unavailableHistory = Историческая цитата недоступна.
+
+forum-visuals-title = Изображения категории
+forum-visuals-image = Изображение значка
+forum-visuals-cover = Обложка категории
+forum-visuals-clear = Удалить
+forum-visuals-save = Сохранить изображения
+forum-visuals-reload = Обновить
+forum-visuals-loading = Загрузка изображений…
+forum-visuals-saved = Изображения сохранены.
+forum-visuals-failed = Не удалось подтвердить изображения. Обновите данные перед повторной попыткой.
+forum-visuals-none = Нет изображения

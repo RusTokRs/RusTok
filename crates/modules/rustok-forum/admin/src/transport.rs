@@ -621,3 +621,5 @@ mod tests {
         assert!(!NATIVE_MERGE_ADAPTER_SOURCE.contains("per_page: 100"));
     }
 }
+
+pub use graphql_adapter::{CategoryVisuals, category_visuals};

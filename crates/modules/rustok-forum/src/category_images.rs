@@ -5,11 +5,134 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustok_api::{HostRuntimeContext, PortActor, PortContext};
+use rustok_api::{Action, AuthContext, HostRuntimeContext, PortActor, PortActorKind, PortContext, Resource};
+use rustok_core::{PermissionScope, SecurityContext, events::TransactionalEventBus};
 use rustok_media_ports::{MediaPublicImageAsset, MediaPublicImageProvider};
 use uuid::Uuid;
 
-use crate::CategoryTreeNode;
+use crate::{CategoryTreeNode, ForumError, ForumResult, ForumTaxonomyPort};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForumCategoryVisualSnapshot {
+    pub category_id: Uuid,
+    pub image_media_id: Option<Uuid>,
+    pub cover_media_id: Option<Uuid>,
+    pub revision: i64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ForumCategoryVisualWrite {
+    pub image_media_id: Option<Uuid>,
+    pub cover_media_id: Option<Uuid>,
+    pub expected_revision: i64,
+}
+
+/// A verified host caller and selected Media/Events capabilities. No client
+/// can provide a provider, delivery URL, tenant or actor through the command.
+pub struct ForumCategoryVisualScope {
+    pub tenant_id: Uuid,
+    pub security: SecurityContext,
+    pub media: Option<MediaPublicImageProvider>,
+    pub context: PortContext,
+    pub events: Option<TransactionalEventBus>,
+}
+
+impl ForumCategoryVisualScope {
+    pub async fn confirms_media(&self, tenant_id: Uuid, media_id: Uuid) -> bool {
+        if tenant_id != self.tenant_id || media_id.is_nil() {
+            return false;
+        }
+        let Some(provider) = self.media.as_ref() else {
+            return false;
+        };
+        provider
+            .port()
+            .get_public_image_asset(self.context.clone(), media_id, None)
+            .await
+            .ok()
+            .and_then(|asset| category_image_url(tenant_id, media_id, &asset))
+            .is_some()
+    }
+}
+
+pub struct ForumCategoryVisualService {
+    db: DatabaseConnection,
+    taxonomy: Arc<dyn ForumTaxonomyPort>,
+}
+
+impl ForumCategoryVisualService {
+    pub fn new(db: DatabaseConnection, taxonomy: Arc<dyn ForumTaxonomyPort>) -> Self {
+        Self { db, taxonomy }
+    }
+
+    async fn admit(
+        &self,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        auth: &AuthContext,
+        action: Action,
+    ) -> ForumResult<SecurityContext> {
+        if tenant_id.is_nil()
+            || auth.tenant_id != tenant_id
+            || !auth.is_human_user_principal()
+            || auth.user_id.is_nil()
+            || category_id.is_nil()
+        {
+            return Err(ForumError::forbidden("Invalid category presentation scope"));
+        }
+        let security =
+            SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
+        if security.get_scope(Resource::ForumCategories, Action::Read) != PermissionScope::All
+            || security.get_scope(Resource::Taxonomy, Action::Read) != PermissionScope::All
+            || security.get_scope(Resource::ForumCategories, action) != PermissionScope::All
+            || security.get_scope(Resource::Taxonomy, action) != PermissionScope::All
+        {
+            return Err(ForumError::forbidden("Category presentation permission denied"));
+        }
+        crate::entities::forum_category::Entity::find_by_id(category_id)
+            .filter(crate::entities::forum_category::Column::TenantId.eq(tenant_id))
+            .one(&self.db)
+            .await?
+            .ok_or(ForumError::CategoryNotFound(category_id))?;
+        Ok(security)
+    }
+
+    pub async fn read(
+        &self,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        auth: &AuthContext,
+    ) -> ForumResult<ForumCategoryVisualSnapshot> {
+        let security = self.admit(tenant_id, category_id, auth, Action::Read).await?;
+        self.taxonomy.read_category_visuals(tenant_id, category_id, security).await
+    }
+
+    pub async fn write(
+        &self,
+        scope: ForumCategoryVisualScope,
+        category_id: Uuid,
+        auth: &AuthContext,
+        input: ForumCategoryVisualWrite,
+    ) -> ForumResult<ForumCategoryVisualSnapshot> {
+        let security = self.admit(scope.tenant_id, category_id, auth, Action::Update).await?;
+        if scope.security.user_id != security.user_id
+            || Uuid::parse_str(&scope.context.tenant_id).ok() != Some(scope.tenant_id)
+            || scope.context.actor.kind != PortActorKind::User
+            || Uuid::parse_str(&scope.context.actor.id).ok() != Some(auth.user_id)
+            || input.expected_revision < 0
+            || input.image_media_id.is_some_and(|id| id.is_nil())
+            || input.cover_media_id.is_some_and(|id| id.is_nil())
+        {
+            return Err(ForumError::Validation("Invalid category image selection".into()));
+        }
+        // Use the freshly admitted permission snapshot rather than the caller's
+        // copy. Taxonomy rechecks the exact module category and revision.
+        let scope = ForumCategoryVisualScope { security, ..scope };
+        self.taxonomy.write_category_visuals(scope, category_id, input).await
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct ForumCategoryImages {

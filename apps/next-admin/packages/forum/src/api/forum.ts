@@ -1586,3 +1586,55 @@ export async function rejectForumReply(
 
   return data.rejectForumReply;
 }
+
+export interface ForumCategoryVisuals {
+  tenantId: string;
+  categoryId: string;
+  imageMediaId: string | null;
+  coverMediaId: string | null;
+  revision: string;
+  canEdit: boolean;
+  canChoose: boolean;
+  canPreview: boolean;
+}
+
+function validateForumCategoryVisuals(value: ForumCategoryVisuals, categoryId: string, tenantId?: string | null) {
+  if (!value || value.categoryId !== categoryId || (tenantId && value.tenantId !== tenantId) ||
+      !/^(0|[1-9][0-9]{0,18})$/.test(value.revision)) {
+    throw new Error('Invalid category presentation receipt');
+  }
+  return value;
+}
+
+export async function readForumCategoryVisuals(categoryId: string, opts: GqlOpts) {
+  const data = await graphqlRequest<
+    { tenantId?: string | null; categoryId: string },
+    { forumCategoryVisuals: ForumCategoryVisuals }
+  >(
+    'query ForumCategoryVisuals($tenantId: UUID, $categoryId: UUID!) { forumCategoryVisuals(tenantId: $tenantId, categoryId: $categoryId) { tenantId categoryId imageMediaId coverMediaId revision canEdit canChoose canPreview } }',
+    { tenantId: opts.tenantId, categoryId },
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  );
+  return validateForumCategoryVisuals(data.forumCategoryVisuals, categoryId, opts.tenantId);
+}
+
+export async function saveForumCategoryVisuals(categoryId: string, baseline: ForumCategoryVisuals, imageMediaId: string | null, coverMediaId: string | null, opts: GqlOpts) {
+  const input = { expectedRevision: baseline.revision, imageMediaId, coverMediaId };
+  const data = await graphqlRequest<
+    { tenantId?: string | null; categoryId: string; input: typeof input },
+    { setForumCategoryVisuals: ForumCategoryVisuals }
+  >(
+    'mutation SetForumCategoryVisuals($tenantId: UUID, $categoryId: UUID!, $input: SetForumCategoryVisualsInput!) { setForumCategoryVisuals(tenantId: $tenantId, categoryId: $categoryId, input: $input) { tenantId categoryId imageMediaId coverMediaId revision canEdit canChoose canPreview } }',
+    { tenantId: opts.tenantId, categoryId, input },
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  );
+  const receipt = validateForumCategoryVisuals(data.setForumCategoryVisuals, categoryId, opts.tenantId);
+  if (receipt.imageMediaId !== imageMediaId || receipt.coverMediaId !== coverMediaId) {
+    throw new Error('Category presentation saved state could not be confirmed');
+  }
+  return receipt;
+}

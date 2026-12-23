@@ -4,6 +4,7 @@ mod category_lifecycle_mutation;
 mod category_policy;
 mod category_route_query;
 mod category_tree_query;
+mod category_visuals;
 mod connection;
 mod content_commands;
 mod error_extension;
@@ -96,6 +97,7 @@ pub struct ForumQuery(
     query::ForumContentQuery,
     category_tree_query::ForumCategoryTreeQuery,
     category_policy::ForumCategoryTopicPolicyQuery,
+    category_visuals::ForumCategoryVisualQuery,
     category_route_query::ForumCategoryRouteQuery,
     read_state::ForumReadStateQuery,
     reconciliation_query::ForumReconciliationQuery,
@@ -114,6 +116,7 @@ pub struct ForumQuery(
 pub struct ForumMutation(
     mutation::ForumContentMutation,
     category_command_mutation::ForumCategoryCommandMutation,
+    category_visuals::ForumCategoryVisualMutation,
     category_lifecycle_mutation::ForumCategoryLifecycleMutation,
     category_policy::ForumCategoryTopicPolicyMutation,
     quote_commands::ForumQuoteCommandMutation,
