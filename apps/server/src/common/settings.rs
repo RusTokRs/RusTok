@@ -1101,7 +1101,9 @@ impl RustokSettings {
                 )));
             }
 
-            if !(0.0..1.0).contains(&backpressure.warning_threshold) {
+            if backpressure.warning_threshold <= 0.0
+                || !(0.0..1.0).contains(&backpressure.warning_threshold)
+            {
                 return Err(serde_json::Error::io(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
                     "rustok.events.backpressure.warning_threshold must be in range (0, 1)",
@@ -2527,7 +2529,7 @@ mod tests {
         let err = RustokSettings::from_settings(&Some(raw)).expect_err("capacity validation");
         assert!(
             err.to_string()
-                .contains("rustok.events.channel_capacity must be > 0")
+                .contains("rustok.events.channel_capacity must be between 1 and")
         );
     }
 
@@ -2550,8 +2552,29 @@ mod tests {
             .expect_err("zero relay interval must not start a busy polling worker");
         assert!(
             err.to_string()
-                .contains("rustok.events.relay_interval_ms must be > 0")
+                .contains("rustok.events.relay_interval_ms must be between 1 and")
         );
+    }
+
+    #[test]
+    fn rejects_zero_event_backpressure_warning_threshold() {
+        let _guard = env_lock().lock().expect("env lock poisoned");
+        let _transport_guard = EnvVarGuard::clear(EVENT_TRANSPORT_ENV);
+        let _redis_guard = EnvVarGuard::clear(RUSTOK_REDIS_URL_ENV);
+        let _redis_url_guard = EnvVarGuard::clear(REDIS_URL_ENV);
+        let raw = serde_json::json!({
+            "rustok": {
+                "events": {
+                    "backpressure": {
+                        "enabled": true,
+                        "warning_threshold": 0.0
+                    }
+                }
+            }
+        });
+        let err = RustokSettings::from_settings(&Some(raw))
+            .expect_err("warning threshold must be strictly positive");
+        assert!(err.to_string().contains("warning_threshold"), "{err}");
     }
 
     #[test]
