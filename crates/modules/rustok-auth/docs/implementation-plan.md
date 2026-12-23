@@ -1339,3 +1339,17 @@ closed; no silent truncation or automatic rewriting of authority occurs.
 GraphQL credential-related admin writes and session reads are charged to the
 Auth rate limiter once per distinct alias. Focused regression tests cover the
 wire and parsed-list bounds, malformed principals and GraphQL classification.
+
+## Account recovery contract cutover
+
+Bound recovery subject serialization, parsing, deadline ceilings and
+credential MAC verification now live in the Auth owner. Preserve the
+existing signed subject bytes for valid links. Generic legacy email-only
+JWTs and malformed structured subjects are not accepted as bound proofs.
+The host maps persisted identities into the public contract and keeps its
+existing tenant/user locks, revision CAS, event and credential retirement
+checks. The public lookup timing mask and bounded opaque token admission
+also belong to Auth. Before password-reset mutation, clock admission is
+refreshed after expensive password hashing. Focused regression tests cover
+malformed, oversized and noncanonical inputs, stale MACs and wrong purposes;
+the full database and concurrency suite remains a maintainer run.

@@ -33,4 +33,21 @@ requireMarkers("crates/modules/rustok-auth/src/graphql/rate_limit.rs", [
   'OperationType::Mutation, "updateUser"', 'OperationType::Mutation, "issueUserInvite"',
   'OperationType::Mutation, "createOAuthApp"', 'OperationType::Mutation, "rotateOAuthAppSecret"'
 ]);
-console.log("Auth credential wire, OAuth scope admission and GraphQL rate-limit contracts passed");
+requireMarkers("crates/modules/rustok-auth/src/recovery_tokens.rs", [
+  "fn parse_recovery_subject", "verify_auth_purpose_mac",
+  "PASSWORD_RESET_TOKEN_TTL_SECS", "EMAIL_VERIFICATION_TOKEN_TTL_SECS",
+  "structured_claims_are_never_silently_lowercased"
+]);
+requireMarkers("apps/server/src/auth.rs", [
+  "rustok_auth::issue_bound_password_reset_token", "rustok_auth::decode_bound_password_reset_token",
+  "rustok_auth::issue_bound_email_verification_token", "rustok_auth::decode_bound_email_verification_token",
+  "rustok_auth::mask_auth_lookup_timing()"
+]);
+const host = read("apps/server/src/auth.rs").split("#[cfg(test)]\nmod tests")[0];
+for (const forbidden of ["fn recovery_subject(", "fn parse_recovery_subject(", "fn password_reset_credential_fingerprint(", "DUMMY_PASSWORD_HASH"]) {
+  if (host.includes(forbidden)) throw new Error("Auth recovery policy reimplemented in host: " + forbidden);
+}
+for (const file of ["refresh.rs", "sessions.rs"]) {
+  requireMarkers("apps/server/src/services/auth_lifecycle/" + file, ["rustok_auth::hash_presented_refresh_token(refresh_token)"]);
+}
+console.log("Auth wire, recovery owner, OAuth scope and GraphQL admission contracts passed");

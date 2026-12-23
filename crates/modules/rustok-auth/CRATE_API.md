@@ -215,3 +215,20 @@ policies fail closed, never truncate; reconfigure such an app before issuing
 new credentials. Empty service scopes still confer no authority. GraphQL
 session listing and credential-producing administrative mutations consume
 the shared Auth ingress budget, including aliases.
+
+### Account-bound recovery and opaque credentials
+
+The owner exposes `RecoveryIdentity`, `issue_bound_password_reset_token`,
+`decode_bound_password_reset_token`, and the corresponding bound email
+verification functions. The server maps persisted accounts to this DTO and
+keeps the existing transaction/revision checks. The signed subject format
+is unchanged, but structured claims are never lowercased: UUID, revision,
+canonical mailbox and MAC spelling must match exactly. Reset and verification
+lifetimes cannot exceed 15 minutes and 24 hours respectively. A stale
+credential MAC is checked with constant-time purpose-specific verification.
+The legacy generic email encoders are not account recovery authorization.
+
+The owner supplies the shared dummy password hash and timing mask. New opaque
+credentials are canonical nonzero 256-bit hex values; direct refresh/logout
+admit bounded legacy opaque values (at most 1024 bytes) before digest lookup.
+A malformed token cannot confirm an explicitly expected logout lineage.

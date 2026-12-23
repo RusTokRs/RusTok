@@ -20,6 +20,19 @@ pub const MAX_AUTH_JWT_BYTES: usize = 16 * 1024;
 const DIRECT_GRANT_TYPE: &str = "direct";
 const PASSWORD_RESET_PURPOSE: &str = "password_reset";
 const EMAIL_VERIFICATION_PURPOSE: &str = "email_verification";
+// The bound recovery owner uses a structured subject. Legacy email-only
+// encoders keep their normalization; structured claims preserve exact UUID,
+// revision and fingerprint spellings (never lowercase the entire subject).
+pub(crate) const RECOVERY_SUBJECT_SEPARATOR: char = '\u{001f}';
+
+fn recovery_link_subject(input: &str) -> String {
+    if input.contains(RECOVERY_SUBJECT_SEPARATOR) {
+        input.to_owned()
+    } else {
+        input.trim().to_lowercase()
+    }
+}
+
 const INVITE_PURPOSE: &str = "invite";
 
 // ─── Claims ──────────────────────────────────────────────────────────
@@ -344,8 +357,7 @@ pub fn issue_password_reset_token(
     ttl_seconds: u64,
     deadline: Option<chrono::DateTime<Utc>>,
 ) -> Result<String> {
-    let email = email.trim();
-    if email.is_empty() || tenant_id.is_nil() {
+    if email.len() > MAX_AUTH_JWT_BYTES || email.trim().is_empty() || tenant_id.is_nil() {
         return Err(AuthError::TokenEncodingFailed);
     }
     tracing::debug!(tenant_id = %tenant_id, "Encoding password reset token");
@@ -353,7 +365,7 @@ pub fn issue_password_reset_token(
     let exp = recovery_token_expiration(now, ttl_seconds, deadline)?;
 
     let claims = PasswordResetClaims {
-        sub: email.to_lowercase(),
+        sub: recovery_link_subject(email),
         tenant_id,
         purpose: PASSWORD_RESET_PURPOSE.to_string(),
         iss: config.issuer().to_owned(),
@@ -410,8 +422,7 @@ pub fn issue_email_verification_token(
     ttl_seconds: u64,
     deadline: Option<chrono::DateTime<Utc>>,
 ) -> Result<String> {
-    let email = email.trim();
-    if email.is_empty() || tenant_id.is_nil() {
+    if email.len() > MAX_AUTH_JWT_BYTES || email.trim().is_empty() || tenant_id.is_nil() {
         return Err(AuthError::TokenEncodingFailed);
     }
     tracing::debug!(tenant_id = %tenant_id, "Encoding email verification token");
@@ -419,7 +430,7 @@ pub fn issue_email_verification_token(
     let exp = recovery_token_expiration(now, ttl_seconds, deadline)?;
 
     let claims = EmailVerificationClaims {
-        sub: email.to_lowercase(),
+        sub: recovery_link_subject(email),
         tenant_id,
         purpose: EMAIL_VERIFICATION_PURPOSE.to_string(),
         iss: config.issuer().to_owned(),
