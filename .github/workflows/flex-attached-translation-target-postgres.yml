@@ -6,6 +6,10 @@ on:
       - "apps/server/src/services/flex_attached_translation_owner.rs"
       - "apps/server/src/services/flex_attached_translation_progress_owner.rs"
       - "apps/server/src/services/flex_attached_values.rs"
+      - "apps/server/tests/module_surface_boundary_guard.rs"
+      - "crates/modules/rustok-forum/src/services/topic_facade.rs"
+      - "crates/modules/rustok-forum/src/services/topic.rs"
+      - "crates/modules/rustok-order/src/services/order.rs"
       - "apps/server/src/services/mod.rs"
       - "apps/server/tests/taxonomy_category_flex_translation_target_postgres.rs"
       - "apps/server/tests/support/flex_journal_order.rs"
@@ -28,6 +32,10 @@ on:
       - "apps/server/src/services/flex_attached_translation_owner.rs"
       - "apps/server/src/services/flex_attached_translation_progress_owner.rs"
       - "apps/server/src/services/flex_attached_values.rs"
+      - "apps/server/tests/module_surface_boundary_guard.rs"
+      - "crates/modules/rustok-forum/src/services/topic_facade.rs"
+      - "crates/modules/rustok-forum/src/services/topic.rs"
+      - "crates/modules/rustok-order/src/services/order.rs"
       - "apps/server/src/services/mod.rs"
       - "apps/server/tests/taxonomy_category_flex_translation_target_postgres.rs"
       - "apps/server/tests/support/flex_journal_order.rs"
@@ -97,6 +105,16 @@ jobs:
         run: |
           rustfmt +${RUST_TOOLCHAIN} --edition 2024 --check \
             apps/server/tests/taxonomy_category_flex_translation_target_postgres.rs
+      - name: Verify attached Flex owner boundary
+        shell: bash
+        run: |
+          CARGO_MANIFEST_DIR="$PWD/apps/server" rustc --edition 2024 --test apps/server/tests/module_surface_boundary_guard.rs -o "$RUNNER_TEMP/flex-attached-boundary"
+          "$RUNNER_TEMP/flex-attached-boundary" --exact flex_attached_payload_logic_is_owned_by_flex_crate
+      - name: Test attached mutation response atomicity
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-taxonomy,mod-flex --lib 'services::flex_attached_values::local_write_admission_tests::attached_mutation_rolls_back_if_its_response_projection_fails' -- --exact | tee "$RUNNER_TEMP/flex-attached-mutation-test.log"
+          grep -F 'test services::flex_attached_values::local_write_admission_tests::attached_mutation_rolls_back_if_its_response_projection_fails ... ok' "$RUNNER_TEMP/flex-attached-mutation-test.log"
       - name: Compile Flex attached registered provider PostgreSQL evidence
         run: >-
           cargo test --locked -p rustok-server --no-default-features

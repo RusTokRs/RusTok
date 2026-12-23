@@ -279,6 +279,8 @@ fn flex_attached_payload_logic_is_owned_by_flex_crate() {
         "resolve_attached_payload(",
         "persist_localized_values(db, tenant_id, entity_type, entity_id, locale, values).await",
         "delete_attached_localized_values(db, tenant_id, entity_type, entity_id).await",
+        "rustok_order::services::OrderService::read_flex_attached_values_on(",
+        "rustok_forum::services::TopicService::read_flex_attached_values_on(",
     ] {
         assert!(
             server_adapter.contains(delegated_call),
@@ -294,6 +296,8 @@ fn flex_attached_payload_logic_is_owned_by_flex_crate() {
         "fn merge_patch(",
         "fn validate_schema(",
         "struct PreparedAttachedValuesWrite",
+        "rustok_order::entities",
+        "rustok_forum::entities",
     ] {
         assert!(
             !server_adapter.contains(forbidden),

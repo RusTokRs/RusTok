@@ -247,6 +247,40 @@ pub struct OrderService {
 }
 
 impl OrderService {
+    /// Embedded owner read for attached Flex values on the caller's snapshot.
+    /// The host supplies tenant, order and locale, never persistence models.
+    pub async fn read_flex_attached_values_on(
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        order_id: Uuid,
+        preferred_locale: &str,
+        tenant_default_locale: &str,
+    ) -> Result<Option<Value>, rustok_core::field_schema::FlexError> {
+        use rustok_core::field_schema::FlexError;
+        let order = entities::order::Entity::find_by_id(order_id)
+            .filter(entities::order::Column::TenantId.eq(tenant_id))
+            .one(db)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?
+            .ok_or(FlexError::NotFound(order_id))?;
+        let schema = load_order_custom_fields_schema(db, tenant_id)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        resolve_attached_payload(
+            db,
+            flex::AttachedEntityRef {
+                tenant_id,
+                entity_type: flex::ORDER_ENTITY_TYPE,
+                entity_id: order_id,
+            },
+            schema,
+            &order.metadata,
+            preferred_locale,
+            tenant_default_locale,
+        )
+        .await
+    }
+
     /// Embedded transaction participant for Flex administration. The host
     /// owns lifecycle admission and commit; this owner controls its row lock
     /// and the mutation of its aggregate and locale-specific attached values.

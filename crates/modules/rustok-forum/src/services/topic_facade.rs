@@ -487,6 +487,24 @@ impl TopicService {
         topic_owner::TopicService::find_topic_in_tx(txn, tenant_id, topic_id).await
     }
 
+    /// Read attached values through the owner without exposing private models.
+    pub async fn read_flex_attached_values_on(
+        db: &impl sea_orm::ConnectionTrait,
+        tenant_id: Uuid,
+        topic_id: Uuid,
+        preferred_locale: &str,
+        tenant_default_locale: &str,
+    ) -> Result<Option<serde_json::Value>, rustok_core::field_schema::FlexError> {
+        super::topic::TopicService::read_flex_attached_values_on(
+            db,
+            tenant_id,
+            topic_id,
+            preferred_locale,
+            tenant_default_locale,
+        )
+        .await
+    }
+
     /// Embedded Flex command; the caller retains its admitted transaction.
     /// No private persistence model or storage lock crosses the owner facade.
     pub async fn update_flex_attached_values_in_tx(
