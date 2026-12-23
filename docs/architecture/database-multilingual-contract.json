@@ -585,15 +585,29 @@
         {
           "path": "crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs",
           "required_markers": [
-            "oauth_app_translations oat",
-            "normalize_locale_tag(&request_context.locale)",
-            "SELECT oat.app_id, oat.locale, oat.name",
-            "AND oa.tenant_id = oat.tenant_id",
-            "select_oauth_app_display_name(",
-            "tenant_default_locale.as_deref()"
+            "rustok_auth_ports::embedded::read_active_oauth_application_options(",
+            "Some(request_context.locale.as_str())",
+            "policy.default_locale()"
           ],
           "forbidden_markers": [
             "SELECT id, name, slug, app_type, is_active",
+            "oa.name",
+            "oa.description",
+            "oauth_app_translations",
+            "FROM oauth_apps"
+          ]
+        },
+        {
+          "path": "crates/modules/rustok-auth/ports/src/embedded.rs",
+          "required_markers": [
+            "LEFT JOIN oauth_app_translations tr ON tr.app_id = oa.id AND tr.tenant_id = oa.tenant_id",
+            "WHERE oa.tenant_id = {bind} AND oa.is_active = TRUE AND oa.revoked_at IS NULL",
+            "select_oauth_application_display_name(",
+            "requested_locale",
+            "fallback_locale",
+            ".and_then(normalize_locale_tag)"
+          ],
+          "forbidden_markers": [
             "oa.name",
             "oa.description"
           ]

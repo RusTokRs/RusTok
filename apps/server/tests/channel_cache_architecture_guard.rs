@@ -237,12 +237,14 @@ fn durable_channel_generation_is_database_owned_and_supervised() {
         "spawn_supervised_worker",
         "struct ChannelCacheInvalidationHealth",
         "self.health.mark_failed()",
-        "self.health.mark_ready(observed_at, observed_epoch)",
+        ".mark_ready(observed_at, observed_epoch, generation)",
         "CHANNEL_RESOLUTION_GENERATION_READ_TIMEOUT",
         "CHANNEL_RESOLUTION_VERIFICATION_MAX_AGE",
         "readiness_expires_without_a_new_durable_observation",
         "in_flight_observation_cannot_undo_a_later_worker_failure",
         "reconciliation_timeout_degrades_until_a_new_read_succeeds",
+        "pending_generation_floor",
+        "failed_notification_floor_survives_periodic_recovery_and_lower_messages",
         "supervised_setup_panic_marks_the_cache_unready_before_restart",
     ] {
         assert!(

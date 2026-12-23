@@ -245,7 +245,8 @@ if (
 }
 
 requireOrder(storefrontReader, [
-  ".is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
+  "pages_module_available_from_host(&runtime_ctx, tenant_id)",
+  ".for_request_or_selected(",
   "get_public_by_slug_with_locale_fallback(",
   "load_public_bound_artifact_with_fallback(",
   "list_public_visible_with_locale_fallback(",

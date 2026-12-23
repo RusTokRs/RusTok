@@ -289,6 +289,7 @@ const checkedChildWrite = (name, args) => {
 for (const legacy of ["pub async fn bind_module(", "pub async fn remove_module_binding(", "pub async fn is_module_enabled_for_tenant("]) {
   if (service.includes(legacy)) problems.push("Legacy module authoring or admission survived retirement");
 }
+requireText(service, "pub(crate) fn normalize_channel_slug(raw: &str)", "Channel owner preserves canonical slug validation");
 const childWrites = new Map([
   ["add_target", "channel_id, input"],
   ["update_target", "channel_id, target_id, input"],

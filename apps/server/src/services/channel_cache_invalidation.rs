@@ -87,6 +87,7 @@ struct ChannelCacheInvalidationHealth {
 struct ChannelCacheVerification {
     verified_at: Option<Instant>,
     failure_epoch: u64,
+    pending_generation_floor: Option<u64>,
 }
 
 impl ChannelCacheInvalidationHealth {
@@ -97,14 +98,45 @@ impl ChannelCacheInvalidationHealth {
             .failure_epoch
     }
 
-    fn mark_ready(&self, verified_at: Instant, observed_epoch: u64) {
+    fn announce_generation(&self, generation: u64, applied: Option<u64>) {
+        let mut state = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if applied.is_none_or(|applied| generation > applied)
+            && state
+                .pending_generation_floor
+                .is_none_or(|floor| generation > floor)
+        {
+            state.pending_generation_floor = Some(generation);
+            state.verified_at = None;
+            state.failure_epoch = state.failure_epoch.saturating_add(1);
+        }
+    }
+
+    fn pending_generation_floor(&self) -> Option<u64> {
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pending_generation_floor
+    }
+
+    fn mark_ready(&self, verified_at: Instant, observed_epoch: u64, generation: u64) {
         let mut state = self
             .state
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Only a read started after a worker failure or lag may restore the
         // cache. A concurrent check may be completing an older observation.
-        if state.failure_epoch == observed_epoch && observed_epoch != u64::MAX {
+        // An announced floor survives *all* failed reads and supervisor
+        // recovery until a new authoritative observation actually meets it.
+        if state.failure_epoch == observed_epoch
+            && observed_epoch != u64::MAX
+            && state
+                .pending_generation_floor
+                .is_none_or(|floor| generation >= floor)
+        {
+            state.pending_generation_floor = None;
             state.verified_at = Some(verified_at);
         }
     }
@@ -311,26 +343,35 @@ impl ChannelCacheInvalidationListener {
         let observed_epoch = self.health.failure_epoch();
         let observed_at = Instant::now();
         let result = self.reconcile_generation_inner(minimum).await;
-        match &result {
-            Ok(_) => self.health.mark_ready(observed_at, observed_epoch),
-            Err(_) => self.health.mark_failed(),
+        match result {
+            Ok((changed, generation)) => {
+                self.health
+                    .mark_ready(observed_at, observed_epoch, generation);
+                Ok(changed)
+            }
+            Err(error) => {
+                self.health.mark_failed();
+                Err(error)
+            }
         }
-        result
     }
 
     fn reject_unobserved_generation(&self, minimum: Option<u64>) {
-        if minimum.is_some_and(|minimum| {
-            self.applied
-                .current()
-                .is_none_or(|current| minimum > current)
-        }) {
-            self.health.mark_failed();
+        if let Some(minimum) = minimum {
+            self.health
+                .announce_generation(minimum, self.applied.current());
         }
     }
 
-    async fn reconcile_generation_inner(&self, minimum: Option<u64>) -> Result<Option<u64>> {
+    async fn reconcile_generation_inner(&self, minimum: Option<u64>) -> Result<(Option<u64>, u64)> {
         let generation = self.read_generation().await?;
-        if let Some(minimum) = minimum
+        // Re-read the shared floor after DB IO: a later notification can arrive
+        // while this worker is observing an older replica snapshot.
+        let required = minimum
+            .into_iter()
+            .chain(self.health.pending_generation_floor())
+            .max();
+        if let Some(minimum) = required
             && generation < minimum
         {
             return Err(Error::Cache(format!(
@@ -358,7 +399,7 @@ impl ChannelCacheInvalidationListener {
                 "generation_regressed",
             );
         }
-        Ok(changed.then_some(generation))
+        Ok((changed.then_some(generation), generation))
     }
 
     async fn handle_message(&self, message: CacheInvalidationMessage) -> Result<()> {
@@ -661,18 +702,25 @@ pub async fn start_channel_cache_invalidation_listener(
         return Ok(());
     };
 
-    if let Some(existing) = ctx.shared_get::<ChannelCacheInvalidationListenerHandle>() {
+    let health = if let Some(existing) = ctx.shared_get::<ChannelCacheInvalidationListenerHandle>()
+    {
         if existing.is_running() {
             return Ok(());
         }
         tracing::warn!("Channel cache invalidation runtime stopped; replacing workers");
+        // A replacement listener must inherit any unobserved announced floor.
+        // Restarting tasks is not evidence that the database caught up.
+        let health = existing.0.health.clone();
         existing.abort();
         let tasks = existing.take_tasks();
         for task in &tasks {
             task.abort();
         }
         start_guard.extend(tasks);
-    }
+        health
+    } else {
+        Arc::new(ChannelCacheInvalidationHealth::default())
+    };
     if !crate::services::stop_handle::join_retiring_listener_tasks(
         &stop,
         &mut start_guard,
@@ -683,7 +731,6 @@ pub async fn start_channel_cache_invalidation_listener(
         return Ok(());
     }
 
-    let health = Arc::new(ChannelCacheInvalidationHealth::default());
     let listener = ChannelCacheInvalidationListener::new(ctx, health.clone());
     let initial_local = cache
         .invalidations()
@@ -810,7 +857,7 @@ mod tests {
     fn readiness_requires_successful_reconciliation() {
         let health = Arc::new(ChannelCacheInvalidationHealth::default());
         assert!(!health.is_ready());
-        health.mark_ready(Instant::now(), health.failure_epoch());
+        health.mark_ready(Instant::now(), health.failure_epoch(), 1);
         assert!(health.is_ready());
         health.mark_failed();
         assert!(!health.is_ready());
@@ -820,11 +867,11 @@ mod tests {
     fn readiness_expires_without_a_new_durable_observation() {
         let health = ChannelCacheInvalidationHealth::default();
         let checked_at = Instant::now();
-        health.mark_ready(checked_at, health.failure_epoch());
+        health.mark_ready(checked_at, health.failure_epoch(), 1);
         let deadline = checked_at + CHANNEL_RESOLUTION_VERIFICATION_MAX_AGE;
         assert!(health.is_ready_at(deadline - Duration::from_millis(1)));
         assert!(!health.is_ready_at(deadline));
-        health.mark_ready(deadline, health.failure_epoch());
+        health.mark_ready(deadline, health.failure_epoch(), 1);
         assert!(health.is_ready_at(deadline));
     }
 
@@ -833,9 +880,9 @@ mod tests {
         let health = ChannelCacheInvalidationHealth::default();
         let before_failure = health.failure_epoch();
         health.mark_failed();
-        health.mark_ready(Instant::now(), before_failure);
+        health.mark_ready(Instant::now(), before_failure, 1);
         assert!(!health.is_ready());
-        health.mark_ready(Instant::now(), health.failure_epoch());
+        health.mark_ready(Instant::now(), health.failure_epoch(), 1);
         assert!(health.is_ready());
     }
 
@@ -860,7 +907,7 @@ mod tests {
         tokio::pin!(notification);
         assert!(futures_util::poll!(&mut notification).is_pending());
         assert!(!health.is_ready());
-        health.mark_ready(Instant::now(), old_epoch);
+        health.mark_ready(Instant::now(), old_epoch, 1);
         assert!(!health.is_ready());
 
         db.execute_unprepared("UPDATE channel_resolution_invalidation_state SET generation = 2")
@@ -869,6 +916,42 @@ mod tests {
         drop(held);
         assert_eq!(notification.await.unwrap(), Some(2));
         assert!(health.is_ready());
+    }
+
+    #[tokio::test]
+    async fn failed_notification_floor_survives_periodic_recovery_and_lower_messages() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared("CREATE TABLE channel_resolution_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL); INSERT INTO channel_resolution_invalidation_state VALUES ('resolution', 1)").await.unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        let health = Arc::new(ChannelCacheInvalidationHealth::default());
+        let listener = ChannelCacheInvalidationListener::new(&ctx, health.clone());
+        listener.reconcile_generation().await.unwrap();
+        assert!(health.is_ready());
+        assert!(
+            listener
+                .reconcile_generation_at_least(Some(5))
+                .await
+                .is_err()
+        );
+        assert_eq!(health.pending_generation_floor(), Some(5));
+        db.execute_unprepared("UPDATE channel_resolution_invalidation_state SET generation = 3")
+            .await
+            .unwrap();
+        assert!(
+            listener
+                .reconcile_generation_at_least(Some(3))
+                .await
+                .is_err()
+        );
+        assert!(listener.reconcile_generation().await.is_err());
+        assert!(!health.is_ready());
+        assert_eq!(health.pending_generation_floor(), Some(5));
+        db.execute_unprepared("UPDATE channel_resolution_invalidation_state SET generation = 5")
+            .await
+            .unwrap();
+        assert_eq!(listener.reconcile_generation().await.unwrap(), Some(5));
+        assert!(health.is_ready());
+        assert_eq!(health.pending_generation_floor(), None);
     }
 
     #[tokio::test]
@@ -902,7 +985,7 @@ mod tests {
     #[tokio::test]
     async fn supervised_setup_panic_marks_the_cache_unready_before_restart() {
         let health = Arc::new(ChannelCacheInvalidationHealth::default());
-        health.mark_ready(Instant::now(), health.failure_epoch());
+        health.mark_ready(Instant::now(), health.failure_epoch(), 1);
         let worker = spawn_supervised_worker(
             "test",
             "test_worker_restart",

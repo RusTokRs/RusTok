@@ -3425,6 +3425,33 @@ fn require_supported_policy_schema(
     Ok(())
 }
 
+pub(crate) fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
+    let slug = raw.trim().to_ascii_lowercase();
+    if slug.is_empty() {
+        return Err(ChannelError::Validation(
+            "channel slug must not be empty".to_string(),
+        ));
+    }
+    if slug.contains('\0') {
+        return Err(ChannelError::Validation(
+            "channel slug must not contain a NUL character".into(),
+        ));
+    }
+    if slug.chars().count() > CHANNEL_SLUG_MAX_CHARS {
+        return Err(ChannelError::Validation(format!(
+            "channel slug must not exceed {CHANNEL_SLUG_MAX_CHARS} characters"
+        )));
+    }
+    Ok(slug)
+}
+
+/// Validates the shape of an open-ended Channel-owned `settings` bag.
+///
+/// Channel settings carry module-owned values, so the owner does not validate
+/// their content, but every consumer reads the field as a JSON object: an array
+/// or a bare scalar would only fail later, at read time, in whichever module
+/// happened to fetch the channel first. The size bound keeps a single JSONB
+/// document from becoming an unbounded write.
 fn normalize_channel_settings(settings: serde_json::Value) -> ChannelResult<serde_json::Value> {
     if !settings.is_object() {
         return Err(ChannelError::Validation(
