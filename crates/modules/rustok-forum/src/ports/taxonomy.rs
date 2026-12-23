@@ -125,7 +125,10 @@ pub trait ForumTaxonomyPort: Send + Sync {
         _category_id: Uuid,
         _security: rustok_core::SecurityContext,
     ) -> Result<crate::category_images::ForumCategoryVisualSnapshot, ForumError> {
-        Err(ForumError::capability_unavailable("taxonomy", "FORUM_CATEGORY_VISUALS_UNAVAILABLE"))
+        Err(ForumError::capability_unavailable(
+            "taxonomy",
+            "FORUM_CATEGORY_VISUALS_UNAVAILABLE",
+        ))
     }
 
     async fn write_category_visuals(
@@ -134,7 +137,10 @@ pub trait ForumTaxonomyPort: Send + Sync {
         _category_id: Uuid,
         _input: crate::category_images::ForumCategoryVisualWrite,
     ) -> Result<crate::category_images::ForumCategoryVisualSnapshot, ForumError> {
-        Err(ForumError::capability_unavailable("taxonomy", "FORUM_CATEGORY_VISUALS_UNAVAILABLE"))
+        Err(ForumError::capability_unavailable(
+            "taxonomy",
+            "FORUM_CATEGORY_VISUALS_UNAVAILABLE",
+        ))
     }
 
     // --- Hierarchy & Lock methods ---

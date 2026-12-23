@@ -5,7 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustok_api::{Action, AuthContext, HostRuntimeContext, PortActor, PortActorKind, PortContext, Resource};
+use rustok_api::{
+    Action, AuthContext, HostRuntimeContext, PortActor, PortActorKind, PortContext, Resource,
+};
 use rustok_core::{PermissionScope, SecurityContext, events::TransactionalEventBus};
 use rustok_media_ports::{MediaPublicImageAsset, MediaPublicImageProvider};
 use uuid::Uuid;
@@ -89,7 +91,9 @@ impl ForumCategoryVisualService {
             || security.get_scope(Resource::ForumCategories, action) != PermissionScope::All
             || security.get_scope(Resource::Taxonomy, action) != PermissionScope::All
         {
-            return Err(ForumError::forbidden("Category presentation permission denied"));
+            return Err(ForumError::forbidden(
+                "Category presentation permission denied",
+            ));
         }
         crate::entities::forum_category::Entity::find_by_id(category_id)
             .filter(crate::entities::forum_category::Column::TenantId.eq(tenant_id))
@@ -105,8 +109,12 @@ impl ForumCategoryVisualService {
         category_id: Uuid,
         auth: &AuthContext,
     ) -> ForumResult<ForumCategoryVisualSnapshot> {
-        let security = self.admit(tenant_id, category_id, auth, Action::Read).await?;
-        self.taxonomy.read_category_visuals(tenant_id, category_id, security).await
+        let security = self
+            .admit(tenant_id, category_id, auth, Action::Read)
+            .await?;
+        self.taxonomy
+            .read_category_visuals(tenant_id, category_id, security)
+            .await
     }
 
     pub async fn write(
@@ -116,7 +124,9 @@ impl ForumCategoryVisualService {
         auth: &AuthContext,
         input: ForumCategoryVisualWrite,
     ) -> ForumResult<ForumCategoryVisualSnapshot> {
-        let security = self.admit(scope.tenant_id, category_id, auth, Action::Update).await?;
+        let security = self
+            .admit(scope.tenant_id, category_id, auth, Action::Update)
+            .await?;
         if scope.security.user_id != security.user_id
             || Uuid::parse_str(&scope.context.tenant_id).ok() != Some(scope.tenant_id)
             || scope.context.actor.kind != PortActorKind::User
@@ -125,12 +135,16 @@ impl ForumCategoryVisualService {
             || input.image_media_id.is_some_and(|id| id.is_nil())
             || input.cover_media_id.is_some_and(|id| id.is_nil())
         {
-            return Err(ForumError::Validation("Invalid category image selection".into()));
+            return Err(ForumError::Validation(
+                "Invalid category image selection".into(),
+            ));
         }
         // Use the freshly admitted permission snapshot rather than the caller's
         // copy. Taxonomy rechecks the exact module category and revision.
         let scope = ForumCategoryVisualScope { security, ..scope };
-        self.taxonomy.write_category_visuals(scope, category_id, input).await
+        self.taxonomy
+            .write_category_visuals(scope, category_id, input)
+            .await
     }
 }
 

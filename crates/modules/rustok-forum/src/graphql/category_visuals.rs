@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use async_graphql::{Context, InputObject, MaybeUndefined, Object, Result, SimpleObject};
 use rustok_api::{
-    Action, AuthContext, Permission, PortActor, PortContext, RequestContext, Resource, TenantContext,
-    has_effective_permission,
+    Action, AuthContext, Permission, PortActor, PortContext, RequestContext, Resource,
+    TenantContext,
     graphql::{require_module_enabled, resolve_graphql_locale},
+    has_effective_permission,
 };
 use rustok_core::{PermissionScope, SecurityContext, events::TransactionalEventBus};
 use sea_orm::DatabaseConnection;
@@ -39,7 +40,12 @@ impl ForumCategoryVisualQuery {
         let runtime = super::forum_graphql_runtime(ctx);
         let service = ForumCategoryVisualService::new(db.clone(), runtime.taxonomy_port());
         let snapshot = service.read(tenant_id, category_id, auth).await?;
-        Ok(present_visuals(tenant_id, snapshot, auth, require_module_enabled(ctx, "media").await.is_ok()))
+        Ok(present_visuals(
+            tenant_id,
+            snapshot,
+            auth,
+            require_module_enabled(ctx, "media").await.is_ok(),
+        ))
     }
 }
 
@@ -59,7 +65,10 @@ impl ForumCategoryVisualMutation {
         require_module_enabled(ctx, "taxonomy").await?;
         let auth = super::require_forum_permission(
             ctx,
-            &[Permission::FORUM_CATEGORIES_UPDATE, Permission::TAXONOMY_UPDATE],
+            &[
+                Permission::FORUM_CATEGORIES_UPDATE,
+                Permission::TAXONOMY_UPDATE,
+            ],
             "Category presentation update permission required",
         )?;
         let tenant = ctx.data::<TenantContext>()?;
@@ -72,11 +81,14 @@ impl ForumCategoryVisualMutation {
             .parse::<i64>()
             .ok()
             .filter(|value| *value >= 0)
-            .ok_or_else(|| async_graphql::Error::new("Category presentation revision is invalid"))?;
+            .ok_or_else(|| {
+                async_graphql::Error::new("Category presentation revision is invalid")
+            })?;
         let image_media_id = explicit_slot(input.image_media_id)?;
         let cover_media_id = explicit_slot(input.cover_media_id)?;
         let media_enabled = require_module_enabled(ctx, "media").await.is_ok();
-        let media_allowed = media_enabled && has_effective_permission(&auth.permissions, &Permission::MEDIA_READ);
+        let media_allowed =
+            media_enabled && has_effective_permission(&auth.permissions, &Permission::MEDIA_READ);
         let locale = resolve_graphql_locale(ctx, None);
         let mut context = PortContext::new(
             tenant_id.to_string(),
@@ -97,7 +109,11 @@ impl ForumCategoryVisualMutation {
                 Some(auth.user_id),
                 &auth.permissions,
             ),
-            media: if media_allowed { runtime.public_image_provider() } else { None },
+            media: if media_allowed {
+                runtime.public_image_provider()
+            } else {
+                None
+            },
             context,
             events: ctx.data_opt::<TransactionalEventBus>().cloned(),
         };
@@ -141,17 +157,26 @@ fn explicit_slot(slot: MaybeUndefined<Uuid>) -> Result<Option<Uuid>> {
     match slot {
         MaybeUndefined::Value(id) => Ok(Some(id)),
         MaybeUndefined::Null => Ok(None),
-        MaybeUndefined::Undefined => Err(async_graphql::Error::new("Both category image slots must be specified explicitly")),
+        MaybeUndefined::Undefined => Err(async_graphql::Error::new(
+            "Both category image slots must be specified explicitly",
+        )),
     }
 }
 
-fn present_visuals(tenant_id: Uuid, value: ForumCategoryVisualSnapshot, auth: &AuthContext, media_enabled: bool) -> GqlForumCategoryVisuals {
+fn present_visuals(
+    tenant_id: Uuid,
+    value: ForumCategoryVisualSnapshot,
+    auth: &AuthContext,
+    media_enabled: bool,
+) -> GqlForumCategoryVisuals {
     let security = SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
     let can_edit = auth.is_human_user_principal()
         && security.get_scope(Resource::ForumCategories, Action::Update) == PermissionScope::All
         && security.get_scope(Resource::Taxonomy, Action::Update) == PermissionScope::All;
-    let can_preview = media_enabled && has_effective_permission(&auth.permissions, &Permission::MEDIA_READ);
-    let can_choose = can_edit && can_preview
+    let can_preview =
+        media_enabled && has_effective_permission(&auth.permissions, &Permission::MEDIA_READ);
+    let can_choose = can_edit
+        && can_preview
         && has_effective_permission(&auth.permissions, &Permission::MEDIA_LIST);
     GqlForumCategoryVisuals {
         tenant_id,
