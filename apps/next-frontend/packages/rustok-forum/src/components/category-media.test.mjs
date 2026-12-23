@@ -116,3 +116,24 @@ test('category cards keep their image, long labels and counters within narrow la
   assert.match(rustSection, /min-w-0 \[overflow-wrap:anywhere\][^>]*>\{card.name\}/);
   assert.match(rustSection, /min-w-0 \[overflow-wrap:anywhere\][^>]*>\{category.name\}/);
 });
+
+test('category overview counts use the interface locale in both storefronts', () => {
+  const next = readFileSync(new URL('./category-overview.tsx', import.meta.url), 'utf8');
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/category_overview.rs', import.meta.url), 'utf8');
+  const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  assert.match(host, /locale=overview_locale.get_value\(\)/);
+  for (const key of ['RootCount', 'TotalCount', 'SubcategoryCount', 'TopicCount', 'ReplyCount']) {
+    assert.ok(next.includes("forum('category" + key + "', { count:"));
+    assert.ok(leptos.includes('"forum.categories.overview' + key + '"'));
+    for (const locale of ['en', 'ru', 'fr']) {
+      const catalog = readFileSync(new URL('../../../../messages/' + locale + '.ftl', import.meta.url), 'utf8');
+      assert.match(catalog, new RegExp('^Forum-category' + key + ' = .*\\{ \\$count \\}', 'm'));
+    }
+    for (const locale of ['en', 'ru', 'ar']) {
+      const catalog = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/locales/' + locale + '.ftl', import.meta.url), 'utf8');
+      assert.match(catalog, new RegExp('^forum-categories-overview' + key + ' = .*\\{ \\$count \\}', 'm'));
+    }
+  }
+  assert.match(next, /forum\('categoryTotalsHint'\)/);
+  assert.match(leptos, /forum.categories.overviewTotalsHint/);
+});

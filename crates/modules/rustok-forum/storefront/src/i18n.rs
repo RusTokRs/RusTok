@@ -202,6 +202,34 @@ mod tests {
     }
 
     #[test]
+    fn category_overview_labels_are_localized() {
+        for (locale, expected) in [
+            ("en", "Root categories: 3"),
+            ("ru", "Корневые категории: 3"),
+            ("ar", "التصنيفات الرئيسية: 3"),
+        ] {
+            assert_eq!(
+                visible(&count_message(
+                    Some(locale),
+                    "forum.categories.overviewRootCount",
+                    "?",
+                    3_u64
+                ))
+                .replace('٣', "3"),
+                expected
+            );
+        }
+        assert_eq!(
+            t(Some("ru"), "forum.categories.overviewEmpty", "?"),
+            "Подходящие категории не найдены"
+        );
+        assert_eq!(
+            t(Some("ar"), "forum.categories.overviewBrowse", "?"),
+            "تصفح"
+        );
+    }
+
+    #[test]
     fn count_message_keeps_the_caller_literal_usable_for_unknown_keys() {
         assert_eq!(
             count_message(Some("en"), "forum.feed.absentKey", "{count} loaded", 2_u64),

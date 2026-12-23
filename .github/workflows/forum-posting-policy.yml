@@ -164,6 +164,7 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_tag_navigation 2>&1 | tee "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 test --locked -p rustok-forum-storefront --lib category_overview_labels_are_localized 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_search_navigation 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_topic_feed_return 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum --test category_route_storefront_mount_contract 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"

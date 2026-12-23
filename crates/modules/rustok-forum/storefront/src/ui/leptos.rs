@@ -547,6 +547,7 @@ fn ForumShowcase(
     let composer_categories = categories.items.clone();
     let overview_categories = categories.items.clone();
     let overview_total = categories.total;
+    let overview_locale = StoredValue::new(showcase_locale.clone());
     let (view_mode, set_view_mode) = signal(ForumViewMode::Topics);
 
     // Cursor paging state. The owner returns `nextCursor` with every list page, so the widget can
@@ -865,6 +866,7 @@ fn ForumShowcase(
                         <CategoryOverview
                             items=overview_categories
                             total=overview_total
+                            locale=overview_locale.get_value()
                             tag_id
                             search
                             feed_tab

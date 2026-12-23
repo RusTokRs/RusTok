@@ -76,33 +76,37 @@ export function CategoryOverview({
         <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-muted-foreground">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 font-semibold text-primary">
             <span className="h-2 w-2 rounded-full bg-primary" />
-            {hierarchy.length} Root Categories
+            {forum('categoryRootCount', { count: hierarchy.length })}
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-muted-foreground">
+            {forum('categoryTotalCount', { count: total })}
           </span>
           {totalSubcategories > 0 && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-muted-foreground">
-              {totalSubcategories} Subcategories
+              {forum('categorySubcategoryCount', { count: totalSubcategories })}
             </span>
           )}
           <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-muted-foreground" title={forum('categoryTotalsHint')}>
-            {aggregateTopics} {forum('totalTopics')}
+            {forum('categoryTopicCount', { count: aggregateTopics })}
           </span>
           <span className="text-xs text-muted-foreground">{forum('categoryTotalsHint')}</span>
         </div>
 
         {/* Realtime Search Input */}
-        <div className="relative w-full min-w-0 max-w-sm sm:flex-1 sm:basis-48">
+        <div className="relative w-full min-w-0 max-w-sm sm:flex-1 sm:basis-48 flex items-center gap-2">
           <input
             type="search"
             placeholder={forum('filterPlaceholder')}
+            aria-label={forum('filterPlaceholder')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary"
+            className="min-w-0 flex-1 rounded-xl border border-border bg-background px-3.5 py-2 text-sm outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground hover:text-foreground"
+              className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
             >
               {forum('clear')}
             </button>
@@ -208,14 +212,14 @@ export function CategoryOverview({
                 <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pl-3 pt-4 text-xs font-medium text-muted-foreground">
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     <span className="flex items-center gap-1">
-                      <span className="font-semibold text-foreground">{totalTopicCount}</span> <span title={forum('categoryTopicsTotal')}>{forum('categoryTopicsLabel')}</span>
+                      <span className="font-semibold text-foreground" title={forum('categoryTopicsTotal')}>{forum('categoryTopicCount', { count: totalTopicCount })}</span>
                     </span>
                     <span className="flex items-center gap-1">
-                      <span className="font-semibold text-foreground">{totalReplyCount}</span> <span title={forum('categoryRepliesTotal')}>{forum('repliesCount')}</span>
+                      <span className="font-semibold text-foreground" title={forum('categoryRepliesTotal')}>{forum('categoryReplyCount', { count: totalReplyCount })}</span>
                     </span>
                   </div>
                   <span className="text-[11px] text-muted-foreground">
-                    lang: {category.effectiveLocale}
+                    {forum('categoryLanguage')}: <bdi>{category.effectiveLocale}</bdi>
                   </span>
                 </div>
               </div>
